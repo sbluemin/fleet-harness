@@ -16,6 +16,7 @@ import {
   checkTarballSurface,
   checkWorkspacePackageSurface,
   inspectDtsSurface,
+  prepareIsolatedSmokeEnv,
 } from "./check-dist-package-surface.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -460,5 +461,74 @@ test("detects external dependency version drift between fleet-console and fleet-
     assert.ok(result.problems.some((p) => p.includes('"ws"') && p.includes("version drift")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("isolates smoke HOME, XDG, npm cache, and agent CLI stubs strictly inside the sandbox", () => {
+  const sandbox = mkdtempSync(path.join(os.tmpdir(), "smoke-env-unit-"));
+  const insideSandbox = (candidate) => {
+    const rel = path.relative(sandbox, candidate);
+    return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  };
+  try {
+    const hostEnv = {
+      HOME: "/Users/real-person",
+      USERPROFILE: "C:\\Users\\real-person",
+      HOMEDRIVE: "C:",
+      HOMEPATH: "\\Users\\real-person",
+      XDG_CONFIG_HOME: "/Users/real-person/.config",
+      CLAUDE_BIN: "/Users/real-person/.local/bin/claude",
+      CLAUDE_CONFIG_DIR: "/Users/real-person/.claude",
+      CODEX_BIN: "/usr/local/bin/codex",
+      AGY_BIN: "/usr/local/bin/agy",
+      FLEET_DATA_DIR: "/Users/real-person/.fleet",
+      FLEET_DESKTOP_OWNER_ID: "host-desktop-owner",
+      npm_config_prefix: "/usr/local",
+      PATH: "/usr/bin:/bin",
+    };
+
+    const posix = prepareIsolatedSmokeEnv(path.join(sandbox, "posix"), { baseEnv: hostEnv, platform: "darwin" });
+    for (const key of [
+      "HOME",
+      "USERPROFILE",
+      "XDG_CONFIG_HOME",
+      "XDG_CACHE_HOME",
+      "XDG_DATA_HOME",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "npm_config_cache",
+      "FLEET_DATA_DIR",
+      "FLEET_CONSOLE_DATA_DIR",
+      "FLEET_CONSOLE_DIR",
+      "CLAUDE_BIN",
+      "CODEX_BIN",
+      "AGY_BIN",
+    ]) {
+      assert.ok(insideSandbox(posix.env[key]), `expected POSIX ${key} (${posix.env[key]}) inside sandbox`);
+    }
+    assert.equal(posix.env.HOMEDRIVE, undefined);
+    assert.equal(posix.env.HOMEPATH, undefined);
+    assert.equal(posix.env.CLAUDE_CONFIG_DIR, undefined);
+    assert.equal(posix.env.FLEET_DESKTOP_OWNER_ID, undefined);
+    assert.equal(posix.env.npm_config_prefix, undefined);
+    assert.equal(posix.env.FLEET_CONSOLE_NO_AUTO_START, "1");
+    assert.equal(posix.env.PATH.split(":")[0], posix.stubBinDir);
+    assert.equal(readFileSync(posix.stubs.claude, "utf8"), "#!/bin/sh\nexit 0\n");
+    assert.equal(readFileSync(posix.stubs.gemini, "utf8"), "#!/bin/sh\nexit 0\n");
+
+    const win = prepareIsolatedSmokeEnv(path.join(sandbox, "win"), {
+      baseEnv: { ...hostEnv, Path: "C:\\Windows\\System32", PATH: undefined },
+      platform: "win32",
+    });
+    assert.ok(insideSandbox(win.env.HOME));
+    assert.ok(insideSandbox(win.env.USERPROFILE));
+    assert.ok(insideSandbox(win.env.npm_config_cache));
+    assert.ok(win.stubs.claude.endsWith("claude.cmd"));
+    assert.ok(win.stubs.codex.endsWith("codex.cmd"));
+    assert.ok(win.stubs.agy.endsWith("agy.cmd"));
+    assert.equal(win.env.Path.split(";")[0], win.stubBinDir);
+    assert.equal(readFileSync(win.stubs.claude, "utf8"), "@exit /b 0\r\n");
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
   }
 });

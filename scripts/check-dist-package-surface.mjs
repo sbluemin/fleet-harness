@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -39,16 +40,16 @@ const CLIENT_INDEX_MISSING_REASON =
   "missing dist/client/index.html — required to guarantee old Desktop shells and old Mobile apps can open /console/";
 
 /**
- * v1.324.0에서 실측해 동결한 `@dotobokuri/fleet-console` 게시 표면 기준표.
+ * v1.324.0 릴리스 자산(태그 v1.324.0)에서 잰 `@dotobokuri/fleet-console` 게시 표면 기준표.
  *
- * 출처: `shared/measure/package-surface-v1.324.0.json` (v1.324.0 릴리스 자산 실측 및
- * 2026-12-03 v1.324.0 태그 재확인 반영: `DesktopProtocolValidationDeps`, `CONSOLE_SERVE_EXIT_LOCK_HELD = 73`).
+ * 다시 재는 방법: GitHub Release 태그 `v1.324.0`의 `fleet-console-1.324.0.tgz`를 받아
+ * `tar -tzf`로 `package/` 이하 엔트리·모드를 확인하고, `package/package.json`의 필드와
+ * `dist/{desktop-protocol,access-protocol,cli}.{mjs,d.ts}`의 export 목록을 대조한다.
  *
  * 게시 표면을 의도적으로 바꾸려면 반드시 이 단일 표를 갱신해야 한다.
  */
 export const FROZEN_V1_324_0_SURFACE = Object.freeze({
   baselineTag: "v1.324.0",
-  sourceSnapshot: "shared/measure/package-surface-v1.324.0.json",
   manifest: Object.freeze({
     name: CONSOLE_PACKAGE_NAME,
     type: "module",
@@ -780,7 +781,6 @@ export async function checkTarballSurface(tarballPath, { expectedVersion, repoRo
   return {
     ok: problems.length === 0,
     baselineTag: FROZEN_V1_324_0_SURFACE.baselineTag,
-    sourceSnapshot: FROZEN_V1_324_0_SURFACE.sourceSnapshot,
     tarball: {
       path: resolvedTarball,
       bytes: tarballBytes,
@@ -925,7 +925,6 @@ export async function checkReleaseDirSurface(releaseDir, { expectedVersion, repo
   return {
     ok: problems.length === 0,
     baselineTag: FROZEN_V1_324_0_SURFACE.baselineTag,
-    sourceSnapshot: FROZEN_V1_324_0_SURFACE.sourceSnapshot,
     releaseDir: resolvedDir,
     version: resolvedVersion ?? null,
     releaseAssets: {
@@ -1038,7 +1037,6 @@ export async function checkWorkspacePackageSurface(rootDir = REPO_ROOT) {
     ok: problems.length === 0,
     mode: "workspace",
     baselineTag: FROZEN_V1_324_0_SURFACE.baselineTag,
-    sourceSnapshot: FROZEN_V1_324_0_SURFACE.sourceSnapshot,
     version: originalPkg.version,
     files: {
       totalFiles: allRelativePaths.length,
@@ -1060,8 +1058,7 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
   const resolvedTarball = path.resolve(tarballPath);
   const sandbox = mkdtempSync(path.join(os.tmpdir(), "fleet-console-smoke-"));
   const prefix = path.join(sandbox, "prefix");
-  const dataDir = path.join(sandbox, "data");
-  const consoleDir = path.join(dataDir, "console");
+  const { env, dataDir, consoleDir } = prepareIsolatedSmokeEnv(sandbox);
   const lockFile = path.join(consoleDir, "console.lock");
 
   let serveChild = null;
@@ -1083,8 +1080,6 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
   process.once("SIGHUP", onSignal);
-
-  const env = buildIsolatedSmokeEnv(dataDir, consoleDir);
 
   try {
     execFileSync("npm", ["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", resolvedTarball], {
@@ -1270,7 +1265,7 @@ export async function runTarballSmokeServe(tarballPath, expectedVersion) {
 export function formatSurfaceReportText(report) {
   const lines = [];
   const header = report.ok ? "PASS" : "FAIL";
-  lines.push(`Fleet Console package surface check [${header}] (baseline: ${report.baselineTag}, source: ${report.sourceSnapshot})`);
+  lines.push(`Fleet Console package surface check [${header}] (baseline: ${report.baselineTag})`);
   if (report.releaseDir) lines.push(`  releaseDir: ${report.releaseDir}`);
   if (report.tarball) {
     lines.push(
@@ -1308,19 +1303,102 @@ export function formatSurfaceReportText(report) {
   return lines.join("\n");
 }
 
-function buildIsolatedSmokeEnv(dataDir, consoleDir) {
+const SMOKE_STUB_CLIS = Object.freeze(["claude", "codex", "agy", "gemini"]);
+const SMOKE_STRIPPED_ENV_KEYS = new Set([
+  "home",
+  "userprofile",
+  "homedrive",
+  "homepath",
+  "xdg_config_home",
+  "xdg_cache_home",
+  "xdg_data_home",
+  "appdata",
+  "localappdata",
+  "claude_bin",
+  "claude_config_dir",
+  "codex_bin",
+  "agy_bin",
+  "gemini_bin",
+]);
+
+/**
+ * 스모크의 npm 설치·서버 자식이 사람 계정의 홈(~/.fleet, ~/.claude.json, ~/.npm 등)이나
+ * 기계의 실제 에이전트 CLI에 닿지 않도록 sandbox 내부 홈·캐시·대역 실행 파일 환경을 만든다.
+ */
+export function prepareIsolatedSmokeEnv(sandbox, { baseEnv = process.env, platform = process.platform } = {}) {
+  const resolvedSandbox = path.resolve(sandbox);
+  const dataDir = path.join(resolvedSandbox, "data");
+  const consoleDir = path.join(dataDir, "console");
+  const homeDir = path.join(resolvedSandbox, "home");
+  const xdgConfigHome = path.join(homeDir, ".config");
+  const xdgCacheHome = path.join(homeDir, ".cache");
+  const xdgDataHome = path.join(homeDir, ".local", "share");
+  const appData = path.join(homeDir, "AppData", "Roaming");
+  const localAppData = path.join(homeDir, "AppData", "Local");
+  const npmCacheDir = path.join(resolvedSandbox, "npm-cache");
+  const stubBinDir = path.join(resolvedSandbox, "stub-bin");
+
+  for (const dir of [dataDir, consoleDir, homeDir, xdgConfigHome, xdgCacheHome, xdgDataHome, appData, localAppData, npmCacheDir, stubBinDir]) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  const stubs = {};
+  const isWin = platform === "win32";
+  for (const cliName of SMOKE_STUB_CLIS) {
+    const stubPath = path.join(stubBinDir, isWin ? `${cliName}.cmd` : cliName);
+    writeFileSync(stubPath, isWin ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+    if (!isWin) chmodSync(stubPath, 0o755);
+    stubs[cliName] = stubPath;
+  }
+
   const cleaned = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  let existingPath = "";
+  let pathKey = isWin ? "Path" : "PATH";
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (lower.startsWith("npm_config_") || key.startsWith("FLEET_")) continue;
+    if (lower === "path") {
+      existingPath = value;
+      pathKey = isWin ? key : "PATH";
+      continue;
+    }
+    if (lower.startsWith("npm_config_") || lower.startsWith("fleet_") || SMOKE_STRIPPED_ENV_KEYS.has(lower)) {
+      continue;
+    }
     cleaned[key] = value;
   }
-  return {
+
+  const sep = isWin ? ";" : ":";
+  const nextPath = existingPath ? `${stubBinDir}${sep}${existingPath}` : stubBinDir;
+
+  const env = {
     ...cleaned,
+    [pathKey]: nextPath,
+    HOME: homeDir,
+    USERPROFILE: homeDir,
+    XDG_CONFIG_HOME: xdgConfigHome,
+    XDG_CACHE_HOME: xdgCacheHome,
+    XDG_DATA_HOME: xdgDataHome,
+    APPDATA: appData,
+    LOCALAPPDATA: localAppData,
+    npm_config_cache: npmCacheDir,
     FLEET_CONSOLE_NO_AUTO_START: "1",
     FLEET_DATA_DIR: dataDir,
     FLEET_CONSOLE_DATA_DIR: consoleDir,
     FLEET_CONSOLE_DIR: consoleDir,
+    CLAUDE_BIN: stubs.claude,
+    CODEX_BIN: stubs.codex,
+    AGY_BIN: stubs.agy,
+  };
+
+  return {
+    env,
+    dataDir,
+    consoleDir,
+    homeDir,
+    npmCacheDir,
+    stubBinDir,
+    stubs,
   };
 }
 
