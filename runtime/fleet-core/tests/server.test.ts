@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
 import { deliverConsoleStop, readConsoleLockFile } from "@fleet-console/lifecycle";
+import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import { CONSOLE_STOP_REQUEST_REVISION } from "@fleet-console/protocol/lifecycle";
 import type { ConsoleLockPayload } from "../core/host/transport/console-contract-types.js";
 import { DESKTOP_THEME_EVENTS_PATH, DESKTOP_THEME_OVERLAY_PATH, DESKTOP_THEME_PATH, TRANSPARENT_TITLE_BAR_OVERLAY_COLOR } from "../core/host/shell/desktop-contract.js";
@@ -25,6 +26,7 @@ import { createQuotaSettingsStore } from "../features/quota/host/storage.js";
 import { createAgentCliPathStore } from "../features/execution/host/agent/agent-cli-paths.js";
 import { createConsoleServeLifecycle } from "../core/host/bootstrap/serve-lifecycle.js";
 import { createConsoleServer, SERVER_API_CATALOG, type ConsoleServer, type ConsoleServerDeps } from "../core/host/bootstrap/server.js";
+import { CONSOLE_SERVER_ID_FILE, ensureConsoleServerId } from "../core/host/bootstrap/server-id.js";
 import type { AgentCliDetector } from "../features/execution/host/agent/agent-cli-detect.js";
 import { canonicalizeTheaterPathSync, workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import type { TheaterRegistration } from "../features/workspace/host/theaters/theater-domain.js";
@@ -135,6 +137,110 @@ afterEach(async () => {
 });
 
 describe("console terminal observability", () => {
+
+  it("serves GET/HEAD /api/v1/contract with a persistent server-id across restarts, port changes, and corrupt-file recovery", async () => {
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    expect(SERVER_API_CATALOG.some((entry) => entry.method === "GET" && entry.path === API_CONTRACT_PATH)).toBe(true);
+
+    const fixture = await startFixture();
+    const statusBody = await (await fetch(new URL("api/v1/status", fixture.endpoint))).json() as { version: string };
+    const firstResponse = await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.endpoint));
+    expect(firstResponse.status).toBe(200);
+    expect(firstResponse.headers.get("cache-control")).toBe("no-store");
+    const first = await firstResponse.json();
+    expect(first).toEqual({
+      contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
+      server: { id: expect.stringMatching(uuidPattern), version: statusBody.version },
+      capabilities: [],
+    });
+
+    const headResponse = await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.endpoint), { method: "HEAD" });
+    expect(headResponse.status).toBe(200);
+    expect(headResponse.headers.get("content-type")).toBe("application/json");
+    expect(await headResponse.text()).toBe("");
+
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      const denied = await fetch(new URL(API_CONTRACT_PATH.slice(1), fixture.endpoint), { method });
+      expect(denied.status).toBe(405);
+      expect(denied.headers.get("allow")).toBe("GET, HEAD");
+    }
+
+    const serverIdFile = path.join(fixture.fleetDataDir, "console", CONSOLE_SERVER_ID_FILE);
+    expect(fs.readFileSync(serverIdFile, "utf8").trim()).toBe(first.server.id);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(serverIdFile).mode & 0o777).toBe(0o600);
+    }
+
+    // 같은 데이터 폴더로 재기동하되 기존 포트를 점유해 포트가 달라져도 server.id는 유지된다.
+    const firstPort = fixture.lock.port;
+    await fixture.server.stop();
+    const portBlocker = http.createServer();
+    await new Promise<void>((resolve, reject) => {
+      portBlocker.once("error", reject);
+      portBlocker.listen(firstPort, "127.0.0.1", () => resolve());
+    });
+    try {
+      const restarted = createConsoleServer({ port: 0, dataDir: fixture.fleetDataDir, version: "test" });
+      servers.push(restarted);
+      const restartedEndpoint = await restarted.start({ dir: fixture.dir, lockFile: fixture.lockFile });
+      expect(Number(new URL(restartedEndpoint).port)).not.toBe(firstPort);
+      const second = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), restartedEndpoint))).json();
+      expect(second).toEqual(first);
+    } finally {
+      await new Promise<void>((resolve) => portBlocker.close(() => resolve()));
+    }
+
+    // 다른 데이터 폴더는 서로 다른 server.id를 갖는다.
+    const other = await startFixture();
+    const otherContract = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), other.endpoint))).json();
+    expect(otherContract.server.id).toMatch(uuidPattern);
+    expect(otherContract.server.id).not.toBe(first.server.id);
+
+    // 빈 파일·깨진 파일은 기동을 막지 않고 원자 교체하되, 정상 파일은 절대 덮어쓰지 않는다.
+    const recovered = await startFixture({
+      beforeCreateServer: ({ fleetDataDir }) => {
+        const consoleDir = path.join(fleetDataDir, "console");
+        fs.mkdirSync(consoleDir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(consoleDir, CONSOLE_SERVER_ID_FILE), "", { mode: 0o600 });
+      },
+    });
+    const recoveredContract = await (await fetch(new URL(API_CONTRACT_PATH.slice(1), recovered.endpoint))).json();
+    expect(recoveredContract.server.id).toMatch(uuidPattern);
+    const recoveredFile = path.join(recovered.fleetDataDir, "console", CONSOLE_SERVER_ID_FILE);
+    expect(fs.readFileSync(recoveredFile, "utf8").trim()).toBe(recoveredContract.server.id);
+
+    const corruptDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-server-id-"));
+    tempDirs.push(corruptDir);
+    const corruptFile = path.join(corruptDir, CONSOLE_SERVER_ID_FILE);
+    fs.writeFileSync(corruptFile, "not-a-uuid\n", { mode: 0o600 });
+    const repaired = ensureConsoleServerId(corruptDir);
+    expect(repaired).toMatch(uuidPattern);
+    const repairedIno = fs.statSync(corruptFile).ino;
+    expect(ensureConsoleServerId(corruptDir)).toBe(repaired);
+    expect(fs.statSync(corruptFile).ino).toBe(repairedIno);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(corruptFile).mode & 0o777).toBe(0o600);
+    }
+
+    // 배타 생성(wx) 경합(EEXIST)에서는 먼저 기록된 정상 UUID를 그대로 읽고 덮어쓰지 않는다.
+    const raceDir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-console-server-id-race-"));
+    tempDirs.push(raceDir);
+    const raceFile = path.join(raceDir, CONSOLE_SERVER_ID_FILE);
+    const winnerId = "11111111-2222-4333-8444-555555555555";
+    const originalWrite = fs.writeFileSync;
+    const writeSpy = vi.spyOn(fs, "writeFileSync").mockImplementation((target, data, options) => {
+      if (target === raceFile && typeof options === "object" && options !== null && "flag" in options && options.flag === "wx") {
+        originalWrite(raceFile, `${winnerId}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      }
+      return originalWrite(target, data, options);
+    });
+    try {
+      expect(ensureConsoleServerId(raceDir)).toBe(winnerId);
+      expect(fs.readFileSync(raceFile, "utf8").trim()).toBe(winnerId);
+    } finally {
+      writeSpy.mockRestore();
+    }
+  });
 
   it("reports the Objective browser as unavailable without an attached Desktop", async () => {
     const fixture = await startFixture({ release: { channel: "local", version: "test", packageRoot: CONSOLE_PACKAGE_ROOT } });
