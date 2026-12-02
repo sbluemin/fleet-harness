@@ -18,6 +18,7 @@
 import type {
   ClosedFlag,
   ConnectionTransport,
+  JoinCause,
   JoinOutcome,
   ManagedConnection,
   TransportError,
@@ -302,13 +303,14 @@ export function createDesktopConnectionTransport(
   };
 
   const requiresJoin = record.requiresJoin ?? (record.kind !== "home");
-  const join: (() => Promise<JoinOutcome>) | null = requiresJoin
-    ? async (): Promise<JoinOutcome> => {
+  // The cause goes to main unchanged: main sends only a "reopen" join to the server while it holds `closed`.
+  const join: ((cause: JoinCause) => Promise<JoinOutcome>) | null = requiresJoin
+    ? async (cause: JoinCause): Promise<JoinOutcome> => {
       if (!bridge.connections.join) {
         return { kind: "unreachable", retryAfterMs: null };
       }
       try {
-        return await bridge.connections.join({ id: record.id });
+        return await bridge.connections.join({ id: record.id, cause });
       } catch {
         return { kind: "unreachable", retryAfterMs: null };
       }

@@ -104,16 +104,23 @@ describe("Desktop ConnectionTransport (shared createConnection seam)", () => {
     expect(remoteHandle.transport.join).not.toBeNull();
     try {
       fake.setNextJoinOutcome({ kind: "joined", access: "monitoring" });
-      expect(await remoteHandle.transport.join!()).toEqual({ kind: "joined", access: "monitoring" });
+      expect(await remoteHandle.transport.join!("session-lost")).toEqual({ kind: "joined", access: "monitoring" });
 
       fake.setNextJoinOutcome({ kind: "pairing-needed" });
-      expect(await remoteHandle.transport.join!()).toEqual({ kind: "pairing-needed" });
+      expect(await remoteHandle.transport.join!("session-lost")).toEqual({ kind: "pairing-needed" });
 
       fake.setNextJoinOutcome({ kind: "ended", reason: "reclaimed" });
-      expect(await remoteHandle.transport.join!()).toEqual({ kind: "ended", reason: "reclaimed" });
+      expect(await remoteHandle.transport.join!("session-lost")).toEqual({ kind: "ended", reason: "reclaimed" });
 
       fake.setNextJoinOutcome({ kind: "unreachable", retryAfterMs: 3000 });
-      expect(await remoteHandle.transport.join!()).toEqual({ kind: "unreachable", retryAfterMs: 3000 });
+      expect(await remoteHandle.transport.join!("session-lost")).toEqual({ kind: "unreachable", retryAfterMs: 3000 });
+
+      // The cause reaches main unchanged, so main can refuse everything but a "reopen" join while closed.
+      fake.setNextJoinOutcome({ kind: "joined", access: "full" });
+      await remoteHandle.transport.join!("reopen");
+      const joinCalls = fake.calls.filter((call) => call.action === "connections.join");
+      expect(joinCalls.at(-2)?.args).toEqual({ id: "remote-1", cause: "session-lost" });
+      expect(joinCalls.at(-1)?.args).toEqual({ id: "remote-1", cause: "reopen" });
     } finally {
       remoteHandle.dispose();
     }
