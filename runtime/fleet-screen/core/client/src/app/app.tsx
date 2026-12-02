@@ -70,6 +70,8 @@ import { resolveReleaseNotesLocale } from "../../../../features/updates/client/w
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
+import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
 // 빠르면 GNB 배지가 누락될 수 있다. 짧은 지연 후 status를 1회만 재조회해 cold-start를 보정한다(폴링 아님).
@@ -254,11 +256,16 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
   useEffect(() => subscribeObjectiveActivityTracking(), []);
 
 
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
+  const serverBootAllowed = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
+
   useEffect(() => {
+    if (!serverBootAllowed) return undefined;
     // 부팅이 설정·매니페스트와 함께 시작한 약속이다. 여기서 다시 열면 같은 목록을 두 번 받는다.
     // 수화는 이 마운트 안에서만 한다 — 그리기 전에 플래그를 세우면 ready가 빈 프레임에 나간다.
     let cancelled = false;
-    const snapshots = startBootSnapshots();
+    const snapshots = startBootSnapshots(activeServer);
     // 온보딩·부트스트랩 판정은 사령관 목록과 전역 설정이 모두 닿은 뒤(실패 포함)에 1회 확정한다.
     // 어느 쪽이 먼저 끝나더라도 `state.bootstrapped`가 false에 갇히지 않도록 두 스토어를 모두 구독한다.
     let onboardingResolved = false;
@@ -289,23 +296,26 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
       hydrateGroups(groups);
     });
     refreshObserverStatus();
-    // 이 콘솔이 방금 재기동을 겪고 돌아온 것일 수 있다. 그 사실은 서버의 메모리가 아니라
-    // 워커가 남긴 기록에만 있으므로, 부팅 때 한 번 물어봐야 결과를 말할 수 있다.
-    hydrateUpdateProgress();
+    // 단독 App 마운트(ScreenRuntimeProvider 밖)에서는 여기서 직접 업데이트 진행을 수화하고,
+    // mountScreen 아래에서는 `core:boot` 등록 훅(`updates:progress`)이 서버당 1회 실행한다.
+    if (activeServer === null) hydrateUpdateProgress();
     // cold-start 보정: 서버 백그라운드 refresh 완료를 기다렸다가 한 번 더 읽어 배지를 채운다.
-    const recheckTimer = window.setTimeout(refreshObserverStatus, UPDATE_STATUS_RECHECK_DELAY_MS);
+    const recheckTimer = window.setTimeout(() => {
+      if (!activeServer || isServerBootAuthorized(activeServer)) refreshObserverStatus();
+    }, UPDATE_STATUS_RECHECK_DELAY_MS);
     return () => {
       cancelled = true;
       offCommodoreOnboarding();
       offSettingsOnboarding();
       window.clearTimeout(recheckTimer);
     };
-  }, []);
+  }, [activeServer, serverBootAllowed]);
 
   useEffect(() => {
+    if (!serverBootAllowed) return undefined;
     void requestReleaseNotes({ locale: releaseNotesLocale });
     return abortReleaseNotesFetch;
-  }, [releaseNotesLocale]);
+  }, [activeServer, releaseNotesLocale, serverBootAllowed]);
 
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null);
 

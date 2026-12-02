@@ -691,7 +691,7 @@ describe("mountScreen thin vertical slice", () => {
     popupRoot.remove();
   });
 
-  it("closes the previous server's SSE stream when switching between two open servers", async () => {
+  it("keeps each server's SSE stream alive across server switches, isolates background updates per server, and closes all streams on unmount", async () => {
     const makeConn = (id: string, label: string) => createFakeServerConnection({
       id,
       kind: id === "srv-a" ? "home" : "remote",
@@ -724,11 +724,39 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { betaBtn!.click(); });
     await flushUi();
 
-    expect(connA.openStreams.size).toBe(0);
+    // M1-나: Alpha의 core:sse 스트림은 전환 시 닫히지 않고 백그라운드 유지, Beta는 자기 1스트림을 연다.
+    expect(connA.openStreams.size).toBe(1);
     expect(connB.openStreams.size).toBe(1);
     expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-b");
 
+    // Beta가 활성인 동안 Alpha에 도착한 SSE 갱신은 Alpha 버킷에만 쌓이고 Beta 화면에는 비치지 않는다.
+    act(() => {
+      connA.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+        objectiveRecord: {
+          id: "bg-alpha-obj",
+          commodoreId: "c-a",
+          theaterId: "t-a",
+          title: "Background Alpha Task",
+          ts: { createdAt: 10, updatedAt: 10 },
+        },
+      }));
+    });
+    await flushUi();
+    expect(getState().objectiveRecords).toEqual([]);
+    expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).not.toContain("Background Alpha Task");
+
+    // Alpha로 되돌아가면 중복 SSE 열기 없이 백그라운드 갱신이 즉시 보인다.
+    const alphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
+      .find((btn) => btn.textContent?.includes("Alpha"));
+    expect(alphaBtn).not.toBeUndefined();
+    act(() => { alphaBtn!.click(); });
+    await flushUi();
+    expect(connA.openStreams.size).toBe(1);
+    expect(getState().objectiveRecords.map((rec) => rec.title)).toContain("Background Alpha Task");
+    expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).toContain("Background Alpha Task");
+
     unmountActive();
+    expect(connA.openStreams.size).toBe(0);
     expect(connB.openStreams.size).toBe(0);
   });
 

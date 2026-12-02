@@ -2,9 +2,11 @@ import { useSyncExternalStore } from "react";
 
 import type { PaneCloseContext, PaneMount, PaneOpenRequest, PaneRole } from "@fleet-console/protocol/features/workspace/shared/pane";
 import { createListenerSet } from "../../integration/listener-set.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { getTransitionalServer } from "../../runtime/transitional/index.js";
 
 /**
- * 표면에 서 있는 페인 인스턴스들.
+ * 표면에 서 있는 페인 인스턴스들(`core:pane`, 서버별 `ServerStore.retain` 분리).
  *
  * primary 페인은 보통 여기 없다 — 엔트리가 열리면 그 엔트리의 primary가 자동으로 선다. 다만
  * primary가 `replaceParams`로 주소를 얻었거나 팔레트·딥링크가 착지 params를 먼저 심은 뒤에는
@@ -13,6 +15,8 @@ import { createListenerSet } from "../../integration/listener-set.js";
  * keepAlive 페인은 닫혀도 목록에서 빠지지 않고 `visible: false`로 남는다. 그것이 PTY와 읽던
  * 자리를 지키는 방식이며, 지금 플러그인들이 portal parking·DOM relocate로 각자 하던 일이다.
  */
+
+export const PANE_STORE_RETAIN_KEY = "core:pane";
 
 export interface PaneInstance {
   readonly paneId: string;
@@ -29,23 +33,42 @@ interface PaneStoreState {
   readonly focusedPaneId: string | null;
 }
 
-let state: PaneStoreState = { rail: [], focusedPaneId: null };
+interface PaneStoreBucket {
+  state: PaneStoreState;
+  instanceSeq: number;
+}
+
+const EMPTY_PANE_STATE: PaneStoreState = { rail: [], focusedPaneId: null };
 const listeners = createListenerSet();
+const unboundBucket: PaneStoreBucket = { state: EMPTY_PANE_STATE, instanceSeq: 0 };
 
-// instanceId는 안정적이어야 한다 — 리렌더마다 새 값이면 React가 본문을 통째로 다시 마운트해
-// keepAlive의 목적이 사라진다. 단조 증가 카운터면 충분하고, 시각에 의존하지 않아 테스트에서도
-// 재현 가능하다.
-let instanceSeq = 0;
+function getBucket(targetStore?: ServerStore | null): PaneStoreBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<PaneStoreBucket>(
+    PANE_STORE_RETAIN_KEY,
+    () => ({ state: EMPTY_PANE_STATE, instanceSeq: 0 }),
+    (bucket) => {
+      bucket.state = EMPTY_PANE_STATE;
+      bucket.instanceSeq = 0;
+    },
+  );
+}
 
-function emit(next: PaneStoreState): void {
-  state = next;
+function emit(bucket: PaneStoreBucket, next: PaneStoreState): void {
+  bucket.state = next;
   listeners.emit();
 }
 
 export const subscribePaneStore = listeners.subscribe;
 
-export function getPaneStoreSnapshot(): PaneStoreState {
-  return state;
+/** 활성 서버 전환 시 구독자가 새 서버의 페인 상태를 즉시 읽도록 알린다. */
+export function notifyPaneStoreActiveServerChanged(): void {
+  listeners.emit();
+}
+
+export function getPaneStoreSnapshot(targetStore?: ServerStore | null): PaneStoreState {
+  return getBucket(targetStore).state;
 }
 
 /**
@@ -56,11 +79,13 @@ export function openPane(request: PaneOpenRequest, options: { readonly keepAlive
   const mount = request.mount ?? "rail";
   if (mount !== "rail") return; // 확대 표면은 expanded-surface 스토어가 소유한다.
 
+  const bucket = getBucket();
+  const state = bucket.state;
   const params = request.params ?? {};
   const existing = state.rail.find((instance) => instance.paneId === request.paneId);
 
   if (existing) {
-    emit({
+    emit(bucket, {
       rail: state.rail.map((instance) => (instance.paneId === request.paneId
         ? { ...instance, params, visible: true }
         : instance)),
@@ -69,15 +94,15 @@ export function openPane(request: PaneOpenRequest, options: { readonly keepAlive
     return;
   }
 
-  instanceSeq += 1;
+  bucket.instanceSeq += 1;
   const instance: PaneInstance = {
     paneId: request.paneId,
-    instanceId: `pane-${instanceSeq}`,
+    instanceId: `pane-${bucket.instanceSeq}`,
     params,
     mount,
     visible: true,
   };
-  emit({
+  emit(bucket, {
     rail: [...state.rail, instance],
     focusedPaneId: request.focus === false ? state.focusedPaneId : request.paneId,
   });
@@ -92,6 +117,8 @@ export function closePane(
   paneId: string,
   options: { readonly keepAlive?: boolean; readonly onClose?: (ctx: PaneCloseContext) => void } = {},
 ): void {
+  const bucket = getBucket();
+  const state = bucket.state;
   const target = state.rail.find((instance) => instance.paneId === paneId);
   if (!target) return;
 
@@ -99,7 +126,7 @@ export function closePane(
     ? state.rail.map((instance) => (instance.paneId === paneId ? { ...instance, visible: false } : instance))
     : state.rail.filter((instance) => instance.paneId !== paneId);
 
-  emit({
+  emit(bucket, {
     rail,
     focusedPaneId: state.focusedPaneId === paneId ? null : state.focusedPaneId,
   });
@@ -110,23 +137,13 @@ export function closePane(
 
 /**
  * 엔트리를 갈아탈 때 그 표면의 페인들을 정리한다. `keepAlive`를 선언한 것만 주차된 채 남는다.
- *
- * 판단 근거로 서술자 색인을 받는 이유는, 남길지를 정하는 것이 새로 선 엔트리가 아니라 그
- * 페인 자신이기 때문이다. 새 엔트리의 목록으로 거르면 떠나는 쪽이 지키던 상태가 사라진다.
- *
- * **부르는 쪽이 엔트리가 실제로 바뀐 순간만 고르는 것이 전제다.** 마운트마다 부르면 방금
- * 복원한 열이 그 순간 주차되고, 그것을 다시 세울 주체가 없다 — 페인을 연 것은 사용자의 한
- * 번뿐인 동작이었기 때문이다(실측: 새로고침 뒤 읽던 문서 열이 주차된 채로 남았다).
  */
 export function resetSurfacePanes(
   descriptors: ReadonlyMap<string, { readonly keepAlive?: boolean; readonly role?: string }>,
   arriving?: ReadonlySet<string>,
 ): void {
-  // 들어오는 엔트리의 **primary**는 정리 대상이 아니다 — 팔레트·딥링크가 표면을 열기 직전에
-  // 심어 둔 착지 params가 이 정리에 쓸려 나가면, 문을 연 손짓이 곧 그 착지를 지운다. primary는
-  // 표면과 수명을 같이하므로 params가 닫힘을 건너 남는 것은 폭 기억과 같은 연속성이다.
-  // detail은 면제하지 않는다: 닫힌 동안은 이 정리가 돌지 않아, 면제하면 keepAlive 없이 닫힌
-  // detail이 재열림에서 옛 params째 되살아난다(닫기=언마운트 계약 위반).
+  const bucket = getBucket();
+  const state = bucket.state;
   const exempt = (paneId: string) => arriving?.has(paneId) === true && descriptors.get(paneId)?.role === "primary";
   const rail = state.rail
     .filter((instance) => exempt(instance.paneId) || descriptors.get(instance.paneId)?.keepAlive === true)
@@ -136,43 +153,34 @@ export function resetSurfacePanes(
   const unchanged = rail.length === state.rail.length
     && rail.every((instance, index) => instance === state.rail[index]);
   if (unchanged && state.focusedPaneId === null) return;
-  emit({ rail, focusedPaneId: null });
+  emit(bucket, { rail, focusedPaneId: null });
 }
 
 /**
  * 같은 페인이 다른 대상으로 갈아탄다. **가시성은 건드리지 않는다.**
- *
- * 예전에는 `openPane`을 그대로 불렀는데, 그 경로는 존재하는 인스턴스를 `visible: true`로
- * 되살린다. 확대된 문서가 주소를 갱신할 때마다 레일에 주차돼 있던 같은 페인이 함께 튀어나와,
- * 한 페인의 두 사본이 서로 다른 주소를 들고 다투게 된다.
  */
 export function replacePaneParams(
   paneId: string,
   params: Readonly<Record<string, string>>,
   role: PaneRole,
 ): void {
+  const bucket = getBucket();
+  const state = bucket.state;
   const target = state.rail.find((instance) => instance.paneId === paneId);
   if (target) {
     if (sameParams(target.params, params)) return;
-    emit({
+    emit(bucket, {
       ...state,
       rail: state.rail.map((instance) => (instance.paneId === paneId ? { ...instance, params } : instance)),
     });
     return;
   }
 
-  // missing target은 자동 primary 외에도 이미 닫힌 detail의 늦은 콜백에서 생긴다. 후자를
-  // 되살리면 닫기 계약이 뒤집히므로, 호출한 서술자가 primary라고 말한 경로만 씨앗을 만든다.
   if (role !== "primary") return;
 
-  // primary는 엔트리와 함께 자동으로 서서 평소 스토어 인스턴스가 없다. 그 본문이 자기 주소를
-  // 갈아탈 때 무시하면(설정 섹션 칩이 대표 사례) ctx.params가 영원히 빈 값에 머문다. 주소를
-  // 처음 얻는 순간에만 인스턴스를 심고, RailSurface가 이를 자동 primary의 params로 합친다.
-  emit({
+  emit(bucket, {
     rail: [...state.rail, {
       paneId,
-      // RailSurface가 인스턴스 없는 자동 primary에 쓰던 값과 같아야 첫 주소 변경이 본문을
-      // 재마운트하지 않는다. 설정 검색어처럼 섹션 밖의 primary-로컬 상태도 그대로 남아야 한다.
       instanceId: `pane-primary-${paneId}`,
       params,
       mount: "rail",
@@ -189,8 +197,10 @@ function sameParams(a: Readonly<Record<string, string>>, b: Readonly<Record<stri
 }
 
 export function focusPane(paneId: string): void {
+  const bucket = getBucket();
+  const state = bucket.state;
   if (state.focusedPaneId === paneId) return;
-  emit({ ...state, focusedPaneId: paneId });
+  emit(bucket, { ...state, focusedPaneId: paneId });
 }
 
 export function useRailPanes(): readonly PaneInstance[] {
@@ -207,6 +217,9 @@ export function useFocusedPaneId(): string | null {
 
 /** 테스트 전용 — 모듈 스코프 상태를 초기화한다. */
 export function __resetPaneStoreForTests(): void {
-  state = { rail: [], focusedPaneId: null };
-  instanceSeq = 0;
+  const active = getBucket();
+  active.state = EMPTY_PANE_STATE;
+  active.instanceSeq = 0;
+  unboundBucket.state = EMPTY_PANE_STATE;
+  unboundBucket.instanceSeq = 0;
 }

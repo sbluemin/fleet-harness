@@ -2,22 +2,23 @@ import { useSyncExternalStore } from "react";
 
 import type { ExpandedSurfaceCloseContext, ExpandedSurfaceOpenRequest } from "@fleet-console/protocol/features/workspace/shared/expanded-surface";
 import { createListenerSet } from "../../integration/listener-set.js";
+import type { KeyValueStore } from "../../runtime/screen-storage.js";
+import type { ServerStore } from "../../runtime/server-store.js";
+import { getTransitionalServer } from "../../runtime/transitional/index.js";
 
 /**
- * 확대 표면 스토어 — 열린 페인의 순서 있는 목록과 폭 가중치를 소유한다.
+ * 확대 표면 스토어(`core:expanded-surface`, 서버별 `ServerStore.retain` 분리) — 열린 페인의 순서 있는 목록과 폭 가중치를 소유한다.
  *
  * 데스크톱 대화 화면에서는 이 목록이 아니라 **대화별 도구 작업대**가 표면을 세운다: 대화 칸이 서 있는 동안
  * `bindExpandedSurfaceHost`로 작업대를 묶으면 열기·닫기·조회가 모두 그 대화의 도구 칸으로 간다(공개 `surfaces` 능력의
  * 모양은 그대로다). 묶인 호스트가 없을 때(폰 배치·대화 화면이 내려간 동안)만 아래 목록이 쓰인다 — 그 사이 열린 표면은
  * 호스트가 다시 묶일 때 `takeUnhostedExpandedSurfaces`로 넘겨받는다.
  *
- * 같은 탭에서 콘솔을 오가도 열어 둔 자리를 잃지 않도록 sessionStorage에 보관한다.
- * 탭과 origin이 저장 경계이며 durable state나 앱 재시작 복원을 구현하지 않는다.
- * 표면 본문이 소유하는 draft·스크롤 등은 저장하지 않는다.
- *
- * 페인 개수에 상한이 없다. 좁아지는 것은 분할선 드래그의 최소폭 클램프가 막고,
- * 그 클램프는 픽셀을 아는 레이어가 적용한다(스토어는 가중치만 안다).
+ * 활성 `ServerStore`가 묶여 있으면 `serverStore.sessionStorage`(`c:<id>:...`)에 서버별로 분리 저장한다.
  */
+
+export const EXPANDED_SURFACE_RETAIN_KEY = "core:expanded-surface";
+
 export interface ExpandedSurfaceInstance {
   readonly instanceId: string;
   readonly surfaceId: string;
@@ -33,17 +34,20 @@ export interface ExpandedSurfaceState {
 
 type Listener = () => void;
 
-const EMPTY: ExpandedSurfaceState = { instances: [], focusedInstanceId: null };
+interface ExpandedSurfaceBucket {
+  state: ExpandedSurfaceState;
+  instanceSeq: number;
+  readonly sessionStore: KeyValueStore | null;
+}
 
+const EMPTY: ExpandedSurfaceState = { instances: [], focusedInstanceId: null };
 const SESSION_KEY = "fleet.console.expanded-surfaces.v1";
 const listeners = createListenerSet();
-let state: ExpandedSurfaceState = readSession();
-let instanceSeq = 0;
 
-function readSession(): ExpandedSurfaceState {
-  if (typeof window === "undefined") return EMPTY;
+function parseSessionRaw(rawText: string | null): ExpandedSurfaceState {
+  if (!rawText) return EMPTY;
   try {
-    const raw: unknown = JSON.parse(window.sessionStorage.getItem(SESSION_KEY) ?? "null");
+    const raw: unknown = JSON.parse(rawText);
     if (!isRecord(raw) || !Array.isArray(raw.instances)) return EMPTY;
     const instances: ExpandedSurfaceInstance[] = [];
     const ids = new Set<string>();
@@ -59,8 +63,34 @@ function readSession(): ExpandedSurfaceState {
       ? raw.focusedInstanceId : null;
     return { instances, focusedInstanceId };
   } catch {
-    // 저장이 막혔거나 이전 탭 데이터가 손상되어도 표면을 여는 기능은 메모리로 계속 동작한다.
     return EMPTY;
+  }
+}
+
+function readWindowSession(): ExpandedSurfaceState {
+  if (typeof window === "undefined") return EMPTY;
+  try {
+    return parseSessionRaw(window.sessionStorage.getItem(SESSION_KEY));
+  } catch {
+    return EMPTY;
+  }
+}
+
+function writeBucketSession(bucket: ExpandedSurfaceBucket): void {
+  if (bucket.sessionStore) {
+    try {
+      bucket.sessionStore.set(SESSION_KEY, bucket.state.instances.length === 0 ? null : JSON.stringify(bucket.state));
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  if (typeof window === "undefined") return;
+  try {
+    if (bucket.state.instances.length === 0) window.sessionStorage.removeItem(SESSION_KEY);
+    else window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(bucket.state));
+  } catch {
+    // 탭 저장소를 사용할 수 없는 환경에서도 현재 페이지의 상태는 유지한다.
   }
 }
 
@@ -68,23 +98,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function writeSession(): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (state.instances.length === 0) window.sessionStorage.removeItem(SESSION_KEY);
-    else window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(state));
-  } catch {
-    // 탭 저장소를 사용할 수 없는 환경에서도 현재 페이지의 상태는 유지한다.
-  }
+const unboundBucket: ExpandedSurfaceBucket = {
+  state: readWindowSession(),
+  instanceSeq: 0,
+  sessionStore: null,
+};
+
+function getBucket(targetStore?: ServerStore | null): ExpandedSurfaceBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<ExpandedSurfaceBucket>(
+    EXPANDED_SURFACE_RETAIN_KEY,
+    () => ({
+      state: parseSessionRaw(store.sessionStorage.get(SESSION_KEY)),
+      instanceSeq: 0,
+      sessionStore: store.sessionStorage,
+    }),
+    (bucket) => {
+      bucket.state = EMPTY;
+      bucket.instanceSeq = 0;
+    },
+  );
 }
 
-/**
- * 닫힘 통보를 배달할 곳. 스토어는 서술자를 모르므로(레이어가 레지스트리에서 조회한다)
- * 호스트가 한 번 묶어 준다. 닫기 경로는 여럿인데 통보는 하나여야 하기 때문에, 레이어의
- * 렌더 주기가 아니라 스토어의 닫기 지점에서 부른다.
- */
 type CloseNotifier = (ctx: ExpandedSurfaceCloseContext) => void;
-
 let notifyClosed: CloseNotifier = () => undefined;
 
 export function bindExpandedSurfaceCloseNotifier(notifier: CloseNotifier): void {
@@ -93,7 +130,6 @@ export function bindExpandedSurfaceCloseNotifier(notifier: CloseNotifier): void 
 
 function announceClosed(instances: readonly ExpandedSurfaceInstance[]): void {
   for (const instance of instances) {
-    // 한 표면의 실패가 나머지 페인의 통보를 삼키지 않게 한다.
     try {
       notifyClosed({ surfaceId: instance.surfaceId, instanceId: instance.instanceId, params: instance.params });
     } catch (error) {
@@ -102,10 +138,6 @@ function announceClosed(instances: readonly ExpandedSurfaceInstance[]): void {
   }
 }
 
-/**
- * 표면을 대신 세우는 호스트 — 데스크톱 대화 칸의 도구 작업대. `state`는 지금 보이는 대화의 표면 칸만 담고, 같은 상태에는
- * 같은 객체를 돌려준다(useSyncExternalStore 스냅숏).
- */
 export interface ExpandedSurfaceHost {
   readonly state: () => ExpandedSurfaceState;
   readonly isShown: (surfaceId: string) => boolean;
@@ -124,6 +156,11 @@ let host: ExpandedSurfaceHost | null = null;
 let releaseHost: (() => void) | null = null;
 
 function notifyListeners(): void {
+  listeners.emit();
+}
+
+/** 활성 서버 전환 시 구독자가 새 서버의 확대 표면 상태를 읽도록 깨운다. */
+export function notifyExpandedSurfacesActiveServerChanged(): void {
   listeners.emit();
 }
 
@@ -148,9 +185,10 @@ export function bindExpandedSurfaceHost(next: ExpandedSurfaceHost): () => void {
  * 호스트가 없는 동안 이 목록에 열린 표면을 넘겨준다 — 넘긴 것은 목록에서 빠지되 닫힘 통보는 보내지 않는다(자리를 옮길 뿐이다).
  */
 export function takeUnhostedExpandedSurfaces(): readonly ExpandedSurfaceInstance[] {
-  const taken = state.instances;
+  const bucket = getBucket();
+  const taken = bucket.state.instances;
   if (taken.length === 0) return taken;
-  setState(EMPTY);
+  setBucketState(bucket, EMPTY);
   return taken;
 }
 
@@ -167,35 +205,32 @@ export function announceExpandedSurfacesClosed(instances: readonly ExpandedSurfa
 
 export const subscribeExpandedSurfaces = listeners.subscribe;
 
-export function getExpandedSurfaceState(): ExpandedSurfaceState {
-  return host ? host.state() : state;
+export function getExpandedSurfaceState(targetStore?: ServerStore | null): ExpandedSurfaceState {
+  if (targetStore !== undefined) return getBucket(targetStore).state;
+  return host ? host.state() : getBucket().state;
 }
 
 export function isExpandedSurfaceShown(surfaceId: string): boolean {
-  return host ? host.isShown(surfaceId) : state.instances.some((instance) => instance.surfaceId === surfaceId);
+  return host ? host.isShown(surfaceId) : getBucket().state.instances.some((instance) => instance.surfaceId === surfaceId);
 }
 
-function setState(next: ExpandedSurfaceState): void {
-  if (next === state) return;
-  state = next;
-  writeSession();
+function setBucketState(bucket: ExpandedSurfaceBucket, next: ExpandedSurfaceState): void {
+  if (next === bucket.state) return;
+  bucket.state = next;
+  writeBucketSession(bucket);
   listeners.emit();
 }
 
-/**
- * 대화를 드러낸다 — 이동(「이 Objective 으로」)이 부른다. 데스크톱 도구 작업대는 펼친 칸을 접고(칸은 닫지 않는다), 호스트가 없는
- * 폰 배치는 할 일이 없다(도구 시트·목적지 화면은 이동이 스스로 걷는다).
- */
 export function stowExpandedSurfaces(): void {
   host?.reveal();
 }
 
-function nextInstanceId(surfaceId: string): string {
+function nextInstanceId(bucket: ExpandedSurfaceBucket, surfaceId: string): string {
   let id: string;
   do {
-    instanceSeq += 1;
-    id = `${surfaceId}#${instanceSeq}`;
-  } while (state.instances.some((instance) => instance.instanceId === id));
+    bucket.instanceSeq += 1;
+    id = `${surfaceId}#${bucket.instanceSeq}`;
+  } while (bucket.state.instances.some((instance) => instance.instanceId === id));
   return id;
 }
 
@@ -209,15 +244,10 @@ function sameParams(
   return aKeys.every((key) => a[key] === b[key]);
 }
 
-/**
- * 표면을 연다.
- *
- * 기본은 `"reuse"`다 — 같은 표면이 이미 페인을 차지하고 있으면 새 페인을 만들지 않고
- * 그 페인의 문서만 갈아탄다. 문서를 옮길 때마다 페인이 늘어나면 사용자가 닫아야 할
- * 창만 쌓인다. 나란히 두고 비교하려는 의도는 `"split"`으로 명시해야 한다.
- */
 export function openExpandedSurface(request: ExpandedSurfaceOpenRequest): string {
   if (host) return host.open(request);
+  const bucket = getBucket();
+  const state = bucket.state;
   const params = request.params ?? {};
   const mode = request.mode ?? "reuse";
 
@@ -226,10 +256,8 @@ export function openExpandedSurface(request: ExpandedSurfaceOpenRequest): string
     if (existing) {
       const paramsChanged = !sameParams(existing.params, params);
       const focusChanged = state.focusedInstanceId !== existing.instanceId;
-      // 이미 그 문서를 그 페인에서 보고 있으면 상태를 새로 만들지 않는다 — 새 객체를
-      // 흘리면 아무것도 바뀌지 않았는데 모든 페인이 다시 그려진다.
       if (!paramsChanged && !focusChanged) return existing.instanceId;
-      setState({
+      setBucketState(bucket, {
         instances: paramsChanged
           ? state.instances.map((instance) =>
               instance.instanceId === existing.instanceId ? { ...instance, params } : instance,
@@ -241,9 +269,7 @@ export function openExpandedSurface(request: ExpandedSurfaceOpenRequest): string
     }
   }
 
-  const instanceId = nextInstanceId(request.surfaceId);
-  // 새 페인은 현재 페인들의 평균 몫을 갖고 들어온다 — 사용자가 넓혀 둔 비율을
-  // 신규 진입이 리셋하지 않도록.
+  const instanceId = nextInstanceId(bucket, request.surfaceId);
   const weight = averageWeight(state.instances);
   const instance: ExpandedSurfaceInstance = {
     instanceId,
@@ -259,7 +285,7 @@ export function openExpandedSurface(request: ExpandedSurfaceOpenRequest): string
       : Math.max(0, Math.min(instances.length, Math.trunc((request.paneIndex ?? request.slotIndex)!)));
   instances.splice(at, 0, instance);
 
-  setState({ instances, focusedInstanceId: instanceId });
+  setBucketState(bucket, { instances, focusedInstanceId: instanceId });
   return instanceId;
 }
 
@@ -271,46 +297,52 @@ function averageWeight(instances: readonly ExpandedSurfaceInstance[]): number {
 
 export function closeExpandedSurface(instanceId: string): void {
   if (host) { host.close(instanceId); return; }
+  const bucket = getBucket();
+  const state = bucket.state;
   const index = state.instances.findIndex((instance) => instance.instanceId === instanceId);
   if (index === -1) return;
   const instances = state.instances.filter((instance) => instance.instanceId !== instanceId);
 
   let focusedInstanceId = state.focusedInstanceId;
   if (focusedInstanceId === instanceId) {
-    // 닫은 자리를 이웃이 물려받는다 — 오른쪽 우선, 없으면 왼쪽.
     const heir = instances[index] ?? instances[index - 1] ?? null;
     focusedInstanceId = heir?.instanceId ?? null;
   }
 
   const closed = state.instances[index];
-  setState({ instances, focusedInstanceId });
-  // 상태를 먼저 확정하고 통보한다 — 통보를 받은 쪽이 스토어를 다시 읽어도 이미 닫힌 뒤다.
+  setBucketState(bucket, { instances, focusedInstanceId });
   if (closed) announceClosed([closed]);
 }
 
 export function closeExpandedSurfacesOf(surfaceId: string): void {
   if (host) { host.closeOf(surfaceId); return; }
+  const bucket = getBucket();
+  const state = bucket.state;
   const closed = state.instances.filter((instance) => instance.surfaceId === surfaceId);
   if (closed.length === 0) return;
   const instances = state.instances.filter((instance) => instance.surfaceId !== surfaceId);
   const stillOpen = instances.some((instance) => instance.instanceId === state.focusedInstanceId);
-  setState({ instances, focusedInstanceId: stillOpen ? state.focusedInstanceId : instances[0]?.instanceId ?? null });
+  setBucketState(bucket, { instances, focusedInstanceId: stillOpen ? state.focusedInstanceId : instances[0]?.instanceId ?? null });
   announceClosed(closed);
 }
 
 export function closeAllExpandedSurfaces(): void {
   if (host) { host.closeAll(); return; }
+  const bucket = getBucket();
+  const state = bucket.state;
   if (state.instances.length === 0) return;
   const closed = state.instances;
-  setState(EMPTY);
+  setBucketState(bucket, EMPTY);
   announceClosed(closed);
 }
 
 export function focusExpandedSurface(instanceId: string): void {
   if (host) { host.focus(instanceId); return; }
+  const bucket = getBucket();
+  const state = bucket.state;
   if (state.focusedInstanceId === instanceId) return;
   if (!state.instances.some((instance) => instance.instanceId === instanceId)) return;
-  setState({ ...state, focusedInstanceId: instanceId });
+  setBucketState(bucket, { ...state, focusedInstanceId: instanceId });
 }
 
 export function replaceExpandedSurfaceParams(
@@ -318,9 +350,11 @@ export function replaceExpandedSurfaceParams(
   params: Readonly<Record<string, string>>,
 ): void {
   if (host) { host.replaceParams(instanceId, params); return; }
+  const bucket = getBucket();
+  const state = bucket.state;
   const target = state.instances.find((instance) => instance.instanceId === instanceId);
   if (!target || sameParams(target.params, params)) return;
-  setState({
+  setBucketState(bucket, {
     ...state,
     instances: state.instances.map((instance) =>
       instance.instanceId === instanceId ? { ...instance, params } : instance,
@@ -328,11 +362,9 @@ export function replaceExpandedSurfaceParams(
   });
 }
 
-/**
- * 분할선 드래그의 착지점. 레이어가 픽셀을 재고 최소폭을 클램프한 뒤, 결과 가중치를
- * 통째로 넘긴다 — 스토어는 순서만 맞으면 값을 검증하지 않는다.
- */
 export function setExpandedSurfaceWeights(weights: readonly number[]): void {
+  const bucket = getBucket();
+  const state = bucket.state;
   if (weights.length !== state.instances.length) return;
   let changed = false;
   const instances = state.instances.map((instance, index) => {
@@ -343,7 +375,7 @@ export function setExpandedSurfaceWeights(weights: readonly number[]): void {
     return { ...instance, weight };
   });
   if (!changed) return;
-  setState({ ...state, instances });
+  setBucketState(bucket, { ...state, instances });
 }
 
 /** 열려 있는 페인 중 focus 대상의 인덱스. 없으면 -1. */
@@ -363,18 +395,20 @@ export function focusExpandedSurfaceByIndex(index: number): void {
 export function useExpandedSurfaces(): ExpandedSurfaceState {
   return useSyncExternalStore(
     subscribeExpandedSurfaces,
-    getExpandedSurfaceState,
-    getExpandedSurfaceState,
+    () => getExpandedSurfaceState(),
+    () => getExpandedSurfaceState(),
   );
 }
 
 /** 테스트 전용 — 모듈 싱글턴을 초기 상태로 되돌린다. */
 export function resetExpandedSurfacesForTest(): void {
-  state = EMPTY;
-  instanceSeq = 0;
+  const active = getBucket();
+  active.state = EMPTY;
+  active.instanceSeq = 0;
+  unboundBucket.state = EMPTY;
+  unboundBucket.instanceSeq = 0;
   releaseHost?.();
   host = null;
   listeners.clear();
-  // 배달부도 함께 푼다 — 남겨 두면 앞 테스트의 표면이 뒤 테스트의 닫기를 받는다.
   notifyClosed = () => undefined;
 }
