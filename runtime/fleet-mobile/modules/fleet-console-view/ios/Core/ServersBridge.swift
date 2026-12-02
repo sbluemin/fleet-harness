@@ -143,6 +143,24 @@ public enum ServersBridge {
       + "window.dispatchEvent(new CustomEvent(\"\(lifecycleEvent)\", { detail: d })); })();"
   }
 
+  /// 규격 4.3절 `add` 실패 사유의 닫힌 집합(10종). 표 밖의 코드는 `unreachable`로 정규화한다.
+  public static let allowedAddReasons: Set<String> = [
+    "pairing_target_invalid",
+    "pin_mismatch",
+    "unreachable",
+    "remote_link_rejected",
+    "host_mismatch",
+    "paired_device_limit",
+    "too_many_attempts",
+    "busy",
+    "remote_link_cookie_failed",
+    "remote_target_persist_failed",
+  ]
+
+  public static func normalizeAddReason(_ reason: String) -> String {
+    allowedAddReasons.contains(reason) ? reason : "unreachable"
+  }
+
   /// 규격 4.2절: OS 딥링크 추가/재페어링 결과를 `fleet-mobile-link-result`로 문서에 알린다.
   /// 링크 원문·페어링 토큰·원격 출처는 절대 싣지 않으며 window.* 전역을 두지 않는다.
   public static func linkResultEventScript(_ event: OsLinkResultEvent, gatewayOrigin: String) -> String? {
@@ -158,9 +176,11 @@ public enum ServersBridge {
       payload["id"] = id
     case .failed(let reason, let retryAfterSeconds):
       guard !reason.isEmpty else { return nil }
+      let normalized = normalizeAddReason(reason)
       payload["ok"] = false
-      payload["reason"] = reason
-      if let retryAfterSeconds, retryAfterSeconds > 0 {
+      payload["reason"] = normalized
+      if (normalized == "too_many_attempts" || normalized == "busy"),
+         let retryAfterSeconds, retryAfterSeconds > 0 {
         payload["retryAfterSeconds"] = retryAfterSeconds
       }
     }
@@ -193,15 +213,19 @@ public struct OsLinkResultEvent: Equatable, Sendable {
 
 /// 규격 4.2절 `fleet-mobile-link-result` 발행·보관 상태기.
 /// - 뷰 생애마다 `seq`를 1부터 단조 증가시킨다.
-/// - 문서 `ready` 전에 끝난 결과는 가장 마지막 하나만 보관했다가 `ready` 직후 한 번 꺼내 발행한다.
+/// - 문서 `ready` 전에 끝난 결과는 끝난 순서대로 최대 4개까지 보관했다가 `ready` 직후 `seq` 순으로 모두 발행하고 비운다.
+/// - 4개를 넘으면 가장 오래된 실패부터 버리고, 실패가 없으면 가장 오래된 항목을 버린다(성공이 실패에 덮이지 않게).
+/// - 문서 재적재(웹 콘텐츠 프로세스 복구) 때는 보관분을 남기고 `ready`를 다시 기다린다.
 /// - `ready` 이후 결과는 즉시 돌려준다.
-/// - 뷰 분리/종료(`clear`) 시 보관분과 이후 발행을 비운다.
+/// - 뷰 분리/종료(`clear`) 시에만 보관분을 비우고 닫는다.
 public final class OsLinkResultBuffer: @unchecked Sendable {
+  public static let maxBuffered = 4
+
   private let lock = NSLock()
   private var nextSeq = 0
   private var documentReady = false
   private var closed = false
-  private var pending: OsLinkResultEvent?
+  private var pending: [OsLinkResultEvent] = []
 
   public init() {}
 
@@ -213,37 +237,47 @@ public final class OsLinkResultBuffer: @unchecked Sendable {
     if documentReady {
       return event
     }
-    pending = event
+    pending.append(event)
+    if pending.count > Self.maxBuffered {
+      if let oldestFailureIndex = pending.firstIndex(where: {
+        if case .failed = $0.result { return true }
+        return false
+      }) {
+        pending.remove(at: oldestFailureIndex)
+      } else {
+        pending.removeFirst()
+      }
+    }
     return nil
   }
 
-  /// 문서가 `ready`를 보낸 직후 호출한다. 보관 중이던 마지막 결과(있으면)를 꺼내 비운다.
-  public func markDocumentReady() -> OsLinkResultEvent? {
+  /// 문서가 `ready`를 보낸 직후 호출한다. 보관 중이던 결과를 `seq` 순으로 모두 꺼내 비운다.
+  public func markDocumentReady() -> [OsLinkResultEvent] {
     lock.lock(); defer { lock.unlock() }
-    if closed { return nil }
+    if closed { return [] }
     documentReady = true
     let out = pending
-    pending = nil
+    pending.removeAll()
     return out
   }
 
-  /// 문서 재적재/커밋 시 `ready` 상태를 되돌린다(차가운 시작 보관분은 유지해 `ready` 뒤 전달).
+  /// 문서 재적재/커밋 시 보관분은 남기고 `ready`를 다시 기다린다.
   public func markDocumentUnready() {
     lock.lock()
     documentReady = false
     lock.unlock()
   }
 
-  /// 뷰 분리·종료 시 보관분을 비우고 닫는다.
+  /// 뷰 분리·종료 시에만 보관분을 비우고 닫는다.
   public func clear() {
     lock.lock()
     closed = true
     documentReady = false
-    pending = nil
+    pending.removeAll()
     lock.unlock()
   }
 
-  func pendingForTesting() -> OsLinkResultEvent? {
+  func pendingForTesting() -> [OsLinkResultEvent] {
     lock.lock(); defer { lock.unlock() }
     return pending
   }

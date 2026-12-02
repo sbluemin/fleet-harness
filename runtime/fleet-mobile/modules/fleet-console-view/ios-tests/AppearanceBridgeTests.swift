@@ -51,14 +51,20 @@ final class AppearanceBridgeTests: XCTestCase {
     let accept = { (body: String) in
       AppearanceBridge.accept(fromCommittedView: true, isMainFrame: true, fromGatewayOrigin: true, body: body)
     }
-    // colors
+    // colors (전체 9키 및 surfaces 생략 부분 5키 모두 허용, 잘못된 hex·여분 키 거절)
     let colorsBody = ##"{"v":1,"type":"colors","scheme":"dark","background":"#111111","foreground":"#ffffff","bg":"#101010","bgDeep":"#080808","surface":"#202020","scrim":"#00000080"}"##
     XCTAssertEqual(accept(colorsBody), .colors(ShellColors(
       scheme: "dark", background: "#111111", foreground: "#ffffff",
       bg: "#101010", bgDeep: "#080808", surface: "#202020", scrim: "#00000080"
     )))
+    let partialColorsBody = ##"{"v":1,"type":"colors","scheme":"light","background":"#ffffff","foreground":"#111111"}"##
+    XCTAssertEqual(accept(partialColorsBody), .colors(ShellColors(
+      scheme: "light", background: "#ffffff", foreground: "#111111"
+    )))
     XCTAssertNil(accept(##"{"v":1,"type":"colors","scheme":"sepia","background":"#111111","foreground":"#ffffff","bg":"#101010","bgDeep":"#080808","surface":"#202020","scrim":"#000000"}"##))
     XCTAssertNil(accept(##"{"v":1,"type":"colors","scheme":"dark","background":"red","foreground":"#ffffff","bg":"#101010","bgDeep":"#080808","surface":"#202020","scrim":"#000000"}"##))
+    XCTAssertNil(accept(##"{"v":1,"type":"colors","scheme":"dark","background":"#111111","foreground":"#ffffff","scrim":"bad"}"##))
+    XCTAssertNil(accept(##"{"v":1,"type":"colors","scheme":"dark","background":"#111111","foreground":"#ffffff","extra":"#000000"}"##))
 
     // store
     XCTAssertEqual(accept(#"{"v":1,"type":"store","key":"fleet.k","value":"val"}"#), .store(key: "fleet.k", value: "val"))
@@ -173,62 +179,92 @@ final class AppearanceBridgeTests: XCTestCase {
     XCTAssertNil(ServersBridge.lifecycleEventScript(type: "", gatewayOrigin: "https://127.0.0.1:41234"))
   }
 
-  /// 규격 4.2절 `fleet-mobile-link-result`: 모양·seq 단조 증가·ready 전 마지막 1건 보관·분리 시 비움·비밀 비노출.
+  /// 규격 4.2절 `fleet-mobile-link-result`: 모양·seq 단조 증가·ready 전 최대 4건 보관(초과 시 가장 오래된 실패부터 버림)·
+  /// 재적재 시 보관 유지·분리 시 비움·닫힌 10종 사유 집합 정규화·비밀 비노출.
   func testOsLinkResultEventScriptAndPreReadyBuffer() throws {
     let origin = "https://127.0.0.1:41234"
     let buffer = OsLinkResultBuffer()
 
-    // ready 전 두 건이 끝나면 마지막 1건만 보관하고 seq는 1, 2로 단조 증가한다.
+    // ready 전 5건이 끝나면(성공·실패 섞임) 가장 오래된 실패(seq=2)를 버리고 나머지 4건을 seq 순으로 보관한다.
+    XCTAssertNil(buffer.submit(.ok(id: "srv-1")))
     XCTAssertNil(buffer.submit(.failed(reason: "too_many_attempts", retryAfterSeconds: 30)))
-    XCTAssertEqual(buffer.pendingForTesting()?.seq, 1)
-    XCTAssertNil(buffer.submit(.ok(id: "srv-abc-123")))
-    XCTAssertEqual(buffer.pendingForTesting()?.seq, 2)
+    XCTAssertNil(buffer.submit(.ok(id: "srv-3")))
+    XCTAssertNil(buffer.submit(.failed(reason: "pin_mismatch", retryAfterSeconds: nil)))
+    XCTAssertNil(buffer.submit(.ok(id: "srv-5")))
+    XCTAssertEqual(buffer.pendingForTesting().map(\.seq), [1, 3, 4, 5])
 
-    // 커밋(unready)은 차가운 시작 보관분을 지우지 않는다.
+    // 문서 재적재/커밋(unready)은 보관분을 지우지 않고 유지한다.
     buffer.markDocumentUnready()
-    XCTAssertEqual(buffer.pendingForTesting()?.seq, 2)
+    XCTAssertEqual(buffer.pendingForTesting().map(\.seq), [1, 3, 4, 5])
 
-    // ready 직후 마지막 1건을 한 번 꺼내고 비운다.
-    let flushed = try XCTUnwrap(buffer.markDocumentReady())
-    XCTAssertEqual(flushed, OsLinkResultEvent(result: .ok(id: "srv-abc-123"), seq: 2))
-    XCTAssertNil(buffer.pendingForTesting())
+    // ready 직후 보관된 4건을 seq 순으로 모두 꺼내고 비운다.
+    let flushed = buffer.markDocumentReady()
+    XCTAssertEqual(flushed, [
+      OsLinkResultEvent(result: .ok(id: "srv-1"), seq: 1),
+      OsLinkResultEvent(result: .ok(id: "srv-3"), seq: 3),
+      OsLinkResultEvent(result: .failed(reason: "pin_mismatch", retryAfterSeconds: nil), seq: 4),
+      OsLinkResultEvent(result: .ok(id: "srv-5"), seq: 5),
+    ])
+    XCTAssertTrue(buffer.pendingForTesting().isEmpty)
 
-    let okScript = try XCTUnwrap(ServersBridge.linkResultEventScript(flushed, gatewayOrigin: origin))
+    let okScript = try XCTUnwrap(ServersBridge.linkResultEventScript(flushed[0], gatewayOrigin: origin))
     XCTAssertTrue(okScript.contains("fleet-mobile-link-result"))
     XCTAssertTrue(okScript.contains(origin))
-    XCTAssertTrue(okScript.contains("\\\"id\\\":\\\"srv-abc-123\\\""))
+    XCTAssertTrue(okScript.contains("\\\"id\\\":\\\"srv-1\\\""))
     XCTAssertTrue(okScript.contains("\\\"ok\\\":true"))
-    XCTAssertTrue(okScript.contains("\\\"seq\\\":2"))
+    XCTAssertTrue(okScript.contains("\\\"seq\\\":1"))
     XCTAssertTrue(okScript.contains("\\\"v\\\":1"))
     XCTAssertFalse(okScript.contains("__fleetMobile"))
 
-    // ready 이후 실패 결과(같은 사유 반복 포함)는 즉시 반환되고 seq가 증가한다.
+    // ready 이후 실패 결과(같은 사유 반복 포함)는 즉시 반환되고 seq가 계속 증가한다.
     let fail1 = try XCTUnwrap(buffer.submit(.failed(reason: "too_many_attempts", retryAfterSeconds: 45)))
     let fail2 = try XCTUnwrap(buffer.submit(.failed(reason: "pin_mismatch", retryAfterSeconds: nil)))
-    XCTAssertEqual(fail1.seq, 3)
-    XCTAssertEqual(fail2.seq, 4)
+    XCTAssertEqual(fail1.seq, 6)
+    XCTAssertEqual(fail2.seq, 7)
 
     let fail1Script = try XCTUnwrap(ServersBridge.linkResultEventScript(fail1, gatewayOrigin: origin))
     XCTAssertTrue(fail1Script.contains("\\\"ok\\\":false"))
     XCTAssertTrue(fail1Script.contains("\\\"reason\\\":\\\"too_many_attempts\\\""))
     XCTAssertTrue(fail1Script.contains("\\\"retryAfterSeconds\\\":45"))
-    XCTAssertTrue(fail1Script.contains("\\\"seq\\\":3"))
+    XCTAssertTrue(fail1Script.contains("\\\"seq\\\":6"))
 
     let fail2Script = try XCTUnwrap(ServersBridge.linkResultEventScript(fail2, gatewayOrigin: origin))
     XCTAssertTrue(fail2Script.contains("\\\"reason\\\":\\\"pin_mismatch\\\""))
     XCTAssertFalse(fail2Script.contains("retryAfterSeconds"))
 
-    // 잘못된 id/빈 reason은 거부한다.
-    XCTAssertNil(ServersBridge.linkResultEventScript(OsLinkResultEvent(result: .ok(id: "bad id!"), seq: 5), gatewayOrigin: origin))
-    XCTAssertNil(ServersBridge.linkResultEventScript(OsLinkResultEvent(result: .failed(reason: "", retryAfterSeconds: nil), seq: 6), gatewayOrigin: origin))
+    // 닫힌 10종 표 밖의 내부/서버 코드는 unreachable로 정규화되고 retryAfterSeconds를 싣지 않는다.
+    let unknownFailScript = try XCTUnwrap(ServersBridge.linkResultEventScript(
+      OsLinkResultEvent(result: .failed(reason: "remote_link_redirect_refused", retryAfterSeconds: 99), seq: 8),
+      gatewayOrigin: origin
+    ))
+    XCTAssertTrue(unknownFailScript.contains("\\\"reason\\\":\\\"unreachable\\\""))
+    XCTAssertFalse(unknownFailScript.contains("remote_link_redirect_refused"))
+    XCTAssertFalse(unknownFailScript.contains("retryAfterSeconds"))
 
-    // 뷰 분리/종료(clear) 시 보관분을 비우고 이후 발행을 막는다.
+    // 재적재(웹 콘텐츠 프로세스 복구) 중 도착한 결과는 다시 보관됐다가 다음 ready에서 발행된다.
+    buffer.markDocumentUnready()
+    XCTAssertNil(buffer.submit(.ok(id: "srv-reload")))
+    XCTAssertEqual(buffer.markDocumentReady(), [OsLinkResultEvent(result: .ok(id: "srv-reload"), seq: 8)])
+
+    // 성공 4건이 찬 뒤 실패가 오면 실패를 버려 앞선 성공 4건을 지킨다; 성공 5번째가 오면 가장 오래된 성공을 버린다.
+    let okHeavy = OsLinkResultBuffer()
+    for i in 1...4 { XCTAssertNil(okHeavy.submit(.ok(id: "s-\(i)"))) }
+    XCTAssertNil(okHeavy.submit(.failed(reason: "unreachable", retryAfterSeconds: nil)))
+    XCTAssertEqual(okHeavy.pendingForTesting().map(\.seq), [1, 2, 3, 4])
+    XCTAssertNil(okHeavy.submit(.ok(id: "s-6")))
+    XCTAssertEqual(okHeavy.pendingForTesting().map(\.seq), [2, 3, 4, 6])
+
+    // 잘못된 id/빈 reason은 거부한다.
+    XCTAssertNil(ServersBridge.linkResultEventScript(OsLinkResultEvent(result: .ok(id: "bad id!"), seq: 9), gatewayOrigin: origin))
+    XCTAssertNil(ServersBridge.linkResultEventScript(OsLinkResultEvent(result: .failed(reason: "", retryAfterSeconds: nil), seq: 10), gatewayOrigin: origin))
+
+    // 뷰 분리/종료(clear) 시에만 보관분을 비우고 이후 발행을 막는다.
     let detachedBuffer = OsLinkResultBuffer()
     XCTAssertNil(detachedBuffer.submit(.ok(id: "srv-1")))
-    XCTAssertNotNil(detachedBuffer.pendingForTesting())
+    XCTAssertEqual(detachedBuffer.pendingForTesting().count, 1)
     detachedBuffer.clear()
-    XCTAssertNil(detachedBuffer.pendingForTesting())
-    XCTAssertNil(detachedBuffer.markDocumentReady())
+    XCTAssertTrue(detachedBuffer.pendingForTesting().isEmpty)
+    XCTAssertTrue(detachedBuffer.markDocumentReady().isEmpty)
     XCTAssertNil(detachedBuffer.submit(.ok(id: "srv-2")))
   }
 

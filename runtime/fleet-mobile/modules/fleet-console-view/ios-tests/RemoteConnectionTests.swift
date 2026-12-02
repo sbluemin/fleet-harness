@@ -344,6 +344,17 @@ final class PinnedSocketRefusalTests: XCTestCase {
       .failed(reason: "busy", retryAfterSeconds: 12, unpaired: false)
     )
 
+    // 3xx redirect (내부 remote_link_redirect_refused) -> 닫힌 10종 표에 없으므로 add/attach 모두 unreachable
+    lock.lock(); nextResponse = (302, "", "Location: https://evil.example/\r\n"); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+    )
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+    )
+
     // 지문 불일치 -> 즉시 pin_mismatch
     let wrong = PersistedTarget(
       origin: target.origin, hostname: target.hostname, port: target.port, label: "Wrong",

@@ -135,7 +135,7 @@ public final class RemoteConnection {
       case "remote_link_cookie_failed":
         return .failed(reason: token == nil ? "unreachable" : "remote_link_cookie_failed", retryAfterSeconds: nil, unpaired: false)
       default:
-        return .failed(reason: "unreachable", retryAfterSeconds: failure.retryAfterSeconds, unpaired: false)
+        return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
       }
     } catch {
       return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)

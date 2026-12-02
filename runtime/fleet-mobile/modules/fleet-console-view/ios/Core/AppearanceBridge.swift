@@ -22,23 +22,24 @@ public struct Appearance: Equatable, Sendable {
 }
 
 /// 규격 4.1절 `colors` 메시지: 색은 `#rrggbb` 또는 `#rrggbbaa`만 허용한다.
+/// 화면이 scrim 등을 못 구해 `surfaces`를 생략할 수 있으므로 `bg`·`bgDeep`·`surface`·`scrim`은 선택이다.
 public struct ShellColors: Equatable, Sendable {
   public let scheme: String       // "dark" | "light"
   public let background: String
   public let foreground: String
-  public let bg: String
-  public let bgDeep: String
-  public let surface: String
-  public let scrim: String
+  public let bg: String?
+  public let bgDeep: String?
+  public let surface: String?
+  public let scrim: String?
 
   public init(
     scheme: String,
     background: String,
     foreground: String,
-    bg: String,
-    bgDeep: String,
-    surface: String,
-    scrim: String
+    bg: String? = nil,
+    bgDeep: String? = nil,
+    surface: String? = nil,
+    scrim: String? = nil
   ) {
     self.scheme = scheme
     self.background = background
@@ -137,22 +138,30 @@ public enum AppearanceBridge {
       return .edge(on: on.boolValue)
 
     case "colors":
-      guard keys == ["v", "type", "scheme", "background", "foreground", "bg", "bgDeep", "surface", "scrim"],
+      let requiredColorsKeys: Set<String> = ["v", "type", "scheme", "background", "foreground"]
+      let allowedColorsKeys: Set<String> = ["v", "type", "scheme", "background", "foreground", "bg", "bgDeep", "surface", "scrim"]
+      guard keys.isSuperset(of: requiredColorsKeys), keys.isSubset(of: allowedColorsKeys),
             let scheme = json["scheme"] as? String, (scheme == "dark" || scheme == "light"),
             let background = hexColor(json["background"]),
-            let foreground = hexColor(json["foreground"]),
-            let bg = hexColor(json["bg"]),
-            let bgDeep = hexColor(json["bgDeep"]),
-            let surface = hexColor(json["surface"]),
-            let scrim = hexColor(json["scrim"]) else { return nil }
+            let foreground = hexColor(json["foreground"]) else { return nil }
+      func optionalHex(_ key: String) -> (ok: Bool, value: String?) {
+        guard keys.contains(key) else { return (true, nil) }
+        guard let valid = hexColor(json[key]) else { return (false, nil) }
+        return (true, valid)
+      }
+      let bg = optionalHex("bg")
+      let bgDeep = optionalHex("bgDeep")
+      let surface = optionalHex("surface")
+      let scrim = optionalHex("scrim")
+      guard bg.ok, bgDeep.ok, surface.ok, scrim.ok else { return nil }
       return .colors(ShellColors(
         scheme: scheme,
         background: background,
         foreground: foreground,
-        bg: bg,
-        bgDeep: bgDeep,
-        surface: surface,
-        scrim: scrim
+        bg: bg.value,
+        bgDeep: bgDeep.value,
+        surface: surface.value,
+        scrim: scrim.value
       ))
 
     case "store":

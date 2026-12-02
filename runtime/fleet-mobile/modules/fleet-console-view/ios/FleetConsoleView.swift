@@ -462,16 +462,17 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     case .colors(let colors):
       shellColors = colors
       applyShellBackground()
-      emitPayload([
+      var payload: [String: Any] = [
         "type": "colors",
         "scheme": colors.scheme,
         "background": colors.background,
         "foreground": colors.foreground,
-        "bg": colors.bg,
-        "bgDeep": colors.bgDeep,
-        "surface": colors.surface,
-        "scrim": colors.scrim,
-      ])
+      ]
+      if let bg = colors.bg { payload["bg"] = bg }
+      if let bgDeep = colors.bgDeep { payload["bgDeep"] = bgDeep }
+      if let surface = colors.surface { payload["surface"] = surface }
+      if let scrim = colors.scrim { payload["scrim"] = scrim }
+      emitPayload(payload)
 
     case .store(let key, let value):
       storageQueue.async { [weak self] in
@@ -498,12 +499,15 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       readyReceivedForDocument = true
       revealWebView(recovered: recoveringTermination)
       recoveringTermination = false
-      if let buffered = linkResults.markDocumentReady() {
-        // 성공 결과라면 문서가 해당 id를 이미 알 수 있도록 목록을 먼저 맞춘다(규격 4.2절).
-        if case .ok = buffered.result {
+      let buffered = linkResults.markDocumentReady()
+      if !buffered.isEmpty {
+        // 성공 결과가 하나라도 있으면 문서가 해당 id를 이미 알 수 있도록 목록을 먼저 맞춘다(규격 4.2절).
+        if buffered.contains(where: { if case .ok = $0.result { return true }; return false }) {
           republishServers()
         }
-        dispatchLinkResultEvent(buffered)
+        for event in buffered {
+          dispatchLinkResultEvent(event)
+        }
       }
     }
   }
@@ -512,9 +516,9 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     guard let colors = shellColors else { return }
     let hex: String
     switch currentChromeTop {
-    case "bg-deep": hex = colors.bgDeep
-    case "scrim": hex = colors.scrim
-    default: hex = colors.bg
+    case "bg-deep": hex = colors.bgDeep ?? colors.background
+    case "scrim": hex = colors.scrim ?? colors.background
+    default: hex = colors.bg ?? colors.background
     }
     if let uiColor = Self.uiColor(hex: hex) {
       backgroundColor = uiColor

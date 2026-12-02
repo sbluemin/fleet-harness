@@ -154,7 +154,9 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
         if let (snap, snapGen) = snapPair {
           _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
         }
-        return .failed(reason: reason, retryAfterSeconds: retryAfterSeconds)
+        let normalized = ServersBridge.normalizeAddReason(reason)
+        let retry = (normalized == "too_many_attempts" || normalized == "busy") ? retryAfterSeconds : nil
+        return .failed(reason: normalized, retryAfterSeconds: retry)
       }
     }
 
