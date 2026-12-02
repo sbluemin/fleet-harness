@@ -1,8 +1,7 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, expect, it } from "vitest";
 
-import { detectWebShell } from "./detect-shell.ts";
-import { createWebSlots, WEB_BUNDLED_FONTS } from "./web-slots.ts";
+import { detectWebShell } from "./detect-shell.js";
+import { createWebSlots, WEB_BUNDLED_FONTS } from "./web-slots.js";
 
 function createMinimalDocument() {
   const attrs = new Map<string, string>();
@@ -44,7 +43,6 @@ function createMinimalDocument() {
           return {
             font: "",
             measureText(text: string) {
-              // Treat fonts containing "Mono" as monospace in this fake canvas context.
               const isMono = this.font.includes("Mono");
               return { width: isMono ? text.length * 10 : text === "WWWWWWWWWW" ? 160 : 50 };
             },
@@ -84,62 +82,58 @@ describe("createWebSlots and detectWebShell", () => {
     });
 
     const { slots } = handle;
-    assert.equal(slots.connections.home?.id, "home");
-    assert.deepEqual(slots.connections.all.get(), [slots.connections.home]);
-    assert.equal(slots.connections.manage, null);
-    assert.equal(slots.connections.preferred, null);
+    expect(slots.connections.home?.id).toBe("home");
+    expect(slots.connections.all.get()).toEqual([slots.connections.home]);
+    expect(slots.connections.manage).toBeNull();
+    expect(slots.connections.preferred).toBeNull();
 
-    assert.equal(slots.shell.appVersion, null);
-    assert.equal(slots.shell.layout, "auto");
-    assert.equal(slots.shell.storage, null);
-    assert.equal(slots.shell.systemBars, null);
-    assert.equal(slots.shell.preferences, null);
-    assert.equal(slots.shell.window, null);
-    assert.equal(slots.shell.back, null);
-    assert.equal(slots.shell.managed, null);
-    assert.deepEqual(slots.shell.insets.get(), { top: 0, right: 0, bottom: 0, left: 0 });
+    expect(slots.shell.appVersion).toBeNull();
+    expect(slots.shell.layout).toBe("auto");
+    expect(slots.shell.storage).toBeNull();
+    expect(slots.shell.systemBars).toBeNull();
+    expect(slots.shell.preferences).toBeNull();
+    expect(slots.shell.window).toBeNull();
+    expect(slots.shell.back).toBeNull();
+    expect(slots.shell.managed).toBeNull();
+    expect(slots.shell.insets.get()).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
 
-    assert.equal(slots.pages, null);
-    assert.equal(slots.updates, null);
-    assert.deepEqual(slots.fonts.bundled, WEB_BUNDLED_FONTS);
-    assert.equal(slots.fonts.scale.get(), 1);
+    expect(slots.pages).toBeNull();
+    expect(slots.updates).toBeNull();
+    expect(slots.fonts.bundled).toEqual(WEB_BUNDLED_FONTS);
+    expect(slots.fonts.scale.get()).toBe(1);
 
-    // setLocale updates <html lang>, signalReady stamps <html data-fleet-console-ready>
     slots.shell.setLocale("ko");
-    assert.equal(docElement.lang, "ko");
-    assert.equal(docElement.getAttribute("data-fleet-console-ready"), null);
+    expect(docElement.lang).toBe("ko");
+    expect(docElement.getAttribute("data-fleet-console-ready")).toBeNull();
     slots.shell.signalReady?.();
-    assert.equal(docElement.getAttribute("data-fleet-console-ready"), "");
+    expect(docElement.getAttribute("data-fleet-console-ready")).toBe("");
 
-    // openExternal allows http(s) and rejects javascript:
     slots.shell.openExternal("https://example.com/docs");
     slots.shell.openExternal("javascript:alert(1)");
-    assert.deepEqual(openedUrls, [["https://example.com/docs", "_blank", "noopener,noreferrer"]]);
+    expect(openedUrls).toEqual([["https://example.com/docs", "_blank", "noopener,noreferrer"]]);
 
-    // In-document popup layer + independent idempotent hold/show refcounts
-    assert.equal(children.length, 1);
-    assert.equal(slots.popups.root.get() !== null, true);
+    expect(children).toHaveLength(1);
+    expect(slots.popups.root.get()).not.toBeNull();
     const releaseHold1 = slots.popups.hold();
     const releaseHold2 = slots.popups.hold();
     const releaseShow1 = slots.popups.show();
-    assert.deepEqual(handle.getPopupCounts(), { hold: 2, show: 1 });
+    expect(handle.getPopupCounts()).toEqual({ hold: 2, show: 1 });
     releaseHold1();
-    releaseHold1(); // idempotent
-    assert.deepEqual(handle.getPopupCounts(), { hold: 1, show: 1 });
+    releaseHold1();
+    expect(handle.getPopupCounts()).toEqual({ hold: 1, show: 1 });
     releaseShow1();
     releaseHold2();
-    assert.deepEqual(handle.getPopupCounts(), { hold: 0, show: 0 });
+    expect(handle.getPopupCounts()).toEqual({ hold: 0, show: 0 });
 
-    // Local device font deduplication & monospace classification
     const deviceFonts = await slots.fonts.listDeviceFonts();
-    assert.deepEqual(deviceFonts, [
+    expect(deviceFonts).toEqual([
       { family: "Inter", monospace: false },
       { family: "JetBrains Mono", monospace: true },
     ]);
 
     handle.dispose();
-    assert.equal(slots.popups.root.get(), null);
-    assert.equal(children[0]?.removed, true);
+    expect(slots.popups.root.get()).toBeNull();
+    expect(children[0]?.removed).toBe(true);
   });
 
   it("returns null from listDeviceFonts when unsupported or denied and classifies legacy shells by User-Agent", async () => {
@@ -152,11 +146,11 @@ describe("createWebSlots and detectWebShell", () => {
       },
       connection: { autoStart: false, isLoopback: true, fetch: async () => new Response(null, { status: 404 }) },
     });
-    assert.equal(await handle.slots.fonts.listDeviceFonts(), null);
+    expect(await handle.slots.fonts.listDeviceFonts()).toBeNull();
     handle.dispose();
 
-    assert.equal(detectWebShell("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 FleetMobile/0.1.0"), "mobile-legacy");
-    assert.equal(detectWebShell("Mozilla/5.0 (Macintosh) Chrome/136.0.0.0 Electron/43.1.0 Safari/537.36"), "desktop-legacy");
-    assert.equal(detectWebShell("Mozilla/5.0 (Macintosh) Chrome/136.0.0.0 Safari/537.36"), "web");
+    expect(detectWebShell("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 FleetMobile/0.1.0")).toBe("mobile-legacy");
+    expect(detectWebShell("Mozilla/5.0 (Macintosh) Chrome/136.0.0.0 Electron/43.1.0 Safari/537.36")).toBe("desktop-legacy");
+    expect(detectWebShell("Mozilla/5.0 (Macintosh) Chrome/136.0.0.0 Safari/537.36")).toBe("web");
   });
 });

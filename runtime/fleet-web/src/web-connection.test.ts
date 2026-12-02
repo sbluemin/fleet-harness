@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, expect, it } from "vitest";
 
 import {
   createWebConnection,
@@ -8,7 +7,7 @@ import {
   type BrowserWebSocketLike,
   type ClosedFlagStore,
   type EventSourceLike,
-} from "./web-connection.ts";
+} from "./web-connection.js";
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -121,7 +120,7 @@ function createMemoryClosedStore(): ClosedFlagStore & { readonly map: Map<string
 }
 
 describe("createWebConnection", () => {
-  it("transitions connecting → open on compatible contract and connecting → incompatible on 404 or major mismatch", async () => {
+  it("transitions connecting → open on contract 200 and connecting → incompatible on 404/mismatch without opening streams or sockets", async () => {
     const conn = createWebConnection({
       autoStart: false,
       isLoopback: true,
@@ -131,30 +130,59 @@ describe("createWebConnection", () => {
         return new Response(null, { status: 404 });
       },
     });
-    assert.equal(conn.id, "home");
-    assert.equal(conn.kind, "home");
-    assert.equal(conn.status.get(), "connecting");
-    assert.equal(conn.access.get(), "full");
-    assert.equal(conn.detail.get(), null);
-    assert.equal(conn.mediaUrl("/api/v1/avatars/a.png"), "/api/v1/avatars/a.png");
+    expect(conn.id).toBe("home");
+    expect(conn.kind).toBe("home");
+    expect(conn.status.get()).toBe("connecting");
+    expect(conn.access.get()).toBe("full");
+    expect(conn.detail.get()).toBeNull();
+    expect(conn.mediaUrl("/api/v1/avatars/a.png")).toBe("/api/v1/avatars/a.png");
 
     await conn.start();
-    assert.equal(conn.status.get(), "open");
-    assert.deepEqual(conn.contract.get(), VALID_CONTRACT);
+    expect(conn.status.get()).toBe("open");
+    expect(conn.contract.get()).toEqual(VALID_CONTRACT);
 
     const statusRes = await conn.request("/api/v1/status");
-    assert.equal(statusRes.status, 200);
-    assert.equal(conn.label.get(), "Studio Mac");
+    expect(statusRes.status).toBe(200);
+    expect(conn.label.get()).toBe("Studio Mac");
     conn.dispose();
 
+    const incompatSources: FakeEventSource[] = [];
+    const incompatSockets: FakeWebSocket[] = [];
+    let fetchCallsAfter404 = 0;
+    let contractDone = false;
     const oldServer = createWebConnection({
       autoStart: false,
       isLoopback: true,
-      fetch: async () => new Response(null, { status: 404 }),
+      createEventSource: (url) => {
+        const es = new FakeEventSource(url);
+        incompatSources.push(es);
+        return es;
+      },
+      createWebSocket: (url) => {
+        const ws = new FakeWebSocket(url);
+        incompatSockets.push(ws);
+        return ws;
+      },
+      fetch: async () => {
+        if (contractDone) fetchCallsAfter404 += 1;
+        return new Response(null, { status: 404 });
+      },
     });
     await oldServer.start();
-    assert.equal(oldServer.status.get(), "incompatible");
-    assert.equal(oldServer.contract.get(), null);
+    contractDone = true;
+    expect(oldServer.status.get()).toBe("incompatible");
+    expect(oldServer.contract.get()).toBeNull();
+
+    const blockedStream = oldServer.events("/api/v1/objectives/events");
+    expect(blockedStream.state.get()).toBe("closed");
+    expect(incompatSources).toHaveLength(0);
+    await expect(oldServer.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+      name: "SocketOpenError",
+      kind: "unavailable",
+      code: "incompatible",
+    });
+    expect(incompatSockets).toHaveLength(0);
+    expect(fetchCallsAfter404).toBe(0);
     oldServer.dispose();
 
     const futureMajor = createWebConnection({
@@ -163,7 +191,7 @@ describe("createWebConnection", () => {
       fetch: async () => jsonResponse({ ...VALID_CONTRACT, contract: { major: 2, minor: 0 } }),
     });
     await futureMajor.start();
-    assert.equal(futureMajor.status.get(), "incompatible");
+    expect(futureMajor.status.get()).toBe("incompatible");
     futureMajor.dispose();
   });
 
@@ -181,8 +209,8 @@ describe("createWebConnection", () => {
         if (path === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
         if (path === "/api/v1/join") {
           joinCalls += 1;
-          assert.equal(init?.method, "POST");
-          assert.equal(init?.body, "{}");
+          expect(init?.method).toBe("POST");
+          expect(init?.body).toBe("{}");
           sessionAlive = true;
           return jsonResponse({ access: "monitoring" }, 200);
         }
@@ -198,25 +226,25 @@ describe("createWebConnection", () => {
     });
 
     await conn.start();
-    assert.equal(conn.status.get(), "open");
-    assert.equal(conn.access.get(), null);
+    expect(conn.status.get()).toBe("open");
+    expect(conn.access.get()).toBeNull();
     conn.status.subscribe(() => observedStatuses.push(conn.status.get()));
 
     const [resA, resB] = await Promise.all([
       conn.request("/api/v1/objectives/records"),
       conn.request("/api/v1/objectives/records"),
     ]);
-    assert.equal(joinCalls, 1, "concurrent 401s must coalesce into one join request");
-    assert.equal(resA.status, 200);
-    assert.equal(resB.status, 200);
-    assert.equal(conn.status.get(), "open");
-    assert.deepEqual(observedStatuses, [], "silent rejoin must not flicker connection status");
-    assert.equal(conn.access.get(), "monitoring");
+    expect(joinCalls).toBe(1);
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    expect(conn.status.get()).toBe("open");
+    expect(observedStatuses).toEqual([]);
+    expect(conn.access.get()).toBe("monitoring");
 
     const forbidden = await conn.request("/api/v1/settings", { method: "PUT", body: "{}" });
-    assert.equal(forbidden.status, 403);
-    assert.equal(joinCalls, 1, "403 monitoring_read_only must not trigger join");
-    assert.equal(conn.status.get(), "open");
+    expect(forbidden.status).toBe(403);
+    expect(joinCalls).toBe(1);
+    expect(conn.status.get()).toBe("open");
     conn.dispose();
   });
 
@@ -225,13 +253,10 @@ describe("createWebConnection", () => {
       autoStart: false,
       isLoopback: false,
       closedStorage: null,
-      fetch: async (input) => {
-        if (String(input) === "/api/v1/join") return jsonResponse({ error: "unauthorized" }, 401);
-        return jsonResponse({ error: "unauthorized" }, 401);
-      },
+      fetch: async () => jsonResponse({ error: "unauthorized" }, 401),
     });
     await unauthorizedConn.start();
-    assert.equal(unauthorizedConn.status.get(), "unauthorized");
+    expect(unauthorizedConn.status.get()).toBe("unauthorized");
     unauthorizedConn.dispose();
 
     const reconnectingConn = createWebConnection({
@@ -247,8 +272,38 @@ describe("createWebConnection", () => {
       },
     });
     await reconnectingConn.start();
-    assert.equal(reconnectingConn.status.get(), "reconnecting");
+    expect(reconnectingConn.status.get()).toBe("reconnecting");
     reconnectingConn.dispose();
+  });
+
+  it("moves any 401 carrying a reason (such as pre-1.0 superseded) directly to closed without auto-rejoining", async () => {
+    let joinCalls = 0;
+    const conn = createWebConnection({
+      autoStart: false,
+      isLoopback: false,
+      closedStorage: null,
+      fetch: async (input) => {
+        const path = String(input);
+        if (path === WEB_API_CONTRACT_PATH) return jsonResponse(VALID_CONTRACT);
+        if (path === "/api/v1/join") {
+          joinCalls += 1;
+          return jsonResponse({ access: "full" }, 200);
+        }
+        if (path === "/api/v1/objectives/records") {
+          return jsonResponse({ error: "unauthorized", reason: "superseded" }, 401);
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    await conn.start();
+    expect(conn.status.get()).toBe("open");
+
+    const res = await conn.request("/api/v1/objectives/records");
+    expect(res.status).toBe(401);
+    expect(joinCalls).toBe(0);
+    expect(conn.status.get()).toBe("closed");
+    conn.dispose();
   });
 
   it("halts closed connections on 401 reason=reclaimed without touching the server and recovers only on reopen()", async () => {
@@ -282,44 +337,43 @@ describe("createWebConnection", () => {
     });
 
     await conn.start();
-    assert.equal(conn.status.get(), "open");
-    // reopen() is a no-op outside closed status
+    expect(conn.status.get()).toBe("open");
     conn.reopen();
-    assert.equal(conn.status.get(), "open");
+    expect(conn.status.get()).toBe("open");
 
     const stream = conn.events("/api/v1/objectives/events");
     sources[0]?.emitOpen();
-    assert.equal(stream.state.get(), "open");
+    expect(stream.state.get()).toBe("open");
 
     const res = await conn.request("/api/v1/objectives/records");
-    assert.equal(res.status, 401);
-    assert.equal(conn.status.get(), "closed");
-    assert.equal(sources[0]?.closeCalls, 1, "transition to closed must close active EventSource");
-    assert.equal(stream.state.get(), "closed");
-    assert.equal(closedStore.map.size, 1);
+    expect(res.status).toBe(401);
+    expect(conn.status.get()).toBe("closed");
+    expect(sources[0]?.closeCalls).toBe(1);
+    expect(stream.state.get()).toBe("closed");
+    expect(closedStore.map.size).toBe(1);
 
     allowServer = false;
-    await assert.rejects(() => conn.request("/api/v1/status"), WebConnectionClosedError);
+    await expect(conn.request("/api/v1/status")).rejects.toBeInstanceOf(WebConnectionClosedError);
     const closedStream = conn.events("/api/v1/agent/events");
-    assert.equal(closedStream.state.get(), "closed");
-    assert.equal(sources.length, 1, "events() on closed connection must not open EventSource");
-    await assert.rejects(
-      () => conn.socket("chat", { objectiveId: "obj-1" }),
-      (err: unknown) => err instanceof Error && (err as { kind?: unknown; code?: unknown }).kind === "unavailable" && (err as { code?: unknown }).code === "closed",
-    );
-    assert.equal(fetchCountWhileClosed, 0, "closed connection must never contact the server");
+    expect(closedStream.state.get()).toBe("closed");
+    expect(sources).toHaveLength(1);
+    await expect(conn.socket("chat", { objectiveId: "obj-1" })).rejects.toMatchObject({
+      name: "SocketOpenError",
+      kind: "unavailable",
+      code: "closed",
+    });
+    expect(fetchCountWhileClosed).toBe(0);
 
-    // Reopen recovers through connecting → join → contract → open
     allowServer = true;
     const transitions: string[] = [];
     conn.status.subscribe(() => transitions.push(conn.status.get()));
     conn.reopen();
-    assert.equal(conn.status.get(), "connecting");
+    expect(conn.status.get()).toBe("connecting");
     await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(conn.status.get(), "open");
-    assert.deepEqual(transitions, ["connecting", "open"]);
-    assert.equal(conn.access.get(), "full");
-    assert.equal(closedStore.map.size, 0);
+    expect(conn.status.get()).toBe("open");
+    expect(transitions).toEqual(["connecting", "open"]);
+    expect(conn.access.get()).toBe("full");
+    expect(closedStore.map.size).toBe(0);
     conn.dispose();
   });
 
@@ -347,48 +401,45 @@ describe("createWebConnection", () => {
     });
 
     await conn.start();
-    assert.equal(contractHits, 1);
+    expect(contractHits).toBe(1);
 
     const stream1 = conn.events("/api/v1/objectives/events");
     const stream2 = conn.events("/api/v1/agent/events");
-    assert.equal(sources.length, 2);
+    expect(sources).toHaveLength(2);
 
     const received: string[] = [];
     const unsub = stream1.on("objective:changed", (data) => received.push(data));
     sources[0]?.emitOpen();
     sources[1]?.emitOpen();
-    assert.equal(stream1.state.get(), "open");
-    assert.equal(stream2.state.get(), "open");
+    expect(stream1.state.get()).toBe("open");
+    expect(stream2.state.get()).toBe("open");
 
     sources[0]?.emitEvent("objective:changed", "{\"id\":\"o1\"}");
-    assert.deepEqual(received, ["{\"id\":\"o1\"}"]);
+    expect(received).toEqual(["{\"id\":\"o1\"}"]);
 
-    // SSE control:reclaimed must NOT alter HTTP-governed connection status
     sources[0]?.emitEvent("control:reclaimed", "{\"reason\":\"reclaimed\"}");
-    assert.equal(conn.status.get(), "open");
+    expect(conn.status.get()).toBe("open");
 
-    // Closing stream2 immediately closes its EventSource (6-connection per-server budget)
     stream2.close();
-    stream2.close(); // idempotent
-    assert.equal(sources[1]?.closeCalls, 1);
-    assert.equal(stream2.state.get(), "closed");
+    stream2.close();
+    expect(sources[1]?.closeCalls).toBe(1);
+    expect(stream2.state.get()).toBe("closed");
 
-    // Stream1 drop closes broken EventSource, probes /api/v1/contract once, and reopens with listeners intact
     sources[0]?.emitError();
-    assert.equal(sources[0]?.closeCalls, 1);
-    assert.equal(stream1.state.get(), "connecting");
+    expect(sources[0]?.closeCalls).toBe(1);
+    expect(stream1.state.get()).toBe("connecting");
     await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.equal(contractHits, 2, "drop must trigger exactly one GET /api/v1/contract probe");
-    assert.equal(sources.length, 3);
+    expect(contractHits).toBe(2);
+    expect(sources).toHaveLength(3);
     sources[2]?.emitOpen();
-    assert.equal(stream1.state.get(), "open");
+    expect(stream1.state.get()).toBe("open");
     sources[2]?.emitEvent("objective:changed", "{\"id\":\"o2\"}");
-    assert.deepEqual(received, ["{\"id\":\"o1\"}", "{\"id\":\"o2\"}"]);
+    expect(received).toEqual(["{\"id\":\"o1\"}", "{\"id\":\"o2\"}"]);
 
     unsub();
     stream1.close();
-    assert.equal(sources[2]?.closeCalls, 1);
-    assert.equal(stream1.state.get(), "closed");
+    expect(sources[2]?.closeCalls).toBe(1);
+    expect(stream1.state.get()).toBe("closed");
     conn.dispose();
   });
 
@@ -427,66 +478,62 @@ describe("createWebConnection", () => {
 
     await conn.start();
 
-    // 1. Terminal socket + pre-handler frame & close buffering (even when onclose is attached first)
     const termPromise = conn.socket("terminal", { cli: "claude", commodoreId: "cmd-1", theaterId: "th-1" });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(sockets.length, 1);
-    assert.equal(sockets[0]?.url, "wss://console.local:443/api/v1/terminal/ws?ticket=tk-term-1");
-    assert.equal(sockets[0]?.binaryType, "arraybuffer");
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]?.url).toBe("wss://console.local:443/api/v1/terminal/ws?ticket=tk-term-1");
+    expect(sockets[0]?.binaryType).toBe("arraybuffer");
     sockets[0]?.emitOpen();
 
-    // Frames + close arrive immediately after open, BEFORE screen attaches handlers
     const replayBytes = new Uint8Array([1, 2, 3]).buffer;
     sockets[0]?.emitMessage(replayBytes);
     sockets[0]?.emitMessage("{\"type\":\"replay_end\"}");
     sockets[0]?.emitClose(4001, "terminal_closed");
 
     const opened = await termPromise;
-    assert.deepEqual(opened.grant, {
+    expect(opened.grant).toEqual({
       role: "control",
       generation: 1700000000001,
       cli: "claude",
       commodoreId: "cmd-1",
       theaterId: "th-1",
     });
-    assert.equal("ticket" in opened.grant, false);
-    assert.equal("ttlMs" in opened.grant, false);
+    expect("ticket" in opened.grant).toBe(false);
+    expect("ttlMs" in opened.grant).toBe(false);
 
     const deliveryOrder: string[] = [];
     opened.socket.onclose = (ev) => deliveryOrder.push(`close:${ev.code}:${ev.reason}`);
     opened.socket.onmessage = (ev) => {
       deliveryOrder.push(typeof ev.data === "string" ? `text:${ev.data}` : `bin:${ev.data.byteLength}`);
     };
-    assert.deepEqual(deliveryOrder, [
+    expect(deliveryOrder).toEqual([
       "bin:3",
       "text:{\"type\":\"replay_end\"}",
       "close:4001:terminal_closed",
     ]);
 
-    // 2. Chat socket automatically injects channel: "chat"
     nextTicketResponse = () => jsonResponse({ ticket: "tk-chat-1", ttlMs: 10_000, role: "control" });
     const chatPromise = conn.socket("chat", { objectiveId: "obj-9" });
     await new Promise((resolve) => setTimeout(resolve, 0));
     sockets[1]?.emitOpen();
     const chatOpened = await chatPromise;
-    assert.deepEqual(ticketBodies[1], { path: "/api/v1/agent/ticket", body: { objectiveId: "obj-9", channel: "chat" } });
-    assert.deepEqual(chatOpened.grant, { role: "control" });
+    expect(ticketBodies[1]).toEqual({ path: "/api/v1/agent/ticket", body: { objectiveId: "obj-9", channel: "chat" } });
+    expect(chatOpened.grant).toEqual({ role: "control" });
 
-    // 3. Ticket refused (409) → kind: "refused"
     nextTicketResponse = () => jsonResponse({ error: "chat_not_active" }, 409);
-    await assert.rejects(
-      () => conn.socket("chat", { objectiveId: "obj-9" }),
-      (err: unknown) => err instanceof Error && (err as { kind?: unknown; code?: unknown }).kind === "refused" && (err as { code?: unknown }).code === "chat_not_active",
-    );
+    await expect(conn.socket("chat", { objectiveId: "obj-9" })).rejects.toMatchObject({
+      name: "SocketOpenError",
+      kind: "refused",
+      code: "chat_not_active",
+    });
 
-    // 4. Ticket 503 → kind: "unreachable"
     nextTicketResponse = () => jsonResponse({ error: "console_starting" }, 503);
-    await assert.rejects(
-      () => conn.socket("terminal", { cli: "claude" }),
-      (err: unknown) => err instanceof Error && (err as { kind?: unknown; code?: unknown }).kind === "unreachable" && (err as { code?: unknown }).code === "console_starting",
-    );
+    await expect(conn.socket("terminal", { cli: "claude" })).rejects.toMatchObject({
+      name: "SocketOpenError",
+      kind: "unreachable",
+      code: "console_starting",
+    });
 
-    // 5. Ticket 401 is handled via silent rejoin (not surfaced as refused)
     let rejoinDone = false;
     let ticket401Once = true;
     const conn401 = createWebConnection({
@@ -520,19 +567,19 @@ describe("createWebConnection", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     sockets[sockets.length - 1]?.emitOpen();
     const afterRejoin = await afterRejoinPromise;
-    assert.equal(rejoinDone, true);
-    assert.deepEqual(afterRejoin.grant, { role: "control" });
+    expect(rejoinDone).toBe(true);
+    expect(afterRejoin.grant).toEqual({ role: "control" });
     conn401.dispose();
 
-    // 6. Upgrade drop before open → kind: "unreachable"
     nextTicketResponse = () => jsonResponse({ ticket: "tk-drop", ttlMs: 10_000, role: "control" });
     const dropPromise = conn.socket("chat", { objectiveId: "obj-9" });
     await new Promise((resolve) => setTimeout(resolve, 0));
     sockets[sockets.length - 1]?.emitClose(1006, "");
-    await assert.rejects(
-      () => dropPromise,
-      (err: unknown) => err instanceof Error && (err as { kind?: unknown; code?: unknown }).kind === "unreachable" && (err as { code?: unknown }).code === null,
-    );
+    await expect(dropPromise).rejects.toMatchObject({
+      name: "SocketOpenError",
+      kind: "unreachable",
+      code: null,
+    });
 
     conn.dispose();
   });

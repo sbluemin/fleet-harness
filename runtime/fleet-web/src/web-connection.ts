@@ -222,6 +222,14 @@ function readAccessLevel(body: Record<string, unknown> | null): "full" | "monito
   return null;
 }
 
+/**
+ * 401 응답에 `reason`이 실렸는지 판별한다(`reclaimed`, 1.0 이전 서버의 `superseded` 등).
+ * 계약 7.1절상 자동 재합류 대상은 사유가 없는 401뿐이며, 사유가 붙은 401은 `closed`로 멈춘다.
+ */
+function hasSessionEndReason(body: Record<string, unknown> | null): boolean {
+  return typeof body?.reason === "string" && body.reason.trim().length > 0;
+}
+
 function normalizeSocketData(data: unknown): string | ArrayBuffer | null {
   if (typeof data === "string") return data;
   if (data instanceof ArrayBuffer) return data;
@@ -569,7 +577,7 @@ export function createWebConnection(options: CreateWebConnectionOptions = {}): W
       }
       if (response.status === 401) {
         const body = await readClonedJson(response);
-        if (body?.reason === "reclaimed") {
+        if (hasSessionEndReason(body)) {
           transitionToClosed();
           return "stop";
         }
@@ -635,7 +643,7 @@ export function createWebConnection(options: CreateWebConnectionOptions = {}): W
     }
 
     const body = await readClonedJson(first);
-    if (body?.reason === "reclaimed") {
+    if (hasSessionEndReason(body)) {
       transitionToClosed();
       return first;
     }
@@ -650,7 +658,7 @@ export function createWebConnection(options: CreateWebConnectionOptions = {}): W
     const replayed = await fetchImpl(normalized, init);
     if (replayed.status === 401) {
       const replayBody = await readClonedJson(replayed);
-      if (replayBody?.reason === "reclaimed") {
+      if (hasSessionEndReason(replayBody)) {
         transitionToClosed();
       } else {
         scheduleReconnect(null, true);

@@ -12,7 +12,7 @@ import {
   createWebConnection,
   type CreateWebConnectionOptions,
   type WebServerConnection,
-} from "./web-connection.ts";
+} from "./web-connection.js";
 
 /** `fleet-web` 진입점이 번들하는 7종 서체 가족명(계약 6.5절). */
 export const WEB_BUNDLED_FONTS = [
