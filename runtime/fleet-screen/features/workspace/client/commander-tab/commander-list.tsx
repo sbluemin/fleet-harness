@@ -1,6 +1,15 @@
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { useViewportFit, MenuCheckGlyph } from "@fleet-console/ui/react";
+import { MenuCheckGlyph } from "@fleet-console/ui/react";
+import {
+  PopupPortal,
+  getOwnerDocument,
+  getOwnerWindow,
+  isDomHTMLElement,
+  isDomNode,
+  usePopupDismiss,
+  usePopupLayerId,
+  usePopupViewportFit,
+} from "@fleet-console/ui/popup-layer";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
@@ -129,46 +138,64 @@ export function SortMenu({ preference, nameOnly = false, glyph = false, onOpenCh
   const t = useT();
   const [open, setOpen] = useState(false);
   const menuId = useId();
+  const layerId = usePopupLayerId();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  useViewportFit(menuRef, open);
+  usePopupViewportFit(menuRef, open);
   const current = SORTS.find((sort) => sort.key === preference.key) ?? SORTS[0]!;
   const sortLabel = t("commanderTab.sort.button", { label: t(current.label) });
-  const close = () => { setOpen(false); buttonRef.current?.focus(); };
+  const close = (restoreFocus = true) => {
+    setOpen(false);
+    if (!restoreFocus) return;
+    const button = buttonRef.current;
+    if (!button || !button.isConnected) return;
+    const buttonWin = getOwnerWindow(button);
+    const menuWin = getOwnerWindow(menuRef.current);
+    if (buttonWin && menuWin && buttonWin !== menuWin) buttonWin.focus?.();
+    button.focus();
+  };
   const [anchor, setAnchor] = useState<CSSProperties | null>(null);
   const toggle = () => {
     if (glyph && !open) {
       const box = (buttonRef.current?.closest(".commodore-dock") ?? buttonRef.current)?.getBoundingClientRect();
-      if (box) setAnchor({ position: "fixed", top: box.bottom + 4, right: window.innerWidth - box.right, left: "auto", zIndex: 40 });
+      const win = getOwnerWindow(buttonRef.current) ?? window;
+      if (box) setAnchor({ position: "fixed", top: box.bottom + 4, right: win.innerWidth - box.right, left: "auto", zIndex: 40 });
     }
     setOpen((value) => !value);
   };
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   // 문서에 고정된 판은 닻이 움직이면(창 크기·목록 스크롤) 따라가지 않고 닫는다.
-  useEffect(() => {
-    if (!open || !glyph) return;
-    const dismiss = () => setOpen(false);
-    const onScroll = (event: Event) => { if (event.target instanceof Node && event.target.contains(buttonRef.current)) setOpen(false); };
-    window.addEventListener("resize", dismiss);
-    document.addEventListener("scroll", onScroll, true);
-    return () => { window.removeEventListener("resize", dismiss); document.removeEventListener("scroll", onScroll, true); };
-  }, [open, glyph]);
+  usePopupDismiss({
+    open,
+    layerId: glyph ? layerId : undefined,
+    surfaceRef: menuRef,
+    anchorRefs: [buttonRef],
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    dismissOnResize: glyph,
+    dismissOnScroll: glyph
+      ? (event) => isDomNode(event.target) && event.target.contains(buttonRef.current)
+      : false,
+    outsidePolicy: "cascade",
+    onDismiss: (reason) => close(reason === "escape"),
+  });
   useEffect(() => {
     if (!open) return;
-    menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"], [aria-pressed="true"]')?.focus({ preventScroll: true });
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && (menuRef.current?.contains(event.target) || buttonRef.current?.contains(event.target))) return;
-      setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    const target = menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"], [aria-pressed="true"]');
+    if (!target) return;
+    const targetWin = getOwnerWindow(target);
+    const buttonWin = getOwnerWindow(buttonRef.current);
+    if (targetWin && buttonWin && targetWin !== buttonWin) targetWin.focus?.();
+    target.focus({ preventScroll: true });
   }, [open]);
   const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (event.key === "Escape") { if (!event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(true); } return; }
     const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    const row = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-sort-row]");
-    const column = (document.activeElement as HTMLElement | null)?.dataset.sortColumn ?? "name";
+    const menuDoc = getOwnerDocument(menuRef.current) ?? document;
+    const active = isDomHTMLElement(menuDoc.activeElement) ? menuDoc.activeElement : null;
+    const index = active ? items.indexOf(active) : -1;
+    const row = active?.closest<HTMLElement>("[data-sort-row]") ?? null;
+    const column = active?.dataset.sortColumn ?? "name";
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       if (!row) return;
       event.preventDefault();
@@ -188,8 +215,8 @@ export function SortMenu({ preference, nameOnly = false, glyph = false, onOpenCh
     const fallback = items[index + step] ?? items[step > 0 ? 0 : items.length - 1];
     fallback?.focus({ preventScroll: true });
   };
-  const pick = (key: SortPreference["key"], direction: SortDirection) => { onChange({ ...preference, key, direction }); close(); };
-  const place = (node: ReactNode) => (glyph ? createPortal(node, document.body) : node);
+  const pick = (key: SortPreference["key"], direction: SortDirection) => { onChange({ ...preference, key, direction }); close(true); };
+  const place = (node: ReactNode) => (glyph ? <PopupPortal open={open} layerId={layerId} mode="modal">{node}</PopupPortal> : node);
   return (
     <span className="commander-tab-sort">
       <button ref={buttonRef} type="button" className={glyph ? "commodore-dock-button" : "commander-tab-sort-button"} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} aria-label={sortLabel} title={sortLabel} onClick={toggle}>

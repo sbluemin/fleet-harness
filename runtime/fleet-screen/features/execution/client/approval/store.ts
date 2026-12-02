@@ -1,5 +1,6 @@
 import { APPROVAL_ANSWER_ROUTE, APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE, APPROVAL_NOTICE_CHANNEL, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
 import { subscribeConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
+import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 전역 승인 목록. 스냅숏은 대기만 담고, 끝난 요청은 `approval:notice` 한 번으로만 알린다.
@@ -142,7 +143,7 @@ export function installApprovals(): () => void {
   const stopNotice = subscribeConsoleChannel(APPROVAL_NOTICE_CHANNEL, (payload) => {
     if (payload && typeof payload === "object") pushToast(payload as Partial<ApprovalRequestView>);
   });
-  void fetch(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+  void serverRequest(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
     .then(async (response) => {
       if (!response.ok || streamed) return;
       applySnapshot(await response.json());
@@ -156,7 +157,7 @@ export function installApprovals(): () => void {
 }
 
 export async function answerApproval(id: string, decision: ApprovalDecision): Promise<void> {
-  const response = await fetch(`/api/v1/${APPROVAL_ANSWER_ROUTE}`, {
+  const response = await serverRequest(`/api/v1/${APPROVAL_ANSWER_ROUTE}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id, decision }),

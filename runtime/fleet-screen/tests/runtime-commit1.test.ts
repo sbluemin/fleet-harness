@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  LEGACY_SERVER_STORAGE_MIGRATED_KEY,
+  isLegacyServerStorageKey,
+  migrateLegacyServerStorage,
+} from "@fleet-console/screen/storage";
+import {
   bindTestStorage,
   createFakeDeviceStorage,
   createFakeScreenSlots,
@@ -506,5 +511,60 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
 
     store.dispose();
     storage.dispose();
+  });
+
+  it("migrateLegacyServerStorage copies unprefixed per-server keys once without overwriting existing scoped values or copying device keys", () => {
+    const backing = new Map<string, string>([
+      // Device keys (must NOT be copied to c:<id>:)
+      ["fleet-console.locale", "ko"],
+      ["fleet-console.theme-hint", "dark"],
+      [BROWSER_COLUMN_WIDTH_KEY, "560"],
+      // Unprefixed server keys (static + dynamic prefixes)
+      ["fleet.mobile.commodore", "cmd-42"],
+      ["fleet-console.rail.activePanelId", "objectives"],
+      ["fleet-console.update.seen", "1.320.0"],
+      ["fleet-console.canvas.theater-1", "{\"objectiveRecordOrder\":[\"a\",\"b\"]}"],
+      ["fleet-console.conversation.surf-9.lastTab", "terminal"],
+      // Pre-existing scoped value (must NOT be overwritten!)
+      [serverStorageKey("rem-mobile", "fleet-console.rail.activePanelId"), "files"],
+    ]);
+    const fakeWebStorage: Storage = {
+      get length() { return backing.size; },
+      clear() { backing.clear(); },
+      getItem(key: string) { return backing.get(key) ?? null; },
+      key(index: number) { return [...backing.keys()][index] ?? null; },
+      removeItem(key: string) { backing.delete(key); },
+      setItem(key: string, value: string) { backing.set(key, value); },
+    };
+
+    expect(isLegacyServerStorageKey("fleet.mobile.commodore")).toBe(true);
+    expect(isLegacyServerStorageKey("fleet-console.canvas.theater-1")).toBe(true);
+    expect(isLegacyServerStorageKey("fleet-console.locale")).toBe(false);
+    expect(isLegacyServerStorageKey("c:rem-mobile:fleet.mobile.commodore")).toBe(false);
+
+    const first = migrateLegacyServerStorage("rem-mobile", { storage: fakeWebStorage });
+    expect(first.skipped).toBe(false);
+    expect(first.migratedKeys).toEqual(expect.arrayContaining([
+      "fleet.mobile.commodore",
+      "fleet-console.update.seen",
+      "fleet-console.canvas.theater-1",
+      "fleet-console.conversation.surf-9.lastTab",
+    ]));
+    // Existing scoped value was NOT overwritten, and legacy unprefixed keys were NOT deleted
+    expect(backing.get(serverStorageKey("rem-mobile", "fleet-console.rail.activePanelId"))).toBe("files");
+    expect(backing.get(serverStorageKey("rem-mobile", "fleet.mobile.commodore"))).toBe("cmd-42");
+    expect(backing.get(serverStorageKey("rem-mobile", "fleet-console.canvas.theater-1"))).toBe("{\"objectiveRecordOrder\":[\"a\",\"b\"]}");
+    expect(backing.get("fleet.mobile.commodore")).toBe("cmd-42");
+    // Device keys were NOT copied into server scope
+    expect(backing.has(serverStorageKey("rem-mobile", "fleet-console.locale"))).toBe(false);
+    expect(backing.has(serverStorageKey("rem-mobile", BROWSER_COLUMN_WIDTH_KEY))).toBe(false);
+    // One-time marker written
+    expect(backing.get(serverStorageKey("rem-mobile", LEGACY_SERVER_STORAGE_MIGRATED_KEY))).toBe("1");
+
+    // Second call is a one-time no-op even if the user later deletes a migrated key
+    backing.delete(serverStorageKey("rem-mobile", "fleet.mobile.commodore"));
+    const second = migrateLegacyServerStorage("rem-mobile", { storage: fakeWebStorage });
+    expect(second).toEqual({ skipped: true, migratedKeys: [] });
+    expect(backing.has(serverStorageKey("rem-mobile", "fleet.mobile.commodore"))).toBe(false);
   });
 });

@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
-
-import { useViewportFit } from "@fleet-console/ui/react";
+import {
+  PopupPortal,
+  getOwnerWindow,
+  usePopupDismiss,
+  usePopupLayerId,
+  usePopupViewportFit,
+} from "@fleet-console/ui/popup-layer";
 
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { claimMongleLooks, drawMongleBase, resolveMongleLook, setMongleLook, useAvatarBook, useMongleLook } from "./avatar-events.js";
@@ -282,7 +286,7 @@ function useAvatarEditorSession(avatarKey: string, role: MongleRole, state: Mong
 /**
  * 아바타 자리에 붙어 떠 있는 판 — 좌표만 앵커에 맞춘다. 레일 칸이 overflow: hidden 이라 absolute 는 잘리므로 position: fixed 로 띄운다.
  * 세로: 앵커 아래 --space-2(8px) 간격. 가로: stack 은 앵커 가운데, inline 은 앵커 왼쪽 끝. 창 밖으로 나가는 몫은 뒤이은
- * useViewportFit 이 밀어 넣는다(같은 컴포넌트의 layout effect 는 선언 순서로 돈다).
+ * usePopupViewportFit 이 밀어 넣는다(같은 컴포넌트의 layout effect 는 선언 순서로 돈다).
  */
 function useAnchoredPlacement(panelRef: RefObject<HTMLElement | null>, anchorRef: RefObject<HTMLElement | null>, open: boolean, layout: "stack" | "inline"): void {
   useLayoutEffect(() => {
@@ -295,14 +299,18 @@ function useAnchoredPlacement(panelRef: RefObject<HTMLElement | null>, anchorRef
       panel.style.left = `${Math.round(layout === "inline" ? rect.left : rect.left + rect.width / 2)}px`;
     };
     place();
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
+    const anchorWin = getOwnerWindow(anchor) ?? window;
+    const panelWin = getOwnerWindow(panel);
+    anchorWin.addEventListener("resize", place);
+    anchorWin.addEventListener("scroll", place, true);
+    if (panelWin && panelWin !== anchorWin) panelWin.addEventListener("resize", place);
     return () => {
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
+      anchorWin.removeEventListener("resize", place);
+      anchorWin.removeEventListener("scroll", place, true);
+      if (panelWin && panelWin !== anchorWin) panelWin.removeEventListener("resize", place);
     };
   }, [open, layout]);
-  useViewportFit(panelRef, open);
+  usePopupViewportFit(panelRef, open);
 }
 
 /** 편집기 판 — 피커와 그 판의 자리·바깥 누름·Esc. 판을 여닫는 일과 앵커의 미리보기는 부르는 쪽이 한다. */
@@ -310,7 +318,7 @@ function AvatarEditorPopover({ session, anchorRef, layout, portal = false, autoF
   readonly session: AvatarEditorSession;
   readonly anchorRef: RefObject<HTMLElement | null>;
   readonly layout: "stack" | "inline";
-  /** 판을 body 로 옮긴다 — 앵커가 쌓임 맥락에 갇힌 자리(사이드바)에서 판이 다른 칸 아래로 들어가지 않게. */
+  /** 판을 팝업 층으로 옮긴다 — 앵커가 쌓임 맥락에 갇힌 자리(사이드바)에서 판이 다른 칸 아래로 들어가지 않게. */
   readonly portal?: boolean;
   /** 열리자마자 판에 포커스를 둔다 — 메뉴에서 연 판은 앵커가 단추가 아니라 Tab 으로 닿을 수 없다. */
   readonly autoFocus?: boolean;
@@ -319,32 +327,46 @@ function AvatarEditorPopover({ session, anchorRef, layout, portal = false, autoF
 }) {
   const locale = useConsoleLocale() === "ko" ? "ko" : "en";
   const labels = usePickerLabels();
+  const layerId = usePopupLayerId();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const { draft, look } = session;
   const open = draft !== null;
   useAnchoredPlacement(panelRef, anchorRef, open, layout);
-  useEffect(() => { if (open && autoFocus) panelRef.current?.focus({ preventScroll: true }); }, [open, autoFocus]);
-  // 바깥 누름 — 판과 앵커 밖을 pointerdown 하면 고르던 것을 버리고 닫는다. 닫은 뒤 포커스는 끌어오지 않는다(누른 곳의 동작을 방해하지 않게).
   useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target !== null) {
-        if (anchorRef.current?.contains(target)) return;
-        if (panelRef.current?.contains(target)) return;
-      }
-      session.discard();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [open]);
+    if (!open || !autoFocus) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const panelWin = getOwnerWindow(panel);
+    const anchorWin = getOwnerWindow(anchorRef.current);
+    if (panelWin && anchorWin && panelWin !== anchorWin) panelWin.focus?.();
+    panel.focus({ preventScroll: true });
+  }, [open, autoFocus, anchorRef]);
+  const returnFocus = () => {
+    const anchorWin = getOwnerWindow(anchorRef.current);
+    const panelWin = getOwnerWindow(panelRef.current);
+    if (anchorWin && panelWin && anchorWin !== panelWin) anchorWin.focus?.();
+    onClose();
+  };
+  const cancel = () => { session.discard(); returnFocus(); };
+  // 바깥 누름 — 판과 앵커 밖을 pointerdown 하면 고르던 것을 버리고 닫는다. 닫은 뒤 포커스는 끌어오지 않는다(누른 곳의 동작을 방해하지 않게).
+  usePopupDismiss({
+    open,
+    layerId: portal ? layerId : undefined,
+    surfaceRef: panelRef,
+    anchorRefs: [anchorRef],
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    outsidePolicy: "cascade",
+    onDismiss: (reason) => {
+      if (reason === "escape") cancel();
+      else session.discard();
+    },
+  });
   if (!draft) return null;
-  const cancel = () => { session.discard(); onClose(); };
   // 포털로 옮긴 판에서도 React 이벤트는 컴포넌트 부모로 번진다 — 사이드바 행의 드래그·우클릭·더블클릭이 판의 누름을 받지 않게 여기서 멈춘다.
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   const panel = (
     <div
-      data-covers-native-view=""
       ref={panelRef}
       className={`avatar-editor-popover is-${layout}`}
       role="dialog"
@@ -352,7 +374,7 @@ function AvatarEditorPopover({ session, anchorRef, layout, portal = false, autoF
       tabIndex={-1}
       onKeyDown={(event) => {
         if (portal || event.key === "Escape") event.stopPropagation();
-        if (event.key === "Escape") cancel();
+        if (event.key === "Escape" && !event.defaultPrevented) cancel();
       }}
       {...(portal ? { onPointerDown: stop, onClick: stop, onDoubleClick: stop, onContextMenu: stop } : {})}
     >
@@ -373,11 +395,15 @@ function AvatarEditorPopover({ session, anchorRef, layout, portal = false, autoF
         onReroll={session.reroll}
         onReset={() => session.update({ ...draft, base: look.origin, tone: null, dirty: true })}
         onCancel={cancel}
-        onApply={() => { void session.apply().then((ok) => { if (ok) onClose(); }); }}
+        onApply={() => { void session.apply().then((ok) => { if (ok) returnFocus(); }); }}
       />
     </div>
   );
-  return portal ? createPortal(panel, document.body) : panel;
+  return portal ? (
+    <PopupPortal open layerId={layerId} mode="modal">
+      {panel}
+    </PopupPortal>
+  ) : panel;
 }
 
 /** 적용 뒤 한동안 서는 줄 — 「적용했어요 · 되돌리기」, 사령관 말투가 바뀌었으면 다음 턴부터라는 안내. */
@@ -423,7 +449,7 @@ export function AvatarEditor({ avatarKey, role, state, activityObjectiveId, size
   const close = () => { session.discard(); triggerRef.current?.focus(); };
 
   return (
-    <div className={`avatar-editor is-stack${open ? " is-open" : ""}`} onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); close(); } }}>
+    <div className={`avatar-editor is-stack${open ? " is-open" : ""}`} onKeyDown={(event) => { if (event.key === "Escape" && open && !event.defaultPrevented) { event.stopPropagation(); close(); } }}>
       <button
         ref={triggerRef}
         type="button"
@@ -477,7 +503,9 @@ export function AnchoredAvatarEditor({ avatarKey, role, state, size, figure, onR
     <span ref={anchorRef} className="avatar-editor-anchor">
       <MongleAvatar key={avatarKey} base={shown.base} tone={shown.tone} role={role} state={draft ? draft.previewState : state} size={size} label="" decorative figure={figure} />
       <AvatarEditorPopover session={session} anchorRef={anchorRef} layout="inline" portal autoFocus onClose={onReturnFocus} />
-      {undo && !draft ? createPortal(<div ref={undoRef} className="avatar-editor-undo-float"><AvatarEditorUndo session={session} /></div>, document.body) : null}
+      <PopupPortal open={Boolean(undo && !draft)} mode="passive" interactive>
+        <div ref={undoRef} className="avatar-editor-undo-float"><AvatarEditorUndo session={session} /></div>
+      </PopupPortal>
     </span>
   );
 }

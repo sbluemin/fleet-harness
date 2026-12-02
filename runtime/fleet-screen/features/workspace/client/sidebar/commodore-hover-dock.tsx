@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { getOwnerDocument, isDomElement } from "@fleet-console/ui/popup-layer";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { SortMenu } from "../commander-tab/commander-list.js";
@@ -44,13 +45,14 @@ export function CommodoreHoverDock({ name, adapter }: { readonly name: string; r
   // 바깥을 누르면 닫는다. 정렬 메뉴는 독 안에 그려지므로 같은 안쪽으로 본다.
   useEffect(() => {
     if (!open) return;
+    const ownerDoc = getOwnerDocument(dockRef.current) ?? document;
     const onPointerDown = (event: PointerEvent) => {
-      // 정렬 메뉴는 문서 최상위에 그려지므로(독 밖 DOM) 따로 안쪽으로 본다.
-      if (event.target instanceof Element && (dockRef.current?.contains(event.target) || event.target.closest(".commander-tab-menu"))) return;
+      // 정렬 메뉴는 팝업 층에 그려지므로(독 밖 DOM) 따로 안쪽으로 본다.
+      if (isDomElement(event.target) && (dockRef.current?.contains(event.target) || event.target.closest(".commander-tab-menu"))) return;
       shut();
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    ownerDoc.addEventListener("pointerdown", onPointerDown, true);
+    return () => ownerDoc.removeEventListener("pointerdown", onPointerDown, true);
   }, [open]);
 
   const close = (returnFocus: boolean) => {
@@ -62,7 +64,8 @@ export function CommodoreHoverDock({ name, adapter }: { readonly name: string; r
     // 정렬 메뉴가 열려 있거나 초점이 독 안에 있으면 마우스가 벗어나도 닫지 않는다. 마우스로 눌러 고정한 독은 남고, 키보드로 연
     // 독은 초점이 이미 나갔으면 마우스가 떠날 때 닫힌다.
     if (sortOpen || (pinnedRef.current && !keyboardRef.current)) return;
-    if (dockRef.current?.contains(document.activeElement)) return;
+    const ownerDoc = getOwnerDocument(dockRef.current) ?? document;
+    if (dockRef.current?.contains(ownerDoc.activeElement)) return;
     shut();
   };
 
@@ -70,7 +73,7 @@ export function CommodoreHoverDock({ name, adapter }: { readonly name: string; r
   // 정렬 메뉴(독 밖 DOM)로 가는 초점, 창 밖으로 나가는 초점(relatedTarget 없음)은 건드리지 않는다.
   const onBlur = (event: FocusEvent<HTMLSpanElement>) => {
     const next = event.relatedTarget;
-    if (!(next instanceof Element) || dockRef.current?.contains(next) || next.closest(".commander-tab-menu")) return;
+    if (!isDomElement(next) || dockRef.current?.contains(next) || next.closest(".commander-tab-menu")) return;
     if (sortOpen || (!keyboardRef.current && dockRef.current?.matches(":hover"))) return;
     shut();
   };
@@ -84,7 +87,8 @@ export function CommodoreHoverDock({ name, adapter }: { readonly name: string; r
     }
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     const items = Array.from(dockRef.current?.querySelectorAll<HTMLElement>(".commodore-dock-strip button:not(:disabled)") ?? []);
-    const index = items.indexOf(document.activeElement as HTMLElement);
+    const ownerDoc = getOwnerDocument(dockRef.current) ?? document;
+    const index = items.indexOf(ownerDoc.activeElement as HTMLElement);
     if (index < 0 || sortOpen) return;
     event.preventDefault();
     items[(index + (event.key === "ArrowRight" ? 1 : -1) + items.length) % items.length]?.focus({ preventScroll: true });

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
+import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import type { CompanionPanelDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
@@ -56,6 +57,8 @@ export function ShortcutsCard({ state, saving }: {
   const overrides = useShortcutOverrides();
   const [recording, setRecording] = useState<RecordingSlot | null>(null);
   const [notes, setNotes] = useState<Readonly<Record<string, RowNote>>>({});
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const activeSlotRef = useRef<HTMLButtonElement | null>(null);
 
   const rows = useMemo((): readonly ShortcutRow[] => {
     const core = CORE_SHORTCUT_COMMANDS.map((command): ShortcutRow => ({
@@ -110,10 +113,20 @@ export function ShortcutsCard({ state, saving }: {
     return withShortcutOverride(bindings, row.commandId, chords, row.defaults);
   };
 
-  const stopRecording = () => {
+  const stopRecording = useCallback(() => {
     setShortcutRecording(false);
     setRecording(null);
-  };
+  }, []);
+
+  // 녹화 중인 단축키 슬롯을 현재 모달(`SettingsModal` 등)의 자식 층으로 올려 Esc·바깥 클릭이 모달을 닫지 않고 녹화만 멈추게 한다.
+  usePopupDismiss({
+    open: recording !== null,
+    surfaceRef: activeSlotRef,
+    outsidePolicy: "topmost",
+    dismissOnEscape: true,
+    dismissOnOutsidePointer: true,
+    onDismiss: stopRecording,
+  });
 
   useEffect(() => {
     if (recording === null) return;
@@ -121,10 +134,11 @@ export function ShortcutsCard({ state, saving }: {
     const slot = recording;
     const row = rowById.get(slot.commandId);
     if (!row) { stopRecording(); return; }
+    const ownerWin = getOwnerWindow(sectionRef.current) ?? window;
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (event.code === "Escape") { stopRecording(); return; }
+      if (event.code === "Escape" || event.key === "Escape") { stopRecording(); return; }
       const chord = chordFromKeyboardEvent(event);
       if (chord === null) return;
       const verdict = judgeRecordedChord(chord);
@@ -167,22 +181,14 @@ export function ShortcutsCard({ state, saving }: {
         ? { kind: "saved", text: t("settings.shortcuts.saved", { chord: chordLabel(chord) }) }
         : { kind: "warn", text: t(verdict.warning === "ime" ? "settings.shortcuts.warnIme" : "settings.shortcuts.warnSpotlight", { chord: chordLabel(chord) }) });
     };
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      // 명령 id는 불투명 문자열이라 선택자에 끼우지 않는다 — 속성값을 직접 비교한다.
-      if (target instanceof Element && target.closest("[data-shortcut-slot]")?.getAttribute("data-shortcut-slot") === `${slot.commandId}:${slot.index}`) return;
-      stopRecording();
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("pointerdown", onPointerDown, true);
+    ownerWin.addEventListener("keydown", onKeyDown, true);
     return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("pointerdown", onPointerDown, true);
+      ownerWin.removeEventListener("keydown", onKeyDown, true);
       setShortcutRecording(false);
     };
     // rows/overrides는 기록 중 바뀌지 않는다 — 기록이 끝나야 저장이 나간다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recording]);
+  }, [recording, stopRecording]);
 
   const groups: readonly { readonly group: ShortcutCommandGroup; readonly title: string }[] = [
     { group: "console", title: t("settings.shortcuts.groupConsole") },
@@ -191,7 +197,7 @@ export function ShortcutsCard({ state, saving }: {
   const disabled = saving || state === null;
 
   return (
-    <section className="global-settings-card" aria-label={t("settings.shortcuts.title")}>
+    <section ref={sectionRef} className="global-settings-card" aria-label={t("settings.shortcuts.title")}>
       <h2 className="global-settings-card-title">
         {t("settings.shortcuts.title")}
         <SettingsHelp title={t("settings.shortcuts.title")}>{t("settings.shortcuts.help")}</SettingsHelp>
@@ -236,6 +242,7 @@ export function ShortcutsCard({ state, saving }: {
                           <span key={`${row.commandId}:${index}`} className="global-settings-shortcut-slot">
                             {index > 0 ? <span className="global-settings-shortcut-or">{t("chrome.shortcuts.or")}</span> : null}
                             <button
+                              ref={active ? activeSlotRef : undefined}
                               type="button"
                               data-shortcut-slot={`${row.commandId}:${index}`}
                               className={`global-settings-shortcut-chord${active ? " is-recording" : ""}${custom && chord !== row.defaults[index] ? " is-custom" : ""}`}

@@ -15,6 +15,7 @@ import {
   verifyReleaseInfoPlist,
   verifyReleaseSigning,
   verifyEmbeddedBundle,
+  verifyEmbeddedConsoleAssets,
 } from "./ios-tools.mjs";
 
 // android-promote.mjs의 iOS 대응. prebuild(ios) → xcodebuild archive → exportArchive(서명)로
@@ -63,6 +64,9 @@ export function buildPromotedIpa(buildType) {
 
   rmSync(iosRoot, { recursive: true, force: true });
   for (const target of [paths.ipa, paths.sha256, paths.manifest]) rmSync(target, { force: true });
+
+  // 규격 7절: 실은 화면 자산(dist/console/)을 앱 빌드 전에 생성한다.
+  run("pnpm", ["--dir", packageRoot, "web:build"], { cwd: repoRoot });
 
   // 네이티브 프로젝트 생성(withFleetIos가 Info.plist를 하드닝한다).
   run("pnpm", ["--dir", packageRoot, "exec", "expo", "prebuild", "--platform", "ios", "--clean", "--no-install", "--non-interactive"], { cwd: repoRoot });
@@ -131,6 +135,7 @@ export function verifyPromotedIpa(buildType, artifact) {
 
   const entries = run("unzip", ["-Z1", paths.ipa], { capture: true }).split(/\r?\n/).filter(Boolean);
   verifyEmbeddedBundle(entries);
+  verifyEmbeddedConsoleAssets(entries);
 
   const bytes = readFileSync(paths.ipa);
   const sha256 = createHash("sha256").update(bytes).digest("hex");

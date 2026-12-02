@@ -574,12 +574,13 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     if (!kept) setSelectedId(null);
   }, [picks, selectedId, graph, visible, setSelectedId]);
 
-  // Esc — 모달·메뉴·범례가 열려 있으면 건드리지 않고, 고른 점을 먼저 풀며 없으면 채팅으로 돌아간다.
+  // Esc — 모달·메뉴·범례가 열려 있으면 건드리지 않고(document 버블로 두어 popup-layer 캡처가 먼저 소비한다), 고른 점을 먼저 풀며 없으면 채팅으로 돌아간다.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (document.querySelector('[aria-modal="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
       const openLegend = containerRef.current?.querySelector<HTMLDetailsElement>(".commodore-map-legend details[open]");
       if (openLegend) {
@@ -597,8 +598,8 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       const back = [buttonRefs.current.get(picked), rovingRef.current !== null ? buttonRefs.current.get(rovingRef.current) : undefined].find(shown);
       back?.focus();
     };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [onExit, setSelectedId]);
 
   useEffect(() => {

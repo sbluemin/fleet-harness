@@ -12,6 +12,10 @@
       "types": "./popup-layer.tsx",
       "default": "./popup-layer.tsx"
     },
+    "./console-area": {
+      "types": "./console-area.ts",
+      "default": "./console-area.ts"
+    },
     "./store": {
       "types": "./store.ts",
       "default": "./store.ts"

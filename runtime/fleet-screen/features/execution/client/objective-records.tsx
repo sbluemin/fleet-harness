@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 export interface ObjectiveBodyProps {
   readonly children: React.ReactNode;
@@ -30,7 +31,7 @@ export const OBJECTIVE_CATALOG_CHANGED_EVENT = "fleet:objective-catalog-changed"
 import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveArchiveReceipt, ObjectiveArchiveRestoreResult, ObjectiveArchiveSnapshot, ObjectiveDescription, ObjectivePurgeConfirmation, ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 
 async function archiveRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`/api/v1/objectives/records${path}`, {
+  const response = await serverRequest(`/api/v1/objectives/records${path}`, {
     method: body === undefined ? "GET" : "POST",
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     signal,
@@ -80,7 +81,7 @@ export async function restoreArchivedObjectiveRecords(confirmation: ObjectivePur
 }
 
 export async function fetchObjectiveCatalog(signal?: AbortSignal): Promise<readonly ObjectiveCatalogPlugin[]> {
-  const response = await fetch("/api/v1/objectives/records/catalog", { signal });
+  const response = await serverRequest("/api/v1/objectives/records/catalog", { signal });
   if (!response.ok) throw new ApiError(response.status, `Objective catalog request failed: ${response.status}`);
   const payload = await response.json() as { readonly plugins?: unknown };
   return Array.isArray(payload.plugins) ? payload.plugins.map(readCatalogPlugin).filter((plugin): plugin is ObjectiveCatalogPlugin => plugin !== null) : [];

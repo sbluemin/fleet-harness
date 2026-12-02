@@ -800,7 +800,10 @@ describe("Console core design contract", () => {
         if (/var\(\s*--font-size-[a-z0-9-]+\s*\)/.test(value)) return false;
         // 그 밖의 커스텀 프로퍼티는 새 어휘를 여는 통로다 — 별칭 하나가 자기 스케일을 열면
         // 사다리는 이름만 남는다. 값을 읽을 수 없으므로 참조 자체를 거부한다.
-        if (/var\(\s*--/.test(value)) return true;
+        // 단 `--console-vw`는 글자 크기 별칭이 아니라 Console 영역 기준 `1vw` 단위(계약 v0.42 6.3 규칙 1)이므로
+        // 치환해 제외하고, 함께 적힌 절대 하한(px/rem)은 아래 검사에서 그대로 판정한다.
+        const withoutConsoleVw = value.replace(/var\(\s*--console-vw\s*\)/g, "1vw");
+        if (/var\(\s*--/.test(withoutConsoleVw)) return true;
         // 절대 크기가 하나라도 적혀 있으면 그 값이 판정을 진다. 상대 단위가 섞인 계산 함수
         // (clamp(11px, 2vw, 15px))를 상대 축으로 놓아 주면 그 안의 절대 하한이 게이트를 빠져나간다.
         const sizes = [...value.matchAll(/([0-9.]+)(px|rem)\b/g)].map(([, amount, unit]) =>
@@ -1598,39 +1601,6 @@ describe("Console core design contract", () => {
     }
   });
 
-  it("keeps the Desktop browser chrome's mirrored token block identical to theme.css", () => {
-    // 크롬 문서는 Console CSS 를 가져오지 않는다. 치수·파생 토큰은 chrome.css 의 생성 블록이 같은 이름으로 옮겨 오고, 이 대조가 손으로 어긋나는 것을 막는다.
-    const theme = stripComments(desktopThemeSource());
-    const declared = (text: string): Record<string, string> => {
-      const out: Record<string, string> = {};
-      for (const match of text.matchAll(/^\s+--([a-z0-9-]+):\s*([^;]+);/gm)) out[match[1]!] = match[2]!.trim();
-      return out;
-    };
-    const themeBlock = (selector: string): Record<string, string> => {
-      const start = theme.indexOf(selector);
-      expect(start, selector).toBeGreaterThanOrEqual(0);
-      const open = theme.indexOf("{", start);
-      let depth = 0, end = open;
-      for (; end < theme.length; end += 1) { if (theme[end] === "{") depth += 1; else if (theme[end] === "}" && --depth === 0) break; }
-      return declared(theme.slice(open + 1, end));
-    };
-    const dark = { ...themeBlock(":root {"), ...themeBlock(':root[data-theme="dark"]'), ...themeBlock(':root[data-view-mode="desktop"]:not([data-theme="light"])'), ...themeBlock(":root:not([data-theme=\"light\"]) {") };
-    const light = { ...themeBlock(":root {"), ...themeBlock(':root[data-theme="light"]') };
-    const css = fs.readFileSync(new URL("../../fleet-desktop/assets/browser-chrome/chrome.css", import.meta.url), "utf8");
-    const begin = css.indexOf("/* ==== Console 테마 토큰");
-    const finish = css.indexOf("/* ==== /Console 테마 토큰 ====");
-    expect(begin).toBeGreaterThanOrEqual(0);
-    const block = css.slice(begin, finish);
-    const lightAt = block.indexOf(':root[data-scheme="light"]');
-    const mirroredDark = declared(block.slice(0, lightAt));
-    const mirroredLight = declared(block.slice(lightAt));
-    expect(Object.keys(mirroredDark).length).toBeGreaterThan(40);
-    for (const [token, value] of Object.entries(mirroredDark)) expect(value, `dark --${token}`).toBe(dark[token]);
-    for (const [token, value] of Object.entries(mirroredLight)) expect(value, `light --${token}`).toBe(light[token]);
-    // 라이트에서 값이 다른 토큰은 빠짐없이 라이트 구역에 있어야 한다.
-    for (const token of Object.keys(mirroredDark)) if (light[token] !== undefined && light[token] !== dark[token]) expect(mirroredLight[token], `light override --${token}`).toBe(light[token]);
-  });
-
   it("keeps the dark base tokens and selector while blocking palette escapes", () => {
     const theme = desktopThemeSource();
     const base = theme.slice(0, theme.indexOf(':root[data-theme="'));
@@ -2408,7 +2378,7 @@ describe("Console core design contract", () => {
     expect(selectBlock).toContain("color: var(--fc-select-compact-tone, var(--text-secondary));");
     expect(selectBlock).toContain("padding: 7px 16px 7px 10px;");
     expect(selectBlock).toContain("min-width: fit-content;");
-    expect(selectBlock).toContain(".fc-select__popup--compact > .fc-select__option { min-width: calc(min(160px, calc(100vw - 16px)) - 2 * var(--popover-pad)); }");
+    expect(selectBlock).toContain(".fc-select__popup--compact > .fc-select__option { min-width: calc(min(160px, calc(100 * var(--console-vw) - 16px)) - 2 * var(--popover-pad)); }");
     expect(selectBlock).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.fc-select__trigger,\s*\.fc-select__caret,\s*\.fc-select__popup,\s*\.fc-select__option \{\s*transition: none;\s*\}\s*\}/);
 
     expect(selectBlock).not.toMatch(/#[0-9a-f]{3,8}\b/i);

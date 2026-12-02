@@ -8,18 +8,19 @@ import type { SettingsSectionDescriptor, SettingsSectionGroup } from "../shared/
 import { getGlobalSettingsStoreState, loadGlobalSettings, useGlobalSettingsStore } from "./global-settings-store.js";
 import { getT, useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getBrowserEngineSnapshot, useBrowserEngine } from "../../browser/client/browser-engine.js";
-import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { closeRailPanel } from "../../../core/client/src/chrome/rail/rail-store.js";
 import {
   browserSettingsSectionVisible,
   buildCoreSettingsSections,
   collectPluginSettingsSections,
+  readNativeBrowserSettingsCapability,
   renderSettingsSection,
   resolveSettingsSectionId,
   SearchIcon,
   SETTINGS_GROUP_LABEL_KEYS,
   SETTINGS_GROUP_ORDER,
+  useNativeBrowserSettingsCapability,
   type PluginSettingsNavItem,
   type SettingsSectionId,
   type SettingsSectionNavItem,
@@ -103,7 +104,7 @@ const settingsSearchProvider: PaneSearchProvider = (request) => {
   const query = request.query.trim().toLowerCase();
   if (query === "") return Promise.resolve([]);
   const chips = buildChips(
-    buildCoreSettingsSections(t, getGlobalSettingsStoreState().state, browserSettingsSectionVisible({ desktopShell: isDesktopShell(), state: getGlobalSettingsStoreState().state, engine: getBrowserEngineSnapshot() })),
+    buildCoreSettingsSections(t, getGlobalSettingsStoreState().state, browserSettingsSectionVisible({ ...readNativeBrowserSettingsCapability(), state: getGlobalSettingsStoreState().state, engine: getBrowserEngineSnapshot() })),
     collectPluginSettingsSections(searchPluginsSnapshot, locale, t),
   );
   return Promise.resolve(chips
@@ -173,7 +174,8 @@ function SettingsPaneBody({ ctx }: { readonly ctx: PaneContext }) {
   }, [ctx.signal]);
 
   const engine = useBrowserEngine();
-  const coreSections = buildCoreSettingsSections(t, state, browserSettingsSectionVisible({ desktopShell: isDesktopShell(), state, engine }));
+  const nativeBrowser = useNativeBrowserSettingsCapability();
+  const coreSections = buildCoreSettingsSections(t, state, browserSettingsSectionVisible({ ...nativeBrowser, state, engine }));
   const pluginSections = collectPluginSettingsSections(registry.providers, locale, t);
   const chips = useMemo(() => buildChips(coreSections, pluginSections), [coreSections, pluginSections]);
   const available = useMemo(() => new Set<string>(chips.map((chip) => chip.id)), [chips]);

@@ -421,6 +421,10 @@
   --titlebar-trailing-width: 0px;
   --titlebar-trailing-height: 0px;
 
+  /* Console 영역 폭의 1% (계약 v0.42 6.3 규칙 1).
+     웹·모바일과 첫 페인트 전 기본값은 1vw이며, Console 영역 테두리 상자 ResizeObserver가 `<폭/100>px`로 갱신한다. */
+  --console-vw: 1vw;
+
   /* 역할마다 하나의 서체·크기. 옛 토큰은 한 릴리스 동안 읽는 별칭만 남긴다. */
   --font-ui: "Manrope Variable", "Manrope", "Pretendard Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-content: var(--font-ui);

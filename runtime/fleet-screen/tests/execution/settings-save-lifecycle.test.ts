@@ -13,21 +13,41 @@ const BASE: SystemPromptSettingsState = {
 
 const response = (state: SystemPromptSettingsState) => new Response(JSON.stringify(state));
 
+const cleanups: Array<() => void> = [];
+
+async function bindFreshServer(onRequest: (path: string, init?: RequestInit) => Response | Promise<Response>) {
+  const { bindTestStorage, createFakeServerConnection } = await import("../../core/client/src/runtime/fake-slots.js");
+  const { createServerStore } = await import("../../core/client/src/runtime/server-store.js");
+  const { bindTransitionalServer } = await import("../../core/client/src/runtime/transitional/index.js");
+  const testStorage = bindTestStorage();
+  const conn = createFakeServerConnection({ id: "srv-exec-settings", kind: "home", status: "open", onRequest });
+  const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+  const unbindServer = bindTransitionalServer(server);
+  cleanups.push(() => {
+    unbindServer();
+    server.dispose();
+    testStorage.unbind();
+  });
+}
+
 // 저장 응답 경합은 HTTP 라우트 테스트로 잡히지 않는다. 설정값·실패 복원의 경계를 검증한다.
 describe("terminal settings save lifecycle", () => {
   beforeEach(() => vi.resetModules());
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    while (cleanups.length > 0) cleanups.pop()?.();
+    vi.unstubAllGlobals();
+  });
 
   // 저장 중 들어온 조작은 거절되지 않고 합쳐진다 — 연달아 고르는 것이 정상 사용이라,
   // 두 번째부터 버리면 사용자가 만진 것이 조용히 되돌아간다. 중간 의도는 보내지 않는다.
   it("coalesces in-flight writes per field while keeping fields and failures isolated", async () => {
     const writes: { readonly field: string; readonly body: unknown; readonly resolve: (response: Response) => void }[] = [];
-    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+    await bindFreshServer((_url, init) => {
       if (init?.method !== "PUT") return Promise.resolve(response(BASE));
       const body = JSON.parse(init.body as string) as Record<string, unknown>;
       const field = Object.keys(body)[0]!;
       return new Promise<Response>((resolve) => { writes.push({ field, body: body[field], resolve }); });
-    }));
+    });
     const store = await import("../../features/settings/client/execution-settings.js");
     await store.loadSystemPromptSettings();
 
@@ -61,14 +81,14 @@ describe("terminal settings save lifecycle", () => {
   });
 
   it("ignores stale reads after saving and settles cancelled loads", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(response(BASE));
-    vi.stubGlobal("fetch", fetchMock);
+    const requestMock = vi.fn().mockResolvedValue(response(BASE));
+    await bindFreshServer((path, init) => requestMock(path, init));
     const store = await import("../../features/settings/client/execution-settings.js");
     await store.loadSystemPromptSettings();
     let resolveRead!: (response: Response) => void;
-    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRead = resolve; }));
+    requestMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRead = resolve; }));
     const read = store.loadSystemPromptSettings();
-    fetchMock.mockResolvedValueOnce(response({ ...BASE, wireLogEnabled: true }));
+    requestMock.mockResolvedValueOnce(response({ ...BASE, wireLogEnabled: true }));
     await store.setSystemPromptSettingsField("wireLogEnabled", true);
     resolveRead(response(BASE));
     await read;
@@ -76,7 +96,7 @@ describe("terminal settings save lifecycle", () => {
     expect(store.getSystemPromptSettingsStoreState().loading).toBe(false);
 
     const controller = new AbortController();
-    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRead = resolve; }));
+    requestMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRead = resolve; }));
     const cancelled = store.loadSystemPromptSettings(controller.signal);
     controller.abort();
     resolveRead(response(BASE));

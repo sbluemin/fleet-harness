@@ -64,7 +64,7 @@
 .objectives-menu-chev svg { width: 10px; height: 10px; }
 .objectives-menu-item .objectives-menu-label { padding-left: 4px; }
 .objectives-members .objectives-mission-add > .objectives-plus { width: 28px; }
-.objectives-cal { position: fixed; z-index: 60; width: min(252px, calc(100vw - 16px)); padding: 8px; border: 0; border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); outline: none; -webkit-app-region: no-drag; }
+.objectives-cal { position: fixed; z-index: 60; width: min(252px, calc(100 * var(--console-vw) - 16px)); padding: 8px; border: 0; border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); outline: none; -webkit-app-region: no-drag; }
 .objectives-cal-quick { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 8px; border-bottom: 1px solid var(--hairline); margin-bottom: 6px; }
 .objectives-cal-chip { padding: 2px 8px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-xs); cursor: pointer; }
 .objectives-cal-chip:hover { border-color: var(--brass); color: var(--text-primary); }
@@ -823,8 +823,8 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-create-machine .fc-select__trigger:hover:not(:disabled):not([aria-expanded="true"]) { color: var(--text-primary); border-color: var(--control-hover-rim); background: var(--control-rest-hover); }
 .commodore-create-machine .fc-select__trigger[aria-expanded="true"] { color: var(--text-primary); border-color: var(--control-open-rim); background: var(--control-tint-fill); }
 /* 포털 팝업은 모달 스크림(z 40)·모바일 시트(z 52) 위에 서야 한다. 옵션 폭 하한을 두면 fit-content 팝업이 트리거 폭에 갇히지 않고 긴 머신 이름까지 펼쳐진다. */
-.commodore-create-machine-popup { z-index: var(--z-overlay); max-width: min(320px, calc(100vw - 24px)); }
-.commodore-create-machine-popup > .fc-select__option { min-width: calc(min(180px, calc(100vw - 24px)) - 2 * var(--popover-pad)); padding: 6px var(--popover-row-inline); }
+.commodore-create-machine-popup { z-index: var(--z-overlay); max-width: min(320px, calc(100 * var(--console-vw) - 24px)); }
+.commodore-create-machine-popup > .fc-select__option { min-width: calc(min(180px, calc(100 * var(--console-vw) - 24px)) - 2 * var(--popover-pad)); padding: 6px var(--popover-row-inline); }
 .commodore-create-machine-option { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .commodore-create-machine-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commodore-create-machine-option-note { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.35; white-space: normal; }
@@ -1285,7 +1285,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-plugin-detail .markdown-body img { max-width: 100%; height: auto; }
 .commodore-plugin-detail .markdown-body a { color: var(--brass-ink); }
 .commodore-plugin-detail .markdown-body table { overflow-x: hidden; overflow-wrap: anywhere; table-layout: fixed; }
-@media (max-width: 520px) {
+@container console-area (max-width: 520px) {
   .commodore-plugin-detail-hero { flex-wrap: wrap; }
   .commodore-plugin-detail-action { flex-basis: 100%; }
   .commodore-plugin-detail-action > .fc-btn { flex: 1 1 auto; }

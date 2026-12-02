@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import type { FloatingWidgetArrival, FloatingWidgetArrivalsCapability, FloatingWidgetAwaiting, FloatingWidgetAwaitingsCapability, FloatingWidgetComposerCapability, FloatingWidgetContext, FloatingWidgetDeparture, FloatingWidgetDeparturesCapability, FloatingWidgetDescriptor, FloatingWidgetFleetSignals, FloatingWidgetKeepOutCapability, FloatingWidgetObjectiveRecordsCapability, FloatingWidgetRect, FloatingWidgetSignalsCapability } from "../../../../features/workspace/shared/floating.js";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
+import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 
 import { useConsoleLocale } from "../i18n/index.js";
 import { resolveObjectiveActivity } from "../../../../features/execution/client/objective-activity.js";
@@ -263,7 +264,8 @@ function toRect(rect: DOMRect): FloatingWidgetRect {
 
 function readKeepOutRects(): readonly FloatingWidgetRect[] {
   if (typeof document === "undefined") return [];
-  const viewportArea = Math.max(1, window.innerWidth * window.innerHeight);
+  const area = getConsoleAreaRect();
+  const viewportArea = Math.max(1, area.width * area.height);
   const isCurtain = (rect: DOMRect) => (rect.width * rect.height) / viewportArea >= KEEP_OUT_CURTAIN_FRACTION;
   const rects: FloatingWidgetRect[] = [];
   for (const element of document.querySelectorAll<HTMLElement>(KEEP_OUT_SELECTOR)) {

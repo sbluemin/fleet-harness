@@ -168,6 +168,37 @@ describe("objectives SSE over ServerConnection.events", () => {
     expect(conn.openStreams.size).toBe(0);
   });
 
+  it("keeps offline while the connection is halted, whichever of the stream and status changes arrives first", async () => {
+    vi.useFakeTimers();
+    const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
+    actual.setState({ connection: "connecting", connectionLostAt: null });
+    mocks.setConnectionState.mockImplementation(actual.setConnectionState);
+
+    connectObjectiveRecordsSse();
+    expect(actual.getState().connection).toBe("live");
+    const stream = conn.openStreams.get("/api/v1/objectives/events")!;
+
+    // A 401 with a reason: the status may arrive before the stream reports "connecting". Force that order:
+    // the stream reports a drop and then "connecting" again after the connection is already closed.
+    conn.status.set("closed");
+    expect(actual.getState().connection).toBe("offline");
+    stream.state.set("closed");
+    stream.state.set("connecting");
+    await vi.advanceTimersByTimeAsync(STREAM_RECONNECT_GRACE_MS + 100);
+    expect(actual.getState().connection).toBe("offline");
+
+    for (const halted of ["unauthorized", "incompatible"] as const) {
+      conn.status.set("open");
+      stream.state.set("open");
+      expect(actual.getState().connection).toBe("live");
+      conn.status.set(halted);
+      stream.state.set("closed");
+      stream.state.set("connecting");
+      await vi.advanceTimersByTimeAsync(STREAM_RECONNECT_GRACE_MS + 100);
+      expect(actual.getState().connection).toBe("offline");
+    }
+  });
+
   it("suppresses transient connection state changes during a 200ms wake cycle and surfaces prolonged drops after grace", async () => {
     vi.useFakeTimers();
     const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");

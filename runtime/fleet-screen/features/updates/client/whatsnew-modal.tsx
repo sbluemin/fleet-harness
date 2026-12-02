@@ -1,3 +1,4 @@
+import { getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
@@ -21,19 +22,11 @@ type WhatsNewSectionStyle = CSSProperties & {
   readonly "--whatsnew-delay": string;
 };
 
-const FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  "[tabindex]:not([tabindex='-1'])",
-].join(",");
-
 const RELEASE_NOTE_PAGE_SIZE = 10;
 
 export function WhatsNewModal({ state }: WhatsNewModalProps) {
   const t = useT();
+  const layerId = usePopupLayerId();
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const outsideFocusHistoryRef = useRef<HTMLElement[]>([]);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -81,35 +74,41 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
     state.objectiveRecordSearchOpen ||
     (state.controlHolder !== null && !state.controlCurtainDismissed) ||
     state.keyboardShortcutsOpen;
-  if (state.whatsNewOpen && !whatsNewSuppressed && returnFocusRef.current === null) {
+  const desktopOpen = state.whatsNewOpen && !whatsNewSuppressed && selected !== undefined && !mobileLayout;
+  if (desktopOpen && returnFocusRef.current === null) {
     returnFocusRef.current = document.activeElement as HTMLElement | null;
   }
 
+  usePopupDismiss({
+    open: desktopOpen,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    onDismiss: closeWhatsNew,
+  });
+
+  usePopupFocus({
+    open: desktopOpen,
+    layerId,
+    containerRef: cardRef,
+    initialFocusRef: closeButtonRef,
+    trapTab: true,
+    restoreFocus: false,
+  });
+
   useEffect(() => {
-    if (!state.whatsNewOpen || whatsNewSuppressed) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isSelectOwnedKeyEvent(event)) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeWhatsNew();
-      } else if (handleTabNavigation(event, cardRef.current, setActiveTab)) {
-        event.preventDefault();
-      } else if (event.key === "Tab") {
-        trapFocus(event, cardRef.current);
-      }
-      event.stopImmediatePropagation();
-    };
-    closeButtonRef.current?.focus();
-    window.addEventListener("keydown", handleKeyDown, true);
+    if (!desktopOpen) return;
     return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
       const target = returnFocusRef.current?.isConnected
         ? returnFocusRef.current
         : [...outsideFocusHistoryRef.current].reverse().find((element) => element.isConnected);
       returnFocusRef.current = null;
-      target?.focus?.();
+      if (target) {
+        getOwnerWindow(target)?.focus?.();
+        target.focus?.();
+      }
     };
-  }, [state.whatsNewOpen, whatsNewSuppressed]);
+  }, [desktopOpen]);
 
   if (!state.whatsNewOpen || whatsNewSuppressed || selected === undefined) return null;
   const handleRefresh = () => {
@@ -167,9 +166,10 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
   }
 
   return (
-    <div className="whatsnew-overlay" role="dialog" aria-modal="true" aria-labelledby="whatsnew-title">
-      <button type="button" className="whatsnew-scrim" onClick={closeWhatsNew} aria-label={t("chrome.whatsnew.closeAria")} />
-      <section className="whatsnew-card" ref={cardRef}>
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="whatsnew-overlay" role="dialog" aria-modal="true" aria-labelledby="whatsnew-title">
+        <div className="whatsnew-scrim" role="presentation" aria-hidden="true" />
+        <section className="whatsnew-card" ref={cardRef}>
         <header className="whatsnew-header">
           <div className="whatsnew-heading-row">
             <h2 id="whatsnew-title">{t("chrome.whatsnew.title")}</h2>
@@ -231,7 +231,17 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
               {state.releaseNotesLoading ? t("chrome.whatsnew.refreshing") : t("common.refresh")}
             </button>
           </div>
-          <div className="whatsnew-tabs" role="tablist" aria-label={t("chrome.whatsnew.releaseCategories")}>
+          <div
+            className="whatsnew-tabs"
+            role="tablist"
+            aria-label={t("chrome.whatsnew.releaseCategories")}
+            onKeyDown={(event) => {
+              if (handleTabNavigation(event.nativeEvent, cardRef.current, setActiveTab)) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }}
+          >
             {tabs.map((tab) => (
               <button
                 key={tab.id}
@@ -275,8 +285,9 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
             {t("common.close")}
           </button>
         </footer>
-      </section>
-    </div>
+        </section>
+      </div>
+    </PopupPortal>
   );
 }
 
@@ -332,43 +343,6 @@ function ReleaseNoteItemView({ item, contentLanguage }: { readonly item: Release
 
 function releaseNoteKey(version: string, index: number): string {
   return `${version}:${index}`;
-}
-
-const SELECT_CLOSED_TRIGGER_OPEN_KEYS = new Set(["ArrowDown", "ArrowUp", "Enter", " "]);
-
-function isOpenSelectPopup(popup: Element | null): popup is HTMLElement {
-  return popup instanceof HTMLElement && popup.dataset.open === "true";
-}
-
-export function isSelectOwnedKeyEvent(event: KeyboardEvent): boolean {
-  const target = event.target instanceof Element ? event.target : null;
-  if (!target) return false;
-
-  if (target.closest('.fc-select__popup[data-open="true"]')) return true;
-
-  const trigger = target.closest(".fc-select__trigger");
-  if (trigger instanceof HTMLButtonElement) {
-    const controlsId = trigger.getAttribute("aria-controls");
-    if (controlsId && isOpenSelectPopup(document.getElementById(controlsId))) return true;
-    return SELECT_CLOSED_TRIGGER_OPEN_KEYS.has(event.key);
-  }
-
-  return false;
-}
-
-function trapFocus(event: KeyboardEvent, container: HTMLElement | null): void {
-  if (!container) return;
-  const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (!first || !last) return;
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
 }
 
 function handleTabNavigation(

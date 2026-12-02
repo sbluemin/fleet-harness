@@ -11,9 +11,9 @@ export const RECEIVER_PERMISSION = `${APPLICATION_ID}.DYNAMIC_RECEIVER_NOT_EXPOR
 /** Reading an access link off the console's screen. The scanner is a native surface — the WebView still denies every permission request it makes. */
 export const CAMERA_PERMISSION = "android.permission.CAMERA";
 /**
- * Not ours and not asked for: expo-camera's barcode path pulls Play Services' code scanner, whose
- * datatransport transitives declare it. It is listed here because the merged manifest of the built
- * APK carries it, not because any Fleet code reads network state — measured, not predicted.
+ * Declared directly by the `fleet-console-view` module manifest so embedded mode can listen for
+ * network regain (`ConnectivityManager.NetworkCallback`) and dispatch `fleet-mobile-lifecycle`
+ * `online` events even if transitive scanner dependencies change.
  */
 export const NETWORK_STATE_PERMISSION = "android.permission.ACCESS_NETWORK_STATE";
 

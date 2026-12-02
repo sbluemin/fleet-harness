@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { memo, useEffect, useRef } from "react";
 
 import type { WorldDistrictSpec } from "../../shared/world-types.js";
@@ -28,8 +29,9 @@ function clampMenuPosition(clientX: number, clientY: number): { left: number; to
     return { left: clientX, top: clientY };
   }
   const stageEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".the-world-root") : null;
-  const stageW = stageEl?.clientWidth || window.innerWidth;
-  const stageH = stageEl?.clientHeight || window.innerHeight;
+  const area = getConsoleAreaRect();
+  const stageW = stageEl?.clientWidth || area.width;
+  const stageH = stageEl?.clientHeight || area.height;
   const maxLeft = Math.max(VIEWPORT_MARGIN, stageW - MENU_ESTIMATED_WIDTH - VIEWPORT_MARGIN);
   const maxTop = Math.max(VIEWPORT_MARGIN, stageH - MENU_ESTIMATED_HEIGHT - VIEWPORT_MARGIN);
   return {

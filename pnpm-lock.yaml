@@ -388,6 +388,12 @@ importers:
 
   runtime/fleet-mobile:
     dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../fleet-protocol
+      '@fleet-console/screen':
+        specifier: workspace:*
+        version: link:../fleet-screen
       expo:
         specifier: 57.0.11
         version: 57.0.11(@babel/core@7.29.7)(@expo/dom-webview@57.0.1)(react-dom@19.2.7(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)(typescript@6.0.3)
@@ -407,12 +413,18 @@ importers:
         specifier: 0.86.2
         version: 0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8)
     devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
       '@types/react':
         specifier: ^19.2.7
         version: 19.2.17
       typescript:
         specifier: 6.0.3
         version: 6.0.3
+      vite:
+        specifier: ^7.2.7
+        version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
       vitest:
         specifier: 4.0.18
         version: 4.0.18(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
 import type { Translate } from "@fleet-console/i18n";
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
@@ -84,25 +85,31 @@ const POPOVER_NUB_EDGE = 18;
 const POPOVER_TOP_RESERVE = 52;
 const VIEWPORT_MARGIN = 8;
 
-function placeSettingsPopover(chips: HTMLElement, chip: HTMLElement): SettingsPopoverPlacement {
+function placeSettingsPopover(chips: HTMLElement, chip: HTMLElement, panel: HTMLElement | null): SettingsPopoverPlacement {
+  const area = getConsoleAreaRect(getOwnerWindow(chips));
+  const origin = getFixedOrigin(panel ?? chips);
   const conv = chips.closest(".objectives-commodore-conversation") ?? chips.closest(".group-chat") ?? chips.parentElement;
   const topRow = chips.closest(".conversation-composer-top") ?? chips;
-  const convR = conv?.getBoundingClientRect() ?? { left: 0, right: window.innerWidth, top: 0, width: window.innerWidth };
+  const rawConvR = conv?.getBoundingClientRect();
+  const convLeft = rawConvR ? rawConvR.left - origin.x : 0;
+  const convRight = rawConvR ? rawConvR.right - origin.x : area.width;
+  const convTop = rawConvR ? rawConvR.top - origin.y : 0;
+  const convWidth = rawConvR ? rawConvR.width : area.width;
   const chipR = chip.getBoundingClientRect();
   const topR = topRow.getBoundingClientRect();
-  const gutter = Math.max(16, Math.min(48, convR.width * 0.04));
-  const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, convR.width - gutter * 2, window.innerWidth - VIEWPORT_MARGIN * 2));
-  const cx = chipR.left + chipR.width / 2;
-  let left = Math.max(convR.left + gutter, Math.min(cx - width / 2, convR.right - gutter - width));
+  const gutter = Math.max(16, Math.min(48, convWidth * 0.04));
+  const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, convWidth - gutter * 2, area.width - VIEWPORT_MARGIN * 2));
+  const cx = (chipR.left - origin.x) + chipR.width / 2;
+  let left = Math.max(convLeft + gutter, Math.min(cx - width / 2, convRight - gutter - width));
   // 꼬리가 모서리 반경과 겹치지 않게 칩 중심이 팝오버 끝에서 18px 안쪽에 오도록 필요한 만큼만 여백 안쪽으로(대화 칸 끝 8px까지) 민다.
-  if (cx - left > width - POPOVER_NUB_EDGE) left = Math.min(convR.right - VIEWPORT_MARGIN - width, cx + POPOVER_NUB_EDGE - width);
-  if (cx - left < POPOVER_NUB_EDGE) left = Math.max(convR.left + VIEWPORT_MARGIN, cx - POPOVER_NUB_EDGE);
-  left = Math.max(VIEWPORT_MARGIN, Math.min(left, window.innerWidth - width - VIEWPORT_MARGIN));
-  const edge = Math.max(VIEWPORT_MARGIN, Math.min(topR.top - POPOVER_GAP, window.innerHeight - VIEWPORT_MARGIN));
-  const minTop = Math.max(VIEWPORT_MARGIN, convR.top + POPOVER_TOP_RESERVE);
+  if (cx - left > width - POPOVER_NUB_EDGE) left = Math.min(convRight - VIEWPORT_MARGIN - width, cx + POPOVER_NUB_EDGE - width);
+  if (cx - left < POPOVER_NUB_EDGE) left = Math.max(convLeft + VIEWPORT_MARGIN, cx - POPOVER_NUB_EDGE);
+  left = Math.max(VIEWPORT_MARGIN, Math.min(left, area.width - width - VIEWPORT_MARGIN));
+  const edge = Math.max(VIEWPORT_MARGIN, Math.min((topR.top - origin.y) - POPOVER_GAP, area.height - VIEWPORT_MARGIN));
+  const minTop = Math.max(VIEWPORT_MARGIN, convTop + POPOVER_TOP_RESERVE);
   const maxHeight = Math.min(POPOVER_MAX_HEIGHT, Math.max(120, edge - minTop));
   const nub = Math.max(POPOVER_NUB_EDGE, Math.min(width - POPOVER_NUB_EDGE, cx - left));
-  return { left, width, bottom: window.innerHeight - edge, maxHeight, nub };
+  return { left, width, bottom: area.height - edge, maxHeight, nub };
 }
 
 /* ── 칩 줄 + 칩 앵커 팝오버 ── */
@@ -140,6 +147,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const pendingChipsExpandedRef = useRef<boolean | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const chipRefs = useRef(new Map<CommodoreComposerSettingsSection, HTMLButtonElement>());
+  const layerId = usePopupLayerId();
   const panelId = useId();
   const titleId = useId();
   const settingsStore = useGlobalSettingsStore();
@@ -232,7 +240,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     const chips = chipsRef.current;
     const chip = chipRefs.current.get(section);
     if (!chips || !chip) return;
-    setPlacement(placeSettingsPopover(chips, chip));
+    setPlacement(placeSettingsPopover(chips, chip, panelRef.current));
   }, []);
 
   // 열려 있는 동안 창 크기·대화 폭·칩 너비 변화에 맞춰 팝오버 위치와 꼬리를 따라잡는다.
@@ -245,7 +253,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       const chips = chipsRef.current;
       const chip = chipRefs.current.get(open);
       if (chips && chip) {
-        const next = placeSettingsPopover(chips, chip);
+        const next = placeSettingsPopover(chips, chip, panelRef.current);
         const key = `${next.left},${next.width},${next.bottom},${next.maxHeight},${next.nub}`;
         if (key !== last) {
           last = key;
@@ -262,7 +270,13 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     if (open === null || closingRef.current) return;
     // 잠깐 펼친 줄은 닫히며 다시 접힌다 — 초점은 사라질 칩이 아니라 접힌 단추로 돌려준다.
     const collapsingTemp = tempExpanded;
-    if (refocus && !collapsingTemp) chipRefs.current.get(open)?.focus({ preventScroll: true });
+    if (refocus && !collapsingTemp) {
+      const targetChip = chipRefs.current.get(open);
+      if (targetChip) {
+        getOwnerWindow(targetChip)?.focus?.();
+        targetChip.focus({ preventScroll: true });
+      }
+    }
     const settleTemp = () => {
       if (!collapsingTemp) return;
       setTempExpanded(false);
@@ -438,33 +452,29 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     };
   }, [tipMuted]);
 
-  // 바깥 누름은 닫는다 — 팝오버·칩 줄과 칸이 연 모달·좌표 메뉴 포털 안의 누름은 열어 둔다. 캡슐 누름은 닫고 초점은 그대로 둔다.
-  useEffect(() => {
-    if (open === null || closing) return;
-    const onDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (!target) return;
-      if (panelRef.current?.contains(target) || chipsRef.current?.contains(target)) return;
-      // 칸이 연 body 포털(공용 Select 목록 포함) 안의 누름도 열어 둔다 — 목록은 팝오버의 자식이 아니다.
-      if (target.closest?.("[aria-modal='true'], .fc-coord-menu, .fc-select__popup, [role='menu'], [role='listbox'], [role='dialog']")) return;
-      close(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as Element | null;
-      if (target?.closest?.("[aria-modal='true'], .quota-popover, .fc-coord-menu, [role='menu']")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setTipMuted(true);
-      close(true);
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open, closing, close]);
+  // 바깥 누름·Esc는 팝업 층 스택을 따른다 — 자손 층과 아직 전환 전인 좌표 메뉴 포털 안의 누름은 열어 둔다. 캡슐 누름은 닫고 초점은 그대로 둔다.
+  const anchorRefs = useMemo(() => [chipsRef] as const, []);
+  usePopupDismiss({
+    open: open !== null && !closing,
+    layerId,
+    surfaceRef: panelRef,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      const target = event?.target instanceof Element ? event.target : null;
+      if (reason === "outside") {
+        // 칸이 연 미전환 body 포털(예: 좌표 메뉴) 안의 누름도 열어 둔다.
+        if (target?.closest?.("[aria-modal='true'], .fc-coord-menu, .fc-select__popup, [role='menu'], [role='listbox'], [role='dialog']")) return;
+        close(false);
+        return;
+      }
+      if (reason === "escape") {
+        if (target?.closest?.("[aria-modal='true'], .quota-popover, .fc-coord-menu, [role='menu']")) return;
+        setTipMuted(true);
+        close(true);
+      }
+    },
+  });
 
   // 사령관이 바뀌거나 입력이 잠기면 즉시 닫는다.
   const dismiss = () => {
@@ -483,18 +493,12 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   useEffect(() => { if (disabled) dismiss(); }, [disabled]);
 
   const onChipKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape" && open !== null) {
-      event.preventDefault();
-      event.stopPropagation();
-      setTipMuted(true);
-      close(true);
-      return;
-    }
-    // 포털이 body 끝에 서 있어도 Tab은 열린 창 안으로 들어간다 — 열린 동안 칩 줄 다음의 첫 조작으로 보낸다.
+    // 포털이 팝업 층에 서 있어도 Tab은 열린 창 안으로 들어간다 — 열린 동안 칩 줄 다음의 첫 조작으로 보낸다.
     if (event.key === "Tab" && open !== null && !closing && !event.shiftKey) {
       const first = focusableIn(panelRef.current)[0];
       if (first) {
         event.preventDefault();
+        getOwnerWindow(first)?.focus?.();
         first.focus({ preventScroll: true });
         return;
       }
@@ -518,7 +522,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     if (items.length === 0) return;
     const first = items[0]!;
     const last = items[items.length - 1]!;
-    const active = document.activeElement;
+    const active = getOwnerDocument(panelRef.current)?.activeElement ?? document.activeElement;
     if (event.shiftKey) {
       if (active === first) { event.preventDefault(); last.focus({ preventScroll: true }); }
       return;
@@ -637,22 +641,23 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
           </div>
         </div>
       </div>
-      {open !== null && typeof document !== "undefined" ? createPortal(
-        <div
-          ref={panelRef}
-          id={panelId}
-          className={`commodore-settings-popover${popoverSlide ? " is-placed" : ""}${closing ? " is-closing" : ""}`}
-          role="dialog"
-          aria-labelledby={titleId}
-          onKeyDown={onPanelKeyDown}
-          style={placement === null ? { visibility: "hidden" } : {
-            left: placement.left,
-            width: placement.width,
-            bottom: placement.bottom,
-            maxHeight: placement.maxHeight,
-            transformOrigin: `${placement.nub}px calc(100% + ${POPOVER_GAP}px)`,
-          }}
-        >
+      <PopupPortal open={open !== null} layerId={layerId} mode="modal">
+        {open !== null ? (
+          <div
+            ref={panelRef}
+            id={panelId}
+            className={`commodore-settings-popover${popoverSlide ? " is-placed" : ""}${closing ? " is-closing" : ""}`}
+            role="dialog"
+            aria-labelledby={titleId}
+            onKeyDown={onPanelKeyDown}
+            style={placement === null ? { visibility: "hidden" } : {
+              left: placement.left,
+              width: placement.width,
+              bottom: placement.bottom,
+              maxHeight: placement.maxHeight,
+              transformOrigin: `${placement.nub}px calc(100% + ${POPOVER_GAP}px)`,
+            }}
+          >
           <div className="commodore-settings-popover-clip">
             <div className="commodore-settings-popover-head">
               <div className="commodore-settings-popover-title">
@@ -731,9 +736,9 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             style={placement ? { left: placement.nub } : undefined}
             aria-hidden="true"
           />
-        </div>,
-        document.body,
-      ) : null}
+          </div>
+        ) : null}
+      </PopupPortal>
     </>
   );
 }

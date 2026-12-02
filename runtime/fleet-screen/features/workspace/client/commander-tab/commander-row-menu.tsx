@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef } from "react";
+import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { openCommanderConversation } from "./commander-navigation.js";
 import { commanderObjectiveId } from "../objective-clusters.js";
 import { GroupContextMenu } from "../sidebar/group-context-menu.js";
-import { useContextMenuKeyboard } from "../sidebar/context-menu-keyboard.js";
+import { restoreContextMenuFocus, useContextMenuKeyboard } from "../sidebar/context-menu-keyboard.js";
 import { requestSideBarObjectiveAction } from "../sidebar/interaction.js";
 import { closeCommanderRowMenu, useCommanderRowMenuRequest } from "../sidebar/commander-row-menu-store.js";
 import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
@@ -27,6 +28,7 @@ export function CommanderRowMenuLayer({
 }) {
   const request = useCommanderRowMenuRequest();
   const state = useConsoleState();
+  const popup = usePopupLayer();
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const anchored = request?.item.anchor?.objectiveRecord ?? null;
   const objective = anchored
@@ -35,9 +37,9 @@ export function CommanderRowMenuLayer({
   returnFocusRef.current = request?.returnFocus ?? null;
 
   const close = useCallback(() => {
-    if (document.hasFocus()) returnFocusRef.current?.focus();
+    restoreContextMenuFocus(returnFocusRef.current, popup?.getPopupDocument() ?? null, popup?.screenDocument ?? document);
     closeCommanderRowMenu();
-  }, []);
+  }, [popup]);
 
   useEffect(() => {
     if (request?.item.anchor && objective === null) closeCommanderRowMenu();
