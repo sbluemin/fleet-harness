@@ -1,4 +1,4 @@
-import { ConfigPlugin, withAppDelegate, withInfoPlist } from "expo/config-plugins";
+import { ConfigPlugin, withAppDelegate, withInfoPlist, withXcodeProject } from "expo/config-plugins";
 
 // withFleetAndroid.ts의 iOS 대응. Info.plist를 하드닝한다: fleet://join을 앱 URL 타입으로
 // 등록(FleetLinkAppDelegateSubscriber가 RN Linking 이전에 소비), App Transport Security는
@@ -274,6 +274,17 @@ export function sanitizeAppDelegateContents(contents: string): string {
   return withScene;
 }
 
+export const CONSOLE_ASSETS_PHASE_NAME = "Stage embedded Fleet Console web assets";
+
+const CONSOLE_ASSETS_STAGE_SCRIPT = [
+  "set -e",
+  'if [ -f "$PROJECT_DIR/.xcode.env" ]; then . "$PROJECT_DIR/.xcode.env"; fi',
+  'if [ -f "$PROJECT_DIR/.xcode.env.local" ]; then . "$PROJECT_DIR/.xcode.env.local"; fi',
+  'NODE_BIN="${NODE_BINARY:-$(command -v node)}"',
+  'if [ -z "$NODE_BIN" ]; then echo "error: node binary not found for staging embedded Fleet Console assets" >&2; exit 1; fi',
+  '"$NODE_BIN" "$PROJECT_DIR/../scripts/stage-ios-console-assets.mjs"',
+].join("\\n") + "\\n";
+
 export const withFleetIos: ConfigPlugin = (config) => {
   config = withInfoPlist(config, (mod) => {
     const plist = mod.modResults as Record<string, unknown>;
@@ -337,6 +348,44 @@ export const withFleetIos: ConfigPlugin = (config) => {
     }
     // 이미 올바른 순서면 재주입하지 않는다. 앵커/순서를 못 지키면 아래가 세운다.
     mod.modResults.contents = sanitizeAppDelegateContents(mod.modResults.contents);
+    return mod;
+  });
+
+  // 규격 7절: runtime/fleet-mobile/dist/console/을 검증(manifest·크기·SHA-256·미목록/.map 거부)해
+  // 앱 번들 console/ 폴더로 싣는 Xcode 빌드 단계를 추가한다(expo prebuild --clean 뒤에도 유지).
+  config = withXcodeProject(config, (mod) => {
+    const project = mod.modResults;
+    const target = project.getFirstTarget();
+    const phases = project.hash.project.objects.PBXShellScriptBuildPhase ?? {};
+    const existingEntry = Object.entries(phases).find(
+      ([key, value]) =>
+        !key.endsWith("_comment") &&
+        value &&
+        typeof value === "object" &&
+        ((value as { name?: string }).name === CONSOLE_ASSETS_PHASE_NAME ||
+          (value as { name?: string }).name === `"${CONSOLE_ASSETS_PHASE_NAME}"`),
+    );
+
+    if (existingEntry) {
+      const phase = existingEntry[1] as { shellPath?: string; shellScript?: string; alwaysOutOfDate?: number };
+      phase.shellPath = "/bin/sh";
+      phase.shellScript = `"${CONSOLE_ASSETS_STAGE_SCRIPT.replace(/"/g, '\\"')}"`;
+      phase.alwaysOutOfDate = 1;
+    } else {
+      const added = project.addBuildPhase(
+        [],
+        "PBXShellScriptBuildPhase",
+        CONSOLE_ASSETS_PHASE_NAME,
+        target.uuid,
+        {
+          shellPath: "/bin/sh",
+          shellScript: CONSOLE_ASSETS_STAGE_SCRIPT,
+        },
+      );
+      if (added?.buildPhase) {
+        (added.buildPhase as { alwaysOutOfDate?: number }).alwaysOutOfDate = 1;
+      }
+    }
     return mod;
   });
 

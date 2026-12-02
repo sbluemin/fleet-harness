@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import type { CompanionPanelDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";

@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useRef } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -184,18 +185,15 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
     }
   };
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [onClose]);
+  const sheetRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open: true,
+    surfaceRef: sheetRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
 
   const handleGiftSelect = (commodoreId: string, hat: WorldAdmiralHat | null, commodoreName: string) => {
     playDistrictSelect();
@@ -208,6 +206,7 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
 
   return (
     <aside
+      ref={sheetRef}
       className="the-world-customizer-sheet"
       data-tone={style.tone}
       role="dialog"

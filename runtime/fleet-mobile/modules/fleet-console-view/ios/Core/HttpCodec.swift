@@ -1,8 +1,8 @@
 import Foundation
 
-// LoopbackGateway.kt의 HttpCodec/HTTP 타입/GatewayErrorResponse 이식. 헤더/시작줄은 원본과
-// 동일하게 ISO-8859-1(latin1, 바이트↔스칼라 1:1)로 다룬다. 프레이밍 한계(64KiB/8KiB),
-// CL+TE 동시 거부, 폴디드 헤더 거부 등 요청 스머글링 방어를 그대로 보존한다.
+// GatewaySupport.kt의 HttpCodec/HTTP 타입과 로컬 오류 응답(GatewayErrorResponse). 헤더/시작줄은
+// ISO-8859-1(latin1, 바이트↔스칼라 1:1)로 다룬다. 프레이밍 한계(64KiB/8KiB),
+// CL+TE 동시 거부, 폴디드 헤더 거부 등 요청 스머글링 방어를 유지한다.
 
 public struct HttpCodecError: Error, Equatable {
   public let reason: String
@@ -71,16 +71,20 @@ public extension Headers {
 }
 
 public enum HttpCodec {
-  private static let maxHeaderBytes = 64 * 1024
-  private static let maxLineBytes = 8 * 1024
+  static let maxHeaderBytes = 64 * 1024
+  static let maxLineBytes = 8 * 1024
   private static let CR: UInt8 = 0x0d
   private static let LF: UInt8 = 0x0a
 
   // MARK: - Reading
 
   public static func readRequest(_ input: ByteInput) throws -> HttpRequest {
-    let lines = try readHead(input)
-    let parts = lines[0].split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+    try parseRequestLines(try readHead(input))
+  }
+
+  static func parseRequestLines(_ lines: [String]) throws -> HttpRequest {
+    guard let first = lines.first else { throw HttpCodecError("empty_head") }
+    let parts = first.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
     if parts.count != 3 || parts[2] != "HTTP/1.1" || !isMethod(parts[0]) {
       throw HttpCodecError("bad_request_line")
     }
@@ -90,8 +94,12 @@ public enum HttpCodec {
   }
 
   public static func readResponse(_ input: ByteInput, requestMethod: String = "GET") throws -> HttpResponse {
-    let lines = try readHead(input)
-    guard let code = parseStatusCode(lines[0]) else { throw HttpCodecError("bad_status_line") }
+    try parseResponseLines(try readHead(input), requestMethod: requestMethod)
+  }
+
+  static func parseResponseLines(_ lines: [String], requestMethod: String = "GET") throws -> HttpResponse {
+    guard let first = lines.first else { throw HttpCodecError("empty_head") }
+    guard let code = parseStatusCode(first) else { throw HttpCodecError("bad_status_line") }
     let headers = try parseHeaders(Array(lines.dropFirst()))
     let body: BodyKind
     if requestMethod == "HEAD" || (100...199).contains(code) || code == 204 || code == 304 {
@@ -104,7 +112,7 @@ public enum HttpCodec {
       body = .untilClose
     }
     try validateFraming(headers)
-    return HttpResponse(statusLine: lines[0], code: code, headers: headers, bodyKind: body)
+    return HttpResponse(statusLine: first, code: code, headers: headers, bodyKind: body)
   }
 
   // MARK: - Writing
@@ -288,7 +296,7 @@ public enum HttpCodec {
   }
 }
 
-// LoopbackGateway.kt GatewayErrorResponse의 이식 — 닫힌 소켓에 써도 예외가 워커를 탈출해
+// 로컬 게이트웨이 오류 응답 — 닫힌 소켓에 써도 예외가 워커를 탈출해
 // 프로세스를 죽이지 않게 최선 노력(best-effort)으로 삼킨다.
 public enum GatewayErrorResponse {
   public static func write(_ output: ByteOutput, code: Int, reason: String) {

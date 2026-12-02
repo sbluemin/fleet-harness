@@ -4,10 +4,10 @@ import Security
 import Darwin
 #endif
 
-// LoopbackGateway.kt LocalTlsIdentity / LocalCertificatePolicy의 이식.
+// GatewaySupport.kt LocalTlsIdentity / LocalCertificatePolicy와 같은 규칙.
 // Android는 BouncyCastle로 자체서명 인증서를 만들지만 Security.framework에는 인증서 빌더가
 // 없으므로 ASN.1 DER을 직접 조립한다: P-256 키, CN=host, 랜덤 160비트 시리얼, notBefore
-// now-60s / notAfter +24h, basicConstraints CA:false(critical), SAN iPAddress=host(non-critical),
+// now-60s / notAfter +30d, basicConstraints CA:false(critical), SAN iPAddress=host(non-critical),
 // SHA256withECDSA 서명. iOS 추가: KeyUsage digitalSignature(critical) — iPadOS 18.4가
 // digitalSignature 없는 로컬 인증서를 WKWebView에서 거부한 회귀 대응.
 //
@@ -15,13 +15,16 @@ import Darwin
 // SecIdentityCreate가 그 키와 인증서를 짝지어 준다 — Android가 인메모리 KeyStore로 SSLContext를
 // 만드는 것과 같은 구조다. 키체인에 쓰려던 이전 구현은 application-identifier 엔타이틀먼트가
 // 없는 빌드에서 errSecMissingEntitlement(-34018)로 죽었고, 애초에 이 단명 신원을 시스템
-// 키체인에 남길 이유도 없다(24시간짜리 루프백 인증서다).
+// 키체인에 남길 이유도 없다(메모리 전용 30일 루프백 인증서다).
 //
 // matches는 iOS에서 SecCertificateCopyValues가 없으므로 DER을 직접 파싱해 SAN/유효기간/leaf를
 // 확인한다. 실제 서버 identity와 WKWebView 핀은 물리 iPad 페어링으로 검증했고, CI는
 // encode+parse 왕복(matches 테스트)을 별도로 증명한다.
 
 public struct LocalTlsIdentity {
+  /// 규격 3절: 로컬 루프백 리프 인증서 수명 30일(메모리 전용 키, 기동마다 새로 생성).
+  public static let validityDuration: TimeInterval = 30 * 24 * 60 * 60
+
   public let certificate: SecCertificate
   public let privateKey: SecKey
   public let certificateDer: Data
@@ -66,7 +69,7 @@ public struct LocalTlsIdentity {
     let serial = Der.integerPositive(randomBytes(20))
     let sigAlg = Der.algIdentifier(Der.OID.ecdsaWithSHA256)
     let name = Der.name(commonName: host)
-    let validity = Der.sequence(Der.utcTime(now.addingTimeInterval(-60)) + Der.utcTime(now.addingTimeInterval(24 * 60 * 60)))
+    let validity = Der.sequence(Der.utcTime(now.addingTimeInterval(-60)) + Der.utcTime(now.addingTimeInterval(Self.validityDuration)))
     let spki = Der.subjectPublicKeyInfoEC(point: publicKeyPoint)
 
     guard let ipBytes = Self.ipAddressBytes(host) else { throw CreateError.encoding("host is not an IP literal: \(host)") }

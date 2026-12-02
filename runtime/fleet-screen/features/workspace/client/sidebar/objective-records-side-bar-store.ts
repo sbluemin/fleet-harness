@@ -1,7 +1,7 @@
 import type { ObjectiveActivityVisual } from "../../../execution/client/objective-activity.js";
 import { useSyncExternalStore } from "react";
 
-import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 import { clearDeparture, clearIdleArrival, isIdleArrivalAcknowledgementSuspended, markDeparture, markIdleArrival } from "../../../execution/client/objective-marks.js";

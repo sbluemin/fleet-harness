@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { CompanionPanelDescriptor } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 
 import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";

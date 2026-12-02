@@ -4,7 +4,7 @@ import { useObjectiveClusters } from "../../../../../features/workspace/client/o
 import { useEffect, useState } from "react";
 
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-import type { ObjectiveKindDescriptor, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveKindDescriptor, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
 
 import type { createHostCapabilities } from "../../integration/feature-capabilities.js";
 

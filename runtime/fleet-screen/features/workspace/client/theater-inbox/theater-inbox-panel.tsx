@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ConsoleTheaterSummary } from "@fleet-console/protocol/features/workspace/shared/console-state";
+import type { ConsoleTheaterSummary } from "../../shared/console-state.js";
 import type { ClientTheaterInboxCapability, TheaterInboxAddress } from "../../shared/theater-inbox.js";
 
 import { useT } from "../../../../core/client/src/i18n/index.js";

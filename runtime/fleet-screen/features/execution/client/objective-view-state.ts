@@ -1,6 +1,6 @@
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes, type ComposerQuoteItem } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { createComposerAttachments, type ComposerAttachmentNotice, type ComposerAttachmentRecord, type ComposerAttachments } from "./composer-primitives/attachment-store.js";
-import type { ClientConsoleStateCapability } from "@fleet-console/protocol/features/workspace/shared/console-state";
+import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
 
 import { discardLaunchAttachment, messageAgentSession, uploadLaunchAttachment } from "./agent/api.js";
 

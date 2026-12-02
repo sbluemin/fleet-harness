@@ -1,6 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
-import { memo, useEffect, useRef } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useRef } from "react";
 
 import type { WorldDistrictSpec } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
@@ -64,27 +65,12 @@ export const WorldDistrictQuickMenu = memo(function WorldDistrictQuickMenu({
   const commodoreActorId = `commodore:${district.commodoreId}`;
   const pos = clampMenuPosition(clientX, clientY);
 
-  useEffect(() => {
-    const handlePointerDown = (e: PointerEvent) => {
-      const target = e.target as Node | null;
-      if (menuRef.current && target && menuRef.current.contains(target)) return;
-      onClose();
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("pointerdown", handlePointerDown, { capture: true });
-    window.addEventListener("keydown", handleKeyDown, { capture: true });
-    return () => {
-      window.removeEventListener("pointerdown", handlePointerDown, { capture: true });
-      window.removeEventListener("keydown", handleKeyDown, { capture: true });
-    };
-  }, [onClose]);
+  usePopupDismiss({
+    open: true,
+    surfaceRef: menuRef,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
 
   return (
     <div

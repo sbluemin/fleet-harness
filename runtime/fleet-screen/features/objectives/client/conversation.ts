@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { CommodoreGroupComposerSettings } from "../../commodore/client/commodore-conversation.js";
 import { objectiveOpenUIPort } from "./openui-ports.js";
-import type { ConversationConsultReply, ConversationMember, ConversationMessageVia, ConversationSpeaker, GroupConversationActions, GroupTimelineEntry, ObjectiveClusterConversation } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationConsultReply, ConversationMember, ConversationMessageVia, ConversationSpeaker, GroupConversationActions, GroupTimelineEntry, ObjectiveClusterConversation } from "../../execution/shared/conversation/types.js";
 import { MAX_OBJECTIVE_ACTIONS, type ConsultationDeliveryState, type Objective, type ObjectiveAction, type ObjectiveActionKind } from "@fleet-console/protocol/features/objectives/shared/types";
 import { commodoreAliasOf } from "./board-commodore.js";
 import { objectivesEn, type ObjectiveMessageKey } from "./i18n/index.js";

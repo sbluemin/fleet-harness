@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
@@ -71,33 +72,30 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     data.totalUrgentCount > 0 ? "urgent" : data.activeMissions.length > 0 ? "active" : "urgent",
   );
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.key !== "Escape") return;
-      const target = e.target instanceof HTMLElement ? e.target : null;
-      if (
-        target
-        && !target.closest(".the-world-quest-board")
-        && target.closest('[aria-modal="true"], .approval-surface, .fc-coord-menu, .fc-select__popup, .quota-popover')
-      ) {
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open: true,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside") {
+        if (event?.target === backdropRef.current) onClose();
         return;
       }
-      e.preventDefault();
-      e.stopPropagation();
+      const target = event?.target instanceof HTMLElement ? event.target : null;
       if (
         target
-        && target.closest(".the-world-quest-board")
+        && panelRef.current?.contains(target)
         && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
       ) {
         target.blur();
         return;
       }
       onClose();
-    };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [onClose]);
+    },
+  });
 
   const actorByCommodoreId = useMemo(() => {
     const map = new Map<string, WorldActorSpec>();
@@ -322,14 +320,15 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-panel-backdrop"
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
       }}
       onWheel={(e) => e.stopPropagation()}
     >
       <section
+        ref={panelRef}
         className="the-world-panel the-world-quest-board"
         role="dialog"
         aria-modal="true"

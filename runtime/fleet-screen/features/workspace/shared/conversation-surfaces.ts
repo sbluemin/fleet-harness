@@ -1,5 +1,5 @@
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { ConversationPillOwner } from "@fleet-console/protocol/features/workspace/shared/conversation-pill";
+import type { ConversationPillOwner } from "./conversation-pill.js";
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";

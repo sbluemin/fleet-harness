@@ -23,7 +23,7 @@ import {
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
 
-import type { ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/client-contract";
+import type { ObjectiveRuntimeState } from "../../../execution/shared/client-contract.js";
 
 import { useT, useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { requestTaskforceCreate, requestTaskforceDelete, TASKFORCE_SURFACE_ID, TaskforceRowMenu, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";

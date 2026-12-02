@@ -1,9 +1,113 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
 apply plugin: 'com.android.library'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'expo-module-gradle-plugin'
 
 group = 'com.dotobokuri.fleet.mobile'
 version = '0.1.0'
+
+def consoleDistDir = file("${projectDir}/../../../dist/console").canonicalFile
+def stagedConsoleAssetsRoot = layout.buildDirectory.dir("generated/console-assets")
+
+def stageEmbeddedConsoleAssets = tasks.register("stageEmbeddedConsoleAssets") {
+  description = "Verify runtime/fleet-mobile/dist/console manifest and stage files into APK assets/console/"
+  outputs.dir(stagedConsoleAssetsRoot)
+  outputs.upToDateWhen { false }
+
+  doLast {
+    if (!consoleDistDir.isDirectory()) {
+      throw new GradleException(
+        "Missing built mobile web assets at ${consoleDistDir}. Run 'pnpm --dir runtime/fleet-mobile web:build' first."
+      )
+    }
+    def manifestFile = new File(consoleDistDir, "manifest.json")
+    if (!manifestFile.isFile()) {
+      throw new GradleException("Missing mobile web asset manifest at ${manifestFile}.")
+    }
+
+    def manifest
+    try {
+      manifest = new JsonSlurper().parse(manifestFile, "UTF-8")
+    } catch (Exception e) {
+      throw new GradleException("Invalid JSON in ${manifestFile}: ${e.message}", e)
+    }
+    if (!(manifest instanceof Map) || manifest.version != 1 || !(manifest.entry instanceof String) || manifest.entry.isEmpty()) {
+      throw new GradleException("Invalid manifest header in ${manifestFile} (expected version=1 and non-empty entry).")
+    }
+    if (!(manifest.commit instanceof String) || manifest.commit.isEmpty()) {
+      throw new GradleException("Missing commit field in ${manifestFile}.")
+    }
+    if (!(manifest.files instanceof Map) || manifest.files.isEmpty()) {
+      throw new GradleException("Manifest files map is missing or empty in ${manifestFile}.")
+    }
+    if (!manifest.files.containsKey(manifest.entry)) {
+      throw new GradleException("Manifest entry '${manifest.entry}' is not listed in files.")
+    }
+
+    // Collect every actual file under dist/console (excluding manifest.json) and reject sourcemaps / unlisted files.
+    def actualFiles = new LinkedHashSet<String>()
+    consoleDistDir.eachFileRecurse { f ->
+      if (!f.isFile()) return
+      def rel = consoleDistDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+      if (rel == "manifest.json") return
+      if (rel.endsWith(".map")) {
+        throw new GradleException("Sourcemap file is forbidden in embedded console assets: ${rel}")
+      }
+      actualFiles.add(rel)
+    }
+
+    def listedFiles = new LinkedHashSet<String>()
+    manifest.files.each { relPathObj, meta ->
+      def relPath = relPathObj.toString()
+      if (relPath.startsWith("/") || relPath.contains("..") || relPath.contains("\\")) {
+        throw new GradleException("Invalid relative asset path in manifest: ${relPath}")
+      }
+      if (relPath.endsWith(".map")) {
+        throw new GradleException("Sourcemap path is forbidden in manifest: ${relPath}")
+      }
+      if (!(meta instanceof Map) || !(meta.mime instanceof String) || meta.mime.isEmpty()) {
+        throw new GradleException("Invalid metadata for '${relPath}' in ${manifestFile}.")
+      }
+      def targetFile = new File(consoleDistDir, relPath)
+      if (!targetFile.isFile()) {
+        throw new GradleException("Manifest lists '${relPath}' but file is missing in ${consoleDistDir}.")
+      }
+      def expectedSize = (meta.size as Number).longValue()
+      if (targetFile.length() != expectedSize) {
+        throw new GradleException("Asset size mismatch for '${relPath}': expected ${expectedSize}, got ${targetFile.length()}.")
+      }
+      def digest = MessageDigest.getInstance("SHA-256").digest(targetFile.bytes)
+        .collect { String.format("%02x", it & 0xff) }.join("")
+      def expectedSha = (meta.sha256 instanceof String) ? meta.sha256.toLowerCase(Locale.ROOT) : ""
+      if (expectedSha.length() != 64 || digest != expectedSha) {
+        throw new GradleException("Asset SHA-256 mismatch for '${relPath}': expected ${expectedSha}, got ${digest}.")
+      }
+      listedFiles.add(relPath)
+    }
+
+    def unlisted = actualFiles - listedFiles
+    if (!unlisted.isEmpty()) {
+      throw new GradleException("Unlisted files present in ${consoleDistDir}: ${unlisted.sort().join(', ')}")
+    }
+
+    def outRoot = stagedConsoleAssetsRoot.get().asFile
+    def outConsole = new File(outRoot, "console")
+    if (outConsole.exists()) {
+      outConsole.deleteDir()
+    }
+    outConsole.mkdirs()
+
+    new File(outConsole, "manifest.json").bytes = manifestFile.bytes
+    listedFiles.each { relPath ->
+      def src = new File(consoleDistDir, relPath)
+      def dst = new File(outConsole, relPath)
+      dst.parentFile.mkdirs()
+      dst.bytes = src.bytes
+    }
+  }
+}
 
 android {
   namespace "com.dotobokuri.fleet.mobile.module"
@@ -13,6 +117,15 @@ android {
     targetSdkVersion 36
     versionName "0.1.0"
   }
+  sourceSets {
+    main {
+      assets.srcDir(stagedConsoleAssetsRoot)
+    }
+  }
+}
+
+tasks.matching { it.name in ["generateDebugAssets", "generateReleaseAssets", "packageDebugAssets", "packageReleaseAssets"] }.configureEach {
+  dependsOn(stageEmbeddedConsoleAssets)
 }
 
 dependencies {

@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
 import * as React from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";

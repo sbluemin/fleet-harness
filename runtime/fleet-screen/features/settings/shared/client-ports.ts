@@ -1,4 +1,4 @@
-import type { ConsoleExperimentSettings, ExperimentModelOption } from "./experiments.js";
+import type { ConsoleExperimentSettings, ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 /**
  * 실험 기능 설정의 읽기. 설정 자체는 코어 general 설정이고 소유자도 코어다 — 플러그인은 무엇이
  * 켜져 있고 어느 좌석에 무엇이 앉았는지만 읽는다. 아직 읽히지 않았으면 null이며, 그때는 전부

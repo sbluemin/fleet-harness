@@ -1,15 +1,15 @@
 import type { ClientNavigateCapability } from "../../workspace/shared/navigation.js";
 import type { ReactNode } from "react";
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { ObjectiveLaunchKind, ObjectiveRecord, ObjectiveGeometry } from "../../objectives/shared/records/types.js";
+import type { ObjectiveLaunchKind, ObjectiveRecord, ObjectiveGeometry } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientComposerCapability } from "./composer-ports.js";
 import type { ClientPreferencesCapability, ClientSettingsCapability } from "../../settings/shared/client-ports.js";
 import type { ClientRailCapability } from "../../workspace/shared/navigation-ports.js";
-import type { ClientApiCapability, ClientLifecycleCapability } from "../../../foundation/infra/src/http/client-ports.js";
+import type { ClientApiCapability, ClientLifecycleCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { ClientNotificationsCapability } from "./notification-ports.js";
-import type { ConsoleTheme } from "../../settings/shared/theme.js";
+import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ClientMobileObjectiveCapability } from "../../workspace/shared/mobile.js";
-import type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "./runtime-state.js";
+import type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "@fleet-console/protocol/features/execution/shared/runtime-state";
 
 export type { ObjectiveActivity, ObjectiveLifecycle, ObjectiveRuntimeHydration, ObjectiveRuntimeState };
 

@@ -35,7 +35,7 @@ import { GroupConversation } from "../../../../features/execution/client/agent/c
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { approvalItems, approvalTick, openApprovalList, subscribeApprovals } from "../../../../features/execution/client/approval/store.js";
-import type { ConversationSpeaker, GroupTimelineEntry } from "@fleet-console/protocol/features/execution/shared/conversation/types";
+import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
 import { CommanderRowPanel } from "../../../../features/objectives/client/objectives-panel.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
