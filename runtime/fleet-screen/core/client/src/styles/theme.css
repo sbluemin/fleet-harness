@@ -413,6 +413,14 @@
   --space-8: 32px;
   --space-10: 40px;
 
+  /* 네이티브 제목 줄 컷아웃 기본값(제목 줄 없음 = 0px, 계약 6.2절).
+     `mountScreen`이 `titleBar.cutouts`로 `<html>` 인라인 값을 갱신하며, 후손 범위(`.console-shell` 등)에서 재선언해 덮어쓸 수 있다. */
+  --titlebar-band-height: 0px;
+  --titlebar-leading-width: 0px;
+  --titlebar-leading-height: 0px;
+  --titlebar-trailing-width: 0px;
+  --titlebar-trailing-height: 0px;
+
   /* 역할마다 하나의 서체·크기. 옛 토큰은 한 릴리스 동안 읽는 별칭만 남긴다. */
   --font-ui: "Manrope Variable", "Manrope", "Pretendard Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-content: var(--font-ui);

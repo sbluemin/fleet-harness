@@ -1,4 +1,5 @@
 import { issueTheaterFolderGrant } from "../../../core/client/src/integration/api.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import type { CommodoreDeletePreview, CommodoreDeleteResult } from "@fleet-console/protocol/features/commodore/shared/contracts/deletion";
 import type { CommodoreSidebarCommand } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import type { CommodoreSidebarResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -6,7 +7,7 @@ export const updateCommodoreSidebar = (input: CommodoreSidebarCommand): Promise<
 import { COMMODORE_ROUTES, type CommodoreCreateInput, type CommodoreCreateResponse, type CommodoreListResponse, type CommodoreOrderInput, type CommodoreOrderResponse, type CommodoreTheaterAddInput, type CommodoreTheaterInput, type CommodoreTheaterResponse } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 
 async function post<T>(route: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  const response = await serverRequest(route, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result?.error ?? "commodore_failed"), { status: response.status });
   return result as T;

@@ -294,6 +294,13 @@ export interface PageSlot {
 }
 
 export interface FontSlot {
+  /**
+   * Whether `listDeviceFonts` can answer now. `granted`: it lists without asking, so the screen may call it by itself.
+   * `prompt`: calling it asks the person, so the screen calls it only from a click. `denied`: the person declined; the
+   * screen shows how to allow it and no button. `unavailable`: this runtime cannot list device fonts; the screen shows
+   * nothing. The value follows the permission as it changes.
+   */
+  readonly deviceFonts: SlotValue<"granted" | "prompt" | "denied" | "unavailable">;
   /** Font families installed on this device. Resolves null when the runtime cannot list them or the person declined. May ask for permission. */
   listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>;
   /** Families the entry bundles and has already made loadable. */

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import { act, createElement as h } from "react";
 import { createRoot } from "react-dom/client";
 import type { SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
@@ -104,7 +105,9 @@ it("keeps remote title and alias edits in the requesting document across fresh s
 // 기존 팔레트·컴포저 검사는 외부 처리기의 Theater 착지와 재요청을 실행하지 않는다.
 // 이 대표 경로는 SDK 요청과 팔레트가 같은 저장소 경계에서 주소를 보존하는지 확인한다.
 // 파일을 읽으려는 요청이 대화를 닫거나 설정 포커스 요청을 남기지 않는지도 같은 경계에서 확인한다.
-afterEach(() => { __resetPaneStoreForTests(); closeSettingsModal(); closeConversationSurface(); closeTheaterInbox(); registerMobileDestinationEntries(new Set()); setMobileDestination({ kind: "home" }); __setViewportNarrowForTests(false); replaceCommodoreList([]); setZoneCommodore(null); });
+let testStorage: BoundTestStorage | null = null;
+beforeEach(() => { testStorage = bindTestStorage(); });
+afterEach(() => { __resetPaneStoreForTests(); closeSettingsModal(); closeConversationSurface(); closeTheaterInbox(); registerMobileDestinationEntries(new Set()); setMobileDestination({ kind: "home" }); __setViewportNarrowForTests(false); replaceCommodoreList([]); setZoneCommodore(null); testStorage?.unbind(); testStorage = null; });
 
 it("lands SDK and palette targets in the requested Theater with a fresh request id", async () => {
   const unbind = bindConsoleNavigate(() => undefined);
