@@ -30,7 +30,6 @@
     "@electron/asar": "3.4.1",
     "@electron/fuses": "2.1.3",
     "@fleet-console/lifecycle": "workspace:*",
-    "@fleet-console/process": "workspace:*",
     "@fleet-console/protocol": "workspace:*",
     "@fleet-console/screen": "workspace:*",
     "@fleet-console/ui": "workspace:*",

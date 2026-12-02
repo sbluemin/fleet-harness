@@ -304,9 +304,6 @@ importers:
       '@fleet-console/lifecycle':
         specifier: workspace:*
         version: link:../fleet-protocol/foundation/lifecycle
-      '@fleet-console/process':
-        specifier: workspace:*
-        version: link:../fleet-core/foundation/process
       '@fleet-console/protocol':
         specifier: workspace:*
         version: link:../fleet-protocol
