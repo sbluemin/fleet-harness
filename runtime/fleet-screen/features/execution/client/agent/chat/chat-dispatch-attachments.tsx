@@ -2,12 +2,17 @@ import { ComposerAttachmentViewer } from "../../composer-primitives/attachment-s
 import { ComposerQuoteList } from "../../composer-primitives/quote-tray.js";
 import { composerT } from "../../composer-primitives/messages.js";
 import * as React from "react";
+import { getTransitionalServer, serverMediaUrl } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { agentChatAttachmentPreviewUrl } from "../api.js";
 import { getT } from "../i18n/index.js";
 import type { AgentChatAttachment } from "./chat-events.js";
 
-/** 미리보기가 열 수 있는 같은 출처 API — 목표와 사령관 feature의 첨부 경로뿐이다. */
+/** 미리보기가 열 수 있는 계약 API 경로 — 목표·사령관·태스크포스 첨부 경로만 허용하고, 검사 뒤 `serverMediaUrl`로 해석한다. */
 const PREVIEW_PREFIXES = ["/api/v1/objectives/attachment/file?", "/api/v1/commodore/attachment?", "/api/v1/taskforce/image?"] as const;
+
+function resolvePreviewMediaUrl(path: string): string {
+  return getTransitionalServer() ? serverMediaUrl(path) : path;
+}
 
 /**
  * 보낸 이미지 — 말풍선 머리에 컴포저 칩과 같은 문법으로 선다.
@@ -35,7 +40,7 @@ export function ChatDispatchAttachments({
   const live = attachments.flatMap((attachment) => {
     const image = "id" in attachment ? { id: attachment.id, src: agentChatAttachmentPreviewUrl(attachment.id) }
       : "preview" in attachment && PREVIEW_PREFIXES.some((prefix) => attachment.preview.url.startsWith(prefix)) && !attachment.preview.url.includes("\\")
-        ? { id: attachment.preview.id, src: attachment.preview.url } : null;
+        ? { id: attachment.preview.id, src: resolvePreviewMediaUrl(attachment.preview.url) } : null;
     return image && !lapsed.includes(image.id) ? [image] : [];
   });
   const references = attachments.filter((attachment) => "reference" in attachment);

@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { SettingsToggle } from "../../settings/client/preferences-context.js";
 import type { CommodoreRoutine } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { removeCommodoreRoutine, toggleCommodoreRoutine, useCommodore, useCommodoreOnline } from "./commodore-state.js";
@@ -38,12 +39,24 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [failure, setFailure] = useState("");
+  const layerId = usePopupLayerId();
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+  triggerRef.current = menu?.trigger ?? null;
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
   const selected = routines.find((routine) => routine.id === menu?.id);
+  const isOpen = Boolean(menu && selected);
   const cancelPress = () => { if (press.current) clearTimeout(press.current.timer); press.current = null; };
-  const close = () => { menu?.trigger.focus({ preventScroll: true }); setMenu(null); setArmed(false); };
+  const close = () => {
+    const trigger = menu?.trigger;
+    setMenu(null);
+    setArmed(false);
+    if (trigger?.isConnected) {
+      getOwnerWindow(trigger)?.focus?.();
+      trigger.focus({ preventScroll: true });
+    }
+  };
   const open = (routine: CommodoreRoutine, trigger: HTMLElement, x: number, y: number, anchored = false) => { cancelPress(); setArmed(false); setMenu({ id: routine.id, trigger, x, y, anchored }); };
   const toggleMenu = (routine: CommodoreRoutine, trigger: HTMLElement) => {
     if (menu?.id === routine.id) { close(); return; }
@@ -51,27 +64,35 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
     open(routine, trigger, rect.left, rect.bottom + 4, true);
   };
   useEffect(() => () => cancelPress(), []);
-  useEffect(() => {
-    if (!menu) return;
-    const dismiss = (event: PointerEvent) => { if (!menuRef.current?.contains(event.target as Node) && !menu.trigger.contains(event.target as Node)) { menu.trigger.focus({ preventScroll: true }); setMenu(null); setArmed(false); } };
-    const escape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault(); event.stopPropagation(); menu.trigger.focus({ preventScroll: true }); setMenu(null); setArmed(false);
-    };
-    document.addEventListener("pointerdown", dismiss, true);
-    document.addEventListener("keydown", escape, true);
-    return () => { document.removeEventListener("pointerdown", dismiss, true); document.removeEventListener("keydown", escape, true); };
-  }, [menu]);
+  const anchorRefs = useMemo(() => [triggerRef] as const, []);
+  usePopupDismiss({
+    open: isOpen,
+    layerId,
+    surfaceRef: menuRef,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: () => close(),
+  });
+  usePopupFocus({
+    open: isOpen,
+    layerId,
+    containerRef: menuRef,
+    autoFocus: true,
+    trapTab: false,
+    restoreFocus: false,
+  });
   useLayoutEffect(() => {
     const node = menuRef.current;
     if (!node || !menu) return;
     if (!phone) {
+      const area = getConsoleAreaRect(getOwnerWindow(menu.trigger));
+      const origin = getFixedOrigin(node);
       const rect = node.getBoundingClientRect();
-      node.style.left = `${Math.max(16, Math.min(menu.x, window.innerWidth - rect.width - 16))}px`;
-      const top = menu.anchored && menu.y + rect.height > window.innerHeight - 16 ? menu.trigger.getBoundingClientRect().top - rect.height - 4 : menu.y;
-      node.style.top = `${Math.max(16, Math.min(top, window.innerHeight - rect.height - 16))}px`;
+      node.style.left = `${Math.max(16, Math.min(menu.x - origin.x, area.width - rect.width - 16))}px`;
+      const localY = menu.y - origin.y;
+      const top = menu.anchored && localY + rect.height > area.height - 16 ? (menu.trigger.getBoundingClientRect().top - origin.y) - rect.height - 4 : localY;
+      node.style.top = `${Math.max(16, Math.min(top, area.height - rect.height - 16))}px`;
     }
-    node.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
   }, [menu, phone]);
   const act = async (work: () => Promise<void>, message: string) => {
     if (busy || !online) return;
@@ -83,7 +104,8 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
   const toggle = (routine: CommodoreRoutine, enabled = !routine.enabled) => void act(() => toggleCommodoreRoutine(commodoreId, routine.id, enabled), t(enabled ? "commodore.routines.enabled" : "commodore.routines.paused"));
   const onMenuKey = (event: KeyboardEvent) => {
     const buttons = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const doc = getOwnerDocument(menuRef.current);
+    const index = buttons.indexOf(doc?.activeElement as HTMLButtonElement);
     if (["ArrowDown", "ArrowUp", "Home", "End", "Tab"].includes(event.key)) {
       event.preventDefault(); event.stopPropagation();
       const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : index + (event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey) ? -1 : 1);
@@ -122,22 +144,26 @@ export function CommodoreRoutines({ commodoreId, language, phone = false }: { re
     </>}
     {notice ? <p role="status" className="commodore-routines-hint">{notice}</p> : null}
     {failure ? <p role="alert" className="commodore-routines-error">{failure}</p> : null}
-    {menu && selected ? createPortal(<div data-context-rail-keep="" className={phone ? "commodore-routines-scrim" : "commodore-routines-menu-host"}>
-      <div ref={menuRef} className={`commodore-routines-menu${phone ? " is-sheet" : ""}`} role={phone ? "dialog" : "menu"} aria-modal={phone ? true : undefined} aria-label={selected.name} onKeyDown={onMenuKey}>
-        {/* 데스크톱 우클릭 메뉴는 사령관 메뉴처럼 머리 없이 항목만 선다. 휴대폰 시트는 줄이 가려지므로 대상 머리를 남긴다. */}
-        {phone ? <div className="commodore-routines-menu-head">
-          <div className="commodore-routines-menu-title">{selected.name}</div>
-          <div className="commodore-routines-menu-meta">{scheduleWord(selected, language, t, view?.run.routineTimeZone)} · {t("commodore.routines.next")} {selected.enabled ? timeWord(view?.run.routineNextRuns?.[selected.id]) : t("commodore.routines.off")}</div>
-          <p className="commodore-routines-menu-task">{selected.task}</p>
-          {selected.lastRunAt ? <div className="commodore-routines-menu-meta">{t("commodore.routines.last")} {timeWord(selected.lastRunAt)}</div> : null}
-        </div> : null}
-        <button type="button" role={phone ? undefined : "menuitem"} disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
-        <div className="commodore-routines-separator" role="separator" />
-        <button type="button" role={phone ? undefined : "menuitem"} className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
-          if (!armed) { setArmed(true); return; }
-          void act(() => removeCommodoreRoutine(commodoreId, selected.id), t("commodore.routines.removed"));
-        }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
-      </div>
-    </div>, document.body) : null}
+    <PopupPortal open={isOpen} layerId={layerId} mode="modal" blocking={phone}>
+      {menu && selected ? (
+        <div data-context-rail-keep="" className={phone ? "commodore-routines-scrim" : "commodore-routines-menu-host"}>
+          <div ref={menuRef} className={`commodore-routines-menu${phone ? " is-sheet" : ""}`} role={phone ? "dialog" : "menu"} aria-modal={phone ? true : undefined} aria-label={selected.name} onKeyDown={onMenuKey}>
+            {/* 데스크톱 우클릭 메뉴는 사령관 메뉴처럼 머리 없이 항목만 선다. 휴대폰 시트는 줄이 가려지므로 대상 머리를 남긴다. */}
+            {phone ? <div className="commodore-routines-menu-head">
+              <div className="commodore-routines-menu-title">{selected.name}</div>
+              <div className="commodore-routines-menu-meta">{scheduleWord(selected, language, t, view?.run.routineTimeZone)} · {t("commodore.routines.next")} {selected.enabled ? timeWord(view?.run.routineNextRuns?.[selected.id]) : t("commodore.routines.off")}</div>
+              <p className="commodore-routines-menu-task">{selected.task}</p>
+              {selected.lastRunAt ? <div className="commodore-routines-menu-meta">{t("commodore.routines.last")} {timeWord(selected.lastRunAt)}</div> : null}
+            </div> : null}
+            <button type="button" role={phone ? undefined : "menuitem"} disabled={!online || busy} onClick={() => toggle(selected)}><span className="commodore-routines-menu-glyph" aria-hidden="true">{selected.enabled ? <PauseIcon /> : <PlayIcon />}</span><span>{t(selected.enabled ? "commodore.routines.turnOff" : "commodore.routines.turnOn")}</span></button>
+            <div className="commodore-routines-separator" role="separator" />
+            <button type="button" role={phone ? undefined : "menuitem"} className={`is-danger${armed ? " is-armed" : ""}`} disabled={!online || busy} onClick={() => {
+              if (!armed) { setArmed(true); return; }
+              void act(() => removeCommodoreRoutine(commodoreId, selected.id), t("commodore.routines.removed"));
+            }}><span className="commodore-routines-menu-glyph" aria-hidden="true"><TrashIcon /></span><span>{t(armed ? "commodore.routines.confirmRemove" : "commodore.routines.remove")}</span></button>
+          </div>
+        </div>
+      ) : null}
+    </PopupPortal>
   </div>;
 }

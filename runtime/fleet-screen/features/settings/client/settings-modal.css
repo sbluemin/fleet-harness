@@ -221,7 +221,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 .settings-modal .settings-pane .remote-card-title { font-size: var(--t-sm); font-weight: var(--weight-regular); }
 
 /* 좁은 창 — 범주 목록이 위로 올라가 가로로 흐른다. */
-@media (max-width: 760px) {
+@container console-area (max-width: 760px) {
   .settings-modal-scrim { padding: 16px; }
   .settings-modal { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-modal-nav { border-right: 0; border-bottom: 1px solid var(--settings-modal-divider); padding: 12px; }

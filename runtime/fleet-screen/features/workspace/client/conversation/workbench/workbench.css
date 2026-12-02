@@ -247,9 +247,9 @@
 /* 경계·칸을 끄는 동안에는 대화 칸도 전이 없이 포인터를 바로 따라간다. */
 .console-body.is-conversation:has(.conversation-workbench.is-resizing) .conversation-stage { transition: none; }
 
-/* Desktop — 칸은 창 끌기 띠 아래에 서도 눌려야 한다(대화 머리 줄의 drag 사각형과 겹치는 자리). */
-html[data-desktop-shell="true"] .workbench-tile,
-html[data-desktop-shell="true"] .conversation-workbench-gutter {
+/* 프레임 없는 창 — 칸은 창 끌기 띠 아래에 서도 눌려야 한다(대화 머리 줄의 drag 사각형과 겹치는 자리). */
+html[data-window-drag="true"] .workbench-tile,
+html[data-window-drag="true"] .conversation-workbench-gutter {
   -webkit-app-region: no-drag;
 }
 

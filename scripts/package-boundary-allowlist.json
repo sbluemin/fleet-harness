@@ -72,12 +72,6 @@
     "owner": "screen-web"
   },
   {
-    "rule": "R1",
-    "from": "runtime/fleet-screen/features/browser/client/browser-viewer-shell.ts",
-    "to": "runtime/fleet-protocol/desktop/index.ts",
-    "owner": "screen-web"
-  },
-  {
     "rule": "R5",
     "from": "runtime/fleet-desktop/src/environment.ts",
     "to": "runtime/fleet-core/foundation/process/dist/index.js",

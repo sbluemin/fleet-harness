@@ -126,7 +126,7 @@
   animation: the-world-wormhole-fade-in 220ms var(--ease-soft) both;
 }
 
-html[data-desktop-shell="true"] .the-world-wormhole-splash {
+html[data-window-drag="true"] .the-world-wormhole-splash {
   -webkit-app-region: no-drag;
 }
 
@@ -141,8 +141,8 @@ html[data-desktop-shell="true"] .the-world-wormhole-splash {
 
 .the-world-wormhole-vortex {
   position: absolute;
-  width: min(122vmax, 1180px);
-  height: min(122vmax, 1180px);
+  width: min(max(calc(122 * var(--console-vw)), 122vh), 1180px);
+  height: min(max(calc(122 * var(--console-vw)), 122vh), 1180px);
   border-radius: 50%;
   will-change: transform;
   mask-image: radial-gradient(circle at center, transparent 4%, oklch(0% 0 0 / 92%) 22%, oklch(0% 0 0 / 48%) 56%, transparent 74%);
@@ -164,8 +164,8 @@ html[data-desktop-shell="true"] .the-world-wormhole-splash {
 }
 
 .the-world-wormhole-vortex.is-inner {
-  width: min(86vmax, 820px);
-  height: min(86vmax, 820px);
+  width: min(max(calc(86 * var(--console-vw)), 86vh), 820px);
+  height: min(max(calc(86 * var(--console-vw)), 86vh), 820px);
   background: repeating-conic-gradient(
     from 20deg,
     color-mix(in oklch, var(--mongle-teal) 44%, transparent) 0deg 10deg,
@@ -179,8 +179,8 @@ html[data-desktop-shell="true"] .the-world-wormhole-splash {
 
 .the-world-wormhole-streaks {
   position: absolute;
-  width: min(96vmax, 880px);
-  height: min(96vmax, 880px);
+  width: min(max(calc(96 * var(--console-vw)), 96vh), 880px);
+  height: min(max(calc(96 * var(--console-vw)), 96vh), 880px);
   will-change: transform, opacity;
   animation: the-world-wormhole-streak-rush 1.7s cubic-bezier(0.32, 0.02, 0.74, 0.96) infinite;
 }
@@ -204,8 +204,8 @@ html[data-desktop-shell="true"] .the-world-wormhole-splash {
 
 .the-world-wormhole-ring {
   position: absolute;
-  width: min(56vmin, 420px);
-  height: min(56vmin, 420px);
+  width: min(calc(56 * var(--console-vw)), 56vh, 420px);
+  height: min(calc(56 * var(--console-vw)), 56vh, 420px);
   border-radius: 50%;
   border: 1.5px solid color-mix(in oklch, var(--mongle-cerulean) 68%, oklch(98% 0.005 255));
   box-shadow:
@@ -422,7 +422,7 @@ html[data-desktop-shell="true"] .the-world-wormhole-splash {
   pointer-events: auto;
 }
 
-html[data-desktop-shell="true"] .the-world-fallback-veil {
+html[data-window-drag="true"] .the-world-fallback-veil {
   -webkit-app-region: no-drag;
 }
 

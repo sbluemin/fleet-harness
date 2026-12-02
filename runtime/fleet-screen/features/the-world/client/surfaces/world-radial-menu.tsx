@@ -1,3 +1,4 @@
+import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { useEffect, useMemo, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -308,8 +309,9 @@ export function WorldRadialMenu({
 
   // 스테이지 경계·상단 HUD·하단 도크 밖으로 페탈이 잘리지 않도록 중심 좌표를 안전 영역으로 클램프
   const stageEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".the-world-root") : null;
-  const vw = stageEl?.clientWidth || (typeof window !== "undefined" ? window.innerWidth : 1280);
-  const vh = stageEl?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 800);
+  const area = getConsoleAreaRect();
+  const vw = stageEl?.clientWidth || area.width || 1280;
+  const vh = stageEl?.clientHeight || area.height || 800;
   const rx = actions.length >= 7 ? 184 : actions.length >= 6 ? 172 : 158;
   const ry = actions.length >= 7 ? 136 : actions.length >= 6 ? 126 : 114;
 

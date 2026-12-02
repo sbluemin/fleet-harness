@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { isMonitoringReadOnlyError } from "../../../core/client/src/runtime/server-store.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 몽글 아바타 책의 브라우저 쪽 — 서버가 단일 진실이다.
@@ -61,7 +63,7 @@ function load(force = false): Promise<void> {
   if (book && !force) return Promise.resolve();
   loading = (async () => {
     try {
-      const next = await readBook(await fetch(AVATARS_API_PATH, { headers: { Accept: "application/json" } }));
+      const next = await readBook(await serverRequest(AVATARS_API_PATH, { headers: { Accept: "application/json" } }));
       if (next) publish(next, true);
     } catch {
       // 읽지 못하면 키에서 정한 베이스로 그린다 — 다음 표시 때 다시 읽는다.
@@ -120,11 +122,17 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function write(body: unknown): Promise<AvatarBook | null> {
-  const response = await fetch(AVATARS_API_PATH, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await serverRequest(AVATARS_API_PATH, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    if (isMonitoringReadOnlyError(error)) claimsRefused = true;
+    throw error;
+  }
   if (response.status === 401 || response.status === 403) claimsRefused = true;
   const next = await readBook(response);
   if (next) publish(next, true);

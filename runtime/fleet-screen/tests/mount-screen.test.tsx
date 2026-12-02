@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { act } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,10 +51,14 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
         >
           {!isMobile && linkDown ? <div className="console-link-banner" role="status">reconnecting</div> : null}
           {isMobile ? (
-            <span
-              className="mobile-home-console-dot"
-              data-state={consoleState.connection === "live" ? "live" : consoleState.connection === "offline" ? "failed" : "reconnecting"}
-            />
+            <div className="mobile-frame">
+              <div className="mobile-frame-head">
+                <span
+                  className="mobile-home-console-dot"
+                  data-state={consoleState.connection === "live" ? "live" : consoleState.connection === "offline" ? "failed" : "reconnecting"}
+                />
+              </div>
+            </div>
           ) : null}
           <ul data-testid="objective-titles">
             {consoleState.objectiveRecords.map((rec) => <li key={rec.id}>{rec.title}</li>)}
@@ -217,6 +224,7 @@ describe("mountScreen thin vertical slice", () => {
       forget: async () => undefined,
       rename: async () => undefined,
       scanAccessLink: null,
+      onExternalAdd: null,
     };
     const bundle = createFakeScreenSlots({
       connections: [],
@@ -558,6 +566,7 @@ describe("mountScreen thin vertical slice", () => {
       forget: async () => undefined,
       rename: async () => undefined,
       scanAccessLink: null,
+      onExternalAdd: null,
     };
     const popupRoot = document.createElement("div");
     document.body.appendChild(popupRoot);
@@ -746,6 +755,7 @@ describe("mountScreen thin vertical slice", () => {
       forget: async () => undefined,
       rename: async () => undefined,
       scanAccessLink: null,
+      onExternalAdd: null,
     };
     const bundle = createFakeScreenSlots({
       connections: [conn],
@@ -946,6 +956,12 @@ describe("mountScreen thin vertical slice", () => {
         if (path.startsWith("/api/v1/models/roster")) {
           return new Response(JSON.stringify({ roster: [] }), { status: 200 });
         }
+        if (path === "/api/v1/agent/state") {
+          return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+        }
+        if (path === "/api/v1/agent/sessions") {
+          return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        }
         return new Response(JSON.stringify({}), { status: 404 });
       },
     });
@@ -1008,6 +1024,15 @@ describe("mountScreen thin vertical slice", () => {
     expect(requestedPaths).toContain("/api/v1/status");
     expect(requestedPaths).toContain("/api/v1/updates/progress");
     expect(requestedPaths).toContain("/api/v1/commodore/list");
+    expect(requestedPaths).toContain("/api/v1/agent/state");
+    expect(requestedPaths).toContain("/api/v1/agent/sessions");
+    expect(conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+
+    // Web (pages === null): .console-layout-frame > .console-area > .console-shell renders with zero browser column DOM.
+    const webLayoutFrame = root.querySelector<HTMLElement>(".console-layout-frame");
+    expect(webLayoutFrame).not.toBeNull();
+    expect(webLayoutFrame?.querySelector(":scope > .console-area > .console-shell")).not.toBeNull();
+    expect(webLayoutFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
 
     // Open Help menu -> verify "새 소식" is enabled -> click -> What's New dialog opens
     const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");
@@ -1041,10 +1066,227 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { glanceBtn!.click(); });
     await flushUi();
     expect(document.querySelector('.glance-dialog[role="dialog"]')).not.toBeNull();
+    // Contract v0.42 6.3 rule 1: .console-area mounts its sibling .console-area-popup-root and sets --console-vw before paint,
+    // and normal screen popups never hold/show the separate overlay PopupLayerSlot.
+    const consoleAreaEl = root.querySelector<HTMLElement>('.console-area');
+    expect(consoleAreaEl).not.toBeNull();
+    expect(consoleAreaEl?.querySelector(':scope > .console-area-popup-root')).not.toBeNull();
+    expect(consoleAreaEl?.style.getPropertyValue('--console-vw')).toMatch(/^\d+(?:\.\d+)?px$/);
+    expect(bundle.popups.getHoldCount()).toBe(0);
+    expect(bundle.popups.getShowCount()).toBe(0);
+
+    unmountActive();
+
+    // Desktop (pages !== null): BrowserColumnHost mounts beside .console-area inside .console-layout-frame on host show/hide.
+    const desktopBundle = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      layout: "wide",
+      routeBase: "",
+      withPages: true,
+      popupRoot,
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+    window.history.replaceState(null, "", "/objectives");
+    mount(desktopBundle.slots);
+    await flushUi();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    await flushUi();
+
+    const desktopFrame = root.querySelector<HTMLElement>(".console-layout-frame");
+    expect(desktopFrame?.querySelector(":scope > .console-area > .console-shell")).not.toBeNull();
+    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
+
+    const surface = { connectionId: conn.id, surfaceId: "global" };
+    act(() => { desktopBundle.pages!.emitHostRequest({ surface, action: "show" }); });
+    await flushUi();
+    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).not.toBeNull();
+    expect(desktopBundle.pages!.attached.size).toBe(1);
+
+    act(() => { desktopBundle.pages!.emitHostRequest({ surface, action: "hide" }); });
+    await flushUi();
+    expect(desktopFrame?.querySelector(":scope > .browser-column-split")).toBeNull();
+    expect(desktopBundle.pages!.attached.size).toBe(0);
 
     unmountActive();
     if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
     else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
     popupRoot.remove();
+  });
+
+  it("hides the server bar for 1 server even with manage, applies safe-area insets without double-padding mobile-frame-head for 2+ servers, and keeps web (inset 0) unchanged", async () => {
+    const stylesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../core/client/src/styles");
+    const styleEl = document.createElement("style");
+    styleEl.textContent = [
+      readFileSync(path.join(stylesDir, "theme.css"), "utf8"),
+      readFileSync(path.join(stylesDir, "layout.css"), "utf8"),
+      readFileSync(path.join(stylesDir, "mobile.css"), "utf8"),
+    ].join("\n");
+    document.head.appendChild(styleEl);
+
+    // Resolve CSS var() / env(..., fallback) / calc(a + b + ...) from actual getComputedStyle on the element chain.
+    const resolveCustomProp = (el: Element, prop: string): string => {
+      for (let node: Element | null = el; node !== null; node = node.parentElement) {
+        const val = window.getComputedStyle(node).getPropertyValue(prop).trim();
+        if (val !== "") return val;
+      }
+      return "";
+    };
+    const splitTopLevelComma = (input: string): [string, string | null] => {
+      let depth = 0;
+      for (let i = 0; i < input.length; i += 1) {
+        const ch = input[i];
+        if (ch === "(") depth += 1;
+        else if (ch === ")") depth -= 1;
+        else if (ch === "," && depth === 0) return [input.slice(0, i).trim(), input.slice(i + 1).trim()];
+      }
+      return [input.trim(), null];
+    };
+    const expandCssExpr = (el: Element, raw: string, depth = 0): string => {
+      if (depth > 16) return raw;
+      let expr = raw.trim();
+      for (let guard = 0; guard < 32; guard += 1) {
+        const match = /\b(var|env)\(/.exec(expr);
+        const fn = match?.[1];
+        if (!match || !fn) break;
+        const start = match.index;
+        let paren = 0;
+        let end = -1;
+        for (let i = start + fn.length; i < expr.length; i += 1) {
+          if (expr[i] === "(") paren += 1;
+          else if (expr[i] === ")") {
+            paren -= 1;
+            if (paren === 0) { end = i; break; }
+          }
+        }
+        if (end === -1) break;
+        const inner = expr.slice(start + fn.length + 1, end);
+        const [name, fallback] = splitTopLevelComma(inner);
+        let replacement = "";
+        if (fn === "var") {
+          const resolved = resolveCustomProp(el, name);
+          replacement = resolved !== "" ? expandCssExpr(el, resolved, depth + 1) : (fallback !== null ? expandCssExpr(el, fallback, depth + 1) : "0px");
+        } else {
+          // env(safe-area-inset-*, fallback): jsdom has no hardware notch, so env() evaluates to its fallback (0px).
+          replacement = fallback !== null ? expandCssExpr(el, fallback, depth + 1) : "0px";
+        }
+        expr = expr.slice(0, start) + replacement + expr.slice(end + 1);
+      }
+      return expr;
+    };
+    const computePx = (el: Element, prop: "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight"): number => {
+      const raw = window.getComputedStyle(el)[prop];
+      const expanded = expandCssExpr(el, raw).replace(/^calc\((.*)\)$/u, "$1");
+      const terms = expanded.split("+").map((part) => part.trim()).filter(Boolean);
+      let total = 0;
+      for (const term of terms) {
+        const m = /^(-?\d+(?:\.\d+)?)(?:px)?$/u.exec(term);
+        if (!m) throw new Error(`Unable to compute px for ${prop}: raw="${raw}", expanded="${expanded}"`);
+        total += Number(m[1]);
+      }
+      return total;
+    };
+
+    const makeConn = (id: string, label: string) => createFakeServerConnection({
+      id,
+      kind: id === "srv-1" ? "home" : "remote",
+      label,
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+
+    const manage: ServerManagement = {
+      add: async () => ({ ok: true, id: "srv-new" }),
+      forget: async () => undefined,
+      rename: async () => undefined,
+      scanAccessLink: null,
+      onExternalAdd: null,
+    };
+
+    try {
+      // (가) 1 server + manage present (mobile & desktop) -> NO .screen-server-bar rendered
+      for (const layout of ["compact", "wide"] as const) {
+        const oneBundle = createFakeScreenSlots({
+          connections: [makeConn("srv-1", "Only Server")],
+          layout,
+          manage,
+          withSystemBars: layout === "compact",
+          routeBase: "",
+          storageInitial: { "fleet-console.locale": "en" },
+        });
+        if (layout === "compact") oneBundle.shell.insets.set({ top: 62, right: 0, bottom: 34, left: 0 });
+        mount(oneBundle.slots);
+        await flushUi();
+        expect(root.querySelector(".screen-server-bar")).toBeNull();
+        expect(root.querySelector(".screen-root-frame")?.getAttribute("data-has-server-bar")).toBeNull();
+        if (layout === "compact") {
+          const head = root.querySelector(".mobile-frame-head");
+          expect(head).not.toBeNull();
+          expect(computePx(head!, "paddingTop")).toBe(62);
+        }
+        unmountActive();
+      }
+
+      // (나) 2 servers + mobile layout + inset top 62 -> bar padding-top 66px, mobile-frame-head padding-top 0px (no double inset)
+      const mobileMulti = createFakeScreenSlots({
+        connections: [makeConn("srv-1", "Alpha"), makeConn("srv-2", "Beta")],
+        layout: "compact",
+        manage,
+        withSystemBars: true,
+        routeBase: "",
+        storageInitial: { "fleet-console.locale": "en" },
+      });
+      mobileMulti.shell.insets.set({ top: 62, right: 0, bottom: 34, left: 0 });
+      mount(mobileMulti.slots);
+      await flushUi();
+
+      const mobileBar = root.querySelector(".screen-server-bar");
+      const mobileBody = root.querySelector(".screen-root-body");
+      const mobileHead = root.querySelector(".mobile-frame-head");
+      expect(mobileBar).not.toBeNull();
+      expect(root.querySelector(".screen-root-frame")?.getAttribute("data-has-server-bar")).toBe("true");
+      expect(mobileBody).not.toBeNull();
+      expect(mobileHead).not.toBeNull();
+      expect(computePx(mobileBar!, "paddingTop")).toBe(66);
+      expect(computePx(mobileBar!, "paddingBottom")).toBe(4);
+      expect(computePx(mobileBar!, "paddingLeft")).toBe(8);
+      expect(computePx(mobileBar!, "paddingRight")).toBe(8);
+      expect(window.getComputedStyle(mobileBody!).getPropertyValue("--m-safe-top").trim()).toBe("0px");
+      expect(computePx(mobileHead!, "paddingTop")).toBe(0);
+
+      // Landscape safe-area left/right insets on the bar as well
+      act(() => { mobileMulti.shell.insets.set({ top: 24, right: 44, bottom: 21, left: 44 }); });
+      await flushUi();
+      expect(computePx(mobileBar!, "paddingTop")).toBe(28);
+      expect(computePx(mobileBar!, "paddingLeft")).toBe(52);
+      expect(computePx(mobileBar!, "paddingRight")).toBe(52);
+      expect(computePx(mobileHead!, "paddingTop")).toBe(0);
+      unmountActive();
+
+      // (다) Web (wide, inset 0) -> 1 server has no bar; 2 servers keeps 4px top/bottom & 8px left/right
+      const webMulti = createFakeScreenSlots({
+        connections: [makeConn("srv-1", "Alpha"), makeConn("srv-2", "Beta")],
+        layout: "wide",
+        routeBase: "",
+        storageInitial: { "fleet-console.locale": "en" },
+      });
+      mount(webMulti.slots);
+      await flushUi();
+      const webBar = root.querySelector(".screen-server-bar");
+      expect(webBar).not.toBeNull();
+      expect(computePx(webBar!, "paddingTop")).toBe(4);
+      expect(computePx(webBar!, "paddingBottom")).toBe(4);
+      expect(computePx(webBar!, "paddingLeft")).toBe(8);
+      expect(computePx(webBar!, "paddingRight")).toBe(8);
+      unmountActive();
+    } finally {
+      styleEl.remove();
+    }
   });
 });

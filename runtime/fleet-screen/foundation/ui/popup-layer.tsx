@@ -10,6 +10,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 
 import type { PopupLayerSlot } from "../../slots/index.js";
+import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "./console-area.js";
 
 /**
  * 팝업이 층의 입력 수명을 어떻게 잡을지 가른다(계약 6.3, v0.21 확정).
@@ -1010,6 +1011,8 @@ export function usePopupDismiss({
     };
   }, [controller, explicitLayerId, isUnprovided, layerId, open, popupRoot, scopeId, surfaceRef]);
 
+  const hasScrollDismiss = Boolean(dismissOnScroll);
+
   React.useEffect(() => {
     if (!open || !controller) return undefined;
     const popupDoc = getOwnerDocument(surfaceRef.current)
@@ -1062,7 +1065,7 @@ export function usePopupDismiss({
       cfg.onDismiss("blur", event);
     };
 
-    const handleResize = (event: Event) => {
+    const handleResize = (event?: Event) => {
       const cfg = live.current;
       if (!cfg.enabled || !cfg.dismissOnResize) return;
       cfg.onDismiss("resize", event);
@@ -1075,27 +1078,32 @@ export function usePopupDismiss({
       cfg.onDismiss("scroll", event);
     };
 
+    const screenWin = screenDoc?.defaultView ?? (typeof window !== "undefined" ? window : null);
     for (const doc of docs) {
       doc.addEventListener("pointerdown", handlePointerDown, true);
       doc.addEventListener("keydown", handleKeyDown, true);
-      if (dismissOnScroll) doc.addEventListener("scroll", handleScroll, true);
+      if (hasScrollDismiss) doc.addEventListener("scroll", handleScroll, true);
     }
     for (const win of wins) {
       if (dismissOnBlur) win.addEventListener("blur", handleBlur);
-      if (dismissOnResize) win.addEventListener("resize", handleResize);
+      if (dismissOnResize && win !== screenWin) win.addEventListener("resize", handleResize);
     }
+    const unsubConsoleAreaResize = dismissOnResize
+      ? subscribeConsoleAreaResize(() => handleResize())
+      : null;
     return () => {
+      unsubConsoleAreaResize?.();
       for (const doc of docs) {
         doc.removeEventListener("pointerdown", handlePointerDown, true);
         doc.removeEventListener("keydown", handleKeyDown, true);
-        if (dismissOnScroll) doc.removeEventListener("scroll", handleScroll, true);
+        if (hasScrollDismiss) doc.removeEventListener("scroll", handleScroll, true);
       }
       for (const win of wins) {
         if (dismissOnBlur) win.removeEventListener("blur", handleBlur);
-        if (dismissOnResize) win.removeEventListener("resize", handleResize);
+        if (dismissOnResize && win !== screenWin) win.removeEventListener("resize", handleResize);
       }
     };
-  }, [controller, dismissOnBlur, dismissOnResize, dismissOnScroll, layerId, open, popupRoot, surfaceRef]);
+  }, [controller, dismissOnBlur, dismissOnResize, hasScrollDismiss, layerId, open, popupRoot, surfaceRef]);
 }
 
 /* ── 포커스 진입 · 가두기(Tab) · 되돌리기 훅 (`mode="modal"` 전용) ─────────── */
@@ -1211,8 +1219,8 @@ export function usePopupFocus({
 const VIEWPORT_MARGIN_PX = 8;
 
 /**
- * 팝업 요소가 자기 문서(`ownerDocument.defaultView`)의 뷰포트 밖으로 넘치면
- * CSS `translate`로 안쪽으로 밀어 넣는다. 전역 `window`를 전혀 읽지 않는다.
+ * 팝업 요소가 Console 영역(별도 오버레이 문서에서는 해당 문서 뷰포트) 밖으로 넘치면
+ * CSS `translate`로 안쪽으로 밀어 넣는다(계약 v0.42 6.3 규칙 1).
  */
 export function usePopupViewportFit(
   targetRef: React.RefObject<HTMLElement | null>,
@@ -1224,24 +1232,35 @@ export function usePopupViewportFit(
     const win = getOwnerWindow(node);
     if (!open || !node || !win) return undefined;
 
+    const areaEl = getConsoleAreaElement();
+    const useConsoleArea = !areaEl || areaEl.ownerDocument === node.ownerDocument;
+
     const fit = () => {
       node.style.translate = "";
       const rect = node.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
-      const shift = (start: number, end: number, limit: number) => {
-        if (end > limit - margin) return Math.max(margin - start, limit - margin - end);
-        if (start < margin) return margin - start;
+      const bounds = useConsoleArea
+        ? getConsoleAreaRect(win)
+        : { left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight };
+      const shift = (start: number, end: number, minEdge: number, maxEdge: number) => {
+        if (end > maxEdge - margin) return Math.max(minEdge + margin - start, maxEdge - margin - end);
+        if (start < minEdge + margin) return minEdge + margin - start;
         return 0;
       };
-      const dx = shift(rect.left, rect.right, win.innerWidth);
-      const dy = shift(rect.top, rect.bottom, win.innerHeight);
+      const dx = shift(rect.left, rect.right, bounds.left, bounds.right);
+      const dy = shift(rect.top, rect.bottom, bounds.top, bounds.bottom);
       if (dx !== 0 || dy !== 0) node.style.translate = `${Math.round(dx)}px ${Math.round(dy)}px`;
     };
 
     fit();
-    win.addEventListener("resize", fit);
+    const unsubResize = useConsoleArea
+      ? subscribeConsoleAreaResize(fit)
+      : (() => {
+          win.addEventListener("resize", fit);
+          return () => win.removeEventListener("resize", fit);
+        })();
     return () => {
-      win.removeEventListener("resize", fit);
+      unsubResize();
       node.style.translate = "";
     };
   }, [margin, open, targetRef]);

@@ -520,7 +520,7 @@
   z-index: var(--z-select-popover);
   display: grid;
   gap: var(--space-2);
-  width: min(340px, calc(100vw - 32px));
+  width: min(340px, calc(100 * var(--console-vw) - 32px));
   padding: var(--space-3) 14px;
   border: 1px solid var(--popover-rim);
   border-radius: var(--radius-lg);
@@ -558,7 +558,7 @@
 
 /* 767px는 모바일 셸이 시작하는 폭이다 — 두 경계가 어긋나면 그 사이 띠에서 도움말이
    65px 리본으로 눌린다(mobile-settings-drilldown 계약). */
-@media (max-width: 767px) {
+@container console-area (max-width: 767px) {
   .global-settings-row {
     flex-direction: column;
     align-items: stretch;
@@ -895,7 +895,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  width: min(520px, 94vw);
+  width: min(520px, calc(94 * var(--console-vw)));
   padding: var(--space-5);
   border: 0;
   border-radius: var(--dialog-radius);
@@ -1022,7 +1022,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  width: min(640px, 94vw);
+  width: min(640px, calc(94 * var(--console-vw)));
   max-height: 92vh;
   padding: var(--space-5);
   overflow-y: auto;
@@ -2191,7 +2191,7 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
   height: 13px;
 }
 
-@media (max-width: 640px) {
+@container console-area (max-width: 640px) {
   .theme-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -3520,7 +3520,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 .theater-menu.side-bar-theater-menu {
   /* 커서 자리에 서는 문맥 메뉴도 글자 폭으로 줄지 않고 팝오버 한 벌의 폭을 진다. */
   min-width: var(--popover-min-width);
-  max-width: min(300px, calc(100vw - 16px));
+  max-width: min(300px, calc(100 * var(--console-vw) - 16px));
   right: auto;
 }
 
@@ -3906,7 +3906,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   z-index: 1;
   width: var(--popover-width);
   min-width: var(--popover-min-width);
-  max-width: min(320px, calc(100vw - 16px));
+  max-width: min(320px, calc(100 * var(--console-vw) - 16px));
   display: flex;
   flex-direction: column;
   gap: var(--popover-list-gap);
@@ -4222,7 +4222,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .fleet-caption-slot:has(.fleet-caption-action:disabled) .fleet-caption-tip {
   white-space: normal;
   width: max-content;
-  max-width: min(34ch, 70vw);
+  max-width: min(34ch, calc(70 * var(--console-vw)));
 }
 
 /* 에이전트가 쓰는 중 — 별도 배지 대신 그 기능의 버튼이 표식이 된다. 채움은 agent-control 채널, 링은 바깥으로
@@ -5584,7 +5584,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: var(--space-5);
-  width: min(520px, 94vw);
+  width: min(520px, calc(94 * var(--console-vw)));
   max-height: min(720px, 88vh);
   padding: var(--space-6) var(--space-6) var(--space-5);
   overflow: hidden;
@@ -5804,7 +5804,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  max-width: min(92vw, 380px);
+  max-width: min(calc(92 * var(--console-vw)), 380px);
   pointer-events: none;
 }
 
@@ -6592,7 +6592,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   flex-direction: column;
   gap: var(--space-3);
   /* 피커는 대시보드가 아니라 계기다 — 80vw×90vh 과대 카드 대신 집중형 규격. */
-  width: min(760px, 94vw);
+  width: min(760px, calc(94 * var(--console-vw)));
   height: min(820px, 90vh);
   padding: var(--space-5) var(--space-5) var(--space-4);
   overflow: hidden;
@@ -7126,7 +7126,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   .directory-browser-sector-advance { transition: none; }
 }
 
-@media (max-width: 760px) {
+@container console-area (max-width: 760px) {
 
   .objective-search-overlay {
     padding: var(--space-5) var(--space-4);
@@ -7157,7 +7157,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   z-index: 35;
   display: grid;
   place-items: center;
-  padding: clamp(18px, 4vw, 44px);
+  padding: clamp(18px, calc(4 * var(--console-vw)), 44px);
   animation: whatsnew-fade-in var(--duration-base) var(--ease-glide) both;
 }
 
@@ -7192,7 +7192,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 .whatsnew-header {
-  padding: clamp(22px, 4vw, 34px) clamp(22px, 4vw, 36px) 18px;
+  padding: clamp(22px, calc(4 * var(--console-vw)), 34px) clamp(22px, calc(4 * var(--console-vw)), 36px) 18px;
   border-bottom: 1px solid var(--popover-divider);
 }
 
@@ -7283,7 +7283,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   flex-direction: column;
   gap: 18px;
   min-height: 0;
-  padding: 22px clamp(22px, 4vw, 36px);
+  padding: 22px clamp(22px, calc(4 * var(--console-vw)), 36px);
   overflow: auto;
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
@@ -7573,7 +7573,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 .whatsnew-footer {
   display: flex;
   justify-content: flex-end;
-  padding: 16px clamp(22px, 4vw, 36px) 22px;
+  padding: 16px clamp(22px, calc(4 * var(--console-vw)), 36px) 22px;
   border-top: 1px solid var(--popover-divider);
 }
 
@@ -7914,7 +7914,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   .fc-settings-toggle:has(.fc-settings-toggle__input[aria-disabled="true"]) { opacity: 1; }
 }
 
-@media (max-width: 720px) {
+@container console-area (max-width: 720px) {
   .fc-settings-row {
     flex-direction: column;
     align-items: stretch;
@@ -7922,7 +7922,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   }
 }
 
-@media (max-width: 680px) {
+@container console-area (max-width: 680px) {
   .whatsnew-overlay {
     align-items: stretch;
     padding: 12px;
@@ -8207,7 +8207,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   gap: 6px;
   width: max-content;
   min-width: 248px;
-  max-width: min(320px, calc(100vw - 16px));
+  max-width: min(320px, calc(100 * var(--console-vw) - 16px));
   padding: 12px 14px 12px;
   border: 1px solid var(--popover-rim);
   border-radius: var(--radius-lg);
@@ -8349,7 +8349,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   gap: var(--popover-list-gap);
   width: var(--popover-width);
   min-width: var(--popover-min-width);
-  max-width: min(300px, calc(100vw - 16px));
+  max-width: min(300px, calc(100 * var(--console-vw) - 16px));
   padding: var(--popover-pad);
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
   /* 공통 팝업 표면(theme.css --popover-*) — 옆 호스트 선택 판과 같은 물건이다. */
@@ -8524,7 +8524,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 /* 대화상자는 공통 면·반경·덮개를 쓴다. 구역 제목은 12px 보조색, 키 칩은 중립 컨트롤 면이다. */
 .keyboard-shortcuts-scrim { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: var(--dialog-scrim); backdrop-filter: var(--dialog-scrim-backdrop); -webkit-backdrop-filter: var(--dialog-scrim-backdrop); }
-.keyboard-shortcuts-dialog { width: min(520px, calc(100vw - 48px)); max-height: min(680px, calc(100vh - 64px)); max-height: min(680px, calc(100dvh - 64px)); overflow: auto; padding: 18px 20px 20px; border: 0; border-radius: var(--dialog-radius); background: var(--dialog-face); box-shadow: var(--dialog-surface-shadow); outline: none; }
+.keyboard-shortcuts-dialog { width: min(520px, calc(100 * var(--console-vw) - 48px)); max-height: min(680px, calc(100vh - 64px)); max-height: min(680px, calc(100dvh - 64px)); overflow: auto; padding: 18px 20px 20px; border: 0; border-radius: var(--dialog-radius); background: var(--dialog-face); box-shadow: var(--dialog-surface-shadow); outline: none; }
 .keyboard-shortcuts-dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 6px; color: var(--text-primary); }
 .keyboard-shortcuts-dialog-head button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--text-secondary); }
 .keyboard-shortcuts-dialog-head button:hover { background: var(--wash-hover); color: var(--text-primary); }
@@ -8904,7 +8904,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   z-index: 30;
   left: 0;
   bottom: calc(100% + 6px);
-  width: min(320px, 80vw);
+  width: min(320px, calc(80 * var(--console-vw)));
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3);
@@ -9117,7 +9117,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   align-items: center;
   gap: 2px;
   width: max-content;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100 * var(--console-vw) - 16px);
   height: 44px;
   padding: 0 6px;
   border: 1px solid var(--surface-rim-strong);
@@ -9173,7 +9173,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   z-index: 2;
   transform: translateX(-50%);
 }
-@media (max-width: 420px) {
+@container console-area (max-width: 420px) {
   .fc-composer-editor__tools { gap: 0; padding: 0 4px; bottom: 12px; }
   .fc-composer-editor__tool { width: 28px; height: 28px; }
   .fc-composer-editor__tool.is-save,
@@ -9281,7 +9281,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   gap: var(--popover-list-gap);
   width: var(--popover-width);
   min-width: var(--popover-min-width);
-  max-width: calc(100vw - 2 * var(--space-4));
+  max-width: calc(100 * var(--console-vw) - 2 * var(--space-4));
   max-height: 320px;
   overflow-y: auto;
   box-sizing: border-box;
@@ -9632,7 +9632,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-family: var(--font-ui); color: var(--fc-select-compact-tone, var(--text-secondary)); padding: 7px 16px 7px 10px;
 }
 /* 바깥의 내용 폭 하한과 함께 지킨다 — 팝업 양쪽 패딩을 뺀 옵션 폭이 기존 compact 최소 폭을 만든다. */
-.fc-select__popup--compact > .fc-select__option { min-width: calc(min(160px, calc(100vw - 16px)) - 2 * var(--popover-pad)); }
+.fc-select__popup--compact > .fc-select__option { min-width: calc(min(160px, calc(100 * var(--console-vw) - 16px)) - 2 * var(--popover-pad)); }
 
 /* ── ModelPicker — 설정에서 모델 하나를 고르는 단일 문법 ───────────────────────────
    fc-select의 트리거·팝업 레시피 위에 글리프·메타·프로바이더 밴드를 얹고, 강도는 세그먼트가 이어
@@ -9787,7 +9787,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   display: flex; flex-direction: column;
   gap: var(--popover-list-gap);
   max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; scrollbar-width: none;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100 * var(--console-vw) - 24px);
 }
 .fc-coord-menu::-webkit-scrollbar { display: none; }
 .fc-coord-menu-head { display: grid; gap: 2px; margin: 0 0 5px; padding: 8px 12px; border-bottom: 1px solid var(--popover-divider); font-size: var(--t-sm); line-height: 1.45; color: var(--text-secondary); }
@@ -10023,7 +10023,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 /* 모바일 셸과 같은 경계(view-mode-store의 narrow 질의)다. 이 폭에서 선택 줄은 전송 버튼과 한 줄을
    다투다 자기 폭 아래로 짜부라지고, 접힘용 overflow: hidden이 추론강도 트랙을 잘라 낸다.
    줄을 통째로 내주면 트랙이 온전히 서고 전송은 아래 줄로 내려간다. */
-@media (max-width: 767px) {
+@container console-area (max-width: 767px) {
 
   /* 트랙 폭은 TSX의 픽셀 산술과 묶인 앵커라 줄일 수 없다 — apex가 열려 줄을 넘칠 때는 셸이 줄을
      바꿔 라벨을 아래로 내린다. */
@@ -10073,7 +10073,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   z-index: var(--z-overlay);
   display: grid;
   place-items: center;
-  padding: clamp(var(--space-4), 5vw, var(--space-8));
+  padding: clamp(var(--space-4), calc(5 * var(--console-vw)), var(--space-8));
 }
 
 .control-curtain-scrim,
@@ -10105,8 +10105,8 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 .control-curtain-card {
   grid-template-columns: 4px minmax(0, 1fr);
   background: var(--dialog-face);
-  padding: clamp(var(--space-5), 5vw, var(--space-8));
-  column-gap: clamp(var(--space-4), 4vw, var(--space-6));
+  padding: clamp(var(--space-5), calc(5 * var(--console-vw)), var(--space-8));
+  column-gap: clamp(var(--space-4), calc(4 * var(--console-vw)), var(--space-6));
 }
 
 .control-curtain-signal,
@@ -10145,7 +10145,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: clamp(30px, 6vw, 48px);
+  font-size: clamp(30px, calc(6 * var(--console-vw)), 48px);
   font-weight: var(--weight-bold);
   line-height: 1.05;
 }
@@ -10261,7 +10261,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 .control-reclaimed-card {
   justify-items: center;
   gap: var(--space-3);
-  padding: clamp(var(--space-6), 7vw, var(--space-8));
+  padding: clamp(var(--space-6), calc(7 * var(--console-vw)), var(--space-8));
   background: var(--dialog-face);
   text-align: center;
 }
@@ -10286,7 +10286,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   color: var(--brass-ink);
 }
 
-@media (max-width: 640px) {
+@container console-area (max-width: 640px) {
   .control-bar {
     align-items: flex-start;
     justify-content: flex-start;
@@ -10731,7 +10731,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   display: flex;
   flex-direction: column;
   container-type: inline-size;
-  width: min(780px, calc(100vw - 32px));
+  width: min(780px, calc(100 * var(--console-vw) - 32px));
   max-height: min(84vh, calc(100dvh - 64px));
   border: 0;
   border-radius: var(--dialog-radius);

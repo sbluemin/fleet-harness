@@ -1,19 +1,18 @@
 import {
   isRoutableLink,
-  openInDefaultOsBrowser,
   type OpenLinkGesture,
 } from "@fleet-console/link/core";
 
-import { isDesktopShell } from "../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { getBrowserEngineSnapshot } from "./browser-engine.js";
 import { openBrowserLink } from "./browser-surface.js";
 
 /**
  * Session 이 없는 표면(목표·Wiki·파일·도움말·Settings 등)의 링크 열기.
  *
- * 고를 브라우저가 내 브라우저 하나뿐이므로 카드를 세우지 않는다. Desktop shared 이면
- * 내 브라우저로 열고 처음 한 번 안내한다. 브라우저를 쓸 수 없으면 false 를 돌려
- * 호출부가 기존 앵커 동작으로 떨어지게 한다.
+ * 고를 브라우저가 내 브라우저 하나뿐이므로 카드를 세우지 않는다. 네이티브 페이지(`slots.pages !== null`)가
+ * 있으면 외부 링크를 `slots.shell.openExternal`로 열고(원격 조작 모드는 플릿 브라우저로), 브라우저를 쓸 수
+ * 없으면 false 를 돌려 호출부가 기존 앵커 동작으로 떨어지게 한다.
  */
 
 export interface OtherLinkAvailability {
@@ -31,7 +30,8 @@ export function readOtherLinkAvailability(): OtherLinkAvailability {
 }
 
 export function openOtherSurfaceLink(url: string, _gesture: OpenLinkGesture): boolean {
-  if (!isDesktopShell()) return false;
+  const slots = getTransitionalSlots();
+  if (!slots?.pages) return false;
   if (!isRoutableLink(url, typeof window !== "undefined" ? window.location.origin : undefined)) return false;
   const availability = readOtherLinkAvailability();
   if (availability.viewOnly || !availability.canOffer) return false;
@@ -40,6 +40,6 @@ export function openOtherSurfaceLink(url: string, _gesture: OpenLinkGesture): bo
     void openBrowserLink(url);
     return true;
   }
-  openInDefaultOsBrowser(url);
+  slots.shell.openExternal(url);
   return true;
 }

@@ -8,6 +8,52 @@ export const DEFAULT_BROWSER_COLUMN_WIDTH_PX = 560;
 export const ACTIVE_CONNECTION_STORAGE_KEY = "fleet-console.active-connection";
 /** 화면 표시 언어 기기 키. */
 export const LOCALE_STORAGE_KEY = "fleet-console.locale";
+/** 옛 접두 없는 서버별 키를 `c:<connectionId>:`로 1회 옮겼음을 남기는 서버별 표식 키. */
+export const LEGACY_SERVER_STORAGE_MIGRATED_KEY = "fleet-console.storage.legacy-migrated";
+
+/**
+ * 접두 없이 옛 출처(`localStorage`)에 저장되던 서버별 영속 키 단일 목록.
+ * 기기 설정 키(`fleet-console.locale`, `fleet-console.theme-hint`, `fleet-console.browser.columnWidth` 등)는 제외한다.
+ */
+export const LEGACY_SERVER_STORAGE_KEYS = [
+  "fleet-console.rail.activePanelId",
+  "fleet-console.rail.pinnedPanels",
+  "fleet-console.rail.chromeExpanded",
+  "fleet-console.update.seen",
+  "fleet-console.update-notice-dismissed",
+  "fleet-console.commissioningSeen",
+  "fleet.palette.recentCommands",
+  "fleet.mobile.commodore",
+  "fleet-console.conversation.lastPanel",
+  "fleet-console.sidebar.commanderExpanded",
+  "fleet-console.sidebar.commanderSections.collapsed",
+  "fleet-console.commanderTab.folds",
+  "fleet-console.commanderTab.keepExpanded",
+  "fleet-console.contextRail.off",
+  "fleet-console.contextRail.cards",
+  "fleet.theWorld.lastRecapBaseline.v1",
+  "fleet.theWorld.villageBiomes.v1",
+  "fleet.theWorld.villageLandmarks.v1",
+  "fleet.theWorld.villageEmblems.v1",
+  "fleet.theWorld.districtStyles.v1",
+  "fleet.theWorld.commodoreGifts.v1",
+  "fleet.theWorld.districtNotes.v1",
+  "fleet.theWorld.unlockedStamps.v1",
+  "fleet.theWorld.caughtFishCounts.v1",
+  "fleet.theWorld.releasedFishIds.v1",
+  "fleet.theWorld.mailboxReadKeys.v1",
+  "fleet.theWorld.focusDailySessions.v1",
+  "fleet.theWorld.pinnedDestinations.v1",
+  "fleet.theWorld.operationFlag.v1",
+] as const;
+
+/** Theater·대화 표면 id가 뒤에 붙는 옛 서버별 영속 키 접두 목록. */
+export const LEGACY_SERVER_STORAGE_PREFIXES = [
+  "fleet-console.canvas.",
+  "fleet-console.conversation.",
+] as const;
+
+const LEGACY_SERVER_STORAGE_KEY_SET: ReadonlySet<string> = new Set(LEGACY_SERVER_STORAGE_KEYS);
 
 /** 같은 키의 백엔드 쓰기 최소 간격(ms). 포인터 해제·문서 숨김 시에는 즉시 내보낸다. */
 export const STORAGE_COALESCE_MS = 250;
@@ -69,6 +115,136 @@ export interface CreateScreenStorageOptions {
 
 export function serverStorageKey(connectionId: string, key: string): string {
   return `c:${connectionId}:${key}`;
+}
+
+/**
+ * 접두 없는 옛 키가 서버별 영속 키인지 판별한다(단일 출처: `LEGACY_SERVER_STORAGE_KEYS`·`LEGACY_SERVER_STORAGE_PREFIXES`).
+ * 이미 `c:` 접두가 붙은 키나 기기 설정 키는 false.
+ */
+export function isLegacyServerStorageKey(key: string): boolean {
+  if (!key || key.startsWith("c:")) return false;
+  if (LEGACY_SERVER_STORAGE_KEY_SET.has(key)) return true;
+  return LEGACY_SERVER_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix) && key.length > prefix.length);
+}
+
+/**
+ * `forServer(connectionId, isHome)`와 `migrateLegacyServerStorage()`가 공유하는 단일 키 복사 규칙.
+ * 이미 `c:<connectionId>:<key>` 값이 있으면 덮지 않고, 옛 키도 지우지 않는다.
+ */
+function copyLegacyServerKeyIfAbsent(
+  read: (key: string) => string | null,
+  write: (key: string, value: string | null) => void,
+  connectionId: string,
+  key: string,
+): string | null {
+  const scoped = serverStorageKey(connectionId, key);
+  const current = read(scoped);
+  if (current !== null) return null;
+  const legacy = read(key);
+  if (legacy === null) return null;
+  write(scoped, legacy);
+  return legacy;
+}
+
+export interface MigrateLegacyServerStorageOptions {
+  /** 대상 저장소. 생략하면 브라우저 `window.localStorage`를 쓴다. */
+  readonly storage?: Storage | DeviceStorage | null;
+  /** `DeviceStorage`처럼 키 열거가 없을 때 추가로 검사할 동적 서버 키 목록(선택). */
+  readonly extraKeys?: readonly string[];
+}
+
+export interface MigrateLegacyServerStorageResult {
+  /** 이미 1회 이관 표식이 있거나 저장소를 쓸 수 없어 건너뛰었는지. */
+  readonly skipped: boolean;
+  /** 실제로 `c:<connectionId>:<key>`로 복사된 옛 키 목록. */
+  readonly migratedKeys: readonly string[];
+}
+
+function isWebStorage(candidate: Storage | DeviceStorage): candidate is Storage {
+  return typeof (candidate as Partial<Storage>).getItem === "function"
+    && typeof (candidate as Partial<Storage>).setItem === "function";
+}
+
+/**
+ * 옛 접두 없는 서버별 `localStorage` 키를 `c:<connectionId>:<key>`로 **한 번만** 복사한다.
+ *
+ * - 대상: 옛 모바일 호환 문서(`compat/mobile-legacy`)처럼 원격 Console 출처의 `/console/`을 열지만
+ *   연결이 `kind: "remote"`·`home: null`이라 `forServer(..., isHome)`의 자동 이관을 타지 않는 경로.
+ * - 이미 `c:<connectionId>:<key>` 값이 있으면 덮지 않는다.
+ * - 옛 접두 없는 키는 지우지 않는다(옛 앱 복귀 호환).
+ * - 완료 표식(`c:<connectionId>:fleet-console.storage.legacy-migrated = "1"`)을 남겨 한 번만 돈다.
+ */
+export function migrateLegacyServerStorage(
+  connectionId: string,
+  options: MigrateLegacyServerStorageOptions = {},
+): MigrateLegacyServerStorageResult {
+  if (!connectionId) return { skipped: true, migratedKeys: [] };
+
+  let target: Storage | DeviceStorage | null = null;
+  if (options.storage !== undefined) {
+    target = options.storage;
+  } else {
+    try {
+      target = typeof window !== "undefined" ? window.localStorage : null;
+    } catch {
+      target = null;
+    }
+  }
+  if (!target) return { skipped: true, migratedKeys: [] };
+
+  const webStorage = isWebStorage(target) ? target : null;
+  const read = (key: string): string | null => {
+    try {
+      return webStorage ? webStorage.getItem(key) : (target as DeviceStorage).get(key);
+    } catch {
+      return null;
+    }
+  };
+  const write = (key: string, value: string | null): void => {
+    try {
+      if (webStorage) {
+        if (value === null) webStorage.removeItem(key);
+        else webStorage.setItem(key, value);
+      } else {
+        (target as DeviceStorage).set(key, value);
+      }
+    } catch {
+      // QuotaExceededError·사생활 모드는 삼킨다.
+    }
+  };
+
+  const markerKey = serverStorageKey(connectionId, LEGACY_SERVER_STORAGE_MIGRATED_KEY);
+  if (read(markerKey) === "1") {
+    return { skipped: true, migratedKeys: [] };
+  }
+
+  const candidates = new Set<string>(LEGACY_SERVER_STORAGE_KEYS);
+  if (webStorage) {
+    try {
+      for (let i = 0; i < webStorage.length; i += 1) {
+        const key = webStorage.key(i);
+        if (key !== null && isLegacyServerStorageKey(key)) {
+          candidates.add(key);
+        }
+      }
+    } catch {
+      // 키 열거 실패 시 정적 목록만으로 이어 간다.
+    }
+  }
+  if (options.extraKeys) {
+    for (const key of options.extraKeys) {
+      if (isLegacyServerStorageKey(key)) candidates.add(key);
+    }
+  }
+
+  const migratedKeys: string[] = [];
+  for (const key of candidates) {
+    if (copyLegacyServerKeyIfAbsent(read, write, connectionId, key) !== null) {
+      migratedKeys.push(key);
+    }
+  }
+  write(markerKey, "1");
+  return { skipped: false, migratedKeys };
 }
 
 function browserStorageAdapter(kind: "local" | "session"): DeviceStorage {
@@ -258,11 +434,8 @@ export function createScreenStorage(options: CreateScreenStorageOptions): Screen
       if (current !== null || !isHome) return current;
       if (migratedHomeKeys.has(scoped)) return null;
       migratedHomeKeys.add(scoped);
-      const legacy = readRaw(key);
-      if (legacy === null) return null;
       // 집 서버 연결에서 접두 없는 옛 값을 한 번 가져와 접두 키에 쓴다(옛 키는 지우지 않는다).
-      writeRaw(scoped, legacy);
-      return legacy;
+      return copyLegacyServerKeyIfAbsent(readRaw, writeRaw, connectionId, key);
     },
     set(key: string, value: string | null): void {
       const scoped = serverStorageKey(connectionId, key);

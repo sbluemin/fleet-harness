@@ -26,6 +26,8 @@ import { FeatureCardsHost } from "../../../../features/onboarding/client/feature
 import { FloatingWidgetLayer } from "../integration/floating-widget-layer.js";
 import { PersistentPluginComponents } from "../integration/persistent-components.js";
 import { ComputerScreenShareProvider } from "../../../../features/computer-use/client/computer-screen-share.js";
+import { BrowserColumnHost } from "../../../../features/browser/client/browser-column.js";
+import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import type { ManagedConsoleControls } from "../../../../slots/index.js";
 import { ApprovalHost } from "../../../../features/execution/client/approval/panel.js";
 import { getStandaloneCliState, switchStandaloneCli, toggleStandaloneCli } from "../../../../features/execution/client/standalone-cli/store.js";
@@ -579,60 +581,78 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     </div>
   );
 
+  const consoleAreaReleaseRef = useRef<(() => void) | null>(null);
+  const bindConsoleAreaRef = useCallback((node: HTMLDivElement | null) => {
+    consoleAreaReleaseRef.current?.();
+    consoleAreaReleaseRef.current = node ? bindConsoleAreaElement(node) : null;
+  }, []);
+
+  const consoleAreaPopupRootReleaseRef = useRef<(() => void) | null>(null);
+  const bindConsoleAreaPopupRootRef = useCallback((node: HTMLDivElement | null) => {
+    consoleAreaPopupRootReleaseRef.current?.();
+    consoleAreaPopupRootReleaseRef.current = node ? bindConsoleAreaPopupRoot(node) : null;
+  }, []);
+
   return (
     <ComputerScreenShareProvider managed={managed} connectionId={connectionId}>
-      <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
-        {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
-        <PersistentPluginComponents />
-        <ApprovalHost />
-        {/* 상단 크롬은 없다 — 데스크톱은 대화 중심 화면이 찾기·새 Objective·호스트·사용량·도움말·설정을 사이드바 위·아래 줄로,
-            도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation). 모바일 셸은 자기 머리와 탭 막대를 쓴다.
-            `/`·`/settings`처럼 /objectives로 갈아 끼우는 주소도 그 한 프레임 동안 빈 셸만 보인다. */}
-        <FloatingWidgetLayer />
-        {/* 흐름 바(연결·저하 배너, 업데이트 결과 바, 제어 반납 바)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
-            상단 막대 아래에 놓는다. 상자는 만들지 않는다(display: contents). */}
-        {mobileLayout ? null : shellBars}
-        {(() => {
-          const routeContent = (
-            <main className="console-route-content">
-              <Routes>
-                <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
-                <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
-                <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-              </Routes>
-            </main>
-          );
-          // The mobile frame sits outside the routes: the home's shortcut sheet reaches every destination,
-          // so a frame that unmounted with the objectiveRecords route would strand the way back.
-          return mobileLayout ? <MobileArchiveOutcomeContext.Provider value={enqueueArchive}><MobileFrame state={state} bands={shellBars}>{routeContent}</MobileFrame></MobileArchiveOutcomeContext.Provider> : routeContent;
-        })()}
-        <ObjectiveSearch
-          state={state}
-          railPanels={paletteRailPanels}
-          plugins={registry.providers}
-          theaterSections={registry.theaterInboxSections}
-          onArchived={enqueueArchive}
-          canUndoLastClose={canUndoLastClose}
-          lastUndoKind={lastUndoKind}
-          onUndoLastClose={undoLastClose}
-        />
-        {state.keyboardShortcutsOpen ? <KeyboardShortcutsDialog onClose={closeKeyboardShortcuts} /> : null}
-        <ArchiveSheetHost />
-        <CommodoreCreateModal />
-        <CommodoreDeleteModal />
-        {/* 대화 중심 화면의 설정은 레일이 아니라 가운데 모달로 선다(settings-door.ts) — 배치가 바뀌면 열린 설정이 그릇을 갈아탄다. */}
-        <SettingsModalHost visible={desktopObjectiveRecordsVisible} mobile={mobileLayout} />
-        <TheaterInboxHost />
-        <WhatsNewModal state={state} />
-        {mobileLayout ? null : <CommissioningOverlay state={state} />}
-          <FleetAtAGlanceHost />
-          <FeatureCardsHost />
-        <ControlCurtain />
-        <ToastHost>
-          <CommodoreDeletionHost />
-          {mobileLayout ? deletionToast : null}
-        </ToastHost>
+      <div className="console-layout-frame">
+        <div className="console-area" ref={bindConsoleAreaRef}>
+          <div className={`console-shell${desktopObjectiveRecordsVisible ? " is-objective-records-view" : ""}`}>
+            {/* 화면 없는 상주 기여 — 아무것도 그리지 않지만 콘솔 수명 동안 살아 있어야 한다. */}
+            <PersistentPluginComponents />
+            <ApprovalHost />
+            {/* 상단 크롬은 없다 — 데스크톱은 대화 중심 화면이 찾기·새 Objective·호스트·사용량·도움말·설정을 사이드바 위·아래 줄로,
+                도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation). 모바일 셸은 자기 머리와 탭 막대를 쓴다.
+                `/`·`/settings`처럼 /objectives로 갈아 끼우는 주소도 그 한 프레임 동안 빈 셸만 보인다. */}
+            <FloatingWidgetLayer />
+            {/* 흐름 바(연결·저하 배너, 업데이트 결과 바, 제어 반납 바)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
+                상단 막대 아래에 놓는다. 상자는 만들지 않는다(display: contents). */}
+            {mobileLayout ? null : shellBars}
+            {(() => {
+              const routeContent = (
+                <main className="console-route-content">
+                  <Routes>
+                    <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+                    <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout ? null : deletionToast} />} />
+                    <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage /> : <SettingsRouteAdapter />} />
+                    <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+                  </Routes>
+                </main>
+              );
+              // The mobile frame sits outside the routes: the home's shortcut sheet reaches every destination,
+              // so a frame that unmounted with the objectiveRecords route would strand the way back.
+              return mobileLayout ? <MobileArchiveOutcomeContext.Provider value={enqueueArchive}><MobileFrame state={state} bands={shellBars}>{routeContent}</MobileFrame></MobileArchiveOutcomeContext.Provider> : routeContent;
+            })()}
+            <ObjectiveSearch
+              state={state}
+              railPanels={paletteRailPanels}
+              plugins={registry.providers}
+              theaterSections={registry.theaterInboxSections}
+              onArchived={enqueueArchive}
+              canUndoLastClose={canUndoLastClose}
+              lastUndoKind={lastUndoKind}
+              onUndoLastClose={undoLastClose}
+            />
+            {state.keyboardShortcutsOpen ? <KeyboardShortcutsDialog onClose={closeKeyboardShortcuts} /> : null}
+            <ArchiveSheetHost />
+            <CommodoreCreateModal />
+            <CommodoreDeleteModal />
+            {/* 대화 중심 화면의 설정은 레일이 아니라 가운데 모달로 선다(settings-door.ts) — 배치가 바뀌면 열린 설정이 그릇을 갈아탄다. */}
+            <SettingsModalHost visible={desktopObjectiveRecordsVisible} mobile={mobileLayout} />
+            <TheaterInboxHost />
+            <WhatsNewModal state={state} />
+            {mobileLayout ? null : <CommissioningOverlay state={state} />}
+            <FleetAtAGlanceHost />
+            <FeatureCardsHost />
+            <ControlCurtain />
+            <ToastHost>
+              <CommodoreDeletionHost />
+              {mobileLayout ? deletionToast : null}
+            </ToastHost>
+          </div>
+          <div className="console-area-popup-root" ref={bindConsoleAreaPopupRootRef} />
+        </div>
+        <BrowserColumnHost />
       </div>
     </ComputerScreenShareProvider>
   );

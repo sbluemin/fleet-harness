@@ -1,3 +1,6 @@
+import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+
 export interface ModelAuthProviderState {
   readonly provider: string;
   readonly displayName: string;
@@ -23,13 +26,13 @@ class TerminalModelAuthApiError extends Error {
 }
 
 async function fetchModelAuthState(signal?: AbortSignal): Promise<ModelAuthState> {
-  const response = await fetch("/api/v1/model-auth/state", { signal });
+  const response = await serverRequest("/api/v1/model-auth/state", { signal });
   await assertOk(response);
   return assertModelAuthState(await response.json(), response.status);
 }
 
 async function signInModelProvider(provider: string, apiKey: string, signal?: AbortSignal): Promise<ModelAuthMutationResult> {
-  const response = await fetch(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
+  const response = await serverRequest(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey }),
@@ -40,7 +43,7 @@ async function signInModelProvider(provider: string, apiKey: string, signal?: Ab
 }
 
 async function signOutModelProvider(provider: string, signal?: AbortSignal): Promise<ModelAuthMutationResult> {
-  const response = await fetch(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
+  const response = await serverRequest(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
     method: "DELETE",
     signal,
   });
@@ -136,6 +139,10 @@ export async function loadModelAuth(signal?: AbortSignal): Promise<void> {
     if (generation !== requestGeneration) return;
     setSnapshot({ loading: false, state, error: null });
   } catch (error) {
+    if (isConnectionSwitchedError(error)) {
+      if (generation === requestGeneration) setSnapshot({ loading: false, error: null });
+      return;
+    }
     if (signal?.aborted || generation !== requestGeneration) return;
     setSnapshot({ loading: false, error: toErrorMessage(error) });
   }
@@ -151,6 +158,10 @@ export async function signInModel(provider: string, apiKey: string): Promise<boo
     await refreshLaunchMetadata();
     return true;
   } catch (error) {
+    if (isConnectionSwitchedError(error)) {
+      if (generation === requestGeneration) setSnapshot({ busyProvider: null, error: null });
+      return false;
+    }
     if (generation !== requestGeneration) return false;
     setSnapshot({ busyProvider: null, error: toErrorMessage(error) });
     return false;
@@ -167,6 +178,10 @@ export async function signOutModel(provider: string): Promise<boolean> {
     await refreshLaunchMetadata();
     return true;
   } catch (error) {
+    if (isConnectionSwitchedError(error)) {
+      if (generation === requestGeneration) setSnapshot({ busyProvider: null, error: null });
+      return false;
+    }
     if (generation !== requestGeneration) return false;
     setSnapshot({ busyProvider: null, error: toErrorMessage(error) });
     return false;
