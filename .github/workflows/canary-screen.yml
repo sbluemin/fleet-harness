@@ -11,6 +11,12 @@ on:
   pull_request:
     paths:
       - 'runtime/fleet-console/**'
+      - 'runtime/fleet-core/**'
+      - 'runtime/fleet-screen/**'
+      - 'runtime/fleet-web/**'
+      - 'runtime/fleet-protocol/**'
+      - 'runtime/fleet-openui/**'
+      - 'scripts/assemble-fleet-console.mjs'
       - 'scripts/check-canary-screen.mjs'
       - '.claude/skills/console-e2e/scripts/seed/**'
       - '.claude/skills/console-e2e/scripts/fake-claude.mjs'
