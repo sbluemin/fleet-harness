@@ -5,7 +5,6 @@ import {
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../core/client/src/runtime/fake-slots.js";
-import { notifyConsoleStoreActiveServerChanged } from "../../core/client/src/integration/store.js";
 import { createServerStore } from "../../core/client/src/runtime/server-store.js";
 import { bindTransitionalServer } from "../../core/client/src/runtime/transitional/index.js";
 import { startAgentConnection } from "../../features/execution/client/agent/connection.js";
@@ -199,10 +198,6 @@ describe("startAgentConnection stream lifecycle", () => {
     const objStreamB = serverB.store.events("/api/v1/objectives/events");
     cleanups.push(() => { objStreamA.close(); objStreamB.close(); });
 
-    const notifyServerSwitched = () => {
-      notifyConsoleStoreActiveServerChanged();
-    };
-
     let unbind = bindTransitionalServer(serverA.store);
     cleanups.push(() => unbind());
 
@@ -224,10 +219,10 @@ describe("startAgentConnection stream lifecycle", () => {
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
     expect(getAgentState().sessions["op-alpha"]).toBeDefined();
 
-    // 2. Switch A -> B: A closes agent/events (1 stream left), B opens agent/events (2 streams total) and resyncs.
+    // 2. Switch A -> B via bindTransitionalServer (subscribeTransitionalServer "switch"):
+    //    A closes agent/events (1 stream left), B opens agent/events (2 streams total) and resyncs.
     unbind();
     unbind = bindTransitionalServer(serverB.store);
-    notifyServerSwitched();
 
     expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverA.conn.openStreams.size).toBe(1);
@@ -245,7 +240,6 @@ describe("startAgentConnection stream lifecycle", () => {
     // 3. Switch B -> A: B closes agent/events (1 stream left), A REOPENS agent/events (2 streams total) and receives live events again!
     unbind();
     unbind = bindTransitionalServer(serverA.store);
-    notifyServerSwitched();
 
     expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverB.conn.openStreams.size).toBe(1);
@@ -260,10 +254,9 @@ describe("startAgentConnection stream lifecycle", () => {
     }));
     expect(states.get("op-alpha")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
 
-    // 4. Switch A -> Closed Server C: 0 SSE opens and 0 HTTP calls while closed; opens automatically when status becomes open.
+    // 4. Switch A -> Closed Server C: 0 SSE opens and 0 HTTP calls while closed; opens automatically on "reopened" when status becomes open.
     unbind();
     unbind = bindTransitionalServer(serverClosed.store);
-    notifyServerSwitched();
 
     expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverClosed.conn.openStreams.size).toBe(0);

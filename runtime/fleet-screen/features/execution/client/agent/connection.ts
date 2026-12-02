@@ -4,10 +4,14 @@ export { sessionRuntime, sessionActivity } from "@fleet-console/protocol/feature
 import type { ClientNotificationsCapability } from "../../shared/notification-ports.js";
 import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability, ObjectiveActivity, ObjectiveRuntimeState } from "../../shared/client-contract.js";
 
-import { subscribe as subscribeConsoleStore } from "../../../../core/client/src/integration/store.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { isConnectionStoppedError, isConnectionSwitchedError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalGeneration, getTransitionalServer, isNoActiveConnectionError, serverEvents } from "../../../../core/client/src/runtime/transitional/index.js";
+import {
+  getTransitionalServer,
+  isNoActiveConnectionError,
+  serverEvents,
+  subscribeTransitionalServer,
+} from "../../../../core/client/src/runtime/transitional/index.js";
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay } from "../reconnect-delay.js";
 import { currentTerminalLocale, getT } from "./i18n/index.js";
 import { fetchAgentState, fetchSessions } from "./api.js";
@@ -42,13 +46,6 @@ function getLastActivityMap(store: ServerStore | null): Map<string, ObjectiveAct
 // 축의 주인이 열려 있다 닫히는 패널이면 패널을 닫는 순간 축이 폴백으로 되돌아 다시 휴면이 된다.
 
 const AGENT_EVENTS_PATH = "/api/v1/agent/events";
-
-const activeServerChangeListeners = new Set<() => void>();
-
-/** 활성 서버가 바뀐 뒤 실행 연결(`startAgentConnection`)을 즉시 새 서버로 다시 묶는다. */
-export function notifyAgentConnectionActiveServerChanged(): void {
-  for (const listener of [...activeServerChangeListeners]) listener();
-}
 
 export function startAgentConnection(options: AgentConnectionOptions): () => void {
   setAgentState({ connection: "connecting" });
@@ -154,7 +151,6 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     if (disposed || activeStream !== null || boundStore === null) return;
     const targetStore = boundStore;
     if (getTransitionalServer() !== targetStore || !isServerBootAuthorized(targetStore)) return;
-    const openedGeneration = getTransitionalGeneration();
     let stream: AgentEventStream;
     try {
       stream = serverEvents(AGENT_EVENTS_PATH);
@@ -201,18 +197,6 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
         activeStream = null;
         streamCleanup = null;
         detachAndClose(false);
-        const switchedGeneration = getTransitionalGeneration() !== openedGeneration;
-        if (!switchedGeneration) {
-          setAgentState({ connection: "connecting", connectionError: null });
-          if (wasOpen) options.runtime.setHydration("degraded");
-          return;
-        }
-        // bindTransitionalServer()가 이전 세대 스트림을 닫은 직후(같은 틱에 activeStore가 새 서버로 갱신됨)
-        // 새 활성 서버의 스트림을 자동으로 다시 연다.
-        queueMicrotask(() => {
-          if (!disposed) syncToActiveServer();
-        });
-        return;
       }
       setAgentState({ connection: "connecting", connectionError: null });
       if (wasOpen) {
@@ -224,15 +208,14 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     handleStreamState();
   };
 
-  const syncToActiveServer = (): void => {
+  const syncToServer = (nextStore: ServerStore | null): void => {
     if (disposed) return;
-    const nextStore = getTransitionalServer();
     if (nextStore !== boundStore) {
       unbindStore();
       boundStore = nextStore;
       if (nextStore !== null) {
         unsubscribeBoundStatus = nextStore.connection.status.subscribe(() => {
-          syncToActiveServer();
+          if (boundStore === nextStore) syncToServer(nextStore);
         });
       }
     }
@@ -252,17 +235,17 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     }
   };
 
-  activeServerChangeListeners.add(syncToActiveServer);
-  // mountScreen 전환 시 notifyConsoleStoreActiveServerChanged()가 동기적으로 호출되므로
-  // 별도 뼈대 훅 없이도 활성 서버 전환(A→B, B→A) 즉시 이전 스트림을 닫고 새 서버 스트림을 연다.
-  const unsubscribeConsoleStore = subscribeConsoleStore(syncToActiveServer);
-  syncToActiveServer();
+  // 과도기 활성 서버 변화("switch" | "reopened")를 직접 구독해 A→B→A 전환·재개방 뒤에도
+  // 이전 스트림을 닫고 새 활성 서버로 `/api/v1/agent/events`를 다시 열어 스냅숏을 맞춘다.
+  const unsubscribeTransitional = subscribeTransitionalServer((store) => {
+    syncToServer(store);
+  });
+  syncToServer(getTransitionalServer());
 
   return () => {
     if (disposed) return;
     disposed = true;
-    activeServerChangeListeners.delete(syncToActiveServer);
-    unsubscribeConsoleStore();
+    unsubscribeTransitional();
     unbindStore();
   };
 }

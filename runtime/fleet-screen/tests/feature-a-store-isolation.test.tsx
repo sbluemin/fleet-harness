@@ -23,12 +23,17 @@ import {
   listRegisteredConnectionSwitchResets,
   resetUnmigratedStoresForConnectionSwitch,
 } from "../core/client/src/runtime/store-classification.js";
-import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
+import { setState as setConsoleState } from "../core/client/src/integration/store.js";
+import {
+  bindTransitionalServer,
+  bindTransitionalStorage,
+  notifyTransitionalServerListeners,
+} from "../core/client/src/runtime/transitional/index.js";
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
 import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
 import { drainComposerInbox, pushComposerInbox } from "../features/execution/client/agent/chat/composer-inbox.js";
-import { demandGroupTimeline, resetGroupTimelineStore } from "../features/execution/client/agent/chat/group-timeline-store.js";
+import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
 import "../features/execution/client/agent/chat/group/conversation-view.js";
 import { fillGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
@@ -670,5 +675,99 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(revoke).toHaveBeenCalledWith("blob:alpha-att");
     expect(requestsA).toEqual([]);
     expect(requestsB).toEqual([]);
+  });
+
+  it("re-demands mounted useGroupTimeline roots and reopens group chat sockets across A -> B -> A", async () => {
+    const connA = createFakeServerConnection({ id: "srv-a", kind: "home", status: "open" });
+    const connB = createFakeServerConnection({ id: "srv-b", kind: "remote", status: "open" });
+    const fake = createFakeScreenSlots({ connections: [connA, connB] });
+    const storage = createScreenStorage({ backend: fake.storage });
+    const unbindStorage = bindTransitionalStorage(storage);
+    const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
+    const layout = createLayoutPolicyStore(fake.slots.shell.layout);
+    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers, layout };
+    cleanups.push(() => {
+      resetGroupTimelineStore();
+      layout.dispose();
+      servers.disposeAll();
+      unbindStorage();
+      storage.dispose();
+    });
+
+    const serverA = servers.get("srv-a")!;
+    const serverB = servers.get("srv-b")!;
+    unbindServer = bindTransitionalServer(serverA);
+
+    const record = (id: string) => ({
+      id,
+      commodoreId: "c1",
+      theaterId: "t1",
+      title: id,
+      ts: { createdAt: 1, updatedAt: 1 },
+    } as ObjectiveRecord);
+    const liveSession = (id: string) => ({
+      sessionId: id,
+      terminalSessionId: id,
+      cwdLabel: "repo",
+      status: "live" as const,
+      turnState: "running" as const,
+      chatActive: true,
+      createdAt: 1,
+    });
+
+    setConsoleState({ objectiveRecords: [record("root-shared")] });
+    hydrateSessions([liveSession("root-shared") as never]);
+
+    const disposeTimeline = installGroupTimeline({
+      experiments: { read: () => ({} as never), subscribe: () => () => {} },
+    });
+    cleanups.push(disposeTimeline);
+
+    const mountHost = document.createElement("div");
+    document.body.appendChild(mountHost);
+    const root: Root = createRoot(mountHost);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      mountHost.remove();
+    });
+
+    function Probe() {
+      useGroupTimeline("root-shared");
+      return null;
+    }
+    act(() => {
+      root.render(<ScreenRuntimeProvider value={runtime}><Probe /></ScreenRuntimeProvider>);
+    });
+    await vi.waitFor(() => expect(connA.sockets).toHaveLength(1));
+
+    // Switch A -> B following mountScreen order: unbind(null) -> reset -> bind(B) -> hydrate B -> notify("switch")
+    unbindServer();
+    unbindServer = bindTransitionalServer(null, { deferNotify: true });
+    act(() => {
+      servers.select("srv-b");
+      resetUnmigratedStoresForConnectionSwitch();
+    });
+    unbindServer = bindTransitionalServer(serverB, { deferNotify: true });
+    setConsoleState({ objectiveRecords: [record("root-shared")] });
+    hydrateSessions([liveSession("root-shared") as never]);
+    act(() => {
+      notifyTransitionalServerListeners("switch");
+    });
+    await vi.waitFor(() => expect(connB.sockets).toHaveLength(1));
+
+    // Switch B -> A: mounted Probe re-demands "root-shared" and reopens socket on A!
+    unbindServer();
+    unbindServer = bindTransitionalServer(null, { deferNotify: true });
+    act(() => {
+      servers.select("srv-a");
+      resetUnmigratedStoresForConnectionSwitch();
+    });
+    unbindServer = bindTransitionalServer(serverA, { deferNotify: true });
+    setConsoleState({ objectiveRecords: [record("root-shared")] });
+    hydrateSessions([liveSession("root-shared") as never]);
+    act(() => {
+      notifyTransitionalServerListeners("switch");
+    });
+    await vi.waitFor(() => expect(connA.sockets).toHaveLength(2));
   });
 });
