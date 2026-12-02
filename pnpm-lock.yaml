@@ -92,9 +92,6 @@ importers:
       '@fleet-console/infra':
         specifier: workspace:*
         version: link:foundation/infra
-      '@fleet-console/lifecycle':
-        specifier: workspace:*
-        version: link:../fleet-protocol/foundation/lifecycle
       '@fleet-console/process':
         specifier: workspace:*
         version: link:foundation/process
@@ -138,6 +135,9 @@ importers:
         specifier: ^4.4.1
         version: 4.4.1
     devDependencies:
+      '@fleet-console/lifecycle':
+        specifier: workspace:*
+        version: link:../fleet-protocol/foundation/lifecycle
       '@fleet-console/openui':
         specifier: workspace:*
         version: link:../fleet-openui
