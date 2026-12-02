@@ -88,9 +88,9 @@ export function createRemoteAdminRoutes(deps: RemoteAdminDeps) {
   }
 
   /**
-   * 지금 붙어 있는 접속 하나를 끊는다. 페어링은 건드리지 않는다 — 제어를 되찾는 일과 그 기기를
-   * 손님 목록에서 지우는 일은 다른 결정이고, 다른 버튼이다. 끊긴 기기는 자기 페어링 쿠키로
-   * 다시 붙어 제어를 되가져올 수 있고, 이 기계의 화면은 그때 다시 커튼을 올린다.
+   * 지금 붙어 있는 접속 하나만 끊는다. 페어링과 다른 기기의 동시 접속은 건드리지 않는다 —
+   * 개별 접속을 끊는 일과 그 기기를 페어링 목록에서 지우는 일은 다른 결정이고, 다른 버튼이다.
+   * 끊긴 기기는 자기 페어링 쿠키로 다시 붙을 수 있다.
    */
   function handleAccessSessionRevoke(req: http.IncomingMessage, res: http.ServerResponse, rawHandle: string): void {
     if (req.method !== "DELETE") {

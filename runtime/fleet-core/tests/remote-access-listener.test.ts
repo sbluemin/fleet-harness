@@ -979,6 +979,113 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       afterJoinStream?.close();
     }
   });
+
+  it("reports live session handles for multiple concurrent devices and isolates single-session disconnect and unpair", async () => {
+    const fixture = await startFixture({ remote: true });
+    const origin = new URL(fixture.loopbackEndpoint).origin;
+    const cookiesA = await joinAs(fixture, "full", "Device-A");
+    const cookiesB = await joinAs(fixture, "full", "Device-B");
+    const cookiesC = await joinAs(fixture, "monitoring", "Device-C");
+    const streamA = await openRemoteEvents(fixture, cookiesA);
+    const streamB = await openRemoteEvents(fixture, cookiesB);
+    const streamC = await openRemoteEvents(fixture, cookiesC);
+    let streamA2: EventProbe | null = null;
+    try {
+      await Promise.all([
+        streamA.waitFor("objective-use:state", () => true),
+        streamB.waitFor("objective-use:state", () => true),
+        streamC.waitFor("objective-use:state", () => true),
+      ]);
+
+      // 1. 세 기기가 동시에 붙어 있을 때 관리 상태 목록이 서로 다른 non-null sessionHandle을 모두 보고한다.
+      const initial = await readRemoteStatus(fixture);
+      const devA = initial.devices.find((entry) => entry.device === "Device-A")!;
+      const devB = initial.devices.find((entry) => entry.device === "Device-B")!;
+      const devC = initial.devices.find((entry) => entry.device === "Device-C")!;
+      expect(devA.sessionHandle).not.toBeNull();
+      expect(devB.sessionHandle).not.toBeNull();
+      expect(devC.sessionHandle).not.toBeNull();
+      expect(new Set([devA.sessionHandle, devB.sessionHandle, devC.sessionHandle]).size).toBe(3);
+
+      // 2. A의 세션만 끊으면 A만 control:reclaimed + 401 reason:"reclaimed"를 받고 B·C는 그대로 살아 있다.
+      expect(await revoke(fixture, `access-sessions/${devA.sessionHandle}`)).toBe(204);
+      await expect(streamA.waitFor("control:reclaimed", () => true)).resolves.toEqual({ reason: "reclaimed" });
+      await streamA.waitForClose();
+      const deniedA = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookiesA);
+      expect(deniedA.status).toBe(401);
+      expect(JSON.parse(deniedA.body)).toEqual({ error: "unauthorized", reason: "reclaimed" });
+
+      const afterDisconnect = await readRemoteStatus(fixture);
+      expect(afterDisconnect.devices.find((entry) => entry.id === devA.id)?.sessionHandle).toBeNull();
+      expect(afterDisconnect.devices.find((entry) => entry.id === devB.id)?.sessionHandle).toBe(devB.sessionHandle);
+      expect(afterDisconnect.devices.find((entry) => entry.id === devC.id)?.sessionHandle).toBe(devC.sessionHandle);
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookiesB)).status).toBe(200);
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookiesC)).status).toBe(200);
+      expect(streamB.seen("control:reclaimed")).toBe(0);
+      expect(streamC.seen("control:reclaimed")).toBe(0);
+
+      // 3. A가 쿠키로 재합류한 뒤 A의 페어링을 해지하면 A의 열린 SSE에 control:reclaimed 후 닫히고,
+      //    재합류는 401 + Set-Cookie Max-Age=0으로 거부되며, B·C의 페어링·세션·SSE는 전혀 영향받지 않는다.
+      const rejoinA = await remoteRequest(fixture, "POST", "/api/v1/join", "{}", cookiesA);
+      expect(rejoinA.status).toBe(200);
+      expect(JSON.parse(rejoinA.body)).toEqual({ access: "full" });
+      const refreshedCookiesA = cookiesOf(rejoinA);
+      streamA2 = await openRemoteEvents(fixture, refreshedCookiesA);
+      await streamA2.waitFor("objective-use:state", () => true);
+
+      expect(await revoke(fixture, `paired-devices/${devA.id}`)).toBe(204);
+      await expect(streamA2.waitFor("control:reclaimed", () => true)).resolves.toEqual({ reason: "reclaimed" });
+      await streamA2.waitForClose();
+
+      const afterUnpairReq = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, refreshedCookiesA);
+      expect(afterUnpairReq.status).toBe(401);
+      expect(JSON.parse(afterUnpairReq.body)).toEqual({ error: "unauthorized" });
+
+      const failedRejoinA = await remoteRequest(fixture, "POST", "/api/v1/join", "{}", refreshedCookiesA);
+      expect(failedRejoinA.status).toBe(401);
+      expect(JSON.parse(failedRejoinA.body)).toEqual({ error: "unauthorized" });
+      expect((failedRejoinA.headers["set-cookie"] ?? []).some((cookie) => cookie.includes("fleet_console_pairing_") && cookie.includes("Max-Age=0"))).toBe(true);
+
+      const afterUnpair = await readRemoteStatus(fixture);
+      expect(afterUnpair.devices.map((entry) => entry.device).sort()).toEqual(["Device-B", "Device-C"]);
+      expect(afterUnpair.devices.find((entry) => entry.id === devB.id)?.sessionHandle).toBe(devB.sessionHandle);
+      expect(afterUnpair.devices.find((entry) => entry.id === devC.id)?.sessionHandle).toBe(devC.sessionHandle);
+
+      // B·C의 SSE 스트림이 실제 브로드캐스트를 계속 수신하는지 확인한다.
+      const created = await fetch(`${origin}/api/v1/commodore/create`, {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ alias: "Alive check" }),
+      });
+      expect(created.status).toBe(200);
+      const { commodoreId } = await created.json() as { commodoreId: string };
+      const { folderGrantId } = await (await fetch(`${origin}/api/v1/theaters/folder-grants`, {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: fixture.dir }),
+      })).json() as { folderGrantId: string };
+      const { theaterId } = await (await fetch(`${origin}/api/v1/commodore/theaters/add`, {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ commodoreId, folderGrantId }),
+      })).json() as { theaterId: string };
+      const obj = await fetch(`${origin}/api/v1/objectives/records`, {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ commodoreId, theaterId, title: "still-streaming" }),
+      });
+      expect(obj.status).toBe(201);
+      await streamB.waitFor("objective:changed", (data) => data.objectiveRecord?.title === "still-streaming");
+      await streamC.waitFor("objective:changed", (data) => data.objectiveRecord?.title === "still-streaming");
+      expect(streamB.seen("control:reclaimed")).toBe(0);
+      expect(streamC.seen("control:reclaimed")).toBe(0);
+    } finally {
+      streamA.close();
+      streamA2?.close();
+      streamB.close();
+      streamC.close();
+    }
+  });
 });
 
 interface RemoteAccessStatus {
