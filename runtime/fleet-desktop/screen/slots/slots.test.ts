@@ -1205,6 +1205,185 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
     }
   });
 
+  it("tracks every frame of a 200ms sibling CSS transition (0 DOM mutations, 0 host resizes), emits 0 IPCs at rest, pauses while hidden, and keeps 0px divider-drag gap", async () => {
+    const fake = createMemoryDesktopBridge();
+    const originalRO = globalThis.ResizeObserver;
+    const resizeCallbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(() => cb([], this as unknown as ResizeObserver));
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    // Controlled rAF queue so we can step each ~16.67ms frame deterministically across a 200ms transition.
+    let nextRafId = 1;
+    const rafPending = new Map<number, FrameRequestCallback>();
+    const canceledIds: number[] = [];
+    const customRaf = (cb: FrameRequestCallback): number => {
+      const id = nextRafId++;
+      rafPending.set(id, cb);
+      return id;
+    };
+    const customCancelRaf = (id: number): void => {
+      canceledIds.push(id);
+      rafPending.delete(id);
+    };
+    const stepFrame = (timestampMs: number): void => {
+      const batch = [...rafPending.entries()];
+      rafPending.clear();
+      for (const [, cb] of batch) cb(timestampMs);
+    };
+
+    // Layout model: sibling sidebar collapses from 280px -> 48px over 200ms CSS transition (12 frames).
+    // The browser column host keeps constant size (width=560, height=748), so ONLY `left` (x) shifts!
+    let hostLeft = 720;
+    let hostWidth = 560;
+    const sibling = document.createElement("aside");
+    sibling.className = "sidebar is-expanded";
+    const host = document.createElement("div");
+    document.body.append(sibling, host);
+
+    const makeAreaRect = (): DOMRect => ({
+      left: hostLeft,
+      top: 52,
+      width: hostWidth,
+      height: 748,
+      right: hostLeft + hostWidth,
+      bottom: 800,
+      x: hostLeft,
+      y: 52,
+      toJSON: () => ({}),
+    });
+
+    // Reference baseline: the old observer-only strategy (MutationObserver on document.body + ResizeObserver + resize/scroll).
+    const observerOnlySent: BridgePageBounds[] = [];
+    let observerOnlyLast: BridgePageBounds = { x: hostLeft, y: 52, width: hostWidth, height: 748 };
+    let observerOnlyPending = false;
+    const observerOnlySchedule = (): void => {
+      if (observerOnlyPending) return;
+      observerOnlyPending = true;
+      customRaf(() => {
+        observerOnlyPending = false;
+        const r = makeAreaRect();
+        const next = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+        if (next.x !== observerOnlyLast.x || next.width !== observerOnlyLast.width) {
+          observerOnlyLast = next;
+          observerOnlySent.push(next);
+        }
+      });
+    };
+    const baselineMo = new MutationObserver(() => observerOnlySchedule());
+    baselineMo.observe(document.body, { attributes: true, attributeFilter: ["style", "class"], subtree: true, childList: true });
+
+    const { slot, dispose } = createPageSlot(fake.bridge, {
+      mountBrowserChrome: (mountHost, deps) => {
+        const area = mountHost.ownerDocument.createElement("div");
+        area.getBoundingClientRect = makeAreaRect;
+        mountHost.appendChild(area);
+        deps.onPageAreaElement(area);
+        return {
+          unmount: () => {
+            deps.onPageAreaElement(null);
+            area.remove();
+          },
+        };
+      },
+      requestAnimationFrame: customRaf,
+      cancelAnimationFrame: customCancelRaf,
+    });
+
+    const surface = { connectionId: "home", surfaceId: "css-transition" };
+    const detach = slot.attach(surface, host);
+
+    try {
+      // Initial attach sent x=720, width=560 and scheduled frame 1.
+      expect(fake.calls.find((c) => c.action === "pages.attach")?.args).toEqual({
+        connectionId: "home",
+        surfaceId: "css-transition",
+        bounds: { x: 720, y: 52, width: 560, height: 748 },
+      });
+      expect(rafPending.size).toBe(1);
+
+      // t=0ms: sibling class toggles ONCE to start a 200ms CSS width transition (280px -> 48px, delta = -232px).
+      sibling.className = "sidebar is-collapsed";
+      await flushMicrotasks();
+
+      // Step 12 frames (16.67ms * 12 = 200ms). Zero DOM mutations and zero ResizeObserver callbacks occur during frames 1..12!
+      const expectedFrameXs: number[] = [];
+      for (let frame = 1; frame <= 12; frame += 1) {
+        const t = frame / 12;
+        hostLeft = Math.round(720 - 232 * t);
+        expectedFrameXs.push(hostLeft);
+        stepFrame(frame * (200 / 12));
+      }
+
+      const rafModeBounds = fake.calls
+        .filter((c) => c.action === "pages.setBounds")
+        .map((c) => (c.args as { bounds: BridgePageBounds }).bounds);
+
+      // Side-by-side verdict:
+      // - Observer-only baseline caught at most frame 1 (triggered by the initial class toggle) and missed frames 2..12,
+      //   leaving the native view stranded >200px away from the final x=488!
+      expect(observerOnlySent.length).toBeLessThanOrEqual(1);
+      expect(observerOnlyLast.x).toBeGreaterThan(680);
+
+      // - Per-frame rAF-while-visible emitted ALL 12 frames with exact x coordinates and 0px final error!
+      expect(rafModeBounds.map((b) => b.x)).toEqual(expectedFrameXs);
+      expect(rafModeBounds.at(-1)).toEqual({ x: 488, y: 52, width: 560, height: 748 });
+
+      // At rest: 10 stationary frames emit ZERO additional pages.setBounds IPCs.
+      const countAtRest = fake.calls.filter((c) => c.action === "pages.setBounds").length;
+      for (let i = 1; i <= 10; i += 1) {
+        stepFrame(200 + i * 16.67);
+      }
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countAtRest);
+
+      // Visibility pause: hiding the document cancels the active rAF handle (0 frames scheduled while hidden).
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(rafPending.size).toBe(0);
+      expect(canceledIds.length).toBeGreaterThan(0);
+
+      // Visibility resume: restoring visibility re-measures immediately and restarts the rAF loop.
+      hostLeft = 460;
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(rafPending.size).toBe(1);
+      expect(
+        (fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args as { bounds: BridgePageBounds }).bounds.x,
+      ).toBe(460);
+
+      // Divider drag 0px gap: same-frame ResizeObserver catches width updates immediately (even before next rAF),
+      // and the subsequent rAF deduplicates with zero extra IPC.
+      const countBeforeDrag = fake.calls.filter((c) => c.action === "pages.setBounds").length;
+      hostWidth = 610;
+      hostLeft = 410;
+      for (const cb of resizeCallbacks) cb();
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeDrag + 1);
+      expect(
+        (fake.calls.filter((c) => c.action === "pages.setBounds").at(-1)?.args as { bounds: BridgePageBounds }).bounds,
+      ).toEqual({ x: 410, y: 52, width: 610, height: 748 });
+      stepFrame(400);
+      expect(fake.calls.filter((c) => c.action === "pages.setBounds")).toHaveLength(countBeforeDrag + 1);
+
+      // Detach stops the rAF loop immediately.
+      detach();
+      expect(rafPending.size).toBe(0);
+    } finally {
+      baselineMo.disconnect();
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      detach();
+      dispose();
+      sibling.remove();
+      host.remove();
+      globalThis.ResizeObserver = originalRO;
+    }
+  });
+
   it("matches @fleet-console/ui/popup-layer passive-to-hold keyboard elevation handoff and Contract v0.30 deep-route assets", () => {
     const fake = createMemoryDesktopBridge();
     const popups = createPopupLayerSlot(fake.bridge);

@@ -186,7 +186,8 @@ export function createPageSlot(
       byHost.get(host)?.teardown();
 
       const snapshotSlot = getSnapshotSlot(surface);
-      const win = host.ownerDocument.defaultView;
+      const doc = host.ownerDocument;
+      const win = doc.defaultView;
 
       let detached = false;
       let attachedSent = false;
@@ -206,44 +207,63 @@ export function createPageSlot(
         });
       };
 
-      const flushBounds = (): void => {
-        pendingRafId = null;
-        if (detached || !currentPageArea) return;
-        emitBoundsIfChanged(currentPageArea);
-      };
-
-      const scheduleMeasure = (): void => {
-        if (detached || !currentPageArea || pendingRafId !== null) return;
-        let ranSynchronously = false;
-        const rafId = raf(() => {
-          ranSynchronously = true;
-          flushBounds();
-        });
-        if (!ranSynchronously) {
-          pendingRafId = rafId;
+      const stopBoundsLoop = (): void => {
+        if (pendingRafId !== null) {
+          cancelRaf(pendingRafId);
+          pendingRafId = null;
         }
       };
 
+      // While an attached surface is visible, read `getBoundingClientRect()` once per animation
+      // frame and emit `pages.setBounds` ONLY when rounded CSS-px bounds differ. This catches
+      // position-only shifts during sibling CSS transitions/animations (zero DOM mutations, zero
+      // host ResizeObserver callbacks) with 0-frame lag while costing 0 IPCs at rest and 0 frames
+      // while hidden or detached.
+      const scheduleBoundsFrame = (): void => {
+        if (detached || !attachedSent || !currentPageArea || doc.hidden || pendingRafId !== null) return;
+        let inRafCall = true;
+        let ranSync = false;
+        const id = raf(() => {
+          ranSync = true;
+          pendingRafId = null;
+          if (detached || !currentPageArea || doc.hidden) return;
+          emitBoundsIfChanged(currentPageArea);
+          if (inRafCall || detached || !currentPageArea || doc.hidden) return;
+          scheduleBoundsFrame();
+        });
+        inRafCall = false;
+        if (!ranSync) {
+          pendingRafId = id;
+        }
+      };
+
+      const onVisibilityChange = (): void => {
+        if (detached) return;
+        if (doc.hidden) {
+          stopBoundsLoop();
+          return;
+        }
+        if (attachedSent && currentPageArea) {
+          emitBoundsIfChanged(currentPageArea);
+          scheduleBoundsFrame();
+        }
+      };
+
+      const syncImmediately = (): void => {
+        if (detached || !attachedSent || !currentPageArea) return;
+        emitBoundsIfChanged(currentPageArea);
+      };
+
+      // Same-frame ResizeObserver preserves a 0px divider-drag gap even if layout updates after our
+      // rAF callback within the same frame; `boundsEqual` guarantees zero duplicate IPCs.
       const resizeObserver = typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => scheduleMeasure())
+        ? new ResizeObserver(() => syncImmediately())
         : null;
       resizeObserver?.observe(host);
 
-      // Track position shifts caused by sibling layout / ancestor style / scroll / window resize.
-      const mutationObserver = typeof MutationObserver !== "undefined" && host.parentElement
-        ? new MutationObserver(() => scheduleMeasure())
-        : null;
-      if (mutationObserver && host.ownerDocument.body) {
-        mutationObserver.observe(host.ownerDocument.body, {
-          attributes: true,
-          attributeFilter: ["style", "class"],
-          subtree: true,
-          childList: true,
-        });
-      }
-
-      win?.addEventListener("resize", scheduleMeasure);
-      win?.addEventListener("scroll", scheduleMeasure, true);
+      doc.addEventListener("visibilitychange", onVisibilityChange);
+      win?.addEventListener("resize", syncImmediately);
+      win?.addEventListener("scroll", syncImmediately, true);
 
       const onPageAreaElement = (element: HTMLElement | null): void => {
         if (detached) return;
@@ -255,7 +275,10 @@ export function createPageSlot(
           resizeObserver?.observe(element);
           if (attachedSent) {
             emitBoundsIfChanged(element);
+            scheduleBoundsFrame();
           }
+        } else {
+          stopBoundsLoop();
         }
       };
 
@@ -276,19 +299,17 @@ export function createPageSlot(
         surfaceId: surface.surfaceId,
         bounds: lastSentBounds,
       });
+      scheduleBoundsFrame();
 
       const teardown = (): void => {
         if (detached) return;
         detached = true;
         currentPageArea = null;
-        if (pendingRafId !== null) {
-          cancelRaf(pendingRafId);
-          pendingRafId = null;
-        }
+        stopBoundsLoop();
         resizeObserver?.disconnect();
-        mutationObserver?.disconnect();
-        win?.removeEventListener("resize", scheduleMeasure);
-        win?.removeEventListener("scroll", scheduleMeasure, true);
+        doc.removeEventListener("visibilitychange", onVisibilityChange);
+        win?.removeEventListener("resize", syncImmediately);
+        win?.removeEventListener("scroll", syncImmediately, true);
         if (bySurface.get(key)?.teardown === teardown) bySurface.delete(key);
         if (byHost.get(host)?.teardown === teardown) byHost.delete(host);
         mounted.unmount();
