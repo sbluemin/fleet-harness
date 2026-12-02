@@ -15,6 +15,7 @@ import {
   PAGES_BRIDGE_ACTIONS,
   POPUPS_BRIDGE_ACTIONS,
   SHELL_BRIDGE_ACTIONS,
+  UPDATES_BRIDGE_ACTIONS,
   createBridgeActionRegistry,
   isValidConnectionId,
   utf8ByteLength,
@@ -147,6 +148,15 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.titleBarSetBand": () => ({ ok: true }),
     "shell.titleBarSetBackdropTransparent": () => ({ ok: true }),
     "shell.managedRun": () => ({ ok: true }),
+    "shell.managedRequestPermission": () => ({ ok: true }),
+    "shell.managedWslList": () => ({ distros: [] }),
+    "shell.managedWslInspect": () => ({ ok: false, error: "failed" }),
+    "shell.managedWslAdd": () => ({ ok: false, error: "failed" }),
+    "shell.managedGetDetails": () => ({ details: null }),
+    "shell.managedTakeOver": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedUpdate": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedRemove": () => ({ ok: false, reason: "not_managed" }),
+    "shell.managedOpenLogsFolder": () => ({ ok: true }),
     "connections.add": () => ({ ok: false, reason: "unreachable" }),
     "connections.forget": () => ({ ok: true }),
     "connections.rename": () => ({ ok: true }),
@@ -167,6 +177,9 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "pages.attachmentResult": () => ({ ok: true }),
     "popups.setState": () => ({ ok: true }),
     "popups.setSlots": () => ({ ok: true }),
+    "updates.check": () => ({ ok: true }),
+    "updates.download": () => ({ ok: true }),
+    "updates.install": () => ({ ok: true }),
   };
 }
 
@@ -419,18 +432,22 @@ describe("sandboxed preload API surface", () => {
     expect(Object.isFrozen(api)).toBe(true);
     expect(Object.isFrozen(api.bootstrap)).toBe(true);
     expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
-    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "pages", "popups", "shell"]);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "pages", "popups", "shell", "updates"]);
     expect("ipcRenderer" in api).toBe(false);
     expect("invoke" in api).toBe(false);
     expect("send" in api).toBe(false);
     expect("invoke" in api.shell).toBe(false);
     expect("invoke" in api.connections).toBe(false);
+    expect("invoke" in api.pages).toBe(false);
+    expect("invoke" in api.popups).toBe(false);
+    expect("invoke" in api.updates).toBe(false);
 
     // Fixed methods match declared domain catalogs 1:1
     expect(Object.keys(api.shell).sort()).toEqual(Object.keys(SHELL_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.connections).sort()).toEqual(Object.keys(CONNECTIONS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.pages).sort()).toEqual(Object.keys(PAGES_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 

@@ -30,7 +30,14 @@ import {
   type BridgeExternalAddResult,
   type BridgeInsets,
   type BridgeJoinOutcome,
+  type BridgeManagedConsoleDetails,
+  type BridgeManagedDetailsChangedEvent,
+  type BridgeManagedFailure,
+  type BridgeManagedLifecycle,
+  type BridgeManagedPath,
+  type BridgeManagedRelation,
   type BridgeOpenExternalResult,
+  type BridgeOsPermissionStatus,
   type BridgePageBounds,
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
@@ -46,6 +53,8 @@ import {
   type BridgeStorageSetResult,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
+  type BridgeWslDistro,
+  type BridgeWslInspection,
   type DesktopBootstrapData as PreloadDesktopBootstrapData,
   type DesktopPreloadApi,
   type SanitizedServerAddResult,
@@ -72,7 +81,14 @@ export {
   type BridgeExternalAddResult,
   type BridgeInsets,
   type BridgeJoinOutcome,
+  type BridgeManagedConsoleDetails,
+  type BridgeManagedDetailsChangedEvent,
+  type BridgeManagedFailure,
+  type BridgeManagedLifecycle,
+  type BridgeManagedPath,
+  type BridgeManagedRelation,
   type BridgeOpenExternalResult,
+  type BridgeOsPermissionStatus,
   type BridgePageBounds,
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
@@ -88,6 +104,8 @@ export {
   type BridgeStorageSetResult,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
+  type BridgeWslDistro,
+  type BridgeWslInspection,
   type DesktopPreloadApi,
   type SanitizedServerAddResult,
   type ServerAddFailureReason,
@@ -134,73 +152,6 @@ export interface BridgeAttachmentEvent {
 export interface BridgeDeviceFont {
   readonly family: string;
   readonly monospace: boolean;
-}
-
-/**
- * Sanitized runtime-UI DTOs (`bridge-needs-screen.md` §6).
- * Security invariant: ZERO server origin, host, port, address, fingerprint, or credential.
- */
-export interface BridgeWslDistro {
-  readonly name: string;
-  readonly version: 1 | 2 | null;
-  readonly running: boolean;
-  readonly managed: boolean;
-}
-
-export interface BridgeWslInspection {
-  readonly distro: string;
-  readonly user: string;
-  readonly runtime: "ready" | "missing";
-  readonly missingTools: readonly string[];
-  readonly existing: "none" | "stale" | "cli" | "this-desktop" | "other-desktop" | "unknown";
-  readonly ownFleet: boolean;
-}
-
-export type BridgeManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
-export type BridgeManagedRelation = "this-desktop" | "other-desktop" | "cli" | "unknown";
-export type BridgeManagedPath = "loopback" | "wsl";
-export type BridgeManagedFailure =
-  | "build-tools"
-  | "download"
-  | "install"
-  | "start"
-  | "other-owner"
-  | "stop";
-export type BridgeOsPermissionStatus =
-  | "granted"
-  | "denied"
-  | "not-determined"
-  | "restricted"
-  | "not-applicable";
-
-export interface BridgeManagedConsoleDetails {
-  readonly target: string;
-  readonly label: string;
-  readonly home: boolean;
-  readonly version: string | null;
-  readonly management: BridgeManagedRelation;
-  readonly path: BridgeManagedPath;
-  readonly lifecycle: BridgeManagedLifecycle | null;
-  readonly actions: readonly ("start" | "restart" | "stop")[];
-  readonly installing: boolean;
-  readonly updating: boolean;
-  readonly takeover: boolean;
-  readonly removable: boolean;
-  readonly failure: BridgeManagedFailure | null;
-  readonly unverified: boolean;
-  readonly update: {
-    readonly node: { readonly installed: string; readonly target: string };
-    readonly console: { readonly installed: string; readonly target: string };
-  } | null;
-  readonly permissions?: {
-    readonly screenRecording: BridgeOsPermissionStatus;
-    readonly accessibility: BridgeOsPermissionStatus;
-  };
-}
-
-export interface BridgeManagedDetailsChangedEvent {
-  readonly target: string;
-  readonly details: BridgeManagedConsoleDetails | null;
 }
 
 export interface DesktopBootstrapData extends Omit<PreloadDesktopBootstrapData, "connections" | "popupLayer"> {

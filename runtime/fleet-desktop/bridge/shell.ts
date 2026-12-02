@@ -100,6 +100,7 @@ export type BridgeOpenExternalResult =
   | { readonly ok: false; readonly reason: string };
 
 export type BridgeManagedLifecycleAction = "start" | "restart" | "stop";
+export type BridgeManagedPermissionKind = "screen-recording" | "accessibility";
 
 export interface BridgeManagedRunInput {
   readonly target: string;
@@ -110,6 +111,88 @@ export interface BridgeManagedRunResult {
   readonly ok: boolean;
   readonly reason?: string;
 }
+
+export interface BridgeManagedPermissionInput {
+  readonly target: string;
+  readonly kind: BridgeManagedPermissionKind;
+}
+
+export interface BridgeWslDistro {
+  readonly name: string;
+  readonly version: 1 | 2 | null;
+  readonly running: boolean;
+  readonly managed: boolean;
+}
+
+export interface BridgeWslInspection {
+  readonly distro: string;
+  readonly user: string;
+  readonly runtime: "ready" | "missing";
+  readonly missingTools: readonly string[];
+  readonly existing: "none" | "stale" | "cli" | "this-desktop" | "other-desktop" | "unknown";
+  readonly ownFleet: boolean;
+}
+
+export type BridgeManagedWslInspectResult =
+  | { readonly ok: true; readonly inspection: BridgeWslInspection }
+  | { readonly ok: false; readonly error: "unusable" | "failed" };
+
+export type BridgeManagedWslAddResult =
+  | { readonly ok: true; readonly target: string }
+  | { readonly ok: false; readonly error: "unusable" | "failed" };
+
+export type BridgeManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
+export type BridgeManagedRelation = "this-desktop" | "other-desktop" | "cli" | "unknown";
+export type BridgeManagedPath = "loopback" | "wsl";
+export type BridgeManagedFailure =
+  | "build-tools"
+  | "download"
+  | "install"
+  | "start"
+  | "other-owner"
+  | "stop";
+export type BridgeOsPermissionStatus =
+  | "granted"
+  | "denied"
+  | "not-determined"
+  | "restricted"
+  | "not-applicable";
+
+/**
+ * 화면 관리 대화상자에 내려 주는 정제된 관리 Console 상세 DTO.
+ * 서버 출처·호스트·포트·파일 경로·인증서 지문·명령 문자열을 절대 싣지 않는다.
+ */
+export interface BridgeManagedConsoleDetails {
+  readonly target: string;
+  readonly label: string;
+  readonly home: boolean;
+  readonly version: string | null;
+  readonly management: BridgeManagedRelation;
+  readonly path: BridgeManagedPath;
+  readonly lifecycle: BridgeManagedLifecycle | null;
+  readonly actions: readonly BridgeManagedLifecycleAction[];
+  readonly installing: boolean;
+  readonly updating: boolean;
+  readonly takeover: boolean;
+  readonly removable: boolean;
+  readonly failure: BridgeManagedFailure | null;
+  readonly unverified: boolean;
+  readonly update: {
+    readonly node: { readonly installed: string; readonly target: string };
+    readonly console: { readonly installed: string; readonly target: string };
+  } | null;
+  readonly permissions?: {
+    readonly screenRecording: BridgeOsPermissionStatus;
+    readonly accessibility: BridgeOsPermissionStatus;
+  };
+}
+
+export interface BridgeManagedDetailsChangedEvent {
+  readonly target: string;
+  readonly details: BridgeManagedConsoleDetails | null;
+}
+
+export const MAX_WSL_DISTRO_NAME_LENGTH = 128;
 
 export const DEFAULT_DEVICE_STORAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_STORAGE_BATCH_ENTRIES = 64;
@@ -251,6 +334,41 @@ function validateManagedRunArgs(raw: unknown): BridgeManagedRunInput | null {
   return { target: raw.target, action: raw.action };
 }
 
+function validateManagedTargetArgs(raw: unknown): { readonly target: string } | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.target !== "string" || !MANAGED_TARGET_ID_PATTERN.test(raw.target)) return null;
+  return { target: raw.target };
+}
+
+function validateManagedPermissionArgs(raw: unknown): BridgeManagedPermissionInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.target !== "string" || !MANAGED_TARGET_ID_PATTERN.test(raw.target)) return null;
+  if (raw.kind !== "screen-recording" && raw.kind !== "accessibility") return null;
+  return { target: raw.target, kind: raw.kind };
+}
+
+function validateManagedWslDistroArgs(raw: unknown): { readonly distro: string } | null {
+  if (!isPlainRecord(raw) || typeof raw.distro !== "string") return null;
+  const distro = raw.distro.trim();
+  if (distro.length === 0 || distro.length > MAX_WSL_DISTRO_NAME_LENGTH || /[\u0000-\u001f\u007f]/u.test(distro)) {
+    return null;
+  }
+  return { distro };
+}
+
+function validateManagedOpenLogsFolderArgs(raw: unknown): { readonly target?: string } | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0) return {};
+  if (keys.length === 1 && keys[0] === "target") {
+    if (raw.target === undefined) return {};
+    if (typeof raw.target !== "string" || !MANAGED_TARGET_ID_PATTERN.test(raw.target)) return null;
+    return { target: raw.target };
+  }
+  return null;
+}
+
 function defineShellAction<TName extends string, TArgs, TResult>(
   spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
 ): BridgeActionSpec<TName, TArgs, TResult> {
@@ -351,6 +469,80 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateManagedRunArgs,
   }),
+  managedRequestPermission: defineShellAction<
+    "shell.managedRequestPermission",
+    BridgeManagedPermissionInput,
+    { readonly ok: boolean }
+  >({
+    name: "shell.managedRequestPermission",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedPermissionArgs,
+  }),
+  managedWslList: defineShellAction<
+    "shell.managedWslList",
+    Record<string, never>,
+    { readonly distros: readonly BridgeWslDistro[] }
+  >({
+    name: "shell.managedWslList",
+    budget: { capacity: 6, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
+  }),
+  managedWslInspect: defineShellAction<
+    "shell.managedWslInspect",
+    { readonly distro: string },
+    BridgeManagedWslInspectResult
+  >({
+    name: "shell.managedWslInspect",
+    budget: { capacity: 6, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateManagedWslDistroArgs,
+  }),
+  managedWslAdd: defineShellAction<"shell.managedWslAdd", { readonly distro: string }, BridgeManagedWslAddResult>({
+    name: "shell.managedWslAdd",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedWslDistroArgs,
+  }),
+  managedGetDetails: defineShellAction<
+    "shell.managedGetDetails",
+    { readonly target: string },
+    { readonly details: BridgeManagedConsoleDetails | null }
+  >({
+    name: "shell.managedGetDetails",
+    budget: { capacity: 15, refillPerSecond: 5 },
+    detachedAllowed: false,
+    validate: validateManagedTargetArgs,
+  }),
+  managedTakeOver: defineShellAction<"shell.managedTakeOver", { readonly target: string }, BridgeManagedRunResult>({
+    name: "shell.managedTakeOver",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedTargetArgs,
+  }),
+  managedUpdate: defineShellAction<"shell.managedUpdate", { readonly target: string }, BridgeManagedRunResult>({
+    name: "shell.managedUpdate",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedTargetArgs,
+  }),
+  managedRemove: defineShellAction<"shell.managedRemove", { readonly target: string }, BridgeManagedRunResult>({
+    name: "shell.managedRemove",
+    budget: { capacity: 4, refillPerSecond: 0.5 },
+    detachedAllowed: false,
+    validate: validateManagedTargetArgs,
+  }),
+  managedOpenLogsFolder: defineShellAction<
+    "shell.managedOpenLogsFolder",
+    { readonly target?: string },
+    { readonly ok: true }
+  >({
+    name: "shell.managedOpenLogsFolder",
+    budget: { capacity: 4, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateManagedOpenLogsFolderArgs,
+  }),
 } as const;
 
 export const SHELL_BRIDGE_EVENTS = {
@@ -379,4 +571,9 @@ export const SHELL_BRIDGE_EVENTS = {
     "shellManagedTargetsChanged",
     { readonly targets: readonly string[] }
   >("shell.managedTargetsChanged", "shellManagedTargetsChanged", { audience: "main" }),
+  "shell.managedDetailsChanged": defineEvent<
+    "shell.managedDetailsChanged",
+    "shellManagedDetailsChanged",
+    BridgeManagedDetailsChangedEvent
+  >("shell.managedDetailsChanged", "shellManagedDetailsChanged", { audience: "main" }),
 } as const;

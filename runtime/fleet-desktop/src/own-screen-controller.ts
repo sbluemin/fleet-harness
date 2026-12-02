@@ -4,6 +4,7 @@ import {
   POPUP_LAYER_SLOT_IDS,
   bridgeRejectionError,
   isSrgbHexColor,
+  type BridgeAppUpdateState,
   type BridgeAppearanceInput,
   type BridgeConnectionRecord,
   type BridgeInsets,
@@ -23,7 +24,24 @@ import type { DeviceStorage } from "./device-storage.js";
 import type { ManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
 import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page-slot-controller.js";
 import type { ScreenBridge } from "./screen-bridge.js";
+import type { ShellUpdateSnapshot } from "./shell-update.js";
 import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
+
+export function toBridgeAppUpdateState(snapshot: ShellUpdateSnapshot): BridgeAppUpdateState {
+  if (snapshot.stage === "available" && snapshot.version) {
+    return { phase: "available", version: snapshot.version };
+  }
+  if (snapshot.stage === "downloading" && snapshot.version) {
+    return { phase: "downloading", version: snapshot.version, progress: snapshot.percent };
+  }
+  if (snapshot.stage === "ready" && snapshot.version) {
+    return { phase: "ready", version: snapshot.version };
+  }
+  if (snapshot.stage === "error") {
+    return { phase: "failed", reason: snapshot.failure ?? "update_failed" };
+  }
+  return { phase: "idle" };
+}
 
 export function toBridgeConnectionRecords(
   projections: readonly ConnectionProjection[],
@@ -108,7 +126,26 @@ export interface OwnScreenConnectionsPorts {
   readonly relay: Pick<ConnectionRelay, "cancelRelay">;
   readonly joinExecutor: ConnectionJoinExecutor;
   readonly socketRelay: ConnectionSocketRelay;
-  readonly managedLifecycle: Pick<ManagedLifecycleBridge, "run">;
+  readonly managedLifecycle: Pick<
+    ManagedLifecycleBridge,
+    | "run"
+    | "getDetails"
+    | "requestPermission"
+    | "wslList"
+    | "wslInspect"
+    | "wslAdd"
+    | "takeOver"
+    | "update"
+    | "remove"
+    | "openLogsFolder"
+  >;
+}
+
+export interface OwnScreenUpdatesPort {
+  readonly state: () => BridgeAppUpdateState;
+  readonly check: () => Promise<void> | void;
+  readonly download: () => Promise<void> | void;
+  readonly install: () => Promise<void> | void;
 }
 
 export type OwnScreenPagesPorts = Pick<
@@ -138,6 +175,7 @@ export interface OwnScreenControllerDeps {
   readonly openExternal: (url: string) => Promise<void>;
   readonly getWindow: () => OwnScreenWindowLike | null;
   readonly connections?: OwnScreenConnectionsPorts;
+  readonly updates?: OwnScreenUpdatesPort;
   readonly pages?: OwnScreenPagesPorts;
   readonly onBandChanged?: (bandHeight: number) => void;
   readonly onAppearanceChanged?: (appearance: BridgeAppearanceInput, backdropTransparent: boolean) => void;
@@ -352,6 +390,84 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return deps.connections.managedLifecycle.run(target, action);
     },
 
+    "shell.managedRequestPermission": ({ target, kind }) => {
+      if (!deps.connections) {
+        return { ok: false };
+      }
+      return deps.connections.managedLifecycle.requestPermission(target, kind);
+    },
+
+    "shell.managedWslList": async () => {
+      if (!deps.connections) {
+        return { distros: [] };
+      }
+      return { distros: await deps.connections.managedLifecycle.wslList() };
+    },
+
+    "shell.managedWslInspect": async ({ distro }) => {
+      if (!deps.connections) {
+        return { ok: false, error: "failed" };
+      }
+      return deps.connections.managedLifecycle.wslInspect(distro);
+    },
+
+    "shell.managedWslAdd": async ({ distro }) => {
+      if (!deps.connections) {
+        return { ok: false, error: "failed" };
+      }
+      return deps.connections.managedLifecycle.wslAdd(distro);
+    },
+
+    "shell.managedGetDetails": async ({ target }) => {
+      if (!deps.connections) {
+        return { details: null };
+      }
+      return { details: await deps.connections.managedLifecycle.getDetails(target) };
+    },
+
+    "shell.managedTakeOver": async ({ target }) => {
+      if (!deps.connections) {
+        return { ok: false, reason: "not_managed" };
+      }
+      return deps.connections.managedLifecycle.takeOver(target);
+    },
+
+    "shell.managedUpdate": async ({ target }) => {
+      if (!deps.connections) {
+        return { ok: false, reason: "not_managed" };
+      }
+      return deps.connections.managedLifecycle.update(target);
+    },
+
+    "shell.managedRemove": async ({ target }) => {
+      if (!deps.connections) {
+        return { ok: false, reason: "not_managed" };
+      }
+      return deps.connections.managedLifecycle.remove(target);
+    },
+
+    "shell.managedOpenLogsFolder": async ({ target }) => {
+      if (deps.connections) {
+        return deps.connections.managedLifecycle.openLogsFolder(target);
+      }
+      return { ok: true as const };
+    },
+
+    "updates.check": async () => {
+      await deps.updates?.check();
+      return { ok: true as const };
+    },
+
+    "updates.download": async () => {
+      await deps.updates?.download();
+      return { ok: true as const };
+    },
+
+    "updates.install": async () => {
+      await deps.updates?.install();
+      return { ok: true as const };
+    },
+
     "connections.add": async ({ accessLink }) => {
       if (!deps.connections) {
         return { ok: false, reason: "unreachable" };
@@ -533,7 +649,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         },
         updates: {
           enabled: deps.updatesEnabled === true,
-          state: { phase: "idle" },
+          state: deps.updates?.state() ?? { phase: "idle" },
         },
         popupLayer: {
           mode: "view-pool",

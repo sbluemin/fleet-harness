@@ -6,13 +6,26 @@ import { createConsoleHealthClient, observeConsoleLockFile, requestConsoleStop, 
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV, DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, resolveCanonicalStableConsolePaths } from "@fleet-console/protocol/desktop";
 import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleManagementRelation } from "@fleet-console/protocol/lifecycle/management";
 
-import type { ConsoleManagedDetail, ConsoleRuntimeUpdate } from "@fleet-console/protocol/desktop/console-section";
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 import type { ManagedLookupEntry } from "./managed-connections.js";
 import { isNewerConsoleVersion } from "./runtime/release-check.js";
 import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
 import type { WslHost, WslRunResult } from "./wsl-host.js";
 import { WSL_NODE_UNTAR_SOURCE } from "./wsl-node-untar.js";
+
+export interface ConsoleRuntimeUpdate {
+  readonly node: { readonly installed: string; readonly target: string };
+  readonly console: { readonly installed: string; readonly target: string };
+}
+
+export interface ConsoleManagedDetail {
+  readonly installing?: true;
+  readonly failure?: "build-tools" | "download" | "install" | "start" | "other-owner" | "stop";
+  readonly unverified?: true;
+  readonly takeover?: true;
+  readonly update?: ConsoleRuntimeUpdate;
+  readonly updating?: true;
+}
 
 /**
  * The WSL Consoles this Desktop manages (docs/console-lifecycle-contract.md, "WSL Consoles").

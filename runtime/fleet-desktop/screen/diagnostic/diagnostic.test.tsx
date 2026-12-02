@@ -169,6 +169,56 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedRun", args });
           return { ok: false, reason: "not_managed" };
         },
+        async managedRequestPermission(args) {
+          realCalls.push({ method: "managedRequestPermission", args });
+          return { ok: false };
+        },
+        async managedWslList() {
+          realCalls.push({ method: "managedWslList", args: {} });
+          return { distros: [] };
+        },
+        async managedWslInspect(args) {
+          realCalls.push({ method: "managedWslInspect", args });
+          return { ok: false, error: "failed" };
+        },
+        async managedWslAdd(args) {
+          realCalls.push({ method: "managedWslAdd", args });
+          return { ok: false, error: "failed" };
+        },
+        async managedGetDetails(args) {
+          realCalls.push({ method: "managedGetDetails", args });
+          return { details: null };
+        },
+        async managedTakeOver(args) {
+          realCalls.push({ method: "managedTakeOver", args });
+          return { ok: false, reason: "not_managed" };
+        },
+        async managedUpdate(args) {
+          realCalls.push({ method: "managedUpdate", args });
+          return { ok: false, reason: "not_managed" };
+        },
+        async managedRemove(args) {
+          realCalls.push({ method: "managedRemove", args });
+          return { ok: false, reason: "not_managed" };
+        },
+        async managedOpenLogsFolder(args) {
+          realCalls.push({ method: "managedOpenLogsFolder", args });
+          return { ok: true };
+        },
+      },
+      updates: {
+        async check() {
+          realCalls.push({ method: "updates.check", args: {} });
+          return { ok: true };
+        },
+        async download() {
+          realCalls.push({ method: "updates.download", args: {} });
+          return { ok: true };
+        },
+        async install() {
+          realCalls.push({ method: "updates.install", args: {} });
+          return { ok: true };
+        },
       },
       connections: {
         async add(args) {
@@ -268,6 +318,7 @@ describe("Diagnostic screen", () => {
         },
         shellStoragePrefixRemoved: () => () => {},
         shellManagedTargetsChanged: () => () => {},
+        shellManagedDetailsChanged: () => () => {},
         connectionsChanged: () => () => {},
         connectionsExternalAdd: () => () => {},
         connectionsWake: () => () => {},
@@ -277,6 +328,7 @@ describe("Diagnostic screen", () => {
         pagesPresentationChanged: () => () => {},
         pagesHostRequest: () => () => {},
         pagesAttachment: () => () => {},
+        updatesStateChanged: () => () => {},
       },
     };
 
@@ -290,11 +342,11 @@ describe("Diagnostic screen", () => {
       pages: "preload",
       chrome: "fake-fallback",
       fonts: "fake-fallback",
-      updates: "fake-fallback",
+      updates: "preload",
       on: "preload-partial",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "on"]);
-    expect(resolved.fakeFallbackDomains).toEqual(["chrome", "fonts", "updates"]);
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "updates", "on"]);
+    expect(resolved.fakeFallbackDomains).toEqual(["chrome", "fonts"]);
 
     const slotsHandle = createDesktopScreenSlots(resolved.bridge);
     const mount = createDiagnosticMountScreen(resolved);
@@ -312,8 +364,8 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,on");
-      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("chrome,fonts,updates");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,updates,on");
+      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("chrome,fonts");
       expect(rootEl.querySelector("[data-testid='domain-source-shell']")?.getAttribute("data-source")).toBe("preload-partial");
       expect(rootEl.querySelector("[data-testid='domain-source-connections']")?.getAttribute("data-source")).toBe("preload");
 
