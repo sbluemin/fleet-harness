@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
+import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -68,13 +68,27 @@ import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { type DesktopShellWindow } from "./shell-window.js";
 import { applyOwnScreenWindowPolicy, applyWindowPolicy, CANVAS_FAR_BACKGROUND_COLOR, localFontsConsentDialog, confinePickerNavigation, consoleWindowChrome, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
-import { createDesktopAppProtocolHandler, DESKTOP_APP_SCHEME, DESKTOP_SCREEN_ENTRY_URL, DESKTOP_SCREEN_PARTITION, installScreenSessionRequestGate, isDesktopAppOrigin, registerDesktopAppScheme } from "./app-scheme.js";
+import {
+  createDesktopAppProtocolHandler,
+  createDetachedWindowAppProtocolHandler,
+  DESKTOP_APP_SCHEME,
+  DESKTOP_DETACHED_WINDOW_PARTITION,
+  DESKTOP_SCREEN_ENTRY_URL,
+  DESKTOP_SCREEN_PARTITION,
+  installDetachedWindowRequestGate,
+  installScreenSessionRequestGate,
+  isDesktopAppOrigin,
+  registerDesktopAppScheme,
+} from "./app-scheme.js";
 import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, MAX_PENDING_EXTERNAL_LINKS, type RemoteApprovalPrompt } from "./connection-join.js";
-import { createConnectionRegistry, type ConnectionProjection } from "./connection-registry.js";
+import { createConnectionRegistry } from "./connection-registry.js";
+import { createConnectionRelay } from "./connection-relay.js";
+import { createConnectionSocketRelay } from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
-import { createOwnScreenController, isOwnScreenMode } from "./own-screen-controller.js";
-import { createScreenBridge } from "./screen-bridge.js";
+import { createManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
+import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
+import { createScreenBridge, type BridgeWebContents, type ScreenBridge } from "./screen-bridge.js";
 import { keepWindowEnabled, withOwnModal } from "./native-modal-guard.js";
 import { createSwitchHold } from "./switch-hold.js";
 import { createThemeMemory, opaqueTitleBarOverlay } from "./theme-memory.js";
@@ -1090,6 +1104,7 @@ async function boot(): Promise<void> {
     const release = decision.release;
     return { version: release.version, tarball: () => downloadVerifiedConsoleTarball(release, { directory: wslCache }) };
   };
+  let ownScreenWslSyncHook: (() => void) | null = null;
   const wslConsoles = wslHost === null ? null : new WslConsoleManager({
     host: wslHost,
     ownerId: environment.ownerId,
@@ -1107,7 +1122,7 @@ async function boot(): Promise<void> {
     consoleTarball: async () => (await wslConsoleTarget()).tarball(),
     ...(isPackaged ? {} : { extraEnvironment: readDevelopmentWslEnvironment(process.env.FLEET_DESKTOP_WSL_CONSOLE_ENV) }),
     log: logger,
-    onChange: () => { void consoleSection.refresh(); void syncManagedBrowsers(policy?.currentConsoleOrigin() ?? null); },
+    onChange: () => { void consoleSection.refresh(); void syncManagedBrowsers(policy?.currentConsoleOrigin() ?? null); ownScreenWslSyncHook?.(); },
   });
   const consoleSection = createConsoleSectionController({
     home: () => localConsoleOrigin,
@@ -1245,74 +1260,9 @@ async function boot(): Promise<void> {
     return Promise.race([work, timeout]).finally(() => { if (timer) clearTimeout(timer); });
   };
   const lifecycle = createDesktopLifecycle(app, async () => {
-    const ownScreenSession = ownScreenMode ? session.fromPartition(DESKTOP_SCREEN_PARTITION) : null;
-    if (ownScreenSession && !ownScreenSession.protocol.isProtocolHandled(DESKTOP_APP_SCHEME)) {
-      ownScreenSession.protocol.handle(
-        DESKTOP_APP_SCHEME,
-        createDesktopAppProtocolHandler({
-          screenDistDir: desktopResources.screenDistDir,
-          log: (message) => logger.info(message),
-        }),
-      );
-      installScreenSessionRequestGate(ownScreenSession, {
-        onBlocked: (originOrScheme) => logger.info(`own-screen blocked external request: ${originOrScheme}`),
-      });
-    }
     const ownScreenDeviceStorage = ownScreenMode
       ? createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json"))
       : null;
-    const ownScreenController = ownScreenMode
-      ? createOwnScreenController({
-        platform: process.platform,
-        appVersion: app.getVersion(),
-        initialLocale: entryLanguage,
-        ...(chromeBand !== undefined ? { initialBandHeight: chromeBand } : {}),
-        deviceStorage: ownScreenDeviceStorage!,
-        desktopState,
-        openExternal: (external) => shell.openExternal(external),
-        getWindow: () => window,
-        onBandChanged: (nextBand) => {
-          chromeBand = nextBand;
-          refreshNativeChrome();
-        },
-        onAppearanceChanged: (appearance, backdropTransparent) => {
-          const hex = /^#(?:[\da-f]{6}|[\da-f]{8})$/iu;
-          if (!hex.test(appearance.background) || !hex.test(appearance.foreground)) {
-            logger.info("own-screen onAppearanceChanged ignored non-sRGB-hex color; keeping last valid overlay");
-            return;
-          }
-          const color = backdropTransparent ? "#00000000" : appearance.background;
-          const symbolColor = appearance.foreground;
-          overlayRefresher?.applyOverlay({
-            color,
-            symbolColor,
-            height: ownScreenController?.currentBandHeight() ?? (chromeBand ?? CONVERSATION_TOP_ROW),
-          });
-        },
-        onHomeServerRegistered: () => {
-          logger.info("own-screen registered home server connection seam");
-        },
-        updatesEnabled: isPackaged || Boolean(process.env.FLEET_DESKTOP_DEV_UPDATE_FEED),
-        log: (message) => logger.info(message),
-      })
-      : null;
-    const screenBridge = ownScreenController
-      ? createScreenBridge({
-        getBootstrap: () => ownScreenController.getBootstrapData(),
-        handlers: ownScreenController.handlers,
-        log: (message) => logger.info(message),
-      })
-      : null;
-    const toBridgeConnectionRecords = (projections: readonly ConnectionProjection[]) => projections.map((entry) => ({
-      id: entry.id,
-      kind: entry.kind,
-      label: entry.label,
-      status: entry.closed ? "closed" as const : "connecting" as const,
-      contract: null,
-      access: null,
-      closed: entry.closed,
-      requiresJoin: entry.requiresJoin,
-    }));
     const ownScreenRegistry = ownScreenMode
       ? createConnectionRegistry({
         statePath: path.join(app.getPath("userData"), "desktop-connections.json"),
@@ -1327,6 +1277,62 @@ async function boot(): Promise<void> {
           }
           : {}),
         pins: remotePins,
+        log: (message) => logger.info(message),
+      })
+      : null;
+    const ownScreenSession = ownScreenMode ? session.fromPartition(DESKTOP_SCREEN_PARTITION) : null;
+    const ownScreenRelay = ownScreenRegistry && ownScreenSession
+      ? createConnectionRelay({
+        registry: ownScreenRegistry,
+        userAgent: `FleetDesktop Electron/${process.versions.electron}`,
+        resolveProxy: (url) => ownScreenSession.resolveProxy(url),
+        log: (message) => logger.info(message),
+      })
+      : null;
+    if (ownScreenSession && !ownScreenSession.protocol.isProtocolHandled(DESKTOP_APP_SCHEME)) {
+      ownScreenSession.protocol.handle(
+        DESKTOP_APP_SCHEME,
+        createDesktopAppProtocolHandler({
+          screenDistDir: desktopResources.screenDistDir,
+          ...(ownScreenRelay ? { relayHandler: ownScreenRelay.handler } : {}),
+          log: (message) => logger.info(message),
+        }),
+      );
+      installScreenSessionRequestGate(ownScreenSession, {
+        onBlocked: (originOrScheme) => logger.info(`own-screen blocked external request: ${originOrScheme}`),
+      });
+    }
+    const ownScreenDetachedSession = ownScreenMode ? session.fromPartition(DESKTOP_DETACHED_WINDOW_PARTITION) : null;
+    if (ownScreenDetachedSession && !ownScreenDetachedSession.protocol.isProtocolHandled(DESKTOP_APP_SCHEME)) {
+      ownScreenDetachedSession.protocol.handle(
+        DESKTOP_APP_SCHEME,
+        createDetachedWindowAppProtocolHandler({
+          screenDistDir: desktopResources.screenDistDir,
+          log: (message) => logger.info(message),
+        }),
+      );
+      installDetachedWindowRequestGate(ownScreenDetachedSession, {
+        onBlocked: (originOrScheme) => logger.info(`own-screen detached blocked request: ${originOrScheme}`),
+      });
+    }
+    let screenBridge: ScreenBridge | null = null;
+    const ownScreenSocketRelay = ownScreenRegistry
+      ? createConnectionSocketRelay({
+        registry: ownScreenRegistry,
+        emitMessage: (ownerSender, event) => {
+          screenBridge?.emit(
+            "connections.socketMessage",
+            event,
+            ownerSender ? { sender: ownerSender as BridgeWebContents } : undefined,
+          );
+        },
+        emitClosed: (ownerSender, event) => {
+          screenBridge?.emit(
+            "connections.socketClosed",
+            event,
+            ownerSender ? { sender: ownerSender as BridgeWebContents } : undefined,
+          );
+        },
         log: (message) => logger.info(message),
       })
       : null;
@@ -1365,9 +1371,13 @@ async function boot(): Promise<void> {
     const ownScreenJoinExecutor = ownScreenRegistry
       ? createConnectionJoinExecutor({
         registry: ownScreenRegistry,
+        ...(ownScreenRelay ? { relay: ownScreenRelay } : {}),
         isSelfOrigin: createHomeSelfOriginChecker(() => localConsoleOrigin),
         confirmApproval: confirmOwnScreenRemoteApproval,
         deviceName: os.hostname(),
+        onConnectionTeardown: (id) => {
+          ownScreenSocketRelay?.closeForConnection(id);
+        },
         onRemoveStoragePrefix: (prefix) => {
           ownScreenDeviceStorage?.removePrefix(prefix);
           screenBridge?.emit("shell.storagePrefixRemoved", { prefix });
@@ -1375,9 +1385,110 @@ async function boot(): Promise<void> {
         log: (message) => logger.info(message),
       })
       : null;
+    const ownScreenManagedLifecycle = ownScreenRegistry
+      ? createManagedLifecycleBridge({
+        registry: ownScreenRegistry,
+        managedHome: {
+          state: () => supervisor.managedState(),
+          run: async (action) => {
+            const url = action === "restart"
+              ? await supervisor.restart().catch((error: unknown) => retryAfterLockRecover(error, () => supervisor.startOrAdopt()))
+              : await startHomeConsole();
+            const origin = new URL(url).origin;
+            localConsoleOrigin = origin;
+            await followSupervisedConsoleUpdates();
+            await syncManagedBrowsers(policy?.currentConsoleOrigin() ?? origin);
+            return origin;
+          },
+        },
+        ...(wslConsoles === null ? {} : {
+          managedWsl: {
+            list: async () => (await wslConsoles.list()).map((view) => ({
+              key: view.key,
+              label: view.distro,
+              origin: view.origin,
+              state: { management: view.management, lifecycle: view.lifecycle, identityProven: view.identityProven },
+            })),
+            run: (key, action) =>
+              action === "start"
+                ? wslConsoles.start(key)
+                : action === "restart"
+                  ? wslConsoles.restart(key)
+                  : wslConsoles.stop(key).then(() => null),
+          },
+        }),
+        powerMonitor,
+        emitWake: (event) => {
+          screenBridge?.emit("connections.wake", event);
+        },
+        emitManagedTargetsChanged: (targets) => {
+          screenBridge?.emit("shell.managedTargetsChanged", { targets });
+        },
+        log: (message) => logger.info(message),
+      })
+      : null;
+    ownScreenWslSyncHook = ownScreenManagedLifecycle
+      ? () => { void ownScreenManagedLifecycle.syncManagedWsl(); }
+      : null;
+    if (ownScreenManagedLifecycle) {
+      void ownScreenManagedLifecycle.syncManagedWsl();
+    }
+    const ownScreenController = ownScreenMode
+      ? createOwnScreenController({
+        platform: process.platform,
+        appVersion: app.getVersion(),
+        initialLocale: entryLanguage,
+        ...(chromeBand !== undefined ? { initialBandHeight: chromeBand } : {}),
+        deviceStorage: ownScreenDeviceStorage!,
+        desktopState,
+        openExternal: (external) => shell.openExternal(external),
+        getWindow: () => window,
+        ...(ownScreenRegistry && ownScreenRelay && ownScreenJoinExecutor && ownScreenSocketRelay && ownScreenManagedLifecycle
+          ? {
+            connections: {
+              registry: ownScreenRegistry,
+              relay: ownScreenRelay,
+              joinExecutor: ownScreenJoinExecutor,
+              socketRelay: ownScreenSocketRelay,
+              managedLifecycle: ownScreenManagedLifecycle,
+            },
+          }
+          : {}),
+        onBandChanged: (nextBand) => {
+          chromeBand = nextBand;
+          refreshNativeChrome();
+        },
+        onAppearanceChanged: (appearance, backdropTransparent) => {
+          const hex = /^#(?:[\da-f]{6}|[\da-f]{8})$/iu;
+          if (!hex.test(appearance.background) || !hex.test(appearance.foreground)) {
+            logger.info("own-screen onAppearanceChanged ignored non-sRGB-hex color; keeping last valid overlay");
+            return;
+          }
+          const color = backdropTransparent ? "#00000000" : appearance.background;
+          const symbolColor = appearance.foreground;
+          overlayRefresher?.applyOverlay({
+            color,
+            symbolColor,
+            height: ownScreenController?.currentBandHeight() ?? (chromeBand ?? CONVERSATION_TOP_ROW),
+          });
+        },
+        onHomeServerRegistered: () => {
+          logger.info("own-screen registered home server connection seam");
+        },
+        updatesEnabled: isPackaged || Boolean(process.env.FLEET_DESKTOP_DEV_UPDATE_FEED),
+        log: (message) => logger.info(message),
+      })
+      : null;
+    screenBridge = ownScreenController
+      ? createScreenBridge({
+        getBootstrap: () => ownScreenController.getBootstrapData(),
+        handlers: ownScreenController.handlers,
+        log: (message) => logger.info(message),
+      })
+      : null;
     const unsubOwnScreenRegistry = ownScreenRegistry && screenBridge
       ? ownScreenRegistry.subscribe(() => {
-        screenBridge.emit("connections.changed", {
+        screenBridge?.emit("connections.changed", {
           all: toBridgeConnectionRecords(ownScreenRegistry.listProjections()),
           homeId: ownScreenRegistry.homeId(),
         });
@@ -1390,7 +1501,7 @@ async function boot(): Promise<void> {
           await lifecycle.show();
         },
         emitExternalAdd: (result) => {
-          screenBridge.emit("connections.externalAdd", result);
+          screenBridge?.emit("connections.externalAdd", result);
         },
         log: (message) => logger.info(message),
       })
@@ -1399,8 +1510,12 @@ async function boot(): Promise<void> {
     let detachScreenBridge: (() => void) | null = null;
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
+      ownScreenWslSyncHook = null;
       ownScreenExternalAdd?.markDocumentNotReady();
       ownScreenExternalAddHook = null;
+      ownScreenManagedLifecycle?.dispose();
+      ownScreenSocketRelay?.dispose();
+      ownScreenRelay?.dispose();
       unsubOwnScreenRegistry?.();
       detachScreenBridge?.();
       detachScreenBridge = null;
@@ -1443,6 +1558,8 @@ async function boot(): Promise<void> {
           : null;
         createdWindow.base.once("closed", () => {
           ownScreenExternalAdd?.markDocumentNotReady();
+          ownScreenRelay?.cancelAll();
+          ownScreenSocketRelay?.closeForSender(createdWindow.consoleContents);
           detachScreenBridge?.();
           detachScreenBridge = null;
           unbindOwnScreenWindow?.();
@@ -1481,7 +1598,16 @@ async function boot(): Promise<void> {
           detachScreenBridge = screenBridge.attach(createdWindow.consoleContents, { role: "main" });
           unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
           createdWindow.consoleContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
-            if (isMainFrame) ownScreenExternalAdd?.markDocumentNotReady();
+            if (isMainFrame) {
+              ownScreenExternalAdd?.markDocumentNotReady();
+              ownScreenRelay?.cancelAll();
+              ownScreenSocketRelay?.closeForSender(createdWindow.consoleContents);
+            }
+          });
+          createdWindow.consoleContents.on("render-process-gone", () => {
+            ownScreenExternalAdd?.markDocumentNotReady();
+            ownScreenRelay?.cancelAll();
+            ownScreenSocketRelay?.closeForSender(createdWindow.consoleContents);
           });
           createdWindow.consoleContents.on("did-navigate", (_event, url) => {
             if (isDesktopAppOrigin(url)) controls.onConsoleCommitted(createdWindow.consoleContents);
@@ -1578,8 +1704,12 @@ async function boot(): Promise<void> {
       handoffOrigin: (origin) => {
         localConsoleOrigin = origin;
         if (ownScreenController) {
-          // 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매와 연결 명부에 넘긴다.
-          ownScreenRegistry?.registerHome({ origin });
+          // 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매와 연결 명부·수명 다리에 넘긴다.
+          if (ownScreenManagedLifecycle) {
+            ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
+          } else {
+            ownScreenRegistry?.registerHome({ origin });
+          }
           ownScreenController.registerHomeServerConnection({ origin });
           controls.handoffStarted();
           placeTrafficLights();
