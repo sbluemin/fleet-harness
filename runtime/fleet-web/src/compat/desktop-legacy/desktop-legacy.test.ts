@@ -316,6 +316,15 @@ describe("compat/desktop-legacy", () => {
     const capture = await slots.shell.managed?.captureWindow?.("home", "win-1");
     expect(capture).toEqual({ ok: false, reason: "screen-recording-permission" });
 
+    // requestPermission forwards screen-recording and accessibility commands to /api/v1/desktop/window/command.
+    await slots.shell.managed?.requestPermission?.("home", "screen-recording");
+    await slots.shell.managed?.requestPermission?.("home", "accessibility");
+    expect(
+      requests
+        .filter((r) => r.url === "/api/v1/desktop/window/command")
+        .map((r) => (r.body as { command?: string })?.command),
+    ).toEqual(["open-screen-recording-settings", "request-accessibility-permission"]);
+
     // desktop:shell-update SSE drives UpdateSlot state and commands post check/download/restart.
     sources[0]?.emit("desktop:shell-update", { stage: "downloading", version: "0.50.0", percent: 42.4 });
     expect(slots.updates?.state.get()).toEqual({ phase: "downloading", version: "0.50.0", progress: 42 });

@@ -298,11 +298,18 @@ describe("compat/mobile-legacy", () => {
     expect(handle.updateBanner.isVisible()).toBe(false);
 
     // Preferences + systemBars bridging (scrim falls back to bg-deep when chrome.scrim === false).
+    // The screen owns DOM attributes (`data-mobile-scheme`, `data-mobile-font-scale`, `--fleet-shell-inset-*`);
+    // mobile-legacy exposes only slot values and never stamps or wipes screen DOM attributes.
+    expect(dom.docElement.getAttribute("data-mobile-scheme")).toBeNull();
+    expect(dom.docElement.getAttribute("data-mobile-font-scale")).toBeNull();
+    expect(dom.docElement.style["--fleet-shell-inset-top"]).toBe("");
+
     expect(slots.shell.preferences?.colorMode.get()).toBe("system");
     expect(slots.shell.preferences?.systemScheme.get()).toBe("light");
     expect(slots.shell.preferences?.textSize.get()).toBe("large");
     slots.shell.preferences?.setColorMode("dark");
-    expect(dom.docElement.getAttribute("data-mobile-scheme")).toBe("dark");
+    expect(slots.shell.preferences?.colorMode.get()).toBe("dark");
+    expect(dom.docElement.getAttribute("data-mobile-scheme")).toBeNull();
     slots.shell.systemBars?.setEdgeToEdge(true);
     slots.shell.systemBars?.setSurfaces({ top: "scrim", bottom: "surface" });
     slots.shell.systemBars?.setSurfaces({ top: "scrim", bottom: "surface" }); // deduped

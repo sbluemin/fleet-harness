@@ -61,13 +61,6 @@ const IDENTITY_TONES = new Set([
   "rose",
 ] as const);
 
-const SHELL_INSET_PROPERTIES = [
-  "--fleet-shell-inset-top",
-  "--fleet-shell-inset-right",
-  "--fleet-shell-inset-bottom",
-  "--fleet-shell-inset-left",
-] as const;
-
 type MobileColorMode = "system" | "dark" | "light";
 type MobileFontScale = "small" | "default" | "large";
 type MobileScheme = "dark" | "light";
@@ -248,10 +241,6 @@ function extractMark(
   return { letters: identity.monogram, tone: identity.tone };
 }
 
-function resolveScheme(colorMode: MobileColorMode, systemScheme: MobileScheme): MobileScheme {
-  return colorMode === "system" ? systemScheme : colorMode;
-}
-
 function sameInsets(left: MobileInsets, right: MobileInsets): boolean {
   return left.top === right.top
     && left.right === right.right
@@ -334,13 +323,12 @@ export function createMobileLegacySlots(
     preferred: null,
   };
 
-  // --- 인셋·외형·시스템바 상태 ---
+  // --- 인셋·외형·시스템바 상태 (DOM 속성/CSS 변수는 화면이 자리 값을 읽어 직접 쓴다) ---
   const insets = createSlotValue<MobileInsets>(native?.insets ?? ZERO_INSETS);
   const colorMode = createSlotValue<MobileColorMode>(native?.colorMode ?? "system");
   const textSize = createSlotValue<MobileFontScale>(native?.fontScale ?? "default");
   const systemScheme = createSlotValue<MobileScheme>(native?.systemScheme ?? "dark");
 
-  let wroteInsetProperties = false;
   let lastChromeKey = "";
   let lastRequestedSurfaces: {
     readonly top: "bg" | "bg-deep" | "scrim";
@@ -348,28 +336,6 @@ export function createMobileLegacySlots(
   } | null = null;
   let edgeRequested = false;
   let edgeSent = false;
-
-  function applyDocumentAppearance(nextNative: ParsedNativeAppearance | null): void {
-    if (!doc?.documentElement) return;
-    const root = doc.documentElement;
-    if (nextNative !== null) {
-      root.setAttribute("data-mobile-scheme", resolveScheme(colorMode.get(), systemScheme.get()));
-      root.setAttribute("data-mobile-font-scale", textSize.get());
-      if (nextNative.insets !== null) {
-        const { top, right, bottom, left } = nextNative.insets;
-        root.style?.setProperty("--fleet-shell-inset-top", `${top}px`);
-        root.style?.setProperty("--fleet-shell-inset-right", `${right}px`);
-        root.style?.setProperty("--fleet-shell-inset-bottom", `${bottom}px`);
-        root.style?.setProperty("--fleet-shell-inset-left", `${left}px`);
-        wroteInsetProperties = true;
-      } else if (wroteInsetProperties) {
-        for (const prop of SHELL_INSET_PROPERTIES) root.style?.removeProperty(prop);
-        wroteInsetProperties = false;
-      }
-    }
-  }
-
-  applyDocumentAppearance(native);
 
   function sendEdgeIfNeeded(): void {
     if (disposed || !edgeRequested || native === null || !native.edge || edgeSent) return;
@@ -433,7 +399,6 @@ export function createMobileLegacySlots(
       if (prevMark?.letters !== nextMark?.letters || prevMark?.tone !== nextMark?.tone) {
         mark.set(nextMark);
       }
-      applyDocumentAppearance(next);
       versionStatus = classifyMobileLegacyVersion({
         userAgent,
         appVersion: next.appVersion,
@@ -465,14 +430,12 @@ export function createMobileLegacySlots(
       setColorMode(nextMode: MobileColorMode): void {
         if (disposed || !isColorMode(nextMode) || nextMode === colorMode.get()) return;
         colorMode.set(nextMode);
-        applyDocumentAppearance(native);
         postNativeMessage(win, { v: 1, type: "set", colorMode: nextMode, fontScale: textSize.get() });
       },
       textSize,
       setTextSize(nextSize: MobileFontScale): void {
         if (disposed || !isFontScale(nextSize) || nextSize === textSize.get()) return;
         textSize.set(nextSize);
-        applyDocumentAppearance(native);
         postNativeMessage(win, { v: 1, type: "set", colorMode: colorMode.get(), fontScale: nextSize });
       },
       systemScheme,
@@ -642,13 +605,6 @@ export function createMobileLegacySlots(
       backStack.length = 0;
       if (win !== null && (win as unknown as Record<string, unknown>)[BACK_GLOBAL] === backDispatcher) {
         delete (win as unknown as Record<string, unknown>)[BACK_GLOBAL];
-      }
-
-      if (wroteInsetProperties && doc?.documentElement?.style) {
-        for (const prop of SHELL_INSET_PROPERTIES) {
-          doc.documentElement.style.removeProperty(prop);
-        }
-        wroteInsetProperties = false;
       }
 
       disposeWake();
