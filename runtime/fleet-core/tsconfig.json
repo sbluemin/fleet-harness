@@ -37,6 +37,9 @@
       ],
       "@fleet-console/protocol/lifecycle": [
         "../fleet-protocol/lifecycle/index.ts"
+      ],
+      "@fleet-console/lifecycle": [
+        "../fleet-protocol/foundation/lifecycle/index.ts"
       ]
     }
   },

@@ -13,7 +13,7 @@ export default defineConfig([
     format: ["esm"],
     banner: { js: "#!/usr/bin/env node" },
     // 선언(.d.ts)은 패키지가 타입으로 노출하는 cli·access-protocol 엔트리에만 생성한다.
-    dts: { entry: { cli: "core/host/bootstrap/cli.ts", "access-protocol": "features/remote-access/host/access-link.ts" }, resolve: true },
+    dts: { entry: { cli: "core/host/bootstrap/cli.ts", "access-protocol": "features/remote-access/host/access-link.ts" }, resolve: [/^@fleet-console\//] },
     sourcemap: false,
     clean: true,
     // tsup은 기본값으로 모든 import 지정자에서 node: 접두를 벗긴다. fs·os·path처럼 맨 이름
