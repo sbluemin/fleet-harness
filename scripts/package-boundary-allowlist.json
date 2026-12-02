@@ -19,36 +19,6 @@
   },
   {
     "rule": "R1",
-    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/plugins.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/questions.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/sidebar-layout.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/taskforce.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-protocol/features/commodore/shared/contracts/types.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
     "from": "runtime/fleet-protocol/features/execution/shared/client-contract.ts",
     "to": "react",
     "owner": "core"
@@ -69,18 +39,6 @@
     "rule": "R1",
     "from": "runtime/fleet-protocol/features/execution/shared/conversation/types.ts",
     "to": "runtime/fleet-screen/foundation/markdown/openui.ts",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-protocol/features/objectives/shared/results.ts",
-    "to": "zod",
-    "owner": "core"
-  },
-  {
-    "rule": "R1",
-    "from": "runtime/fleet-protocol/features/objectives/shared/types.ts",
-    "to": "zod",
     "owner": "core"
   },
   {

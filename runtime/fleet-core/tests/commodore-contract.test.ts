@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { commodoreActive, createCommodoreRoutes, type CommodoreRouteHooks } from "../features/commodore/host/routes.js";
-import { commodoreTranscriptEntrySchema } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreTranscriptEntrySchema } from "../features/commodore/host/schemas/types.js";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import type { ConsoleResidentAgentHost as AgentHost, ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";

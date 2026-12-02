@@ -5,7 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { COMMODORE_ID, commodoreEntitySchema } from "./entities.js";
 import { writeFileAtomic } from "./store.js";
-import { commodoreStateSchema, EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreStateSchema } from "./schemas/types.js";
 import { migrateCommodoreState } from "./state-migration.js";
 
 const MARKER = ".migration.json";

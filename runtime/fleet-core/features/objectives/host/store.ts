@@ -13,12 +13,24 @@ import type { ConsoleTurnFailure } from "@fleet-console/protocol/features/execut
 
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, attachmentName, imageInfo, type BriefAttachmentInput } from "./attachments.js";
 import { FOLLOWUPS_AT_REVIEW_HINT, followupsJudgeable, heldItemStands, type HoldSubject } from "@fleet-console/protocol/features/objectives/shared/board-state";
-import { checkedResultInput, completionResultsSchema, patchedResultInput, prTarget, artifactTarget, resultIdentity, ResultValidationError, RESULT_LIMITS, storedResultsSchema, evidenceMetadataSchema, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type ResultInput, type ResultPatch, type PrObservation, prObservationSchema, storedEvidenceSchema } from "@fleet-console/protocol/features/objectives/shared/results";
+import { RESULT_LIMITS, type CompletionResultInput, type EvidenceMetadata, type ObjectiveResult, type PrObservation, type ResultInput, type ResultPatch } from "@fleet-console/protocol/features/objectives/shared/results";
+import { artifactTarget, checkedResultInput, completionResultsSchema, evidenceMetadataSchema, patchedResultInput, prObservationSchema, prTarget, resultIdentity, ResultValidationError, storedEvidenceSchema, storedResultsSchema } from "./schemas/results.js";
 import { EVIDENCE_EXTENSIONS, type EvidenceBytes } from "./evidence.js";
 import { deriveFailedOutcome } from "./views.js";
+import { storedDecisionHeader } from "../../commodore/host/schemas/questions.js";
+import {
+  objectiveActionSchema,
+  objectiveActorSchema,
+  objectiveMemberHistorySchema,
+  objectiveRequestSourceSchema,
+  storedConsultationsSchema,
+  storedDecisionFieldsSchema,
+  storedExtensionsSchema,
+  storedPersonHoldSchema,
+} from "./schemas/types.js";
 import {
   MAX_CRITERIA,
-  MAX_OBJECTIVE_ACTIONS, objectiveActorSchema, objectiveActionSchema, objectiveMemberHistorySchema, objectiveRequestSourceSchema,
+  MAX_OBJECTIVE_ACTIONS,
   type ObjectiveActor, type ObjectiveReviewer, type ObjectiveAction,
   MAX_CRITERION_TEXT,
   MAX_FOLLOWUPS,
@@ -82,17 +94,12 @@ import {
   MAX_COMMODORE_WHY,
   MAX_DECISION_ANSWER,
   MAX_DECISION_QUESTION,
-  storedDecisionHeader,
-  storedDecisionFieldsSchema,
-  storedConsultationsSchema,
   MAX_CONSULTATION_TEXT,
   type StoredConsultation,
-  storedPersonHoldSchema,
   MAX_PERSON_HOLD_REASON,
   type ObjectivePersonHold,
   type PersonHoldTarget,
   type StoredPersonHold,
-  storedExtensionsSchema,
   MAX_CONTEXT,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 

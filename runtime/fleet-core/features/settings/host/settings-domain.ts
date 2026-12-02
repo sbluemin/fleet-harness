@@ -1,6 +1,7 @@
 import { readFontSettings, migrateFontSettings, migrateTerminalFont, UI_FONT_SIZE_RANGE, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 import crypto from "node:crypto";
-import { sanitizeCommodoreSidebarLayout, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import type { CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { sanitizeCommodoreSidebarLayout } from "../../commodore/host/schemas/sidebar-layout.js";
 import { isUnifiedSidebarLayout, type UnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
 import fs from "node:fs";
 import type http from "node:http";
