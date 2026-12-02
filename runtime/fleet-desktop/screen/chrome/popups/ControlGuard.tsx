@@ -1,0 +1,250 @@
+/**
+ * Control guard overlay rendered on `@fleet-console/ui/popup-layer` in `passive` (`show()`, `interactive: true`) mode.
+ *
+ * Pointer-events boundary (chrome-dev §1):
+ * - Outer portal layer is ALWAYS `pointer-events: none` so Console chat and the chrome strip
+ *   remain interactive in both agent and user control modes.
+ * - `holder === "agent"`: the page-area wrapper sets `pointer-events: auto` to block pointer
+ *   input over the browser page only, renders the animated FX border/dots/halo, tracks the
+ *   agent cursor (with zoom division + click ripple), and nudges the pill on blocked clicks.
+ * - `holder === "user"`: the page-area wrapper sets `pointer-events: none` so the user clicks
+ *   and types directly on the native page underneath; ONLY `.fc-guard-pill` sets `pointer-events: auto`.
+ * - Sits at `tier="guard"` (z-index 50) above page dialogs/cards so Take over / Return / Stop
+ *   remain reachable even when an agent-locked dialog is open.
+ */
+
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type ReactElement,
+} from "react";
+
+import type { ChromeBridgeClient, ChromeControl, ChromeSnapshot } from "../../../bridge/chrome.js";
+import { AgentGlyph, PointerGlyph } from "../icons.js";
+import type { ChromeTranslator } from "../messages.js";
+import { shownSpaceOf, spaceName } from "../model.js";
+import { ChromePopupPortal } from "./ChromePopupPortal.js";
+import type { ViewportRect } from "./geometry.js";
+
+/** Pointer glyph tip offset matching 18px rendered icon (guard.ts:6). */
+const CURSOR_TIP_X = (3.2 * 18) / 16;
+const CURSOR_TIP_Y = (2.6 * 18) / 16;
+
+export interface ControlGuardProps {
+  readonly state: ChromeSnapshot;
+  readonly control: ChromeControl;
+  readonly t: ChromeTranslator;
+  readonly actions: ChromeBridgeClient;
+  readonly pageRect: ViewportRect | null;
+}
+
+const SPECTRUM_SIDES = ["top", "bottom", "left", "right"] as const;
+
+export function ControlGuard({
+  state,
+  control,
+  t,
+  actions,
+  pageRect,
+}: ControlGuardProps): ReactElement {
+  const guardRef = useRef<HTMLDivElement | null>(null);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+
+  const [nudgeTick, setNudgeTick] = useState(0);
+  const [cursorPlaced, setCursorPlaced] = useState(false);
+  const [clickSeq, setClickSeq] = useState<number | null>(null);
+
+  const agent = control.holder === "agent";
+  const pointer = agent ? control.pointer : null;
+  const pointerSeq = pointer?.seq ?? null;
+  const pointerKind = pointer?.kind ?? null;
+  const lastSeqRef = useRef<number | null>(null);
+
+  // Place cursor immediately on first appearance, then smoothly transition on subsequent updates.
+  useEffect(() => {
+    if (!pointer) {
+      setCursorPlaced(false);
+      lastSeqRef.current = null;
+      setClickSeq(null);
+      return;
+    }
+    const win = guardRef.current?.ownerDocument.defaultView;
+    const raf = win?.requestAnimationFrame ?? (typeof requestAnimationFrame === "function" ? requestAnimationFrame : null);
+    if (!raf) {
+      setCursorPlaced(true);
+      return;
+    }
+    const id = raf(() => setCursorPlaced(true));
+    return () => {
+      win?.cancelAnimationFrame?.(id);
+    };
+  }, [pointer !== null]);
+
+  // Trigger cursor click scale + expanding ripple whenever a new click pointer seq arrives.
+  useEffect(() => {
+    if (pointerSeq === null) return;
+    if (pointerSeq !== lastSeqRef.current) {
+      lastSeqRef.current = pointerSeq;
+      if (pointerKind === "click") {
+        setClickSeq(pointerSeq);
+      } else {
+        setClickSeq(null);
+      }
+    }
+  }, [pointerSeq, pointerKind]);
+
+  const space = shownSpaceOf(state);
+  const displaySpaceName = spaceName(t, space);
+  const titleText = control.reason ?? displaySpaceName;
+  const statusText = agent
+    ? t("control.agent")
+    : control.reason
+      ? `${displaySpaceName} · ${t("control.needsYou")}`
+      : t("control.user");
+  const primaryText = t(agent ? "control.take" : "control.return");
+  const stopText = t("control.stop");
+  const pillAriaLabel = `${displaySpaceName} · ${t(agent ? "control.agent" : "control.user")}`;
+
+  const zoom = state.zoom > 0 && Number.isFinite(state.zoom) ? state.zoom : 1;
+  const cursorX = pointer ? pointer.x / zoom : null;
+  const cursorY = pointer ? pointer.y / zoom : null;
+  const cursorActor = pointer
+    ? pointer.actor || (space?.kind === "commodore" ? displaySpaceName : t("control.cursor.agent"))
+    : "";
+
+  const hasRect = pageRect !== null && pageRect.width > 0 && pageRect.height > 0;
+  const roomPx = Math.max(120, (hasRect ? pageRect.width : 560) - 16);
+
+  const guardStyle: CSSProperties = {
+    position: "fixed",
+    ...(hasRect
+      ? {
+          left: `${pageRect.x}px`,
+          top: `${pageRect.y}px`,
+          width: `${pageRect.width}px`,
+          height: `${pageRect.height}px`,
+        }
+      : {
+          inset: "0px",
+        }),
+    pointerEvents: agent ? "auto" : "none",
+    ["--fc-guard-room" as string]: `${roomPx}px`,
+    ...(cursorX !== null && cursorY !== null
+      ? {
+          ["--fc-guard-x" as string]: `${cursorX}px`,
+          ["--fc-guard-y" as string]: `${cursorY}px`,
+        }
+      : {}),
+  };
+
+  const handleBlockedPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
+    if (!agent) return;
+    if (pillRef.current && pillRef.current.contains(event.target as Node)) return;
+    setNudgeTick((prev) => prev + 1);
+  };
+
+  return (
+    <ChromePopupPortal
+      name="control-guard"
+      tier="guard"
+      mode="passive"
+      interactive
+      lang={state.lang}
+      surfaceRef={guardRef}
+      dismissOnOutsidePointer={false}
+      dismissOnEscape={false}
+    >
+      <div
+        ref={guardRef}
+        className={`fc-guard ${agent ? "is-agent" : "is-user"}${control.reason ? " is-asked" : ""}`}
+        title={agent ? t("control.locked") : undefined}
+        style={guardStyle}
+        onPointerDown={handleBlockedPointerDown}
+      >
+        {agent && (
+          <div className="fc-guard-fx" aria-hidden="true">
+            <div className="fc-guard-dots" />
+            <div className="fc-guard-halo" />
+            {SPECTRUM_SIDES.map((side) => (
+              <div key={`${side}-a`} className={`fc-guard-spectrum ${side}`} />
+            ))}
+            {SPECTRUM_SIDES.map((side) => (
+              <div key={`${side}-b`} className={`fc-guard-spectrum ${side} b`} />
+            ))}
+            <div className="fc-guard-edge" />
+            <div className="fc-guard-beam" />
+            <div className="fc-guard-corner tl" />
+            <div className="fc-guard-corner tr" />
+            <div className="fc-guard-corner br" />
+            <div className="fc-guard-corner bl" />
+            <div
+              key={clickSeq !== null ? `ripple-${clickSeq}` : "ripple-idle"}
+              className={`fc-guard-ripple${clickSeq !== null ? " is-go" : ""}`}
+            />
+          </div>
+        )}
+
+        {agent && pointer !== null && cursorX !== null && cursorY !== null && (
+          <div
+            className={`fc-guard-cursor is-shown${cursorPlaced ? " is-placed" : ""}${clickSeq !== null ? " is-click" : ""}`}
+            aria-hidden="true"
+            style={{
+              transform: `translate(${cursorX - CURSOR_TIP_X}px, ${cursorY - CURSOR_TIP_Y}px)`,
+            }}
+            onAnimationEnd={() => setClickSeq(null)}
+          >
+            <PointerGlyph size={18} />
+            <span className="fc-guard-cursor-label">{cursorActor}</span>
+          </div>
+        )}
+
+        <div
+          ref={pillRef}
+          className={`fc-guard-pill${nudgeTick > 0 ? " is-nudge" : ""}`}
+          role="group"
+          aria-label={pillAriaLabel}
+          title=""
+          style={{ pointerEvents: "auto" }}
+          onAnimationEnd={() => setNudgeTick(0)}
+        >
+          <span className="fc-guard-mark" aria-hidden="true">
+            {agent ? <AgentGlyph size={12} /> : <PointerGlyph size={12} />}
+          </span>
+          <span className="fc-guard-who">
+            <strong className="fc-guard-title" title={control.reason ?? ""}>
+              {titleText}
+            </strong>
+            <small className="fc-guard-status">{statusText}</small>
+          </span>
+          <button
+            className="fc-guard-button"
+            type="button"
+            onClick={() => {
+              void actions.setControl({
+                surface: state.surface,
+                control: agent ? "take" : "return",
+              });
+            }}
+          >
+            {primaryText}
+          </button>
+          <button
+            className="fc-guard-button is-stop"
+            type="button"
+            onClick={() => {
+              void actions.setControl({
+                surface: state.surface,
+                control: "stop",
+              });
+            }}
+          >
+            {stopText}
+          </button>
+        </div>
+      </div>
+    </ChromePopupPortal>
+  );
+}

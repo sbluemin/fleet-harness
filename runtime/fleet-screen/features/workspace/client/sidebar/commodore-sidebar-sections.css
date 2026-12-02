@@ -59,7 +59,7 @@
 .workspace-commodore-section-name:focus { border-color: var(--text-tertiary); outline: none; }
 .workspace-commodore-section-menu.theater-menu,
 .workspace-commodore-section-submenu.theater-menu {
-  right: auto; width: var(--popover-width); max-width: calc(100vw - 16px);
+  right: auto; width: var(--popover-width); max-width: calc(100 * var(--console-vw) - 16px);
   max-height: calc(100vh - 16px); overflow-y: auto;
 }
 .workspace-commodore-section-submenu.theater-menu { z-index: 1; }

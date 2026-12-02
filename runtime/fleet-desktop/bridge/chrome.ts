@@ -1,0 +1,888 @@
+/**
+ * Fleet Browser chrome bridge contract shared by main, preload, and renderer.
+ *
+ * Pure TypeScript only — MUST NOT import Node, DOM, or Electron modules.
+ * Every action declares its fixed name, runtime argument validator, and token-bucket budget so
+ * main can enforce a 1:1 handler table and validate every call from `fleet-desktop://app`.
+ *
+ * Security invariants:
+ * - Password plaintext NEVER appears in any snapshot, action argument, or action result.
+ *   Local password reveal sends only the target CSS rectangle (`chrome.setPasswordRevealRect`)
+ *   so main can overlay a scriptless, preloadless text-only view.
+ * - No server host, port, address, origin, or fingerprint crosses this contract.
+ */
+
+import type {
+  DesktopBrowserChrome,
+  DesktopBrowserChromeSpace,
+  DesktopBrowserChromeTab,
+  DesktopBrowserControl,
+  DesktopBrowserPageDialog,
+  DesktopBrowserPointer,
+  DesktopBrowserSpaceKind,
+  DesktopBrowserViewportPreset,
+} from "@fleet-console/protocol/desktop/browser-chrome";
+import {
+  isRemoteBrowserInputBatch,
+  isViewerCaptureQuality,
+  type RemoteBrowserFileChooserPrompt,
+  type RemoteBrowserInputEvent,
+  type RemoteBrowserPasswordPrompt,
+  type RemoteBrowserPermissionPrompt,
+  type RemoteBrowserSelectPopup,
+  type ViewerCaptureQuality,
+} from "@fleet-console/protocol/desktop/browser-remote";
+import { CONNECTION_ID_PATTERN } from "./index.js";
+
+export type {
+  DesktopBrowserChrome,
+  DesktopBrowserChromeSpace,
+  DesktopBrowserChromeTab,
+  DesktopBrowserControl,
+  DesktopBrowserPageDialog,
+  DesktopBrowserPointer,
+  DesktopBrowserSpaceKind,
+  DesktopBrowserViewportPreset,
+};
+
+// ---------- Common Types ----------
+
+export type ChromeLang = "ko" | "en";
+export type ChromeTabsOrientation = "vertical" | "horizontal";
+export type ChromeSurfaceMode = "pane" | "window";
+
+/** Identifies one Fleet Browser surface belonging to one registered server connection. */
+export interface ChromeSurfaceRef {
+  readonly connectionId: string;
+  readonly surfaceId: string;
+}
+
+/** CSS pixel rectangle relative to the document viewport. */
+export interface ChromeCssRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Token-bucket rate limit metadata enforced by the main-process bridge dispatcher. */
+export interface ChromeBridgeBudget {
+  readonly capacity: number;
+  readonly refillPerSecond: number;
+}
+
+export interface ChromeSuggestion {
+  readonly value: string;
+  readonly title: string;
+  readonly favicon: string | null;
+  readonly history: boolean;
+}
+
+export interface ChromeSuggestSettings {
+  readonly enabled: boolean;
+  readonly prompted: boolean;
+  readonly saving: boolean;
+  readonly failed: boolean;
+}
+
+export interface ChromeSuggestResult {
+  readonly suggestions: readonly ChromeSuggestion[];
+  readonly settings: ChromeSuggestSettings | null;
+}
+
+export interface ChromeImportSources {
+  readonly available: boolean;
+  readonly reason: "chrome_required" | "no_profiles" | "access_denied" | "read_failed" | null;
+  readonly profiles: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly account: string | null;
+  }[];
+}
+
+export interface ChromeImportResult {
+  readonly cookies: number;
+  readonly history: number;
+  readonly cookiesFailed: boolean;
+  readonly historyFailed: boolean;
+}
+
+export interface ChromeCaptureResult {
+  readonly data: string;
+  readonly mime: "image/png" | "image/jpeg";
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Single-use, short-lived local channel key bound to (caller window, surface, tabId)
+ * for opening the app-scheme remote frame stream (`fleet-desktop://app/chrome-frames/...`).
+ * Never a server credential, origin, or cookie.
+ */
+export interface ChromeRemoteFrameTicket {
+  readonly ticket: string;
+  readonly expiresInMs: number;
+}
+
+export interface ChromeControlPointer {
+  readonly x: number;
+  readonly y: number;
+  readonly kind: "move" | "click" | "type" | "scroll";
+  readonly seq: number;
+  readonly actor: string;
+}
+
+export interface ChromeControl {
+  readonly holder: "agent" | "user";
+  readonly spaceId: string;
+  readonly reason: string | null;
+  readonly pointer: ChromeControlPointer | null;
+}
+
+/**
+ * Masked password save/update prompt pushed to the chrome renderer.
+ * Intentionally omits plaintext `password` — see lane design section 6.1 (item 2).
+ */
+export interface ChromePasswordPromptSummary {
+  readonly id: string;
+  readonly tabId?: string;
+  readonly mode: "save" | "update";
+  readonly origin: string;
+  readonly username: string;
+  readonly maskedLength: number;
+  readonly hasPassword: boolean;
+  /** True only for a local managed Desktop prompt where main can overlay an isolated text view. */
+  readonly canReveal: boolean;
+}
+
+export interface ChromePasswordPickerSummary {
+  readonly id?: string;
+  readonly tabId?: string;
+  readonly origin: string;
+  readonly usernames: readonly string[];
+  readonly origins?: readonly string[];
+}
+
+export interface ChromeInfoNotice {
+  readonly text: string;
+  readonly action?: {
+    readonly label: string;
+    readonly defaultProfile: string | null;
+  };
+}
+
+export interface ChromeViewOnly {
+  /** Display-only label prepared by main (never a raw host/port/address). */
+  readonly place: string;
+  readonly status: "connected" | "manager_disconnected" | "unmanaged";
+  readonly control?: boolean;
+  readonly shortcuts?: readonly string[];
+  readonly selectPopup?: RemoteBrowserSelectPopup | null;
+  readonly permissionPrompts?: readonly RemoteBrowserPermissionPrompt[];
+  readonly passwordPrompt?: RemoteBrowserPasswordPrompt | null;
+  readonly fileChooser?: RemoteBrowserFileChooserPrompt | null;
+  readonly viewerQuality?: ViewerCaptureQuality;
+}
+
+/**
+ * Full snapshot pushed from main to renderer on topic `chrome.snapshot`.
+ * Contains no password plaintext and no raw server network coordinates.
+ */
+export interface ChromeSnapshot {
+  readonly surface: ChromeSurfaceRef;
+  readonly lang: ChromeLang;
+  readonly platform: string;
+  readonly mode: ChromeSurfaceMode;
+  readonly chrome: DesktopBrowserChrome | null;
+  readonly spaceId: string;
+  readonly pinned: boolean;
+  readonly orientation: ChromeTabsOrientation;
+  readonly autoExpand: boolean;
+  /** Left cutout reserved for native window buttons (CSS px, zoom already divided). */
+  readonly leading: number;
+  /** Right cutout reserved for native window buttons (CSS px, zoom already divided). */
+  readonly trailing: number;
+  /** Screen document zoom factor for coordinate transforms (annotator, agent cursor). */
+  readonly zoom: number;
+  readonly busy: boolean;
+  readonly notice: string | null;
+  readonly info: ChromeInfoNotice | null;
+  readonly suggest: ChromeSuggestSettings | null;
+  readonly captureAvailable: boolean;
+  readonly importUnavailable: boolean;
+  readonly draft: string | null;
+  readonly control: ChromeControl | null;
+  readonly pageDialogFocus?: number;
+  readonly passwordPrompt: ChromePasswordPromptSummary | null;
+  readonly passwordPicker: ChromePasswordPickerSummary | null;
+  readonly viewOnly: ChromeViewOnly | null;
+}
+
+/** Push event topics owned by chrome on channel `fleet-desktop:event`. */
+export const CHROME_BRIDGE_TOPICS = {
+  snapshot: "chrome.snapshot",
+} as const;
+
+export type ChromeBridgeTopic = (typeof CHROME_BRIDGE_TOPICS)[keyof typeof CHROME_BRIDGE_TOPICS];
+
+// ---------- Runtime Argument Validators ----------
+
+const PROFILES = new Set<unknown>([null, "default"]);
+const SAFE_ID_RE = /^[A-Za-z0-9._:-]{1,120}$/u;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isStr = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length <= max;
+
+const isNonEmptyStr = (value: unknown, max: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= max;
+
+const isSafeId = (value: unknown): value is string =>
+  typeof value === "string" && SAFE_ID_RE.test(value);
+
+const isFiniteInRange = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+
+export function validateSurfaceRef(value: unknown): ChromeSurfaceRef | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.connectionId !== "string" || !CONNECTION_ID_PATTERN.test(value.connectionId)) return null;
+  if (!isSafeId(value.surfaceId)) return null;
+  return { connectionId: value.connectionId, surfaceId: value.surfaceId };
+}
+
+function validateSurfaceOnly(raw: unknown): { readonly surface: ChromeSurfaceRef } | null {
+  if (!isRecord(raw)) return null;
+  const surface = validateSurfaceRef(raw.surface);
+  return surface ? { surface } : null;
+}
+
+function validateCssRect(value: unknown): ChromeCssRect | null {
+  if (!isRecord(value)) return null;
+  if (
+    !isFiniteInRange(value.x, 0, 16_384)
+    || !isFiniteInRange(value.y, 0, 16_384)
+    || !isFiniteInRange(value.width, 1, 4_096)
+    || !isFiniteInRange(value.height, 1, 4_096)
+  ) {
+    return null;
+  }
+  return { x: value.x, y: value.y, width: value.width, height: value.height };
+}
+
+function validateOptionalPromptIds(
+  raw: Record<string, unknown>,
+): { readonly promptId?: string; readonly tabId?: string } | null {
+  let promptId: string | undefined;
+  let tabId: string | undefined;
+  if (raw.promptId !== undefined) {
+    if (!isSafeId(raw.promptId)) return null;
+    promptId = raw.promptId;
+  }
+  if (raw.tabId !== undefined) {
+    if (!isSafeId(raw.tabId)) return null;
+    tabId = raw.tabId;
+  }
+  return { ...(promptId !== undefined ? { promptId } : {}), ...(tabId !== undefined ? { tabId } : {}) };
+}
+
+// ---------- Fixed Bridge Action Specifications ----------
+
+export interface ChromeActionSpec<TName extends string, TArgs, TResult = void> {
+  readonly name: TName;
+  readonly validate: (raw: unknown) => TArgs | null;
+  readonly budget: ChromeBridgeBudget;
+  readonly detachedAllowed: boolean;
+  /** Phantom type marker for extracting result types from the catalog. */
+  readonly _result?: TResult;
+}
+
+function defineAction<TName extends string, TArgs, TResult = void>(
+  spec: Omit<ChromeActionSpec<TName, TArgs, TResult>, "_result">,
+): ChromeActionSpec<TName, TArgs, TResult> {
+  return spec;
+}
+
+export const CHROME_BRIDGE_ACTIONS = {
+  navigate: defineAction({
+    name: "chrome.navigate",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly url: string } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isStr(raw.url, 4096)) return null;
+      return { surface, url: raw.url };
+    },
+  }),
+
+  newTab: defineAction({
+    name: "chrome.newTab",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: true,
+    validate: validateSurfaceOnly,
+  }),
+
+  selectTab: defineAction({
+    name: "chrome.selectTab",
+    budget: { capacity: 20, refillPerSecond: 10 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly tabId: string } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.tabId)) return null;
+      return { surface, tabId: raw.tabId };
+    },
+  }),
+
+  closeTab: defineAction({
+    name: "chrome.closeTab",
+    budget: { capacity: 20, refillPerSecond: 10 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly tabId: string } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.tabId)) return null;
+      return { surface, tabId: raw.tabId };
+    },
+  }),
+
+  selectSpace: defineAction({
+    name: "chrome.selectSpace",
+    budget: { capacity: 15, refillPerSecond: 5 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly spaceId: string } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.spaceId)) return null;
+      return { surface, spaceId: raw.spaceId };
+    },
+  }),
+
+  setStripPrefs: defineAction({
+    name: "chrome.setStripPrefs",
+    budget: { capacity: 10, refillPerSecond: 5 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly pinned?: boolean;
+      readonly orientation?: ChromeTabsOrientation;
+      readonly autoExpand?: boolean;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      const patch: {
+        pinned?: boolean;
+        orientation?: ChromeTabsOrientation;
+        autoExpand?: boolean;
+      } = {};
+      if (raw.pinned !== undefined) {
+        if (typeof raw.pinned !== "boolean") return null;
+        patch.pinned = raw.pinned;
+      }
+      if (raw.orientation !== undefined) {
+        if (raw.orientation !== "vertical" && raw.orientation !== "horizontal") return null;
+        patch.orientation = raw.orientation;
+      }
+      if (raw.autoExpand !== undefined) {
+        if (typeof raw.autoExpand !== "boolean") return null;
+        patch.autoExpand = raw.autoExpand;
+      }
+      if (patch.pinned === undefined && patch.orientation === undefined && patch.autoExpand === undefined) {
+        return null;
+      }
+      return { surface, ...patch };
+    },
+  }),
+
+  detach: defineAction({
+    name: "chrome.detach",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateSurfaceOnly,
+  }),
+
+  reattach: defineAction({
+    name: "chrome.reattach",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: validateSurfaceOnly,
+  }),
+
+  requestHide: defineAction({
+    name: "chrome.requestHide",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: validateSurfaceOnly,
+  }),
+
+  openExternal: defineAction({
+    name: "chrome.openExternal",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: validateSurfaceOnly,
+  }),
+
+  setDraft: defineAction({
+    name: "chrome.setDraft",
+    budget: { capacity: 30, refillPerSecond: 15 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly value: string | null } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      if (raw.value !== null && !isStr(raw.value, 4096)) return null;
+      return { surface, value: raw.value };
+    },
+  }),
+
+  suggest: defineAction<"chrome.suggest", { readonly surface: ChromeSurfaceRef; readonly query: string }, ChromeSuggestResult>({
+    name: "chrome.suggest",
+    budget: { capacity: 15, refillPerSecond: 8 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isStr(raw.query, 2048)) return null;
+      return { surface, query: raw.query };
+    },
+  }),
+
+  setSuggestEnabled: defineAction<
+    "chrome.setSuggestEnabled",
+    { readonly surface: ChromeSurfaceRef; readonly enabled: boolean },
+    { readonly enabled: boolean; readonly prompted: boolean } | null
+  >({
+    name: "chrome.setSuggestEnabled",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || typeof raw.enabled !== "boolean") return null;
+      return { surface, enabled: raw.enabled };
+    },
+  }),
+
+  captureScreenshot: defineAction<
+    "chrome.captureScreenshot",
+    { readonly surface: ChromeSurfaceRef },
+    ChromeCaptureResult | null
+  >({
+    name: "chrome.captureScreenshot",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: validateSurfaceOnly,
+  }),
+
+  annotateInspect: defineAction<
+    "chrome.annotateInspect",
+    { readonly surface: ChromeSurfaceRef; readonly x: number; readonly y: number },
+    unknown
+  >({
+    name: "chrome.annotateInspect",
+    budget: { capacity: 30, refillPerSecond: 20 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isFiniteInRange(raw.x, 0, 16_384) || !isFiniteInRange(raw.y, 0, 16_384)) return null;
+      return { surface, x: raw.x, y: raw.y };
+    },
+  }),
+
+  deliverAttachment: defineAction<
+    "chrome.deliverAttachment",
+    { readonly surface: ChromeSurfaceRef; readonly kind: "screenshot" | "annotation"; readonly pngBase64: string },
+    { readonly delivered: boolean }
+  >({
+    name: "chrome.deliverAttachment",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      if (raw.kind !== "screenshot" && raw.kind !== "annotation") return null;
+      if (!isNonEmptyStr(raw.pngBase64, 3_500_000)) return null;
+      return { surface, kind: raw.kind, pngBase64: raw.pngBase64 };
+    },
+  }),
+
+  setViewport: defineAction({
+    name: "chrome.setViewport",
+    budget: { capacity: 20, refillPerSecond: 10 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly preset: "responsive" | "mobile" | "tablet";
+      readonly width?: number;
+      readonly height?: number;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      if (raw.preset !== "responsive" && raw.preset !== "mobile" && raw.preset !== "tablet") return null;
+      const sized = raw.width !== undefined || raw.height !== undefined;
+      if (!sized) return { surface, preset: raw.preset };
+      const width = raw.width;
+      const height = raw.height;
+      if (
+        typeof width !== "number"
+        || typeof height !== "number"
+        || !Number.isInteger(width)
+        || !Number.isInteger(height)
+        || width < 1
+        || width > 3840
+        || height < 1
+        || height > 2400
+      ) {
+        return null;
+      }
+      return { surface, preset: raw.preset, width, height };
+    },
+  }),
+
+  setViewerQuality: defineAction({
+    name: "chrome.setViewerQuality",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly quality: ViewerCaptureQuality } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isViewerCaptureQuality(raw.quality)) return null;
+      return { surface, quality: raw.quality };
+    },
+  }),
+
+  setProfile: defineAction({
+    name: "chrome.setProfile",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly profile: string | null } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !PROFILES.has(raw.profile)) return null;
+      return { surface, profile: raw.profile as string | null };
+    },
+  }),
+
+  setDefaultProfile: defineAction({
+    name: "chrome.setDefaultProfile",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly profile: string | null } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !PROFILES.has(raw.profile)) return null;
+      return { surface, profile: raw.profile as string | null };
+    },
+  }),
+
+  listImportSources: defineAction<
+    "chrome.listImportSources",
+    { readonly surface: ChromeSurfaceRef },
+    ChromeImportSources
+  >({
+    name: "chrome.listImportSources",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: validateSurfaceOnly,
+  }),
+
+  importChromeProfile: defineAction<
+    "chrome.importChromeProfile",
+    { readonly surface: ChromeSurfaceRef; readonly profileId: string },
+    ChromeImportResult | null
+  >({
+    name: "chrome.importChromeProfile",
+    budget: { capacity: 3, refillPerSecond: 0.5 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isNonEmptyStr(raw.profileId, 200)) return null;
+      return { surface, profileId: raw.profileId };
+    },
+  }),
+
+  clearProfile: defineAction({
+    name: "chrome.clearProfile",
+    budget: { capacity: 3, refillPerSecond: 0.5 },
+    detachedAllowed: true,
+    validate: validateSurfaceOnly,
+  }),
+
+  answerPageDialog: defineAction({
+    name: "chrome.answerPageDialog",
+    budget: { capacity: 10, refillPerSecond: 5 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly dialogId: string;
+      readonly accept: boolean;
+      readonly promptText?: string;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.tabId) || !isSafeId(raw.dialogId) || typeof raw.accept !== "boolean") return null;
+      if (raw.promptText !== undefined) {
+        if (!isStr(raw.promptText, 4096)) return null;
+        return { surface, tabId: raw.tabId, dialogId: raw.dialogId, accept: raw.accept, promptText: raw.promptText };
+      }
+      return { surface, tabId: raw.tabId, dialogId: raw.dialogId, accept: raw.accept };
+    },
+  }),
+
+  setControl: defineAction({
+    name: "chrome.setControl",
+    budget: { capacity: 10, refillPerSecond: 3 },
+    detachedAllowed: true,
+    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly control: "take" | "return" | "stop" } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || (raw.control !== "take" && raw.control !== "return" && raw.control !== "stop")) return null;
+      return { surface, control: raw.control };
+    },
+  }),
+
+  sendRemoteInput: defineAction({
+    name: "chrome.sendRemoteInput",
+    budget: { capacity: 120, refillPerSecond: 120 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly tabId: string;
+      readonly seq: number;
+      readonly events: readonly RemoteBrowserInputEvent[];
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || typeof raw.seq !== "number" || !Array.isArray(raw.events)) return null;
+      const candidate = { tabId: raw.tabId, seq: raw.seq, events: raw.events };
+      if (!isRemoteBrowserInputBatch(candidate)) return null;
+      return {
+        surface,
+        tabId: candidate.tabId,
+        seq: candidate.seq as number,
+        events: candidate.events,
+      };
+    },
+  }),
+
+  answerSelectPopup: defineAction({
+    name: "chrome.answerSelectPopup",
+    budget: { capacity: 10, refillPerSecond: 5 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly popupId: string;
+      readonly tabId: string;
+      readonly choice: "choose" | "cancel";
+      readonly indices?: readonly number[];
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.popupId) || !isSafeId(raw.tabId)) return null;
+      if (raw.choice !== "choose" && raw.choice !== "cancel") return null;
+      if (raw.indices !== undefined) {
+        if (
+          !Array.isArray(raw.indices)
+          || raw.indices.length > 1000
+          || !raw.indices.every((index) => Number.isSafeInteger(index) && Number(index) >= 0)
+        ) {
+          return null;
+        }
+        return { surface, popupId: raw.popupId, tabId: raw.tabId, choice: raw.choice, indices: raw.indices as number[] };
+      }
+      return { surface, popupId: raw.popupId, tabId: raw.tabId, choice: raw.choice };
+    },
+  }),
+
+  answerPermission: defineAction({
+    name: "chrome.answerPermission",
+    budget: { capacity: 10, refillPerSecond: 3 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly promptId: string;
+      readonly tabId: string;
+      readonly allow: boolean;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.promptId) || !isSafeId(raw.tabId) || typeof raw.allow !== "boolean") return null;
+      return { surface, promptId: raw.promptId, tabId: raw.tabId, allow: raw.allow };
+    },
+  }),
+
+  openFileChooser: defineAction({
+    name: "chrome.openFileChooser",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly chooserId: string;
+      readonly tabId: string;
+      readonly multiple: boolean;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.chooserId) || !isSafeId(raw.tabId) || typeof raw.multiple !== "boolean") return null;
+      return { surface, chooserId: raw.chooserId, tabId: raw.tabId, multiple: raw.multiple };
+    },
+  }),
+
+  cancelFileChooser: defineAction({
+    name: "chrome.cancelFileChooser",
+    budget: { capacity: 10, refillPerSecond: 3 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly chooserId: string;
+      readonly tabId: string;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.chooserId) || !isSafeId(raw.tabId)) return null;
+      return { surface, chooserId: raw.chooserId, tabId: raw.tabId };
+    },
+  }),
+
+  pickPassword: defineAction({
+    name: "chrome.pickPassword",
+    budget: { capacity: 10, refillPerSecond: 3 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly username: string;
+      readonly origin?: string;
+      readonly promptId?: string;
+      readonly tabId?: string;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isNonEmptyStr(raw.username, 512)) return null;
+      const ids = validateOptionalPromptIds(raw);
+      if (!ids) return null;
+      let origin: string | undefined;
+      if (raw.origin !== undefined) {
+        if (!isNonEmptyStr(raw.origin, 512)) return null;
+        origin = raw.origin;
+      }
+      return { surface, username: raw.username, ...(origin !== undefined ? { origin } : {}), ...ids };
+    },
+  }),
+
+  answerPasswordPrompt: defineAction({
+    name: "chrome.answerPasswordPrompt",
+    budget: { capacity: 10, refillPerSecond: 3 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly decision: "save" | "dismiss" | "never";
+      readonly promptId?: string;
+      readonly tabId?: string;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface) return null;
+      if (raw.decision !== "save" && raw.decision !== "dismiss" && raw.decision !== "never") return null;
+      const ids = validateOptionalPromptIds(raw);
+      if (!ids) return null;
+      return { surface, decision: raw.decision, ...ids };
+    },
+  }),
+
+  /**
+   * Positions or removes main's scriptless isolated password-reveal view over the card slot.
+   * Never returns plaintext to the renderer document.
+   */
+  setPasswordRevealRect: defineAction({
+    name: "chrome.setPasswordRevealRect",
+    budget: { capacity: 20, refillPerSecond: 10 },
+    detachedAllowed: true,
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly promptId: string;
+      readonly rect: ChromeCssRect | null;
+    } | null => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.promptId)) return null;
+      if (raw.rect === null) return { surface, promptId: raw.promptId, rect: null };
+      const rect = validateCssRect(raw.rect);
+      if (!rect) return null;
+      return { surface, promptId: raw.promptId, rect };
+    },
+  }),
+
+  /**
+   * Issues a single-use, short-lived ticket bound to (caller window, surface, tabId) so the
+   * authorized document can open the local app-scheme remote frame stream.
+   */
+  openRemoteFrames: defineAction<
+    "chrome.openRemoteFrames",
+    { readonly surface: ChromeSurfaceRef; readonly tabId: string },
+    ChromeRemoteFrameTicket | null
+  >({
+    name: "chrome.openRemoteFrames",
+    budget: { capacity: 15, refillPerSecond: 5 },
+    detachedAllowed: true,
+    validate: (raw) => {
+      if (!isRecord(raw)) return null;
+      const surface = validateSurfaceRef(raw.surface);
+      if (!surface || !isSafeId(raw.tabId)) return null;
+      return { surface, tabId: raw.tabId };
+    },
+  }),
+} as const;
+
+// ---------- Derived Bridge Types & Lookup Tables ----------
+
+export type ChromeBridgeActionKey = keyof typeof CHROME_BRIDGE_ACTIONS;
+export type ChromeBridgeActionSpec = (typeof CHROME_BRIDGE_ACTIONS)[ChromeBridgeActionKey];
+export type ChromeBridgeActionName = ChromeBridgeActionSpec["name"];
+
+export type ChromeActionArgs<K extends ChromeBridgeActionKey> = NonNullable<
+  ReturnType<(typeof CHROME_BRIDGE_ACTIONS)[K]["validate"]>
+>;
+
+export type ChromeActionResult<K extends ChromeBridgeActionKey> =
+  (typeof CHROME_BRIDGE_ACTIONS)[K] extends ChromeActionSpec<string, unknown, infer R> ? R : void;
+
+/** Fixed renderer-facing client interface matching `CHROME_BRIDGE_ACTIONS` 1:1. */
+export type ChromeBridgeClient = {
+  readonly [K in ChromeBridgeActionKey]: (args: ChromeActionArgs<K>) => Promise<ChromeActionResult<K>>;
+};
+
+/** Fixed main-process handler table matching `CHROME_BRIDGE_ACTIONS` 1:1. */
+export type ChromeBridgeHandlers = {
+  readonly [K in ChromeBridgeActionKey]: (args: ChromeActionArgs<K>) => Promise<ChromeActionResult<K>> | ChromeActionResult<K>;
+};
+
+export const CHROME_BRIDGE_ACTION_LIST: readonly ChromeBridgeActionSpec[] = Object.values(CHROME_BRIDGE_ACTIONS);
+
+export const CHROME_BRIDGE_ACTIONS_BY_NAME: ReadonlyMap<ChromeBridgeActionName, ChromeBridgeActionSpec> = new Map(
+  CHROME_BRIDGE_ACTION_LIST.map((spec) => [spec.name, spec]),
+);
+
+/** Narrowed allowlist of chrome actions permitted from `fleet-desktop://app/browser-window.html`. */
+export const DETACHED_WINDOW_CHROME_ACTIONS: ReadonlySet<ChromeBridgeActionName> = new Set(
+  CHROME_BRIDGE_ACTION_LIST.filter((spec) => spec.detachedAllowed).map((spec) => spec.name),
+);
+
+/** Look up and validate an incoming bridge action call by wire name. */
+export function validateChromeBridgeCall(
+  name: string,
+  rawArgs: unknown,
+): { readonly spec: ChromeBridgeActionSpec; readonly args: unknown } | null {
+  const spec = CHROME_BRIDGE_ACTIONS_BY_NAME.get(name as ChromeBridgeActionName);
+  if (!spec) return null;
+  const args = spec.validate(rawArgs);
+  if (args === null) return null;
+  return { spec, args };
+}

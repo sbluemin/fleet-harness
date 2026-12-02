@@ -57,7 +57,7 @@
   left: 0;
   bottom: calc(100% + 12px);
   width: var(--popover-width);
-  max-width: calc(100vw - 32px);
+  max-width: calc(100 * var(--console-vw) - 32px);
   padding: var(--popover-pad);
   /* 공통 팝업 표면(theme.css --popover-*)의 원형이다 — 다른 팝업이 이 판의 값을 토큰으로 받는다. */
   border: 0;
@@ -110,7 +110,7 @@
   left: 0;
   width: 252px;
   min-width: 0;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100 * var(--console-vw) - 32px);
 }
 .conversation-dock-host > .command-band-update-bubble::before {
   top: auto;

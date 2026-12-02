@@ -1,3 +1,4 @@
+import { subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
@@ -89,12 +90,12 @@ function useComposerDeckPlacement(deckRef: { readonly current: HTMLDivElement | 
     const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
     resizes?.observe(field);
     if (field.parentElement) resizes?.observe(field.parentElement);
-    window.addEventListener("resize", schedule);
+    const unsubResize = subscribeConsoleAreaResize(schedule);
     return () => {
       if (frame !== 0) window.cancelAnimationFrame(frame);
       mutations?.disconnect();
       resizes?.disconnect();
-      window.removeEventListener("resize", schedule);
+      unsubResize();
     };
   }, [deckRef, contentKey]);
   return placement;

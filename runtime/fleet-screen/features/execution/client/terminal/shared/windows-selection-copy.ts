@@ -12,7 +12,8 @@ export interface WindowsSelectionCopyKeyEvent {
 }
 
 export interface WindowsSelectionCopyDependencies {
-  readonly getPlatform: () => string;
+  readonly isWindows?: () => boolean;
+  readonly getPlatform?: () => string;
   readonly getSelection: () => string;
   readonly writeText: (text: string) => Promise<void>;
 }
@@ -23,13 +24,15 @@ export interface WindowsSelectionCopyHandler {
 }
 
 export function createWindowsSelectionCopyHandler({
+  isWindows,
   getPlatform,
   getSelection,
   writeText,
 }: WindowsSelectionCopyDependencies): WindowsSelectionCopyHandler {
   return {
     handleKeyEvent(event) {
-      if (!isWindowsCopyShortcut(event, getPlatform())) return true;
+      const windows = isWindows ? isWindows() : /^win/i.test(getPlatform?.() ?? "");
+      if (!isWindowsCopyShortcut(event, windows)) return true;
 
       // Returning false blocks PTY input; these calls also cancel the browser DevTools shortcut.
       event.preventDefault?.();
@@ -44,9 +47,9 @@ export function createWindowsSelectionCopyHandler({
   };
 }
 
-function isWindowsCopyShortcut(event: WindowsSelectionCopyKeyEvent, platform: string): boolean {
+function isWindowsCopyShortcut(event: WindowsSelectionCopyKeyEvent, windows: boolean): boolean {
   return event.type === "keydown"
-    && /^win/i.test(platform)
+    && windows
     && event.ctrlKey
     && event.shiftKey
     && !event.altKey

@@ -1,4 +1,5 @@
 import type { Translate } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -1494,6 +1495,7 @@ export const WorldChatLog = memo(function WorldChatLog({
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<WorldChatComposerHandle | null>(null);
+  const searchBarRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const settingsRef = useRef<HTMLElement | null>(null);
   const settingsToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -1538,52 +1540,53 @@ export const WorldChatLog = memo(function WorldChatLog({
     }
   }, [chatActive]);
 
-  // 활성 채팅 중 Cmd/Ctrl+F 검색 오픈 및 채팅 설정 팝오버 Esc/외부 클릭 닫기를 일관되게 처리한다.
+  // 활성 채팅 중 Cmd/Ctrl+F 검색 오픈 (외부 모달 열림 시 양보).
   useEffect(() => {
     if (!chatActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (document.documentElement.hasAttribute("data-modal-open")) return;
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === "KeyF") {
         event.preventDefault();
         event.stopPropagation();
         setSettingsOpen(false);
         setSearchOpen(true);
         window.requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [chatActive]);
+
+  usePopupDismiss({
+    open: chatActive && searchOpen,
+    surfaceRef: searchBarRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: () => {
+      const ownerDoc = searchBarRef.current?.ownerDocument ?? document;
+      if (ownerDoc.activeElement === searchInputRef.current && searchQuery.length > 0) {
+        setSearchQuery("");
         return;
       }
-      if (event.key === "Escape") {
-        if (settingsOpen) {
-          event.preventDefault();
-          event.stopPropagation();
-          setSettingsOpen(false);
-          window.requestAnimationFrame(() => composerRef.current?.focusInput());
-          return;
-        }
-        if (searchOpen && document.activeElement !== searchInputRef.current) {
-          event.preventDefault();
-          event.stopPropagation();
-          setSearchOpen(false);
-          setSearchQuery("");
-          window.requestAnimationFrame(() => composerRef.current?.focusInput());
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [chatActive, searchOpen, settingsOpen]);
+      setSearchOpen(false);
+      setSearchQuery("");
+      window.requestAnimationFrame(() => composerRef.current?.focusInput());
+    },
+  });
 
-  useEffect(() => {
-    if (!chatActive || !settingsOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (settingsRef.current?.contains(target)) return;
-      if (settingsToggleRef.current?.contains(target)) return;
+  usePopupDismiss({
+    open: chatActive && settingsOpen,
+    surfaceRef: settingsRef,
+    anchorRefs: [settingsToggleRef],
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
       setSettingsOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    return () => window.removeEventListener("pointerdown", onPointerDown, true);
-  }, [chatActive, settingsOpen]);
+      if (reason === "escape") {
+        window.requestAnimationFrame(() => composerRef.current?.focusInput());
+      }
+    },
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -2067,7 +2070,7 @@ export const WorldChatLog = memo(function WorldChatLog({
               </header>
 
               {chatActive && searchOpen ? (
-                <div className="the-world-chat-search-bar">
+                <div ref={searchBarRef} className="the-world-chat-search-bar">
                   <WorldIcon name="inspect" size={12} tone="cerulean" />
                   <input
                     ref={searchInputRef}

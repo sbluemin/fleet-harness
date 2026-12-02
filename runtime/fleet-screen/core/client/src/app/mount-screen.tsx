@@ -13,16 +13,29 @@ import "../../../../features/remote-access/client/console-section.css";
 import type { MountScreen, ScreenHandle, ScreenSlots, ServerAddResult, TitleBar } from "../../../../slots/index.js";
 import { fetchGlobalSettingsState } from "../../../../features/settings/client/global-settings-api.js";
 import { failGlobalSettingsLoad, hydrateGlobalSettings, useGlobalSettingsStore } from "../../../../features/settings/client/global-settings-store.js";
+import { closeSettingsModal } from "../../../../features/settings/client/settings-door.js";
 import { installModelRosterSync } from "../../../../features/ai-gateway/client/model-roster-store.js";
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
-import { bindConversationSurfaceLayout } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
+import { closeStandaloneCliPalette } from "../../../../features/execution/client/standalone-cli/store.js";
+import { hydrateUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
+import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
+import { clearCommandBoardCommodoreFilter, closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { bindConversationSurfaceLayout, closeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { closeCommanderRowMenu } from "../../../../features/workspace/client/sidebar/commander-row-menu-store.js";
 import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
 
+import { notifyExpandedSurfacesActiveServerChanged } from "../chrome/expanded-surface/store.js";
+import { closeMobileChoice } from "../chrome/mobile/mobile-choice-store.js";
+import { notifyMobileStoreActiveServerChanged, resetMobileStoreSession } from "../chrome/mobile/mobile-store.js";
+import { clearMobileSubScreens } from "../chrome/mobile/mobile-subscreen-store.js";
+import { notifyPaneStoreActiveServerChanged } from "../chrome/pane/pane-store.js";
 import { resetPaneWidthCache } from "../chrome/pane/pane-width-store.js";
-import { getRailStoreSnapshot, hydrateRailStoreFromStorage, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
+import { getRailStoreSnapshot, hydrateRailStoreFromStorage, notifyRailStoreActiveServerChanged, resetRailStoreHydration } from "../chrome/rail/rail-store.js";
 import { resolveDeviceLocale, setDeviceLocale, useConsoleLocale, useT } from "../i18n/index.js";
-import { resetBootSnapshots, startBootSnapshots } from "../integration/boot-schedule.js";
+import { notifyApiCatalogActiveServerChanged } from "../integration/backend-api-catalog.js";
+import { startBootSnapshots } from "../integration/boot-schedule.js";
 import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { announceDesktopReady } from "../integration/desktop-ready.js";
 import { notifyDesktopShellSlotsChanged } from "../integration/desktop-shell.js";
@@ -31,14 +44,14 @@ import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } fr
 import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
 import { installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
-import { installObjectiveArchive } from "../integration/objective-archive.js";
-import { connectObjectiveRecordsSse, disconnectObjectiveRecordsSse, subscribeConsoleChannel } from "../integration/objective-records-sse.js";
+import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
+import { ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
 import {
   hydrateStoreFromStorage,
   migrateStoredCommissioningSeen,
+  notifyConsoleStoreActiveServerChanged,
   readServerInjectedTheme,
   readStoredThemeHint,
-  resetConsoleStoreForConnectionSwitch,
   setActiveTheme,
 } from "../integration/store.js";
 import { useConsoleState } from "../hooks/use-store.js";
@@ -46,6 +59,14 @@ import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
 import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
 import { readTokenColorHex } from "../runtime/appearance-color.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
+import {
+  isServerBootAuthorized,
+  markServerSettingsBooted,
+  registerServerBootHook,
+  runServerBootHooks,
+  useServerBootState,
+} from "../runtime/server-boot.js";
+import { resetUnmigratedStoresForConnectionSwitch } from "../runtime/store-classification.js";
 import {
   ScreenRuntimeProvider,
   useActiveServerStore,
@@ -68,6 +89,7 @@ import {
   bindTransitionalServer,
   bindTransitionalSlots,
   bindTransitionalStorage,
+  getTransitionalServer,
 } from "../runtime/transitional/index.js";
 import { App } from "./app.js";
 
@@ -498,55 +520,72 @@ function StoppedConnectionScreen({
   );
 }
 
+function resetBuiltinUnmigratedFeatureStores(): void {
+  abortReleaseNotesFetch();
+  closeConversationSurface();
+  closeTheaterInbox();
+  closeCommandBoard();
+  clearCommandBoardCommodoreFilter();
+  closeCommanderRowMenu();
+  closeApprovalList();
+  closeStandaloneCliPalette();
+  closeSettingsModal();
+}
+
 function ActiveServerAppHost({
   store,
   registry,
   onAddNotice,
+  lastHydratedSettingsServerIdRef,
 }: {
   readonly store: ServerStore;
   readonly registry: FeatureRegistry;
   readonly onAddNotice: (result: ServerAddFailure) => void;
+  readonly lastHydratedSettingsServerIdRef: { current: string | null };
 }) {
   const slots = useScreenSlots();
   const t = useT();
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
-  const [settingsBootedFor, setSettingsBootedFor] = useState<string | null>(null);
+  const bootState = useServerBootState(store);
   const activeOnline = status === "open" || status === "reconnecting";
-  const bootingSettings = activeOnline && settingsBootedFor !== store.id;
+  const bootingSettings = activeOnline && !bootState.settingsBooted;
   const showConnectingCard = useDelayedReveal(status === "connecting" || bootingSettings);
 
   useEffect(() => {
-    if (!activeOnline) return;
+    if (!isServerBootAuthorized(store)) return undefined;
     let cancelled = false;
     const controller = new AbortController();
 
-    startBootSnapshots();
-    const disposeArchive = installObjectiveArchive(subscribeConsoleChannel);
-    connectObjectiveRecordsSse();
+    startBootSnapshots(store);
+    ensureServerObjectiveArchiveInstalled(store);
+    ensureServerSseConnected(store);
+    runServerBootHooks(store);
 
-    void fetchGlobalSettingsState(controller.signal)
-      .then(async (settings) => {
-        if (cancelled) return;
-        setActiveTheme(settings.theme);
-        hydrateGlobalSettings(settings);
-        await migrateStoredCommissioningSeen().catch(() => false);
-      })
-      .catch((error: unknown) => {
-        if (cancelled || isConnectionStoppedError(error)) return;
-        failGlobalSettingsLoad(error);
-      })
-      .finally(() => {
-        if (!cancelled) setSettingsBootedFor(store.id);
-      });
+    const needsSettingsFetch = !bootState.settingsBooted || lastHydratedSettingsServerIdRef.current !== store.id;
+    if (needsSettingsFetch) {
+      void fetchGlobalSettingsState(controller.signal)
+        .then(async (settings) => {
+          if (cancelled || getTransitionalServer() !== store) return;
+          lastHydratedSettingsServerIdRef.current = store.id;
+          setActiveTheme(settings.theme);
+          hydrateGlobalSettings(settings);
+          await migrateStoredCommissioningSeen().catch(() => false);
+        })
+        .catch((error: unknown) => {
+          if (cancelled || getTransitionalServer() !== store || isConnectionStoppedError(error)) return;
+          failGlobalSettingsLoad(error);
+        })
+        .finally(() => {
+          if (!cancelled && isServerBootAuthorized(store)) markServerSettingsBooted(store);
+        });
+    }
 
     return () => {
       cancelled = true;
       controller.abort();
-      disposeArchive();
-      disconnectObjectiveRecordsSse();
     };
-  }, [store.id, activeOnline]);
+  }, [store, activeOnline, bootState.settingsBooted, lastHydratedSettingsServerIdRef]);
 
   // 첫 의미 있는 프레임 완료 시 signalReady를 1회 호출한다.
   useEffect(() => {
@@ -602,6 +641,7 @@ function MountedScreenRoot({
   const [featureRegistry, setFeatureRegistry] = useState<FeatureRegistry | null>(null);
   const [externalAddNotice, setExternalAddNotice] = useState<{ readonly result: ServerAddFailure; readonly nonce: number } | null>(null);
   const externalAddNoticeSeqRef = useRef(0);
+  const lastHydratedSettingsServerIdRef = useRef<string | null>(null);
   const showLoadingCard = useDelayedReveal(activeStore !== null && featureRegistry === null);
 
   const showAddNotice = useCallback((result: ServerAddFailure) => {
@@ -686,7 +726,15 @@ function MountedScreenRoot({
         </section>
       );
     }
-    return <ActiveServerAppHost key={activeStore.id} store={activeStore} registry={featureRegistry} onAddNotice={showAddNotice} />;
+    return (
+      <ActiveServerAppHost
+        key={activeStore.id}
+        store={activeStore}
+        registry={featureRegistry}
+        onAddNotice={showAddNotice}
+        lastHydratedSettingsServerIdRef={lastHydratedSettingsServerIdRef}
+      />
+    );
   }, [activeStore, featureRegistry, showAddNotice, showLoadingCard, t]);
 
   const hasServerBar = stores.length > 1;
@@ -808,17 +856,30 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   let boundActiveStore = serverRegistry.getActive();
   bindTransitionalServer(boundActiveStore);
   hydrateRailStoreFromStorage();
+  // 단일 서버별 부팅 등록 자리(`core:boot`): 열려 있는 서버에서만 실행한다(미개봉·닫힌 서버 0건).
+  cleanups.push(registerServerBootHook("updates:progress", () => {
+    hydrateUpdateProgress();
+  }));
   cleanups.push(serverRegistry.activeId.subscribe(() => {
     const next = serverRegistry.getActive();
     if (next === boundActiveStore) return;
-    if (boundActiveStore !== null) {
-      disconnectObjectiveRecordsSse();
-      resetBootSnapshots();
-      resetConsoleStoreForConnectionSwitch();
-    }
+    const hadPrevious = boundActiveStore !== null;
     boundActiveStore = next;
     bindTransitionalServer(next);
-    hydrateRailStoreFromStorage();
+    if (hadPrevious) {
+      closeMobileChoice();
+      clearMobileSubScreens();
+      resetBuiltinUnmigratedFeatureStores();
+      resetUnmigratedStoresForConnectionSwitch();
+    }
+    notifyConsoleStoreActiveServerChanged();
+    notifyObjectiveArchiveActiveServerChanged();
+    notifyApiCatalogActiveServerChanged();
+    notifyRailStoreActiveServerChanged();
+    notifyPaneStoreActiveServerChanged();
+    notifyExpandedSurfacesActiveServerChanged();
+    notifyMobileStoreActiveServerChanged();
+    notifySseActiveServerChanged(next);
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
 
@@ -842,10 +903,9 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       if (unmounted) return;
       unmounted = true;
       reactRoot.unmount();
-      disconnectObjectiveRecordsSse();
-      resetBootSnapshots();
       resetPaneWidthCache();
       resetRailStoreHydration();
+      resetMobileStoreSession();
       bindTransitionalServer(null)();
       for (let i = cleanups.length - 1; i >= 0; i -= 1) {
         try { cleanups[i]!(); } catch { /* ignore */ }

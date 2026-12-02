@@ -55,12 +55,19 @@ export interface BrowserViewerStore {
   save(quality: ViewerCaptureQuality): void;
 }
 
-/** desktop-state.json 한 파일을 줌·창·브라우저 탭 표시줄이 나눠 쓴다 — 한쪽을 쓸 때 다른 쪽을 지우지 않는다. */
+/** 화면이 알린 마지막 BCP 47 언어 태그 — 런타임 자기 UI·네이티브 메뉴·트레이가 다음 기동에도 따른다. */
+export interface LocaleStore {
+  load(): string | null;
+  save(locale: string): void;
+}
+
+/** desktop-state.json 한 파일을 줌·창·브라우저 탭 표시줄·언어가 나눠 쓴다 — 한쪽을 쓸 때 다른 쪽을 지우지 않는다. */
 export interface DesktopState {
   readonly zoom: ZoomState;
   readonly window: WindowStateStore;
   readonly browserStrip: BrowserStripStore;
   readonly browserViewer: BrowserViewerStore;
+  readonly locale: LocaleStore;
 }
 
 export function clampZoomLevel(zoomLevel: number): number {
@@ -73,7 +80,10 @@ interface PersistedDesktopState {
   window?: WindowState;
   browserStrip?: BrowserStripPrefs;
   viewerQuality?: ViewerCaptureQuality;
+  locale?: string;
 }
+
+const LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
 
 export function createDesktopState(statePath: string, fileSystem: DesktopStateFileSystem = fs): DesktopState {
   const temporaryPath = `${statePath}.tmp`;
@@ -90,6 +100,9 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       const browserStrip = parseBrowserStrip(record.browserStrip);
       if (browserStrip) state.browserStrip = browserStrip;
       if (isViewerCaptureQuality(record.viewerQuality)) state.viewerQuality = record.viewerQuality;
+      if (typeof record.locale === "string" && record.locale.length <= 32 && LOCALE_PATTERN.test(record.locale)) {
+        state.locale = record.locale;
+      }
       return state;
     } catch {
       return {};
@@ -120,6 +133,12 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
     browserViewer: {
       load: () => read().viewerQuality ?? "balanced",
       save: (quality) => write({ viewerQuality: quality }),
+    },
+    locale: {
+      load: () => read().locale ?? null,
+      save: (locale) => {
+        if (locale.length > 0 && locale.length <= 32 && LOCALE_PATTERN.test(locale)) write({ locale });
+      },
     },
   };
 }

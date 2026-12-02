@@ -53,7 +53,21 @@ import { requestTaskforceCreate } from "../../../../features/commodore/client/ta
 import { SettingsModalHost } from "../../../../features/settings/client/settings-modal.js";
 import { TheaterInboxHost } from "../integration/theater-inbox.js";
 import { refreshObserverStatus } from "../integration/objective-records-sse.js";
-import { closeKeyboardShortcuts, closeObjectiveSearch, getState, hydrateGroups, hydrateInitialObjectiveRecords, hydrateObjectiveRecords, openObjectiveSearch, resolveOnboardingOnBootstrap, setObjectiveRecordsViewActive } from "../integration/store.js";
+import {
+  closeKeyboardShortcuts,
+  closeObjectiveSearch,
+  getServerConsoleState,
+  getState,
+  hydrateGroups,
+  hydrateInitialObjectiveRecords,
+  hydrateInitialServerObjectiveRecords,
+  hydrateObjectiveRecords,
+  hydrateServerGroups,
+  hydrateServerObjectiveRecords,
+  openObjectiveSearch,
+  resolveOnboardingOnBootstrap,
+  setObjectiveRecordsViewActive,
+} from "../integration/store.js";
 import { commodoreListLoaded, refreshCommodoreList, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { theaterLabelOf } from "../../../../features/commodore/client/theater-owner.js";
 import { abortReleaseNotesFetch, requestReleaseNotes } from "../../../../features/updates/client/whatsnew.js";
@@ -70,6 +84,9 @@ import { resolveReleaseNotesLocale } from "../../../../features/updates/client/w
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
+import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { isServerBootAuthorized } from "../runtime/server-boot.js";
+import { getTransitionalServer } from "../runtime/transitional/index.js";
 
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
 // 빠르면 GNB 배지가 누락될 수 있다. 짧은 지연 후 status를 1회만 재조회해 cold-start를 보정한다(폴링 아님).
@@ -225,6 +242,12 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
 
   // 플러그인 설치는 레일 목록을 부를 때마다 읽는다 — 대화 중심 화면의 탭(사령관·Theater 칸)이 서고 걷힐 때마다 레일 목록이
   // 바뀌는데, 그때마다 모든 플러그인을 다시 설치하면 플러그인이 쥔 상태(사령관 기록·상태)가 비워진다.
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = useRef(activeServer);
+  activeServerRef.current = activeServer;
+  const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, "open");
+  const serverBootAllowed = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
+
   // 능력은 화면에 보이는 목록이 아니라 모든 목적지를 연다 — 폰 전용 엔트리도 params 를 받아야 한다.
   const railBindingsRef = useRef(capabilityRailBindings);
   railBindingsRef.current = capabilityRailBindings;
@@ -235,7 +258,11 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     const install = (): void => {
       if (cancelled) return;
       const capabilities = createHostCapabilities(() => {
-        void fetchObjectiveRecords().then(hydrateObjectiveRecords).catch(() => {});
+        const originServer = activeServerRef.current;
+        void fetchObjectiveRecords(null, undefined, originServer).then((records) => {
+          if (originServer) hydrateServerObjectiveRecords(originServer, records);
+          else hydrateObjectiveRecords(records);
+        }).catch(() => {});
       }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore });
       cleanups.push(registry.install(capabilities));
     };
@@ -253,20 +280,23 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
 
   useEffect(() => subscribeObjectiveActivityTracking(), []);
 
-
   useEffect(() => {
+    if (!serverBootAllowed) return undefined;
     // 부팅이 설정·매니페스트와 함께 시작한 약속이다. 여기서 다시 열면 같은 목록을 두 번 받는다.
-    // 수화는 이 마운트 안에서만 한다 — 그리기 전에 플래그를 세우면 ready가 빈 프레임에 나간다.
+    // 늦은 HTTP 응답이 전환 뒤 다른 서버 버킷에 섞이지 않도록 요청 시점의 서버(`bootServer`) 버킷에만 명시적으로 수화한다.
     let cancelled = false;
-    const snapshots = startBootSnapshots();
+    const bootServer = activeServer;
+    const snapshots = startBootSnapshots(bootServer);
     // 온보딩·부트스트랩 판정은 사령관 목록과 전역 설정이 모두 닿은 뒤(실패 포함)에 1회 확정한다.
     // 어느 쪽이 먼저 끝나더라도 `state.bootstrapped`가 false에 갇히지 않도록 두 스토어를 모두 구독한다.
     let onboardingResolved = false;
     const tryResolveOnboarding = () => {
       if (onboardingResolved || cancelled) return;
+      if (bootServer && getTransitionalServer() !== bootServer) return;
       if (!commodoreListLoaded() || getGlobalSettingsStoreState().loadStatus === "pending") return;
-      resolveOnboardingOnBootstrap();
-      if (getState().bootstrapped) {
+      resolveOnboardingOnBootstrap(bootServer);
+      const bucketState = bootServer ? getServerConsoleState(bootServer) : getState();
+      if (bucketState.bootstrapped) {
         onboardingResolved = true;
         offCommodoreOnboarding();
         offSettingsOnboarding();
@@ -279,33 +309,37 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     }
     tryResolveOnboarding();
     void snapshots.objectiveRecords.then((objectiveRecords) => {
-      if (cancelled) return;
-      hydrateInitialObjectiveRecords(objectiveRecords);
+      if (bootServer) hydrateInitialServerObjectiveRecords(bootServer, objectiveRecords);
+      else if (!cancelled) hydrateInitialObjectiveRecords(objectiveRecords);
     }).catch(() => {
       if (!cancelled) openBootLane();
     });
     void snapshots.groups.then((groups) => {
-      if (cancelled || groups === null) return;
-      hydrateGroups(groups);
+      if (groups === null) return;
+      if (bootServer) hydrateServerGroups(bootServer, groups);
+      else if (!cancelled) hydrateGroups(groups);
     });
-    refreshObserverStatus();
-    // 이 콘솔이 방금 재기동을 겪고 돌아온 것일 수 있다. 그 사실은 서버의 메모리가 아니라
-    // 워커가 남긴 기록에만 있으므로, 부팅 때 한 번 물어봐야 결과를 말할 수 있다.
-    hydrateUpdateProgress();
+    refreshObserverStatus(bootServer);
+    // 단독 App 마운트(ScreenRuntimeProvider 밖)에서는 여기서 직접 업데이트 진행을 수화하고,
+    // mountScreen 아래에서는 `core:boot` 등록 훅(`updates:progress`)이 서버당 1회 실행한다.
+    if (bootServer === null) hydrateUpdateProgress();
     // cold-start 보정: 서버 백그라운드 refresh 완료를 기다렸다가 한 번 더 읽어 배지를 채운다.
-    const recheckTimer = window.setTimeout(refreshObserverStatus, UPDATE_STATUS_RECHECK_DELAY_MS);
+    const recheckTimer = window.setTimeout(() => {
+      if (!bootServer || (activeServerRef.current === bootServer && isServerBootAuthorized(bootServer))) refreshObserverStatus(bootServer);
+    }, UPDATE_STATUS_RECHECK_DELAY_MS);
     return () => {
       cancelled = true;
       offCommodoreOnboarding();
       offSettingsOnboarding();
       window.clearTimeout(recheckTimer);
     };
-  }, []);
+  }, [activeServer, serverBootAllowed]);
 
   useEffect(() => {
+    if (!serverBootAllowed) return undefined;
     void requestReleaseNotes({ locale: releaseNotesLocale });
     return abortReleaseNotesFetch;
-  }, [releaseNotesLocale]);
+  }, [activeServer, releaseNotesLocale, serverBootAllowed]);
 
   const shortcutsReturnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -383,13 +417,23 @@ function ConnectedApp({ managed, connectionId }: AppProps) {
     const entry = latestPendingUndo(pendingUndosRef.current, Date.now());
     if (!entry) return;
     undoInFlightRef.current = true;
+    const originServer = activeServerRef.current;
     const request = entry.kind === "archive"
       ? undoObjectiveArchive({ targetId: entry.receipt.targetId, archiveId: entry.receipt.archiveId })
-        .then(() => Promise.allSettled([fetchObjectiveRecords(null).then(hydrateObjectiveRecords)]))
+        .then(() => Promise.allSettled([fetchObjectiveRecords(null, undefined, originServer).then((records) => {
+          if (originServer) hydrateServerObjectiveRecords(originServer, records);
+          else hydrateObjectiveRecords(records);
+        })]))
       : restoreDeletion(entry.deletion.deletionId)
         .then(() => Promise.allSettled([
-          fetchObjectiveRecords(null).then(hydrateObjectiveRecords),
-          fetchGroups(null).then(hydrateGroups),
+          fetchObjectiveRecords(null, undefined, originServer).then((records) => {
+            if (originServer) hydrateServerObjectiveRecords(originServer, records);
+            else hydrateObjectiveRecords(records);
+          }),
+          fetchGroups(null, undefined, originServer).then((groups) => {
+            if (originServer) hydrateServerGroups(originServer, groups);
+            else hydrateGroups(groups);
+          }),
         ]));
     void request
       .then(() => dropUndo(entry.key))

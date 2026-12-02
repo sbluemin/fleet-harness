@@ -3,6 +3,12 @@ import type { RefObject } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import {
+  getConsoleAreaPopupRoot,
+  getConsoleAreaRect,
+  getFixedOrigin,
+  subscribeConsoleAreaResize,
+} from "@fleet-console/ui/console-area";
+import {
   PopupPortal,
   getOwnerWindow,
   usePopupDismiss,
@@ -364,12 +370,12 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
       hideHover(false);
     };
     window.addEventListener("blur", onDismiss);
-    window.addEventListener("resize", onDismiss);
+    const unsubResize = subscribeConsoleAreaResize(onDismiss);
     window.addEventListener("scroll", onDismiss, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("blur", onDismiss);
-      window.removeEventListener("resize", onDismiss);
+      unsubResize();
       window.removeEventListener("scroll", onDismiss, true);
       document.removeEventListener("keydown", onKeyDown);
     };
@@ -653,17 +659,19 @@ function UnsupportedQuotaTip({ id, anchor, providerId, name, note }: {
     const element = cardRef.current;
     const win = getOwnerWindow(element) ?? getOwnerWindow(anchor);
     if (element === null || !win || !anchor.isConnected) return;
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(element);
     const rect = anchor.getBoundingClientRect();
     const width = element.offsetWidth;
     const height = element.offsetHeight;
     const center = rect.left + rect.width / 2;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, win.innerWidth - width - VIEWPORT_MARGIN));
+    const winLeft = Math.max(area.left + VIEWPORT_MARGIN, Math.min(center - width / 2, area.right - width - VIEWPORT_MARGIN));
     const aboveTop = rect.top - HOVER_GAP - height;
-    const below = aboveTop < VIEWPORT_MARGIN;
-    const top = below ? Math.min(rect.bottom + HOVER_GAP, win.innerHeight - height - VIEWPORT_MARGIN) : aboveTop;
-    const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - left, width - HOVER_ARROW_INSET));
-    element.style.setProperty("--quota-hover-x", `${Math.round(left)}px`);
-    element.style.setProperty("--quota-hover-y", `${Math.round(top)}px`);
+    const below = aboveTop < area.top + VIEWPORT_MARGIN;
+    const winTop = below ? Math.min(rect.bottom + HOVER_GAP, area.bottom - height - VIEWPORT_MARGIN) : aboveTop;
+    const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - winLeft, width - HOVER_ARROW_INSET));
+    element.style.setProperty("--quota-hover-x", `${Math.round(winLeft - origin.x)}px`);
+    element.style.setProperty("--quota-hover-y", `${Math.round(winTop - origin.y)}px`);
     element.style.setProperty("--quota-hover-arrow-x", `${Math.round(arrowX)}px`);
     setPlacement(below ? "below" : "above");
   }, [anchor]);
@@ -735,19 +743,21 @@ function QuotaHoverCard({
     const element = cardRef.current;
     const win = getOwnerWindow(element) ?? getOwnerWindow(anchor);
     if (element === null || !win || !anchor.isConnected) return;
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(element);
     const rect = anchor.getBoundingClientRect();
     const width = element.offsetWidth;
     const height = element.offsetHeight;
     const center = rect.left + rect.width / 2;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(center - width / 2, win.innerWidth - width - VIEWPORT_MARGIN));
+    const winLeft = Math.max(area.left + VIEWPORT_MARGIN, Math.min(center - width / 2, area.right - width - VIEWPORT_MARGIN));
     const aboveTop = rect.top - HOVER_GAP - height;
-    const below = aboveTop < VIEWPORT_MARGIN;
-    const top = below
-      ? Math.min(rect.bottom + HOVER_GAP, win.innerHeight - height - VIEWPORT_MARGIN)
+    const below = aboveTop < area.top + VIEWPORT_MARGIN;
+    const winTop = below
+      ? Math.min(rect.bottom + HOVER_GAP, area.bottom - height - VIEWPORT_MARGIN)
       : aboveTop;
-    const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - left, width - HOVER_ARROW_INSET));
-    element.style.setProperty("--quota-hover-x", `${Math.round(left)}px`);
-    element.style.setProperty("--quota-hover-y", `${Math.round(top)}px`);
+    const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - winLeft, width - HOVER_ARROW_INSET));
+    element.style.setProperty("--quota-hover-x", `${Math.round(winLeft - origin.x)}px`);
+    element.style.setProperty("--quota-hover-y", `${Math.round(winTop - origin.y)}px`);
     element.style.setProperty("--quota-hover-arrow-x", `${Math.round(arrowX)}px`);
     setPlacement(below ? "below" : "above");
   }, [anchor, reading.id, data, visible]);
@@ -960,13 +970,27 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
   const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
   const layerId = usePopupLayerId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const computePlacement = (anchor: HTMLElement, win: Window): { readonly key: string; readonly placement: PopoverPlacement } => {
+    const rect = measurePopoverAnchor(anchor, inCapsule);
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(popoverRef.current ?? getConsoleAreaPopupRoot());
+    const localAnchor = {
+      left: rect.left - area.left,
+      top: rect.top - area.top,
+      bottom: rect.bottom - area.top,
+      width: rect.width,
+    };
+    const placed = placePopover(localAnchor, { width: area.width, height: area.height }, "end");
+    return {
+      key: `${rect.left},${rect.top},${rect.width},${rect.height},${area.left},${area.top},${area.width},${area.height},${origin.x},${origin.y}`,
+      placement: { ...placed, left: placed.left + area.left - origin.x },
+    };
+  };
   // 첫 렌더부터 자리를 갖고 선다 — 숨은 채로 한 번 그리면 열자마자 주는 포커스가 그 상자에 앉지 못한다.
   const [placement, setPlacement] = useState<PopoverPlacement | null>(() => {
     const anchor = placementAnchorRef.current ?? anchorRef.current;
     const win = getOwnerWindow(anchor);
-    return anchor === null || win === null
-      ? null
-      : placePopover(measurePopoverAnchor(anchor, inCapsule), { width: win.innerWidth, height: win.innerHeight }, "end");
+    return anchor === null || win === null ? null : computePlacement(anchor, win).placement;
   });
   const labelId = `${id}-title`;
   const closeRef = useRef(onClose);
@@ -977,15 +1001,14 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
     const win = getOwnerWindow(anchor);
     if (!anchor || !win) return;
     // 요약은 크기가 그대로인 채 자리만 옮겨 갈 수 있다. 창 크기·요약 크기 신호로는 그 이동을 듣지 못하므로,
-    // 열려 있는 동안만 프레임마다 닻 상자와 뷰포트를 비교해 달라졌을 때만 다시 잡는다.
+    // 열려 있는 동안만 프레임마다 닻 상자와 Console 영역을 비교해 달라졌을 때만 다시 잡는다.
     let last = "";
     let frame = 0;
     const track = () => {
-      const rect = measurePopoverAnchor(anchor, inCapsule);
-      const key = `${rect.left},${rect.top},${rect.width},${rect.height},${win.innerWidth},${win.innerHeight}`;
-      if (key !== last) {
-        last = key;
-        setPlacement(placePopover(rect, { width: win.innerWidth, height: win.innerHeight }, "end"));
+      const next = computePlacement(anchor, win);
+      if (next.key !== last) {
+        last = next.key;
+        setPlacement(next.placement);
       }
       frame = win.requestAnimationFrame(track);
     };

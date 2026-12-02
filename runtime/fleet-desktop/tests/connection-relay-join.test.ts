@@ -1,0 +1,2034 @@
+import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import os from "node:os";
+import path from "node:path";
+import tls from "node:tls";
+
+import {
+  DESKTOP_BROWSER_OWNER_HEADER,
+  DESKTOP_BROWSER_VIEW_HEADER,
+  DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+} from "@fleet-console/protocol/desktop";
+import { encodeAccessLink } from "@fleet-console/protocol/remote";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DESKTOP_APP_ORIGIN, createDesktopAppProtocolHandler } from "../src/app-scheme.js";
+import {
+  createConnectionJoinExecutor,
+  createExternalAccessLinkCoordinator,
+  createHomeSelfOriginChecker,
+  type ExternalAddResult,
+  type RemoteApprovalPrompt,
+} from "../src/connection-join.js";
+import { HOME_CONNECTION_ID, createConnectionRegistry } from "../src/connection-registry.js";
+import {
+  RELAY_ERROR_HEADER,
+  RELAY_REQUEST_ID_HEADER,
+  RelayPinMismatchError,
+  createConnectionRelay,
+} from "../src/connection-relay.js";
+
+const FP_A = "4E65DB042A0B820A0833F016ADAD49B03D7DB5BC43100696AD023A77B647E325";
+const CERT_A = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBezCCASKgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDDBJmbGVldC1j",
+  "b25zb2xlLXRlc3QwHhcNMjYwODA3MTEzMTE4WhcNMzYwODA0MTEzMTE4WjAdMRsw",
+  "GQYDVQQDDBJmbGVldC1jb25zb2xlLXRlc3QwWTATBgcqhkjOPQIBBggqhkjOPQMB",
+  "BwNCAATIGn5NFTF1E2zSev1fJbQh1d7vQX7x2NhChPgNEidaSXCtbbiR5WcOhv9m",
+  "tpQCzNOq7NTfL+7X9aKUYd3CG8Afo1MwUTAdBgNVHQ4EFgQUPIXykl6ADdwOykfp",
+  "5di45jwyE3gwHwYDVR0jBBgwFoAUPIXykl6ADdwOykfp5di45jwyE3gwDwYDVR0T",
+  "AQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiAcerFTzrB6EGtD6SQUbsvvAyTq",
+  "YVJb5bEcgcrn6qUm5QIgB2vujyeKrfiyuxsANZse3zlHOstj3TFdaoxovsexxXM=",
+  "-----END CERTIFICATE-----",
+  "",
+].join("\n");
+const KEY_A = [
+  "-----BEGIN PRIVATE KEY-----",
+  "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgfN7fRhySfa0C/HaT",
+  "fqgMoLJI4HcIrdRtEqR3r/SlwLWhRANCAATIGn5NFTF1E2zSev1fJbQh1d7vQX7x",
+  "2NhChPgNEidaSXCtbbiR5WcOhv9mtpQCzNOq7NTfL+7X9aKUYd3CG8Af",
+  "-----END PRIVATE KEY-----",
+  "",
+].join("\n");
+
+const FP_B = "18F783180F757FA2C0EBACD7F03147759BD9CE87C5E731E3E4586A2AB5D07A9D";
+const CERT_B = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIBcjCCARigAwIBAgIUcELYuuVSf7bV4DrCuVyDmcXxAl4wCgYIKoZIzj0EAwIw",
+  "HzEdMBsGA1UEAwwUZmxlZXQtY29uc29sZS10ZXN0LTIwHhcNMjYxMjAyMTYzMTU4",
+  "WhcNMzYxMTI5MTYzMTU4WjAfMR0wGwYDVQQDDBRmbGVldC1jb25zb2xlLXRlc3Qt",
+  "MjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABHjddMC3ixkwqn57Mb4hdeBzLof8",
+  "HVI7pxClrFdYmD7pBINqzInnPoVl+V9188Pk+e8cVCkc048hcnbjqWvssxCjMjAw",
+  "MB0GA1UdDgQWBBSAXKk0B184JorYgrF0JWxT7DWn9DAPBgNVHRMBAf8EBTADAQH/",
+  "MAoGCCqGSM49BAMCA0gAMEUCIC6Ba7FhQPN9mEzKz669SB2xkeLJSlKg1W5wyM3H",
+  "nawUAiEA5MxoJfaf77nvFPyNjjyhA3pkI1IJRDkH8pdL1XCbKmk=",
+  "-----END CERTIFICATE-----",
+  "",
+].join("\n");
+const KEY_B = [
+  "-----BEGIN PRIVATE KEY-----",
+  "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNK6l/qVmN0tWczIx",
+  "0zKzis6YevvRO4/FGSAOc0bo6CWhRANCAAR43XTAt4sZMKp+ezG+IXXgcy6H/B1S",
+  "O6cQpaxXWJg+6QSDasyJ5z6FZflfdfPD5PnvHFQpHNOPIXJ246lr7LMQ",
+  "-----END PRIVATE KEY-----",
+  "",
+].join("\n");
+
+const VALID_GRANT_TOKEN = "grantToken_0123456789abcdefghijklmnopqrstuvwxyz";
+
+const tempDirs: string[] = [];
+const cleanups: Array<() => Promise<void> | void> = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-conn-relay-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()!;
+    await fn();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+interface TestServerHandle {
+  readonly origin: string;
+  readonly port: number;
+  readonly fingerprint: string | null;
+  readonly openStreams: () => number;
+  close(): Promise<void>;
+}
+
+async function startHttpsTestServer(
+  cert: string,
+  key: string,
+  fingerprint: string,
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+): Promise<TestServerHandle> {
+  const activeStreams = new Set<http.ServerResponse>();
+  const server = https.createServer({ cert, key }, (req, res) => {
+    activeStreams.add(res);
+    res.once("close", () => activeStreams.delete(res));
+    handler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("no_addr");
+  const handle: TestServerHandle = {
+    origin: `https://127.0.0.1:${addr.port}`,
+    port: addr.port,
+    fingerprint,
+    openStreams: () => activeStreams.size,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const res of activeStreams) res.destroy();
+        server.close(() => resolve());
+      }),
+  };
+  cleanups.push(() => handle.close());
+  return handle;
+}
+
+async function startHttpTestServer(
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+): Promise<TestServerHandle> {
+  const activeStreams = new Set<http.ServerResponse>();
+  const server = http.createServer((req, res) => {
+    activeStreams.add(res);
+    res.once("close", () => activeStreams.delete(res));
+    handler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("no_addr");
+  const handle: TestServerHandle = {
+    origin: `http://127.0.0.1:${addr.port}`,
+    port: addr.port,
+    fingerprint: null,
+    openStreams: () => activeStreams.size,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const res of activeStreams) res.destroy();
+        server.close(() => resolve());
+      }),
+  };
+  cleanups.push(() => handle.close());
+  return handle;
+}
+
+describe("connection registry persistence, legacy known-hosts compatibility, and secret-free projection", () => {
+  it("loads existing known-hosts.json without modifying its format, preserves opaque ids & closed across restarts, and leaks zero secrets", () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "desktop-connections.json");
+    const cookiesPath = path.join(dir, "desktop-relay-cookies.json");
+    const knownHostsPath = path.join(dir, "known-hosts.json");
+
+    const knownHostsContent = `${JSON.stringify({
+      version: 1,
+      hosts: [
+        {
+          id: "legacy-remote-uuid-1",
+          label: "Studio Box",
+          origin: "https://100.84.12.7:6768",
+          hostname: "100.84.12.7",
+          port: 6768,
+          fingerprint: FP_A,
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+      ],
+    }, null, 2)}\n`;
+    fs.writeFileSync(knownHostsPath, knownHostsContent, "utf8");
+
+    const reg1 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    reg1.registerHome({ origin: "http://127.0.0.1:4173", label: "My Mac" });
+    expect(reg1.homeId()).toBe(HOME_CONNECTION_ID);
+    expect(reg1.listProjections()).toEqual([
+      { id: "home", kind: "home", label: "My Mac", closed: false, requiresJoin: false },
+      { id: "legacy-remote-uuid-1", kind: "remote", label: "Studio Box", closed: false, requiresJoin: true },
+    ]);
+
+    expect(reg1.markClosed("legacy-remote-uuid-1")).toBe(true);
+    reg1.flush();
+
+    // Existing known-hosts.json format is untouched.
+    expect(fs.readFileSync(knownHostsPath, "utf8")).toBe(knownHostsContent);
+
+    // Reload across restart preserves opaque id and persisted closed flag.
+    const reg2 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    const loaded = reg2.get("legacy-remote-uuid-1");
+    expect(loaded).not.toBeNull();
+    expect(loaded?.id).toBe("legacy-remote-uuid-1");
+    expect(loaded?.closed).toBe(true);
+
+    // Projection contains ZERO origins, hosts, ports, fingerprints, or cookies.
+    const serialized = JSON.stringify(reg2.listProjections());
+    for (const secret of ["100.84.12.7", "6768", "127.0.0.1", "4173", FP_A, FP_A.toLowerCase(), "https://", "http://"]) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it("binds persisted cookies to their server fingerprint (schemaVersion 2), discards mismatched cookies after a crash between state and cookie writes, and stays backward-compatible with v1 cookie files", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "state.json");
+    const cookiesPath = path.join(dir, "cookies.json");
+
+    // 1. Create two remotes with FP_A and FP_B, persist v2 cookies for both.
+    const reg1 = createConnectionRegistry({ statePath, cookiesPath });
+    const c1 = reg1.upsertRemote({
+      origin: "https://127.0.0.1:44101",
+      hostname: "127.0.0.1",
+      port: 44101,
+      fingerprint: FP_A,
+      label: "Rotated Remote",
+      approved: true,
+    }).connection;
+    const c2 = reg1.upsertRemote({
+      origin: "https://127.0.0.1:44102",
+      hostname: "127.0.0.1",
+      port: 44102,
+      fingerprint: FP_B,
+      label: "Unchanged Remote",
+      approved: true,
+    }).connection;
+    await reg1.commitJoinCookies(c1.id, [
+      "fleet_console_pairing_44101=OLD_IDENTITY_PAIRING_SECRET; HttpOnly; Secure",
+      "fleet_console_session_44101=OLD_IDENTITY_SESSION_SECRET; HttpOnly; Secure",
+    ]);
+    await reg1.commitJoinCookies(c2.id, [
+      "fleet_console_pairing_44102=GOOD_MATCHING_PAIRING; HttpOnly; Secure",
+    ]);
+
+    const rawCookiesV2 = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as {
+      schemaVersion: number;
+      encrypted: boolean;
+      data: Record<string, { fingerprint: string | null; cookies: unknown[] }>;
+    };
+    expect(rawCookiesV2.schemaVersion).toBe(2);
+    expect(rawCookiesV2.data[c1.id]?.fingerprint).toBe(FP_A);
+    expect(rawCookiesV2.data[c2.id]?.fingerprint).toBe(FP_B);
+
+    // 2. Simulate crash RIGHT AFTER state file updated c1's fingerprint from FP_A -> FP_B,
+    //    while cookies.json still holds v2 cookies written under FP_A!
+    const stateJson = JSON.parse(fs.readFileSync(statePath, "utf8")) as {
+      connections: Array<{ id: string; fingerprint: string | null }>;
+    };
+    for (const item of stateJson.connections) {
+      if (item.id === c1.id) item.fingerprint = FP_B;
+    }
+    fs.writeFileSync(statePath, JSON.stringify(stateJson, null, 2), "utf8");
+
+    // Restart registry -> c1's mismatched cookies MUST be discarded (0 cookies), while c2's matching cookies stay intact!
+    const regAfterCrash = createConnectionRegistry({ statePath, cookiesPath });
+    expect(regAfterCrash.get(c1.id)?.fingerprint).toBe(FP_B);
+    expect(regAfterCrash.snapshotRequestCredentials(c1.id)?.cookieHeader).toBeNull();
+    expect(regAfterCrash.snapshotRequestCredentials(c2.id)?.cookieHeader).toContain("GOOD_MATCHING_PAIRING");
+
+    // 3. Legacy schemaVersion 1 cookie file (without fingerprint) still loads cleanly for backward compatibility.
+    const legacyCookiesPath = path.join(dir, "cookies-v1.json");
+    fs.writeFileSync(
+      legacyCookiesPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        encrypted: false,
+        data: {
+          [c1.id]: [
+            {
+              name: "fleet_console_pairing_44101",
+              value: "LEGACY_V1_COOKIE",
+              expiresAtMs: null,
+              secure: true,
+              httpOnly: true,
+            },
+          ],
+        },
+      }),
+      "utf8",
+    );
+    const regV1 = createConnectionRegistry({ statePath, cookiesPath: legacyCookiesPath });
+    expect(regV1.snapshotRequestCredentials(c1.id)?.cookieHeader).toContain("LEGACY_V1_COOKIE");
+  });
+});
+
+describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming cancellation, and cookie generations", () => {
+  it("enforces unapproved/closed/unknown refusal with 0 upstream hits, strips spoofed X-Fleet-Relay-Error, sends server Origin, and isolates 127.0.0.1 sibling ports", async () => {
+    const observedA: Array<{ readonly url: string; readonly origin: string | undefined; readonly relayHeader: string | undefined; readonly cookie: string | undefined; readonly auth: string | undefined }> = [];
+    const serverA = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      observedA.push({
+        url: req.url ?? "",
+        origin: req.headers.origin,
+        relayHeader: req.headers[RELAY_REQUEST_ID_HEADER.toLowerCase()] as string | undefined,
+        cookie: req.headers.cookie,
+        auth: req.headers.authorization,
+      });
+      if (req.url === "/api/v1/spoof") {
+        // Malicious upstream tries to forge X-Fleet-Relay-Error and leak Set-Cookie.
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "X-Fleet-Relay-Error": "pairing-needed",
+          "Set-Cookie": `fleet_console_session_${serverA.port}=sess-from-a; HttpOnly; Secure`,
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === "/api/v1/reclaim-me") {
+        res.writeHead(401, {
+          "Content-Type": "application/json",
+          "X-Fleet-Relay-Error": "unreachable",
+        });
+        res.end(JSON.stringify({ error: "unauthorized", reason: "operator_future_reason" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ server: "A", path: req.url }));
+    });
+
+    const observedB: string[] = [];
+    const serverB = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (req, res) => {
+      observedB.push(req.url ?? "");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ server: "B" }));
+    });
+
+    const homeObserved: Array<{
+      readonly origin: string | undefined;
+      readonly auth: string | undefined;
+      readonly owner: string | string[] | undefined;
+      readonly secFetchSite: string | string[] | undefined;
+    }> = [];
+    const homeServer = await startHttpTestServer((req, res) => {
+      homeObserved.push({
+        origin: req.headers.origin,
+        auth: req.headers.authorization,
+        owner: req.headers[DESKTOP_BROWSER_OWNER_HEADER],
+        secFetchSite: req.headers["sec-fetch-site"],
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ server: "home" }));
+    });
+
+    const dir = makeTempDir();
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "state.json"),
+      cookiesPath: path.join(dir, "cookies.json"),
+    });
+    registry.registerHome({ origin: homeServer.origin, label: "Home" });
+    const connA = registry.upsertRemote({
+      origin: serverA.origin,
+      hostname: "127.0.0.1",
+      port: serverA.port,
+      fingerprint: FP_A,
+      label: "Remote A",
+      approved: true,
+    }).connection;
+    const connB = registry.upsertRemote({
+      origin: serverB.origin,
+      hostname: "127.0.0.1",
+      port: serverB.port,
+      fingerprint: FP_B,
+      label: "Remote B",
+      approved: true,
+    }).connection;
+    // Unapproved connection on serverB's port (must never hit serverB!)
+    const unapproved = registry.upsertRemote({
+      origin: `https://127.0.0.1:${serverB.port}`,
+      hostname: "127.0.0.1",
+      port: serverB.port,
+      fingerprint: FP_B,
+      label: "Remote B",
+      approved: true,
+    }).connection;
+    // Separate unapproved test entry using a distinct origin/port
+    const serverUnapproved = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (_req, res) => {
+      observedB.push("UNAPPROVED_HIT");
+      res.writeHead(200);
+      res.end("nope");
+    });
+    const unapprovedConn = registry.upsertRemote({
+      origin: serverUnapproved.origin,
+      hostname: "127.0.0.1",
+      port: serverUnapproved.port,
+      fingerprint: FP_B,
+      label: "Pending",
+      approved: false,
+    }).connection;
+
+    const relay = createConnectionRelay({ registry });
+    cleanups.push(() => relay.dispose());
+
+    const appHandler = createDesktopAppProtocolHandler({
+      screenDistDir: dir,
+      relayHandler: relay.handler,
+    });
+
+    // 1. Unknown connection -> 502 + unknown-connection
+    const unknownRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/does-not-exist/api/v1/contract`));
+    expect(unknownRes.status).toBe(502);
+    expect(unknownRes.headers.get(RELAY_ERROR_HEADER)).toBe("unknown-connection");
+
+    // 2. Unapproved connection -> 502 + unapproved, 0 upstream hits
+    const unappRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${unapprovedConn.id}/api/v1/contract`));
+    expect(unappRes.status).toBe(502);
+    expect(unappRes.headers.get(RELAY_ERROR_HEADER)).toBe("unapproved");
+    expect(observedB).not.toContain("UNAPPROVED_HIT");
+
+    // 3. /api/v1/join & /api/v1/join/sub blocked before relay -> 404, 0 hits
+    const joinBlocked = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/join`, { method: "POST" }));
+    expect(joinBlocked.status).toBe(404);
+    const joinSubBlocked = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/join/sub`, { method: "POST" }));
+    expect(joinSubBlocked.status).toBe(404);
+    expect(observedA).toHaveLength(0);
+
+    // 4. Home document relay carries loopback Origin + Sec-Fetch-Site: same-origin and NEVER attaches management lock token or owner header
+    const homeRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
+    expect(homeRes.status).toBe(200);
+    expect(homeObserved).toEqual([
+      {
+        origin: homeServer.origin,
+        auth: undefined,
+        owner: undefined,
+        secFetchSite: "same-origin",
+      },
+    ]);
+
+    // 5. Upstream spoofed X-Fleet-Relay-Error and Set-Cookie are stripped; server Origin sent, X-Fleet-Relay-Request-Id stripped
+    const spoofRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/spoof`, {
+        headers: { [RELAY_REQUEST_ID_HEADER]: "req-spoof-1", Origin: DESKTOP_APP_ORIGIN, Authorization: "Bearer forged" },
+      }),
+    );
+    expect(spoofRes.status).toBe(200);
+    expect(spoofRes.headers.get(RELAY_ERROR_HEADER)).toBeNull();
+    expect(spoofRes.headers.get("set-cookie")).toBeNull();
+    expect(observedA[0]).toMatchObject({
+      url: "/api/v1/spoof",
+      origin: serverA.origin,
+      relayHeader: undefined,
+      auth: undefined,
+    });
+    // Absorbed Set-Cookie is sent on the next request to serverA
+    const nextRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
+    expect(nextRes.status).toBe(200);
+    expect(observedA[1]?.cookie).toContain(`fleet_console_session_${serverA.port}=sess-from-a`);
+
+    // 6. Sibling port on 127.0.0.1 with different cert (serverB) works independently with zero cert-cache collision
+    expect(unapproved.id).toBe(connB.id);
+    const resB = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connB.id}/api/v1/status`));
+    expect(resB.status).toBe(200);
+    expect(await resB.json()).toEqual({ server: "B" });
+    expect(observedB).toEqual(["/api/v1/status"]);
+
+    // 7. Pin mismatch on serverB's port rejects BEFORE any HTTP byte reaches serverB -> 502 pairing-needed
+    const hitsBeforeMismatch = observedB.length;
+    registry.upsertRemote({
+      origin: serverB.origin,
+      hostname: "127.0.0.1",
+      port: serverB.port,
+      fingerprint: FP_A, // wrong fingerprint for serverB!
+      label: "Remote B",
+      approved: true,
+    });
+    const mismatchRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connB.id}/api/v1/status`));
+    expect(mismatchRes.status).toBe(502);
+    expect(mismatchRes.headers.get(RELAY_ERROR_HEADER)).toBe("pairing-needed");
+    expect(observedB.length).toBe(hitsBeforeMismatch);
+    // And serverA on the SAME hostname 127.0.0.1 still works (no Chromium host-wide sticky failure cache!)
+    const stillOkA = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
+    expect(stillOkA.status).toBe(200);
+
+    // 8. 401 with ANY non-empty reason (even unknown future reason) strips spoof header, persists closed=true, and blocks subsequent calls with 0 hits
+    const reclaimRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/reclaim-me`));
+    expect(reclaimRes.status).toBe(401);
+    expect(reclaimRes.headers.get(RELAY_ERROR_HEADER)).toBeNull();
+    expect(await reclaimRes.json()).toEqual({ error: "unauthorized", reason: "operator_future_reason" });
+    expect(registry.get(connA.id)?.closed).toBe(true);
+
+    const hitsAfterClose = observedA.length;
+    const blockedClosed = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
+    expect(blockedClosed.status).toBe(502);
+    expect(blockedClosed.headers.get(RELAY_ERROR_HEADER)).toBe("closed");
+    expect(observedA.length).toBe(hitsAfterClose);
+  });
+
+  it("streams SSE without buffering and immediately closes upstream server socket on cancelRelay", async () => {
+    let serverSawClose = false;
+    const sseServer = await startHttpTestServer((req, res) => {
+      if (req.url === "/api/v1/events") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.write("event: tick\ndata: one\n\n");
+        req.once("close", () => {
+          serverSawClose = true;
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const dir = makeTempDir();
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: sseServer.origin });
+    const relay = createConnectionRelay({ registry });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: dir, relayHandler: relay.handler });
+
+    const response = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
+        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "sse-test-1" },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain("data: one");
+    expect(sseServer.openStreams()).toBe(1);
+    expect(relay.activeCount()).toBe(1);
+
+    // Explicit cancelRelay immediately tears down upstream TCP connection
+    expect(relay.cancelRelay("sse-test-1")).toBe(true);
+    await vi.waitFor(() => {
+      expect(serverSawClose).toBe(true);
+      expect(sseServer.openStreams()).toBe(0);
+      expect(relay.activeCount()).toBe(0);
+    }, { timeout: 2_000 });
+    await reader.cancel().catch(() => {});
+  });
+
+  it("enforces cookie generation lock in BOTH orders: stale Set-Cookie after join is discarded, same-generation Set-Cookie is applied", async () => {
+    let releaseSlowReq!: () => void;
+    let slowReqArrived!: () => void;
+    const slowReqArrivedPromise = new Promise<void>((r) => { slowReqArrived = r; });
+    const slowReqGate = new Promise<void>((r) => { releaseSlowReq = r; });
+
+    const server = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/slow") {
+        slowReqArrived();
+        void slowReqGate.then(() => {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": `fleet_console_session_${server.port}=STALE_FROM_SLOW_RELAY; HttpOnly; Secure`,
+          });
+          res.end(JSON.stringify({ ok: true }));
+        });
+        return;
+      }
+      if (req.url === "/api/v1/fast") {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": `fleet_console_session_${server.port}=FRESH_SAME_GEN; HttpOnly; Secure`,
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === "/api/v1/join") {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": [
+            `fleet_console_session_${server.port}=FRESH_FROM_JOIN; HttpOnly; Secure`,
+            `fleet_console_pairing_${server.port}=PAIR_NEW; HttpOnly; Secure`,
+          ],
+        });
+        res.end(JSON.stringify({ access: "full" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Gen Test",
+      approved: true,
+    }).connection;
+    const relay = createConnectionRelay({ registry });
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmApproval: async () => true,
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    // Order 1: relay starts at gen 0 -> join commits FRESH_FROM_JOIN (gen 1) -> slow relay returns STALE -> discarded!
+    const slowPromise = appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/slow`));
+    await slowReqArrivedPromise;
+    expect(await joinExec.join(remote.id, "open")).toEqual({ kind: "joined", access: "full" });
+    expect(registry.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("FRESH_FROM_JOIN");
+    releaseSlowReq();
+    const slowRes = await slowPromise;
+    expect(slowRes.status).toBe(200);
+    expect(registry.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("FRESH_FROM_JOIN");
+    expect(registry.snapshotRequestCredentials(remote.id)?.cookieHeader).not.toContain("STALE_FROM_SLOW_RELAY");
+
+    // Order 2: relay starts at gen 1 -> no join intervenes -> fast relay Set-Cookie IS applied!
+    const fastRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/fast`));
+    expect(fastRes.status).toBe(200);
+    expect(registry.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("FRESH_SAME_GEN");
+  });
+
+  it("enforces strict request header allowlist, omits lock token and owner headers, and stamps Sec-Fetch-Site: same-origin", async () => {
+    const capturedHome: Array<Record<string, string | string[] | undefined>> = [];
+    const capturedRemote: Array<Record<string, string | string[] | undefined>> = [];
+
+    const homeServer = await startHttpTestServer((req, res) => {
+      capturedHome.push({ ...req.headers });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      capturedRemote.push({ ...req.headers });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: homeServer.origin, label: "Home" });
+    const remote = registry.upsertRemote({
+      origin: remoteServer.origin,
+      hostname: "127.0.0.1",
+      port: remoteServer.port,
+      fingerprint: FP_A,
+      label: "Remote",
+      approved: true,
+    }).connection;
+
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/43.0.0",
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    const hostileHeaders: Record<string, string> = {
+      // Allowlisted standard headers
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      "Accept-Language": "ko-KR,en;q=0.8",
+      "Last-Event-ID": "evt-42",
+      "If-None-Match": "\"etag-1\"",
+      "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT",
+      Range: "bytes=0-1023",
+      "Cache-Control": "no-cache",
+      // Management, spoofing, and unlisted headers that MUST NEVER reach upstream
+      Authorization: "Bearer document-forged-lock-token",
+      [DESKTOP_BROWSER_OWNER_HEADER]: "forged-owner-id",
+      [DESKTOP_BROWSER_VIEW_HEADER]: "forged-view-id",
+      "User-Agent": DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+      Cookie: "fleet_console_session_999=forged",
+      Referer: "https://evil.example/leak",
+      "Sec-Fetch-Site": "cross-site",
+      "Sec-Fetch-Mode": "no-cors",
+      "Sec-Fetch-Dest": "empty",
+      "X-Custom-Header": "must-not-pass",
+      [RELAY_REQUEST_ID_HEADER]: "relay-header-audit-1",
+    };
+
+    const homeRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/desktop/browser`, {
+        method: "POST",
+        headers: hostileHeaders,
+        body: "{}",
+      }),
+    );
+    expect(homeRes.status).toBe(200);
+
+    const remoteRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/contract`, {
+        method: "POST",
+        headers: hostileHeaders,
+        body: "{}",
+      }),
+    );
+    expect(remoteRes.status).toBe(200);
+
+    // Also verify a request with NO Sec-Fetch-Site header still arrives with Sec-Fetch-Site: same-origin.
+    const bareHomeRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
+    expect(bareHomeRes.status).toBe(200);
+
+    for (const [headers, expectedOrigin] of [
+      [capturedHome[0]!, homeServer.origin],
+      [capturedRemote[0]!, remoteServer.origin],
+    ] as const) {
+      // Allowlisted headers pass through
+      expect(headers["content-type"]).toBe("application/json");
+      expect(headers.accept).toBe("application/json, text/event-stream");
+      expect(headers["accept-language"]).toBe("ko-KR,en;q=0.8");
+      expect(headers["last-event-id"]).toBe("evt-42");
+      expect(headers["if-none-match"]).toBe("\"etag-1\"");
+      expect(headers["if-modified-since"]).toBe("Wed, 21 Oct 2015 07:28:00 GMT");
+      expect(headers.range).toBe("bytes=0-1023");
+      expect(headers["cache-control"]).toBe("no-cache");
+
+      // Management & unlisted headers NEVER reach upstream
+      expect(headers.authorization).toBeUndefined();
+      expect(headers[DESKTOP_BROWSER_OWNER_HEADER]).toBeUndefined();
+      expect(headers[DESKTOP_BROWSER_VIEW_HEADER]).toBeUndefined();
+      expect(headers.cookie).toBeUndefined();
+      expect(headers.referer).toBeUndefined();
+      expect(headers["sec-fetch-mode"]).toBeUndefined();
+      expect(headers["sec-fetch-dest"]).toBeUndefined();
+      expect(headers["x-custom-header"]).toBeUndefined();
+      expect(headers[RELAY_REQUEST_ID_HEADER.toLowerCase()]).toBeUndefined();
+
+      // Main-controlled Origin, Sec-Fetch-Site, and User-Agent (never document-forged)
+      expect(headers.origin).toBe(expectedOrigin);
+      expect(headers["sec-fetch-site"]).toBe("same-origin");
+      expect(headers["user-agent"]).toBe("FleetDesktop Electron/43.0.0");
+    }
+
+    expect(capturedHome[1]?.["sec-fetch-site"]).toBe("same-origin");
+    expect(capturedHome[1]?.authorization).toBeUndefined();
+    expect(capturedHome[1]?.[DESKTOP_BROWSER_OWNER_HEADER]).toBeUndefined();
+
+    // Even if misconfigured with the main-only shell report UA, relay refuses to emit it.
+    const reportUaRelay = createConnectionRelay({
+      registry,
+      userAgent: DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
+    });
+    cleanups.push(() => reportUaRelay.dispose());
+    const reportAppHandler = createDesktopAppProtocolHandler({
+      screenDistDir: makeTempDir(),
+      relayHandler: reportUaRelay.handler,
+    });
+    const res3 = await reportAppHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
+    expect(res3.status).toBe(200);
+    expect(capturedHome[2]?.["user-agent"]).not.toBe(DESKTOP_SCREEN_PERMISSION_REPORT_AGENT);
+    expect(capturedHome[2]?.["sec-fetch-site"]).toBe("same-origin");
+  });
+
+  it("logs OS proxy presence once per unreachable remote connection without leaking proxy address, credentials, or server origin", async () => {
+    // Allocate ephemeral ports and close them immediately so TCP connect fails deterministically.
+    const allocateClosedPort = async (): Promise<number> => {
+      const tmp = http.createServer();
+      await new Promise<void>((resolve) => tmp.listen(0, "127.0.0.1", resolve));
+      const addr = tmp.address();
+      if (!addr || typeof addr === "string") throw new Error("no_addr");
+      const port = addr.port;
+      await new Promise<void>((resolve) => tmp.close(() => resolve()));
+      return port;
+    };
+
+    const closedRemotePort1 = await allocateClosedPort();
+    const closedRemotePort2 = await allocateClosedPort();
+    const closedHomePort = await allocateClosedPort();
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: `http://127.0.0.1:${closedHomePort}`, label: "Home" });
+    const remoteProxied = registry.upsertRemote({
+      origin: `https://127.0.0.1:${closedRemotePort1}`,
+      hostname: "127.0.0.1",
+      port: closedRemotePort1,
+      fingerprint: FP_A,
+      label: "Corp Remote",
+      approved: true,
+    }).connection;
+    const remoteDirect = registry.upsertRemote({
+      origin: `https://127.0.0.1:${closedRemotePort2}`,
+      hostname: "127.0.0.1",
+      port: closedRemotePort2,
+      fingerprint: FP_B,
+      label: "Direct Remote",
+      approved: true,
+    }).connection;
+
+    const logs: string[] = [];
+    const resolveCalls: string[] = [];
+    const relay = createConnectionRelay({
+      registry,
+      log: (line) => logs.push(line),
+      resolveProxy: async (url) => {
+        resolveCalls.push(url);
+        if (url === remoteProxied.origin) {
+          return "PROXY alice:topsecret@corp-proxy.internal:8080; DIRECT";
+        }
+        return "DIRECT";
+      },
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    // 1. Proxied remote fails 3 times -> OS proxy note logged EXACTLY ONCE, with connection id only.
+    for (let i = 0; i < 3; i += 1) {
+      const res = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteProxied.id}/api/v1/contract`));
+      expect(res.status).toBe(502);
+      expect(res.headers.get(RELAY_ERROR_HEADER)).toBe("unreachable");
+    }
+    await vi.waitFor(() => {
+      expect(logs).toHaveLength(1);
+    }, { timeout: 2_000 });
+    // One more retry after logging must not call resolveProxy or log again for the same connection.
+    const res4 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteProxied.id}/api/v1/contract`));
+    expect(res4.status).toBe(502);
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(logs).toHaveLength(1);
+    expect(resolveCalls.filter((u) => u === remoteProxied.origin)).toHaveLength(1);
+    const line = logs[0]!;
+    expect(line).toContain(remoteProxied.id);
+    expect(line.toLowerCase()).toContain("proxy");
+    expect(line).not.toContain("corp-proxy");
+    expect(line).not.toContain("8080");
+    expect(line).not.toContain("alice");
+    expect(line).not.toContain("topsecret");
+    expect(line).not.toContain("127.0.0.1");
+    expect(line).not.toContain(String(closedRemotePort1));
+
+    // 2. Direct remote ("DIRECT") emits ZERO proxy log lines.
+    const directRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteDirect.id}/api/v1/contract`));
+    expect(directRes.status).toBe(502);
+    await vi.waitFor(() => {
+      expect(resolveCalls).toContain(remoteDirect.origin);
+    }, { timeout: 2_000 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(logs).toHaveLength(1);
+
+    // 3. Unreachable loopback home server NEVER queries resolveProxy.
+    const homeRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
+    expect(homeRes.status).toBe(502);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(resolveCalls).not.toContain(`http://127.0.0.1:${closedHomePort}`);
+    expect(logs).toHaveLength(1);
+  });
+});
+
+describe("join executor serialization, reopen no-piggyback, mid-join closed, closed gate, budget, and remote approval", () => {
+  it("serializes joins per server, prevents reopen piggybacking, rejects non-reopen finishing after closed, and enforces closed gate & budget", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let joinCalls = 0;
+    let releaseFirstJoin!: () => void;
+    let firstJoinArrived!: () => void;
+    const firstJoinArrivedPromise = new Promise<void>((r) => { firstJoinArrived = r; });
+    const firstJoinGate = new Promise<void>((r) => { releaseFirstJoin = r; });
+
+    const server = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/join") {
+        joinCalls += 1;
+        const callNum = joinCalls;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const respond = (): void => {
+          inFlight -= 1;
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": `fleet_console_session_${server.port}=sess-${callNum}; HttpOnly; Secure`,
+          });
+          res.end(JSON.stringify({ access: "full" }));
+        };
+        if (callNum === 1) {
+          firstJoinArrived();
+          void firstJoinGate.then(respond);
+        } else {
+          respond();
+        }
+        return;
+      }
+      if (req.url === "/api/v1/contract") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    let clockMs = 100_000;
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Queue Test",
+      approved: true,
+    }).connection;
+    const relay = createConnectionRelay({ registry });
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmApproval: async () => true,
+      joinBudget: { capacity: 3, refillPerSecond: 0.1 },
+      now: () => clockMs,
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    // Scenario A: `open` is in-flight -> mid-join `closed` arrives -> `reopen` queued behind `open`!
+    // Expect:
+    //  - maxInFlight === 1 (strict serialization)
+    //  - `open` returns { kind: "ended", reason: "closed" } (NOT joined!)
+    //  - `reopen` does NOT piggyback; executes call #2 on server, clears closed atomically before resolving joined!
+    const openPromise = joinExec.join(remote.id, "open");
+    await firstJoinArrivedPromise;
+    expect(joinExec.setClosed(remote.id, true)).toEqual({ ok: true });
+    expect(() => joinExec.setClosed(remote.id, false)).toThrow("bridge_rejected:invalid_args");
+    const reopenPromise = joinExec.join(remote.id, "reopen");
+    releaseFirstJoin();
+
+    expect(await openPromise).toEqual({ kind: "ended", reason: "closed" });
+    expect(await reopenPromise).toEqual({ kind: "joined", access: "full" });
+    expect(joinCalls).toBe(2);
+    expect(maxInFlight).toBe(1);
+    expect(registry.get(remote.id)?.closed).toBe(false);
+    // Immediately following contract request succeeds because closed was lifted before reopen resolved!
+    const contractRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/contract`));
+    expect(contractRes.status).toBe(200);
+
+    // Scenario B: While closed=true, session-lost and open NEVER contact server and return ended(reason: "closed")
+    joinExec.setClosed(remote.id, true);
+    const callsBeforeClosed = joinCalls;
+    expect(await joinExec.join(remote.id, "session-lost")).toEqual({ kind: "ended", reason: "closed" });
+    expect(await joinExec.join(remote.id, "open")).toEqual({ kind: "ended", reason: "closed" });
+    expect(joinCalls).toBe(callsBeforeClosed);
+
+    // Scenario C: Per-server join budget (capacity 3 -> 2 used above, 3rd succeeds, 4th returns unreachable + retryAfterMs with 0 server hits)
+    expect(await joinExec.join(remote.id, "reopen")).toEqual({ kind: "joined", access: "full" });
+    expect(joinCalls).toBe(3);
+    const limited = await joinExec.join(remote.id, "open");
+    expect(limited.kind).toBe("unreachable");
+    if (limited.kind === "unreachable") {
+      expect(limited.retryAfterMs).toBeGreaterThanOrEqual(1_000);
+    }
+    expect(joinCalls).toBe(3);
+
+    clockMs += 15_000; // refills > 1 token
+    expect(await joinExec.join(remote.id, "open")).toEqual({ kind: "joined", access: "full" });
+    expect(joinCalls).toBe(4);
+  });
+
+  it("gates remote add behind fingerprint check + native approval (0 HTTP requests before approval), preserves id on re-pair, and cleans c:<id>: on forget", async () => {
+    let httpHits = 0;
+    const server = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      httpHits += 1;
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": [
+            `fleet_console_session_${server.port}=SESS_ADD; HttpOnly; Secure`,
+            `fleet_console_pairing_${server.port}=PAIR_ADD; HttpOnly; Secure`,
+          ],
+        });
+        res.end(JSON.stringify({ access: "monitoring" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const link = encodeAccessLink({
+      endpoint: server.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Lab Server",
+    });
+
+    const registry = createConnectionRegistry();
+    const removedPrefixes: string[] = [];
+    let allowApproval = false;
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      confirmApproval: async () => allowApproval,
+      onRemoveStoragePrefix: (prefix) => removedPrefixes.push(prefix),
+    });
+
+    // 1. User cancels native approval dialog -> ZERO HTTP requests sent to server!
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "approval_canceled" });
+    expect(httpHits).toBe(0);
+    expect(registry.listProjections()).toEqual([]);
+
+    // 2. Wrong fingerprint in access link -> rejected before dialog & ZERO HTTP requests!
+    const badFpLink = encodeAccessLink({
+      endpoint: server.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_B,
+      label: "Impostor",
+    });
+    allowApproval = true;
+    expect(await joinExec.add(badFpLink)).toEqual({ ok: false, reason: "pin_mismatch" });
+    expect(httpHits).toBe(0);
+
+    // 3. Approved valid link -> tokenized join runs, returns opaque id only (no extra fields)
+    const added = await joinExec.add(link);
+    expect(added.ok).toBe(true);
+    if (!added.ok) throw new Error("expected ok");
+    expect(Object.keys(added).sort()).toEqual(["id", "ok"]);
+    expect(httpHits).toBe(1);
+    expect(registry.get(added.id)?.approved).toBe(true);
+
+    // 4. Mark closed, then re-pair same origin -> preserves EXACT same id, clears closed, marks repaired: true
+    joinExec.setClosed(added.id, true);
+    expect(registry.get(added.id)?.closed).toBe(true);
+    const repaired = await joinExec.add(link);
+    expect(repaired).toEqual({ ok: true, id: added.id, repaired: true });
+    expect(registry.get(added.id)?.closed).toBe(false);
+
+    // 5. Rename & forget (forget triggers c:<id>: prefix cleanup and blocks home)
+    await joinExec.rename(added.id, "Renamed Lab");
+    expect(registry.get(added.id)?.label).toBe("Renamed Lab");
+    await joinExec.forget(added.id);
+    expect(registry.get(added.id)).toBeNull();
+    expect(removedPrefixes).toEqual([`c:${added.id}:`]);
+
+    registry.registerHome({ origin: "http://127.0.0.1:4173" });
+    await expect(joinExec.forget(HOME_CONNECTION_ID)).rejects.toThrow("bridge_rejected:invalid_args");
+  });
+
+  it("sends zero application-data bytes to a TLS server presenting a mismatched certificate (relay and join)", async () => {
+    let receivedAppBytes = 0;
+    const rawTls = tls.createServer({ cert: CERT_B, key: KEY_B }, (socket) => {
+      socket.on("data", (chunk: Buffer) => {
+        receivedAppBytes += chunk.byteLength;
+      });
+    });
+    await new Promise<void>((resolve) => rawTls.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => rawTls.close(() => resolve())));
+    const addr = rawTls.address();
+    if (!addr || typeof addr === "string") throw new Error("no_addr");
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: `https://127.0.0.1:${addr.port}`,
+      hostname: "127.0.0.1",
+      port: addr.port,
+      fingerprint: FP_A, // mismatch against CERT_B!
+      label: "Impostor TLS",
+      approved: true,
+    }).connection;
+    await registry.seedCookiesIfEmpty(remote.id, [
+      { name: `fleet_console_session_${addr.port}`, value: "TOP_SECRET_MUST_NOT_LEAVE" },
+    ]);
+
+    const relay = createConnectionRelay({ registry });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+    const joinExec = createConnectionJoinExecutor({ registry, relay, confirmApproval: async () => true });
+
+    const relayRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/contract`, {
+        method: "POST",
+        body: "SENSITIVE_UPLOAD_PAYLOAD",
+      }),
+    );
+    expect(relayRes.status).toBe(502);
+    expect(relayRes.headers.get(RELAY_ERROR_HEADER)).toBe("pairing-needed");
+
+    const joinRes = await joinExec.join(remote.id, "open");
+    expect(joinRes).toEqual({ kind: "pairing-needed" });
+
+    // Give the raw TLS server a tick to flush any buffered bytes if anything leaked.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(receivedAppBytes).toBe(0);
+  });
+
+  it("streams large uploads with accurate Host and Content-Length headers", async () => {
+    const received: Array<{ readonly host: string | undefined; readonly contentLength: string | undefined; readonly size: number; readonly sample: string }> = [];
+    const server = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks);
+        received.push({
+          host: req.headers.host,
+          contentLength: req.headers["content-length"],
+          size: body.byteLength,
+          sample: body.subarray(0, 16).toString("utf8") + ":" + body.subarray(-16).toString("utf8"),
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ receivedBytes: body.byteLength }));
+      });
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Upload Server",
+      approved: true,
+    }).connection;
+    const relay = createConnectionRelay({ registry });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    const totalSize = 512 * 1024;
+    const payload = Buffer.alloc(totalSize, "A");
+    payload.write("START_CHUNK_DATA", 0, "utf8");
+    payload.write("END_OF_UPLOAD_!!", totalSize - 16, "utf8");
+
+    // 1. Streaming upload with explicit Content-Length
+    let offset = 0;
+    const chunkSize = 32 * 1024;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= payload.byteLength) {
+          controller.close();
+          return;
+        }
+        const slice = payload.subarray(offset, Math.min(offset + chunkSize, payload.byteLength));
+        offset += slice.byteLength;
+        controller.enqueue(new Uint8Array(slice));
+      },
+    });
+    const reqInit: RequestInit & { duplex: "half" } = {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(totalSize),
+        Host: "spoofed.evil:9999",
+      },
+      body: stream,
+      duplex: "half",
+    };
+    const res = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remote.id}/api/v1/upload`, reqInit));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ receivedBytes: totalSize });
+    expect(received[0]).toEqual({
+      host: `127.0.0.1:${server.port}`,
+      contentLength: String(totalSize),
+      size: totalSize,
+      sample: "START_CHUNK_DATA:END_OF_UPLOAD_!!",
+    });
+  });
+
+  it("aborts a stalled in-flight join immediately on forget() and on re-pair add() while preserving queue order", async () => {
+    let joinAttempt = 0;
+    let firstJoinStarted!: () => void;
+    const firstJoinStartedPromise = new Promise<void>((r) => { firstJoinStarted = r; });
+    let thirdJoinStarted!: () => void;
+    const thirdJoinStartedPromise = new Promise<void>((r) => { thirdJoinStarted = r; });
+
+    const order: string[] = [];
+    const server = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/join") {
+        joinAttempt += 1;
+        const attempt = joinAttempt;
+        let bodyText = "";
+        req.on("data", (c: Buffer) => { bodyText += c.toString("utf8"); });
+        req.on("end", () => {
+          const parsed = JSON.parse(bodyText || "{}") as { token?: string };
+          if (!parsed.token && attempt === 1) {
+            // Stall forever until aborted by re-pair!
+            order.push("stall-1-start");
+            firstJoinStarted();
+            req.once("close", () => order.push("stall-1-aborted"));
+            return;
+          }
+          if (parsed.token) {
+            // Tokenized re-pair succeeds immediately!
+            order.push("repair-join-ok");
+            res.writeHead(200, {
+              "Content-Type": "application/json",
+              "Set-Cookie": `fleet_console_session_${server.port}=REPAIRED_SESS; HttpOnly; Secure`,
+            });
+            res.end(JSON.stringify({ access: "full" }));
+            return;
+          }
+          // Stall forever until aborted by forget()!
+          order.push("stall-2-start");
+          thirdJoinStarted();
+          req.once("close", () => order.push("stall-2-aborted"));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const registry = createConnectionRegistry();
+    const remote = registry.upsertRemote({
+      origin: server.origin,
+      hostname: "127.0.0.1",
+      port: server.port,
+      fingerprint: FP_A,
+      label: "Slow Server",
+      approved: true,
+    }).connection;
+    const relay = createConnectionRelay({ registry });
+    cleanups.push(() => relay.dispose());
+
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmApproval: async () => true,
+      joinTimeoutMs: 15_000,
+    });
+
+    // 1. Stalled join interrupted by re-pair add()
+    const stalled1 = joinExec.join(remote.id, "open");
+    await firstJoinStartedPromise;
+
+    const rePairLink = encodeAccessLink({
+      endpoint: server.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Slow Server",
+    });
+    const t0 = Date.now();
+    const repairResult = await joinExec.add(rePairLink);
+    const repairElapsedMs = Date.now() - t0;
+    const stalled1Result = await stalled1;
+
+    expect(repairResult).toEqual({ ok: true, id: remote.id, repaired: true });
+    expect(stalled1Result).toEqual({ kind: "unreachable", retryAfterMs: null });
+    expect(repairElapsedMs).toBeLessThan(2_000);
+    // Strict queue order preserved: stall-1 aborted before repair-join-ok committed!
+    expect(order.indexOf("stall-1-start")).toBe(0);
+    expect(order.indexOf("repair-join-ok")).toBeGreaterThan(0);
+
+    // 2. Stalled join interrupted by forget()
+    const stalled2 = joinExec.join(remote.id, "open");
+    await thirdJoinStartedPromise;
+    const t1 = Date.now();
+    await joinExec.forget(remote.id);
+    const stalled2Result = await stalled2;
+    const forgetElapsedMs = Date.now() - t1;
+
+    expect(stalled2Result).toEqual({ kind: "unreachable", retryAfterMs: null });
+    expect(forgetElapsedMs).toBeLessThan(2_000);
+    expect(registry.get(remote.id)).toBeNull();
+  });
+
+  it("sends the old pairing cookie on re-pair ONLY when the fingerprint matches, and returns paired_device_limit on 409", async () => {
+    const cookiesSeenA: Array<string | undefined> = [];
+    const serverA = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        cookiesSeenA.push(req.headers.cookie);
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": [
+            `fleet_console_pairing_${serverA.port}=PAIR_IDENTITY_A; HttpOnly; Secure`,
+            `fleet_console_session_${serverA.port}=SESS_IDENTITY_A; HttpOnly; Secure`,
+          ],
+        });
+        res.end(JSON.stringify({ access: "full" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const cookiesSeenB: Array<string | undefined> = [];
+    let returnDeviceLimit = true;
+    const serverB = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (req, res) => {
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        cookiesSeenB.push(req.headers.cookie);
+        if (returnDeviceLimit) {
+          res.writeHead(409, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "paired_device_limit" }));
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": `fleet_console_session_${serverB.port}=SESS_IDENTITY_B; HttpOnly; Secure`,
+        });
+        res.end(JSON.stringify({ access: "full" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const registry = createConnectionRegistry();
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      confirmApproval: async () => true,
+    });
+
+    // 1. Initial pair on serverA -> re-pair with SAME fingerprint FP_A includes old pairing cookie!
+    const linkA = encodeAccessLink({
+      endpoint: serverA.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Same Identity",
+    });
+    const firstA = await joinExec.add(linkA);
+    expect(firstA.ok).toBe(true);
+    if (!firstA.ok) throw new Error("expected ok");
+    expect(cookiesSeenA[0]).toBeUndefined();
+
+    const repairSameFp = await joinExec.add(linkA);
+    expect(repairSameFp).toEqual({ ok: true, id: firstA.id, repaired: true });
+    expect(cookiesSeenA[1]).toContain(`fleet_console_pairing_${serverA.port}=PAIR_IDENTITY_A`);
+
+    // 2. Existing entry on serverB's origin has OLD fingerprint FP_A + OLD cookie PAIR_FROM_OLD_IDENTITY.
+    //    Re-pairing with DIFFERENT fingerprint FP_B must NOT send the old cookie!
+    const oldIdentity = registry.upsertRemote({
+      origin: serverB.origin,
+      hostname: "127.0.0.1",
+      port: serverB.port,
+      fingerprint: FP_A,
+      label: "Rotated Server",
+      approved: true,
+    }).connection;
+    await registry.seedCookiesIfEmpty(oldIdentity.id, [
+      { name: `fleet_console_pairing_${serverB.port}`, value: "PAIR_FROM_OLD_IDENTITY" },
+    ]);
+
+    const linkNewFp = encodeAccessLink({
+      endpoint: serverB.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_B,
+      label: "Rotated Server",
+    });
+
+    // 2a. Server returns 409 paired_device_limit -> old cookie NOT leaked, returns paired_device_limit, old entry preserved!
+    const limitRes = await joinExec.add(linkNewFp);
+    expect(limitRes).toEqual({ ok: false, reason: "paired_device_limit" });
+    expect(cookiesSeenB[0]).toBeUndefined();
+    expect(registry.get(oldIdentity.id)?.fingerprint).toBe(FP_A);
+    expect(registry.snapshotRequestCredentials(oldIdentity.id)?.cookieHeader).toContain("PAIR_FROM_OLD_IDENTITY");
+
+    // 2b. After user clears an old device on server settings, retry succeeds -> still NO old cookie sent, and old cookies cleared!
+    returnDeviceLimit = false;
+    const okNewFp = await joinExec.add(linkNewFp);
+    expect(okNewFp).toEqual({ ok: true, id: oldIdentity.id, repaired: true });
+    expect(cookiesSeenB[1]).toBeUndefined();
+    expect(registry.get(oldIdentity.id)?.fingerprint).toBe(FP_B);
+    const finalCookies = registry.snapshotRequestCredentials(oldIdentity.id)?.cookieHeader ?? "";
+    expect(finalCookies).toContain(`fleet_console_session_${serverB.port}=SESS_IDENTITY_B`);
+    expect(finalCookies).not.toContain("PAIR_FROM_OLD_IDENTITY");
+  });
+
+  it("maps every add() failure branch to the 12-code ServerAddResult table with retryAfterMs and atomic rollback", async () => {
+    let responder: (req: http.IncomingMessage, res: http.ServerResponse) => void = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=SESS_OK; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    const server = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => responder(req, res));
+
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "state.json");
+    const cookiesPath = path.join(dir, "cookies.json");
+    let failWriteTarget: "none" | "state" | "cookies" = "none";
+
+    const registry = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      fileSystem: {
+        existsSync: (p) => fs.existsSync(p),
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        mkdirSync: (p, opts) => fs.mkdirSync(p, opts),
+        writeFileSync: (p, content, enc) => {
+          if (failWriteTarget === "state" && p.startsWith(statePath)) throw new Error("EACCES_STATE");
+          if (failWriteTarget === "cookies" && p.startsWith(cookiesPath)) throw new Error("ENOSPC_COOKIES");
+          fs.writeFileSync(p, content, enc);
+        },
+        renameSync: (o, n) => fs.renameSync(o, n),
+      },
+    });
+    // Seed an existing entry on another port so we can verify neither registry list nor cookies mutate on any failure.
+    const baseline = registry.upsertRemote({
+      origin: "https://127.0.0.1:49999",
+      hostname: "127.0.0.1",
+      port: 49999,
+      fingerprint: FP_B,
+      label: "Baseline",
+      approved: true,
+    }).connection;
+    await registry.seedCookiesIfEmpty(baseline.id, [
+      { name: "fleet_console_pairing_49999", value: "BASELINE_COOKIE" },
+    ]);
+    const snapshotBefore = () => ({
+      projections: registry.listProjections(),
+      baselineCookie: registry.snapshotRequestCredentials(baseline.id)?.cookieHeader,
+      serverEntry: registry.findByOrigin(server.origin),
+    });
+    const initialSnap = snapshotBefore();
+
+    const link = encodeAccessLink({
+      endpoint: server.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Target",
+    });
+
+    // Helper for fixed-clock join executor
+    let confirmError: Error | null = null;
+    let sendJoinOverride: (() => Promise<never>) | null = null;
+    let approve = true;
+    let selfOriginToBlock: string | null = null;
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      isSelfOrigin: (target) => target.origin === selfOriginToBlock,
+      confirmIdentity: async () => {
+        if (confirmError) throw confirmError;
+      },
+      confirmApproval: async () => approve,
+      sendJoinRequest: async (opts) => {
+        if (sendJoinOverride) return sendJoinOverride();
+        const { executePinnedHttpRequest } = await import("../src/connection-relay.js");
+        return executePinnedHttpRequest(opts);
+      },
+      now: () => 1_700_000_000_000,
+    });
+
+    // 1. pairing_target_invalid
+    expect(await joinExec.add("not-a-valid-link")).toEqual({ ok: false, reason: "pairing_target_invalid" });
+
+    // 2. remote_host_is_self (link points back to this Desktop's own home console remote listener)
+    selfOriginToBlock = server.origin;
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_host_is_self" });
+    selfOriginToBlock = null;
+
+    // 3. confirmIdentity failures: pin_mismatch & unreachable
+    confirmError = new Error("remote_link_fingerprint_mismatch");
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "pin_mismatch" });
+    confirmError = new Error("ECONNREFUSED");
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    confirmError = null;
+
+    // 4. approval_canceled
+    approve = false;
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "approval_canceled" });
+    approve = true;
+
+    // 5. sendJoinRequest failures: RelayPinMismatchError -> pin_mismatch, network error -> unreachable
+    sendJoinOverride = async () => { throw new RelayPinMismatchError(); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "pin_mismatch" });
+    sendJoinOverride = async () => { throw new Error("socket hang up"); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    sendJoinOverride = null;
+
+    // 6. 401 -> remote_link_rejected
+    responder = (_req, res) => { res.writeHead(401); res.end(JSON.stringify({ error: "unauthorized" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_rejected" });
+
+    // 7. 403 -> host_mismatch
+    responder = (_req, res) => { res.writeHead(403); res.end(JSON.stringify({ error: "forbidden" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "host_mismatch" });
+
+    // 8. 409 paired_device_limit -> paired_device_limit; any other/missing 409 -> unreachable (NEVER forwards server text!)
+    responder = (_req, res) => { res.writeHead(409); res.end(JSON.stringify({ error: "paired_device_limit" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "paired_device_limit" });
+    responder = (_req, res) => { res.writeHead(409); res.end(JSON.stringify({ error: "attacker_arbitrary_string" })); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    responder = (_req, res) => { res.writeHead(409); res.end("{}"); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+
+    // 9. 429 -> too_many_attempts (with and without Retry-After)
+    responder = (_req, res) => {
+      res.writeHead(429, { "Retry-After": "12" });
+      res.end(JSON.stringify({ error: "too_many_attempts" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "too_many_attempts", retryAfterMs: 12_000 });
+    responder = (_req, res) => {
+      res.writeHead(429, { "Retry-After": "not-a-date" });
+      res.end(JSON.stringify({ error: "too_many_attempts" }));
+    };
+    const res429NoRetry = await joinExec.add(link);
+    expect(res429NoRetry).toEqual({ ok: false, reason: "too_many_attempts" });
+    expect("retryAfterMs" in res429NoRetry).toBe(false);
+
+    // 10. 503 -> busy (with and without Retry-After)
+    responder = (_req, res) => {
+      res.writeHead(503, { "Retry-After": "5" });
+      res.end(JSON.stringify({ error: "busy" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "busy", retryAfterMs: 5_000 });
+    responder = (_req, res) => {
+      res.writeHead(503);
+      res.end(JSON.stringify({ error: "busy" }));
+    };
+    const res503NoRetry = await joinExec.add(link);
+    expect(res503NoRetry).toEqual({ ok: false, reason: "busy" });
+    expect("retryAfterMs" in res503NoRetry).toBe(false);
+
+    // 11. Other non-2xx (500) & out-of-contract 200 body -> unreachable
+    responder = (_req, res) => { res.writeHead(500); res.end("internal error"); };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    responder = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": `fleet_console_session_${server.port}=X; HttpOnly; Secure` });
+      res.end("<html>not json</html>");
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+    responder = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": `fleet_console_session_${server.port}=X; HttpOnly; Secure` });
+      res.end(JSON.stringify({ access: "admin" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "unreachable" });
+
+    // 12. Cookie policy failures -> remote_link_cookie_failed (no cookies, Domain=, wrong port, missing Secure)
+    responder = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=BAD; Domain=127.0.0.1; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port + 1}=BAD; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=BAD; HttpOnly`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_link_cookie_failed" });
+
+    // 13. Persistence failures (state write fails, OR cookies write fails after state write) -> remote_target_persist_failed + FULL ROLLBACK
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=SESS_OK; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    failWriteTarget = "state";
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_target_persist_failed" });
+    expect(registry.findByOrigin(server.origin)).toBeNull();
+
+    failWriteTarget = "cookies";
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_target_persist_failed" });
+    expect(registry.findByOrigin(server.origin)).toBeNull();
+    // State file on disk was also rolled back so restart won't see a half-registered entry!
+    const reloadedRegistry = createConnectionRegistry({ statePath, cookiesPath });
+    expect(reloadedRegistry.findByOrigin(server.origin)).toBeNull();
+
+    // After ALL 13 failure categories, registry list and baseline cookies are 100% untouched!
+    expect(snapshotBefore().projections).toEqual(
+      expect.arrayContaining(initialSnap.projections as unknown[]),
+    );
+    expect(snapshotBefore().serverEntry).toBeNull();
+    expect(snapshotBefore().baselineCookie).toBe(initialSnap.baselineCookie);
+
+    // 14. Re-pair rollback: seed target with old fingerprint+cookie, fail cookies write -> old fingerprint & old cookie remain intact!
+    failWriteTarget = "none";
+    const created = await joinExec.add(link);
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error("expected ok");
+    const cookieBeforeFailedRepair = registry.snapshotRequestCredentials(created.id)?.cookieHeader;
+    expect(cookieBeforeFailedRepair).toContain("SESS_OK");
+
+    responder = (_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": `fleet_console_session_${server.port}=SESS_SHOULD_ROLLBACK; HttpOnly; Secure`,
+      });
+      res.end(JSON.stringify({ access: "full" }));
+    };
+    failWriteTarget = "cookies";
+    expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_target_persist_failed" });
+    expect(registry.snapshotRequestCredentials(created.id)?.cookieHeader).toBe(cookieBeforeFailedRepair);
+  });
+
+  it("handles OS external access links (onExternalAdd) with identical native approval, home remote self-origin check (0 hits), pre-ready queueing, and connections.changed-before-externalAdd ordering", async () => {
+    // 1. Real HTTPS listener acting as THIS Desktop's home server's remote listener (must receive 0 HTTP hits!)
+    let homeRemoteHits = 0;
+    const homeRemoteServer = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (_req, res) => {
+      homeRemoteHits += 1;
+      res.writeHead(200);
+      res.end();
+    });
+    // Loopback home HTTP server exposing GET /api/v1/access-links with homeRemoteServer.origin
+    const homeLoopbackServer = await startHttpTestServer((req, res) => {
+      if (req.url === "/api/v1/access-links" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          listener: {
+            listening: true,
+            origin: homeRemoteServer.origin,
+            lastError: null,
+          },
+          fingerprint: FP_B,
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    // 2. Real third-party remote HTTPS server
+    let remoteHits = 0;
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      remoteHits += 1;
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": [
+            `fleet_console_session_${remoteServer.port}=EXT_SESS_1; HttpOnly; Secure`,
+            `fleet_console_pairing_${remoteServer.port}=EXT_PAIR_1; HttpOnly; Secure`,
+          ],
+        });
+        res.end(JSON.stringify({ access: "full" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: homeLoopbackServer.origin, label: "Home" });
+
+    // Track exact main->document IPC event order: connections.changed vs connections.externalAdd
+    const timeline: Array<
+      | { readonly kind: "changed"; readonly ids: readonly string[] }
+      | { readonly kind: "externalAdd"; readonly result: ExternalAddResult; readonly idsInRegistry: readonly string[] }
+    > = [];
+    const unsubReg = registry.subscribe(() => {
+      timeline.push({ kind: "changed", ids: registry.listProjections().map((p) => p.id) });
+    });
+    cleanups.push(unsubReg);
+
+    const approvalPrompts: RemoteApprovalPrompt[] = [];
+    let approveDialog = false;
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      // Real main-process self-origin checker querying home loopback GET /api/v1/access-links!
+      isSelfOrigin: createHomeSelfOriginChecker(() => registry.get(HOME_CONNECTION_ID)?.origin ?? null),
+      confirmApproval: async (prompt) => {
+        approvalPrompts.push(prompt);
+        return approveDialog;
+      },
+    });
+
+    const emitted: ExternalAddResult[] = [];
+    const coordinator = createExternalAccessLinkCoordinator({
+      joinExecutor: joinExec,
+      emitExternalAdd: (result) => {
+        emitted.push(result);
+        timeline.push({
+          kind: "externalAdd",
+          result,
+          idsInRegistry: registry.listProjections().map((p) => p.id),
+        });
+      },
+    });
+
+    const homeSelfLink = encodeAccessLink({
+      endpoint: homeRemoteServer.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_B,
+      label: "My Own Home",
+    });
+    const remoteLink = encodeAccessLink({
+      endpoint: remoteServer.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Lab Remote",
+    });
+
+    // A. Home remote listener link via real createHomeSelfOriginChecker -> remote_host_is_self, 0 hits to homeRemoteServer, 0 approval dialogs!
+    expect(await joinExec.add(homeSelfLink)).toEqual({ ok: false, reason: "remote_host_is_self" });
+    expect(homeRemoteHits).toBe(0);
+    expect(approvalPrompts).toHaveLength(0);
+
+    // A2. Different LAN IP / host / port, SAME home remote fingerprint -> STILL remote_host_is_self, 0 hits, 0 dialogs!
+    let altInterfaceHits = 0;
+    const altInterfaceServer = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (_req, res) => {
+      altInterfaceHits += 1;
+      res.writeHead(200);
+      res.end();
+    });
+    const diffAddressSameFpLink = encodeAccessLink({
+      endpoint: altInterfaceServer.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_B.toLowerCase(), // lowercase to verify normalization
+      label: "Same Home via Another LAN IP",
+    });
+    expect(await joinExec.add(diffAddressSameFpLink)).toEqual({ ok: false, reason: "remote_host_is_self" });
+    expect(altInterfaceHits).toBe(0);
+    expect(approvalPrompts).toHaveLength(0);
+
+    // B. Links arriving before document ready stay queued (0 dialogs, 0 HTTP hits) until markDocumentReady()!
+    coordinator.enqueue("not-a-fleet-link");
+    coordinator.enqueue(remoteLink);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(approvalPrompts).toHaveLength(0);
+    expect(remoteHits).toBe(0);
+    expect(emitted).toEqual([]);
+
+    // C. Document becomes ready -> queued links run via identical native approval dialog; cancel produces 0 HTTP hits & approval_canceled!
+    coordinator.markDocumentReady();
+    await coordinator.whenIdle();
+    expect(approvalPrompts).toHaveLength(1);
+    expect(approvalPrompts[0]).toMatchObject({
+      hostname: "127.0.0.1",
+      port: remoteServer.port,
+      fingerprint: FP_A,
+      repairing: false,
+    });
+    expect(remoteHits).toBe(0);
+    expect(emitted).toEqual([
+      { ok: false, reason: "pairing_target_invalid" },
+      { ok: false, reason: "approval_canceled" },
+    ]);
+
+    // D. Identical consecutive failures emit twice in order (still 0 HTTP hits on cancel).
+    coordinator.enqueue(remoteLink);
+    await coordinator.whenIdle();
+    expect(remoteHits).toBe(0);
+    expect(emitted).toEqual([
+      { ok: false, reason: "pairing_target_invalid" },
+      { ok: false, reason: "approval_canceled" },
+      { ok: false, reason: "approval_canceled" },
+    ]);
+
+    // E. Approved OS link succeeds: connections.changed fires STRICTLY BEFORE connections.externalAdd,
+    //    and payload is pure ServerAddResult ({ ok: true, id }) with ZERO link/token/origin/fingerprint/repaired!
+    approveDialog = true;
+    const timelineStart = timeline.length;
+    coordinator.enqueue(remoteLink);
+    await coordinator.whenIdle();
+    expect(remoteHits).toBe(1);
+    const addedEvents = timeline.slice(timelineStart);
+    expect(addedEvents).toHaveLength(2);
+    expect(addedEvents[0]?.kind).toBe("changed");
+    expect(addedEvents[1]?.kind).toBe("externalAdd");
+    const extEvt = addedEvents[1]!;
+    if (extEvt.kind !== "externalAdd" || !extEvt.result.ok) throw new Error("expected ok externalAdd");
+    expect(addedEvents[0]?.kind === "changed" && addedEvents[0].ids.includes(extEvt.result.id)).toBe(true);
+    expect(extEvt.idsInRegistry).toContain(extEvt.result.id);
+    expect(Object.keys(extEvt.result).sort()).toEqual(["id", "ok"]);
+    const serialized = JSON.stringify(extEvt.result);
+    expect(serialized).not.toContain(VALID_GRANT_TOKEN);
+    expect(serialized).not.toContain(FP_A);
+    expect(serialized).not.toContain(String(remoteServer.port));
+    expect(serialized).not.toContain("127.0.0.1");
+
+    // F. Home remote self-origin through external OS link path also reports remote_host_is_self with 0 hits to homeRemoteServer.
+    coordinator.enqueue(homeSelfLink);
+    await coordinator.whenIdle();
+    expect(homeRemoteHits).toBe(0);
+    expect(emitted.at(-1)).toEqual({ ok: false, reason: "remote_host_is_self" });
+  });
+
+  it("caps pre-ready external access links at 4 (dropping oldest, coalescing duplicates, logging count only without link content)", async () => {
+    const registry = createConnectionRegistry();
+    const probedPorts: number[] = [];
+    const logs: string[] = [];
+    const emitted: ExternalAddResult[] = [];
+
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      confirmIdentity: async (_host, port) => {
+        probedPorts.push(port);
+      },
+      confirmApproval: async () => false,
+    });
+
+    const coordinator = createExternalAccessLinkCoordinator({
+      joinExecutor: joinExec,
+      emitExternalAdd: (r) => emitted.push(r),
+      log: (line) => logs.push(line),
+    });
+
+    const links = [44111, 44112, 44113, 44114, 44115, 44116].map((port, idx) =>
+      encodeAccessLink({
+        endpoint: `https://127.0.0.1:${port}`,
+        token: `${VALID_GRANT_TOKEN}${idx}`,
+        fingerprint: FP_A,
+        label: `Host ${idx + 1}`,
+      }),
+    );
+
+    // Enqueue 6 distinct links plus a duplicate of link[4] (port 44115) before document ready.
+    coordinator.enqueue(links[0]!);
+    coordinator.enqueue(links[1]!);
+    coordinator.enqueue(links[2]!);
+    coordinator.enqueue(links[3]!);
+    coordinator.enqueue(links[4]!); // drops links[0]
+    coordinator.enqueue(links[4]!); // exact duplicate -> coalesced, does NOT drop another link
+    coordinator.enqueue(links[5]!); // drops links[1]
+
+    expect(probedPorts).toEqual([]);
+    expect(emitted).toEqual([]);
+
+    coordinator.markDocumentReady();
+    await coordinator.whenIdle();
+
+    // Only the newest 4 distinct links (ports 44113..44116) were processed and triggered pre-approval TLS checks!
+    expect(probedPorts).toEqual([44113, 44114, 44115, 44116]);
+    expect(emitted).toHaveLength(4);
+    expect(emitted.every((r) => !r.ok && r.reason === "approval_canceled")).toBe(true);
+
+    // Logs record ONLY dropped count, NEVER any link text, token, port, host, or fingerprint.
+    expect(logs).toHaveLength(2);
+    for (const line of logs) {
+      expect(line).toContain("dropped=1");
+      expect(line).not.toContain("fleet://");
+      expect(line).not.toContain(VALID_GRANT_TOKEN);
+      expect(line).not.toContain(FP_A);
+      expect(line).not.toContain("127.0.0.1");
+      expect(line).not.toContain("44111");
+      expect(line).not.toContain("44112");
+    }
+  });
+});
+
+describe("relay concurrency: open SSE streams do not block concurrent requests across 4 servers", () => {
+  const SERVER_COUNT = 4;
+  const SSE_PER_SERVER = 2;
+  const CONCURRENT_REQS_PER_SERVER = 6;
+  const PROBE_DELAY_MS = 15;
+
+  async function runConcurrencyScenario(mode: "loopback-http" | "pinned-https"): Promise<{
+    readonly elapsedMs: number;
+    readonly maxInFlightPerServer: readonly number[];
+  }> {
+      const registry = createConnectionRegistry();
+      const relay = createConnectionRelay({ registry });
+      cleanups.push(() => relay.dispose());
+      const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+      const servers: Array<{
+        id: string;
+        handle: TestServerHandle;
+        readonly sseResponses: http.ServerResponse[];
+        inFlight: number;
+        maxInFlight: number;
+      }> = [];
+
+      const managedLoopbackInputs: Array<{ readonly managedKey: string; readonly label: string; readonly origin: string }> = [];
+
+      for (let s = 0; s < SERVER_COUNT; s += 1) {
+        const entry = {
+          id: "",
+          handle: null as unknown as TestServerHandle,
+          sseResponses: [] as http.ServerResponse[],
+          inFlight: 0,
+          maxInFlight: 0,
+        };
+        const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+          const url = new URL(req.url ?? "/", "http://127.0.0.1");
+          if (url.pathname === "/api/v1/events") {
+            res.writeHead(200, {
+              "Content-Type": "text/event-stream",
+              "Cache-Control": "no-cache",
+            });
+            res.write(`data: ${JSON.stringify({ server: s, phase: "open" })}\n\n`);
+            entry.sseResponses.push(res);
+            return;
+          }
+          if (url.pathname === "/api/v1/probe") {
+            entry.inFlight += 1;
+            if (entry.inFlight > entry.maxInFlight) entry.maxInFlight = entry.inFlight;
+            const reqIdx = Number(url.searchParams.get("q") ?? "-1");
+            setTimeout(() => {
+              entry.inFlight -= 1;
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ server: s, req: reqIdx }));
+            }, PROBE_DELAY_MS);
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        };
+
+        const handle = mode === "loopback-http"
+          ? await startHttpTestServer(handler)
+          : await startHttpsTestServer(
+            s % 2 === 0 ? CERT_A : CERT_B,
+            s % 2 === 0 ? KEY_A : KEY_B,
+            s % 2 === 0 ? FP_A : FP_B,
+            handler,
+          );
+
+        if (mode === "loopback-http") {
+          if (s === 0) {
+            entry.id = registry.registerHome({ origin: handle.origin }).id;
+          } else {
+            managedLoopbackInputs.push({
+              managedKey: `wsl:concurrency-${s}`,
+              label: `Managed ${s}`,
+              origin: handle.origin,
+            });
+          }
+        } else {
+          entry.id = registry.upsertRemote({
+            origin: handle.origin,
+            hostname: "127.0.0.1",
+            port: handle.port,
+            fingerprint: s % 2 === 0 ? FP_A : FP_B,
+            label: `Remote ${s}`,
+            approved: true,
+          }).connection.id;
+        }
+
+        entry.handle = handle;
+        servers.push(entry);
+      }
+
+      if (mode === "loopback-http") {
+        registry.syncManagedTargets(managedLoopbackInputs);
+        for (let s = 1; s < SERVER_COUNT; s += 1) {
+          const found = registry.findByManagedKey(`wsl:concurrency-${s}`);
+          if (!found) throw new Error(`missing managed target ${s}`);
+          servers[s]!.id = found.id;
+        }
+      }
+
+      // 1. Open 2 SSE streams on each of the 4 servers (= 8 live SSE streams) and verify initial delivery.
+      const openSse: Array<{
+        readonly serverIdx: number;
+        readonly relayId: string;
+        readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+      }> = [];
+      const decoder = new TextDecoder();
+
+      for (let s = 0; s < SERVER_COUNT; s += 1) {
+        const srv = servers[s]!;
+        for (let k = 0; k < SSE_PER_SERVER; k += 1) {
+          const relayId = `${mode}-sse-${s}-${k}`;
+          const res = await appHandler(
+            new Request(`${DESKTOP_APP_ORIGIN}/s/${srv.id}/api/v1/events?slot=${k}`, {
+              headers: {
+                Accept: "text/event-stream",
+                [RELAY_REQUEST_ID_HEADER]: relayId,
+              },
+            }),
+          );
+          expect(res.status).toBe(200);
+          expect(res.body).not.toBeNull();
+          const reader = res.body!.getReader();
+          const first = await reader.read();
+          expect(first.done).toBe(false);
+          expect(decoder.decode(first.value)).toContain(`"server":${s}`);
+          openSse.push({ serverIdx: s, relayId, reader });
+        }
+        expect(srv.handle.openStreams()).toBe(SSE_PER_SERVER);
+      }
+      expect(relay.activeCount()).toBe(SERVER_COUNT * SSE_PER_SERVER);
+
+      // 2. While all 8 SSE streams stay open, send 6 concurrent requests to each server (= 24 total).
+      const t0 = performance.now();
+      const responses = await Promise.all(
+        servers.flatMap((srv, s) =>
+          Array.from({ length: CONCURRENT_REQS_PER_SERVER }, async (_, q) => {
+            const res = await appHandler(
+              new Request(`${DESKTOP_APP_ORIGIN}/s/${srv.id}/api/v1/probe?s=${s}&q=${q}`),
+            );
+            expect(res.status).toBe(200);
+            const json = (await res.json()) as { server: number; req: number };
+            return { expectedServer: s, expectedReq: q, json };
+          }),
+        ),
+      );
+      const elapsedMs = performance.now() - t0;
+
+      expect(responses).toHaveLength(SERVER_COUNT * CONCURRENT_REQS_PER_SERVER);
+      for (const item of responses) {
+        expect(item.json).toEqual({ server: item.expectedServer, req: item.expectedReq });
+      }
+      // Every server actually served multiple concurrent requests alongside its 2 open SSE streams.
+      for (const srv of servers) {
+        expect(srv.maxInFlight).toBeGreaterThanOrEqual(2);
+      }
+      expect(elapsedMs).toBeLessThan(5_000);
+
+      // 3. Confirm all 8 SSE streams are still alive after the 24 concurrent requests completed.
+      for (let s = 0; s < SERVER_COUNT; s += 1) {
+        const srv = servers[s]!;
+        expect(srv.sseResponses).toHaveLength(SSE_PER_SERVER);
+        for (const sseRes of srv.sseResponses) {
+          sseRes.write(`data: ${JSON.stringify({ server: s, phase: "still-alive" })}\n\n`);
+        }
+      }
+      await Promise.all(
+        openSse.map(async (item) => {
+          const next = await item.reader.read();
+          expect(next.done).toBe(false);
+          expect(decoder.decode(next.value)).toContain(`"phase":"still-alive"`);
+        }),
+      );
+
+      // 4. Tear down all 8 SSE streams via cancelRelay and confirm zero leaked active relays/streams.
+      for (const item of openSse) {
+        expect(relay.cancelRelay(item.relayId)).toBe(true);
+        await item.reader.cancel().catch(() => {});
+      }
+      await vi.waitFor(() => {
+        expect(relay.activeCount()).toBe(0);
+        for (const srv of servers) {
+          expect(srv.handle.openStreams()).toBe(0);
+        }
+      }, { timeout: 2_000 });
+
+      return {
+        elapsedMs,
+        maxInFlightPerServer: servers.map((srv) => srv.maxInFlight),
+      };
+  }
+
+  it("does not block 6 concurrent requests per server across 4 loopback HTTP servers with 2 open SSE streams each", async () => {
+    const result = await runConcurrencyScenario("loopback-http");
+    expect(result.elapsedMs).toBeGreaterThan(0);
+    expect(result.maxInFlightPerServer.every((n) => n >= 2)).toBe(true);
+  });
+
+  it("does not block 6 concurrent requests per server across 4 pinned HTTPS servers with 2 open SSE streams each", async () => {
+    const result = await runConcurrencyScenario("pinned-https");
+    expect(result.elapsedMs).toBeGreaterThan(0);
+    expect(result.maxInFlightPerServer.every((n) => n >= 2)).toBe(true);
+  });
+});

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { MenuCheckGlyph, ChevronGlyph, ConfirmDialog } from "@fleet-console/ui/react";
 import {
   PopupPortal,
@@ -159,8 +160,13 @@ export function SectionMenu({ anchor, opener, focusFirst, label, children, onClo
     const node = menu.current;
     if (!node) return;
     const win = getOwnerWindow(node) ?? window;
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(node);
     const rect = node.getBoundingClientRect();
-    setPosition({ left: Math.max(8, Math.min(anchor.left, win.innerWidth - rect.width - 8)), top: Math.max(8, Math.min(anchor.bottom, win.innerHeight - rect.height - 8)) });
+    setPosition({
+      left: Math.max(area.left + 8, Math.min(anchor.left, area.right - rect.width - 8)) - origin.x,
+      top: Math.max(area.top + 8, Math.min(anchor.bottom, area.bottom - rect.height - 8)) - origin.y,
+    });
   }, [anchor]);
   useEffect(() => {
     anchorElementRef.current = anchorElementAt(anchor, menu.current?.parentElement, popup?.screenDocument ?? document);
@@ -221,8 +227,12 @@ export function CommodoreSectionMoveMenu({ rowId, controller, onClose }: { reado
     const menuNode = menu.current;
     if (!open || !triggerNode || !menuNode) return;
     const win = getOwnerWindow(menuNode) ?? getOwnerWindow(triggerNode) ?? window;
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(menuNode);
     const anchor = triggerNode.getBoundingClientRect(), rect = menuNode.getBoundingClientRect();
-    setPosition({ left: Math.max(8, anchor.right + rect.width + 8 > win.innerWidth ? anchor.left - rect.width : anchor.right), top: Math.max(8, Math.min(anchor.top, win.innerHeight - rect.height - 8)) });
+    const winLeft = Math.max(area.left + 8, anchor.right + rect.width + 8 > area.right ? anchor.left - rect.width : anchor.right);
+    const winTop = Math.max(area.top + 8, Math.min(anchor.top, area.bottom - rect.height - 8));
+    setPosition({ left: winLeft - origin.x, top: winTop - origin.y });
   }, [open, controller.layout.sections.length]);
   const move = (sectionId: string | null) => { onClose(); void controller.run({ op: "move", rowId, sectionId }); };
   const current = controller.layout.membership[rowId] ?? null;

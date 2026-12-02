@@ -33,7 +33,7 @@ let frames: Responder[] = [];
 let fetchMock: ReturnType<typeof vi.fn<(input: string, init?: RequestInit) => Promise<Response>>>;
 let objectUrls = 0;
 /** 1회 상태 읽기의 응답 — 없으면 로컬 화면처럼 404다. */
-let initialState: (() => Promise<Response>) | null = null;
+let initialState: ((signal?: AbortSignal) => Promise<Response>) | null = null;
 const mounted: (() => void)[] = [];
 let testStorage: BoundTestStorage | null = null;
 let boundServer: ServerStore | null = null;
@@ -56,7 +56,7 @@ beforeEach(() => {
       return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }));
     }
     if (path.startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH)) return new Response(null, { status: 204 });
-    if (path.startsWith(REMOTE_PREVIEW_STATE_PATH) && initialState) return initialState();
+    if (path.startsWith(REMOTE_PREVIEW_STATE_PATH) && initialState) return initialState(init?.signal ?? undefined);
     return new Response(JSON.stringify({}), { status: 404 });
   });
   const conn = createFakeServerConnection({
@@ -465,4 +465,104 @@ it("maps ManagedConsoleControls captureWindow permission failures and routes bot
     { target: "srv-home", kind: "accessibility" },
   ]);
   expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/window/command"))).toBe(false);
+});
+
+it("mounts and aborts initial remote preview state on timeout or unmount when AbortSignal.any and AbortSignal.timeout are unavailable", async () => {
+  const anyDesc = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  const timeoutDesc = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
+  const origAdd = AbortSignal.prototype.addEventListener;
+  const origRemove = AbortSignal.prototype.removeEventListener;
+  const activeListeners = new Map<AbortSignal, Set<EventListenerOrEventListenerObject>>();
+  const leakedOnLiveSignals = () =>
+    [...activeListeners.entries()].filter(([sig, set]) => !sig.aborted && set.size > 0);
+
+  Object.defineProperty(AbortSignal, "any", { value: undefined, configurable: true, writable: true });
+  Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true, writable: true });
+  AbortSignal.prototype.addEventListener = function (
+    this: AbortSignal,
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    if (type === "abort") {
+      let set = activeListeners.get(this);
+      if (!set) {
+        set = new Set();
+        activeListeners.set(this, set);
+      }
+      set.add(listener);
+    }
+    return origAdd.call(this, type, listener, options);
+  } as typeof AbortSignal.prototype.addEventListener;
+  AbortSignal.prototype.removeEventListener = function (
+    this: AbortSignal,
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ) {
+    if (type === "abort") {
+      activeListeners.get(this)?.delete(listener);
+    }
+    return origRemove.call(this, type, listener, options);
+  } as typeof AbortSignal.prototype.removeEventListener;
+
+  try {
+    // 1. Timeout aborts before unmount, rejecting the in-flight read and cleaning up parent listeners.
+    let timeoutSignal: AbortSignal | undefined;
+    initialState = (signal) => {
+      timeoutSignal = signal;
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    };
+    await mount();
+    expect(timeoutSignal).toBeDefined();
+    expect(timeoutSignal!.aborted).toBe(false);
+    await flush(2999);
+    expect(timeoutSignal!.aborted).toBe(false);
+    await flush(1);
+    expect(timeoutSignal!.aborted).toBe(true);
+    expect(timeoutSignal!.reason).toBeInstanceOf(DOMException);
+    expect((timeoutSignal!.reason as DOMException).name).toBe("TimeoutError");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(leakedOnLiveSignals()).toHaveLength(0);
+    mounted.pop()!();
+
+    // 2. Unmount aborts before timeout and clears the pending timeout timer and listeners.
+    activeListeners.clear();
+    let unmountSignal: AbortSignal | undefined;
+    initialState = (signal) => {
+      unmountSignal = signal;
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    };
+    await mount();
+    expect(unmountSignal).toBeDefined();
+    await flush(100);
+    expect(unmountSignal!.aborted).toBe(false);
+    mounted.pop()!();
+    await flush(0);
+    expect(unmountSignal!.aborted).toBe(true);
+    expect((unmountSignal!.reason as { name?: string } | undefined)?.name).not.toBe("TimeoutError");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(leakedOnLiveSignals()).toHaveLength(0);
+
+    // 3. Settling before either applies initial state and cleans up timers and listeners.
+    activeListeners.clear();
+    initialState = async () => new Response(JSON.stringify({ target, sending: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+    const node = await mount();
+    await flush(0);
+    expect(node.querySelector(".computer-screen-share")?.textContent).toBe("Remote preview is off in the host settings.");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(leakedOnLiveSignals()).toHaveLength(0);
+  } finally {
+    AbortSignal.prototype.addEventListener = origAdd;
+    AbortSignal.prototype.removeEventListener = origRemove;
+    if (anyDesc) Object.defineProperty(AbortSignal, "any", anyDesc);
+    if (timeoutDesc) Object.defineProperty(AbortSignal, "timeout", timeoutDesc);
+  }
 });

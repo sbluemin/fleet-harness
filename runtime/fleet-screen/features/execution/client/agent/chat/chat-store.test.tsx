@@ -26,7 +26,15 @@ import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.j
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
 import { clearObjectiveRuntime, getState, setObjectiveRuntime, setState } from "../../../../../core/client/src/integration/store.js";
 import { getAgentState, setAgentState } from "../store.js";
-import { GroupClusterProvider, installGroupTimeline, useGroupTimeline } from "./group-timeline-store.js";
+import {
+  demandGroupTimeline,
+  GroupClusterProvider,
+  INACTIVE_GROUP_SOCKET_GRACE_MS,
+  installGroupTimeline,
+  resetGroupTimelineStore,
+  useConversationPreviews,
+  useGroupTimeline,
+} from "./group-timeline-store.js";
 import { disposeObjectiveViewState, getComposerDraft, installObjectiveViewState, readTerminalViewPosition, saveTerminalViewPosition } from "../../objective-view-state.js";
 import type { ClientConsoleStateCapability } from "../../../../workspace/shared/console-state.js";
 
@@ -623,6 +631,82 @@ it("keeps group timeline sockets and dormant history closed until the conversati
   } finally {
     act(() => { dispose(); root?.unmount(); root = null; });
     clearObjectiveRuntime("root"); clearObjectiveRuntime("archived");
+    setState(previous); setAgentState(previousAgent);
+  }
+});
+
+it("closes inactive group sockets after grace, trims journal to tail preview, replays on return without blank flash, and resets synchronously on server switch", async () => {
+  vi.useFakeTimers();
+  const previous = getState();
+  const previousAgent = getAgentState();
+  let group: GroupTimelineSnapshot | undefined;
+  let previews: ReturnType<typeof useConversationPreviews> = {};
+  const board = { objectiveId: "root-idle", members: [], events: [], decision: null };
+  const clusters = [{ id: "objective", theaterId: "theater", title: "Objective", root: "root-idle", members: [], conversation: board }];
+  const clusterSource: ObjectiveClusterSource = { get: () => clusters, subscribe: () => () => {} };
+  const session = { sessionId: "root-idle", terminalSessionId: "root-idle", cwdLabel: "fixture", status: "live" as const, turnState: "running" as const, chatActive: true, createdAt: 1, resumeAvailable: true };
+  setState({
+    objectiveRecords: [{ id: "root-idle", commodoreId: "c1", theaterId: "theater", title: "IdleRoot", ts: { createdAt: 1, updatedAt: 1 }, sessions: [] }],
+    objectiveRecordRuntime: { "root-idle": { lifecycle: "live", activity: "idle" } },
+  });
+  setObjectiveRuntime("root-idle", { lifecycle: "live", activity: "idle" });
+  setAgentState({ sessions: { "root-idle": session } });
+  const dispose = installGroupTimeline({ experiments: { read: () => DEFAULT_EXPERIMENT_SETTINGS, subscribe: () => () => {} } });
+  function GroupProbe({ active }: { active: boolean }) {
+    previews = useConversationPreviews();
+    const snap = useGroupTimeline(active ? "root-idle" : null);
+    group = active ? snap : undefined;
+    return null;
+  }
+  const emit = (socket: FakeSocketLike, seq: number, event: AgentChatStreamEvent) =>
+    socket.receive(JSON.stringify({ seq, at: seq * 100, event }));
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  try {
+    act(() => { root!.render(createElement(GroupClusterProvider, { value: clusterSource }, createElement(GroupProbe, { active: true }))); });
+    await act(async () => { await Promise.resolve(); });
+    expect(fakeConnection.sockets).toHaveLength(1);
+    const firstSocket = fakeConnection.sockets[0]!.socket;
+    act(() => {
+      for (let i = 1; i <= 40; i += 1) emit(firstSocket, i, { kind: "text", text: `msg-${i}` });
+      emit(firstSocket, 41, { kind: "snapshot-end", turns: 40 });
+    });
+    expect(group!.entries).toHaveLength(40);
+    expect(previews["root-idle"]?.text).toBe("msg-40");
+
+    // 뷰에서 내려가도 유예 전에는 소켓이 살아 있고, 유예 만료 후에는 닫히고 원장은 꼬리(<=24)만 남기되 미리보기는 유지한다.
+    act(() => { root!.render(createElement(GroupClusterProvider, { value: clusterSource }, createElement(GroupProbe, { active: false }))); });
+    expect(firstSocket.readyState).not.toBe(3);
+    act(() => { vi.advanceTimersByTime(INACTIVE_GROUP_SOCKET_GRACE_MS + 50); });
+    expect(firstSocket.readyState).toBe(3);
+    expect(previews["root-idle"]?.text).toBe("msg-40");
+
+    // 다시 돌아오면 첫 렌더에서 빈 화면 없이 보존된 꼬리가 즉시 보이고, 재연결된 소켓의 snapshot-end로 부재중 메시지까지 복원한다.
+    act(() => { root!.render(createElement(GroupClusterProvider, { value: clusterSource }, createElement(GroupProbe, { active: true }))); });
+    expect(group!.entries.length).toBeGreaterThan(0);
+    expect(group!.entries.length).toBeLessThanOrEqual(24);
+    expect(group!.unavailableObjectiveIds).toEqual([]);
+    await act(async () => { await Promise.resolve(); });
+    expect(fakeConnection.sockets).toHaveLength(2);
+    const reconnected = fakeConnection.sockets[1]!.socket;
+    act(() => {
+      for (let i = 1; i <= 41; i += 1) emit(reconnected, i, { kind: "text", text: `msg-${i}` });
+      emit(reconnected, 42, { kind: "snapshot-end", turns: 41 });
+    });
+    expect(group!.entries).toHaveLength(41);
+    expect(group!.entries.at(-1)).toMatchObject({ kind: "message", text: "msg-41" });
+
+    // 명령형 demandGroupTimeline 임대도 구독자가 없으면 만료 시 정리되고, resetGroupTimelineStore는 동기적으로 모든 소켓·상태를 비운다.
+    act(() => { root!.render(createElement(GroupClusterProvider, { value: clusterSource }, createElement(GroupProbe, { active: false }))); });
+    act(() => { demandGroupTimeline("root-idle"); });
+    act(() => { resetGroupTimelineStore(); });
+    expect(reconnected.readyState).toBe(3);
+    expect(previews["root-idle"]).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+    act(() => { dispose(); resetGroupTimelineStore(); root?.unmount(); root = null; });
+    clearObjectiveRuntime("root-idle");
     setState(previous); setAgentState(previousAgent);
   }
 });
