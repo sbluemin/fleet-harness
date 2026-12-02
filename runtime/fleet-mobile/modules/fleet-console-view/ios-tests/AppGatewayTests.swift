@@ -2549,6 +2549,69 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(allEvents.map(\.event), ["hello"], "keepalive 주석은 어떤 SSE 사건(event:/data:)으로도 내려가면 안 된다: \(allEvents)")
   }
 
+  /// 요청 없이 TLS 연결만 유지하는 유휴 클라이언트들과 응답 없는 원격 서버가 동시에 있어도
+  /// 새 연결 수락·정적 자산·다른 서버 중계·잊기 제어가 막히지 않고 즉시 완료된다.
+  func testNewConnectionsSucceedImmediatelyDespiteSilentIdleClientsAndHungUpstreamServer() throws {
+    let lock = NSLock()
+    var heldConns: [NWConnection] = []
+    let hungEntered = DispatchSemaphore(value: 0)
+
+    let hungServer = try ScriptableTlsServer { req, conn in
+      if req.target == "/api/v1/join" {
+        lock.lock(); heldConns.append(conn); lock.unlock()
+        hungEntered.signal()
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+    }
+    let fastServer = try ScriptableTlsServer { _, conn in
+      ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "application/json", body: Data(#"{"ok":true}"#.utf8))
+    }
+    defer {
+      lock.lock(); let cs = heldConns; heldConns.removeAll(); lock.unlock()
+      cs.forEach { $0.cancel() }
+      hungServer.stop()
+      fastServer.stop()
+    }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let recHung = try registerServer(hungServer, in: store, jar: jar, label: "HungServer")
+    let recFast = try registerServer(fastServer, in: store, jar: jar, label: "FastServer")
+    let client = TestTlsClient(gateway: gw)
+
+    // 1. TLS 핸드셰이크만 마치고 바이트를 전혀 보내지 않는 유휴 클라이언트 8개를 열어 둔다.
+    var silentConns: [NWConnection] = []
+    defer { silentConns.forEach { $0.cancel() } }
+    for _ in 0..<8 {
+      silentConns.append(try client.openSilentConnection())
+    }
+
+    // 2. 동시에 응답 없는 원격 서버에 attach를 걸어 둔다.
+    let attachDone = DispatchGroup()
+    var attachResp: ClientHttpResponse?
+    attachDone.enter()
+    Self.runBlocking("idle-and-hung-attach") {
+      attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recHung.id)/attach", timeoutMs: 12_000)
+      attachDone.leave()
+    }
+    XCTAssertEqual(hungEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    // 3. 유휴 클라이언트 8개와 걸린 attach가 모두 살아 있는 상태에서 새 연결들이 즉시 맺어지고 응답해야 한다.
+    let t0 = DispatchTime.now()
+    let consoleResp = try client.http(method: "GET", path: "/console/")
+    let fastResp = try client.http(method: "GET", path: "/s/\(recFast.id)/api/v1/ping")
+    let delResp = try client.http(method: "DELETE", path: "/app/v1/servers/\(recHung.id)")
+    let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000)
+
+    XCTAssertEqual(consoleResp.status, 200)
+    XCTAssertEqual(fastResp.status, 200)
+    XCTAssertEqual(delResp.status, 204)
+    XCTAssertLessThan(elapsedMs, 1_000, "유휴 클라이언트·응답 없는 서버가 있어도 새 연결은 즉시 완료돼야 한다 (실측 \(elapsedMs)ms)")
+    XCTAssertEqual(attachDone.wait(timeout: .now() + .seconds(3)), .success)
+    XCTAssertEqual(attachResp?.status, 404)
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {
@@ -2731,6 +2794,10 @@ private final class TestTlsClient {
 
   init(gateway: AppGateway) { self.gateway = gateway }
 
+  func openSilentConnection() throws -> NWConnection {
+    try connect()
+  }
+
   private func connect() throws -> NWConnection {
     let tls = NWProtocolTLS.Options()
     let opts = tls.securityProtocolOptions
@@ -2741,10 +2808,15 @@ private final class TestTlsClient {
       let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
       complete(leaf != nil && LocalCertificatePolicy.matches(leaf!, cert, host))
     }, queue)
-    let conn = NWConnection(host: NWEndpoint.Host(gateway.host), port: NWEndpoint.Port(rawValue: UInt16(gateway.port))!, using: NWParameters(tls: tls))
+    let params = NWParameters(tls: tls)
+    // 같은 프로세스 리스너와 내부 포트 캐시 충돌(POSIX 48 EADDRINUSE)을 피하도록 루프백 임시 포트를 명시한다.
+    params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(gateway.host), port: .any)
+    let conn = NWConnection(host: NWEndpoint.Host(gateway.host), port: NWEndpoint.Port(rawValue: UInt16(gateway.port))!, using: params)
     let ready = DispatchSemaphore(value: 0)
     var ok = false
+    var lastState = "none"
     conn.stateUpdateHandler = { state in
+      lastState = "\(state)"
       switch state {
       case .ready: ok = true; ready.signal()
       case .failed, .cancelled: ready.signal()
@@ -2754,7 +2826,7 @@ private final class TestTlsClient {
     conn.start(queue: queue)
     _ = ready.wait(timeout: .now() + .seconds(5))
     conn.stateUpdateHandler = nil
-    guard ok else { conn.cancel(); throw ConnectionFailure("test_client_connect_failed") }
+    guard ok else { conn.cancel(); throw ConnectionFailure("test_client_connect_failed:\(lastState)") }
     return conn
   }
 
