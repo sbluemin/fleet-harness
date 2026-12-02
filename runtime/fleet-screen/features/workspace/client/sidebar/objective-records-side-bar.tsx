@@ -13,6 +13,7 @@ type SideBarFace =
 const EMPTY_TASKFORCE_SUMMARIES: readonly TaskforceSummary[] = [];
 export { theaterInitials } from "./theater-initials.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import {
   PopupPortal,
@@ -1393,15 +1394,17 @@ function TheaterActionsMenu({ sections, theater, anchor, atCursor = false, onDel
   useLayoutEffect(() => {
     const menu = menuRef.current;
     const win = getOwnerWindow(menu) ?? window;
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(menu);
     const rect = menu?.getBoundingClientRect();
     const height = rect?.height ?? 0;
     const width = rect?.width ?? 0;
-    const maxTop = win.innerHeight - height - 8;
+    const maxTop = area.bottom - height - 8;
     const below = atCursor ? anchor.top : anchor.bottom + 6;
-    const top = atCursor && below > maxTop ? anchor.top - height : below;
+    const winTop = atCursor && below > maxTop ? anchor.top - height : below;
     setMenuPosition({
-      left: Math.max(8, Math.min(anchor.left, win.innerWidth - width - 8)),
-      top: Math.max(8, Math.min(top, maxTop)),
+      left: Math.max(area.left + 8, Math.min(anchor.left, area.right - width - 8)) - origin.x,
+      top: Math.max(area.top + 8, Math.min(winTop, maxTop)) - origin.y,
     });
   }, [anchor, atCursor]);
 

@@ -257,7 +257,7 @@
 .conversation-pill-row[data-left-relax] { padding-left: var(--space-4); }
 /* 마지막 수단 — 칩이 아바타만 남고 「⋯」까지 접어도 들어가지 않으면(예약이 극단) 칩 묶음이 지구본·주소줄 몫 앞에서 잘린다. 겹침보다 잘림이 낫다.
    오른쪽 자름선은 줄 오른쪽 끝에서 (A − 지구본 앞 drag 이동분)이고, 아래·왼쪽·위로는 자르지 않는다(「⋯」 메뉴·말풍선이 줄 밖으로 내려온다). */
-.conversation-pill-row[data-clip] { clip-path: inset(-100vh calc(var(--conv-a) - var(--conv-shift)) -100vh -100vw); }
+.conversation-pill-row[data-clip] { clip-path: inset(-100vh calc(var(--conv-a) - var(--conv-shift)) -100vh calc(-100 * var(--console-vw))); }
 
 .conversation-pill-row > * { pointer-events: auto; }
 
@@ -1400,7 +1400,7 @@ html[data-window-drag="true"] .conversation-profile-popover {
 .avatar-editor-popover {
   position: fixed;
   z-index: 40;
-  width: min(300px, 100vw - 16px);
+  width: min(300px, calc(100 * var(--console-vw) - 16px));
   border-radius: var(--popover-radius);
   background: var(--popover-face);
   box-shadow: var(--popover-surface-shadow);
@@ -1487,7 +1487,7 @@ html[data-window-drag="true"] .conversation-profile-popover {
 .avatar-editor-undo-float {
   position: fixed;
   z-index: 40;
-  max-width: min(300px, 100vw - 16px);
+  max-width: min(300px, calc(100 * var(--console-vw) - 16px));
   padding: var(--space-2) var(--space-3);
   border-radius: var(--popover-radius);
   background: var(--popover-face);

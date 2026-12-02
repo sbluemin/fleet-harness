@@ -367,7 +367,7 @@ code.hljs {
   }
 }
 
-@media (max-width: 480px) {
+@container console-area (max-width: 480px) {
   .markdown-body table :is(th, td) {
     padding-inline: var(--space-3);
     word-break: keep-all;
@@ -491,7 +491,7 @@ code.hljs {
   width: 100%;
   max-width: none;
   margin: var(--space-6) 0;
-  padding: clamp(20px, 3vw, 28px);
+  padding: clamp(20px, calc(3 * var(--console-vw)), 28px);
   border-radius: var(--radius-md);
   background: var(--surface-glass);
   border: 1px solid var(--surface-rim);
@@ -623,7 +623,7 @@ code.hljs {
   z-index: var(--z-lightbox);
   display: grid;
   place-items: center;
-  width: 100vw;
+  width: calc(100 * var(--console-vw));
   height: 100dvh;
   max-width: none;
   max-height: none;
@@ -641,7 +641,7 @@ code.hljs {
 .diagram-lightbox__frame {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  width: min(1600px, 96vw);
+  width: min(1600px, calc(96 * var(--console-vw)));
   height: min(920px, 92dvh);
   border-radius: var(--radius-md);
   border: 1px solid var(--surface-rim-strong);
@@ -762,7 +762,7 @@ code.hljs {
   cursor: grabbing;
 }
 
-@media (max-width: 960px) {
+@container console-area (max-width: 960px) {
   .diagram-block {
     padding: var(--space-4);
   }
@@ -772,7 +772,7 @@ code.hljs {
   }
 
   .diagram-lightbox__frame {
-    width: 100vw;
+    width: calc(100 * var(--console-vw));
     height: 100dvh;
     border-radius: 0;
     border-inline: none;
@@ -792,7 +792,7 @@ code.hljs {
   }
 }
 
-@media (max-width: 640px) {
+@container console-area (max-width: 640px) {
   .diagram-lightbox__header {
     flex-wrap: wrap;
   }

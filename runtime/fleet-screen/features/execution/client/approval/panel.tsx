@@ -5,6 +5,7 @@ import { useT } from "../../../../core/client/src/i18n/index.js";
 import { loadCommodore, useCommodore } from "../../../commodore/client/commodore-state.js";
 import { readCommodoreList, subscribeCommodoreList } from "../../../commodore/client/commodore-list.js";
 
+import { getConsoleAreaRect, getConsoleAreaWidth, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { NATIVE_VIEW_COVER_ATTRIBUTE } from "@fleet-console/ui/native-view";
 import {
   PopupPortal,
@@ -186,7 +187,8 @@ function ApprovalPeekChip() {
       const freshUrgent = items.find((item) => item.type === "computer.use" && item.expiresAt !== undefined && !seenUrgentIds.current.has(item.id));
       const screenDoc = popupLayer?.screenDocument ?? (typeof document !== "undefined" ? document : null);
       const screenWin = screenDoc?.defaultView ?? null;
-      const isMobile = screenWin?.matchMedia?.(MOBILE_LAYOUT).matches ?? false;
+      const areaWidth = getConsoleAreaWidth(screenWin);
+      const isMobile = areaWidth > 0 && areaWidth <= MOBILE_LAYOUT_MAX_WIDTH_PX;
       if (freshUrgent && !open && !isMobile && visibleApprovalEntry(screenDoc) !== null) {
         setPeekId(freshUrgent.id);
         clearTimeout(timer.current);
@@ -396,29 +398,27 @@ const ANCHOR_EDGE = 8;
 const SIDE_ANCHOR_GAP = 10;
 const NIB = 10;
 const NIB_MIN_INSET = 14;
-const MOBILE_LAYOUT = "(max-width: 420px)";
+const MOBILE_LAYOUT_MAX_WIDTH_PX = 420;
 
 /**
- * 보이는 `.approval-entry` 중 뷰포트와 가장 많이 겹치는 버튼.
+ * 보이는 `.approval-entry` 중 Console 영역과 가장 많이 겹치는 버튼.
  * 마운트된 버튼이 없으면 null — 패널은 스타일시트의 fixed 위치로 남는다.
  */
 function visibleApprovalEntry(screenDoc: Document | null = typeof document !== "undefined" ? document : null): HTMLElement | null {
   if (!screenDoc) return null;
-  const win = screenDoc.defaultView;
-  const viewportWidth = win?.innerWidth ?? 0;
-  const viewportHeight = win?.innerHeight ?? 0;
+  const area = getConsoleAreaRect(screenDoc.defaultView);
   const nodes = screenDoc.querySelectorAll<HTMLElement>(".approval-entry");
   let best: HTMLElement | null = null;
   let bestArea = 0;
   for (const node of nodes) {
     if (node.closest("[inert]")) continue;
     const box = node.getBoundingClientRect();
-    const width = Math.min(box.right, viewportWidth) - Math.max(box.left, 0);
-    const height = Math.min(box.bottom, viewportHeight) - Math.max(box.top, 0);
-    const area = Math.max(0, width) * Math.max(0, height);
-    if (area > bestArea) {
+    const width = Math.min(box.right, area.right) - Math.max(box.left, area.left);
+    const height = Math.min(box.bottom, area.bottom) - Math.max(box.top, area.top);
+    const overlap = Math.max(0, width) * Math.max(0, height);
+    if (overlap > bestArea) {
       best = node;
-      bestArea = area;
+      bestArea = overlap;
     }
   }
   return best;
@@ -434,8 +434,8 @@ function clearAnchor(panel: HTMLElement, nib: HTMLElement): void {
 
 /**
  * 좌측 사이드바의 승인 진입점 오른쪽 바깥에 팝오버를 붙인다.
- * 창이 좁아 오른쪽이 모자라면 뷰포트 안쪽으로 밀고, 겹칠 때는 꼬리를 숨긴다.
- * 사이드바 폭 전환과 창 크기 변화는 열린 동안 매 프레임 다시 읽는다.
+ * Console 영역이 좁아 오른쪽이 모자라면 영역 안쪽으로 밀고, 겹칠 때는 꼬리를 숨긴다.
+ * 사이드바 폭 전환과 Console 영역 크기 변화는 열린 동안 매 프레임 다시 읽는다.
  * 420px 이하(모바일 레이아웃)는 손대지 않는다.
  */
 function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, nibRef: RefObject<HTMLSpanElement | null>): void {
@@ -447,29 +447,33 @@ function useAnchoredApprovalSurface(panelRef: RefObject<HTMLDivElement | null>, 
     const screenDoc = popupLayer?.screenDocument ?? panel.ownerDocument;
     const win = getOwnerWindow(panel) ?? screenDoc.defaultView;
     if (!win) return;
-    const mobile = win.matchMedia(MOBILE_LAYOUT);
     let frame = 0;
     const place = (): void => {
       frame = win.requestAnimationFrame(place);
-      const anchor = mobile.matches ? null : visibleApprovalEntry(screenDoc);
+      const area = getConsoleAreaRect(win);
+      const isMobile = area.width > 0 && area.width <= MOBILE_LAYOUT_MAX_WIDTH_PX;
+      const anchor = isMobile ? null : visibleApprovalEntry(screenDoc);
       if (!anchor) {
         if (panel.classList.contains("is-anchored") || panel.style.top !== "" || panel.style.left !== "") clearAnchor(panel, nib);
         return;
       }
+      const origin = getFixedOrigin(panel);
       const box = anchor.getBoundingClientRect();
       const sideBar = anchor.closest<HTMLElement>(".objective-records-side-bar");
       const sideRight = sideBar ? sideBar.getBoundingClientRect().right : box.right;
       const width = panel.offsetWidth;
       const height = panel.offsetHeight;
-      const maxLeft = Math.max(ANCHOR_EDGE, win.innerWidth - width - ANCHOR_EDGE);
-      const left = Math.min(Math.max(ANCHOR_EDGE, sideRight + SIDE_ANCHOR_GAP), maxLeft);
-      const maxTop = Math.max(ANCHOR_EDGE, win.innerHeight - height - ANCHOR_EDGE);
-      const top = Math.min(Math.max(ANCHOR_EDGE, box.top - 4), maxTop);
-      const sideAttached = left >= box.right - 2;
+      const minLeft = area.left + ANCHOR_EDGE;
+      const maxLeft = Math.max(minLeft, area.right - width - ANCHOR_EDGE);
+      const winLeft = Math.min(Math.max(minLeft, sideRight + SIDE_ANCHOR_GAP), maxLeft);
+      const minTop = area.top + ANCHOR_EDGE;
+      const maxTop = Math.max(minTop, area.bottom - height - ANCHOR_EDGE);
+      const winTop = Math.min(Math.max(minTop, box.top - 4), maxTop);
+      const sideAttached = winLeft >= box.right - 2;
       const nibMax = Math.max(NIB_MIN_INSET, height - NIB_MIN_INSET - NIB);
-      const nibTop = Math.min(Math.max(NIB_MIN_INSET, box.top + box.height / 2 - top - NIB / 2), nibMax);
-      const topText = `${top}px`;
-      const leftText = `${left}px`;
+      const nibTop = Math.min(Math.max(NIB_MIN_INSET, box.top + box.height / 2 - winTop - NIB / 2), nibMax);
+      const topText = `${winTop - origin.y}px`;
+      const leftText = `${winLeft - origin.x}px`;
       const nibText = `${nibTop}px`;
       if (panel.style.top !== topText) panel.style.top = topText;
       if (panel.style.left !== leftText) panel.style.left = leftText;
