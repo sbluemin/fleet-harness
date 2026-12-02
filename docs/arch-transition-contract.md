@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.22, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.23, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -585,12 +585,53 @@ What a relay (Desktop main process, Mobile gateway) and a server say to each oth
 
 **Home server and sockets.** HTTP and SSE that the Desktop relay sends to the home server carry the home listener's origin as `Origin`; the server's loopback admission is unchanged. Terminal and chat sockets are opened by the relay, never by the document, and carry the target listener's own origin as `Origin` like the relay's HTTP requests; the server's socket Origin gate is not widened for any app origin. The management proof (the lock file's token as `Authorization: Bearer`) is used, as today, only on management paths.
 
+### 7.2 Sockets: tickets, fields and refusals
+
+`socket(kind, fields)` becomes one ticket request and one socket. `fields` is the body of that kind's ticket request. Both kinds open `GET /api/v1/terminal/ws?ticket=<value>`; a ticket is good once, within ten seconds. A relay carries frames and does not interpret them.
+
+| Kind | Ticket request | `fields` | Success answer |
+|---|---|---|---|
+| `terminal` | `POST /api/v1/standalone-cli/ticket` | `cli?` (today only `"claude"`, the default); `commodoreId?`, `theaterId?` (where to start the CLI; unused when it is already alive); `colorScheme?` (`"light"` or `"dark"`); `role?` (only `"viewer"` means anything) | `{ticket, ttlMs, role, generation?, cli, commodoreId, theaterId}`. The last three say where the CLI really is and may differ from the request. |
+| `chat` | `POST /api/v1/agent/ticket` | `objectiveId` (the relay adds `channel: "chat"`) | `{ticket, ttlMs, role: "control"}` |
+
+- `role` in the answer is the kind of socket, not who holds the input right: `viewer` is read-only for its whole life and is given only when asked for; `control` may type. A 1.0 server gives the kind that was asked for.
+- `generation` is new in 1.0, on terminal tickets only: a number that starts at the server's start time in milliseconds and grows by one for each PTY. It is present when the ticket attaches to a PTY that is already alive, so a screen that attaches again can tell a replay of the same PTY from a new one.
+
+Refusals of the ticket request, as `{"error": …}`:
+
+| Kind | Status | `error` | Meaning |
+|---|---|---|---|
+| terminal | 400 | `invalid_cli` | Unknown `cli` value |
+| terminal | 409 | `theater_required` | No CLI yet and no place given to start one |
+| terminal | 404 | `theater_not_found` | That place does not exist |
+| chat | 400, 404 | `terminal_session_not_found` | `objectiveId` missing, not a string, or unknown |
+| chat | 409 | `objectiveRecord_busy` | That record is in transition |
+| chat | 409 | `chat_not_active` | That conversation is not open as chat |
+| chat | 404 | `unavailable` | The working folder cannot be confirmed |
+| both | 403 | `monitoring_read_only` | A ticket request is a write; a `monitoring` session cannot open either socket |
+| both | 401 | `unauthorized` | Handled by the connection as in section 7.1, not passed to the screen as a refusal |
+| both | 503 | `console_starting`, `archive_recovery_required` | The server is not ready; the connection treats it as unreachable |
+
+After the ticket: a refused upgrade is a dropped connection with no answer. Once open, the server closes with `1013 terminal_unavailable` or `1013 chat_unavailable` (nothing to attach to), `4001 terminal_closed` (the PTY ended) or `4003 session_ended` (chat). A socket whose session ended drops without a close frame, as section 7.1 says.
+
 ## 8. Concurrent access rules
 
 Fixed (Commodore decision, 2026-12-02, carrying D2 of objective `deca1451`). The core lane owns the server side, screen-web the screens.
 
 - Different devices attach at the same time. One device holds one session; its new session silently replaces its old one.
 - Each terminal has **one input right**. Pressing a key or "take input" on another screen moves it there; the rest watch. The terminal grid follows the screen holding the input right; watchers render that grid scaled or letterboxed and show where the input right is.
+- The input right moves **inside the socket, without closing it**. Text frames on a terminal socket, new in 1.0:
+
+  | Direction | Frame | Meaning |
+  |---|---|---|
+  | server → screen | `{"type":"input","held":boolean}` | Whether this socket holds the input right. Sent once after `replay_end` on every attach, then on every change. Always `false` on a `viewer` socket. |
+  | server → screen | `{"type":"grid","cols":number,"rows":number}` | The PTY grid now. Sent once after `replay_end`, then on every change. |
+  | screen → server | `{"type":"take_input"}` | "Take input". `control` sockets only. |
+  | screen → server | input bytes (binary frames, as today) | From a `control` socket that does not hold the input right: the right moves to that socket and the input is delivered. |
+  | screen → server | `{"type":"resize","cols":…,"rows":…}` (as today) | Applied to the PTY only from the socket holding the input right. A screen sends its size when it receives `held: true`. |
+
+  Attaching does not take the input right; a `control` socket that attaches while nobody holds it does. When the holder's socket drops the right is free until a `control` socket types or sends `take_input`. The existing frames (`replay_state`, `replay_end`, `flow`, `ack`) are unchanged.
+- A 1.0 server no longer sends `4002 terminal_control_changed` or `4000 terminal_replaced`, and no longer demotes the local screen's terminal while a remote `full` session exists.
 - Chat sends stay open to every `full` session. The local screen is never curtained. `monitoring` stays read-only.
 - Unpairing, certificate rotation, idle expiry and restart still close that credential's open transports at once. Idle expiry only closes them: while the pairing is alive the relay attaches again by itself ([section 7.1](#71-remote-attach-credentials-flow-and-signals)). The Settings "disconnect" action stays.
 - Removed **from the new screen and the new shells** (what a server still answers for old shells is governed by [section 9](#9-old-app-compatibility), which wins where the two meet — `/api/v1/console-roster`, for instance, stays served while old Desktop and old Mobile apps call it): the single remote session and the `superseded` end reason; the console-wide control holder, the curtain, reclaiming control and the `reclaimed` end reason that reclaiming control produced (the `reclaimed` that the Settings "disconnect" action sends stays, with the meaning section 7.1 gives it); confining the window to one Console document as the way a server is chosen; the roster and sidebar relays and their pairing-only admission exception.
@@ -630,7 +671,14 @@ What must work for a person on an old shell with a new core:
 
 What may be missing on an old shell: popups crossing page views, several servers at once and seamless switching, anything that needs the new slots.
 
-The core keeps the server endpoints an old shell calls until the compatibility folders are retired. **OPEN (core and desktop lanes, by their first `-ready`):** the inventory of those endpoints and events, measured from the released shell; it is added here as a revision. Retiring the compatibility folders is a later objective.
+The core keeps the server endpoints an old shell calls until the compatibility folders are retired. The inventory was measured by the desktop lane from the released shell (`v1.324.0`, Desktop 0.49.2) and is kept in that lane's evidence as `surveys/old-shell-signals.md`; the whole list matches Desktop 0.40.0 through 0.49.2, and the boot path and the shell-update way out are the same back to 0.13.0. What it comes down to:
+
+- **Boot:** the lock file an old shell reads (`console.lock` with `owner.kind: "desktop"` and protocol version 1), `GET /api/v1/health` (fallback `GET /health`) with the lock token, and `GET /console/` returning a document that finishes loading.
+- **Entry cover:** the document sets `data-fleet-console-ready` on `<html>` and shows a `[data-fleet-brand-mark]` element once fonts have loaded; without them the old shell waits two seconds before lifting its cover. This is the legacy web implementation's use of `shell.signalReady`.
+- **Before the document loads:** `GET /api/v1/desktop/theme`, `/desktop/update`, `/desktop/shell-update/command`, `/desktop/window/command` and `/desktop/browser` answer at once — with 404 if the core no longer supports one, never with silence, which costs the old shell a second each.
+- **Main screen and browser:** `PUT` and `GET /api/v1/desktop/shell` and the `desktop:shell` event on `/api/v1/objectives/events`.
+- **Shell update, the way out of the old shell:** `PUT` and `GET /api/v1/desktop/shell-update`, the `desktop:shell-update` event, `POST` and `GET /api/v1/desktop/shell-update/command` and its `/events` stream.
+- **Switching hosts:** `POST /api/v1/desktop/window/command` with `console-ready` and the `desktop:window-command` event.
 
 A new shell that meets an old core (a remote server not yet updated) sees 404 on the contract endpoint and reports that one connection as `incompatible` ([section 5](#5-api-contract-version)).
 
@@ -716,3 +764,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.20 | 2026-12-02 | Section 6: the ban on platform detection is a ban on telling runtimes apart; the device's keyboard conventions may be read in one module of `fleet-screen`. |
 | v0.21 | 2026-12-02 | Section 6.3: `PopupLayerSlot.show()`, counted apart from `hold`, for popups that take pointer input only over their own elements and never take focus (screen-web request 04 B, shaped by desktop). Section 6.2: required `shell.setLocale(locale)` (screen-web request 05). Section 9: the compatibility floor — Desktop 0.33.0 to 0.49.2 and matching Mobile; older shells only boot and show the update prompt. |
 | v0.22 | 2026-12-02 | Section 7, relay rule 5: at most two event streams per connection from the screen; the runtime keeps 2N streams clear of the origin's connection limit (mobile lane's measurement). |
+| v0.23 | 2026-12-02 | Section 7.2 added (core lane): per-kind ticket fields, the terminal ticket's `generation`, refusal codes and socket close codes; relays do not interpret frames. Section 8: input-right frames inside the terminal socket; `4002`, `4000` and the global demotion are gone. Section 9: the OPEN inventory is closed with the desktop lane's survey of old-shell signals. |
