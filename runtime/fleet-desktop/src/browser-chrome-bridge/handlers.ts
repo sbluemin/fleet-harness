@@ -59,6 +59,13 @@ export interface ChromeBridgeDispatcherBundle {
   readonly attachments: ChromeAttachmentBroker;
   /** Bind a verified caller to produce a `ChromeBridgeHandlers` object matching `bridge/chrome.ts` 1:1. */
   bindCaller(caller: ChromeBridgeCaller): ChromeBridgeHandlers;
+  /**
+   * Bind a verified caller keyed by wire action name (`chrome.navigate`, ...) so the table plugs
+   * directly into `createScreenBridgeDispatcher`'s `handlers` map with zero adapter.
+   */
+  bindCallerByActionName(
+    caller: ChromeBridgeCaller,
+  ): Readonly<Record<ChromeBridgeActionName, (args: unknown) => Promise<unknown> | unknown>>;
   /** Validate wire action name + args via `validateChromeBridgeCall`, authorize surface, and invoke handler. */
   dispatch(actionName: string, rawArgs: unknown, caller: ChromeBridgeCaller): Promise<unknown>;
   /** Abort in-flight suggest timers and reject pending local attachment promises cleanly. */
@@ -850,6 +857,18 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     return bound as unknown as ChromeBridgeHandlers;
   };
 
+  const bindCallerByActionName = (
+    caller: ChromeBridgeCaller,
+  ): Readonly<Record<ChromeBridgeActionName, (args: unknown) => Promise<unknown> | unknown>> => {
+    const bound = {} as Record<ChromeBridgeActionName, (args: unknown) => Promise<unknown> | unknown>;
+    for (const key of Object.keys(CHROME_BRIDGE_ACTIONS) as ChromeBridgeActionKey[]) {
+      const spec = CHROME_BRIDGE_ACTIONS[key];
+      const fn = handlers[key] as (args: unknown, caller: ChromeBridgeCaller) => Promise<unknown> | unknown;
+      bound[spec.name] = (args: unknown) => fn(args, caller);
+    }
+    return Object.freeze(bound);
+  };
+
   const dispatch = async (actionName: string, rawArgs: unknown, caller: ChromeBridgeCaller): Promise<unknown> => {
     const key = keyByName.get(actionName as ChromeBridgeActionName);
     if (!key) {
@@ -877,6 +896,7 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
     byActionName,
     attachments,
     bindCaller,
+    bindCallerByActionName,
     dispatch,
     dispose,
   };
