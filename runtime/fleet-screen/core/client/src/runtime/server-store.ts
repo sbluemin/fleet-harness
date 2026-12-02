@@ -213,7 +213,10 @@ async function isMonitoringReadOnlyResponse(response: Response): Promise<boolean
   }
 }
 
-function combineSignals(a: AbortSignal, b: AbortSignal | null | undefined): { readonly signal: AbortSignal; readonly cleanup: () => void } {
+function combineSignals(
+  a: AbortSignal,
+  b: AbortSignal | null | undefined,
+): { readonly signal: AbortSignal; readonly cleanup: () => void } {
   if (!b) return { signal: a, cleanup: () => undefined };
   if (typeof AbortSignal.any === "function") {
     return { signal: AbortSignal.any([a, b]), cleanup: () => undefined };
@@ -230,16 +233,23 @@ function combineSignals(a: AbortSignal, b: AbortSignal | null | undefined): { re
     forward(b);
     return { signal: controller.signal, cleanup: () => undefined };
   }
-  const onA = () => forward(a);
-  const onB = () => forward(b);
+  const detach = () => {
+    a.removeEventListener("abort", onA);
+    b.removeEventListener("abort", onB);
+  };
+  const onA = () => {
+    detach();
+    forward(a);
+  };
+  const onB = () => {
+    detach();
+    forward(b);
+  };
   a.addEventListener("abort", onA, { once: true });
   b.addEventListener("abort", onB, { once: true });
   return {
     signal: controller.signal,
-    cleanup: () => {
-      a.removeEventListener("abort", onA);
-      b.removeEventListener("abort", onB);
-    },
+    cleanup: detach,
   };
 }
 

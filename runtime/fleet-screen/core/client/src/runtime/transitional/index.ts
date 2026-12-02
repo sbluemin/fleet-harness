@@ -65,24 +65,89 @@ function mergeSignal(generationSignal: AbortSignal, callerSignal?: AbortSignal |
     if (!controller.signal.aborted) controller.abort(src.reason);
   };
   if (generationSignal.aborted) {
-    abortFrom(generationSignal);
+    forwardSignal(generationSignal, controller);
     return { signal: controller.signal, cleanup: () => undefined };
   }
   if (callerSignal.aborted) {
-    abortFrom(callerSignal);
+    forwardSignal(callerSignal, controller);
     return { signal: controller.signal, cleanup: () => undefined };
   }
-  const onGen = () => abortFrom(generationSignal);
-  const onCaller = () => abortFrom(callerSignal);
+  const detach = () => {
+    generationSignal.removeEventListener("abort", onGen);
+    callerSignal.removeEventListener("abort", onCaller);
+  };
+  const onGen = () => {
+    detach();
+    abortFrom(generationSignal);
+  };
+  const onCaller = () => {
+    detach();
+    abortFrom(callerSignal);
+  };
   generationSignal.addEventListener("abort", onGen, { once: true });
   callerSignal.addEventListener("abort", onCaller, { once: true });
   return {
     signal: controller.signal,
-    cleanup: () => {
-      generationSignal.removeEventListener("abort", onGen);
-      callerSignal.removeEventListener("abort", onCaller);
-    },
+    // 응답 헤더가 돌아오면 세대·호출자 신호의 리스너를 즉시 해제해 긴 세션 누수를 막는다.
+    // 헤더 뒤 늦은 본문 읽기의 세대 격리는 `guardResponseGeneration`이 전담한다.
+    cleanup: detach,
   };
+}
+
+function forwardSignal(source: AbortSignal, controller: AbortController): void {
+  if (!controller.signal.aborted) controller.abort(source.reason);
+}
+
+/**
+ * `serverRequest`가 돌려준 `Response`의 본문 읽기(`json`/`text`/`arrayBuffer`/`blob`/`bytes`/`formData`/`clone`/`body`)를
+ * 현재 세대에 묶는다. `AbortSignal.any`가 없는 WebView(iOS 17.4 미만)나 이미 버퍼된 IPC `Response`에서도
+ * 서버 전환 뒤에 늦게 끝난 본문 읽기가 `(다)` 기능 스토어를 다시 채우지 못하게 `ConnectionSwitchedError`로 막는다.
+ */
+function guardResponseGeneration(
+  response: Response,
+  generation: number,
+  connectionId: string,
+): Response {
+  const assertCurrent = (): void => {
+    if (generation !== currentGeneration) throw new ConnectionSwitchedError(connectionId);
+  };
+  return new Proxy(response, {
+    get(target, prop) {
+      if (
+        prop === "json"
+        || prop === "text"
+        || prop === "arrayBuffer"
+        || prop === "blob"
+        || prop === "bytes"
+        || prop === "formData"
+      ) {
+        return async (...args: unknown[]) => {
+          assertCurrent();
+          const fn = Reflect.get(target, prop, target) as (...a: unknown[]) => Promise<unknown>;
+          try {
+            const value = await fn.apply(target, args);
+            assertCurrent();
+            return value;
+          } catch (error) {
+            assertCurrent();
+            throw error;
+          }
+        };
+      }
+      if (prop === "clone") {
+        return () => {
+          assertCurrent();
+          return guardResponseGeneration(target.clone(), generation, connectionId);
+        };
+      }
+      if (prop === "body") {
+        assertCurrent();
+        return Reflect.get(target, prop, target);
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 /**
@@ -127,7 +192,7 @@ export async function serverRequest(path: string, init?: RequestInit): Promise<R
     if (generation !== currentGeneration) {
       throw new ConnectionSwitchedError(store.id);
     }
-    return response;
+    return guardResponseGeneration(response, generation, store.id);
   } catch (error) {
     if (generation !== currentGeneration) {
       throw new ConnectionSwitchedError(store.id);
@@ -145,6 +210,7 @@ export async function serverRequest(path: string, init?: RequestInit): Promise<R
 export function serverEvents(path: string): ServerEventStream {
   const store = activeStore;
   if (!store) throw new NoActiveConnectionError();
+  const generation = currentGeneration;
   const stream = store.events(path);
   let unsubscribeState: (() => void) | null = null;
   const release = (): void => {
@@ -156,7 +222,10 @@ export function serverEvents(path: string): ServerEventStream {
     }
   };
   const tracked: ServerEventStream = {
-    on: (event, listener) => stream.on(event, listener),
+    on: (event, listener) => stream.on(event, (data) => {
+      if (generation !== currentGeneration) return;
+      listener(data);
+    }),
     state: stream.state,
     close() {
       release();

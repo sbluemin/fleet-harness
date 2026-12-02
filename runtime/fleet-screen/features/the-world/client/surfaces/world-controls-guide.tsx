@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
@@ -126,36 +127,39 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
     return () => window.cancelAnimationFrame(id);
   }, [filteredGroups.length, open, updateScrollHint]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (query.trim().length > 0) {
-          setQuery("");
-          return;
-        }
-        onClose();
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside") {
+        if (event?.target === backdropRef.current) onClose();
+        return;
       }
-    };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [onClose, open, query]);
+      if (query.trim().length > 0) {
+        setQuery("");
+        return;
+      }
+      onClose();
+    },
+  });
 
   if (!open) return null;
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-panel-backdrop"
       role="presentation"
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
+        ref={panelRef}
         className="the-world-panel the-world-guide-modal"
         role="dialog"
         aria-modal="true"

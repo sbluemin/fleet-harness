@@ -209,6 +209,29 @@ async function requestApplyOnServer(
   return assertUpdateApplyAccepted(await response.json(), response.status);
 }
 
+/** `AbortSignal.timeout`(iOS 16.4 미만)이 없는 WebView에서도 동일하게 시간 제한 중단 신호를 만든다. */
+function createTimeoutSignal(timeoutMs: number): { readonly signal: AbortSignal; readonly dispose: () => void } {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return { signal: AbortSignal.timeout(timeoutMs), dispose: () => undefined };
+  }
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    timer = null;
+    if (!controller.signal.aborted) {
+      controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+    }
+  }, timeoutMs);
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    },
+  };
+}
+
 async function fetchProgressOnServer(server: ServerStore, signal?: AbortSignal): Promise<ConsoleUpdateProgress> {
   const response = await server.request("/api/v1/updates/progress", { cache: "no-store", ...(signal ? { signal } : {}) });
   if (!response.ok) {
@@ -451,8 +474,9 @@ function createServerUpdateStore(server: ServerStore): ServerUpdateStore {
     if (disposed) return;
     const generation = watchGeneration;
     let progress: ConsoleUpdateProgress | null = null;
+    const pollSignal = createTimeoutSignal(POLL_REQUEST_TIMEOUT_MS);
     try {
-      progress = await fetchProgressOnServer(server, AbortSignal.timeout(POLL_REQUEST_TIMEOUT_MS));
+      progress = await fetchProgressOnServer(server, pollSignal.signal);
     } catch {
       if (disposed || generation !== watchGeneration) return;
       if (followingPreflight()) {
@@ -466,6 +490,8 @@ function createServerUpdateStore(server: ServerStore): ServerUpdateStore {
       noteSilence();
       schedulePoll(POLL_INTERVAL_MS);
       return;
+    } finally {
+      pollSignal.dispose();
     }
     if (disposed || generation !== watchGeneration) return;
     if (followingPreflight()) {

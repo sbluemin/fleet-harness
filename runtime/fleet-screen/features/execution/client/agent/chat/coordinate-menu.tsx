@@ -2,6 +2,7 @@ import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../../ai-gate
 import * as React from "react";
 import { createPortal } from "react-dom";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { fetchObjectiveCatalog, OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../objective-records.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../../../ai-gateway/client/components/launch-provider-glyphs.js";
 
@@ -149,12 +150,14 @@ export function SessionCoordinateMenu({
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.
   React.useLayoutEffect(() => {
     if (!open || !triggerRef.current || !menuRef.current) return;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(menuRef.current);
     const rect = triggerRef.current.getBoundingClientRect();
     const width = menuRef.current.getBoundingClientRect().width;
-    const left = Math.max(MENU_MARGIN, Math.min(rect.left, window.innerWidth - width - MENU_MARGIN));
+    const left = Math.max(area.left + MENU_MARGIN, Math.min(rect.left, area.right - width - MENU_MARGIN)) - origin.x;
     const below = rect.bottom + 6;
     const height = menuRef.current?.offsetHeight ?? 320;
-    const top = below + height > window.innerHeight - MENU_MARGIN ? Math.max(MENU_MARGIN, rect.top - height - 6) : below;
+    const top = (below + height > area.bottom - MENU_MARGIN ? Math.max(area.top + MENU_MARGIN, rect.top - height - 6) : below) - origin.y;
     setPos({ left, top });
   }, [open, stage, groups, pending, failed, working]);
 

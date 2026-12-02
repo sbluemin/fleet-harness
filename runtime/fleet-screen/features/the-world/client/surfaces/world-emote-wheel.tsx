@@ -1,5 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { memo, useEffect } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useEffect, useRef } from "react";
 
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { WorldIcon, type WorldIconName } from "./world-icons.js";
@@ -44,20 +45,27 @@ export const WorldEmoteWheel = memo(function WorldEmoteWheel({
   onClose,
 }: WorldEmoteWheelProps) {
   const t = getWorldT(locale);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const ringRef = useRef<HTMLDivElement | null>(null);
+
+  usePopupDismiss({
+    open,
+    surfaceRef: ringRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside" && event?.target !== backdropRef.current) return;
+      onClose();
+    },
+  });
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+      if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (event.target instanceof HTMLElement) {
         const tag = event.target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
       }
       const match = EMOTE_PETALS.find((p) => p.code === event.code);
       if (match) {
@@ -67,8 +75,8 @@ export const WorldEmoteWheel = memo(function WorldEmoteWheel({
         onClose();
       }
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [onClose, onSelectEmote, open]);
 
   if (!open) return null;
@@ -82,12 +90,12 @@ export const WorldEmoteWheel = memo(function WorldEmoteWheel({
       onWheel={(e) => e.stopPropagation()}
     >
       <div
+        ref={backdropRef}
         className="the-world-emote-backdrop"
         aria-hidden="true"
-        onClick={onClose}
       />
 
-      <div className="the-world-emote-ring">
+      <div ref={ringRef} className="the-world-emote-ring">
         <button
           type="button"
           className="the-world-emote-center"

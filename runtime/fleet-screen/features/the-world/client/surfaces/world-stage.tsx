@@ -1,4 +1,4 @@
-import { NATIVE_VIEW_COVER_ATTRIBUTE } from "@fleet-console/ui/native-view";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import "../the-world.css";
@@ -767,13 +767,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     villageDragCleanupRef.current = null;
   }, []);
 
-  // 월드에 표시되는 모든 사령관 기록과 활성 Objective 타임라인을 미리 구독한다.
+  const fetchedCommodoreTranscriptsRef = useRef<Set<string>>(new Set());
+
+  // 월드에 표시되는 사령관 기록을 마운트당 1회만 미리 불러온다.
+  // 활성 Objective 타임라인은 WorldChatLog의 useWorldChatFeed(useGroupTimelines)가 마운트 수명 동안만 구독한다.
   useEffect(() => {
     for (const actor of snapshot.actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
+      if (actor.role === "commodore" && actor.commodoreId && !fetchedCommodoreTranscriptsRef.current.has(actor.commodoreId)) {
+        fetchedCommodoreTranscriptsRef.current.add(actor.commodoreId);
         deps.ensureCommodoreTranscript(actor.commodoreId);
-      } else if (actor.rootObjectiveId) {
-        deps.ensureObjectiveTimeline(actor.rootObjectiveId);
       }
     }
   }, [deps, snapshot.actors]);
@@ -2278,33 +2280,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [companionActors.length, store.cinemaMode, store.overviewMode, store.photoMode]);
 
-  useEffect(() => {
-    if (!companionRosterOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        companionShellRef.current
-        && event.target instanceof Node
-        && companionShellRef.current.contains(event.target)
-      ) {
-        return;
-      }
-      setCompanionRosterOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setCompanionRosterOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [companionRosterOpen]);
+  usePopupDismiss({
+    open: companionRosterOpen,
+    surfaceRef: companionShellRef,
+    outsidePolicy: "topmost",
+    onDismiss: () => setCompanionRosterOpen(false),
+  });
 
   const handleEndCompanionWalk = useCallback(() => {
     const count = companionActors.length;
@@ -3142,7 +3123,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       role="region"
       aria-label={t("theWorld.stage.aria")}
       onContextMenu={handleRootContextMenu}
-      {...{ [NATIVE_VIEW_COVER_ATTRIBUTE]: "" }}
     >
       <canvas
         ref={canvasRef}

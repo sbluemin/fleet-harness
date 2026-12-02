@@ -48,8 +48,6 @@ const REMAINING_PLATFORM_FILES = new Set<string>([
   "features/remote-access/client/control-handover.tsx",
   "features/remote-access/client/settings-section.tsx",
   "features/workspace/client/conversation/conversation-shell.tsx",
-  // 기능 A 터미널 표면의 잔여 `navigator.platform`/`navigator.userAgent` 판별(`keyboard-convention.ts`로 이관 뒤 제거).
-  "features/execution/client/terminal/shared/terminal-surface.tsx",
 ]);
 
 const PERMANENT_DOCUMENT_API_URL_ALLOW = new Set<string>();

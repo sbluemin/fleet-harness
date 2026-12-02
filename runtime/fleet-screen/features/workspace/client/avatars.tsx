@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
   getOwnerWindow,
@@ -295,17 +296,19 @@ function useAnchoredPlacement(panelRef: RefObject<HTMLElement | null>, anchorRef
     if (!open || !panel || !anchor) return;
     const place = () => {
       const rect = anchor.getBoundingClientRect();
-      panel.style.top = `${Math.round(rect.bottom + 8)}px`;
-      panel.style.left = `${Math.round(layout === "inline" ? rect.left : rect.left + rect.width / 2)}px`;
+      const origin = getFixedOrigin(panel);
+      panel.style.top = `${Math.round(rect.bottom + 8 - origin.y)}px`;
+      panel.style.left = `${Math.round((layout === "inline" ? rect.left : rect.left + rect.width / 2) - origin.x)}px`;
     };
     place();
     const anchorWin = getOwnerWindow(anchor) ?? window;
     const panelWin = getOwnerWindow(panel);
-    anchorWin.addEventListener("resize", place);
+    const unsubResize = subscribeConsoleAreaResize(place);
     anchorWin.addEventListener("scroll", place, true);
+    // 별도 팝업 층 문서(Desktop)에 열린 경우에만 그 창의 resize도 함께 듣는다.
     if (panelWin && panelWin !== anchorWin) panelWin.addEventListener("resize", place);
     return () => {
-      anchorWin.removeEventListener("resize", place);
+      unsubResize();
       anchorWin.removeEventListener("scroll", place, true);
       if (panelWin && panelWin !== anchorWin) panelWin.removeEventListener("resize", place);
     };

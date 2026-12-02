@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
@@ -186,19 +187,18 @@ export const WorldGazette = memo(function WorldGazette({
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, { capture: true });
-  }, [open, onClose]);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside" && event?.target !== backdropRef.current) return;
+      onClose();
+    },
+  });
 
   const dateLabel = useMemo(() => formatGazetteDate(locale), [locale]);
 
@@ -357,14 +357,15 @@ export const WorldGazette = memo(function WorldGazette({
 
   return (
     <div
+      ref={backdropRef}
       className="the-world-panel-backdrop"
       role="presentation"
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (e.target === e.currentTarget) onClose();
       }}
     >
       <section
+        ref={panelRef}
         className="the-world-panel the-world-gazette-modal"
         role="dialog"
         aria-modal="true"

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { canonicalModelId, findRosterRow, resolveRosterCoordinate, type ModelRoster, type ModelRosterRow } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { useMobileSettingsHost, MobileSettingsRowLabelContext, type MobileCoordinateChoiceProps } from "../../../settings/client/mobile-host.js";
 import { EffortTrack, resolveRowEffort } from "../../../execution/client/composer-primitives/effort-track.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, removedLaunchProviderName, type LaunchProviderGlyphId } from "./launch-provider-glyphs.js";
@@ -398,12 +399,14 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
 
   React.useLayoutEffect(() => {
     if (!open || !triggerRef.current || !menuRef.current) return;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(menuRef.current);
     const rect = triggerRef.current.getBoundingClientRect();
     const width = menuRef.current.getBoundingClientRect().width;
-    const left = Math.max(MENU_MARGIN, Math.min(rect.left, window.innerWidth - width - MENU_MARGIN));
+    const left = Math.max(area.left + MENU_MARGIN, Math.min(rect.left, area.right - width - MENU_MARGIN)) - origin.x;
     const below = rect.bottom + 6;
     const height = menuRef.current?.offsetHeight ?? 320;
-    const top = below + height > window.innerHeight - MENU_MARGIN ? Math.max(MENU_MARGIN, rect.top - height - 6) : below;
+    const top = (below + height > area.bottom - MENU_MARGIN ? Math.max(area.top + MENU_MARGIN, rect.top - height - 6) : below) - origin.y;
     setPos({ left, top });
   }, [open, groups.length, activeModel, focused, menuWidth, footer]);
 
@@ -414,6 +417,8 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
 
   React.useLayoutEffect(() => {
     if (!open || showTrack || !hoveredGroup || !menuRef.current || !subMenuRef.current) return;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(subMenuRef.current);
     const menuRect = menuRef.current.getBoundingClientRect();
     const rowEl = groupItemRefs.current.get(hoveredGroup.id);
     const rowRect = rowEl ? rowEl.getBoundingClientRect() : menuRect;
@@ -422,12 +427,12 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
     const height = subMenuRef.current.offsetHeight || subRect.height || 180;
     const gap = 4;
     const rightLeft = menuRect.right + gap;
-    const left = rightLeft + width <= window.innerWidth - MENU_MARGIN
+    const winLeft = rightLeft + width <= area.right - MENU_MARGIN
       ? rightLeft
-      : Math.max(MENU_MARGIN, menuRect.left - width - gap);
+      : Math.max(area.left + MENU_MARGIN, menuRect.left - width - gap);
     const idealTop = rowRect.top - 6;
-    const top = Math.max(MENU_MARGIN, Math.min(idealTop, window.innerHeight - height - MENU_MARGIN));
-    setSubPos({ left, top });
+    const winTop = Math.max(area.top + MENU_MARGIN, Math.min(idealTop, area.bottom - height - MENU_MARGIN));
+    setSubPos({ left: winLeft - origin.x, top: winTop - origin.y });
   }, [open, showTrack, hoveredGroup, pos]);
 
   React.useLayoutEffect(() => {
