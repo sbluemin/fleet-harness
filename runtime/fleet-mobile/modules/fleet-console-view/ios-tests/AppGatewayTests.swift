@@ -1077,6 +1077,25 @@ final class AppGatewayTests: XCTestCase {
     let failedAdd = try client2.http(method: "POST", path: "/app/v1/servers", body: Data("{\"accessLink\":\"fleet://join?code=\(code)\"}".utf8))
     XCTAssertEqual(failedAdd.status, 200)
     XCTAssertEqual(store2.find(id: recA.id)?.closed, true, "실패한 add는 closed를 지우면 안 된다")
+
+    // 6. 추가 3: 새 링크 add로 closed가 지워진 대상(closed == false)에 reopen을 불러도 attach와 같게 동작한다.
+    lock.lock(); joinStatus = 200; joinBody = #"{"access":"monitoring"}"#; lock.unlock()
+    let okAdd = try client2.http(method: "POST", path: "/app/v1/servers", body: Data("{\"accessLink\":\"fleet://join?code=\(code)\"}".utf8))
+    XCTAssertEqual(okAdd.status, 200)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, false)
+
+    let reopenWhenOpen = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopenWhenOpen.status, 200)
+    XCTAssertEqual(reopenWhenOpen.bodyString, #"{"access":"monitoring","ok":true}"#)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, false)
+
+    // closed == false인 대상에서 reopen이 사유 없는 401을 받으면 attach와 똑같이 unpaired 처리된다.
+    lock.lock(); joinStatus = 401; joinBody = #"{"error":"unauthorized"}"#; lock.unlock()
+    let reopenUnpaired = try client2.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+    XCTAssertEqual(reopenUnpaired.status, 200)
+    XCTAssertEqual(reopenUnpaired.bodyString, #"{"ok":false,"reason":"unauthorized"}"#)
+    XCTAssertEqual(gw2.targetState(for: try XCTUnwrap(store2.find(id: recA.id))), .unpaired)
+    XCTAssertEqual(store2.find(id: recA.id)?.closed, false)
   }
 
   func testWebSocketBidirectionalHighVolumeOrderingAndO9DifferentOriginSameFingerprintAndNonBlockingStorage() throws {

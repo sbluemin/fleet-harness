@@ -218,8 +218,8 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     }
 
     // 규격 5.1절: 대상별로 한 번에 하나만 돈다(겹쳐 온 호출은 같은 결과를 공유한다).
-    // reopen과 attach의 single-flight 키를 분리해 닫힌 상태의 attach가 reopen에 편승하지 않게 한다.
-    let flightKey = "\(id):\(allowClosed ? "reopen" : "attach")"
+    // closed 대상의 reopen은 별도 키로 격리하고, closed가 아닌 대상의 reopen은 attach와 동일하게 단일 비행한다.
+    let flightKey = record.closed ? "\(id):reopen" : "\(id):attach"
     attachLock.lock()
     if var waiters = inFlightAttach[flightKey] {
       waiters.append(completion)
