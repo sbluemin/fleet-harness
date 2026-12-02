@@ -2376,6 +2376,60 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertNil(store.find(id: recForAdd.id))
   }
 
+  /// 사령관 01:50 덧붙임 (가): 업스트림의 이름 있는 `event: heartbeat` + `data: {}`가
+  /// 묶음 스트림의 해당 채널 `e` 사건(`e: "heartbeat"`, `d: "{}"`)으로 그대로 내려간다.
+  func testNamedHeartbeatEventForwardsOnChannelAsEventE() throws {
+    let server = try ScriptableTlsServer { req, conn in
+      if req.target == "/api/v1/agent/events" {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+          + "event: heartbeat\ndata: {}\n\n"
+          + "event: status\ndata: {\"ok\":true}\n\n"
+        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+    }
+    defer { server.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let rec = try registerServer(server, in: store, jar: jar, label: "HbServer")
+    let client = TestTlsClient(gateway: gw)
+
+    let mux = try client.openEventStream()
+    defer { mux.close() }
+    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+    let ch = try client.openChannel(streamId: sid, serverId: rec.id, path: "/api/v1/agent/events")
+
+    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
+      evs.contains { ev in
+        ev.event == "e"
+          && (ev.json?["c"] as? String) == ch
+          && (ev.json?["e"] as? String) == "heartbeat"
+          && (ev.json?["d"] as? String) == "{}"
+      }
+    }, "업스트림 event: heartbeat + data: {}가 채널 e 사건(e=heartbeat, d={})으로 내려와야 한다")
+  }
+
+  /// 사령관 01:50 덧붙임 (나): 묶음 스트림 자신의 keepalive(`:keepalive`)는 SSE 사건이 아니라 주석 줄로만 내려간다.
+  func testMultiplexedStreamKeepaliveArrivesOnlyAsSseCommentNeverAsEvent() throws {
+    let (gw, _, _, _) = try makeGateway()
+    defer { gw.close() }
+    gw.events?.keepaliveIntervalMs = 80
+    let client = TestTlsClient(gateway: gw)
+
+    let mux = try client.openEventStream()
+    defer { mux.close() }
+    _ = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
+
+    let sawTwoKeepalives = waitCondition(timeout: 2.0) {
+      mux.rawBody().components(separatedBy: ":keepalive\n\n").count - 1 >= 2
+    }
+    XCTAssertTrue(sawTwoKeepalives, "묶음 스트림은 주석 줄(:keepalive)을 주기적으로 내려보내야 한다")
+    let allEvents = mux.events()
+    XCTAssertEqual(allEvents.map(\.event), ["hello"], "keepalive 주석은 어떤 SSE 사건(event:/data:)으로도 내려가면 안 된다: \(allEvents)")
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {
@@ -2710,6 +2764,7 @@ private final class TestMuxStream {
   private let queue: DispatchQueue
   private let lock = NSLock()
   private var received: [ParsedMuxEvent] = []
+  private var rawBodyBuffer = ""
   private var headBuffer = Data()
   private var headParsed = false
   private var chunkDecoder = ChunkedBodyDecoder()
@@ -2746,12 +2801,12 @@ private final class TestMuxStream {
     if let steps = try? chunkDecoder.feed(Array(payload)) {
       for s in steps {
         if case .payload(let bytes) = s {
+          let chunkText = String(decoding: bytes, as: UTF8.self)
           let evs = sseParser.feed(bytes)
-          if !evs.isEmpty {
-            lock.lock()
-            for e in evs { received.append(ParsedMuxEvent(event: e.event, data: e.data)) }
-            lock.unlock()
-          }
+          lock.lock()
+          rawBodyBuffer.append(chunkText)
+          for e in evs { received.append(ParsedMuxEvent(event: e.event, data: e.data)) }
+          lock.unlock()
         }
       }
     }
@@ -2760,6 +2815,11 @@ private final class TestMuxStream {
   func events() -> [ParsedMuxEvent] {
     lock.lock(); defer { lock.unlock() }
     return received
+  }
+
+  func rawBody() -> String {
+    lock.lock(); defer { lock.unlock() }
+    return rawBodyBuffer
   }
 
   func waitForHello(timeout: TimeInterval) -> String? {
