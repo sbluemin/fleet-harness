@@ -29,6 +29,8 @@ export interface ComposerAttachmentRecord {
   readonly uploading: boolean;
   /** 저장까지 끝난 편집본. 주석은 이미지에 합쳐져 있고, 보내기 전까지만 원본으로 되돌릴 수 있다. */
   readonly edited: boolean;
+  /** 본문 표시 `[Image #n]`의 n — 칩을 지워도 남은 칩의 번호는 그대로다. 보낼 때 보내는 순서로 다시 매긴다(`attachments.ts`). */
+  readonly marker: number;
 }
 
 /** 동기 거절(상한·용량)과, 업로드가 끝난 뒤의 거절(실패·형식·보관 한도)과, 보낸 토큰이 만료된 경우. */
@@ -42,6 +44,8 @@ export interface ComposerAttachmentsSnapshot {
   readonly items: readonly ComposerAttachmentRecord[];
   readonly uploading: boolean;
   readonly notice: ComposerAttachmentNotice | null;
+  /** 이 초안이 지금까지 발급한 표시 번호의 상한(1..issued). 그 밖의 `[Image #n]`은 사람이 쓴 평문이다. */
+  readonly issued: number;
 }
 
 /** 이미 서버 id가 있는 칩. 미리보기 URL의 소유권은 넘기는 쪽이 정한다. */
@@ -85,8 +89,8 @@ export interface ComposerAttachments {
   replaceFromSlot(items: readonly ComposerAttachmentDraftItem[], rejection?: string | null): void;
   /** 지금 칩과, 슬롯에만 남아 있는 칩까지 미리보기·서버 파일을 거둔다. */
   discardAll(extra?: readonly ComposerAttachmentDraftItem[]): void;
-  /** 보낸 칩의 미리보기를 회수한다. `discard`면 서버 파일도 지운다(보내지 않고 초안을 버리는 길). */
-  releaseSent(keys: readonly string[], discard?: boolean): void;
+  /** 보낸 칩을 회수한다. `discard`면 서버 파일도 지우고, `keepDraftMarkers`면 전송 중 수정된 본문의 번호를 유지한다. */
+  releaseSent(keys: readonly string[], options?: { readonly discard?: boolean; readonly keepDraftMarkers?: boolean }): void;
   /**
    * 전송이 `attachment_not_found`로 거절되면 그 전송에 실린 칩(`submittedIds`)만 걷는다.
    * 서버가 이미 회수했으므로 discard는 부르지 않는다. 전송 중 새로 붙은 칩, 진행 중 칩, 초안 문면은 건드리지 않는다.
@@ -110,6 +114,7 @@ interface MutableItem {
   uploading: boolean;
   edited: boolean;
   source: Blob | null;
+  marker: number;
 }
 
 export function isComposerAttachmentExpired(error: unknown): boolean {
@@ -148,15 +153,18 @@ export function createComposerAttachments(
   let items: MutableItem[] = [];
   let notice: ComposerAttachmentNotice | null = null;
   let disposed = false;
+  /** 다음 칩의 표시 번호 — 같은 초안 안에서는 되감지 않아 남은 본문의 옛 표시가 새 칩과 겹치지 않는다. */
+  let nextMarker = 1;
   const listeners = new Set<() => void>();
   const canceled = new Set<string>();
-  let snapshot: ComposerAttachmentsSnapshot = { items: [], uploading: false, notice: null };
+  let snapshot: ComposerAttachmentsSnapshot = { items: [], uploading: false, notice: null, issued: 0 };
 
   const emit = (): void => {
     snapshot = {
-      items: items.map((item) => ({ key: item.key, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: item.uploading, edited: item.edited })),
+      items: items.map((item) => ({ key: item.key, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: item.uploading, edited: item.edited, marker: item.marker })),
       uploading: items.some((item) => item.uploading),
       notice,
+      issued: nextMarker - 1,
     };
     for (const listener of [...listeners]) listener();
   };
@@ -200,7 +208,7 @@ export function createComposerAttachments(
         const previewUrl = URL.createObjectURL(file);
         const named = (nameFor?.(file) ?? "").trim();
         const name = named.length > 0 ? named : file.name.trim().length > 0 ? file.name : "pasted image";
-        items.push({ key, id: null, name, previewUrl, uploading: true, edited: false, source: file });
+        items.push({ key, id: null, name, previewUrl, uploading: true, edited: false, source: file, marker: nextMarker++ });
         void port.upload(file).then(({ id }) => {
           if (disposed || canceled.delete(key) || !stillThere(key)) {
             revoke(previewUrl);
@@ -262,6 +270,7 @@ export function createComposerAttachments(
         if (item.uploading) canceled.add(item.key);
       }
       items = [];
+      nextMarker = 1;
       emit();
       return kept;
     },
@@ -271,7 +280,7 @@ export function createComposerAttachments(
       for (const item of slot) {
         if (have.has(item.previewUrl)) continue;
         have.add(item.previewUrl);
-        items.push({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, source: carriedSource(item) });
+        items.push({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, source: carriedSource(item), marker: nextMarker++ });
       }
       emit();
     },
@@ -300,7 +309,7 @@ export function createComposerAttachments(
         items = [];
         notice = { kind: "expired" };
       } else {
-        items = slot.map((item) => ({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, source: carriedSource(item) }));
+        items = slot.map((item) => ({ key: item.id, id: item.id, name: item.name, previewUrl: item.previewUrl, uploading: false, edited: item.edited === true, source: carriedSource(item), marker: nextMarker++ }));
         notice = null;
       }
       emit();
@@ -320,10 +329,11 @@ export function createComposerAttachments(
       for (const item of items) drop(item.previewUrl, item.id, item.key, item.uploading);
       for (const item of extra) drop(item.previewUrl, item.id, null, false);
       items = [];
+      nextMarker = 1;
       notice = null;
       emit();
     },
-    releaseSent: (keys, discardIds = false) => {
+    releaseSent: (keys, { discard: discardIds, keepDraftMarkers } = {}) => {
       const keySet = new Set(keys);
       for (const item of items) {
         if (!keySet.has(item.key)) continue;
@@ -332,6 +342,7 @@ export function createComposerAttachments(
         if (discardIds && item.id !== null) discard(item.id);
       }
       items = items.filter((item) => !keySet.has(item.key));
+      if (items.length === 0 && !keepDraftMarkers) nextMarker = 1;
       emit();
     },
     commitEdit: async (key, file) => {
@@ -450,7 +461,7 @@ export function createComposerAttachments(
       }
       items = [];
       notice = null;
-      snapshot = { items: [], uploading: false, notice: null };
+      snapshot = { items: [], uploading: false, notice: null, issued: 0 };
       listeners.clear();
     },
   };

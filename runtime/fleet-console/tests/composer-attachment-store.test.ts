@@ -1,6 +1,48 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createComposerAttachments } from "../features/execution/client/composer-primitives/attachment-store.js";
+import { composerImageMarkers, resolveComposerImageMarkers } from "../features/execution/client/composer-primitives/attachments.js";
+
+describe("composer image markers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps markers distinct during a send and preserves literal text after the draft completes", async () => {
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:preview", revokeObjectURL: () => {} });
+    let seq = 0;
+    const store = createComposerAttachments({
+      upload: async () => ({ id: `id-${++seq}` }),
+      discard: async () => {},
+    });
+    const image = new File([new Uint8Array([1])], "shot.png", { type: "image/png" });
+    store.add([image]);
+    await Promise.resolve();
+    const sent = store.read().items;
+    const sentMarker = composerImageMarkers(sent);
+
+    store.add([image]);
+    await Promise.resolve();
+    store.releaseSent(sent.map((item) => item.key));
+    const next = store.read();
+    const nextMarker = composerImageMarkers(next.items);
+    expect(nextMarker).not.toBe(sentMarker);
+    expect(resolveComposerImageMarkers(`${sentMarker} compare ${nextMarker}`, next)).toBe(" compare [Image #1]");
+
+    store.releaseSent(next.items.map((item) => item.key));
+    const literal = "Explain the notation [Image #1]";
+    expect(resolveComposerImageMarkers(literal, store.read())).toBe(literal);
+
+    store.add([image]);
+    await Promise.resolve();
+    const editedDraft = store.read().items;
+    expect(composerImageMarkers(editedDraft)).toBe("[Image #1]");
+    store.releaseSent(editedDraft.map((item) => item.key), { keepDraftMarkers: true });
+    expect(resolveComposerImageMarkers("[Image #1] keep writing", store.read())).toBe(" keep writing");
+    store.releaseSent([]);
+    expect(resolveComposerImageMarkers(literal, store.read())).toBe(literal);
+  });
+});
 
 /**
  * 업로드 토큰이 만료된 뒤의 전송 거절.
