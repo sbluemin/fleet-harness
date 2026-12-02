@@ -12,6 +12,16 @@
  * - No server host, port, address, origin, or fingerprint crosses this contract.
  */
 
+import type {
+  DesktopBrowserChrome,
+  DesktopBrowserChromeSpace,
+  DesktopBrowserChromeTab,
+  DesktopBrowserControl,
+  DesktopBrowserPageDialog,
+  DesktopBrowserPointer,
+  DesktopBrowserSpaceKind,
+  DesktopBrowserViewportPreset,
+} from "@fleet-console/protocol/desktop/browser-chrome";
 import {
   isRemoteBrowserInputBatch,
   isViewerCaptureQuality,
@@ -23,72 +33,16 @@ import {
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop/browser-remote";
 
-// ---------- Browser State Projection Types (structurally identical to protocol/desktop) ----------
-// Declared locally so `bridge/chrome.ts` and `screen/**` remain strictly Node-free even though
-// `@fleet-console/protocol/desktop/index.ts` currently imports `node:path`.
-// Structural identity with `DesktopBrowserChrome` is verified statically in `tests/chrome-bridge.test.ts`.
-
-export type ChromeSpaceKind = "commodore" | "default";
-export type ChromeViewportPreset = "responsive" | "mobile" | "tablet";
-export type ChromeControlHolder = "agent" | "user";
-
-export interface ChromePageDialog {
-  readonly id: string;
-  readonly type: "alert" | "confirm";
-  readonly message: string;
-  readonly origin?: string;
-}
-
-export interface ChromeTab {
-  readonly id: string;
-  readonly spaceId: string;
-  readonly url: string;
-  readonly title: string;
-  readonly favicon: string | null;
-  readonly loading: boolean;
-  readonly canGoBack: boolean;
-  readonly canGoForward: boolean;
-  readonly dialog?: ChromePageDialog;
-}
-
-export interface ChromeSpacePointer {
-  readonly tabId: string;
-  readonly x: number;
-  readonly y: number;
-  readonly kind: "move" | "click" | "type" | "scroll";
-  readonly seq: number;
-  readonly actor?: string;
-}
-
-export interface ChromeSpace {
-  readonly id: string;
-  readonly kind: ChromeSpaceKind;
-  readonly label: string;
-  readonly driving: boolean;
-  readonly agentTabIds: readonly string[];
-  readonly viewportPreset: ChromeViewportPreset;
-  readonly control?: ChromeControlHolder;
-  readonly attention?: { readonly reason: string } | null;
-  readonly pointer?: ChromeSpacePointer | null;
-}
-
-export interface ChromeBrowserState {
-  readonly browserId: string;
-  readonly spaces: readonly ChromeSpace[];
-  readonly tabs: readonly ChromeTab[];
-  readonly activeTabId: string | null;
-  readonly viewport: {
-    readonly preset: ChromeViewportPreset;
-    readonly width: number;
-    readonly height: number;
-    readonly setBy: "user" | "agent" | null;
-  };
-  readonly driving: boolean;
-  readonly profile: string | null;
-  readonly defaultProfile: string | null;
-  readonly available: boolean;
-  readonly reason: "desktop_required" | "shared" | null;
-}
+export type {
+  DesktopBrowserChrome,
+  DesktopBrowserChromeSpace,
+  DesktopBrowserChromeTab,
+  DesktopBrowserControl,
+  DesktopBrowserPageDialog,
+  DesktopBrowserPointer,
+  DesktopBrowserSpaceKind,
+  DesktopBrowserViewportPreset,
+};
 
 // ---------- Common Types ----------
 
@@ -228,7 +182,7 @@ export interface ChromeSnapshot {
   readonly lang: ChromeLang;
   readonly platform: string;
   readonly mode: ChromeSurfaceMode;
-  readonly chrome: ChromeBrowserState | null;
+  readonly chrome: DesktopBrowserChrome | null;
   readonly spaceId: string;
   readonly pinned: boolean;
   readonly orientation: ChromeTabsOrientation;
