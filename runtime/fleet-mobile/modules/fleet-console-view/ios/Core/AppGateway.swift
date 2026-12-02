@@ -717,11 +717,17 @@ public final class AppGateway: @unchecked Sendable {
     allClients[key] = connection
     stateLock.unlock()
 
+    // 수락 직후 acceptQueue에서 바로 connection.start를 호출해 새 연결의 TCP/TLS 수락이
+    // ioQueue의 다른 작업 뒤에서 기다리지 않게 한다. AsyncByteStream과 머리 읽기는 ioQueue에 가둔다.
+    connection.start(queue: ioQueue)
+    let startedNs = DispatchTime.now().uptimeNanoseconds
+
     ioQueue.async { [weak self] in
-      guard let self else { connection.cancel(); return }
-      connection.start(queue: self.ioQueue)
+      guard let self, self.running.get() else {
+        connection.cancel()
+        return
+      }
       let client = AsyncByteStream(connection: connection, queue: self.ioQueue)
-      let startedNs = DispatchTime.now().uptimeNanoseconds
 
       let releaseClient: () -> Void = { [weak self] in
         self?.stateLock.lock()

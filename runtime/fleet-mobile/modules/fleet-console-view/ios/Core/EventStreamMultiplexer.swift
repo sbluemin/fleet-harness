@@ -17,6 +17,9 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
   private weak var gateway: AppGateway?
   private let ioQueue: DispatchQueue
   private var streams: [String: StreamSession] = [:]
+  private let countLock = NSLock()
+  private var activeStreamCount = 0
+  private var activeChannelCount = 0
   /// 묶음 스트림 keepalive 주석 송신 주기(기본 15초; 테스트에서만 단축 설정).
   var keepaliveIntervalMs: Int = EventStreamMultiplexer.keepaliveIntervalSeconds * 1_000
 
@@ -25,12 +28,19 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     self.ioQueue = gateway.ioQueue
   }
 
-  /// 활성 스트림 수 및 총 활성 채널 수(테스트·진단용).
+  /// 활성 스트림 수 및 총 활성 채널 수(테스트·진단용, ioQueue.sync 없이 잠금 스냅샷 반환).
   public func snapshotCounts() -> (streams: Int, channels: Int) {
-    ioQueue.sync {
-      let ch = streams.values.reduce(0) { $0 + $1.channels.count }
-      return (streams.count, ch)
-    }
+    countLock.lock(); defer { countLock.unlock() }
+    return (activeStreamCount, activeChannelCount)
+  }
+
+  private func syncCounts() {
+    let s = streams.count
+    let c = streams.values.reduce(0) { $0 + $1.channels.count }
+    countLock.lock()
+    activeStreamCount = s
+    activeChannelCount = c
+    countLock.unlock()
   }
 
   // MARK: - AppEventStreamServing
@@ -43,11 +53,14 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
         id: streamId,
         client: client,
         ioQueue: self.ioQueue,
-        keepaliveIntervalMs: max(10, self.keepaliveIntervalMs)
-      ) { [weak self] in
-        self?.handleStreamClosed(streamId: streamId, onClose: onClose)
-      }
+        keepaliveIntervalMs: max(10, self.keepaliveIntervalMs),
+        onChannelsChanged: { [weak self] in self?.syncCounts() },
+        onClosed: { [weak self] in
+          self?.handleStreamClosed(streamId: streamId, onClose: onClose)
+        }
+      )
       self.streams[streamId] = session
+      self.syncCounts()
       session.start()
     }
   }
@@ -118,6 +131,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
         ioQueue: self.ioQueue
       )
       session.channels[channelId] = channel
+      self.syncCounts()
       channel.start()
 
       let replyBody = Data("{\"channel\":\"\(channelId)\"}".utf8)
@@ -136,6 +150,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
         return
       }
       if let channel = session.channels.removeValue(forKey: channelId) {
+        self.syncCounts()
         channel.closeFromClient()
       }
       completion(HttpWire.emptyResponse(status: 204, reason: "No Content"), 204)
@@ -145,13 +160,16 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
   func closeTargetChannels(targetId: String, gwError: String = "unknown_server") {
     ioQueue.async { [weak self] in
       guard let self else { return }
+      var changed = false
       for session in self.streams.values {
         let matching = session.channels.values.filter { $0.targetId == targetId }
         for channel in matching {
           session.channels.removeValue(forKey: channel.channelId)
+          changed = true
           channel.closeForTarget(gwError: gwError)
         }
       }
+      if changed { self.syncCounts() }
     }
   }
 
@@ -160,6 +178,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
       guard let self else { return }
       let all = Array(self.streams.values)
       self.streams.removeAll()
+      self.syncCounts()
       for session in all {
         session.close()
       }
@@ -168,6 +187,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
 
   private func handleStreamClosed(streamId: String, onClose: @escaping () -> Void) {
     streams.removeValue(forKey: streamId)
+    syncCounts()
     onClose()
   }
 
@@ -182,6 +202,7 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     let client: AsyncByteStream
     let ioQueue: DispatchQueue
     private let keepaliveIntervalMs: Int
+    private let onChannelsChanged: () -> Void
     private let onClosed: () -> Void
 
     var channels: [String: UpstreamChannel] = [:]
@@ -192,11 +213,19 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     private var writing = false
     private(set) var isClosed = false
 
-    init(id: String, client: AsyncByteStream, ioQueue: DispatchQueue, keepaliveIntervalMs: Int, onClosed: @escaping () -> Void) {
+    init(
+      id: String,
+      client: AsyncByteStream,
+      ioQueue: DispatchQueue,
+      keepaliveIntervalMs: Int,
+      onChannelsChanged: @escaping () -> Void,
+      onClosed: @escaping () -> Void
+    ) {
       self.id = id
       self.client = client
       self.ioQueue = ioQueue
       self.keepaliveIntervalMs = keepaliveIntervalMs
+      self.onChannelsChanged = onChannelsChanged
       self.onClosed = onClosed
     }
 
@@ -260,7 +289,9 @@ public final class EventStreamMultiplexer: AppEventStreamServing, @unchecked Sen
     }
 
     func removeChannel(_ channelId: String) {
-      channels.removeValue(forKey: channelId)
+      if channels.removeValue(forKey: channelId) != nil {
+        onChannelsChanged()
+      }
     }
 
     func close() {
