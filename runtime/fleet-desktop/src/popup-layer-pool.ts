@@ -491,14 +491,14 @@ export function createPopupLayerPool<TView = WebContentsView>(
           }
 
           // Electron 43.1.0 실측: options.webContents.opener는 호출한 WebFrameMain과 같다.
-          // 서브프레임이 부른 window.open은 뷰를 만들지 않고 즉시 닫는다.
+          // opener가 없거나(undefined) 주 프레임이 아닌 서브프레임 window.open은 뷰를 만들지 않고 즉시 닫는다(fail-closed).
           const currentMainFrame = deps.openerContents.mainFrame;
           if (
             disposed
             || deps.openerContents.isDestroyed()
             || !currentMainFrame
             || !isAllowedDesktopScreenUrl(currentMainFrame.url)
-            || (guest.opener !== undefined && guest.opener !== currentMainFrame)
+            || guest.opener !== currentMainFrame
             || (slots.has(slotId) && !slots.get(slotId)!.handle.webContents.isDestroyed())
           ) {
             deps.log?.(`popup-layer-pool rejected createWindow: non-main-frame or duplicate slot=${slotId} windowId=${deps.windowId}`);
