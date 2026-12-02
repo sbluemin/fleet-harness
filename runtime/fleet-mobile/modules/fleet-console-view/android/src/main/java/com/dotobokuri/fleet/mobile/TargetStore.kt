@@ -320,9 +320,13 @@ internal class TargetStore(
     val totalCount = array.length()
     val entries = mutableListOf<PersistedTarget>()
     val legacyOrigins = mutableListOf<LegacyOrigin>()
+    var migratedCount = 0
     for (index in 0 until totalCount) {
       val record = array.optJSONObject(index) ?: continue
       val parsed = parseTargetRecord(record, allowMissingLoopback = true) ?: continue
+      // Spec §6 end: duplicate-origin entries count as migrated because that origin is already preserved;
+      // only unreadable entries cause partial migration and retain `targets-v3`.
+      migratedCount += 1
       if (entries.any { it.origin == parsed.target.origin }) continue
       val uniqueId = if (entries.any { it.id == parsed.target.id }) UUID.randomUUID().toString() else parsed.target.id
       val target = parsed.target.copy(id = uniqueId, closed = false)
@@ -339,7 +343,7 @@ internal class TargetStore(
       screenMemoryMigrated = legacyOrigins.isEmpty(),
       legacyActiveOrigin = activeOrigin?.takeIf { origin -> entries.any { it.origin == origin } },
     )
-    return ParsedLegacy(state = state, migratedCount = entries.size, totalCount = totalCount)
+    return ParsedLegacy(state = state, migratedCount = migratedCount, totalCount = totalCount)
   }
 
   private fun parseLegacyV2(raw: String): ParsedLegacy? {
