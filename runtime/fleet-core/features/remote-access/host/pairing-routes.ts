@@ -87,8 +87,12 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     // 평문 http 리스너에 Secure를 붙이면 브라우저가 쿠키를 버린다.
     const cookies = [formatSessionCookie(joined.session, { secure: listener.secure, port: listener.port })];
     if (joined.pairingSecret !== null) cookies.push(formatPairingCookie(joined.pairingSecret, { secure: listener.secure, port: listener.port }));
-    res.writeHead(204, withSecurityHeaders({ "Set-Cookie": cookies }));
-    res.end();
+    res.writeHead(200, withSecurityHeaders({
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "Set-Cookie": cookies,
+    }));
+    res.end(JSON.stringify({ access: joined.session.access }));
     return true;
   }
 

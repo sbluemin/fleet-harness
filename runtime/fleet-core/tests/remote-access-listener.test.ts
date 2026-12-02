@@ -427,7 +427,9 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const token = grantTokenOf(await createLink(fixture));
 
     const joined = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token }));
-    expect(joined.status).toBe(204);
+    expect(joined.status).toBe(200);
+    expect(joined.headers["cache-control"]).toBe("no-store");
+    expect(JSON.parse(joined.body)).toEqual({ access: "full" });
     const cookie = joined.headers["set-cookie"]?.[0] ?? "";
     expect(cookie).toContain("Secure");
 
@@ -445,7 +447,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       // :authority만 보내도 소켓의 실제 리스너를 찾아야 한다. 로컬로 오인하면 이 요청이 통과한다.
       expect((await h2Request(client, { ":path": "/api/v1/objectives/records" })).status).toBe(401);
       const joined = await h2Request(client, { ":method": "POST", ":path": "/api/v1/join", "content-type": "application/json" }, JSON.stringify({ token: grantTokenOf(await createLink(fixture)) }));
-      expect(joined.status).toBe(204);
+      expect(joined.status).toBe(200);
+      expect(JSON.parse(joined.body)).toEqual({ access: "full" });
       const cookie = cookiesOf(joined);
       const admitted = { ":path": "/api/v1/objectives/records", cookie };
       expect((await h2Request(client, admitted)).status).toBe(200);
@@ -495,11 +498,18 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const token = grantTokenOf(await createLink(fixture));
 
     const first = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token, device: "once" }));
-    expect(first.status).toBe(204);
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.body)).toEqual({ access: "full" });
     expect((first.headers["set-cookie"] ?? []).some((cookie) => cookie.startsWith("fleet_console_pairing_"))).toBe(true);
 
     const second = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token, device: "once" }));
     expect(second.status).toBe(401);
+
+    const monitorCookie = await joinAs(fixture, "monitoring", "monitor-once");
+    const resumedMonitor = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({}), monitorCookie);
+    expect(resumedMonitor.status).toBe(200);
+    expect(resumedMonitor.headers["cache-control"]).toBe("no-store");
+    expect(JSON.parse(resumedMonitor.body)).toEqual({ access: "monitoring" });
   });
 
   it("refuses a remote link grant presented to the loopback listener", async () => {
@@ -565,7 +575,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     const secondLink = await createLink(fixture);
 
     const secondJoin = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token: grantTokenOf(secondLink), device: "second" }));
-    expect(secondJoin.status).toBe(204);
+    expect(secondJoin.status).toBe(200);
+    expect(JSON.parse(secondJoin.body)).toEqual({ access: "full" });
     const second = cookiesOf(secondJoin);
 
     // 페어링은 둘이지만 접속은 하나다. 살아 있는 줄은 방금 붙은 쪽이다.
@@ -590,7 +601,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
 
     // 명시적 재오픈은 성공하고 그 페어링의 사유를 지운다. 옛 세션 쿠키는 여전히 죽어 있다.
     const resumed = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({}), first);
-    expect(resumed.status).toBe(204);
+    expect(resumed.status).toBe(200);
+    expect(JSON.parse(resumed.body)).toEqual({ access: "full" });
     const current = cookiesOf(resumed);
     const cleared = await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, first);
     expect(JSON.parse(cleared.body)).toEqual({ error: "unauthorized" });
@@ -613,7 +625,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(vanished.status).toBe(401);
     expect(JSON.parse(vanished.body)).toEqual({ error: "unauthorized" });
     const reopened = await remoteRequest(restarted, "POST", "/api/v1/join", "{}", current);
-    expect(reopened.status).toBe(204);
+    expect(reopened.status).toBe(200);
+    expect(JSON.parse(reopened.body)).toEqual({ access: "full" });
     let reopenedCookie = cookiesOf(reopened);
     await expect(remoteRequest(restarted, "GET", "/api/v1/objectives/records", undefined, reopenedCookie)).resolves.toMatchObject({ status: 200 });
 
@@ -656,7 +669,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect(expired.status).toBe(401);
       expect(JSON.parse(expired.body)).toEqual({ error: "unauthorized" });
       const rejoined = await remoteRequest(restarted, "POST", "/api/v1/join", "{}", reopenedCookie);
-      expect(rejoined.status).toBe(204);
+      expect(rejoined.status).toBe(200);
+      expect(JSON.parse(rejoined.body)).toEqual({ access: "full" });
       reopenedCookie = cookiesOf(rejoined);
       const freshStream = await openRemoteEvents(restarted, reopenedCookie);
       try {
@@ -740,6 +754,9 @@ async function joinAs(fixture: Fixture, access: string, device: string): Promise
   });
   const token = grantTokenOf((await response.json() as { link: string }).link);
   const joined = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({ token, device }));
+  expect(joined.status).toBe(200);
+  expect(joined.headers["cache-control"]).toBe("no-store");
+  expect(JSON.parse(joined.body)).toEqual({ access });
   return cookiesOf(joined);
 }
 
