@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.26, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
+- **Status:** draft v0.27, 2026-12-02. The package move is done and the workspace builds again: rename-only commits `4ddfb2cd6` and `ad1814780`, import specifiers repointed in `7d2dbf220` and `acb2453af`, buildable baseline `6dc8e0604`.
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -684,7 +684,7 @@ The document a new core serves at `/console/` is the `fleet-web` build. When tha
 - `fleet-web/compat/mobile-legacy/`: the same for the old Mobile app's gateway and staged switch.
 - Detecting the old shell happens in the `fleet-web` entry (an entry may detect; the shared screen may not).
 
-**Who the four points below are for:** Desktop 0.33.0 through 0.49.2 and the Mobile generations that match them. For anything older (shells back to 0.16.0 may still be in the field) the target is only booting to the main screen and the shell or app update prompt.
+**Who the four points below are for:** Desktop 0.33.0 through 0.49.2 and the Mobile generations that match them. For anything older (shells back to 0.16.0 may still be in the field) the target is only booting to the main screen and the shell or app update prompt. Old Mobile apps 0.2.0 through 0.10.0 have no in-app update prompt of their own and send the fixed User-Agent `FleetMobile/0.1.0`, so for a Mobile app older than the floor the update prompt is a static banner drawn by the `compat/mobile-legacy` document. The app's version global exists from 0.4.0 on; when it is absent the document treats the app as the generation before that.
 
 What must work for a person on an old shell with a new core:
 
@@ -798,3 +798,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.24 | 2026-12-02 | Section 6.1 (screen-web request 04 A, with the answers of core, desktop and mobile): `socket()` resolves an `OpenedSocket { socket, grant }` and rejects with `SocketOpenError { kind, code }`; early frames are buffered; binary frames are `ArrayBuffer`. |
 | v0.25 | 2026-12-02 | Section 9 inventory completed from the core lane's cross-check: Stop and restart, Fleet Browser, Remote attach and roster, and Status are added to the six groups; the five pre-load `desktop/*` snapshots stay supported instead of answering 404. |
 | v0.26 | 2026-12-02 | Section 7 rule 5: where the connection limit sits on Desktop (upstream of the main process, six per server), from the desktop lane's measurement. Status line names the buildable baseline. |
+| v0.27 | 2026-12-02 | Section 9: how an old Mobile app below the floor gets its update prompt (a static banner from `compat/mobile-legacy`), from the screen-web lane's measurement of Mobile 0.2.0 to 0.10.0. |
