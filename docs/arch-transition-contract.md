@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.21, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.22, 2026-12-02. The package move is done: rename-only commit `4ddfb2cd6`, import specifiers repointed in `7d2dbf220`. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -529,6 +529,7 @@ Rules for relays (Desktop main process, Mobile gateway):
 2. The document reaches only the app origin.
 3. A relay accepts only connection ids the runtime issued and contract paths. It never relays to an arbitrary address and never falls back to a default server.
 4. The home server is reached through the same relay; the main process authenticates with its management proof.
+5. The screen opens at most two `events()` streams per connection and keeps the streams of every attached connection open, so N servers mean up to 2N streams. The runtime makes sure that number is never stopped by the origin's connection limit: an Android WebView allows six HTTP/1.1 connections to one origin, and at six open SSE streams every other fetch stalled in measurement.
 
 A lane that needs a different value requests a revision; the server-side half of any admission change belongs to the core lane.
 
@@ -714,3 +715,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 | v0.19 | 2026-12-02 | Section 9 corrected by the desktop lane's measurement: since Desktop 0.33.0 nothing reads the cover marker, so the legacy popup layer does nothing special and popups stay inside the Console view. Sections 6.3 and 9 reworded; no handling for shells older than 0.33.0. |
 | v0.20 | 2026-12-02 | Section 6: the ban on platform detection is a ban on telling runtimes apart; the device's keyboard conventions may be read in one module of `fleet-screen`. |
 | v0.21 | 2026-12-02 | Section 6.3: `PopupLayerSlot.show()`, counted apart from `hold`, for popups that take pointer input only over their own elements and never take focus (screen-web request 04 B, shaped by desktop). Section 6.2: required `shell.setLocale(locale)` (screen-web request 05). Section 9: the compatibility floor — Desktop 0.33.0 to 0.49.2 and matching Mobile; older shells only boot and show the update prompt. |
+| v0.22 | 2026-12-02 | Section 7, relay rule 5: at most two event streams per connection from the screen; the runtime keeps 2N streams clear of the origin's connection limit (mobile lane's measurement). |
