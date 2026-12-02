@@ -185,9 +185,14 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect((await remoteRequest(fixture, method, route, undefined, full, headers)).status).toBe(404);
     }
     expect((await remoteRequest(fixture, "PUT", "/api/v1/settings/global", JSON.stringify({ experiments: { ...experiments, computerUse: false } }), full, headers)).status).toBe(403);
+    const deferred = (): { promise: Promise<void>; resolve: () => void } => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((r) => { resolve = r; });
+      return { promise, resolve };
+    };
     for (const access of ["monitoring", "full"]) {
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const entered = deferred();
+      const release = deferred();
       hold = { entered: entered.resolve, release: release.promise };
       const inFlight = call();
       try {
