@@ -2,7 +2,7 @@
 
 Working contract for splitting `runtime/fleet-console` into a screenless core and per-runtime screens. Five objectives work against it at once: integration (this document's owner), core, screen-web, desktop, mobile.
 
-- **Status:** draft v0.1, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
+- **Status:** draft v0.2, 2026-12-02. Base commit `f8ef899ee240cf388dc33654d4769229e2081f3f` (`canary`).
 - **Where it lives:** `docs/arch-transition-contract.md` on `feat/arch-transition`. Only the integration objective edits it.
 - **What v0 is:** enough for every lane to start. Items marked **OPEN** are settled by the integration objective at the stated point; lanes do not wait for them unless the item says so.
 - **How it changes:** see [Changing this contract](#changing-this-contract). Revisions are listed at the [end](#revision-log).
@@ -426,13 +426,13 @@ Integration does this at least once mid-way and once after the last lane's final
 
 | Lane | Environment it owns |
 |---|---|
-| core | Ubuntu VM |
-| desktop | The screen sessions of the macOS 27 VM and the Windows 11 VM |
+| core | The Ubuntu VM and the `core-test` clones of the macOS 27 and Windows 11 VMs |
+| desktop | The screen sessions of the `desktop-test` clones of the macOS 27 and Windows 11 VMs |
 | mobile | Android emulator and iOS simulator, on this host |
 | screen-web | Browsers on this host |
 | integration | Whole-workspace build, typecheck, tests, boundary check and packaging in worktrees on this host; CI |
 
-Isolated runs on this host are allowed to every lane. The real Fleet Desktop and Console on this Mac and their data, and the Fleet Console installed in a VM that the person uses remotely, are never touched. Credential files and their contents never enter a commit, evidence file or record.
+No lane uses or starts the original "macOS 27" and "Windows 11" VMs; measurements run only in clones. A clone gets at most 12 GB of memory, is shut down when not in use, and is deleted when its lane is done. Isolated runs on this host are allowed to every lane. The real Fleet Desktop and Console on this Mac and their data, and the Fleet Console installed in a VM that the person uses remotely, are never touched. Credential files and their contents never enter a commit, evidence file or record.
 
 After the final commit is announced, each lane runs its real-app measurement on that commit in its own environment and returns the result through the Commodore.
 
@@ -460,3 +460,4 @@ After the final commit is announced, each lane runs its real-app measurement on 
 |---|---|---|
 | v0 | 2026-12-02 | First draft. |
 | v0.1 | 2026-12-02 | Section 2: homes of the foundation packages and the three-way split of `features/<f>/shared` (path kept); `lifecycle` becomes a Node-only part of the protocol. R1 reworded to allow Node built-ins only in Node-only parts. Section 6.1: the screen draws the server list, switching and first-run state; `ServerManagement.scanAccessLink` added. Section 8: removal applies to the new screen and shells; section 9 governs what servers keep answering. Section 11: desktop measures in the macOS 27 and Windows 11 VMs. |
+| v0.2 | 2026-12-02 | Section 11: VM measurements run only in clones (`core-test`, `desktop-test`), never in the original VMs; clone memory cap and clean-up. |
