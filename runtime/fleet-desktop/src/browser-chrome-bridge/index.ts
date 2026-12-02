@@ -13,6 +13,26 @@ export {
   type ChromeBridgeTranslator,
 } from "./messages.js";
 export {
+  PASSWORD_REVEAL_CSP,
+  PASSWORD_REVEAL_PARTITION,
+  PASSWORD_REVEAL_WEB_PREFERENCES,
+  buildPasswordRevealDataUrl,
+  buildPasswordRevealHtml,
+  computePasswordRevealDipBounds,
+  createLockedPasswordRevealViewFactory,
+  createPasswordRevealController,
+  type ElectronLikeWebContents,
+  type ElectronLikeWebContentsView,
+  type PasswordRevealController,
+  type PasswordRevealControllerDeps,
+  type PasswordRevealDipBounds,
+  type PasswordRevealOverlayMount,
+  type PasswordRevealStyle,
+  type PasswordRevealUpdateInput,
+  type PasswordRevealViewHandle,
+  type PasswordRevealWebPreferences,
+} from "./password-reveal.js";
+export {
   projectChromeSnapshot,
   projectChromeViewOnly,
   projectLocalPasswordState,
