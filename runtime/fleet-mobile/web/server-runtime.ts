@@ -12,11 +12,13 @@ import type {
 import {
   type LifecycleWakeReason,
   type MobileBridgeWindow,
+  type NativeLinkResult,
   type NativeServerEntry,
   type NativeServerState,
   type ServerIdentityTone,
   normalizeServersSnapshot,
   readEventDetail,
+  subscribeLinkResult,
 } from "./bridge.js";
 import type { MobileDeviceStorage } from "./device-storage.js";
 import {
@@ -88,8 +90,10 @@ export interface MobileServerRuntime {
   readonly eventClient: MultiplexedEventClient;
   /** Control-path `ServerManagement` client (`add`, `forget`, `rename`, `scanAccessLink`). */
   readonly manage: ServerManagement;
-  /** Ready-to-wire `ConnectionSlot` (populated when `createConnection` is provided). */
+  /** Ready-to-wire `ConnectionSlot` backed by `@fleet-console/screen/connection`. */
   readonly connectionSlot: ConnectionSlot;
+  /** Subscribe to OS deep-link outcomes (`fleet-mobile-link-result`, spec §4.2). */
+  onLinkResult(listener: (result: NativeLinkResult) => void): () => void;
   dispose(): void;
 }
 
@@ -292,6 +296,20 @@ export function createMobileServerRuntime(
     triggerOnlineWake();
   };
 
+  const linkResultListeners = new Set<(result: NativeLinkResult) => void>();
+  const unsubscribeLinkResult = subscribeLinkResult(win, (result) => {
+    if (disposed) return;
+    // 2026-12-03 01:35 #1: a pin_mismatch-unauthorized target keeps native state "ready", so
+    // re-pairing via OS deep link must also trigger `paired()` directly from `fleet-mobile-link-result`.
+    if (result.ok) {
+      notifyPaired(result.id);
+    }
+    for (const listener of [...linkResultListeners]) {
+      if (disposed) break;
+      listener(result);
+    }
+  });
+
   win?.addEventListener("fleet-mobile-servers", onServersEvent);
   win?.addEventListener("fleet-mobile-lifecycle", onLifecycleEvent);
   win?.addEventListener("online", onWindowOnline);
@@ -309,12 +327,21 @@ export function createMobileServerRuntime(
     eventClient,
     manage: management.manage,
     connectionSlot,
+    onLinkResult(listener: (result: NativeLinkResult) => void): () => void {
+      if (disposed) return () => undefined;
+      linkResultListeners.add(listener);
+      return () => {
+        linkResultListeners.delete(listener);
+      };
+    },
     dispose(): void {
       if (disposed) return;
       disposed = true;
       win?.removeEventListener("fleet-mobile-servers", onServersEvent);
       win?.removeEventListener("fleet-mobile-lifecycle", onLifecycleEvent);
       win?.removeEventListener("online", onWindowOnline);
+      unsubscribeLinkResult();
+      linkResultListeners.clear();
       management.dispose();
       for (const rec of byId.values()) {
         rec.connection.dispose();

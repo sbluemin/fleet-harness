@@ -5,7 +5,7 @@ import type {
 import type { ScreenSlots, SocketOpenError } from "@fleet-console/screen/slots";
 import { createFakeScreenSlots } from "@fleet-console/screen/testing";
 import { describe, expect, it } from "vitest";
-import type { MobileBridgeWindow } from "../bridge.js";
+import { type MobileBridgeWindow, type NativeLinkResult } from "../bridge.js";
 import { createMobileDeviceStorage } from "../device-storage.js";
 import { createMobileEntryRuntime } from "../main.js";
 import {
@@ -501,5 +501,84 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
     expect(typeof transport.mediaUrl).toBe("function");
 
     entry.dispose();
+  });
+
+  it("delivers consecutive identical fleet-mobile-link-result failures and invokes paired() on pin_mismatch recovery even when native state stayed ready", async () => {
+    const { win, dispatch } = createFakeWindow({
+      v: 1,
+      preferred: "srv-pin",
+      servers: [
+        // Native state stays "ready" because pairing cookie still exists, yet TLS pin rotated!
+        { id: "srv-pin", label: "Pinned", letters: "P", tone: "cerulean", state: "ready" },
+      ],
+    });
+
+    let pinRotated = true;
+    const pairedIds: string[] = [];
+    const seenResults: NativeLinkResult[] = [];
+
+    const fakeFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (url === "/app/v1/servers/srv-pin/attach" && init?.method === "POST") {
+        if (pinRotated) {
+          return new Response(JSON.stringify({ ok: false, reason: "pin_mismatch" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true, access: "full" }), { status: 200 });
+      }
+      if (url === "/s/srv-pin/api/v1/contract") {
+        return new Response(
+          JSON.stringify({
+            contract: { major: 1, minor: 0 },
+            server: { id: "server-pin", version: "1.324.0" },
+            capabilities: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 204 });
+    };
+
+    const runtime = createMobileServerRuntime({
+      win,
+      fetch: fakeFetch,
+      onPaired: (id) => pairedIds.push(id),
+    });
+    const unsub = runtime.onLinkResult((r) => seenResults.push(r));
+
+    await new Promise((r) => setTimeout(r, 20));
+    const conn = runtime.connectionSlot.all.get()[0]!;
+    expect(conn.status.get()).toBe("unauthorized");
+
+    // Two identical consecutive failures with distinct seq MUST both deliver to subscribers.
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "remote_link_rejected", seq: 1 });
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "remote_link_rejected", seq: 2 });
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "too_many_attempts", retryAfterSeconds: 30, seq: 3 });
+    // Malformed payloads (missing seq, invalid version) are ignored.
+    dispatch("fleet-mobile-link-result", { v: 1, ok: false, reason: "remote_link_rejected" });
+    dispatch("fleet-mobile-link-result", { v: 2, ok: true, id: "srv-pin", seq: 4 });
+
+    expect(seenResults).toEqual([
+      { v: 1, ok: false, reason: "remote_link_rejected", seq: 1 },
+      { v: 1, ok: false, reason: "remote_link_rejected", seq: 2 },
+      { v: 1, ok: false, reason: "too_many_attempts", retryAfterSeconds: 30, seq: 3 },
+    ]);
+
+    // Deep-link re-pairing succeeds -> native state stayed "ready" (no unpaired->ready edge),
+    // yet `fleet-mobile-link-result` { ok:true, id:"srv-pin" } triggers `paired()` and recovers to `open`!
+    pinRotated = false;
+    dispatch("fleet-mobile-servers", {
+      v: 1,
+      preferred: "srv-pin",
+      servers: [{ id: "srv-pin", label: "Pinned", letters: "P", tone: "cerulean", state: "ready" }],
+    });
+    dispatch("fleet-mobile-link-result", { v: 1, ok: true, id: "srv-pin", seq: 4 });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(pairedIds).toEqual(["srv-pin"]);
+    expect(conn.status.get()).toBe("open");
+    expect(seenResults.at(-1)).toEqual({ v: 1, ok: true, id: "srv-pin", seq: 4 });
+
+    unsub();
+    runtime.dispose();
   });
 });
