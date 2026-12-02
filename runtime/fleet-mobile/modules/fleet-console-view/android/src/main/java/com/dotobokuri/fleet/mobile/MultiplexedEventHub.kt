@@ -436,6 +436,7 @@ internal class MultiplexedEventHub(
     const val MAX_CHANNELS_PER_STREAM = 64
     const val KEEPALIVE_INTERVAL_MS = 15_000L
     const val MAX_401_INSPECT_BYTES = 4 * 1024
+    private val ENCODED_TRAVERSAL_REGEX = Regex("%(?:2e|2f|5c)", RegexOption.IGNORE_CASE)
 
     fun isValidContractApiPath(rawPath: String): Boolean {
       val pathOnly = rawPath.substringBefore('?')
@@ -443,6 +444,7 @@ internal class MultiplexedEventHub(
         !pathOnly.contains("..") &&
         !pathOnly.contains("//") &&
         !pathOnly.contains('\\') &&
+        !ENCODED_TRAVERSAL_REGEX.containsMatchIn(pathOnly) &&
         !rawPath.any { it == '\r' || it == '\n' || it == '\u0000' }
     }
 

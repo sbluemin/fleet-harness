@@ -375,6 +375,19 @@ class AppGatewayTest {
       val traversal = GatewayTestClient.request(gw, "GET", "/s/${validTarget.id}/api/v1/../console/")
       assertEquals(404, traversal.code)
 
+      // Spec v1.1 §3: percent-encoded traversal/separator bytes (%2e, %2f, %5c, case-insensitive) rejected on BOTH relay & channel open!
+      val encodedBadPaths = listOf(
+        "/api/v1/%2e%2e/console/",
+        "/api/v1/%2E%2E%2Fconsole",
+        "/api/v1/x%5c..%5cy",
+        "/api/v1/x%5cy",
+      )
+      for (badPath in encodedBadPaths) {
+        assertFalse("isValidContractApiPath must reject $badPath", MultiplexedEventHub.isValidContractApiPath(badPath))
+        assertEquals("Relay must reject $badPath", 404, GatewayTestClient.request(gw, "GET", "/s/${validTarget.id}$badPath").code)
+      }
+      assertTrue(MultiplexedEventHub.isValidContractApiPath("/api/v1/items/hello%20world%3A1"))
+
       val closedResp = GatewayTestClient.request(gw, "GET", "/s/${closedTarget.id}/api/v1/status")
       assertEquals(403, closedResp.code)
       assertEquals("closed", closedResp.headers.first("X-Fleet-Gateway-Error"))
@@ -400,7 +413,7 @@ class AppGatewayTest {
       val okResp = GatewayTestClient.request(
         gw,
         "POST",
-        "/s/${validTarget.id}/api/v1/ping?secret=queryvalue",
+        "/s/${validTarget.id}/api/v1/ping%20item%3A1?secret=queryvalue",
         body = """{"hello":1}""",
         extraHeaders = listOf(Header("Origin", gw.origin)),
       )
