@@ -236,6 +236,158 @@ interface TrackedEventStream {
   readonly reopenNow: () => void;
 }
 
+interface QueuedJoinEntry<TResult> {
+  readonly seq: number;
+  readonly cause: JoinCause;
+  readonly epoch: number;
+  promise: Promise<TResult>;
+}
+
+interface InFlightJoinEntry<TResult> {
+  readonly seq: number;
+  readonly cause: JoinCause;
+  readonly epoch: number;
+  readonly promise: Promise<TResult>;
+}
+
+function canCoalesceJoinCause(targetCause: JoinCause, callerCause: JoinCause): boolean {
+  return targetCause === callerCause || callerCause === "session-lost";
+}
+
+export interface SingleFlightJoinQueueHooks<TResult> {
+  readonly getEpoch: () => number;
+  readonly isCancelled: (callerEpoch: number) => boolean;
+  readonly cancelledResult: TResult;
+  readonly startAttempt: (cause: JoinCause, epoch: number) => Promise<TResult>;
+}
+
+export interface SingleFlightJoinQueue<TResult> {
+  readonly enqueue: (cause: JoinCause) => Promise<TResult>;
+  readonly isBusy: () => boolean;
+}
+
+/**
+ * Internal single-flight join serializer for `createConnection`.
+ *
+ * Guarantees at most one `startAttempt` runs at a time, coalesces compatible causes within the same
+ * `lifecycleEpoch`, and assigns each waiter a strictly increasing sequence number (`seq`) so a
+ * waiter only awaits the in-flight attempt or queued entries strictly ahead of its own `seq`.
+ * Because every wait-for edge strictly decreases `seq`, mutual wait cycles cannot occur even if
+ * multiple distinct causes (`session-lost`, `open`, `reopen`) queue within the same epoch.
+ */
+export function createSingleFlightJoinQueue<TResult>(
+  hooks: SingleFlightJoinQueueHooks<TResult>,
+): SingleFlightJoinQueue<TResult> {
+  let nextSeq = 0;
+  let inFlight: InFlightJoinEntry<TResult> | null = null;
+  const queue: QueuedJoinEntry<TResult>[] = [];
+
+  function removeFromQueue(entry: QueuedJoinEntry<TResult>): void {
+    const idx = queue.indexOf(entry);
+    if (idx >= 0) {
+      queue.splice(idx, 1);
+    }
+  }
+
+  function findPrecedingPromise(mySeq: number): Promise<TResult> | null {
+    for (let i = queue.length - 1; i >= 0; i -= 1) {
+      const candidate = queue[i]!;
+      if (candidate.seq < mySeq) {
+        return candidate.promise;
+      }
+    }
+    return inFlight !== null ? inFlight.promise : null;
+  }
+
+  function runAttempt(cause: JoinCause, epoch: number, seq: number): Promise<TResult> {
+    let attemptPromise: Promise<TResult> | null = null;
+    attemptPromise = (async (): Promise<TResult> => {
+      try {
+        return await hooks.startAttempt(cause, epoch);
+      } finally {
+        if (inFlight !== null && inFlight.promise === attemptPromise) {
+          inFlight = null;
+        }
+      }
+    })();
+    inFlight = { seq, cause, epoch, promise: attemptPromise };
+    return attemptPromise;
+  }
+
+  function enqueue(cause: JoinCause): Promise<TResult> {
+    const callerEpoch = hooks.getEpoch();
+
+    // Coalesce onto an already-queued compatible entry in the same epoch.
+    for (let i = 0; i < queue.length; i += 1) {
+      const candidate = queue[i]!;
+      if (candidate.epoch === callerEpoch && canCoalesceJoinCause(candidate.cause, cause)) {
+        return candidate.promise;
+      }
+    }
+
+    // When nothing is queued, coalesce onto a compatible in-flight join in the same epoch.
+    if (
+      queue.length === 0
+      && inFlight !== null
+      && inFlight.epoch === callerEpoch
+      && canCoalesceJoinCause(inFlight.cause, cause)
+    ) {
+      return inFlight.promise;
+    }
+
+    if (inFlight === null && queue.length === 0) {
+      return runAttempt(cause, callerEpoch, ++nextSeq);
+    }
+
+    const mySeq = ++nextSeq;
+    const initialPrior = findPrecedingPromise(mySeq);
+    const entry: QueuedJoinEntry<TResult> = {
+      seq: mySeq,
+      cause,
+      epoch: callerEpoch,
+      promise: null as unknown as Promise<TResult>,
+    };
+
+    const waitThenJoin = (async (): Promise<TResult> => {
+      try {
+        let prior = initialPrior;
+        // Wait only on preceding work (`seq < mySeq`) or an active in-flight join, so the wait-for
+        // graph is strictly ordered by `seq` and cannot deadlock even within a single epoch.
+        while (prior !== null) {
+          await prior.then(() => undefined, () => undefined);
+          if (hooks.isCancelled(callerEpoch)) {
+            return hooks.cancelledResult;
+          }
+          if (
+            inFlight !== null
+            && inFlight.epoch === callerEpoch
+            && canCoalesceJoinCause(inFlight.cause, cause)
+          ) {
+            return await inFlight.promise;
+          }
+          prior = findPrecedingPromise(mySeq);
+        }
+        if (hooks.isCancelled(callerEpoch)) {
+          return hooks.cancelledResult;
+        }
+        removeFromQueue(entry);
+        return await runAttempt(cause, callerEpoch, mySeq);
+      } finally {
+        removeFromQueue(entry);
+      }
+    })();
+
+    entry.promise = waitThenJoin;
+    queue.push(entry);
+    return waitThenJoin;
+  }
+
+  return {
+    enqueue,
+    isBusy: () => inFlight !== null || queue.length > 0,
+  };
+}
+
 /**
  * Shared connection state machine for all three runtimes (contract sections 5, 6.1, 7.1 and 7.2).
  *
@@ -263,14 +415,6 @@ export const createConnection: CreateConnection = (
   let disposed = false;
   // Incremented on every halted transition and on dispose so stale pre-halt async completions become no-ops.
   let lifecycleEpoch = 0;
-  let inFlightJoin: Promise<JoinAttemptOutcome> | null = null;
-  let inFlightJoinCause: JoinCause | null = null;
-  let inFlightJoinEpoch = -1;
-  let queuedStrongJoin: {
-    readonly cause: "open" | "reopen";
-    readonly epoch: number;
-    promise: Promise<JoinAttemptOutcome>;
-  } | null = null;
   let inFlightProbe: Promise<ContractProbeOutcome> | null = null;
   let inFlightProbeEpoch = -1;
   let inFlightRecovery: Promise<void> | null = null;
@@ -417,148 +561,71 @@ export const createConnection: CreateConnection = (
     }
   }
 
-  function startJoinAttempt(attemptCause: JoinCause, attemptEpoch: number): Promise<JoinAttemptOutcome> {
-    let attemptPromise: Promise<JoinAttemptOutcome> | null = null;
-    attemptPromise = (async (): Promise<JoinAttemptOutcome> => {
-      try {
-        const outcome = await wire.join(attemptCause);
-        if (disposed || attemptEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) {
-          return "reconnecting";
-        }
-
-        if (outcome.kind === "joined") {
-          access.set(outcome.access);
-          joinGeneration += 1;
-          // Only a `"reopen"` join actually sent to the runtime lifts `closedFlag` (transport.ts).
-          if (attemptCause === "reopen") {
-            pendingReconnectJoinCause = "session-lost";
-            closedFlagValue = false;
-            wire.writeClosedFlag(false);
-          } else if (attemptCause === "open" && pendingReconnectJoinCause === "open") {
-            pendingReconnectJoinCause = "session-lost";
-          }
-          reconnectDelayMs = baseMs;
-          return "ok";
-        }
-        if (outcome.kind === "pairing-needed") {
-          transitionToUnauthorized();
-          return "unauthorized";
-        }
-        if (outcome.kind === "ended") {
-          transitionToClosed();
-          return "closed";
-        }
-        preserveStrongerReconnectJoinCause(attemptCause);
-        scheduleReconnect(outcome.retryAfterMs, true);
+  async function runJoinAttempt(attemptCause: JoinCause, attemptEpoch: number): Promise<JoinAttemptOutcome> {
+    try {
+      const outcome = await wire.join(attemptCause);
+      if (disposed || attemptEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) {
         return "reconnecting";
-      } catch (error) {
-        if (disposed || attemptEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) {
-          return "reconnecting";
-        }
-        if (classifyTransportError(error) === "pairing-needed") {
-          transitionToUnauthorized();
-          return "unauthorized";
-        }
-        preserveStrongerReconnectJoinCause(attemptCause);
-        scheduleReconnect(null, true);
-        return "reconnecting";
-      } finally {
-        if (inFlightJoin === attemptPromise) {
-          inFlightJoin = null;
-          inFlightJoinCause = null;
-          inFlightJoinEpoch = -1;
-        }
       }
-    })();
 
-    inFlightJoin = attemptPromise;
-    inFlightJoinCause = attemptCause;
-    inFlightJoinEpoch = attemptEpoch;
-    return attemptPromise;
+      if (outcome.kind === "joined") {
+        access.set(outcome.access);
+        joinGeneration += 1;
+        // Only a `"reopen"` join actually sent to the runtime lifts `closedFlag` (transport.ts).
+        if (attemptCause === "reopen") {
+          pendingReconnectJoinCause = "session-lost";
+          closedFlagValue = false;
+          wire.writeClosedFlag(false);
+        } else if (attemptCause === "open" && pendingReconnectJoinCause === "open") {
+          pendingReconnectJoinCause = "session-lost";
+        }
+        reconnectDelayMs = baseMs;
+        return "ok";
+      }
+      if (outcome.kind === "pairing-needed") {
+        transitionToUnauthorized();
+        return "unauthorized";
+      }
+      if (outcome.kind === "ended") {
+        transitionToClosed();
+        return "closed";
+      }
+      preserveStrongerReconnectJoinCause(attemptCause);
+      scheduleReconnect(outcome.retryAfterMs, true);
+      return "reconnecting";
+    } catch (error) {
+      if (disposed || attemptEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) {
+        return "reconnecting";
+      }
+      if (classifyTransportError(error) === "pairing-needed") {
+        transitionToUnauthorized();
+        return "unauthorized";
+      }
+      preserveStrongerReconnectJoinCause(attemptCause);
+      scheduleReconnect(null, true);
+      return "reconnecting";
+    }
   }
+
+  const joinQueue = createSingleFlightJoinQueue<JoinAttemptOutcome>({
+    getEpoch: () => lifecycleEpoch,
+    isCancelled: (callerEpoch) => disposed || callerEpoch !== lifecycleEpoch || isHaltedStatus(status.get()),
+    cancelledResult: "reconnecting",
+    startAttempt: runJoinAttempt,
+  });
 
   /**
    * Single-flight join: concurrent 401s share one `transport.join(cause)` call, and `transport.join`
    * is never invoked concurrently (section 7.1, transport.ts).
    * `"open"` and `"reopen"` never coalesce onto an active join with a different cause or earlier
-   * lifecycle epoch; they wait for it to finish, re-check state, then send their own join.
+   * lifecycle epoch; they queue in sequence order, wait only for earlier entries/in-flight work,
+   * re-check state, then send their own join.
    * A `joined` answer with `access: null` leaves `access` null (never upgraded to `full`).
    * `closedFlag.set(false)` is written only when a `"reopen"` join itself succeeds.
    */
   function performJoin(cause: JoinCause): Promise<JoinAttemptOutcome> {
     if (!wire.hasJoin) return Promise.resolve("reconnecting");
-    const callerEpoch = lifecycleEpoch;
-
-    if (
-      queuedStrongJoin !== null
-      && queuedStrongJoin.epoch === callerEpoch
-      && (queuedStrongJoin.cause === cause || cause === "session-lost")
-    ) {
-      return queuedStrongJoin.promise;
-    }
-
-    if (
-      queuedStrongJoin === null
-      && inFlightJoin !== null
-      && inFlightJoinEpoch === callerEpoch
-      && (inFlightJoinCause === cause || cause === "session-lost")
-    ) {
-      return inFlightJoin;
-    }
-
-    if (inFlightJoin === null && queuedStrongJoin === null) {
-      return startJoinAttempt(cause, callerEpoch);
-    }
-
-    const strongCause = cause === "open" || cause === "reopen" ? cause : null;
-    const queueEntry: {
-      readonly cause: "open" | "reopen";
-      readonly epoch: number;
-      promise: Promise<JoinAttemptOutcome>;
-    } | null = strongCause !== null
-      ? { cause: strongCause, epoch: callerEpoch, promise: null as unknown as Promise<JoinAttemptOutcome> }
-      : null;
-
-    const waitThenJoin = (async (): Promise<JoinAttemptOutcome> => {
-      try {
-        let prior: Promise<JoinAttemptOutcome> | null =
-          queuedStrongJoin !== null ? queuedStrongJoin.promise : inFlightJoin;
-        // Guaranteed to terminate: exits once lifecycleEpoch advances, a matching join starts in callerEpoch, or prior drains.
-        while (prior !== null) {
-          await prior;
-          if (disposed || callerEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) {
-            return "reconnecting";
-          }
-          if (
-            inFlightJoin !== null
-            && inFlightJoinEpoch === callerEpoch
-            && (inFlightJoinCause === cause || cause === "session-lost")
-          ) {
-            return await inFlightJoin;
-          }
-          prior = queuedStrongJoin !== null && queuedStrongJoin !== queueEntry
-            ? queuedStrongJoin.promise
-            : inFlightJoin;
-        }
-        if (disposed || callerEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) {
-          return "reconnecting";
-        }
-        if (queueEntry !== null && queuedStrongJoin === queueEntry) {
-          queuedStrongJoin = null;
-        }
-        return await startJoinAttempt(cause, callerEpoch);
-      } finally {
-        if (queueEntry !== null && queuedStrongJoin === queueEntry) {
-          queuedStrongJoin = null;
-        }
-      }
-    })();
-
-    if (queueEntry !== null) {
-      queueEntry.promise = waitThenJoin;
-      queuedStrongJoin = queueEntry;
-    }
-    return waitThenJoin;
+    return joinQueue.enqueue(cause);
   }
 
   /**
@@ -748,7 +815,7 @@ export const createConnection: CreateConnection = (
     }
 
     // Unreasoned 401: coalesce into one silent join, or reuse a join that already finished while in flight.
-    if (inFlightJoin !== null || queuedStrongJoin !== null || joinGeneration === generationBeforeFirst) {
+    if (joinQueue.isBusy() || joinGeneration === generationBeforeFirst) {
       const joined = await performJoin("session-lost");
       if (joined !== "ok" || disposed || requestEpoch !== lifecycleEpoch || isHaltedStatus(status.get())) return first;
     }
