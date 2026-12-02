@@ -5,6 +5,7 @@ import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 
@@ -176,7 +177,7 @@ export function EvidenceTextContent({ t, src, name, plain = false }: { readonly 
   useEffect(() => {
     const controller = new AbortController();
     setLoaded(null);
-    fetch(src, { signal: controller.signal })
+    serverRequest(src, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;

@@ -5,6 +5,7 @@ import { AttachImageIcon } from "../../execution/client/composer-primitives/icon
 import type { Translate } from "@fleet-console/i18n";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import { getTransitionalServer, serverMediaUrl, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentWindow } from "./result-window.js";
 import { attachmentFileUrl } from "./file-urls.js";
@@ -20,6 +21,11 @@ const ACCEPT = [...TYPES].join(",");
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_COUNT = 20;
 type T = Translate<ObjectiveMessageKey>;
+
+function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string): string {
+  const path = attachmentFileUrl(objectiveId, attachmentId);
+  return getTransitionalServer() ? serverMediaUrl(path) : path;
+}
 
 /** 클립보드·끌어놓기에서 이미지 파일만 고른다. */
 export function imageFiles(list: FileList | readonly File[] | null | undefined): File[] {
@@ -40,7 +46,7 @@ export function useAttachmentUpload(objective: Objective, t: T) {
       room -= 1;
       setSending((value) => value + 1);
       try {
-        const response = await fetch(`/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(objective.id)}&name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
+        const response = await serverRequest(`/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(objective.id)}&name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code === "attachment_type" ? t("objectives.att.errType", { name: file.name }) : code === "attachment_too_large" ? t("objectives.att.errSize", { name: file.name }) : code === "too_many_attachments" ? t("objectives.att.errCount") : t("objectives.att.errFailed", { name: file.name, code }));
@@ -119,7 +125,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
           {attachments.map((attachment) => (
             <div key={attachment.id} className="objectives-att-thumb">
               <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentWindow(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null)}>
-                <img src={attachmentFileUrl(objective.id, attachment.id)} alt="" loading="lazy" draggable={false} />
+                <img src={resolveAttachmentImageSrc(objective.id, attachment.id)} alt="" loading="lazy" draggable={false} />
               </button>
               <span className="objectives-att-n" aria-hidden="true">{attachment.n}</span>
               {touchable ? <button type="button" className="objectives-att-x" aria-label={t("objectives.att.remove", { label: label(attachment) })} title={t("objectives.att.remove", { label: label(attachment) })} onClick={() => onRemove(attachment)}><CloseGlyph /></button> : null}

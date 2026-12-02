@@ -1,3 +1,5 @@
+import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+
 export interface ModelAuthProviderState {
   readonly provider: string;
   readonly displayName: string;
@@ -23,13 +25,13 @@ class TerminalModelAuthApiError extends Error {
 }
 
 async function fetchModelAuthState(signal?: AbortSignal): Promise<ModelAuthState> {
-  const response = await fetch("/api/v1/model-auth/state", { signal });
+  const response = await serverRequest("/api/v1/model-auth/state", { signal });
   await assertOk(response);
   return assertModelAuthState(await response.json(), response.status);
 }
 
 async function signInModelProvider(provider: string, apiKey: string, signal?: AbortSignal): Promise<ModelAuthMutationResult> {
-  const response = await fetch(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
+  const response = await serverRequest(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey }),
@@ -40,7 +42,7 @@ async function signInModelProvider(provider: string, apiKey: string, signal?: Ab
 }
 
 async function signOutModelProvider(provider: string, signal?: AbortSignal): Promise<ModelAuthMutationResult> {
-  const response = await fetch(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
+  const response = await serverRequest(`/api/v1/model-auth/providers/${encodeURIComponent(provider)}`, {
     method: "DELETE",
     signal,
   });
