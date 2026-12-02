@@ -72,7 +72,13 @@ export interface BridgeConnectionRecord {
   readonly status: BridgeConnectionStatus;
   readonly contract: BridgeApiContractInfo | null;
   readonly access: "full" | "monitoring" | null;
+  readonly closed?: boolean;
+  readonly requiresJoin?: boolean;
 }
+
+export type BridgeExternalAddResult =
+  | { readonly ok: true; readonly id: string }
+  | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
 
 export interface BridgePageBounds {
   readonly x: number;
@@ -178,6 +184,21 @@ export const DESKTOP_BRIDGE_DOMAINS = {
 
 export const DESKTOP_BRIDGE_EVENTS = {
   ...SHELL_BRIDGE_EVENTS,
+  "connections.changed": {
+    topic: "connections.changed",
+    subscribeMethod: "connectionsChanged",
+    audience: "main",
+    _payload: undefined as unknown as {
+      readonly all: readonly BridgeConnectionRecord[];
+      readonly homeId: string | null;
+    },
+  },
+  "connections.externalAdd": {
+    topic: "connections.externalAdd",
+    subscribeMethod: "connectionsExternalAdd",
+    audience: "main",
+    _payload: undefined as unknown as BridgeExternalAddResult,
+  },
 } as const;
 
 export type DesktopBridgeDomains = typeof DESKTOP_BRIDGE_DOMAINS;

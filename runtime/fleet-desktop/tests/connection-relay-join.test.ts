@@ -14,7 +14,13 @@ import { encodeAccessLink } from "@fleet-console/protocol/remote";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DESKTOP_APP_ORIGIN, createDesktopAppProtocolHandler } from "../src/app-scheme.js";
-import { createConnectionJoinExecutor } from "../src/connection-join.js";
+import {
+  createConnectionJoinExecutor,
+  createExternalAccessLinkCoordinator,
+  createHomeSelfOriginChecker,
+  type ExternalAddResult,
+  type RemoteApprovalPrompt,
+} from "../src/connection-join.js";
 import { HOME_CONNECTION_ID, createConnectionRegistry } from "../src/connection-registry.js";
 import {
   RELAY_ERROR_HEADER,
@@ -1493,6 +1499,170 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     failWriteTarget = "cookies";
     expect(await joinExec.add(link)).toEqual({ ok: false, reason: "remote_target_persist_failed" });
     expect(registry.snapshotRequestCredentials(created.id)?.cookieHeader).toBe(cookieBeforeFailedRepair);
+  });
+
+  it("handles OS external access links (onExternalAdd) with identical native approval, home remote self-origin check (0 hits), pre-ready queueing, and connections.changed-before-externalAdd ordering", async () => {
+    // 1. Real HTTPS listener acting as THIS Desktop's home server's remote listener (must receive 0 HTTP hits!)
+    let homeRemoteHits = 0;
+    const homeRemoteServer = await startHttpsTestServer(CERT_B, KEY_B, FP_B, (_req, res) => {
+      homeRemoteHits += 1;
+      res.writeHead(200);
+      res.end();
+    });
+    // Loopback home HTTP server exposing GET /api/v1/access-links with homeRemoteServer.origin
+    const homeLoopbackServer = await startHttpTestServer((req, res) => {
+      if (req.url === "/api/v1/access-links" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          listener: {
+            listening: true,
+            origin: homeRemoteServer.origin,
+            lastError: null,
+          },
+          fingerprint: FP_B,
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    // 2. Real third-party remote HTTPS server
+    let remoteHits = 0;
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      remoteHits += 1;
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": [
+            `fleet_console_session_${remoteServer.port}=EXT_SESS_1; HttpOnly; Secure`,
+            `fleet_console_pairing_${remoteServer.port}=EXT_PAIR_1; HttpOnly; Secure`,
+          ],
+        });
+        res.end(JSON.stringify({ access: "full" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: homeLoopbackServer.origin, label: "Home" });
+
+    // Track exact main->document IPC event order: connections.changed vs connections.externalAdd
+    const timeline: Array<
+      | { readonly kind: "changed"; readonly ids: readonly string[] }
+      | { readonly kind: "externalAdd"; readonly result: ExternalAddResult; readonly idsInRegistry: readonly string[] }
+    > = [];
+    const unsubReg = registry.subscribe(() => {
+      timeline.push({ kind: "changed", ids: registry.listProjections().map((p) => p.id) });
+    });
+    cleanups.push(unsubReg);
+
+    const approvalPrompts: RemoteApprovalPrompt[] = [];
+    let approveDialog = false;
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      // Real main-process self-origin checker querying home loopback GET /api/v1/access-links!
+      isSelfOrigin: createHomeSelfOriginChecker(() => registry.get(HOME_CONNECTION_ID)?.origin ?? null),
+      confirmApproval: async (prompt) => {
+        approvalPrompts.push(prompt);
+        return approveDialog;
+      },
+    });
+
+    const emitted: ExternalAddResult[] = [];
+    const coordinator = createExternalAccessLinkCoordinator({
+      joinExecutor: joinExec,
+      emitExternalAdd: (result) => {
+        emitted.push(result);
+        timeline.push({
+          kind: "externalAdd",
+          result,
+          idsInRegistry: registry.listProjections().map((p) => p.id),
+        });
+      },
+    });
+
+    const homeSelfLink = encodeAccessLink({
+      endpoint: homeRemoteServer.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_B,
+      label: "My Own Home",
+    });
+    const remoteLink = encodeAccessLink({
+      endpoint: remoteServer.origin,
+      token: VALID_GRANT_TOKEN,
+      fingerprint: FP_A,
+      label: "Lab Remote",
+    });
+
+    // A. Home remote listener link via real createHomeSelfOriginChecker -> remote_host_is_self, 0 hits to homeRemoteServer, 0 approval dialogs!
+    expect(await joinExec.add(homeSelfLink)).toEqual({ ok: false, reason: "remote_host_is_self" });
+    expect(homeRemoteHits).toBe(0);
+    expect(approvalPrompts).toHaveLength(0);
+
+    // B. Links arriving before document ready stay queued (0 dialogs, 0 HTTP hits) until markDocumentReady()!
+    coordinator.enqueue("not-a-fleet-link");
+    coordinator.enqueue(remoteLink);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(approvalPrompts).toHaveLength(0);
+    expect(remoteHits).toBe(0);
+    expect(emitted).toEqual([]);
+
+    // C. Document becomes ready -> queued links run via identical native approval dialog; cancel produces 0 HTTP hits & approval_canceled!
+    coordinator.markDocumentReady();
+    await coordinator.whenIdle();
+    expect(approvalPrompts).toHaveLength(1);
+    expect(approvalPrompts[0]).toMatchObject({
+      hostname: "127.0.0.1",
+      port: remoteServer.port,
+      fingerprint: FP_A,
+      repairing: false,
+    });
+    expect(remoteHits).toBe(0);
+    expect(emitted).toEqual([
+      { ok: false, reason: "pairing_target_invalid" },
+      { ok: false, reason: "approval_canceled" },
+    ]);
+
+    // D. Identical consecutive failures emit twice in order (still 0 HTTP hits on cancel).
+    coordinator.enqueue(remoteLink);
+    await coordinator.whenIdle();
+    expect(remoteHits).toBe(0);
+    expect(emitted).toEqual([
+      { ok: false, reason: "pairing_target_invalid" },
+      { ok: false, reason: "approval_canceled" },
+      { ok: false, reason: "approval_canceled" },
+    ]);
+
+    // E. Approved OS link succeeds: connections.changed fires STRICTLY BEFORE connections.externalAdd,
+    //    and payload is pure ServerAddResult ({ ok: true, id }) with ZERO link/token/origin/fingerprint/repaired!
+    approveDialog = true;
+    const timelineStart = timeline.length;
+    coordinator.enqueue(remoteLink);
+    await coordinator.whenIdle();
+    expect(remoteHits).toBe(1);
+    const addedEvents = timeline.slice(timelineStart);
+    expect(addedEvents).toHaveLength(2);
+    expect(addedEvents[0]?.kind).toBe("changed");
+    expect(addedEvents[1]?.kind).toBe("externalAdd");
+    const extEvt = addedEvents[1]!;
+    if (extEvt.kind !== "externalAdd" || !extEvt.result.ok) throw new Error("expected ok externalAdd");
+    expect(addedEvents[0]?.kind === "changed" && addedEvents[0].ids.includes(extEvt.result.id)).toBe(true);
+    expect(extEvt.idsInRegistry).toContain(extEvt.result.id);
+    expect(Object.keys(extEvt.result).sort()).toEqual(["id", "ok"]);
+    const serialized = JSON.stringify(extEvt.result);
+    expect(serialized).not.toContain(VALID_GRANT_TOKEN);
+    expect(serialized).not.toContain(FP_A);
+    expect(serialized).not.toContain(String(remoteServer.port));
+    expect(serialized).not.toContain("127.0.0.1");
+
+    // F. Home remote self-origin through external OS link path also reports remote_host_is_self with 0 hits to homeRemoteServer.
+    coordinator.enqueue(homeSelfLink);
+    await coordinator.whenIdle();
+    expect(homeRemoteHits).toBe(0);
+    expect(emitted.at(-1)).toEqual({ ok: false, reason: "remote_host_is_self" });
   });
 });
 

@@ -84,6 +84,10 @@ export interface BridgeConnectionsWakeEvent {
   readonly id?: string;
 }
 
+export type BridgeExternalAddResult =
+  | { readonly ok: true; readonly id: string }
+  | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
+
 export type BridgePopupHitTestMode = "regions" | "point-query" | "mousemove";
 
 export interface BridgePopupRect {
@@ -322,6 +326,7 @@ export interface DesktopBridgeClient {
   readonly on: {
     connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;
     connectionsWake?(listener: (payload: BridgeConnectionsWakeEvent) => void): BridgeUnsubscribe;
+    connectionsExternalAdd?(listener: (payload: BridgeExternalAddResult) => void): BridgeUnsubscribe;
     socketMessage(listener: (payload: BridgeSocketMessageEvent) => void): BridgeUnsubscribe;
     socketClosed(listener: (payload: BridgeSocketClosedEvent) => void): BridgeUnsubscribe;
     insetsChanged(listener: (payload: BridgeInsets) => void): BridgeUnsubscribe;
@@ -447,6 +452,7 @@ const ON_TOPIC_MAPPINGS: readonly OnTopicMapping[] = [
   { clientMethod: "storagePrefixRemoved", preloadMethods: ["shellStoragePrefixRemoved", "storagePrefixRemoved"] },
   { clientMethod: "connectionsChanged", preloadMethods: ["connectionsChanged"] },
   { clientMethod: "connectionsWake", preloadMethods: ["connectionsWake"] },
+  { clientMethod: "connectionsExternalAdd", preloadMethods: ["connectionsExternalAdd"] },
   { clientMethod: "socketMessage", preloadMethods: ["connectionsSocketMessage", "socketMessage"] },
   { clientMethod: "socketClosed", preloadMethods: ["connectionsSocketClosed", "socketClosed"] },
   { clientMethod: "managedTargetsChanged", preloadMethods: ["shellManagedTargetsChanged", "managedTargetsChanged"] },
@@ -652,6 +658,7 @@ export interface MemoryDesktopBridgeController {
   setConnectionStatus(id: string, status: BridgeConnectionStatus): void;
   setPersistedClosed(id: string, closed: boolean): void;
   emitConnectionsWake(event: BridgeConnectionsWakeEvent): void;
+  emitExternalAdd(result: BridgeExternalAddResult): void;
   setNextAddResult(
     result:
       | { readonly ok: true; readonly id: string; readonly repaired?: boolean }
@@ -947,6 +954,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
 
   const connectionsChanged = createTopicEmitter<{ readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }>();
   const connectionsWake = createTopicEmitter<BridgeConnectionsWakeEvent>();
+  const connectionsExternalAdd = createTopicEmitter<BridgeExternalAddResult>();
   const socketMessage = createTopicEmitter<BridgeSocketMessageEvent>();
   const socketClosed = createTopicEmitter<BridgeSocketClosedEvent>();
   const insetsChanged = createTopicEmitter<BridgeInsets>();
@@ -1585,6 +1593,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     on: {
       connectionsChanged: connectionsChanged.subscribe,
       connectionsWake: connectionsWake.subscribe,
+      connectionsExternalAdd: connectionsExternalAdd.subscribe,
       socketMessage: socketMessage.subscribe,
       socketClosed: socketClosed.subscribe,
       insetsChanged: insetsChanged.subscribe,
@@ -1634,6 +1643,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     emitConnectionsWake(event) {
       connectionsWake.emit(event);
+    },
+    emitExternalAdd(result) {
+      connectionsExternalAdd.emit(result);
     },
     setNextAddResult(result) {
       nextAddResult = result;

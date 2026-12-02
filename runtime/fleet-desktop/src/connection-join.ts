@@ -46,6 +46,47 @@ export type AddRemoteConnectionResult =
     readonly retryAfterMs?: number;
   };
 
+/**
+ * 화면 계약 `ServerAddResult`와 1:1 대응하는 공개 결과 모양.
+ * 링크·토큰·출처·지문·내부 `repaired` 플래그를 절대 싣지 않는다.
+ */
+export type ExternalAddResult =
+  | { readonly ok: true; readonly id: string }
+  | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
+
+export function toPublicAddResult(result: AddRemoteConnectionResult): ExternalAddResult {
+  if (result.ok) {
+    return { ok: true, id: result.id };
+  }
+  return typeof result.retryAfterMs === "number" && Number.isFinite(result.retryAfterMs)
+    ? { ok: false, reason: result.reason, retryAfterMs: result.retryAfterMs }
+    : { ok: false, reason: result.reason };
+}
+
+export interface ExternalAccessLinkCoordinatorDeps {
+  readonly joinExecutor: Pick<ConnectionJoinExecutor, "add">;
+  /** OS 링크 처리 직전 창을 드러내는 등 메인 준비 훅(실패해도 링크 처리는 이어간다). */
+  readonly onBeforeHandleLink?: () => Promise<void> | void;
+  /**
+   * OS 링크 추가 결과를 화면 문서로 push한다(`connections.externalAdd`).
+   * 성공 시 `registry.commitRemotePairing`이 이미 `connections.changed`를 방출한 뒤 호출되므로,
+   * 문서는 `connections.all`에 `id`가 들어간 뒤에 이 결과를 받는다.
+   */
+  readonly emitExternalAdd: (result: ExternalAddResult) => void;
+  readonly log?: (message: string) => void;
+}
+
+export interface ExternalAccessLinkCoordinator {
+  /** OS(`open-url`·`second-instance`·시작 argv)가 넘긴 `fleet://join…` 링크를 접수한다. */
+  enqueue(accessLink: string): void;
+  /** 화면 문서가 준비되면 보류된 OS 링크와 미전달 최신 결과를 흘려보낸다. */
+  markDocumentReady(): void;
+  /** 화면 문서 재적재·종료 시 준비 상태를 내린다(이후 링크는 다시 보류). */
+  markDocumentNotReady(): void;
+  /** 진행 중인 모든 외부 링크 처리가 끝날 때까지 대기한다(테스트·정리용). */
+  whenIdle(): Promise<void>;
+}
+
 export interface RemoteApprovalPrompt {
   readonly label: string;
   readonly hostname: string;
@@ -587,5 +628,122 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     add,
     rename,
     forget,
+  };
+}
+
+/**
+ * OS가 앱으로 넘긴 `fleet://join…` 링크를 화면의 `connections.add`와 완전히 같은 `joinExecutor.add()`
+ * 경로(평문 TLS 지문 대조 → 네이티브 지문 확인 대화상자 → 서버별 직렬 join 큐)로 처리하고,
+ * 끝난 순서대로 `ServerAddResult` 모양의 결과를 화면 문서로 push한다.
+ */
+export function createExternalAccessLinkCoordinator(
+  deps: ExternalAccessLinkCoordinatorDeps,
+): ExternalAccessLinkCoordinator {
+  let documentReady = false;
+  const pendingLinks: string[] = [];
+  const inFlight = new Set<Promise<void>>();
+  let pendingResultWhileNotReady: ExternalAddResult | null = null;
+
+  const deliverResult = (result: ExternalAddResult): void => {
+    if (!documentReady) {
+      // 문서가 재적재 중이면 마지막 결과 하나만 보관했다가 준비 직후 전달한다.
+      pendingResultWhileNotReady = result;
+      return;
+    }
+    deps.emitExternalAdd(result);
+  };
+
+  const processLink = (accessLink: string): void => {
+    const task = (async () => {
+      try {
+        await deps.onBeforeHandleLink?.();
+      } catch (error: unknown) {
+        deps.log?.(`external access link prep failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      let outcome: AddRemoteConnectionResult;
+      try {
+        outcome = await deps.joinExecutor.add(accessLink);
+      } catch (error: unknown) {
+        deps.log?.(`external access link add failed: ${error instanceof Error ? error.message : String(error)}`);
+        outcome = { ok: false, reason: "unreachable" };
+      }
+      deliverResult(toPublicAddResult(outcome));
+    })().finally(() => {
+      inFlight.delete(task);
+    });
+    inFlight.add(task);
+  };
+
+  return {
+    enqueue(accessLink: string): void {
+      if (typeof accessLink !== "string" || accessLink.trim().length === 0) return;
+      if (!documentReady) {
+        pendingLinks.push(accessLink);
+        return;
+      }
+      processLink(accessLink);
+    },
+
+    markDocumentReady(): void {
+      documentReady = true;
+      if (pendingResultWhileNotReady !== null) {
+        const latest = pendingResultWhileNotReady;
+        pendingResultWhileNotReady = null;
+        deps.emitExternalAdd(latest);
+      }
+      if (pendingLinks.length > 0) {
+        for (const link of pendingLinks.splice(0)) {
+          processLink(link);
+        }
+      }
+    },
+
+    markDocumentNotReady(): void {
+      documentReady = false;
+    },
+
+    async whenIdle(): Promise<void> {
+      while (inFlight.size > 0) {
+        await Promise.all([...inFlight]);
+      }
+    },
+  };
+}
+
+/**
+ * 집 서버의 루프백 `GET /api/v1/access-links` 응답(`listener.origin`)을 조회해
+ * 액세스 링크의 출처가 이 Desktop의 집 서버(원격 HTTPS 리스너 포함)인지 판정한다.
+ * - 자기 자신이면 `true`를 돌려 `add()`가 `remote_host_is_self`로 즉시 거절하게 한다(원격 리스너로 요청 0건).
+ * - 집 서버가 아직 없거나 조회 실패 시에는 `false`를 돌려 정상 원격 추가를 막지 않는다.
+ */
+export function createHomeSelfOriginChecker(
+  getHomeOrigin: () => string | null,
+  options: { readonly timeoutMs?: number } = {},
+): (candidateOrigin: string) => Promise<boolean> {
+  const timeoutMs = options.timeoutMs ?? 2_000;
+  return async (candidateOrigin: string): Promise<boolean> => {
+    const homeOrigin = getHomeOrigin();
+    if (!homeOrigin) return false;
+    if (candidateOrigin === homeOrigin) return true;
+    try {
+      const response = await executePinnedHttpRequest({
+        origin: homeOrigin,
+        expectedFingerprint: null,
+        method: "GET",
+        pathWithSearch: "/api/v1/access-links",
+        headers: { Accept: "application/json" },
+        agent: false,
+        timeoutMs,
+      });
+      const body = await readIncomingBodyCapped(response.stream, MAX_JOIN_BODY_BYTES);
+      if (response.status < 200 || response.status >= 300) return false;
+      const parsed = parseJsonRecord(body);
+      const listener = parsed?.listener;
+      if (typeof listener !== "object" || listener === null || Array.isArray(listener)) return false;
+      const remoteOrigin = (listener as { readonly origin?: unknown }).origin;
+      return typeof remoteOrigin === "string" && remoteOrigin === candidateOrigin;
+    } catch {
+      return false;
+    }
   };
 }

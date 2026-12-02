@@ -17,7 +17,11 @@ import {
   type ManagedConnection,
 } from "@fleet-console/screen/connection";
 
-import type { BridgeConnectionRecord, DesktopBridgeClient } from "../bridge-client.js";
+import type {
+  BridgeConnectionRecord,
+  BridgeExternalAddResult,
+  DesktopBridgeClient,
+} from "../bridge-client.js";
 import type { ConnectionSlot, ServerConnection, ServerManagement } from "./contract.js";
 import {
   bindDesktopWakeEvents,
@@ -40,6 +44,22 @@ export {
   type SocketByteTransportHandlers,
 };
 
+export interface DesktopServerManagement extends ServerManagement {
+  /**
+   * Results of OS-initiated access link additions (`fleet://join…`), following the
+   * `@fleet-console/screen/slots` `ServerManagement.onExternalAdd` contract:
+   * - Called once per result in completion order (identical consecutive failures fire twice).
+   * - Successes fire only after `connections.all` holds `id`.
+   * - While no listener is attached, only the latest result is retained and delivered once to
+   *   the next listener that attaches.
+   */
+  readonly onExternalAdd: (listener: (result: BridgeExternalAddResult) => void) => () => void;
+}
+
+export interface DesktopConnectionSlot extends ConnectionSlot {
+  readonly manage: DesktopServerManagement;
+}
+
 export interface ConnectionSlotOptions {
   readonly fetch?: typeof globalThis.fetch;
   readonly socketByteTransport?: SocketByteTransport;
@@ -56,10 +76,19 @@ interface ManagedConnectionEntry {
   readonly dispose: () => void;
 }
 
+function sanitizeExternalAddResult(raw: BridgeExternalAddResult): BridgeExternalAddResult {
+  if (raw.ok) {
+    return { ok: true, id: raw.id };
+  }
+  return typeof raw.retryAfterMs === "number" && Number.isFinite(raw.retryAfterMs)
+    ? { ok: false, reason: raw.reason, retryAfterMs: raw.retryAfterMs }
+    : { ok: false, reason: raw.reason };
+}
+
 export function createConnectionSlot(
   bridge: DesktopBridgeClient,
   options: ConnectionSlotOptions = {},
-): { readonly slot: ConnectionSlot; readonly dispose: () => void } {
+): { readonly slot: DesktopConnectionSlot; readonly dispose: () => void } {
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
   const socketTransport = options.socketByteTransport ?? createBridgeSocketByteTransport(bridge);
 
@@ -146,11 +175,54 @@ export function createConnectionSlot(
     return true;
   });
 
+  const externalAddListeners = new Set<(result: BridgeExternalAddResult) => void>();
+  let latestUnheardExternalAdd: BridgeExternalAddResult | null = null;
+  const pendingSuccessesWaitingForList: Array<{ readonly ok: true; readonly id: string }> = [];
+
+  const deliverExternalAdd = (result: BridgeExternalAddResult): void => {
+    if (result.ok) {
+      // No-op unless the connection was `unauthorized` (re-pair via OS link transitions it back to `open`).
+      byId.get(result.id)?.connection.paired();
+    }
+    if (externalAddListeners.size === 0) {
+      latestUnheardExternalAdd = result;
+      return;
+    }
+    for (const listener of [...externalAddListeners]) {
+      listener(result);
+    }
+  };
+
+  const flushPendingExternalSuccesses = (): void => {
+    if (pendingSuccessesWaitingForList.length === 0) return;
+    let index = 0;
+    while (index < pendingSuccessesWaitingForList.length) {
+      const item = pendingSuccessesWaitingForList[index]!;
+      if (byId.has(item.id)) {
+        pendingSuccessesWaitingForList.splice(index, 1);
+        deliverExternalAdd(item);
+      } else {
+        index += 1;
+      }
+    }
+  };
+
   const unsubConnections = bridge.on.connectionsChanged((payload) => {
     all.set(syncRecords(payload.all, payload.homeId));
+    flushPendingExternalSuccesses();
   });
 
-  const manage: ServerManagement = {
+  const unsubExternalAdd = bridge.on.connectionsExternalAdd?.((raw) => {
+    const result = sanitizeExternalAddResult(raw);
+    if (result.ok && !byId.has(result.id)) {
+      // Guarantee: a success is NEVER reported before `connections.all` holds `id`.
+      pendingSuccessesWaitingForList.push(result);
+      return;
+    }
+    deliverExternalAdd(result);
+  });
+
+  const manage: DesktopServerManagement = {
     async add(accessLink) {
       const existingIdsBefore = new Set(byId.keys());
       const result = await bridge.connections.add({ accessLink });
@@ -167,6 +239,18 @@ export function createConnectionSlot(
         byId.get(result.id)?.connection.paired();
       }
       return { ok: true, id: result.id };
+    },
+    onExternalAdd(listener) {
+      externalAddListeners.add(listener);
+      const unsubscribe = (): void => {
+        externalAddListeners.delete(listener);
+      };
+      if (latestUnheardExternalAdd !== null) {
+        const pending = latestUnheardExternalAdd;
+        latestUnheardExternalAdd = null;
+        listener(pending);
+      }
+      return unsubscribe;
     },
     async forget(id) {
       await bridge.connections.forget({ id });
@@ -198,7 +282,7 @@ export function createConnectionSlot(
   };
   win?.addEventListener("pagehide", onPageHide);
 
-  const slot: ConnectionSlot = {
+  const slot: DesktopConnectionSlot = {
     all,
     get home() {
       return homeId ? (byId.get(homeId)?.connection ?? null) : null;
@@ -211,6 +295,10 @@ export function createConnectionSlot(
     slot,
     dispose() {
       unsubConnections();
+      unsubExternalAdd?.();
+      externalAddListeners.clear();
+      latestUnheardExternalAdd = null;
+      pendingSuccessesWaitingForList.length = 0;
       unbindWake();
       win?.removeEventListener("pagehide", onPageHide);
       disposeAllEntries();

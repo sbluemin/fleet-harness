@@ -174,6 +174,8 @@ describe("Diagnostic screen", () => {
           return () => cutoutsListeners.delete(listener);
         },
         shellStoragePrefixRemoved: () => () => {},
+        connectionsChanged: () => () => {},
+        connectionsExternalAdd: () => () => {},
       },
     };
 
