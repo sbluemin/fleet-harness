@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import type { LoginStart, LoginState, LoginStatus } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { DeviceAuthorization, DevicePollResult } from "./device-code.js";
 
-export type LoginState = "pending" | "signed_in" | "denied" | "expired" | "entitlement_required" | "failed" | "cancelled";
-export interface LoginStatus {
-  readonly state: LoginState;
-  readonly actionUrl?: string;
-  readonly message?: string;
-}
-export type LoginStart = Omit<DeviceAuthorization, "deviceCode"> & { readonly loginId: string };
+export type { LoginStart, LoginState, LoginStatus };
+
+// protocol의 공개 LoginStart 필드가 서버 내부 DeviceAuthorization(deviceCode 제외)과
+// 이름·선택 여부·readonly·타입까지 일치함을 컴파일 타임에 고정한다.
+type AssertExact<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : never;
+type _LoginStartPublicFieldsMatch = AssertExact<
+  Omit<LoginStart, "loginId">,
+  Omit<DeviceAuthorization, "deviceCode">
+>;
+const _loginStartPublicFieldsMatch: _LoginStartPublicFieldsMatch = true;
+void _loginStartPublicFieldsMatch;
 export interface LoginFlow {
   start(signal: AbortSignal): Promise<DeviceAuthorization>;
   pollOnce(authorization: DeviceAuthorization, signal: AbortSignal): Promise<DevicePollResult>;
