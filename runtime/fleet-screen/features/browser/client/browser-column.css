@@ -45,3 +45,10 @@
   overflow: hidden;
   background: var(--surface-panel);
 }
+
+/* 브라우저 칸이 창 오른쪽 끝에 붙으면 우상단 네이티브 창 버튼이 브라우저 칸 위로 옮겨 가므로,
+   콘솔 본문(.console-shell) 안쪽의 우상단 컷아웃 예약을 0으로 되돌려 이중 여백을 막는다. */
+.console-layout-frame:has(> .browser-column-split) > .console-shell {
+  --titlebar-trailing-width: 0px;
+  --titlebar-trailing-height: 0px;
+}
