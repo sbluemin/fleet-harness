@@ -11,7 +11,10 @@ import {
   DESKTOP_APP_ORIGIN,
   DESKTOP_APP_PRIVILEGED_SCHEME,
   DESKTOP_APP_SCHEME,
+  DESKTOP_DETACHED_WINDOW_PARTITION,
   createDesktopAppProtocolHandler,
+  createDetachedWindowAppProtocolHandler,
+  installDetachedWindowRequestGate,
   installScreenSessionRequestGate,
   isAllowedDesktopScreenUrl,
   isAllowedPublicReadRequest,
@@ -185,11 +188,15 @@ describe("relay path containment and /api/v1/join block", () => {
       "/s/conn:1/api/v1/contract",
       "/s/../api/v1/contract",
       "/s/./api/v1/contract",
-      // /api/v1/join blocked in every encoding / trailing slash / query form
+      // /api/v1/join and /api/v1/join/... prefix blocked in every encoding / trailing slash / query form
       "/s/conn-1/api/v1/join",
       "/s/conn-1/api/v1/join/",
+      "/s/conn-1/api/v1/join/sub",
+      "/s/conn-1/api/v1/join/sub/deep",
       "/s/conn-1/api/v1/JOIN",
+      "/s/conn-1/api/v1/JOIN/sub",
       "/s/conn-1/api/v1/%6aoin",
+      "/s/conn-1/api/v1/%6aoin/sub",
       "/s/conn-1/api/v1/%6A%6f%69%6e",
       "/s/conn-1/api/v1/%256aoin",
       "/s/conn-1/api/v1/x/..%2fjoin",
@@ -200,9 +207,11 @@ describe("relay path containment and /api/v1/join block", () => {
       expect(parseRelayRequestUrl(`${DESKTOP_APP_ORIGIN}${rawPath}`), rawPath).toBeNull();
     }
     expect(parseRelayRequestUrl(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/join?x=1`)).toBeNull();
+    expect(parseRelayRequestUrl(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/join/sub?x=1`)).toBeNull();
     expect(validateRelayContractPath("/api/v1/join", "?x=1")).toBeNull();
+    expect(validateRelayContractPath("/api/v1/join/sub", "?x=1")).toBeNull();
 
-    // Verify protocol handler refuses /api/v1/join regardless of HTTP method and delegates valid paths.
+    // Verify protocol handler refuses /api/v1/join and /api/v1/join/... regardless of HTTP method and delegates valid paths.
     const root = makeTempDir();
     const relayHandler = vi.fn(() => new Response("ok", { status: 200 }));
     const handler = createDesktopAppProtocolHandler({ screenDistDir: root, relayHandler });
@@ -210,6 +219,8 @@ describe("relay path containment and /api/v1/join block", () => {
     for (const method of ["GET", "POST", "PUT"]) {
       const blocked = await handler(new Request(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/join?x=1`, { method }));
       expect(blocked.status, method).toBe(404);
+      const blockedPrefix = await handler(new Request(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/join/extra?x=1`, { method }));
+      expect(blockedPrefix.status, `${method} prefix`).toBe(404);
     }
     expect(relayHandler).not.toHaveBeenCalled();
 
@@ -220,6 +231,50 @@ describe("relay path containment and /api/v1/join block", () => {
       contractPath: "/api/v1/joiner",
       search: "?a=1",
     });
+  });
+
+  it("isolates detached browser window partition: serves static assets and /chrome-frames only, never /s/ relay or public-read", async () => {
+    expect(DESKTOP_DETACHED_WINDOW_PARTITION).toBe("fleet-desktop-detached");
+    const root = makeTempDir();
+    fs.writeFileSync(path.join(root, "browser-window.html"), "<!doctype html><title>Detached</title>", "utf8");
+    const chromeFramesHandler = vi.fn(() => new Response("frame-ok", { status: 200 }));
+
+    const detachedHandler = createDetachedWindowAppProtocolHandler({
+      screenDistDir: root,
+      chromeFramesHandler,
+    });
+
+    const docRes = await detachedHandler(new Request(`${DESKTOP_APP_ORIGIN}/browser-window.html`));
+    expect(docRes.status).toBe(200);
+    expect(docRes.headers.get("content-length")).toBe(String(Buffer.byteLength("<!doctype html><title>Detached</title>", "utf8")));
+    expect(await docRes.text()).toContain("Detached");
+
+    const frameRes = await detachedHandler(new Request(`${DESKTOP_APP_ORIGIN}/chrome-frames/conn-1/s-1?tabId=t-1&ticket=abc`));
+    expect(frameRes.status).toBe(200);
+    expect(chromeFramesHandler).toHaveBeenCalledTimes(1);
+
+    // Relay path is structurally unmounted on the detached window partition -> 404.
+    const relayRes = await detachedHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/contract`));
+    expect(relayRes.status).toBe(404);
+
+    // Detached request gate blocks even PUBLIC_READ_ADDRESSES while keeping fleet-desktop://app.
+    let beforeReq: Parameters<ScreenRequestGateSession["webRequest"]["onBeforeRequest"]>[1] | null = null;
+    const fakeSession: ScreenRequestGateSession = {
+      webRequest: {
+        onBeforeRequest(_filter, listener) { beforeReq = listener; },
+        onBeforeSendHeaders() {},
+        onHeadersReceived() {},
+      },
+    };
+    installDetachedWindowRequestGate(fakeSession);
+    const check = (url: string): boolean => {
+      let canceled = false;
+      beforeReq!({ url, method: "GET" }, (res) => { canceled = Boolean(res.cancel); });
+      return !canceled;
+    };
+    expect(check(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).toBe(true);
+    expect(check(PUBLIC_READ_ADDRESSES[0])).toBe(false);
+    expect(check("https://example.com/")).toBe(false);
   });
 });
 

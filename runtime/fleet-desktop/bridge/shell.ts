@@ -30,6 +30,8 @@ export interface BridgeActionSpec<
 
 export type BridgeActionCatalog = Readonly<Record<string, BridgeActionSpec>>;
 
+export type BridgeEventAudience = "main" | "detached" | "both";
+
 export interface BridgeEventSpec<
   TTopic extends string = string,
   TSubscribeMethod extends string = string,
@@ -37,6 +39,12 @@ export interface BridgeEventSpec<
 > {
   readonly topic: TTopic;
   readonly subscribeMethod: TSubscribeMethod;
+  /** 이 주제를 받을 수 있는 문서 용도. 기본값은 화면 문서 전용("main"). */
+  readonly audience?: BridgeEventAudience;
+  /** true이면 떼어낸 창 문서는 메인이 묶은 자기 windowId와 일치할 때만 받는다. */
+  readonly windowScoped?: boolean;
+  /** true이면 떼어낸 창 문서는 메인이 묶은 자기 표면(connectionId, surfaceId)과 일치할 때만 받는다. */
+  readonly surfaceScoped?: boolean;
   /** Phantom type marker for extracting payload types from the catalog. */
   readonly _payload?: TPayload;
 }
@@ -231,8 +239,19 @@ function defineShellAction<TName extends string, TArgs, TResult>(
 function defineEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
   topic: TTopic,
   subscribeMethod: TSubscribeMethod,
+  policy: {
+    readonly audience?: BridgeEventAudience;
+    readonly windowScoped?: boolean;
+    readonly surfaceScoped?: boolean;
+  } = {},
 ): BridgeEventSpec<TTopic, TSubscribeMethod, TPayload> {
-  return { topic, subscribeMethod };
+  return {
+    topic,
+    subscribeMethod,
+    ...(policy.audience !== undefined ? { audience: policy.audience } : {}),
+    ...(policy.windowScoped !== undefined ? { windowScoped: policy.windowScoped } : {}),
+    ...(policy.surfaceScoped !== undefined ? { surfaceScoped: policy.surfaceScoped } : {}),
+  };
 }
 
 /**
@@ -311,19 +330,21 @@ export const SHELL_BRIDGE_EVENTS = {
   "shell.insetsChanged": defineEvent<"shell.insetsChanged", "shellInsetsChanged", BridgeInsets>(
     "shell.insetsChanged",
     "shellInsetsChanged",
+    { audience: "main" },
   ),
   "shell.windowStateChanged": defineEvent<"shell.windowStateChanged", "shellWindowStateChanged", BridgeWindowState>(
     "shell.windowStateChanged",
     "shellWindowStateChanged",
+    { audience: "both", windowScoped: true },
   ),
   "shell.titleBarCutoutsChanged": defineEvent<
     "shell.titleBarCutoutsChanged",
     "shellTitleBarCutoutsChanged",
     BridgeTitleBarCutouts
-  >("shell.titleBarCutoutsChanged", "shellTitleBarCutoutsChanged"),
+  >("shell.titleBarCutoutsChanged", "shellTitleBarCutoutsChanged", { audience: "both", windowScoped: true }),
   "shell.storagePrefixRemoved": defineEvent<
     "shell.storagePrefixRemoved",
     "shellStoragePrefixRemoved",
     { readonly prefix: string }
-  >("shell.storagePrefixRemoved", "shellStoragePrefixRemoved"),
+  >("shell.storagePrefixRemoved", "shellStoragePrefixRemoved", { audience: "main" }),
 } as const;

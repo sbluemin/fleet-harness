@@ -220,9 +220,17 @@ export type DesktopBridgeEventPayload<T extends DesktopBridgeEventTopic> =
   DesktopBridgeEvents[T] extends { readonly _payload?: infer P } ? P : never;
 
 /** 메인 프로세스가 반드시 1:1로 구현해야 하는 동작 처리기 표. */
+export interface DesktopBridgeCallerContext {
+  readonly sender: unknown;
+  readonly role: "main" | "detached";
+  readonly windowId: string;
+  readonly surface: { readonly connectionId: string; readonly surfaceId: string } | null;
+}
+
 export type DesktopBridgeHandlers = {
   readonly [K in DesktopBridgeActionName]: (
     args: DesktopBridgeActionArgs<K>,
+    caller: DesktopBridgeCallerContext,
   ) => DesktopBridgeActionResult<K> | Promise<DesktopBridgeActionResult<K>>;
 };
 
