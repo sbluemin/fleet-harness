@@ -8,7 +8,8 @@ import { createTheWorldFeature } from "../../../features/the-world/host/index.js
 import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommodoreOwnership, createCommodoreFeature, userClaudeHome, type CommodoreFeature } from "../../../features/commodore/host/index.js";
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
-import { CONSOLE_SIDEBAR_PATH, sidebarTarget, CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
+import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
+import { isExactLegacyRosterPath, lookupFrozenSidebarRoute } from "../../../features/remote-access/host/frozen-sidebar-routes.js";
 import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded, ROSTER_SORT_DEFAULT, type RosterSort } from "../../../features/commodore/host/roster.js";
 import { isCommodoreWaiting, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -1791,7 +1792,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
   let readSidebarSteps = (): ReadonlyMap<string, SidebarRemoteFace["activity"]> => new Map();
   let readSidebarOwnWorking = (): ReadonlySet<string> => new Set();
-  routeRegistry.register("/api/v1/console-roster/changes", ({ req, res }) => {
+  routeRegistry.register("/api/v1/console-roster/changes", ({ req, res, pathname }) => {
+    if (pathname !== "/api/v1/console-roster/changes") return false;
     const after = Number(readUrl(req).searchParams.get("after") ?? "0");
     if (req.method !== "GET" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
     if (!Number.isSafeInteger(after) || after < 0) { writeJson(res, 400, { error: "invalid_request" }); return true; }
@@ -1816,14 +1818,16 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     return true;
   });
-  routeRegistry.register("/api/v1/console-roster/preferences", async ({ req, res }) => {
+  routeRegistry.register("/api/v1/console-roster/preferences", async ({ req, res, pathname }) => {
+    if (pathname !== "/api/v1/console-roster/preferences") return false;
     if (req.method !== "POST" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
     const patch = parseSidebarPreferences(await readJsonBody(req));
     if (!patch) { writeJson(res, 400, { error: "invalid_request" }); return true; }
     consoleSettingsStore.update((settings) => ({ ...settings, general: { ...settings.general, ...patch } }));
     writeJson(res, 200, { ok: true }); return true;
   });
-  routeRegistry.register("/api/v1/console-roster/runtime", ({ req, res }) => {
+  routeRegistry.register("/api/v1/console-roster/runtime", ({ req, res, pathname }) => {
+    if (pathname !== "/api/v1/console-roster/runtime") return false;
     if (req.method !== "GET" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
     const params = readUrl(req).searchParams;
     const offset = Number(params.get("offset") ?? "0");
@@ -1881,7 +1885,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 지나간다. 나머지는 이 리스너에서 발급된 세션을 요구한다. 라우트마다 흩어진 게이트에
    * 원격을 맡기면 하나만 빠져도 통째로 열리므로, 판정을 라우팅 이전 한 곳에서 끝낸다.
    */
-  function remoteRequestAdmission(listener: ListenerIdentity, req: http.IncomingMessage, pathname: string): { admitted: true; sessionHandle: string | null } | { admitted: false; reason?: ControlReclaimedReason } {
+  function remoteRequestAdmission(
+    listener: ListenerIdentity,
+    req: http.IncomingMessage,
+    pathname: string,
+  ):
+    | { readonly admitted: true; readonly sessionHandle: string | null }
+    | { readonly admitted: false; readonly status: 401; readonly reason?: ControlReclaimedReason }
+    | { readonly admitted: false; readonly status: 403; readonly error: "monitoring_read_only" } {
     // 자격 없이 판정까지 가는 경로는 조인뿐이다. 페어링은 전용 앱으로만 이루어지고 브라우저는
     // 자기서명 인증서의 지문을 대조할 수 없으므로, 브라우저를 향한 안내 표면을 두지 않는다.
     //
@@ -1890,31 +1901,38 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 그 세션을 닫는 종료 신호가 재합류 응답 자체를 파기한다. 페어링된 기기가 조용히 돌아오는 길이
     // 이 한 줄에 걸려 있다.
     if (pathname === "/api/v1/join") return { admitted: true, sessionHandle: null };
-    if (pathname.startsWith(CONSOLE_SIDEBAR_PATH)) {
-      const target = sidebarTarget(pathname);
-      if (!target || req.method !== target.method) return { admitted: false };
+    const sidebar = lookupFrozenSidebarRoute(req.url, pathname);
+    if (sidebar !== null) {
+      if (req.method !== sidebar.method) return { admitted: false, status: 401 };
       const paired = pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience);
-      // 사이드바는 화면 접속이 아니다. full 페어링만 쓰며 monitoring은 읽기만 하고,
-      // resolveSession/join/lastSeenAt/제어 보유자를 전혀 건드리지 않는다.
-      return paired && (target.read || paired.access === "full") ? { admitted: true, sessionHandle: null } : { admitted: false };
+      // 미인증·오류 페어링은 항상 401로 통일해 유효 경로 여부를 드러내지 않는다.
+      if (!paired) return { admitted: false, status: 401 };
+      // 사이드바는 화면 접속이 아니다. 고정 18개 정확 일치 경로에 한해 full 페어링만 쓰며 monitoring은 읽기만 하고,
+      // resolveSession/join/lastSeenAt을 전혀 건드리지 않는다.
+      return sidebar.read || paired.access === "full"
+        ? { admitted: true, sessionHandle: null }
+        : { admitted: false, status: 403, error: "monitoring_read_only" };
     }
-    if (pathname === CONSOLE_ROSTER_PATH) {
-      if (!isReadOnlyRequest(req)) return { admitted: false };
+    if (isExactLegacyRosterPath(req.url, pathname)) {
+      if (!isReadOnlyRequest(req)) return { admitted: false, status: 401 };
       // 페어링 명부는 접속이 아니다. 세션 쿠키가 함께 와도 세션을 해석·연장·묶지 않고,
-      // peek만 써서 lastSeenAt과 제어권, 끝난 세션의 사유까지 그대로 둔다.
+      // peek만 써서 lastSeenAt과 끝난 세션의 사유까지 그대로 둔다.
       if (pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience) !== null) return { admitted: true, sessionHandle: null };
     }
     const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
     if (session !== null) {
-      // monitoring 자격은 보기만 한다. 등급이 사고 후 범위를 좁히려면 여기서 실제로 막혀야 한다.
-      return session.access !== "monitoring" || isReadOnlyRequest(req) ? { admitted: true, sessionHandle: session.handle } : { admitted: false };
+      // monitoring 자격은 보기만 한다. 살아 있는 monitoring 세션의 쓰기는 403 monitoring_read_only로
+      // 거절해 릴레이가 세션 만료(401)로 오인해 재조인하지 않게 한다.
+      return session.access !== "monitoring" || isReadOnlyRequest(req)
+        ? { admitted: true, sessionHandle: session.handle }
+        : { admitted: false, status: 403, error: "monitoring_read_only" };
     }
-    // 세션이 없다는 것은 회수·대체·만료·재시작 중 하나다. 그 기기가 아직 들고 있는 페어링
+    // 세션이 없다는 것은 회수·만료·재시작 중 하나다. 그 기기가 아직 들고 있는 페어링
     // 쿠키로 끝난 사유를 찾아 — handle·기기 이름·openedAt은 들여다보지 않는다. 페어링이 없거나
     // 사유가 없으면(재시작·유휴) 지금처럼 사유 없는 401이다.
     const paired = pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience);
     const reason = paired === null ? null : access.lookupSessionEnd(paired.id);
-    return reason === null ? { admitted: false } : { admitted: false, reason };
+    return reason === null ? { admitted: false, status: 401 } : { admitted: false, status: 401, reason };
   }
 
 
@@ -1954,7 +1972,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (listener && listener.audience !== "local") {
       const admission = remoteRequestAdmission(listener, req, pathname);
       if (!admission.admitted) {
-        writeJson(res, 401, admission.reason === undefined ? { error: "unauthorized" } : { error: "unauthorized", reason: admission.reason });
+        if (admission.status === 403) {
+          writeJson(res, 403, { error: admission.error });
+        } else {
+          writeJson(res, 401, admission.reason === undefined ? { error: "unauthorized" } : { error: "unauthorized", reason: admission.reason });
+        }
         return;
       }
       // 입장시킨 세션에 이 응답을 묶는다. 그 세션이 끝나면 SSE든 진행 중 요청이든 함께 닫힌다.
@@ -1981,12 +2003,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       writeJson(res, 503, { error: "archive_recovery_required" });
       return;
     }
-    if (pathname.startsWith(CONSOLE_SIDEBAR_PATH)) {
-      const target = sidebarTarget(pathname);
-      if (!target || req.method !== target.method || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "sidebar_operation_denied" }); return; }
+    const sidebar = lookupFrozenSidebarRoute(req.url, pathname);
+    if (sidebar !== null) {
+      if (req.method !== sidebar.method || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "sidebar_operation_denied" }); return; }
       const query = readUrl(req).search;
-      // 고정 allowlist의 기존 기능 라우트만 재사용한다. 입력 스키마·파괴 동작 확인·파일 containment는 원래 소유자가 판정한다.
-      pathname = `/api/v1/${target.path}`;
+      // 입장 판정과 동일한 고정 18개 정확 일치 맵으로만 내부 기능 라우트를 재사용한다.
+      pathname = sidebar.targetPath;
       req.url = `${pathname}${query}`;
     }
     if (pathname === UNIFIED_SIDEBAR_PATH) {

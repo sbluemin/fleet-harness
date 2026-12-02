@@ -9,6 +9,7 @@ const packageRoot = path.join(root, "runtime", "fleet-console");
 const scanRoots = [
   path.join(coreRoot, "cli"),
   path.join(coreRoot, "package.json"),
+  path.join(coreRoot, "AGENTS.md"),
   ...["package.json", "README.md", "AGENTS.md"].map((entry) => path.join(packageRoot, entry)),
 ];
 const forbidden = [
