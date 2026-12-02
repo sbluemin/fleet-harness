@@ -100,6 +100,10 @@ export function getStandaloneCliState(): StandaloneCliViewState {
   return state;
 }
 
+export function isStandaloneCliLayerOpen(): boolean {
+  return state.activeCli !== null || state.needsTheater;
+}
+
 export function subscribeStandaloneCli(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

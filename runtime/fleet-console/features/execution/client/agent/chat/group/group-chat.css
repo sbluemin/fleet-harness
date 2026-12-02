@@ -850,14 +850,15 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 }
 .conversation-composer-top.is-unified.has-end > .group-chat-working { grid-column: 1; justify-self: start; max-width: 100%; }
 .conversation-composer-top-end { grid-column: 2; justify-self: end; display: flex; align-items: center; min-width: 0; max-width: 100%; }
-/* 입력 캡슐 안 오른쪽 슬롯(보내기 버튼 왼쪽) — 28px 원과 같은 높이, 왼쪽 머리카락 선으로 입력과 나뉜다. */
-.fc-composer-capsule:has(> .conversation-composer-trailing) { container: fc-composer / inline-size; align-items: flex-end; }
+/* 입력 캡슐 안 오른쪽 슬롯(보내기 버튼 왼쪽) — 28px 원과 같은 높이, 왼쪽 머리카락 선으로 입력과 나뉜다.
+   `:has()`·`:placeholder-shown` 조합 대신 명시 클래스(`.has-trailing`·`.is-empty`)로 제어해 다른 표면 입력 시 전체 DOM 스타일 무효화를 막는다. */
+.fc-composer-capsule.has-trailing { container: fc-composer / inline-size; align-items: flex-end; }
 .group-composer-input-wrap { position: relative; display: flex; flex: 1 1 0; min-width: 0; }
 .group-composer-input-wrap > .group-composer-input { flex: 1 1 auto; width: 100%; min-width: 0; }
-.fc-composer-capsule.group-composer:has(> .conversation-composer-trailing) .group-composer-input-wrap { min-width: 96px; }
-.fc-composer-capsule.group-composer:has(> .conversation-composer-trailing) .group-composer-input:placeholder-shown { field-sizing: fixed; height: var(--fc-composer-circle, 28px); overflow: hidden; }
-.fc-composer-capsule.group-composer:has(> .conversation-composer-trailing) .group-composer-input:placeholder-shown::placeholder { color: transparent; }
-.fc-composer-capsule.group-composer:has(> .conversation-composer-trailing) .group-composer-input-wrap:has(> .group-composer-input:placeholder-shown)::before {
+.fc-composer-capsule.group-composer.has-trailing .group-composer-input-wrap { min-width: 96px; }
+.fc-composer-capsule.group-composer.has-trailing .group-composer-input-wrap.is-empty > .group-composer-input { field-sizing: fixed; height: var(--fc-composer-circle, 28px); overflow: hidden; }
+.fc-composer-capsule.group-composer.has-trailing .group-composer-input-wrap.is-empty > .group-composer-input::placeholder { color: transparent; }
+.fc-composer-capsule.group-composer.has-trailing .group-composer-input-wrap.is-empty::before {
   content: attr(data-placeholder);
   position: absolute;
   left: 0;

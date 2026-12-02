@@ -15,6 +15,7 @@ import type { ConsoleState, ObjectiveGeometry, ObjectiveRecord } from "../../../
 import { getState, selectNestedBody, setActiveObjective, toggleObjectiveSearch } from "../../../../core/client/src/integration/store.js";
 import { useStandaloneCliShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { StandaloneCliLayer } from "../../../execution/client/standalone-cli/layer.js";
+import { isStandaloneCliLayerOpen, subscribeStandaloneCli } from "../../../execution/client/standalone-cli/store.js";
 import { conversationSurfaceInboxSectionId, useFeatureRegistry, type ResolvedConversationSurface } from "../../../../core/client/src/integration/feature-registry.js";
 import { useHostCapabilities } from "../../../../core/client/src/integration/use-host-capabilities.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/client/src/chrome/mobile/objective-body-pool.js";
@@ -768,6 +769,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const [stageElement, setStageElement] = useState<HTMLElement | null>(null);
   const { theWorld } = useFeatureRegistry();
   const worldActive = useSyncExternalStore(theWorld.subscribeActive, theWorld.isActive, theWorld.isActive);
+  const standaloneCliOpen = useSyncExternalStore(subscribeStandaloneCli, isStandaloneCliLayerOpen, isStandaloneCliLayerOpen);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
   const hasCommodores = useCommodoreList().length > 0;
@@ -792,7 +794,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     />
     <section
       ref={setStageElement}
-      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}`}
+      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}${standaloneCliOpen ? " has-standalone-cli-open" : ""}`}
       // 세 열은 창 높이 전체를 쓰고 서로 붙는다 — 사이드바의 실제 폭이 곧 이 칸의 좌우다. 도구 분할이 서면 그 폭(오른쪽)과
       // 대화 아래 줄 높이(아래)만큼 더 비킨다. 비킨 폭은 머리 pill 줄이 그만큼 오른쪽으로 더 뻗어 맨 위 줄 전체에 걸칠 때 쓴다.
       style={{ left: insets.left, right: insets.right + splitRight, bottom: splitBottom, "--conversation-split-right": `${splitRight}px` } as CSSProperties}
