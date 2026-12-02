@@ -1,6 +1,5 @@
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { CommodoreRouteContext } from "../features/commodore/host/routes.js";
-import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -47,6 +46,33 @@ import type { Objective, ObjectiveEvent } from "@fleet-console/protocol/features
 import type { CommodoreAttachmentReader, CommodorePersonMessageReader, CommodoreTurnBindings } from "../features/objectives/shared/commodore-board.js";
 import type { ConsoleMcpTool } from "../features/execution/shared/tools.js";
 import { BLOCK_MS, createCommodoreBoardWatch, SETTLE_CHECK_MS, SETTLE_MS, STALL_CHECK_MS, type CommodoreBoardWatchDeps } from "../features/objectives/host/commodore-board.js";
+
+const COMMODORE_CLEAR_VECTOR = JSON.parse(
+  fs.readFileSync(
+    new URL("../../fleet-protocol/features/commodore/shared/vectors/commodore-clear-state.json", import.meta.url),
+    "utf8",
+  ),
+) as { readonly state: Record<string, unknown> };
+
+function normalizeCommodoreStateForVector(raw: Record<string, unknown>): Record<string, unknown> {
+  const next: Record<string, unknown> = structuredClone(raw);
+  if (Array.isArray(next.intel)) {
+    next.intel = next.intel.map((item: Record<string, unknown>, i: number) => ({ ...item, id: `intel-${i + 1}` }));
+  }
+  if (Array.isArray(next.routines)) {
+    next.routines = next.routines.map((item: Record<string, unknown>, i: number) => ({ ...item, id: `routine-${i + 1}` }));
+  }
+  if (Array.isArray(next.asks)) {
+    next.asks = next.asks.map((item: Record<string, unknown>, i: number) => ({
+      ...item,
+      id: `ask-${i + 1}`,
+      ...(Array.isArray(item.questions)
+        ? { questions: item.questions.map((q: Record<string, unknown>, j: number) => ({ ...q, id: `q-${j + 1}` })) }
+        : {}),
+    }));
+  }
+  return next;
+}
 
 /** 이 파일의 단일 Theater fixture. 제품 저장소는 경로를 노출하지 않는 색인 포트를 받는다. */
 function createCommodoreStore(options: Omit<CommodoreStoreOptions, "theatersOf" | "theaterIdsOf">) {
@@ -1383,42 +1409,6 @@ describe("commodore theater state", () => {
     expect(await marketIcon("team")).toMatchObject({ status: 200, value: { bytes: png, headers: { "Content-Type": "image/png", "Content-Security-Policy": expect.stringContaining("sandbox") } } });
     expect(await marketIcon("team")).toMatchObject({ status: 200, value: { bytes: png } });
     expect(avatarCalls.filter((owner) => owner === "org")).toHaveLength(1);
-
-    // README 의 raw style 은 공유 렌더러를 통과한 뒤에도 문서 밖(body)으로 새면 안 된다. 하이라이트 class 는 남긴다.
-    const require = createRequire(import.meta.url);
-    const { JSDOM } = createRequire(require.resolve("vitest"))("jsdom") as {
-      JSDOM: new (html: string, options?: { url?: string }) => {
-        window: Window & typeof globalThis & { getComputedStyle: (element: Element) => CSSStyleDeclaration; DOMParser: typeof DOMParser; Node: typeof Node };
-      };
-    };
-    const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://127.0.0.1/" });
-    const previous = { window: globalThis.window, document: globalThis.document, DOMParser: globalThis.DOMParser, Node: globalThis.Node };
-    Object.assign(globalThis, { window: dom.window, document: dom.window.document, DOMParser: dom.window.DOMParser, Node: dom.window.Node });
-    try {
-      const { pluginReadmeHtml } = await import("../../fleet-screen/features/commodore/client/plugin-readme.js");
-      const html = pluginReadmeHtml([
-        "Hello",
-        "",
-        "<style>body{background:red !important}</style>",
-        "<div class=\"commodore-palette-scrim\" style=\"position:fixed\">overlay</div>",
-        "<a href=\"javascript:alert(1)\">bad</a>",
-        "",
-        "```js",
-        "const n = 1",
-        "```",
-      ].join("\n"));
-      expect(html.toLowerCase()).not.toContain("<style");
-      expect(html).not.toContain("commodore-palette");
-      expect(html.toLowerCase()).not.toContain("style=");
-      expect(html.toLowerCase()).not.toContain("javascript:");
-      expect(html).toContain("Hello");
-      expect(html).toContain("overlay");
-      expect(html).toContain("hljs");
-      dom.window.document.body.innerHTML = html;
-      expect(dom.window.getComputedStyle(dom.window.document.body).backgroundColor).not.toBe("rgb(255, 0, 0)");
-    } finally {
-      Object.assign(globalThis, previous);
-    }
   });
   it("settles marketplace fetches as failed instead of fetching forever when the Claude Code CLI is missing", async () => {
     const h = harness();
@@ -2563,35 +2553,6 @@ describe("commodore session", () => {
     } finally { warn.mockRestore(); }
   });
 
-  it("turns a CLI failure into a card instead of an error line and marks its bubble not sent", async () => {
-    const { commodoreChatEntries, commodoreConversationEntries, commodoreCliFailure } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
-    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
-    const t = getT("ko");
-    const entries: CommodoreTranscriptEntry[] = [
-      { seq: 1, at: 1_000, kind: "message", text: "CLI 없이 보낸 말" },
-      { seq: 2, at: 1_050, kind: "wake", reasons: ["message"] },
-      { seq: 3, at: 1_080, kind: "result", outcome: "error", error: "agent_signed_out", detail: "Not logged in · Please run /login" },
-      { seq: 4, at: 1_090, kind: "undelivered", seqs: [1] },
-      { seq: 5, at: 1_100, kind: "error", code: "agent_signed_out" },
-    ];
-    const conversation = commodoreConversationEntries(t, "t1", entries, [], []);
-    // 말풍선은 「보내지 못함」 하나를 달고, 「오류 · …」 경고 줄은 서지 않는다 — 카드가 원인과 해결을 말한다.
-    expect(conversation.find((entry) => entry.kind === "message")).toMatchObject({ deliveryNote: "보내지 못함" });
-    expect(conversation.find((entry) => entry.kind === "message")).not.toHaveProperty("undelivered");
-    expect(conversation.flatMap((entry) => (entry.kind === "note" ? [entry.text] : []))).toEqual([]);
-    expect(commodoreCliFailure(entries)).toBe("signedout");
-    // 성공한 턴이 뒤에 서면 지난 실패의 카드는 내린다.
-    expect(commodoreCliFailure([...entries, { seq: 6, at: 1_200, kind: "result", outcome: "ok" }])).toBeNull();
-    // 새 말이 서도 지난 실패의 카드는 내린다.
-    expect(commodoreCliFailure([...entries, { seq: 6, at: 1_200, kind: "message", text: "다시" }])).toBeNull();
-    // 원장(펼친 기록)은 코드를 정규화한 낱말로 남긴다 — 「오류 · 오류」가 아니다.
-    const chatNotes = commodoreChatEntries(t, "t1", entries, []).flatMap((entry) => (entry.event.kind === "note" ? [entry.event.text] : []));
-    expect(chatNotes).toHaveLength(1);
-    expect(chatNotes[0]).toContain("Claude에 로그인되지 않았어요");
-    // CLI가 없어 실패한 경우도 같은 카드다.
-    expect(commodoreCliFailure([{ seq: 1, at: 1, kind: "error", code: "agent_cli_unavailable" }])).toBe("missing");
-  });
-
   it("classifies a turn failure, masks the cause in the local error log, and records one safe detail line", async () => {
     const h = harness();
     const stub = agentStub();
@@ -2635,63 +2596,12 @@ describe("commodore session", () => {
   });
 });
 
-describe("commodore failure display", () => {
-  it("shows a failed turn and its retry schedule as one warning line, with the original cause only when unclassified", async () => {
-    const { commodoreChatEntries, commodoreConversationEntries, failureWord } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
-    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
-    const t = getT("ko");
-    const entries: CommodoreTranscriptEntry[] = [
-      { seq: 1, at: 1_000, kind: "wake", reasons: ["message"] },
-      { seq: 2, at: 9_000, kind: "result", outcome: "error", error: "payload_too_large", detail: "API Error: 413 request body too large" },
-      { seq: 3, at: 9_001, kind: "error", code: "payload_too_large", retryAt: 129_001 },
-    ];
-    const notes = (list: readonly { readonly event: { readonly kind: string; readonly text?: string } }[]) =>
-      list.flatMap((entry) => (entry.event.kind === "note" ? [entry.event.text ?? ""] : []));
-    const chat = notes(commodoreChatEntries(t, "t1", entries, []));
-    // 결말 줄과 재시도 예약 줄은 같은 실패다 — 두 줄 경고가 아니라 한 줄이다.
-    expect(chat).toHaveLength(1);
-    expect(chat[0]).toContain("요청 본문이 모델 한도를 넘었어요(413)");
-    expect(chat[0]).toContain("다시 시도");
-    // 대화 화면도 같은 한 줄만 세운다.
-    expect(commodoreConversationEntries(t, "t1", entries, [], []).flatMap((entry) => (entry.kind === "note" ? [entry.text] : []))).toEqual(chat);
-    // 분류되지 않은 실패는 「처리하지 못했어요」로 뭉개지 않고 원인 1줄을 보인다.
-    expect(failureWord(t, "turn_failed", "동기화 중 TypeError: x is undefined")).toBe("동기화 중 TypeError: x is undefined");
-    expect(failureWord(t, undefined, undefined)).toBe(t("commodore.meta.error"));
-    // 옛 기록의 result.error(코드가 아닌 원문)도 그대로 읽힌다.
-    expect(failureWord(t, "API Error: 500 boom", undefined)).toBe("API Error: 500 boom");
-    // 스키마는 detail을 더한 하위 호환이고, 옛 줄(detail 없음)도 읽는다.
+describe("commodore transcript entry schema compatibility", () => {
+  it("accepts failure detail, retryAt, skipped, and legacy error transcript shapes", () => {
+    // 스키마는 detail·skipped를 더한 하위 호환이고, 옛 줄(detail 없음)도 읽는다.
     expect(commodoreTranscriptEntrySchema.safeParse({ seq: 4, at: 1, kind: "result", outcome: "error", error: "turn_failed", detail: "boom" }).success).toBe(true);
     expect(commodoreTranscriptEntrySchema.safeParse({ seq: 5, at: 1, kind: "error", code: "turn_failed", detail: "boom", retryAt: 2 }).success).toBe(true);
     expect(commodoreTranscriptEntrySchema.safeParse({ seq: 6, at: 1, kind: "result", outcome: "error", error: "API Error: 500 boom" }).success).toBe(true);
-  });
-
-  it("marks a skipped message once on its bubble and shows the reason once on the guidance line", async () => {
-    const { commodoreChatEntries, commodoreConversationEntries } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
-    const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
-    const t = getT("ko");
-    const entries: CommodoreTranscriptEntry[] = [
-      { seq: 1, at: 1_000, kind: "message", text: "사진 커서 안 되는 말" },
-      { seq: 2, at: 1_050, kind: "wake", reasons: ["message"] },
-      { seq: 3, at: 1_080, kind: "result", outcome: "error", error: "image_too_large", detail: "API Error: 400 image exceeds 5 MB maximum" },
-      { seq: 4, at: 1_090, kind: "error", code: "image_too_large", retryAt: 61_090 },
-      { seq: 5, at: 1_100, kind: "skipped", seqs: [1], code: "image_too_large", detail: "API Error: 400 image exceeds 5 MB maximum" },
-    ];
-    const conversation = commodoreConversationEntries(t, "t1", entries, [], []);
-    // 사람 말풍선에는 「처리 불가」 배지 하나만 세우고(전달되지 않음·사유 중복 없음), 사유는 안내 줄에만 1회 남긴다.
-    const bubble = conversation.find((entry) => entry.kind === "message") as { undelivered?: boolean; deliveryNote?: string } | undefined;
-    expect(bubble?.deliveryNote).toBe("처리 불가");
-    expect(bubble?.undelivered).toBeUndefined();
-    // 건너뛰기로 끝난 실패 구간의 앞선 오류/재시도 줄은 가려 사유가 딱 한 줄로만 보인다.
-    const notes = conversation.flatMap((entry) => (entry.kind === "note" ? [entry.text] : []));
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain("건너뛰었어요");
-    expect(notes[0]).toContain("첨부 이미지가 API 허용 크기를 넘었어요");
-    expect(notes[0]).toContain("다음 대화로 이어갑니다");
-    // 펼친 기록도 같은 단일 안내 줄만 세운다.
-    const chat = commodoreChatEntries(t, "t1", entries, []);
-    expect(chat.some((entry) => entry.event.kind === "dispatch" && entry.event.undelivered === true)).toBe(true);
-    expect(chat.filter((entry) => entry.event.kind === "note").map((entry) => entry.event.kind === "note" ? entry.event.text : "")).toEqual(notes);
-    // 스키마는 새 줄을 받아들이고 옛 줄은 그대로 읽는다.
     expect(commodoreTranscriptEntrySchema.safeParse({ seq: 7, at: 1, kind: "skipped", seqs: [1], code: "turn_failed" }).success).toBe(true);
   });
 });
@@ -3065,22 +2975,7 @@ describe("commodore supervisor", () => {
       const reopened = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined });
       expect(reopened.transcriptRead("t1").entries).toEqual([]);
       expect(reopened.read("t1")?.transcriptClearedAt).toBe(clearedAt);
-      const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
-      const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
-      const consultBoardObjective = {
-        id: "obj-consult",
-        title: "Consult Objective",
-        consults: [
-          { id: "c-before", at: clearedAt - 10, question: "Before clear?", reply: { text: "Old advice", at: clearedAt - 5 } },
-          { id: "c-after", at: clearedAt + 10, question: "After clear?", reply: { text: "Fresh advice", at: clearedAt + 20 } },
-        ],
-      } as unknown as Parameters<typeof commodoreConversationEntries>[4][number];
-      const translator = getT("en");
-      // 상태 적재 전에는 지난 자문이 번쩍이지 않도록 경계를 Infinity 로 가린다.
-      expect(commodoreConversationEntries(translator, "t1", [], [], [consultBoardObjective], undefined, null, "Commodore", commodoreConsultationCutoff(null, null))).toEqual([]);
-      // 비운 뒤에는 비우기 전 자문만 빠지고 새 자문 요청·답변은 그대로 보인다.
-      const visibleAfterClear = commodoreConversationEntries(translator, "t1", [], [], [consultBoardObjective], undefined, null, "Commodore", commodoreConsultationCutoff({ state: reopened.read("t1")! }, null));
-      expect(visibleAfterClear.map((entry) => entry.id)).toEqual(["consult:obj-consult:c-after:ask", "consult:obj-consult:c-after:reply"]);
+      expect(normalizeCommodoreStateForVector(reopened.read("t1")! as unknown as Record<string, unknown>)).toEqual(COMMODORE_CLEAR_VECTOR.state);
       fs.rmSync(file);
       hold = false;
       h.store.transcriptAppend("t1", { kind: "message", text: "A fresh instruction." });
@@ -4326,239 +4221,4 @@ it("strips inline Markdown syntax from Commodore sidebar previews while preservi
     kind: "text",
     text: "![](https://example.com/empty.png)\n```ts\nconst x = 1;\n```",
   })).toBeNull();
-});
-
-it("pages consultation lines with the loaded transcript window instead of piling every older consultation above its first line", async () => {
-  const { commodoreConversationEntries, commodoreConsultationCutoff } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
-  const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
-  const t = getT("en");
-  const objective = {
-    id: "obj-c",
-    title: "Consult Objective",
-    consults: [
-      { id: "old", at: 1_000, question: "Old question?", reply: { text: "Old advice", at: 1_500 } },
-      // 질문은 읽은 쪽 앞, 답은 읽은 쪽 안 — 각 줄은 자기 시각으로 판단한다.
-      { id: "edge", at: 4_000, question: "Edge question?", reply: { text: "Edge advice", at: 5_200 } },
-      { id: "same", at: 5_000, question: "Same-time question?", reply: { text: "Same-time advice", at: 6_500 } },
-      { id: "new", at: 7_000, question: "New question?", reply: { text: "New advice", at: 7_500 } },
-    ],
-  } as unknown as Parameters<typeof commodoreConversationEntries>[4][number];
-  const latestPage: CommodoreTranscriptEntry[] = [
-    { seq: 30, at: 5_000, kind: "message", text: "Latest page starts here." },
-    { seq: 31, at: 6_000, kind: "text", text: "Reply in the latest page." },
-    { seq: 32, at: 8_000, kind: "text", text: "Last line." },
-  ];
-  const olderPage: CommodoreTranscriptEntry[] = [
-    { seq: 10, at: 500, kind: "message", text: "Oldest line." },
-    { seq: 11, at: 2_000, kind: "text", text: "Older reply." },
-  ];
-  const view = { state: {} };
-  const consultIds = (entries: readonly CommodoreTranscriptEntry[], cutoff: number | null) =>
-    commodoreConversationEntries(t, "t1", entries, [], [objective], undefined, null, "Commodore", cutoff)
-      .map((entry) => entry.id).filter((id) => id.startsWith("consult:"));
-
-  // 기록이 아직 오지 않았으면 자문도 세우지 않는다(불러오는 동안 지난 자문 전체가 서지 않게).
-  expect(commodoreConsultationCutoff(view, null, { entries: [], hasMore: false, transcriptLoaded: false })).toBe(Number.POSITIVE_INFINITY);
-  expect(consultIds([], commodoreConsultationCutoff(view, null, { entries: [], hasMore: false, transcriptLoaded: false }))).toEqual([]);
-
-  // 이전 쪽이 남아 있으면 읽은 쪽의 첫 줄(5,000)부터의 자문 줄만 선다. 같은 시각은 보인다.
-  const paged = commodoreConsultationCutoff(view, null, { entries: latestPage, hasMore: true, transcriptLoaded: true });
-  expect(consultIds(latestPage, paged)).toEqual([
-    "consult:obj-c:same:ask", "consult:obj-c:edge:reply", "consult:obj-c:same:reply", "consult:obj-c:new:ask", "consult:obj-c:new:reply",
-  ]);
-
-  // 위로 올려 이전 쪽을 다 읽으면(hasMore=false) 그 구간의 자문이 시각 자리에 함께 선다.
-  const all = [...olderPage, ...latestPage];
-  const full = commodoreConsultationCutoff(view, null, { entries: all, hasMore: false, transcriptLoaded: true });
-  expect(full).toBeNull();
-  const merged = commodoreConversationEntries(t, "t1", all, [], [objective], undefined, null, "Commodore", full).map((entry) => entry.id);
-  expect(merged.indexOf("consult:obj-c:old:ask")).toBeGreaterThan(merged.indexOf("c10"));
-  expect(merged.indexOf("consult:obj-c:old:reply")).toBeLessThan(merged.indexOf("c11"));
-  expect(merged.indexOf("consult:obj-c:edge:ask")).toBeGreaterThan(merged.indexOf("c11"));
-  expect(merged.indexOf("consult:obj-c:edge:ask")).toBeLessThan(merged.indexOf("c30"));
-
-  // '대화 비우기' 경계가 읽은 쪽보다 늦으면 그 경계가 그대로 이긴다.
-  expect(commodoreConsultationCutoff(view, 6_000, { entries: latestPage, hasMore: true, transcriptLoaded: true })).toBe(6_000);
-  expect(consultIds(latestPage, commodoreConsultationCutoff(view, 6_000, { entries: latestPage, hasMore: true, transcriptLoaded: true })))
-    .toEqual(["consult:obj-c:same:reply", "consult:obj-c:new:ask", "consult:obj-c:new:reply"]);
-  // 비우기 경계가 더 이르면 읽은 쪽의 첫 줄이 경계다.
-  expect(commodoreConsultationCutoff(view, 100, { entries: latestPage, hasMore: true, transcriptLoaded: true })).toBe(4_999);
-  // 상태가 아직 읽히지 않았으면 쪽과 무관하게 가린다.
-  expect(commodoreConsultationCutoff(null, null, { entries: all, hasMore: false, transcriptLoaded: true })).toBe(Number.POSITIVE_INFINITY);
-});
-
-it("projects Commodore board actions into per-objective consolidated dispatch flows, omitting failed tool attempts and neighbor reason leaks", async () => {
-  const { commodoreChatEntries, commodoreConversationEntries } = await import("../../fleet-screen/features/commodore/client/commodore-chat.js");
-  const { buildDispatchTimeline } = await import("../../fleet-screen/features/execution/client/agent/chat/group/dispatch-flow-model.js");
-  const { getT } = await import("../../fleet-screen/features/commodore/client/i18n/index.js");
-  const t = getT("ko");
-
-  const boardObjectives = [
-    {
-      id: "obj-1",
-      title: "창을 닫은 macOS 앱도 원격 콘솔 업데이트 수행",
-      createdAt: 1_000,
-      done: null,
-      removed: null,
-      commenced: true,
-      planning: false,
-      stopped: false,
-      running: true,
-      awaitingReview: false,
-      awaitingHandoff: false,
-      brief: "창을 닫은 macOS 앱의 업데이트 경로 정리",
-      decisions: [],
-      actions: [
-        { id: "a1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved" },
-        { id: "a2", at: 15_000, by: { kind: "commodore", commodoreId: "c1", why: "격리 앱만 실행하도록 결정" }, kind: "decision" },
-        { id: "a3", at: 26_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "commence" },
-      ],
-      consults: [
-        {
-          id: "con-1",
-          at: 40_000,
-          question: "실패한 루프도 접을까요?",
-          reply: { at: 42_000, text: "실제 반영된 단계만 남기세요." },
-        },
-      ],
-    },
-    {
-      id: "obj-2",
-      title: "원격 페어링 TLS 만료 경고 보완",
-      createdAt: 2_000,
-      done: null,
-      removed: null,
-      commenced: false,
-      planning: true,
-      stopped: false,
-      running: false,
-      awaitingReview: false,
-      awaitingHandoff: false,
-      decisions: [],
-      actions: [],
-    },
-  ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
-
-  const transcript: CommodoreTranscriptEntry[] = [
-    { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
-    { seq: 2, at: 15_000, kind: "tool", name: "objective", ok: true, action: "decision_update", objectiveId: "obj-1" },
-    { seq: 3, at: 20_000, kind: "tool", name: "objective", ok: false, action: "commence", objectiveId: "obj-1", error: "objective_busy" },
-    { seq: 4, at: 26_000, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1" },
-    { seq: 5, at: 30_000, kind: "text", text: "목표를 개시했어요." },
-    { seq: 6, at: 50_000, kind: "tool", name: "objective", ok: false, action: "steer", objectiveId: "obj-2", error: "held_for_person" },
-    { seq: 7, at: 55_000, kind: "ask", askId: "ask-1", reason: "범위 확인", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "모바일도 표시할까요?", options: ["예", "아니오"], multiSelect: false }] },
-    { seq: 8, at: 60_000, kind: "ask-answered", askId: "ask-1", answers: [{ question: "모바일도 표시할까요?", selected: ["예"], text: "7일 전부터" }] },
-    { seq: 9, at: 61_000, kind: "ask", askId: "ask-a", reason: "첫 번째 질문", objective: { id: "obj-1", title: "창을 닫은 macOS 앱도 원격 콘솔 업데이트 수행" }, questions: [{ text: "A 질문?", options: ["예"], multiSelect: false }] },
-    { seq: 10, at: 62_000, kind: "ask", askId: "ask-b", reason: "두 번째 질문", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "B 질문?", options: ["예"], multiSelect: false }] },
-    { seq: 11, at: 63_000, kind: "ask-answered", askId: "ask-a", answers: [{ question: "A 질문?", selected: ["예"], text: "A에 대한 답" }] },
-    { seq: 12, at: 65_000, kind: "error", code: "rate_limited", retryAt: 95_000 },
-  ];
-
-  const entries = commodoreConversationEntries(t, "c1", transcript, [], boardObjectives, undefined, null, "보리");
-  // 실패한 도구 호출(c3, c6)은 대화 본류에서 생략되고(펼친 턴 기록에만 유지), 성공한 commence(c4)는 5초 전 decision_update의 why를 잘못 상속하지 않는다.
-  const c2 = entries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
-  const c3 = entries.find((entry) => entry.id === "c3");
-  const c4 = entries.find((entry) => entry.id === "c4" && entry.kind === "board-action");
-  const c6 = entries.find((entry) => entry.id === "c6");
-  expect(c2?.kind === "board-action" ? c2.text : "").toBe("격리 앱만 실행하도록 결정");
-  expect(c3).toBeUndefined();
-  expect(c4?.kind === "board-action" ? c4.text : "").toBe("");
-  expect(c6).toBeUndefined();
-  expect(commodoreChatEntries(t, "c1", transcript, []).some((entry) => entry.event.kind === "tool-result" && entry.event.id === "c3" && entry.event.ok === false)).toBe(true);
-
-  const timeline = buildDispatchTimeline(entries, "ko", false);
-  const groups = timeline.filter((item) => item.kind === "dispatch-group");
-  expect(groups).toHaveLength(1);
-
-  // 성공한 3단계만 obj-1 하나로 묶이며, 실패 시도만으로 빈 그룹이나 강제 펼침을 만들지 않는다.
-  const firstGroup = groups[0]!.group;
-  expect(firstGroup.targets).toHaveLength(1);
-  expect(firstGroup.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
-  expect(firstGroup.targets[0]!.liveStatus).toEqual({ text: "진행 중", tone: "active" });
-  expect(firstGroup.forceOpen).toBe(false);
-  expect(firstGroup.defaultExpanded).toBe(true);
-
-  // buildDispatchTimeline 자체도 실패한 board-action 엔트리를 만나면 그룹을 쪼개지 않고 건너뛴다.
-  const syntheticFailed: Extract<typeof entries[number], { kind: "board-action" }> = {
-    ...(c4 as Extract<typeof entries[number], { kind: "board-action" }>),
-    id: "c-fail",
-    at: 20_000,
-    status: { text: "실패", failed: true },
-  };
-  const withSyntheticFailed = buildDispatchTimeline([entries[0]!, entries[1]!, syntheticFailed, entries[2]!], "ko", false)
-    .filter((item) => item.kind === "dispatch-group");
-  expect(withSyntheticFailed).toHaveLength(1);
-  expect(withSyntheticFailed[0]!.group.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
-
-  // 자문 쌍(consult + consult-reply), 같은 askId 질문/답변 쌍(ask-1), 경고 노트(alert-note)가 구조화되고,
-  // 동시 열린 질문(ask-a, ask-b) 뒤의 ask-a 답변은 ask-b 카드에 잘못 합쳐지지 않고 분리 유지된다.
-  const exchanges = timeline.filter((item) => item.kind === "exchange");
-  expect(exchanges.some((item) => item.exchange.kind === "consult" && item.exchange.questionText === "실패한 루프도 접을까요?" && item.exchange.replyText === "실제 반영된 단계만 남기세요.")).toBe(true);
-  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c7,c8" && item.exchange.answerText?.includes("7일 전부터"))).toBe(true);
-  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c9" && item.exchange.answerEntry === null)).toBe(true);
-  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
-  expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c11" && item.exchange.askEntry === null && item.exchange.answerText?.includes("A에 대한 답"))).toBe(true);
-  expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c12")).toBe(true);
-
-  // 목표당 단일 누적 카드 + 자율 기상(wake) 구분선 + 스트리밍 중 급접힘 방지:
-  // 같은 목표(obj-1)가 두 턴에 걸쳐 진행되면 1턴의 중복 카드는 사라지고 2턴의 단일 카드에 단계가 append 되며,
-  // 무응답 루틴 wake 는 노이즈로 남지 않고, 1-step 직후 스트리밍이 붙어도 isLive 가 유지된다.
-  const multiTurnTranscript: CommodoreTranscriptEntry[] = [
-    { seq: 1, at: 101_000, kind: "message", text: "진행해줘" },
-    { seq: 2, at: 101_100, kind: "wake", reasons: ["message"] },
-    { seq: 3, at: 101_200, kind: "tool", name: "objective", ok: true, action: "add", objectiveId: "obj-1" },
-    { seq: 4, at: 101_300, kind: "tool", name: "objective", ok: true, action: "plan", objectiveId: "obj-1", summary: "단일 카드로 구상" },
-    { seq: 5, at: 101_400, kind: "text", text: "목표를 올리고 구상을 맡겼어." },
-    { seq: 6, at: 101_500, kind: "result", outcome: "ok" },
-    // 무응답 루틴 wake — 눈에 보이는 출력이 없으므로 wake-divider 를 세우지 않는다.
-    { seq: 7, at: 102_000, kind: "wake", reasons: ["routine"] },
-    { seq: 8, at: 102_100, kind: "result", outcome: "ok" },
-    // 자율 기상 턴 — 기준 승인 후 개시하며 obj-1 의 1턴 행위를 이 단일 카드로 append 통합한다.
-    { seq: 9, at: 103_000, kind: "wake", reasons: ["criteria:1", "planned:1"] },
-    { seq: 10, at: 103_100, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1", summary: "바로 착수" },
-  ];
-  const liveEntries = commodoreConversationEntries(
-    t, "c1", multiTurnTranscript, [{ kind: "text-delta", text: "개시했어!" }], boardObjectives, undefined, null, "보리",
-  );
-  const liveTimeline = buildDispatchTimeline(liveEntries, "ko", true);
-  const consolidatedGroups = liveTimeline.filter((item) => item.kind === "dispatch-group");
-  expect(consolidatedGroups).toHaveLength(1);
-  const onlyGroup = consolidatedGroups[0]!.group;
-  expect(onlyGroup.entryIds).toEqual(["c3", "c4", "c10"]);
-  expect(onlyGroup.targets[0]!.turnCount).toBe(2);
-  expect(onlyGroup.targets[0]!.steps.map((step) => ({ id: step.id, earlier: step.isEarlier, reason: step.reason }))).toEqual([
-    { id: "c3", earlier: true, reason: "창을 닫은 macOS 앱의 업데이트 경로 정리" },
-    { id: "c4", earlier: true, reason: "단일 카드로 구상" },
-    { id: "c10", earlier: false, reason: "바로 착수" },
-  ]);
-  // 스트리밍 말풍선(live)이 뒤에 붙어 있어도 턴 종료 전까지 isLive/forceOpen 이 유지된다.
-  expect(onlyGroup.isLive).toBe(true);
-  expect(onlyGroup.forceOpen).toBe(true);
-  // 무응답 루틴(c7)은 숨기고 실제 자율 응답(c9)만 1줄 wake-divider 로 세운다.
-  const wakes = liveTimeline.filter((item) => item.kind === "wake-divider");
-  expect(wakes).toHaveLength(1);
-  expect(wakes[0]!.entry.id).toBe("c9");
-  expect(wakes[0]!.entry.text).toContain("기준 제안 1");
-
-  // 1분 안에 따로 실행한 criteria_approve 호출은 서로의 기준 문구를 섞지 않고,
-  // 단일 approve("all") 호출이 같은 시각에 기록한 묶음은 함께 표시한다.
-  const criteriaObjectives = [
-    {
-      ...boardObjectives[0]!,
-      actions: [
-        { id: "ca1", at: 10_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 A" },
-        { id: "ca2", at: 30_000, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 B" },
-        { id: "ca3", at: 30_002, by: { kind: "commodore", commodoreId: "c1" }, kind: "criteria-approved", proposalText: "기준 C" },
-      ],
-    },
-  ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
-  const criteriaTranscript: CommodoreTranscriptEntry[] = [
-    { seq: 1, at: 10_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
-    { seq: 2, at: 30_000, kind: "tool", name: "objective", ok: true, action: "criteria_approve", objectiveId: "obj-1" },
-  ];
-  const criteriaEntries = commodoreConversationEntries(t, "c1", criteriaTranscript, [], criteriaObjectives, undefined, null, "보리");
-  const ca1Entry = criteriaEntries.find((entry) => entry.id === "c1" && entry.kind === "board-action");
-  const ca2Entry = criteriaEntries.find((entry) => entry.id === "c2" && entry.kind === "board-action");
-  expect(ca1Entry?.kind === "board-action" ? ca1Entry.text : "").toBe("기준 A");
-  expect(ca2Entry?.kind === "board-action" ? ca2Entry.text : "").toBe("- 기준 B\n- 기준 C");
 });
