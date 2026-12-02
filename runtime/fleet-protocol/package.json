@@ -9,15 +9,30 @@
       "import": "./api/contract.ts",
       "default": "./api/contract.ts"
     },
+    "./api/*": {
+      "types": "./api/*.ts",
+      "import": "./api/*.ts",
+      "default": "./api/*.ts"
+    },
     "./remote": {
       "types": "./remote/index.ts",
       "import": "./remote/index.ts",
       "default": "./remote/index.ts"
     },
+    "./remote/*": {
+      "types": "./remote/*.ts",
+      "import": "./remote/*.ts",
+      "default": "./remote/*.ts"
+    },
     "./desktop": {
       "types": "./desktop/index.ts",
       "import": "./desktop/index.ts",
       "default": "./desktop/index.ts"
+    },
+    "./desktop/*": {
+      "types": "./desktop/*.ts",
+      "import": "./desktop/*.ts",
+      "default": "./desktop/*.ts"
     },
     "./desktop/browser-history": {
       "types": "./desktop/browser-history.ts",
@@ -69,10 +84,20 @@
       "import": "./lifecycle/wait.ts",
       "default": "./lifecycle/wait.ts"
     },
+    "./lifecycle/*": {
+      "types": "./lifecycle/*.ts",
+      "import": "./lifecycle/*.ts",
+      "default": "./lifecycle/*.ts"
+    },
     "./release": {
       "types": "./release/index.ts",
       "import": "./release/index.ts",
       "default": "./release/index.ts"
+    },
+    "./release/*": {
+      "types": "./release/*.ts",
+      "import": "./release/*.ts",
+      "default": "./release/*.ts"
     },
     "./features/*": {
       "types": "./features/*.ts",

@@ -16,7 +16,8 @@
     "isolatedModules": true,
     "noEmit": true,
     "types": [
-      "vite/client"
+      "vite/client",
+      "node"
     ],
     "baseUrl": "../..",
     "paths": {
@@ -40,13 +41,16 @@
       ]
     },
     "typeRoots": [
-      "node_modules/@types"
+      "../../node_modules/@types"
     ]
   },
   "include": [
     "src",
     "../../slots/**/*",
     "../../features/*/client/**/*",
-    "../../features/*/shared/**/*"
+    "../../features/*/shared/**/*",
+    "../../features/*/tests/**/*",
+    "../../tests/**/*",
+    "../../vitest.config.ts"
   ]
 }

@@ -24,6 +24,7 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     "openui-devtools-stub.ts",
-    "vite.config.ts"
+    "vite.config.ts",
+    "../fleet-screen/core/client/src/vite-env.d.ts"
   ]
 }

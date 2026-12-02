@@ -43,6 +43,7 @@
   "include": [
     "cli/**/*.ts",
     "core/host/**/*.ts",
+    "../fleet-screen/core/client/src/vite-env.d.ts",
     "tests/**/*.ts",
     "tsup.config.ts",
     "vitest.config.ts",

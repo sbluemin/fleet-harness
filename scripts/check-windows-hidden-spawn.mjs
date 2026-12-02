@@ -26,7 +26,10 @@ const SKIP_DIRECTORIES = new Set(["node_modules", "dist", "build", "coverage", "
 const ALLOW_MARKER = /\/\/\s*fleet-allow-visible-spawn:\s*\S/;
 
 function productRoots() {
-  const roots = ["foundation", "features", "core", "cli"].map((part) => path.join(repoRoot, "runtime/fleet-console", part));
+  const roots = [
+    ...["foundation", "features", "core", "cli"].map((part) => path.join(repoRoot, "runtime/fleet-core", part)),
+    path.join(repoRoot, "runtime/fleet-protocol/foundation"),
+  ];
   const plugins = path.join(repoRoot);
   for (const entry of safeReaddir(plugins)) roots.push(path.join(plugins, entry, "server"));
   roots.push(path.join(repoRoot, "runtime/fleet-desktop/src"));
