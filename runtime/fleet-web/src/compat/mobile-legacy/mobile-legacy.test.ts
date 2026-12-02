@@ -1,5 +1,10 @@
 import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import type { ScreenSlots } from "@fleet-console/screen/slots";
+import {
+  createScreenStorage,
+  LEGACY_SERVER_STORAGE_MIGRATED_KEY,
+  serverStorageKey,
+} from "@fleet-console/screen/storage";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -378,5 +383,69 @@ describe("compat/mobile-legacy", () => {
     expect(handle.slots.shell.insets.get()).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
     expect(handle.slots.shell.appVersion).toBeNull();
     handle.dispose();
+  });
+
+  it("migrates legacy unprefixed server keys once before mountScreen so remote storage preserves pinned panels and last panel", () => {
+    const map = new Map<string, string>([
+      ["fleet-console.rail.pinnedPanels", '["objectives","wiki"]'],
+      ["fleet-console.conversation.lastPanel", "wiki"],
+      ["fleet-console.conversation.comm-1", "notes"],
+      ["fleet-console.locale", "ko"],
+    ]);
+    const webStorage: Storage = {
+      get length() { return map.size; },
+      clear() { map.clear(); },
+      getItem(key) { return map.get(key) ?? null; },
+      key(index) { return [...map.keys()][index] ?? null; },
+      removeItem(key) { map.delete(key); },
+      setItem(key, value) { map.set(key, String(value)); },
+    };
+
+    const dom = createFakeDom();
+    const handle = createMobileLegacySlots({
+      userAgent: "Mozilla/5.0 (Linux; Android 15) FleetMobile/0.1.0",
+      document: dom.doc as unknown as Document,
+      window: dom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+      legacyStorage: webStorage,
+    });
+
+    // `mountScreen`과 동일하게 `forServer(conn.id, false)`(remote, home === null)로 읽어도 옛 값이 이어진다.
+    const screenStorage = createScreenStorage({
+      backend: {
+        get: (key) => webStorage.getItem(key),
+        set: (key, value) => {
+          if (value === null) webStorage.removeItem(key);
+          else webStorage.setItem(key, value);
+        },
+      },
+      windowTarget: null,
+      documentTarget: null,
+    });
+    const remoteServer = screenStorage.forServer(handle.connection.id, false);
+    expect(handle.connection.id).toBe("remote");
+    expect(remoteServer.get("fleet-console.rail.pinnedPanels")).toBe('["objectives","wiki"]');
+    expect(remoteServer.get("fleet-console.conversation.lastPanel")).toBe("wiki");
+    expect(remoteServer.get("fleet-console.conversation.comm-1")).toBe("notes");
+    // 기기 키는 서버 접두 아래로 복사하지 않고, 옛 키 자체도 롤백 호환을 위해 남긴다.
+    expect(webStorage.getItem(serverStorageKey("remote", "fleet-console.locale"))).toBeNull();
+    expect(webStorage.getItem("fleet-console.rail.pinnedPanels")).toBe('["objectives","wiki"]');
+    expect(webStorage.getItem(serverStorageKey("remote", LEGACY_SERVER_STORAGE_MIGRATED_KEY))).toBe("1");
+
+    // 1회 완료 표식 이후에는 사용자가 바꾼 값을 옛 키로 덮어쓰지 않는다.
+    remoteServer.set("fleet-console.conversation.lastPanel", "objectives");
+    screenStorage.flush();
+    handle.dispose();
+
+    const handle2 = createMobileLegacySlots({
+      userAgent: "Mozilla/5.0 (Linux; Android 15) FleetMobile/0.1.0",
+      document: dom.doc as unknown as Document,
+      window: dom.win,
+      connection: { fetch: noopFetch, closedStorage: null },
+      legacyStorage: webStorage,
+    });
+    expect(remoteServer.get("fleet-console.conversation.lastPanel")).toBe("objectives");
+    handle2.dispose();
+    screenStorage.dispose();
   });
 });
