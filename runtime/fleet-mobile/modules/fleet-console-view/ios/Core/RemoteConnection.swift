@@ -146,12 +146,9 @@ public final class RemoteConnection {
         }
         return .failed(reason: "remote_link_rejected", retryAfterSeconds: nil, unpaired: false)
       case 403:
-        if token == nil {
-          return .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: false)
-        }
-        return .failed(reason: "remote_link_host_mismatch", retryAfterSeconds: nil, unpaired: false)
+        return .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
       case 409:
-        let code = response.errorCode() == "paired_device_limit" ? "paired_device_limit" : "remote_link_control_held"
+        let code = (token != nil && response.errorCode() == "paired_device_limit") ? "paired_device_limit" : "unreachable"
         return .failed(reason: code, retryAfterSeconds: nil, unpaired: false)
       case 429:
         return .failed(reason: "too_many_attempts", retryAfterSeconds: response.retryAfterSeconds(), unpaired: false)
@@ -164,12 +161,12 @@ public final class RemoteConnection {
       switch failure.code {
       case "remote_link_fingerprint_mismatch", "remote_link_unverified":
         return .failed(reason: "pin_mismatch", retryAfterSeconds: nil, unpaired: false)
-      case "remote_link_unreachable":
-        return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
       case "remote_link_host_mismatch":
-        return .failed(reason: token == nil ? "unauthorized" : failure.code, retryAfterSeconds: nil, unpaired: false)
+        return .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
+      case "remote_link_cookie_failed":
+        return .failed(reason: token == nil ? "unreachable" : "remote_link_cookie_failed", retryAfterSeconds: nil, unpaired: false)
       default:
-        return .failed(reason: token == nil ? "unreachable" : failure.code, retryAfterSeconds: failure.retryAfterSeconds, unpaired: false)
+        return .failed(reason: "unreachable", retryAfterSeconds: failure.retryAfterSeconds, unpaired: false)
       }
     } catch {
       return .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)

@@ -297,18 +297,32 @@ final class PinnedSocketRefusalTests: XCTestCase {
       .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: true, serverReason: nil)
     )
 
-    // 403 attach -> unauthorized
+    // 403 add/attach -> host_mismatch (규격 4.3절 "두 플랫폼이 글자까지 같게 내는 것")
     lock.lock(); nextResponse = (403, #"{"error":"host_mismatch"}"#, nil); lock.unlock()
     XCTAssertEqual(
       conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
-      .failed(reason: "unauthorized", retryAfterSeconds: nil, unpaired: false)
+      .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
+    )
+    lock.lock(); nextResponse = (403, #"{"error":"forbidden"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
+      .failed(reason: "host_mismatch", retryAfterSeconds: nil, unpaired: false)
     )
 
-    // 409 paired_device_limit
+    // 409 paired_device_limit (add) vs 그 밖의 409 -> unreachable
     lock.lock(); nextResponse = (409, #"{"error":"paired_device_limit"}"#, nil); lock.unlock()
     XCTAssertEqual(
       conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
       .failed(reason: "paired_device_limit", retryAfterSeconds: nil, unpaired: false)
+    )
+    lock.lock(); nextResponse = (409, #"{"error":"other_conflict"}"#, nil); lock.unlock()
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: "tok", deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
+    )
+    XCTAssertEqual(
+      conn.joinForGateway(target, token: nil, deviceName: "iPhone"),
+      .failed(reason: "unreachable", retryAfterSeconds: nil, unpaired: false)
     )
 
     // 429 too_many_attempts + Retry-After
