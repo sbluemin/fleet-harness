@@ -26,6 +26,20 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   private let bootQueue = DispatchQueue(label: "fleet-mobile-view-boot")
   /// 기기 저장소 쓰기 전용 직렬 큐(망 대기 add/attach/reopen과 분리해 쓰기 순서 유지·비차단).
   private let storageQueue = DispatchQueue(label: "fleet-mobile-device-storage")
+  private lazy var storageScriptSync = StorageStartScriptSync(
+    store: deviceStorage,
+    schedule: { [storageQueue] delayMs, task in
+      let work = DispatchWorkItem(block: task)
+      storageQueue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: work)
+      return { work.cancel() }
+    },
+    onScriptReady: { [weak self] origin, storageScript in
+      self?.main {
+        guard let self, !self.detached, let view = self.webView, let gw = self.gateway, gw.origin == origin else { return }
+        self.installUserScripts(on: view.configuration.userContentController, gateway: gw, storageScript: storageScript)
+      }
+    }
+  )
   private let networkMonitorQueue = DispatchQueue(label: "fleet-mobile-network-monitor")
   private var pathMonitor: NWPathMonitor?
   private let sawNetworkLoss = Atomic(false)
@@ -73,6 +87,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     connection = RemoteConnection(cookies: cookies)
     super.init(appContext: appContext)
 
+    _ = storageScriptSync
     _ = FleetLinkInbox.attach(linkReceiver)
     observeKeyboard()
     startGatewayAndMount()
@@ -119,6 +134,8 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     detached = true
     let activeGateway = pendingLinks.onDetached()
     linkResults.clear()
+    // 대기 중인 300ms 스크립트 설치 타이머만 끊고, storageQueue에 이미 올라간 쓰기는 끝까지 남긴다.
+    storageScriptSync.close()
     revealTimer?.cancel()
     revealTimer = nil
     stopNetworkMonitor()
@@ -182,6 +199,9 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
           }
         }
 
+        // 초기 마운트 전에 메인 스레드 밖에서 기기 저장소 시작 스크립트를 미리 직렬화한다.
+        _ = self.storageScriptSync.scriptForReload(origin: gw.origin)
+
         self.main {
           guard !self.detached else { gw.close(); return }
           self.lastSystemDark = self.systemDark
@@ -231,7 +251,11 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     prefs.allowsContentJavaScript = true
     config.defaultWebpagePreferences = prefs
 
-    installUserScripts(on: config.userContentController, gateway: gw)
+    installUserScripts(
+      on: config.userContentController,
+      gateway: gw,
+      storageScript: storageScriptSync.scriptForReload(origin: gw.origin)
+    )
 
     let view = WKWebView(frame: bounds, configuration: config)
     view.navigationDelegate = self
@@ -262,11 +286,15 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     }
   }
 
-  private func installUserScripts(on ucc: WKUserContentController, gateway gw: AppGateway) {
+  private func installUserScripts(
+    on ucc: WKUserContentController,
+    gateway gw: AppGateway,
+    storageScript: String? = nil
+  ) {
     ucc.removeAllUserScripts()
     let scripts = [
       appearanceScript(gateway: gw),
-      deviceStorage.script(gatewayOrigin: gw.origin),
+      storageScript ?? storageScriptSync.cachedOrBuild(origin: gw.origin),
       serversScript(gateway: gw),
     ]
     for source in scripts {
@@ -475,12 +503,14 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       emitPayload(payload)
 
     case .store(let key, let value):
-      storageQueue.async { [weak self] in
-        guard let self else { return }
-        _ = self.deviceStorage.set(key, value)
-        self.main {
-          guard !self.detached, let view = self.webView, let currentGw = self.gateway else { return }
-          self.installUserScripts(on: view.configuration.userContentController, gateway: currentGw)
+      // 뷰 분리(teardown) 뒤에도 이미 큐에 올라간 쓰기가 유실되지 않게 storage·sync를 직접 잡는다.
+      let origin = gw.origin
+      let storage = self.deviceStorage
+      let sync = self.storageScriptSync
+      storageQueue.async {
+        let beforeVersion = storage.currentVersion()
+        if storage.set(key, value), storage.currentVersion() != beforeVersion {
+          sync.markDirty(origin: origin)
         }
       }
 
@@ -644,10 +674,21 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
   public func retry() {
     main {
       guard !self.detached, let gw = self.gateway else { return }
-      if self.webView == nil {
+      guard let view = self.webView else {
         self.mountWebView(gateway: gw, recovered: false)
-      } else if let url = URL(string: gw.consoleUrl) {
-        self.webView?.load(URLRequest(url: url))
+        return
+      }
+      guard let url = URL(string: gw.consoleUrl) else { return }
+      // 같은 웹뷰 재적재 직전: 직렬 storageQueue에서 앞선 쓰기를 모두 반영한 최신 스크립트를 만든 뒤 load한다.
+      let origin = gw.origin
+      let sync = self.storageScriptSync
+      self.storageQueue.async { [weak self, weak view] in
+        let storageScript = sync.scriptForReload(origin: origin)
+        DispatchQueue.main.async {
+          guard let self, !self.detached, let view, self.webView === view, self.gateway === gw else { return }
+          self.installUserScripts(on: view.configuration.userContentController, gateway: gw, storageScript: storageScript)
+          view.load(URLRequest(url: url))
+        }
       }
     }
   }
