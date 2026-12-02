@@ -5,26 +5,44 @@ export interface LoopbackTarget {
   readonly origin: string;
 }
 
-export interface LoopbackServerSpec {
+export interface IsolatedRunSpec {
   readonly id: string;
   readonly kind: "home" | "remote";
   readonly label: string;
   readonly labelFixed: boolean;
-  readonly target: LoopbackTarget;
+  readonly runDir: string;
+  readonly autoCreated: boolean;
 }
+
+export interface IsolatedGuardOptions {
+  readonly homeDir?: string;
+  readonly tmpDir?: string;
+  readonly repoRoot?: string;
+}
+
+export type HarnessAddCommand =
+  | { readonly action: "spawn"; readonly label: string | null }
+  | { readonly action: "reauth"; readonly id: string };
 
 export interface MultiRelayServerOptions {
   readonly distDir?: string;
   readonly port?: number;
   readonly preferred?: string | null;
   readonly quiet?: boolean;
-  readonly servers?: readonly (LoopbackServerSpec | {
+  readonly servers?: readonly {
     readonly id: string;
     readonly kind?: "home" | "remote";
     readonly label?: string;
     readonly labelFixed?: boolean;
-    readonly url: string;
-  })[];
+    readonly target?: LoopbackTarget;
+    readonly url?: string;
+  }[];
+  readonly onSpawnServer?: (input: { readonly id: string; readonly label: string }) => Promise<{
+    readonly label?: string;
+    readonly target?: LoopbackTarget;
+    readonly url?: string;
+  }>;
+  readonly onForgetServer?: (id: string) => Promise<void> | void;
 }
 
 export interface MultiRelayServer {
@@ -36,7 +54,8 @@ export interface MultiRelayServer {
 }
 
 export function sanitizePathname(rawUrl: string): string;
+export function assertIsolatedRunDir(dirPath: string, options?: IsolatedGuardOptions): string;
 export function parseLoopbackTargetUrl(rawUrl: string): LoopbackTarget | null;
-export function parseLoopbackServerSpec(spec: string, index?: number): LoopbackServerSpec;
-export function parseLoopbackAccessLink(rawInput: string): { readonly target: LoopbackTarget; readonly label: string | null } | null;
+export function parseIsolatedRunSpec(spec: string, index?: number, guardOptions?: IsolatedGuardOptions): IsolatedRunSpec;
+export function parseHarnessAddCommand(rawInput: string): HarnessAddCommand | null;
 export function createMultiRelayServer(options?: MultiRelayServerOptions): MultiRelayServer;

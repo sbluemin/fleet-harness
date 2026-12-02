@@ -1,16 +1,37 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, statSync } from "node:fs";
+// Verification-only multi-server harness (Criterion 4); excluded from `@dotobokuri/fleet-console` (built only via `vite.dev-multi.config.ts` -> `dist-dev-multi/`).
+// Never attaches to real remote servers or the user's real Console (`~/.fleet`): CLI spawns and owns isolated loopback Consoles under `os.tmpdir()` or `<repo>/.fleet/e2e-*` with `fake-claude.mjs` and stops only its own recorded PIDs.
+// To remove: delete `runtime/fleet-web/dev-multi/`, `runtime/fleet-web/vite.dev-multi.config.ts`, and `runtime/fleet-web/.gitignore`.
+import { execFileSync, spawn } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "../../..");
 const DEFAULT_DIST_DIR = path.resolve(__dirname, "../dist-dev-multi");
+const DEFAULT_CONSOLE_CLI = path.join(REPO_ROOT, "runtime/fleet-console/dist/cli.mjs");
+const DEFAULT_FAKE_CLAUDE = path.join(REPO_ROOT, ".claude/skills/console-e2e/scripts/fake-claude.mjs");
+
 const CONTROL_PREFIX = "/_multi";
 const MAX_RECENT_REQUESTS = 500;
 const MAX_BYPASS_ENTRIES = 200;
 const RELAY_MAX_SOCKETS_PER_SERVER = 12;
 const PROBE_TIMEOUT_MS = 3_000;
+const CONSOLE_START_TIMEOUT_MS = 25_000;
+const CONSOLE_STOP_TIMEOUT_MS = 12_000;
 
 const CONSOLE_SECURITY_HEADERS = Object.freeze({
   "Content-Security-Policy":
@@ -68,6 +89,16 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   "upgrade",
 ]);
 
+const STRIPPED_PROVIDER_ENV_KEYS = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "XAI_API_KEY",
+];
+
 function isLoopbackHost(hostname) {
   const lower = String(hostname ?? "").toLowerCase();
   return lower === "127.0.0.1"
@@ -98,7 +129,98 @@ function isSafeContractSubpath(pathname) {
   return !pathname.split("/").includes("..");
 }
 
-/** 1단계(루프백 전용) 대상 URL 파싱. 비루프백·비HTTP는 거절한다. */
+function resolveRealish(targetPath) {
+  const pending = [];
+  let current = path.resolve(targetPath);
+  for (;;) {
+    try {
+      return path.join(realpathSync(current), ...pending.reverse());
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return path.join(current, ...pending.reverse());
+      }
+      pending.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isStrictlyInside(candidate, root) {
+  const rel = path.relative(root, candidate);
+  return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function isInsideOrEqual(candidate, root) {
+  const rel = path.relative(root, candidate);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function isInsideRepoE2e(candidate, repoFleetDir) {
+  if (!isStrictlyInside(candidate, repoFleetDir)) return false;
+  const rel = path.relative(repoFleetDir, candidate);
+  const firstSegment = rel.split(path.sep)[0] ?? "";
+  return firstSegment.startsWith("e2e-") && firstSegment.length > "e2e-".length;
+}
+
+/**
+ * 격리 실행 폴더 경계 검사(사람의 실제 Console·`~/.fleet`·`~/.claude` 접근을 구조적으로 차단).
+ * 허용 위치는 오직 `os.tmpdir()` 하위 또는 `<repoRoot>/.fleet/e2e-*` 하위뿐이며,
+ * 심볼릭 링크 우회를 막기 위해 어휘 경로와 최근접 기존 조상의 `realpath`를 모두 검사한다.
+ */
+export function assertIsolatedRunDir(dirPath, options = {}) {
+  if (typeof dirPath !== "string" || dirPath.trim().length === 0) {
+    throw new Error("Isolated run directory path is required");
+  }
+  const lexical = path.resolve(dirPath);
+  const real = resolveRealish(lexical);
+
+  const homeLexical = path.resolve(options.homeDir ?? os.homedir());
+  const homeReal = resolveRealish(homeLexical);
+  const forbiddenRoots = [
+    path.join(homeLexical, ".fleet"),
+    path.join(homeReal, ".fleet"),
+    path.join(homeLexical, ".claude"),
+    path.join(homeReal, ".claude"),
+  ];
+  for (const forbidden of forbiddenRoots) {
+    if (isInsideOrEqual(lexical, forbidden) || isInsideOrEqual(real, forbidden)) {
+      throw new Error(`Refusing protected path outside isolated harness roots: ${dirPath}`);
+    }
+  }
+  if (lexical === homeLexical || real === homeReal) {
+    throw new Error(`Refusing home directory as isolated run root: ${dirPath}`);
+  }
+
+  const tmpLexical = path.resolve(options.tmpDir ?? os.tmpdir());
+  const tmpReal = resolveRealish(tmpLexical);
+  const repoRoot = path.resolve(options.repoRoot ?? REPO_ROOT);
+  const repoFleetCandidates = [path.join(repoRoot, ".fleet")];
+  // 워크트리(`<repo>/.fleet/worktrees/<name>`)에서 실행할 때는 상위 저장소의 `.fleet/e2e-*`도 허용한다.
+  if (
+    path.basename(path.dirname(repoRoot)) === "worktrees"
+    && path.basename(path.dirname(path.dirname(repoRoot))) === ".fleet"
+  ) {
+    repoFleetCandidates.push(path.dirname(path.dirname(repoRoot)));
+  }
+
+  const inTmp = isStrictlyInside(lexical, tmpLexical) && isStrictlyInside(real, tmpReal);
+  const inRepoE2e = repoFleetCandidates.some((repoFleetLexical) => {
+    const repoFleetReal = resolveRealish(repoFleetLexical);
+    return isInsideRepoE2e(lexical, repoFleetLexical) && isInsideRepoE2e(real, repoFleetReal);
+  });
+  if (!inTmp && !inRepoE2e) {
+    throw new Error(
+      `Isolated run directory must live inside os.tmpdir() or <repo>/.fleet/e2e-*: ${dirPath}`,
+    );
+  }
+  return real;
+}
+
+/**
+ * 인프로세스 단위 시험·자체 기동 Console 전용 루프백 대상 URL 파서.
+ * CLI나 HTTP `manage.add`로는 임의 포트를 받지 않는다.
+ */
 export function parseLoopbackTargetUrl(rawUrl) {
   let parsed;
   try {
@@ -122,66 +244,133 @@ export function parseLoopbackTargetUrl(rawUrl) {
 }
 
 /**
- * CLI `--server <id>=<label>=<http://127.0.0.1:port>` 또는 `<id>=<http://127.0.0.1:port>` 파싱.
+ * CLI `--isolated <id>=[<label>=]<allowedRunDir>` 파싱.
+ * 경로는 즉시 `assertIsolatedRunDir`로 검증한다.
  */
-export function parseLoopbackServerSpec(spec, index = 0) {
+export function parseIsolatedRunSpec(spec, index = 0, guardOptions = {}) {
   const firstEq = spec.indexOf("=");
   if (firstEq <= 0) {
-    throw new Error(`Invalid --server spec: expected <id>=[<label>=]<http://127.0.0.1:port>`);
+    throw new Error("Invalid --isolated spec: expected <id>=[<label>=]<isolatedRunDir>");
   }
   const id = assertValidServerId(spec.slice(0, firstEq).trim());
   const rest = spec.slice(firstEq + 1);
   let label = id;
   let labelFixed = false;
-  let rawUrl = rest;
-  if (!rest.startsWith("http://")) {
-    const secondEq = rest.indexOf("=");
-    if (secondEq <= 0) {
-      throw new Error(`Invalid --server spec for "${id}": missing http:// loopback URL`);
-    }
+  let rawDir = rest;
+  const secondEq = rest.indexOf("=");
+  if (secondEq > 0) {
     label = rest.slice(0, secondEq).trim() || id;
     labelFixed = true;
-    rawUrl = rest.slice(secondEq + 1).trim();
+    rawDir = rest.slice(secondEq + 1).trim();
   }
-  const target = parseLoopbackTargetUrl(rawUrl);
-  if (!target) {
-    throw new Error(`Server "${id}" must target a loopback http:// URL (Stage 1 safety rule)`);
-  }
+  const runDir = assertIsolatedRunDir(rawDir, guardOptions);
   return {
     id,
     kind: id === "home" || index === 0 ? "home" : "remote",
     label,
     labelFixed,
-    target,
+    runDir,
+    autoCreated: false,
   };
 }
 
 /**
- * 1단계 `manage.add(accessLink)` 입력 파싱:
- * `http://127.0.0.1:<port>` 또는 `fleet-dev-multi://127.0.0.1:<port>[?label=...]`만 허용한다.
+ * 1단계 `manage.add(accessLink)` 안전한 명령 파서:
+ * 임의 `http://127.0.0.1:<port>`는 사람 Console 접속 위험으로 구조적 거부한다.
+ * 오직 하네스 자체 기동(`fleet-dev-multi://spawn[?label=...]`) 또는
+ * 기존 하네스 서버 재인증(`fleet-dev-multi://reauth/<serverId>`)만 허용한다.
  */
-export function parseLoopbackAccessLink(rawInput) {
+export function parseHarnessAddCommand(rawInput) {
   const trimmed = String(rawInput ?? "").trim();
-  if (!trimmed) return null;
-  let normalized = trimmed;
-  let labelFromQuery = null;
-  if (trimmed.startsWith("fleet-dev-multi://")) {
-    normalized = `http://${trimmed.slice("fleet-dev-multi://".length)}`;
-  }
+  if (!trimmed.startsWith("fleet-dev-multi://")) return null;
   let parsed;
   try {
-    parsed = new URL(normalized);
+    parsed = new URL(trimmed);
   } catch {
     return null;
   }
-  if (parsed.protocol !== "http:" || !isLoopbackHost(parsed.hostname)) return null;
-  const rawLabel = parsed.searchParams.get("label");
-  if (rawLabel && rawLabel.trim().length > 0) {
-    labelFromQuery = rawLabel.trim().slice(0, 64);
+  if (parsed.hostname === "spawn") {
+    const rawLabel = parsed.searchParams.get("label");
+    const label = rawLabel && rawLabel.trim().length > 0 ? rawLabel.trim().slice(0, 64) : null;
+    return { action: "spawn", label };
   }
-  const target = parseLoopbackTargetUrl(`http://${parsed.hostname}:${parsed.port || "80"}`);
-  if (!target) return null;
-  return { target, label: labelFromQuery };
+  if (parsed.hostname === "reauth") {
+    const rawId = parsed.pathname.replace(/^\/+/u, "").trim();
+    if (!rawId || rawId.includes("/")) return null;
+    try {
+      return { action: "reauth", id: assertValidServerId(decodeURIComponent(rawId)) };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function readProcessIdentity(pid) {
+  try {
+    const out = execFileSync("ps", ["-o", "ppid=,lstart=", "-p", String(pid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (!out) return null;
+    const match = out.match(/^(\d+)\s+(.+)$/u);
+    if (!match) return null;
+    return {
+      ppid: Number.parseInt(match[1], 10),
+      lstart: match[2].trim(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildIsolatedEnv(runDir, fakeClaudePath) {
+  const homeDir = path.join(runDir, "home");
+  const dataDir = path.join(runDir, "console");
+  const claudeConfigDir = path.join(runDir, "claude");
+  const claudeTmpDir = path.join(runDir, "claude-tmp");
+  const fakeClaudeDir = path.join(runDir, "fake-claude");
+  const xdgConfig = path.join(runDir, "xdg-config");
+  const xdgData = path.join(runDir, "xdg-data");
+  const xdgCache = path.join(runDir, "xdg-cache");
+  const xdgState = path.join(runDir, "xdg-state");
+  const tmpDir = path.join(runDir, "tmp");
+
+  for (const dir of [homeDir, dataDir, claudeConfigDir, claudeTmpDir, fakeClaudeDir, xdgConfig, xdgData, xdgCache, xdgState, tmpDir]) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  /** @type {Record<string, string>} */
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  for (const key of STRIPPED_PROVIDER_ENV_KEYS) {
+    delete env[key];
+  }
+
+  env.HOME = homeDir;
+  env.FLEET_CONSOLE_DATA_DIR = dataDir;
+  env.CLAUDE_CONFIG_DIR = claudeConfigDir;
+  env.CLAUDE_CODE_TMPDIR = claudeTmpDir;
+  env.CLAUDE_BIN = fakeClaudePath;
+  env.FAKE_CLAUDE_DIR = fakeClaudeDir;
+  env.XDG_CONFIG_HOME = xdgConfig;
+  env.XDG_DATA_HOME = xdgData;
+  env.XDG_CACHE_HOME = xdgCache;
+  env.XDG_STATE_HOME = xdgState;
+  env.TMPDIR = tmpDir;
+
+  return { env, dataDir, fakeClaudeDir };
 }
 
 function readJsonBody(req, maxBytes = 64 * 1024) {
@@ -293,6 +482,126 @@ function probeLoopbackUpstream(target) {
   });
 }
 
+/**
+ * 격리 Console 프로세스를 하네스가 직접 기동하고, `lock.pid === child.pid`로
+ * 소유권을 증명한 뒤 포트·PID·`lstart`를 돌려준다.
+ */
+export async function launchOwnedIsolatedConsole(options) {
+  const runDir = assertIsolatedRunDir(options.runDir, options.guardOptions);
+  const cliPath = path.resolve(options.cliPath ?? DEFAULT_CONSOLE_CLI);
+  const fakeClaudePath = path.resolve(options.fakeClaudePath ?? DEFAULT_FAKE_CLAUDE);
+
+  if (!existsSync(cliPath)) {
+    throw new Error(`Missing Console CLI bundle: ${cliPath}. Run: pnpm --filter @dotobokuri/fleet-console build`);
+  }
+  if (!existsSync(fakeClaudePath)) {
+    throw new Error(`Missing fake-claude fixture: ${fakeClaudePath}`);
+  }
+
+  const { env, dataDir, fakeClaudeDir } = buildIsolatedEnv(runDir, fakeClaudePath);
+  const lockPath = path.join(dataDir, "console.lock");
+
+  // 이미 떠 있는 외부 프로세스의 lock을 가로채지 않는다.
+  if (existsSync(lockPath)) {
+    try {
+      const existing = JSON.parse(readFileSync(lockPath, "utf8"));
+      if (typeof existing?.pid === "number" && isPidAlive(existing.pid)) {
+        throw new Error(`Refusing to reuse already-running Console pid=${existing.pid} in ${runDir}`);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Refusing to reuse")) throw error;
+    }
+  }
+
+  const child = spawn(process.execPath, [cliPath, "serve"], {
+    env,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+
+  if (typeof child.pid !== "number") {
+    throw new Error(`Failed to spawn isolated Console in ${runDir}`);
+  }
+  const pid = child.pid;
+  const identity = readProcessIdentity(pid) ?? { ppid: process.pid, lstart: "" };
+  let stderrTail = "";
+  child.stderr?.on("data", (chunk) => {
+    stderrTail = `${stderrTail}${chunk.toString("utf8")}`.slice(-2000);
+  });
+
+  let exitedCode = null;
+  child.once("exit", (code) => {
+    exitedCode = code ?? 1;
+  });
+
+  const stopOwned = async () => {
+    const live = readProcessIdentity(pid);
+    if (!live) return;
+    if (identity.lstart && live.lstart !== identity.lstart) return;
+    if (identity.ppid && live.ppid !== identity.ppid) return;
+    try {
+      execFileSync(process.execPath, [cliPath, "stop"], {
+        env,
+        timeout: CONSOLE_STOP_TIMEOUT_MS,
+        stdio: "ignore",
+      });
+    } catch {
+      // cli.mjs stop 실패 시 검증된 자기 PID 하나에만 SIGTERM을 보낸다.
+      const still = readProcessIdentity(pid);
+      if (still && (!identity.lstart || still.lstart === identity.lstart)) {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch {
+          // 이미 종료됨
+        }
+      }
+    }
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && isPidAlive(pid)) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
+
+  try {
+    const deadline = Date.now() + CONSOLE_START_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      if (exitedCode !== null) {
+        throw new Error(`Isolated Console exited early (code=${exitedCode}): ${stderrTail}`);
+      }
+      if (existsSync(lockPath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(lockPath, "utf8"));
+          if (parsed && Number(parsed.pid) === pid && Number.isInteger(parsed.port) && parsed.port > 0) {
+            const target = parseLoopbackTargetUrl(`http://127.0.0.1:${parsed.port}`);
+            if (target) {
+              const probe = await probeLoopbackUpstream(target);
+              if (probe.reachable && probe.status === 200) {
+                return {
+                  runDir,
+                  dataDir,
+                  fakeClaudeDir,
+                  pid,
+                  ppid: identity.ppid,
+                  lstart: identity.lstart,
+                  port: target.port,
+                  target,
+                  stop: stopOwned,
+                };
+              }
+            }
+          }
+        } catch {
+          // lock 파일 쓰기 진행 중 — 재시도
+        }
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    throw new Error(`Timed out waiting for isolated Console pid=${pid} in ${runDir}`);
+  } catch (error) {
+    await stopOwned();
+    throw error;
+  }
+}
+
 function buildStaticFilePath(distDir, subPath) {
   const normalized = path.posix.normalize(`/${subPath}`);
   if (normalized.includes("..")) return null;
@@ -319,12 +628,15 @@ function sendStaticFile(res, filePath) {
  * 단일 출처 `/s/<connectionId>/api/v1/...` 로컬 중계 서버를 생성한다.
  * - 루트 `/api/v1/*` 요청·WS 업그레이드는 항상 404를 반환하고 `rootBypass404s`에 수집한다.
  * - 쿠키 저장소는 프로세스 메모리에만 존재하며 응답·로그·진단으로 노출되지 않는다.
+ * - `POST /_multi/servers`는 임의 포트 URL을 거부하고 `fleet-dev-multi://spawn|reauth`만 허용한다.
  */
 export function createMultiRelayServer(options = {}) {
   const distDir = path.resolve(options.distDir ?? DEFAULT_DIST_DIR);
   const port = options.port ?? 0;
   const preferredId = options.preferred ?? null;
   const quiet = options.quiet === true;
+  const onSpawnServer = typeof options.onSpawnServer === "function" ? options.onSpawnServer : null;
+  const onForgetServer = typeof options.onForgetServer === "function" ? options.onForgetServer : null;
   const startedAt = new Date().toISOString();
 
   /** @type {Map<string, { id: string; kind: "home" | "remote"; label: string; labelFixed: boolean; detail: string | null; mark: { letters: string; tone: string } | null; target: { host: string; port: number; authority: string; origin: string }; agent: http.Agent; cookieJar: Map<string, string>; simulatedMode: null | "closed" | "unauthorized" }>} */
@@ -567,30 +879,33 @@ export function createMultiRelayServer(options = {}) {
         writeJson(res, 400, { ok: false, reason: "pairing_target_invalid" });
         return;
       }
-      const rawInput = typeof body?.accessLink === "string"
-        ? body.accessLink
-        : (typeof body?.url === "string" ? body.url : "");
-      const parsed = parseLoopbackAccessLink(rawInput);
-      if (!parsed) {
+      const rawInput = typeof body?.accessLink === "string" ? body.accessLink : "";
+      const cmd = parseHarnessAddCommand(rawInput);
+      if (!cmd) {
         writeJson(res, 400, { ok: false, reason: "pairing_target_invalid" });
         return;
       }
-      for (const existing of servers.values()) {
-        if (existing.target.authority === parsed.target.authority) {
-          if (existing.kind === "home") {
-            writeJson(res, 409, { ok: false, reason: "remote_host_is_self" });
-            return;
-          }
-          existing.simulatedMode = null;
-          writeJson(res, 200, { ok: true, id: existing.id, server: toPublicDescriptor(existing) });
+
+      if (cmd.action === "reauth") {
+        const existing = servers.get(cmd.id);
+        if (!existing) {
+          writeJson(res, 404, { ok: false, reason: "unreachable" });
           return;
         }
-      }
-      const probe = await probeLoopbackUpstream(parsed.target);
-      if (!probe.reachable) {
-        writeJson(res, 502, { ok: false, reason: "unreachable" });
+        if (existing.kind === "home") {
+          writeJson(res, 409, { ok: false, reason: "remote_host_is_self" });
+          return;
+        }
+        existing.simulatedMode = null;
+        writeJson(res, 200, { ok: true, id: existing.id, server: toPublicDescriptor(existing) });
         return;
       }
+
+      if (!onSpawnServer) {
+        writeJson(res, 503, { ok: false, reason: "unreachable" });
+        return;
+      }
+
       let newId = `srv-${nextDynamicSeq}`;
       while (servers.has(newId)) {
         nextDynamicSeq += 1;
@@ -599,13 +914,26 @@ export function createMultiRelayServer(options = {}) {
       nextDynamicSeq += 1;
       const customLabel = typeof body?.label === "string" && body.label.trim().length > 0
         ? body.label.trim().slice(0, 64)
-        : parsed.label;
+        : cmd.label;
+
+      let spawned;
+      try {
+        spawned = await onSpawnServer({ id: newId, label: customLabel ?? `Server ${newId}` });
+      } catch {
+        writeJson(res, 502, { ok: false, reason: "unreachable" });
+        return;
+      }
+      const target = spawned?.target ?? parseLoopbackTargetUrl(spawned?.url);
+      if (!target) {
+        writeJson(res, 502, { ok: false, reason: "unreachable" });
+        return;
+      }
       const created = registerServerEntry({
         id: newId,
         kind: "remote",
-        label: customLabel ?? `Server ${newId}`,
+        label: customLabel ?? spawned.label ?? `Server ${newId}`,
         labelFixed: customLabel !== null,
-        target: parsed.target,
+        target,
       });
       writeJson(res, 200, { ok: true, id: created.id, server: toPublicDescriptor(created) });
       return;
@@ -683,6 +1011,9 @@ export function createMultiRelayServer(options = {}) {
         entry.cookieJar.clear();
         entry.agent.destroy();
         servers.delete(entry.id);
+        if (onForgetServer) {
+          await Promise.resolve(onForgetServer(entry.id)).catch(() => undefined);
+        }
         writeJson(res, 200, { ok: true });
         return;
       }
@@ -979,16 +1310,24 @@ export function createMultiRelayServer(options = {}) {
 }
 
 function parseCliArgs(argv) {
-  const servers = [];
+  const isolatedSpecs = [];
+  let count = 2;
   let port = 0;
   let distDir = DEFAULT_DIST_DIR;
   let preferred = null;
+  let stateFile = null;
   let quiet = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--server" && argv[i + 1]) {
-      servers.push(parseLoopbackServerSpec(argv[i + 1], servers.length));
+    if (arg === "--isolated" && argv[i + 1]) {
+      isolatedSpecs.push(parseIsolatedRunSpec(argv[i + 1], isolatedSpecs.length));
+      i += 1;
+    } else if (arg === "--count" && argv[i + 1]) {
+      count = Number.parseInt(argv[i + 1], 10);
+      if (!Number.isInteger(count) || count < 1 || count > 4) {
+        throw new Error("--count must be an integer between 1 and 4");
+      }
       i += 1;
     } else if (arg === "--port" && argv[i + 1]) {
       port = Number.parseInt(argv[i + 1], 10);
@@ -999,47 +1338,166 @@ function parseCliArgs(argv) {
     } else if (arg === "--preferred" && argv[i + 1]) {
       preferred = argv[i + 1];
       i += 1;
+    } else if (arg === "--state-file" && argv[i + 1]) {
+      const resolvedState = path.resolve(argv[i + 1]);
+      assertIsolatedRunDir(path.dirname(resolvedState));
+      stateFile = resolvedState;
+      i += 1;
     } else if (arg === "--quiet") {
       quiet = true;
     } else if (arg === "--help" || arg === "-h") {
       process.stdout.write(
-        "Usage: node runtime/fleet-web/dev-multi/relay.mjs --server <id>=[<label>=]<http://127.0.0.1:port> [--server ...] [--port 0] [--dist-dir <dir>] [--preferred <id>]\n",
+        "Usage: node runtime/fleet-web/dev-multi/relay.mjs [--count 2] [--isolated <id>=[<label>=]<isolatedRunDir> ...] [--port 0] [--dist-dir <dir>] [--preferred <id>] [--state-file <isolatedPath>]\n"
+          + "Note: Always spawns and owns isolated Consoles under os.tmpdir() or <repo>/.fleet/e2e-* with fake-claude.mjs; manual attach to arbitrary ports is refused.\n",
       );
       process.exit(0);
     } else {
-      throw new Error(`Unknown argument: ${arg}`);
+      throw new Error(`Unknown or disallowed argument: ${arg}`);
     }
   }
-  return { servers, port, distDir, preferred, quiet };
+  return { isolatedSpecs, count, port, distDir, preferred, stateFile, quiet };
+}
+
+async function runCli(argv) {
+  const parsed = parseCliArgs(argv);
+  const indexPath = path.join(parsed.distDir, "index.html");
+  if (!existsSync(indexPath)) {
+    throw new Error(
+      `Missing ${indexPath}. Build first: pnpm --filter @fleet-console/web exec vite build -c vite.dev-multi.config.ts`,
+    );
+  }
+
+  let autoTempRoot = null;
+  const ensureAutoTempRoot = () => {
+    if (!autoTempRoot) {
+      autoTempRoot = mkdtempSync(path.join(os.tmpdir(), "fleet-dev-multi-"));
+    }
+    return autoTempRoot;
+  };
+
+  const specs = parsed.isolatedSpecs.length > 0
+    ? parsed.isolatedSpecs
+    : Array.from({ length: parsed.count }, (_, idx) => {
+      const id = idx === 0 ? "home" : `srv-${String.fromCharCode(97 + idx)}`;
+      const label = idx === 0 ? "Alpha Console" : (idx === 1 ? "Beta Console" : `Console ${idx + 1}`);
+      const runDir = path.join(ensureAutoTempRoot(), `console-${id}`);
+      mkdirSync(runDir, { recursive: true });
+      return { id, kind: idx === 0 ? "home" : "remote", label, labelFixed: true, runDir, autoCreated: true };
+    });
+
+  /** @type {Map<string, Awaited<ReturnType<typeof launchOwnedIsolatedConsole>> & { id: string; label: string; autoCreated: boolean }>} */
+  const ownedConsoles = new Map();
+  let relay = null;
+  let shuttingDown = false;
+
+  const pidRecordDir = ensureAutoTempRoot();
+  const pidRecordFile = path.join(pidRecordDir, "pids.json");
+
+  const writeRuntimeRecords = () => {
+    const relayIdentity = readProcessIdentity(process.pid) ?? { ppid: process.ppid, lstart: "" };
+    const consolesPayload = Array.from(ownedConsoles.values(), (c) => ({
+      id: c.id,
+      label: c.label,
+      runDir: c.runDir,
+      dataDir: c.dataDir,
+      fakeClaudeDir: c.fakeClaudeDir,
+      pid: c.pid,
+      ppid: c.ppid,
+      lstart: c.lstart,
+      port: c.port,
+    }));
+    const payload = {
+      relayUrl: relay ? relay.url : null,
+      relayPid: process.pid,
+      relayPpid: relayIdentity.ppid,
+      relayLstart: relayIdentity.lstart,
+      consoles: consolesPayload,
+    };
+    writeFileSync(pidRecordFile, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    chmodSync(pidRecordFile, 0o600);
+    if (parsed.stateFile) {
+      mkdirSync(path.dirname(parsed.stateFile), { recursive: true });
+      writeFileSync(parsed.stateFile, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+      chmodSync(parsed.stateFile, 0o600);
+    }
+  };
+
+  const cleanupAll = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (relay) {
+      await relay.close().catch(() => undefined);
+    }
+    const stops = Array.from(ownedConsoles.values(), (entry) => entry.stop().catch(() => undefined));
+    await Promise.all(stops);
+    ownedConsoles.clear();
+    if (autoTempRoot) {
+      rmSync(autoTempRoot, { recursive: true, force: true });
+      autoTempRoot = null;
+    }
+  };
+
+  try {
+    const initialServers = [];
+    for (const spec of specs) {
+      const launched = await launchOwnedIsolatedConsole({ runDir: spec.runDir });
+      ownedConsoles.set(spec.id, { ...launched, id: spec.id, label: spec.label, autoCreated: spec.autoCreated });
+      initialServers.push({
+        id: spec.id,
+        kind: spec.kind,
+        label: spec.label,
+        labelFixed: spec.labelFixed,
+        target: launched.target,
+      });
+    }
+
+    relay = createMultiRelayServer({
+      distDir: parsed.distDir,
+      port: parsed.port,
+      preferred: parsed.preferred,
+      quiet: parsed.quiet,
+      servers: initialServers,
+      async onSpawnServer({ id, label }) {
+        const runDir = path.join(ensureAutoTempRoot(), `console-${id}`);
+        mkdirSync(runDir, { recursive: true });
+        const launched = await launchOwnedIsolatedConsole({ runDir });
+        ownedConsoles.set(id, { ...launched, id, label, autoCreated: true });
+        writeRuntimeRecords();
+        return { label, target: launched.target };
+      },
+      async onForgetServer(id) {
+        const owned = ownedConsoles.get(id);
+        if (!owned) return;
+        ownedConsoles.delete(id);
+        await owned.stop();
+        if (owned.autoCreated) {
+          rmSync(owned.runDir, { recursive: true, force: true });
+        }
+        writeRuntimeRecords();
+      },
+    });
+
+    const url = await relay.start();
+    writeRuntimeRecords();
+    const ids = initialServers.map((s) => s.id).join(", ");
+    process.stdout.write(`READY ${url} servers=[${ids}]\n`);
+
+    const onSignal = () => {
+      void cleanupAll().finally(() => process.exit(0));
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    process.on("SIGHUP", onSignal);
+  } catch (error) {
+    await cleanupAll();
+    throw error;
+  }
 }
 
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isDirectRun) {
-  const parsed = parseCliArgs(process.argv.slice(2));
-  if (parsed.servers.length === 0) {
-    process.stderr.write("[dev-multi] at least one --server <id>=[<label>=]<http://127.0.0.1:port> is required\n");
-    process.exit(1);
-  }
-  const indexPath = path.join(parsed.distDir, "index.html");
-  if (!existsSync(indexPath)) {
-    process.stderr.write(
-      `[dev-multi] missing ${indexPath}. Build first: pnpm --filter @fleet-console/web exec vite build -c vite.dev-multi.config.ts\n`,
-    );
-    process.exit(1);
-  }
-  const relay = createMultiRelayServer(parsed);
-  relay.start().then((url) => {
-    const ids = parsed.servers.map((s) => s.id).join(", ");
-    process.stdout.write(`READY ${url} servers=[${ids}]\n`);
-  }).catch((error) => {
-    process.stderr.write(`[dev-multi] failed to start: ${error instanceof Error ? error.message : String(error)}\n`);
+  runCli(process.argv.slice(2)).catch((error) => {
+    process.stderr.write(`[dev-multi] ${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);
   });
-
-  const shutdown = () => {
-    void relay.close().finally(() => process.exit(0));
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
-  process.on("SIGHUP", shutdown);
 }

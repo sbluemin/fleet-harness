@@ -1,5 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -13,13 +23,15 @@ import {
   relayPrefixForServer,
 } from "./multi-slots.js";
 import {
+  assertIsolatedRunDir,
   createMultiRelayServer,
-  parseLoopbackAccessLink,
-  parseLoopbackServerSpec,
+  parseHarnessAddCommand,
+  parseIsolatedRunSpec,
 } from "./relay.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_ROOT = path.resolve(__dirname, "..");
+const RELAY_PATH = path.join(__dirname, "relay.mjs");
 const WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 function walkFiles(dir: string): string[] {
@@ -186,25 +198,93 @@ describe("dev-multi production bundle isolation", () => {
   });
 });
 
-describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector", () => {
+describe("dev-multi structural isolation guard (never attaches to user real Console)", () => {
+  it("allows only os.tmpdir() and <repo>/.fleet/e2e-* run dirs and blocks ~/.fleet, symlinks, and arbitrary-port CLI attach", () => {
+    const fakeRoot = mkdtempSync(path.join(os.tmpdir(), "fleet-dev-multi-guard-"));
+    cleanups.push(() => rmSync(fakeRoot, { recursive: true, force: true }));
+    const fakeHome = path.join(fakeRoot, "home");
+    const fakeTmp = path.join(fakeRoot, "tmp");
+    const fakeRepo = path.join(fakeRoot, "repo");
+    mkdirSync(path.join(fakeHome, ".fleet/console"), { recursive: true });
+    mkdirSync(path.join(fakeHome, ".claude"), { recursive: true });
+    mkdirSync(path.join(fakeTmp, "run-a"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, ".fleet/e2e-web-1"), { recursive: true });
+    mkdirSync(path.join(fakeRepo, ".fleet/worktrees/screen-web-web"), { recursive: true });
+
+    const guardOpts = { homeDir: fakeHome, tmpDir: fakeTmp, repoRoot: fakeRepo };
+    const worktreeGuardOpts = {
+      homeDir: fakeHome,
+      tmpDir: fakeTmp,
+      repoRoot: path.join(fakeRepo, ".fleet/worktrees/screen-web-web"),
+    };
+
+    expect(assertIsolatedRunDir(path.join(fakeTmp, "run-a"), guardOpts)).toContain("run-a");
+    expect(assertIsolatedRunDir(path.join(fakeRepo, ".fleet/e2e-web-1"), guardOpts)).toContain("e2e-web-1");
+    expect(assertIsolatedRunDir(path.join(fakeRepo, ".fleet/e2e-web-1"), worktreeGuardOpts)).toContain("e2e-web-1");
+
+    expect(() => assertIsolatedRunDir(fakeHome, guardOpts)).toThrow(/Refusing/u);
+    expect(() => assertIsolatedRunDir(path.join(fakeHome, ".fleet/console"), guardOpts)).toThrow(/Refusing/u);
+    expect(() => assertIsolatedRunDir(path.join(fakeHome, ".claude"), guardOpts)).toThrow(/Refusing/u);
+    expect(() => assertIsolatedRunDir(fakeTmp, guardOpts)).toThrow(/must live inside/u);
+    expect(() => assertIsolatedRunDir(path.join(fakeRepo, ".fleet/worktrees/other"), guardOpts)).toThrow(/must live inside/u);
+    expect(() => assertIsolatedRunDir(path.join(fakeRepo, "runtime/fleet-web"), guardOpts)).toThrow(/must live inside/u);
+
+    const escapeLink = path.join(fakeTmp, "escape-to-real-fleet");
+    symlinkSync(path.join(fakeHome, ".fleet/console"), escapeLink);
+    expect(() => assertIsolatedRunDir(escapeLink, guardOpts)).toThrow(/Refusing/u);
+
+    const parsedSpec = parseIsolatedRunSpec(`home=Alpha=${path.join(fakeTmp, "run-a")}`, 0, guardOpts);
+    expect(parsedSpec).toMatchObject({ id: "home", kind: "home", label: "Alpha" });
+
+    // Arbitrary loopback URLs must never be accepted by manage.add command parser or CLI
+    expect(parseHarnessAddCommand("http://127.0.0.1:43210")).toBeNull();
+    expect(parseHarnessAddCommand("https://192.168.1.50:9999")).toBeNull();
+    expect(parseHarnessAddCommand("fleet-dev-multi://127.0.0.1:43210")).toBeNull();
+    expect(parseHarnessAddCommand("fleet-dev-multi://spawn?label=Gamma")).toEqual({ action: "spawn", label: "Gamma" });
+    expect(parseHarnessAddCommand("fleet-dev-multi://reauth/srv-b")).toEqual({ action: "reauth", id: "srv-b" });
+
+    let cliRejected = false;
+    try {
+      execFileSync(process.execPath, [RELAY_PATH, "--server", "home=http://127.0.0.1:43210"], {
+        stdio: "pipe",
+      });
+    } catch (error) {
+      cliRejected = true;
+      const stderr = String((error as { stderr?: Buffer }).stderr ?? "");
+      expect(stderr).toContain("Unknown or disallowed argument: --server");
+    }
+    expect(cliRejected).toBe(true);
+  });
+});
+
+describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (in-process stubs, 0 Console spawns)", () => {
   it("routes /s/<id>/ with rewritten Host/Origin, keeps cookies in memory only, detects root /api/v1/* 404 bypasses, and proxies SSE & WS", async () => {
     const serverA = await startStubUpstream("Alpha");
     cleanups.push(() => serverA.close());
     const serverB = await startStubUpstream("Beta");
     cleanups.push(() => serverB.close());
+    const serverC = await startStubUpstream("Gamma");
+    cleanups.push(() => serverC.close());
 
     const tempDist = mkdtempSync(path.join(os.tmpdir(), "fleet-dev-multi-dist-"));
     cleanups.push(() => rmSync(tempDist, { recursive: true, force: true }));
     mkdirSync(path.join(tempDist, "assets"), { recursive: true });
     writeFileSync(path.join(tempDist, "index.html"), "<!doctype html><div id='app'></div>");
 
+    const forgottenIds: string[] = [];
     const relay = createMultiRelayServer({
       distDir: tempDist,
       quiet: true,
       servers: [
-        parseLoopbackServerSpec(`home=Alpha=${serverA.origin}`, 0),
-        parseLoopbackServerSpec(`srv-b=Beta=${serverB.origin}`, 1),
+        { id: "home", kind: "home", label: "Alpha", labelFixed: true, url: serverA.origin },
+        { id: "srv-b", kind: "remote", label: "Beta", labelFixed: true, url: serverB.origin },
       ],
+      async onSpawnServer({ label }) {
+        return { label, url: serverC.origin };
+      },
+      onForgetServer(id) {
+        forgottenIds.push(id);
+      },
     });
     cleanups.push(() => relay.close());
     await relay.start();
@@ -228,7 +308,6 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector", 
     expect(statusA.headers.get("set-cookie")).toBeNull();
     expect(await statusA.json()).toEqual({ name: "Alpha" });
 
-    // Second request to A carries in-memory cookie back to A, while B never sees A's cookie
     await fetch(`${relay.origin}/s/home/api/v1/echo`);
     await fetch(`${relay.origin}/s/srv-b/api/v1/echo`);
 
@@ -329,20 +408,36 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector", 
     expect(diag.requestCountsByServer["srv-b"]?.sse).toBe(1);
     expect(diag.requestCountsByServer["srv-b"]?.ws).toBe(1);
 
-    // 8. Stage 1 safety: non-loopback add and self-home add are rejected
-    expect(parseLoopbackAccessLink("https://192.168.1.50:9999")).toBeNull();
-    const invalidAdd = await fetch(`${relay.origin}/_multi/servers`, {
+    // 8. Arbitrary loopback port add is structurally refused; harness-owned spawn/reauth/forget work cleanly
+    const rawPortAdd = await fetch(`${relay.origin}/_multi/servers`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accessLink: "https://example.com:8443" }),
+      body: JSON.stringify({ accessLink: serverC.origin }),
     });
-    expect(await invalidAdd.json()).toEqual({ ok: false, reason: "pairing_target_invalid" });
-    const selfAdd = await fetch(`${relay.origin}/_multi/servers`, {
+    expect(await rawPortAdd.json()).toEqual({ ok: false, reason: "pairing_target_invalid" });
+
+    const spawnedAdd = await fetch(`${relay.origin}/_multi/servers`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accessLink: serverA.origin }),
+      body: JSON.stringify({ accessLink: "fleet-dev-multi://spawn?label=Gamma" }),
     });
-    expect(await selfAdd.json()).toEqual({ ok: false, reason: "remote_host_is_self" });
+    const spawnedJson = await spawnedAdd.json() as { ok: boolean; id: string };
+    expect(spawnedJson).toMatchObject({ ok: true, id: "srv-1" });
+
+    await fetch(`${relay.origin}/_multi/servers/srv-b/simulate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "unauthorized" }),
+    });
+    const reauthRes = await fetch(`${relay.origin}/_multi/servers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accessLink: "fleet-dev-multi://reauth/srv-b" }),
+    });
+    expect(await reauthRes.json()).toMatchObject({ ok: true, id: "srv-b" });
+
+    await fetch(`${relay.origin}/_multi/servers/srv-1`, { method: "DELETE" });
+    expect(forgottenIds).toEqual(["srv-1"]);
   });
 });
 
@@ -430,7 +525,7 @@ describe("createMultiServerSlots & createMultiServerTransport", () => {
     cleanups.push(() => handle.dispose());
 
     expect(handle.slots.connections.manage).not.toBeNull();
-    const added = await handle.slots.connections.manage!.add("http://127.0.0.1:65432");
+    const added = await handle.slots.connections.manage!.add("fleet-dev-multi://spawn?label=Gamma");
     expect(added).toEqual({ ok: true, id: "srv-2" });
     expect(handle.slots.connections.all.get().map((c) => c.id)).toEqual(["home", "srv-2"]);
 
