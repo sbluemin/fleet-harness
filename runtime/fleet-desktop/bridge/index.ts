@@ -10,6 +10,11 @@
  * - Node·DOM·Electron을 가져오지 않는다.
  */
 
+import type {
+  BridgePagePresentationEntry,
+  BridgePageViewport,
+} from "./pages.js";
+import type { PopupLayerSlotId } from "./popups.js";
 import {
   SHELL_BRIDGE_ACTIONS,
   SHELL_BRIDGE_EVENTS,
@@ -20,23 +25,13 @@ import {
   type BridgeWindowState,
 } from "./shell.js";
 
+export * from "./pages.js";
+export * from "./popups.js";
 export * from "./shell.js";
 
 export const BRIDGE_BOOTSTRAP_CHANNEL = "fleet-desktop:bootstrap";
 export const BRIDGE_CALL_CHANNEL = "fleet-desktop:call";
 export const BRIDGE_EVENT_CHANNEL = "fleet-desktop:event";
-
-/**
- * 메인이 발급하는 불투명 연결 id 규칙의 단일 정의.
- * 기기 저장소 키가 `c:<connectionId>:<key>` 모양이므로 콜론(`:`)을 금지하고,
- * 경로 조각 충돌을 막기 위해 `.`과 `..` 자체도 금지한다.
- * `src/app-scheme.ts`와 `bridge/chrome.ts`가 모두 이 상수를 가져다 쓴다.
- */
-export const CONNECTION_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u;
-
-export function isValidConnectionId(value: unknown): value is string {
-  return typeof value === "string" && CONNECTION_ID_PATTERN.test(value);
-}
 
 export type BridgeRejectionReason =
   | "unauthorized_frame"
@@ -79,26 +74,6 @@ export interface BridgeConnectionRecord {
 export type BridgeExternalAddResult =
   | { readonly ok: true; readonly id: string }
   | { readonly ok: false; readonly reason: string; readonly retryAfterMs?: number };
-
-export interface BridgePageBounds {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface BridgePageViewport {
-  readonly width: number;
-  readonly height: number;
-}
-
-export type BridgePagePresentation = "attached" | "detached" | "none";
-
-export interface BridgePagePresentationEntry {
-  readonly connectionId: string;
-  readonly surfaceId: string;
-  readonly presentation: BridgePagePresentation;
-}
 
 export type BridgeAppUpdateState =
   | { readonly phase: "idle" }
@@ -148,8 +123,9 @@ export interface DesktopBootstrapData {
     readonly state: BridgeAppUpdateState;
   };
   readonly popupLayer: {
-    readonly mode: "same-document" | "child-window";
+    readonly mode: "same-document" | "view-pool" | "child-window";
     readonly layerUrl?: string;
+    readonly slots?: readonly PopupLayerSlotId[];
   };
 }
 
