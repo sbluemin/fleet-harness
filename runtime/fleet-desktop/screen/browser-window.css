@@ -1,0 +1,8 @@
+/* Full-viewport layout for detached Fleet Browser window (`browser-window.html`). */
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}

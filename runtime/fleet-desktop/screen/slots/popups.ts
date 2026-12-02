@@ -1,10 +1,20 @@
 import type {
   BridgePopupHitTestMode,
   BridgePopupRect,
+  DesktopBootstrapData,
   DesktopBridgeClient,
 } from "../bridge-client.js";
 import type { PopupLayerSlot, SlotValue } from "./contract.js";
 import { createSlotValue } from "./slot-value.js";
+
+/** Narrowed bridge slice required by the popup layer backend (satisfied by both main screen and detached window bridges). */
+export interface PopupLayerBridgeSlice {
+  readonly bootstrap: {
+    readonly popupLayer: DesktopBootstrapData["popupLayer"];
+  };
+  readonly popups: DesktopBridgeClient["popups"];
+  readonly on: Pick<DesktopBridgeClient["on"], "popupHitTestConfigChanged" | "popupHitTestQuery">;
+}
 
 /**
  * Swappable backend for the Desktop popup layer (Contract §6.3).
@@ -516,7 +526,7 @@ export function collectPopupInputRegions(
   return mergeIntBoxes(boxes);
 }
 
-function defaultLayerUrl(bridge: DesktopBridgeClient, screenDoc: Document): string {
+function defaultLayerUrl(bridge: PopupLayerBridgeSlice, screenDoc: Document): string {
   if (bridge.bootstrap.popupLayer.layerUrl) return bridge.bootstrap.popupLayer.layerUrl;
   const origin = screenDoc.defaultView?.location?.origin;
   if (origin && origin !== "null" && origin.startsWith("fleet-desktop://")) {
@@ -601,7 +611,7 @@ export function hitTestPopupPoint(
  * Falls back cleanly to `createSameDocumentPopupBackend` if `window.open` is unavailable or refused.
  */
 export function createChildWindowPopupBackend(
-  bridge: DesktopBridgeClient,
+  bridge: PopupLayerBridgeSlice,
   options: ChildWindowPopupBackendOptions = {},
 ): PopupLayerBackend {
   const screenDoc = options.screenDocument ?? document;
@@ -908,7 +918,7 @@ export interface PopupLayerSlotOptions {
 }
 
 export function createPopupLayerSlot(
-  bridge: DesktopBridgeClient,
+  bridge: PopupLayerBridgeSlice,
   options: PopupLayerSlotOptions = {},
 ): {
   readonly slot: PopupLayerSlot;
