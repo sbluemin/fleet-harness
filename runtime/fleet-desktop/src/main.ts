@@ -81,7 +81,7 @@ import {
   registerDesktopAppScheme,
 } from "./app-scheme.js";
 import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, MAX_PENDING_EXTERNAL_LINKS, type RemoteApprovalPrompt } from "./connection-join.js";
-import { createConnectionRegistry } from "./connection-registry.js";
+import { createConnectionRegistry, createSafeStorageCookieCipher } from "./connection-registry.js";
 import { createConnectionRelay } from "./connection-relay.js";
 import { createConnectionSocketRelay } from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
@@ -1296,14 +1296,7 @@ async function boot(): Promise<void> {
         statePath: path.join(app.getPath("userData"), "desktop-connections.json"),
         cookiesPath: path.join(app.getPath("userData"), "desktop-relay-cookies.json"),
         knownHostsPath: path.join(os.homedir(), ".fleet", "console", "remote", "known-hosts.json"),
-        ...(safeStorage.isEncryptionAvailable()
-          ? {
-            cookieCipher: {
-              encrypt: (plain) => safeStorage.encryptString(plain).toString("base64"),
-              decrypt: (cipher) => safeStorage.decryptString(Buffer.from(cipher, "base64")),
-            },
-          }
-          : {}),
+        cookieCipher: createSafeStorageCookieCipher(safeStorage),
         pins: remotePins,
         log: (message) => logger.info(message),
       })
