@@ -420,9 +420,6 @@ importers:
       '@fleet-console/markdown':
         specifier: workspace:*
         version: link:../fleet-screen/foundation/markdown
-      zod:
-        specifier: ^4.4.1
-        version: 4.4.1
     devDependencies:
       '@types/node':
         specifier: ^24.10.0
