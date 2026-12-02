@@ -1449,6 +1449,92 @@ const scrollerEntriesCache = new WeakMap<Element, { readonly version: number; re
 const FROZEN_SPRITE_CACHE_LIMIT = 64;
 const frozenSprites = new Map<string, HTMLCanvasElement>();
 const EMPTY_MOUNTED_ENTRIES: readonly MountedAvatar[] = [];
+const SCROLL_OVERFLOW_RE = /^(auto|scroll|overlay)$/;
+let scrollRootLookupCache: WeakMap<Element, Element | null> | null = null;
+const rootObservers = new Map<Element, { readonly observer: IntersectionObserver; count: number }>();
+
+function handleIntersectionEntries(entries: readonly IntersectionObserverEntry[]): void {
+  const newlyVisible: MountedAvatar[] = [];
+  const toRelease: MountedAvatar[] = [];
+  for (const item of entries) {
+    const target = mounted.get(item.target as HTMLCanvasElement);
+    if (!target || !target.observed) continue;
+    const next = item.isIntersecting;
+    if (next === target.visible) continue;
+    target.visible = next;
+    if (next) {
+      if (target.hadZeroRect) {
+        target.hadZeroRect = false;
+        mountedVersion += 1;
+      }
+      visibleObserved.add(target);
+      newlyVisible.push(target);
+    } else {
+      visibleObserved.delete(target);
+      toRelease.push(target);
+    }
+  }
+  for (const target of toRelease) releaseCanvasBacking(target);
+  if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
+}
+
+function findScrollRoot(canvas: HTMLCanvasElement): Element | null {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return null;
+  if (scrollRootLookupCache === null) {
+    scrollRootLookupCache = new WeakMap();
+    queueMicrotask(() => { scrollRootLookupCache = null; });
+  }
+  const cache = scrollRootLookupCache;
+  const visited: Element[] = [];
+  let cur = canvas.parentElement;
+  let found: Element | null = null;
+  while (cur && cur !== document.documentElement && cur !== document.body) {
+    if (cache.has(cur)) {
+      found = cache.get(cur) ?? null;
+      break;
+    }
+    visited.push(cur);
+    const style = window.getComputedStyle(cur);
+    if (SCROLL_OVERFLOW_RE.test(style.overflowY) || SCROLL_OVERFLOW_RE.test(style.overflowX)) {
+      found = cur;
+      break;
+    }
+    cur = cur.parentElement;
+  }
+  for (const el of visited) cache.set(el, found);
+  return found;
+}
+
+function acquireObserverFor(canvas: HTMLCanvasElement): { readonly observer: IntersectionObserver; readonly root: Element | null } | null {
+  if (!intersectionObserver) return null;
+  const root = findScrollRoot(canvas);
+  if (!root) return { observer: intersectionObserver, root: null };
+  let slot = rootObservers.get(root);
+  if (!slot) {
+    slot = {
+      observer: new IntersectionObserver(handleIntersectionEntries, { root, rootMargin: "480px 120px" }),
+      count: 0,
+    };
+    rootObservers.set(root, slot);
+  }
+  slot.count += 1;
+  return { observer: slot.observer, root };
+}
+
+function releaseObserverFor(canvas: HTMLCanvasElement, root: Element | null): void {
+  if (!root) {
+    intersectionObserver?.unobserve(canvas);
+    return;
+  }
+  const slot = rootObservers.get(root);
+  if (!slot) return;
+  slot.observer.unobserve(canvas);
+  slot.count -= 1;
+  if (slot.count <= 0) {
+    slot.observer.disconnect();
+    rootObservers.delete(root);
+  }
+}
 
 function clearFrozenSprites(): void {
   for (const sprite of frozenSprites.values()) {
@@ -1624,37 +1710,11 @@ function ensureDocumentObservers(): void {
   }
 
   if (typeof IntersectionObserver !== "undefined") {
-    intersectionObserver = new IntersectionObserver(
-      (entries) => {
-        const newlyVisible: MountedAvatar[] = [];
-        const toRelease: MountedAvatar[] = [];
-        for (const item of entries) {
-          const target = mounted.get(item.target as HTMLCanvasElement);
-          if (!target || !target.observed) continue;
-          const next = item.isIntersecting;
-          if (next === target.visible) continue;
-          target.visible = next;
-          if (next) {
-            if (target.hadZeroRect) {
-              target.hadZeroRect = false;
-              mountedVersion += 1;
-            }
-            visibleObserved.add(target);
-            newlyVisible.push(target);
-          } else {
-            visibleObserved.delete(target);
-            toRelease.push(target);
-          }
-        }
-        for (const target of toRelease) releaseCanvasBacking(target);
-        if (newlyVisible.length > 0) renderEntriesNow(newlyVisible);
-      },
-      { rootMargin: "480px 120px" },
-    );
+    intersectionObserver = new IntersectionObserver(handleIntersectionEntries, { rootMargin: "480px 120px" });
 
-    // 급격한 스크롤 점프(스크롤바 드래그·Home/End 등 rootMargin 초과 이동)에서는 IntersectionObserver 콜백이
-    // 첫 페인트 뒤에 닿을 수 있다. 200px 이상 점프 시에만 해당 스크롤러 안의 아바타를 이분 탐색(O(log N))으로
-    // 찾아 순수 읽기 뒤 즉시 그린다. 해제는 IntersectionObserver와 스크롤 멈춤 뒤 지연 정리만 맡아 스크롤 중 쓰기 경합을 없앤다.
+    // 느린 연속 스크롤(<200px)은 스크롤러별 IntersectionObserver(rootMargin: "480px 120px")가 네이티브로
+    // 선행 준비·해제한다. 급격한 점프(>=200px, 스크롤바 드래그·Home/End 등)만 첫 페인트 직전 O(log N) 이분 탐색과
+    // 정지 스프라이트 캐시로 클립 안쪽(±32px)을 즉시 채우고, 원거리 잔여 백킹은 멈춤 뒤 250ms 유휴 정리가 회수한다.
     const lastScrollTop = new WeakMap<Element, number>();
     const sweepFarVisible = (scroller: Element): void => {
       if (visibleObserved.size === 0 || document.hidden) return;
@@ -2481,10 +2541,11 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
   };
   mounted.set(canvas, entry);
   mountedVersion += 1;
-  if (observed) intersectionObserver?.observe(canvas);
+  const acquired = observed ? acquireObserverFor(canvas) : null;
+  if (acquired) acquired.observer.observe(canvas);
   else scheduleLoop();
   return () => {
-    if (observed) intersectionObserver?.unobserve(canvas);
+    if (acquired) releaseObserverFor(canvas, acquired.root);
     mounted.delete(canvas);
     visibleObserved.delete(entry);
     mountedVersion += 1;
@@ -2494,6 +2555,8 @@ export function mountMongle3DCanvas(canvas: HTMLCanvasElement, spec: Mongle3DSpe
         clearTimeout(idleReleaseTimer);
         idleReleaseTimer = null;
       }
+      for (const slot of rootObservers.values()) slot.observer.disconnect();
+      rootObservers.clear();
       clearFrozenSprites();
       stopLoop();
     }
