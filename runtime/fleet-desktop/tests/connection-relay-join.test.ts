@@ -661,6 +661,100 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     expect(capturedHome[2]?.["user-agent"]).not.toBe(DESKTOP_SCREEN_PERMISSION_REPORT_AGENT);
     expect(capturedHome[2]?.["sec-fetch-site"]).toBe("same-origin");
   });
+
+  it("logs OS proxy presence once per unreachable remote connection without leaking proxy address, credentials, or server origin", async () => {
+    // Allocate ephemeral ports and close them immediately so TCP connect fails deterministically.
+    const allocateClosedPort = async (): Promise<number> => {
+      const tmp = http.createServer();
+      await new Promise<void>((resolve) => tmp.listen(0, "127.0.0.1", resolve));
+      const addr = tmp.address();
+      if (!addr || typeof addr === "string") throw new Error("no_addr");
+      const port = addr.port;
+      await new Promise<void>((resolve) => tmp.close(() => resolve()));
+      return port;
+    };
+
+    const closedRemotePort1 = await allocateClosedPort();
+    const closedRemotePort2 = await allocateClosedPort();
+    const closedHomePort = await allocateClosedPort();
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: `http://127.0.0.1:${closedHomePort}`, label: "Home" });
+    const remoteProxied = registry.upsertRemote({
+      origin: `https://127.0.0.1:${closedRemotePort1}`,
+      hostname: "127.0.0.1",
+      port: closedRemotePort1,
+      fingerprint: FP_A,
+      label: "Corp Remote",
+      approved: true,
+    }).connection;
+    const remoteDirect = registry.upsertRemote({
+      origin: `https://127.0.0.1:${closedRemotePort2}`,
+      hostname: "127.0.0.1",
+      port: closedRemotePort2,
+      fingerprint: FP_B,
+      label: "Direct Remote",
+      approved: true,
+    }).connection;
+
+    const logs: string[] = [];
+    const resolveCalls: string[] = [];
+    const relay = createConnectionRelay({
+      registry,
+      log: (line) => logs.push(line),
+      resolveProxy: async (url) => {
+        resolveCalls.push(url);
+        if (url === remoteProxied.origin) {
+          return "PROXY alice:topsecret@corp-proxy.internal:8080; DIRECT";
+        }
+        return "DIRECT";
+      },
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    // 1. Proxied remote fails 3 times -> OS proxy note logged EXACTLY ONCE, with connection id only.
+    for (let i = 0; i < 3; i += 1) {
+      const res = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteProxied.id}/api/v1/contract`));
+      expect(res.status).toBe(502);
+      expect(res.headers.get(RELAY_ERROR_HEADER)).toBe("unreachable");
+    }
+    await vi.waitFor(() => {
+      expect(logs).toHaveLength(1);
+    }, { timeout: 2_000 });
+    // One more retry after logging must not call resolveProxy or log again for the same connection.
+    const res4 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteProxied.id}/api/v1/contract`));
+    expect(res4.status).toBe(502);
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(logs).toHaveLength(1);
+    expect(resolveCalls.filter((u) => u === remoteProxied.origin)).toHaveLength(1);
+    const line = logs[0]!;
+    expect(line).toContain(remoteProxied.id);
+    expect(line.toLowerCase()).toContain("proxy");
+    expect(line).not.toContain("corp-proxy");
+    expect(line).not.toContain("8080");
+    expect(line).not.toContain("alice");
+    expect(line).not.toContain("topsecret");
+    expect(line).not.toContain("127.0.0.1");
+    expect(line).not.toContain(String(closedRemotePort1));
+
+    // 2. Direct remote ("DIRECT") emits ZERO proxy log lines.
+    const directRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteDirect.id}/api/v1/contract`));
+    expect(directRes.status).toBe(502);
+    await vi.waitFor(() => {
+      expect(resolveCalls).toContain(remoteDirect.origin);
+    }, { timeout: 2_000 });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(logs).toHaveLength(1);
+
+    // 3. Unreachable loopback home server NEVER queries resolveProxy.
+    const homeRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/contract`));
+    expect(homeRes.status).toBe(502);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(resolveCalls).not.toContain(`http://127.0.0.1:${closedHomePort}`);
+    expect(logs).toHaveLength(1);
+  });
 });
 
 describe("join executor serialization, reopen no-piggyback, mid-join closed, closed gate, budget, and remote approval", () => {
