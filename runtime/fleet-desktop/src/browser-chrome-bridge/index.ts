@@ -13,6 +13,21 @@ export {
   type ChromeBridgeTranslator,
 } from "./messages.js";
 export {
+  projectChromeSnapshot,
+  projectChromeViewOnly,
+  projectLocalPasswordState,
+  sanitizeChromeNotice,
+  sanitizeExecutionHostLabel,
+  type ChromeServerIdentityRedaction,
+  type ChromeSnapshotCutouts,
+  type ChromeSnapshotProjectionInput,
+} from "./projection.js";
+export {
+  createChromeSnapshotPublisher,
+  type ChromeSnapshotPublisher,
+  type ChromeSnapshotTarget,
+} from "./snapshot-publisher.js";
+export {
   authorizeChromeSurfaceCall,
   createSingleConsoleSurfaceResolver,
   sameSurfaceRef,
