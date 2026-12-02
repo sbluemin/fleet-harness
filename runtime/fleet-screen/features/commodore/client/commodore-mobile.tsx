@@ -211,7 +211,7 @@ function sectionTitle(t: T, section: CommodoreMobileTab): string {
 /**
  * 화면은 세 단이다. 기본(깊이 0)은 그룹 대화와 같은 대화(사령관 기록이 말풍선, 머리는 대화 pill 하나)이고, pill 은 세부(깊이 1)를 열고, 오른쪽 글리프는 지휘관 시트를 연다.
  * 세부는 큰 아바타 · 이름 · 「편집」과 구역 행 카드(지휘관 세션·기록·목표 / 정보·설정)다. 행을 누르면 그 구역 본문이 깊이 2의
- * 하위 화면으로 서고, 기억 항목은 그 위에 한 단씩 쌓인다. ‹·시스템 뒤로·`__fleetMobileBack`은 모두 막대의 `onBack` 하나로 한 단씩 돌아온다.
+ * 하위 화면으로 서고, 기억 항목은 그 위에 한 단씩 쌓인다. ‹·시스템 뒤로·하드웨어 뒤로는 모두 막대의 `onBack` 하나로 한 단씩 돌아온다.
  * 깊은 링크(`openCommodoreMobile(tab, id, true)`)와 대화의 원장 열기는 세부와 그 구역을 한 번에 세운다(깊이 0 → 2) — 뒤로는 구역 → 세부 → 대화다.
  */
 function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias, panelRequest }: { readonly t: T; readonly theaterId: string; readonly commodoreId: string | null; readonly enabled: boolean; readonly bar: ClientMobileBarCapability | null; readonly title: string; readonly alias: string; readonly panelRequest: string | undefined }) {

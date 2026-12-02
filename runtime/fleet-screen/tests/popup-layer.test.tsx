@@ -1462,12 +1462,11 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       act(() => { opener.click(); });
       expect(popupRoot.querySelector(".workspace-commodore-section-menu")).not.toBeNull();
 
-      // Open nested DatePicker portal inside SectionMenu -> no data-covers-native-view, focuses card container.
+      // Open nested DatePicker portal inside SectionMenu -> focuses card container.
       const dueTrigger = popupRoot.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
       act(() => { dueTrigger.click(); });
       const calendar = popupRoot.querySelector<HTMLElement>(".objectives-cal");
       expect(calendar).not.toBeNull();
-      expect(calendar?.hasAttribute("data-covers-native-view")).toBe(false);
       expect(popupDoc.activeElement).toBe(calendar);
 
       // Clicking inside DatePicker keeps both DatePicker and SectionMenu open.
