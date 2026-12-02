@@ -1,4 +1,5 @@
 import * as React from "react";
+import { getConsoleAreaRect, getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import { groupModelsByLaunchProvider, isLaunchProviderGlyphId, launchProviderCaption, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
@@ -147,8 +148,7 @@ function MobileClamp({ className, id, children }: { readonly className: string; 
       setOverflow(body.scrollHeight > lineHeight * 5 + 2);
     };
     measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    return subscribeConsoleAreaResize(measure);
   }, [host?.moreLabel, children]);
   return (
     <span className={className} id={id}>
@@ -217,13 +217,11 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
     const bubble = bubbleRef.current;
     const wrap = wrapRef.current;
     if (!bubble || !wrap) return;
-    const win = getOwnerWindow(wrap);
-    const viewportW = win?.innerWidth ?? window.innerWidth;
-    const viewportH = win?.innerHeight ?? window.innerHeight;
+    const area = getConsoleAreaRect(getOwnerWindow(wrap));
     const rect = bubble.getBoundingClientRect();
-    const edge = wrap.closest("section")?.getBoundingClientRect().right ?? viewportW;
-    setShiftX(Math.min(0, Math.round(Math.min(edge, viewportW) - 8 - rect.right)));
-    if (rect.bottom > viewportH - 8 && wrap.getBoundingClientRect().top > rect.height + 16) {
+    const edge = wrap.closest("section")?.getBoundingClientRect().right ?? area.right;
+    setShiftX(Math.min(0, Math.round(Math.min(edge, area.right) - 8 - rect.right)));
+    if (rect.bottom > area.bottom - 8 && wrap.getBoundingClientRect().top > rect.height + 16) {
       setPlacement("up");
     }
   }, [open]);
@@ -617,7 +615,7 @@ const MODEL_PICKER_VIEWPORT_MARGIN_PX = 8;
 export function widenModelPickerPopup(style: React.CSSProperties, minimumWidth = MODEL_PICKER_POPUP_MIN_WIDTH_PX): React.CSSProperties {
   if (typeof style.left !== "number" || typeof style.width !== "number") return style;
   const margin = MODEL_PICKER_VIEWPORT_MARGIN_PX;
-  const viewportWidth = Math.max(0, window.innerWidth);
+  const viewportWidth = Math.max(0, getConsoleAreaWidth());
   const width = Math.min(Math.max(style.width, minimumWidth), Math.max(0, viewportWidth - 2 * margin));
   const left = Math.min(Math.max(style.left, margin), Math.max(margin, viewportWidth - width - margin));
   return { ...style, left, width };
