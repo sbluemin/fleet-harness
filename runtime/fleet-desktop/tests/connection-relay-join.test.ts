@@ -912,3 +912,210 @@ describe("join executor serialization, reopen no-piggyback, mid-join closed, clo
     expect(registry.get(remote.id)).toBeNull();
   });
 });
+
+describe("relay concurrency: open SSE streams do not block concurrent requests across 4 servers", () => {
+  const SERVER_COUNT = 4;
+  const SSE_PER_SERVER = 2;
+  const CONCURRENT_REQS_PER_SERVER = 6;
+  const PROBE_DELAY_MS = 15;
+
+  async function runConcurrencyScenario(mode: "loopback-http" | "pinned-https"): Promise<{
+    readonly elapsedMs: number;
+    readonly maxInFlightPerServer: readonly number[];
+  }> {
+      const registry = createConnectionRegistry();
+      const relay = createConnectionRelay({ registry });
+      cleanups.push(() => relay.dispose());
+      const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+      const servers: Array<{
+        id: string;
+        handle: TestServerHandle;
+        readonly sseResponses: http.ServerResponse[];
+        inFlight: number;
+        maxInFlight: number;
+      }> = [];
+
+      const managedLoopbackInputs: Array<{ readonly managedKey: string; readonly label: string; readonly origin: string }> = [];
+
+      for (let s = 0; s < SERVER_COUNT; s += 1) {
+        const entry = {
+          id: "",
+          handle: null as unknown as TestServerHandle,
+          sseResponses: [] as http.ServerResponse[],
+          inFlight: 0,
+          maxInFlight: 0,
+        };
+        const handler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+          const url = new URL(req.url ?? "/", "http://127.0.0.1");
+          if (url.pathname === "/api/v1/events") {
+            res.writeHead(200, {
+              "Content-Type": "text/event-stream",
+              "Cache-Control": "no-cache",
+            });
+            res.write(`data: ${JSON.stringify({ server: s, phase: "open" })}\n\n`);
+            entry.sseResponses.push(res);
+            return;
+          }
+          if (url.pathname === "/api/v1/probe") {
+            entry.inFlight += 1;
+            if (entry.inFlight > entry.maxInFlight) entry.maxInFlight = entry.inFlight;
+            const reqIdx = Number(url.searchParams.get("q") ?? "-1");
+            setTimeout(() => {
+              entry.inFlight -= 1;
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ server: s, req: reqIdx }));
+            }, PROBE_DELAY_MS);
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        };
+
+        const handle = mode === "loopback-http"
+          ? await startHttpTestServer(handler)
+          : await startHttpsTestServer(
+            s % 2 === 0 ? CERT_A : CERT_B,
+            s % 2 === 0 ? KEY_A : KEY_B,
+            s % 2 === 0 ? FP_A : FP_B,
+            handler,
+          );
+
+        if (mode === "loopback-http") {
+          if (s === 0) {
+            entry.id = registry.registerHome({ origin: handle.origin }).id;
+          } else {
+            managedLoopbackInputs.push({
+              managedKey: `wsl:concurrency-${s}`,
+              label: `Managed ${s}`,
+              origin: handle.origin,
+            });
+          }
+        } else {
+          entry.id = registry.upsertRemote({
+            origin: handle.origin,
+            hostname: "127.0.0.1",
+            port: handle.port,
+            fingerprint: s % 2 === 0 ? FP_A : FP_B,
+            label: `Remote ${s}`,
+            approved: true,
+          }).connection.id;
+        }
+
+        entry.handle = handle;
+        servers.push(entry);
+      }
+
+      if (mode === "loopback-http") {
+        registry.syncManagedTargets(managedLoopbackInputs);
+        for (let s = 1; s < SERVER_COUNT; s += 1) {
+          const found = registry.findByManagedKey(`wsl:concurrency-${s}`);
+          if (!found) throw new Error(`missing managed target ${s}`);
+          servers[s]!.id = found.id;
+        }
+      }
+
+      // 1. Open 2 SSE streams on each of the 4 servers (= 8 live SSE streams) and verify initial delivery.
+      const openSse: Array<{
+        readonly serverIdx: number;
+        readonly relayId: string;
+        readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+      }> = [];
+      const decoder = new TextDecoder();
+
+      for (let s = 0; s < SERVER_COUNT; s += 1) {
+        const srv = servers[s]!;
+        for (let k = 0; k < SSE_PER_SERVER; k += 1) {
+          const relayId = `${mode}-sse-${s}-${k}`;
+          const res = await appHandler(
+            new Request(`${DESKTOP_APP_ORIGIN}/s/${srv.id}/api/v1/events?slot=${k}`, {
+              headers: {
+                Accept: "text/event-stream",
+                [RELAY_REQUEST_ID_HEADER]: relayId,
+              },
+            }),
+          );
+          expect(res.status).toBe(200);
+          expect(res.body).not.toBeNull();
+          const reader = res.body!.getReader();
+          const first = await reader.read();
+          expect(first.done).toBe(false);
+          expect(decoder.decode(first.value)).toContain(`"server":${s}`);
+          openSse.push({ serverIdx: s, relayId, reader });
+        }
+        expect(srv.handle.openStreams()).toBe(SSE_PER_SERVER);
+      }
+      expect(relay.activeCount()).toBe(SERVER_COUNT * SSE_PER_SERVER);
+
+      // 2. While all 8 SSE streams stay open, send 6 concurrent requests to each server (= 24 total).
+      const t0 = performance.now();
+      const responses = await Promise.all(
+        servers.flatMap((srv, s) =>
+          Array.from({ length: CONCURRENT_REQS_PER_SERVER }, async (_, q) => {
+            const res = await appHandler(
+              new Request(`${DESKTOP_APP_ORIGIN}/s/${srv.id}/api/v1/probe?s=${s}&q=${q}`),
+            );
+            expect(res.status).toBe(200);
+            const json = (await res.json()) as { server: number; req: number };
+            return { expectedServer: s, expectedReq: q, json };
+          }),
+        ),
+      );
+      const elapsedMs = performance.now() - t0;
+
+      expect(responses).toHaveLength(SERVER_COUNT * CONCURRENT_REQS_PER_SERVER);
+      for (const item of responses) {
+        expect(item.json).toEqual({ server: item.expectedServer, req: item.expectedReq });
+      }
+      // Every server actually served multiple concurrent requests alongside its 2 open SSE streams.
+      for (const srv of servers) {
+        expect(srv.maxInFlight).toBeGreaterThanOrEqual(2);
+      }
+      expect(elapsedMs).toBeLessThan(5_000);
+
+      // 3. Confirm all 8 SSE streams are still alive after the 24 concurrent requests completed.
+      for (let s = 0; s < SERVER_COUNT; s += 1) {
+        const srv = servers[s]!;
+        expect(srv.sseResponses).toHaveLength(SSE_PER_SERVER);
+        for (const sseRes of srv.sseResponses) {
+          sseRes.write(`data: ${JSON.stringify({ server: s, phase: "still-alive" })}\n\n`);
+        }
+      }
+      await Promise.all(
+        openSse.map(async (item) => {
+          const next = await item.reader.read();
+          expect(next.done).toBe(false);
+          expect(decoder.decode(next.value)).toContain(`"phase":"still-alive"`);
+        }),
+      );
+
+      // 4. Tear down all 8 SSE streams via cancelRelay and confirm zero leaked active relays/streams.
+      for (const item of openSse) {
+        expect(relay.cancelRelay(item.relayId)).toBe(true);
+        await item.reader.cancel().catch(() => {});
+      }
+      await vi.waitFor(() => {
+        expect(relay.activeCount()).toBe(0);
+        for (const srv of servers) {
+          expect(srv.handle.openStreams()).toBe(0);
+        }
+      }, { timeout: 2_000 });
+
+      return {
+        elapsedMs,
+        maxInFlightPerServer: servers.map((srv) => srv.maxInFlight),
+      };
+  }
+
+  it("does not block 6 concurrent requests per server across 4 loopback HTTP servers with 2 open SSE streams each", async () => {
+    const result = await runConcurrencyScenario("loopback-http");
+    expect(result.elapsedMs).toBeGreaterThan(0);
+    expect(result.maxInFlightPerServer.every((n) => n >= 2)).toBe(true);
+  });
+
+  it("does not block 6 concurrent requests per server across 4 pinned HTTPS servers with 2 open SSE streams each", async () => {
+    const result = await runConcurrencyScenario("pinned-https");
+    expect(result.elapsedMs).toBeGreaterThan(0);
+    expect(result.maxInFlightPerServer.every((n) => n >= 2)).toBe(true);
+  });
+});
