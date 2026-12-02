@@ -8,16 +8,17 @@ import "@fontsource-variable/source-code-pro";
 import "@fontsource/nanum-gothic-coding/korean-400.css";
 import "@fontsource/nanum-gothic-coding/korean-700.css";
 
-import "@fleet-console/screen/theme.css";
+// Import Desktop base slot styles before `@fleet-console/screen` so shared `theme.css` / `layout.css`
+// remain authoritative for `html`, `body`, and `#app`.
 import "./base.css";
 
+import { mountScreen } from "@fleet-console/screen";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 
 import { resolveDesktopBridge } from "./bridge-client.js";
-import { createDiagnosticMountScreen } from "./diagnostic/diagnostic-app.js";
 import { RuntimeUiHost } from "./runtime-ui/index.js";
-import type { MountScreen } from "./slots/contract.js";
+import type { ScreenHandle } from "./slots/contract.js";
 import { createDesktopScreenSlots } from "./slots/index.js";
 
 function bootDesktopScreen(): void {
@@ -45,16 +46,24 @@ function bootDesktopScreen(): void {
     }),
   );
 
-  // Single-line swap point: replace with `mountScreen` imported from `@fleet-console/screen`
-  // once the shared screen package is available in the buildable baseline.
-  const mountActiveScreen: MountScreen = createDiagnosticMountScreen(resolved);
-  const screenHandle = mountActiveScreen(rootEl, slotsHandle.slots);
-
+  const isDiagnosticMode = new URLSearchParams(window.location.search).get("diagnostic") === "1";
+  let screenHandle: ScreenHandle | null = null;
   let tornDown = false;
+
+  if (isDiagnosticMode) {
+    void import("./diagnostic/diagnostic-app.js").then(({ createDiagnosticMountScreen }) => {
+      if (tornDown) return;
+      screenHandle = createDiagnosticMountScreen(resolved)(rootEl, slotsHandle.slots);
+    });
+  } else {
+    screenHandle = mountScreen(rootEl, slotsHandle.slots);
+  }
+
   const teardown = (): void => {
     if (tornDown) return;
     tornDown = true;
-    screenHandle.unmount();
+    screenHandle?.unmount();
+    screenHandle = null;
     runtimeUiRoot.unmount();
     runtimeUiMount.remove();
     slotsHandle.dispose();
