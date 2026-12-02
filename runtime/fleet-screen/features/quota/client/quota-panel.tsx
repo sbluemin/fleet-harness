@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { CreditBalance, ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow, ResetCredits } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
@@ -429,27 +430,13 @@ function BarLegend({ t }: { readonly t: T }) {
   const [pinned, setPinned] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!pinned) return;
-    // 고정된 말풍선의 Escape는 말풍선만 닫는다 — 포획 단계에서 먼저 받아 defaultPrevented로 표시하면,
-    // 팝업의 Escape(버블 단계)는 그것을 보고 팝업째 닫지 않는다.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setPinned(false);
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (target instanceof Node && rootRef.current?.contains(target) === true) return;
-      setPinned(false);
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [pinned]);
+  // 고정된 말풍선은 LIFO 스택 최상단에 올라 Escape가 말풍선만 먼저 닫고 부모 팝업은 유지되게 한다.
+  usePopupDismiss({
+    open: pinned,
+    surfaceRef: rootRef,
+    outsidePolicy: "topmost",
+    onDismiss: () => { setPinned(false); },
+  });
 
   return (
     <div className={`quota-legend${pinned ? " quota-legend--pinned" : ""}`} ref={rootRef}>
