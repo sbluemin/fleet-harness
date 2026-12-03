@@ -123,6 +123,7 @@ import { retireConsoleData } from "./retired-data.js";
 import { ensureConsoleServerId } from "./server-id.js";
 import { createQuotaSettingsStore } from "../../../features/quota/host/storage.js";
 import { createAntigravityQuotaCacheStore } from "../../../features/quota/host/antigravity-cache.js";
+import { readAntigravityUsage } from "../../../features/quota/host/antigravity-usage.js";
 
 export interface ConsoleServerDeps {
   readonly host?: string;
@@ -3317,7 +3318,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }
       const quotaFeature = createQuotaFeature({
         server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
-        antigravityCache: antigravityQuotaCache,
+        antigravityCache: antigravityQuotaCache, readAntigravityUsage,
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
       });
       for (const route of quotaFeature.routes) {

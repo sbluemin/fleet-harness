@@ -47,7 +47,7 @@ export type QuotaFeatureDeps = {
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly antigravityCache?: AntigravityQuotaCacheStore;
-  readonly readAntigravityUsage?: () => Promise<ProviderDto>;
+  readonly readAntigravityUsage: () => Promise<ProviderDto>;
   readonly antigravityScopeKey?: string;
   readonly now?: () => number;
 };
@@ -59,12 +59,8 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     const path = `/api/v1/quota/${name}`;
     routes.push({ path, handler, catalog: [{ ...catalog, path: path + catalog.path }] });
   };
-  // CLI 연동(미션 2)이 같은 host 폴더의 `antigravity-usage.ts`에서 `readAntigravityUsage()`를 제공한다.
-  // 단독 브랜치에서는 임시 stub 파일을 두지 않고 deps 주입으로 연결하며, 미주입 시 안전한 오류만 돌려준다.
-  const readAntigravity = deps.readAntigravityUsage
-    ?? (async (): Promise<ProviderDto> => ({ status: "error", message: "antigravity_unavailable" }));
   const antigravity = createAntigravityQuotaCache({
-    readUsage: readAntigravity,
+    readUsage: deps.readAntigravityUsage,
     ...(deps.antigravityCache !== undefined ? { store: deps.antigravityCache } : {}),
     ...(deps.antigravityScopeKey !== undefined ? { scopeKey: deps.antigravityScopeKey } : {}),
     ...(deps.now !== undefined ? { now: deps.now } : {}),

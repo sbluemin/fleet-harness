@@ -14,11 +14,12 @@ import type {
   WindowId,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 
+import { ANTIGRAVITY_MAX_WINDOWS, type AntigravityErrorCode } from "./antigravity-cache.js";
+
 export const ANTIGRAVITY_MIN_VERSION = "1.1.11";
 export const ANTIGRAVITY_VERSION_TIMEOUT_MS = 5_000;
 export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 15_000;
 export const ANTIGRAVITY_WSL_LIST_TIMEOUT_MS = 3_000;
-export const ANTIGRAVITY_MAX_WINDOWS = 8;
 
 const MIN_VERSION_TUPLE = [1, 1, 11] as const;
 const MAX_OUTPUT_BYTES = 512 * 1024;
@@ -28,16 +29,6 @@ const SAFE_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 .+-]{0,39}$/;
 const SCOPE_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SEMVER_PATTERN = /\b(\d+)\.(\d+)\.(\d+)\b/;
 const WSL_UNC_PATTERN = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\/]+)/i;
-
-export type AntigravityUsageErrorCode =
-  | "antigravity_unavailable"
-  | "antigravity_unsupported_version"
-  | "antigravity_login_required"
-  | "antigravity_model_turn_latched"
-  | "antigravity_wsl_stopped"
-  | "antigravity_timeout"
-  | "antigravity_invalid_response"
-  | "antigravity_refresh_failed";
 
 export interface AntigravitySemver {
   readonly major: number;
@@ -520,7 +511,7 @@ function runAgyProcess(request: AntigravityCommandRunRequest): Promise<Antigravi
 
 // ── Classification & JSON schema parsing ──────────────────────────────────────
 
-function errorResult(message: AntigravityUsageErrorCode): ProviderDto {
+function errorResult(message: AntigravityErrorCode): ProviderDto {
   return { status: "error", message };
 }
 
