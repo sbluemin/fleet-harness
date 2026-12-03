@@ -71,10 +71,10 @@ function getBucket(targetStore?: ServerStore | null): ObjectiveViewStateBucket {
   return objectiveViewStateBucket.current(targetStore);
 }
 
-function createComposerDraft(objectiveId: string) {
+function createComposerDraft(objectiveId: string, originatingStore: ServerStore | null) {
   const attachments: ComposerAttachments = createComposerAttachments({
-    upload: (file) => uploadLaunchAttachment(file),
-    discard: (id) => discardLaunchAttachment(id),
+    upload: (file) => uploadLaunchAttachment(file, undefined, originatingStore),
+    discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
   });
   const quotes = createComposerQuotes();
   let current: Omit<ComposerDraft, "attachments" | "attachmentNotice" | "quotes"> = { text: "", revision: 0, sending: false, sentEpoch: 0, failed: false };
@@ -143,9 +143,9 @@ function createComposerDraft(objectiveId: string) {
 }
 
 export function getComposerDraft(objectiveId: string, targetStore?: ServerStore | null): ComposerDraftStore {
-  const bucket = getBucket(targetStore);
+  const { server: store, bucket } = objectiveViewStateBucket.resolve(targetStore);
   let draft = bucket.drafts.get(objectiveId);
-  if (!draft) { draft = createComposerDraft(objectiveId); bucket.drafts.set(objectiveId, draft); }
+  if (!draft) { draft = createComposerDraft(objectiveId, store); bucket.drafts.set(objectiveId, draft); }
   return draft;
 }
 

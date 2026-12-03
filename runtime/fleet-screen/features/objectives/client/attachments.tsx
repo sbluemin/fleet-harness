@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { AttachImageIcon } from "../../execution/client/composer-primitives/icons.js";
 import type { Translate } from "@fleet-console/i18n";
@@ -40,32 +40,59 @@ export function imageFiles(list: FileList | readonly File[] | null | undefined):
   return [...(list ?? [])].filter((file) => file.type.startsWith("image/"));
 }
 
-/** 올리기 — 형식·크기·개수를 먼저 보고 하나씩 보낸다. 항목 갱신은 응답이 아니라 `objectives:objective` 사건으로 들어온다. */
+/** 올리기 — 형식·크기·개수를 먼저 보고 하나씩 보낸다. 시작 서버에 묶어 전환 중에도 끝까지 올리고, 항목 갱신은 `objectives:objective` 사건으로 들어온다. */
 export function useAttachmentUpload(objective: Objective, t: T) {
+  const activeServer = useOptionalActiveServerStore();
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(0);
-  const upload = useCallback(async (files: readonly File[]) => {
+  const mountedRef = useRef(true);
+  const activeServerRef = useRef(activeServer);
+  const objectiveIdRef = useRef(objective.id);
+  activeServerRef.current = activeServer;
+  objectiveIdRef.current = objective.id;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
     setError(null);
+    setSending(0);
+  }, [activeServer, objective.id]);
+
+  const upload = useCallback(async (files: readonly File[]) => {
+    const originatingServer = activeServer;
+    const targetObjectiveId = objective.id;
+    const isStillViewingOrigin = () =>
+      mountedRef.current
+      && activeServerRef.current === originatingServer
+      && objectiveIdRef.current === targetObjectiveId;
+    if (isStillViewingOrigin()) setError(null);
     let room = MAX_COUNT - (objective.attachments?.length ?? 0);
     for (const file of files) {
-      if (!TYPES.has(file.type)) { setError(t("objectives.att.errType", { name: file.name })); continue; }
-      if (file.size > MAX_BYTES) { setError(t("objectives.att.errSize", { name: file.name })); continue; }
-      if (room <= 0) { setError(t("objectives.att.errCount")); break; }
+      if (!TYPES.has(file.type)) { if (isStillViewingOrigin()) setError(t("objectives.att.errType", { name: file.name })); continue; }
+      if (file.size > MAX_BYTES) { if (isStillViewingOrigin()) setError(t("objectives.att.errSize", { name: file.name })); continue; }
+      if (room <= 0) { if (isStillViewingOrigin()) setError(t("objectives.att.errCount")); break; }
       room -= 1;
-      setSending((value) => value + 1);
+      if (isStillViewingOrigin()) setSending((value) => value + 1);
       try {
-        const response = await serverRequest(`/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(objective.id)}&name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
-        if (!response.ok) {
+        const path = `/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(targetObjectiveId)}&name=${encodeURIComponent(file.name)}`;
+        const init: RequestInit = { method: "POST", headers: { "Content-Type": file.type }, body: file };
+        const response = originatingServer
+          ? await originatingServer.request(path, init)
+          : await serverRequest(path, init);
+        if (!response.ok && isStillViewingOrigin()) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code === "attachment_type" ? t("objectives.att.errType", { name: file.name }) : code === "attachment_too_large" ? t("objectives.att.errSize", { name: file.name }) : code === "too_many_attachments" ? t("objectives.att.errCount") : t("objectives.att.errFailed", { name: file.name, code }));
         }
       } catch (error) {
         if (isConnectionSwitchedError(error)) break;
-        setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
+        if (isStillViewingOrigin()) setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
       }
-      finally { setSending((value) => value - 1); }
+      finally { if (isStillViewingOrigin()) setSending((value) => Math.max(0, value - 1)); }
     }
-  }, [objective.attachments?.length, objective.id, t]);
+  }, [activeServer, objective.attachments?.length, objective.id, t]);
   return { upload, error, sending };
 }
 

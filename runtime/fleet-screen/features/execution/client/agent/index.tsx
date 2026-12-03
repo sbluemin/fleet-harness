@@ -17,6 +17,8 @@ import { SegmentedThumb } from "@fleet-console/ui/react";
 import { Select } from "../../../settings/client/mobile-host.js";
 import { SettingsCheckbox, SettingsGroup, SettingsHelpTip, SettingsItem, SettingsSegments, SettingsToggle, defineSettingsSection } from "../../../settings/client/preferences-context.js";
 import { focusObjective as focusConsoleObjective, requestObjectiveKeyboardFocus } from "../../../../core/client/src/integration/store.js";
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { ComputerScreenShare, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
 import type { ChatReadingWidth, TerminalInactiveFlush, TerminalRenderer } from "../terminal/shared/terminal-preferences.js";
@@ -155,10 +157,42 @@ export const agentExecution: ClientFeatureDescriptor = {
   messageObjective: async (objectiveId, text, attachmentIds) => {
     await messageAgentSession(objectiveId, text, attachmentIds);
   },
-  // 새 세션 이미지 첨부. 실패 표현은 컴포저가 거절 코드로 소유한다(messageObjective과 같은 계약).
-  uploadLaunchAttachment: async (file) => uploadLaunchAttachment(file),
-  discardLaunchAttachment: async (id) => discardLaunchAttachment(id),
+  // 새 세션 이미지 첨부. 업로드 시작 시점의 서버를 잡아 전환 중에도 끊기지 않고, 버림도 시작 서버로만 간다.
+  uploadLaunchAttachment: async (file) => {
+    const originatingStore = getActiveServer();
+    const result = await uploadLaunchAttachment(file, undefined, originatingStore);
+    if (originatingStore) rememberLaunchAttachmentOrigin(result.id, originatingStore);
+    return result;
+  },
+  discardLaunchAttachment: async (id) => {
+    const originatingStore = takeLaunchAttachmentOrigin(id) ?? getActiveServer();
+    await discardLaunchAttachment(id, undefined, originatingStore);
+  },
 };
+
+const launchAttachmentOrigins = new Map<string, ServerStore>();
+const LAUNCH_ATTACHMENT_OWNED_IDS_KEY = "execution:launch-attachment-origins";
+
+function rememberLaunchAttachmentOrigin(id: string, store: ServerStore): void {
+  const ownedIds = store.retain<Set<string>>(
+    LAUNCH_ATTACHMENT_OWNED_IDS_KEY,
+    () => new Set<string>(),
+    (ids) => {
+      for (const ownedId of ids) {
+        if (launchAttachmentOrigins.get(ownedId) === store) launchAttachmentOrigins.delete(ownedId);
+      }
+      ids.clear();
+    },
+  );
+  ownedIds.add(id);
+  launchAttachmentOrigins.set(id, store);
+}
+
+function takeLaunchAttachmentOrigin(id: string): ServerStore | null {
+  const store = launchAttachmentOrigins.get(id) ?? null;
+  if (store) launchAttachmentOrigins.delete(id);
+  return store;
+}
 
 /** 플러그인 소유 에이전트 기록의 채팅 렌더러 — 코어가 플러그인 install 컨텍스트의 `chat.Transcript` 로 넘긴다. */
 export { AgentChatTranscript } from "./chat/chat-transcript.js";

@@ -36,7 +36,9 @@ import { drainComposerInbox, pushComposerInbox } from "../features/execution/cli
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
 import "../features/execution/client/agent/chat/group/conversation-view.js";
-import { fillGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
+import { fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
+import { agentExecution } from "../features/execution/client/agent/index.js";
+import { useAttachmentUpload } from "../features/objectives/client/attachments.js";
 import { GroupConversation, type ConversationLogSnapshot } from "../features/execution/client/agent/chat/group/group-conversation.js";
 import { ConversationCommodoreContext } from "../features/execution/client/agent/chat/group/speaker-mark.js";
 import { markLedgerSplitPane } from "../features/execution/client/agent/chat/group/ledger-split-panes.js";
@@ -1069,6 +1071,188 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       document.documentElement.lang = prevLang;
     } finally {
       for (const cleanup of cleanups.reverse()) cleanup();
+    }
+  });
+
+  it("completes in-flight attachment uploads on the originating server across A -> B -> A without leaking chips, uploads, or DELETEs to Server B (4 upload surfaces)", async () => {
+    const prevUrl = globalThis.URL;
+    let blobSeq = 0;
+    const revokedUrls: string[] = [];
+    vi.stubGlobal("URL", Object.assign(function (...args: ConstructorParameters<typeof URL>) {
+      return new prevUrl(...args);
+    }, prevUrl, {
+      createObjectURL: () => `blob:upload-switch-${++blobSeq}`,
+      revokeObjectURL: (url: string) => { revokedUrls.push(url); },
+    }));
+
+    const requestsA: Array<{ method: string; path: string }> = [];
+    const requestsB: Array<{ method: string; path: string }> = [];
+    const pendingUploadsA: Array<(response: Response) => void> = [];
+    let pendingBriefingA: ((response: Response) => void) | null = null;
+
+    const connA = createFakeServerConnection({
+      id: "srv-a",
+      kind: "home",
+      status: "open",
+      onRequest: (path, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        requestsA.push({ method, path });
+        if (path === "/api/v1/agent/attachments" && method === "POST") {
+          return new Promise<Response>((resolve) => { pendingUploadsA.push(resolve); });
+        }
+        if (path.startsWith("/api/v1/objectives/attachment/add") && method === "POST") {
+          return new Promise<Response>((resolve) => { pendingBriefingA = resolve; });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    const connB = createFakeServerConnection({
+      id: "srv-b",
+      kind: "remote",
+      status: "open",
+      onRequest: (path, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        requestsB.push({ method, path });
+        return new Response(JSON.stringify({ id: "att-beta-unexpected" }), { status: 200 });
+      },
+    });
+
+    if (!testStorage) testStorage = bindTestStorage();
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "wide",
+      routeBase: "",
+    });
+    const registry = createServerStoreRegistry({
+      connections: bundle.slots.connections,
+      screenStorage: testStorage.storage,
+    });
+    const layout = createLayoutPolicyStore(bundle.slots.shell.layout);
+    const serverA = registry.get("srv-a")!;
+    const serverB = registry.get("srv-b")!;
+    const runtimeValue: ScreenRuntimeValue = {
+      slots: bundle.slots,
+      storage: testStorage.storage,
+      servers: registry,
+      layout,
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    let triggerBriefingUpload: ((files: readonly File[]) => Promise<void>) | null = null;
+    let latestBriefingState: { sending: number; error: string | null } = { sending: 0, error: null };
+    const sharedObjective = { id: "obj-same", attachments: [] } as unknown as Objective;
+
+    function BriefingUploadProbe() {
+      const state = useAttachmentUpload(sharedObjective, ((key: string) => key) as never);
+      triggerBriefingUpload = state.upload;
+      latestBriefingState = { sending: state.sending, error: state.error };
+      return <div data-sending={String(state.sending)} data-error={state.error ?? ""} />;
+    }
+
+    try {
+      unbindServer = bindTransitionalServer(serverA);
+      act(() => {
+        root.render(
+          <ScreenRuntimeProvider value={runtimeValue}>
+            <BriefingUploadProbe />
+          </ScreenRuntimeProvider>,
+        );
+      });
+
+      const fileObj = new File(["img-obj"], "obj.png", { type: "image/png" });
+      const fileObjCancel = new File(["img-cancel"], "cancel.png", { type: "image/png" });
+      const fileGroup = new File(["img-group"], "group.png", { type: "image/png" });
+      const fileLaunch = new File(["img-launch"], "launch.png", { type: "image/png" });
+      const fileBriefing = new File(["img-brief"], "brief.png", { type: "image/png" });
+
+      // 1. Start uploads on all 4 surfaces while on Server A (all held pending)
+      const draftObjA = getComposerDraft("obj-same", serverA);
+      draftObjA.addFile(fileObj);
+      draftObjA.addFile(fileObjCancel);
+      const cancelKey = draftObjA.read().attachments[1]!.key;
+      draftObjA.removeAttachment(cancelKey); // canceled mid-upload -> late response must DELETE on Server A only!
+
+      const draftGroupA = getGroupComposerDraft("obj-same", serverA);
+      draftGroupA.attachments.add([fileGroup]);
+
+      const launchUploadPromise = agentExecution.uploadLaunchAttachment!(fileLaunch);
+
+      let briefingPromise!: Promise<void>;
+      act(() => { briefingPromise = triggerBriefingUpload!([fileBriefing]); });
+      expect(latestBriefingState.sending).toBe(1);
+      expect(pendingUploadsA).toHaveLength(4);
+      expect(pendingBriefingA).not.toBeNull();
+
+      // 2. Switch A -> B while all uploads are STILL in flight
+      act(() => {
+        unbindServer?.();
+        unbindServer = bindTransitionalServer(serverB);
+        registry.select("srv-b");
+        resetUnmigratedStoresForConnectionSwitch();
+      });
+
+      // Server B has zero chips, zero sending indicator, and zero attachment requests
+      expect(getComposerDraft("obj-same", serverB).read().attachments).toEqual([]);
+      expect(getGroupComposerDraft("obj-same", serverB).attachments.read().items).toEqual([]);
+      expect(latestBriefingState).toEqual({ sending: 0, error: null });
+      expect(requestsB).toEqual([]);
+
+      // 3. Resolve all Server A uploads while user is STILL viewing Server B
+      pendingUploadsA[0]!(new Response(JSON.stringify({ id: "att-obj-a1" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingUploadsA[1]!(new Response(JSON.stringify({ id: "att-obj-canceled-a2" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingUploadsA[2]!(new Response(JSON.stringify({ id: "att-group-a3" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingUploadsA[3]!(new Response(JSON.stringify({ id: "att-launch-a4" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingBriefingA!(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+      const launchResult = await launchUploadPromise;
+      expect(launchResult).toEqual({ id: "att-launch-a4" });
+      await briefingPromise;
+
+      // Wait for late canceled chip's DELETE on Server A + also test explicit launch discard while still on Server B
+      await agentExecution.discardLaunchAttachment!("att-launch-a4");
+      await vi.waitFor(() => {
+        expect(requestsA.some((r) => r.method === "DELETE" && r.path === "/api/v1/agent/attachments/att-obj-canceled-a2")).toBe(true);
+      });
+      expect(requestsA.some((r) => r.method === "DELETE" && r.path === "/api/v1/agent/attachments/att-launch-a4")).toBe(true);
+
+      // Server B STILL has 0 chips, 0 POSTs, 0 DELETEs, and 0 briefing error/spinner
+      expect(getComposerDraft("obj-same", serverB).read().attachments).toEqual([]);
+      expect(getGroupComposerDraft("obj-same", serverB).attachments.read().items).toEqual([]);
+      expect(latestBriefingState).toEqual({ sending: 0, error: null });
+      expect(requestsB).toEqual([]);
+
+      // 4. Switch B -> A: Server A's drafts contain the completed chips with server IDs intact
+      act(() => {
+        unbindServer?.();
+        unbindServer = bindTransitionalServer(serverA);
+        registry.select("srv-a");
+        resetUnmigratedStoresForConnectionSwitch();
+      });
+
+      const objAttachmentsA = getComposerDraft("obj-same", serverA).read().attachments;
+      expect(objAttachmentsA).toHaveLength(1);
+      expect(objAttachmentsA[0]).toMatchObject({ id: "att-obj-a1", uploading: false, name: "obj.png" });
+      expect(getComposerDraft("obj-same", serverA).read().attachmentNotice).toBeNull();
+
+      const groupAttachmentsA = getGroupComposerDraft("obj-same", serverA).attachments.read();
+      expect(groupAttachmentsA.items).toHaveLength(1);
+      expect(groupAttachmentsA.items[0]).toMatchObject({ id: "att-group-a3", uploading: false, name: "group.png" });
+      expect(groupAttachmentsA.notice).toBeNull();
+
+      // Briefing POST went exclusively to Server A
+      expect(requestsA.filter((r) => r.path.startsWith("/api/v1/objectives/attachment/add"))).toHaveLength(1);
+      expect(requestsB).toEqual([]);
+      expect(revokedUrls.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      act(() => { root.unmount(); });
+      container.remove();
+      registry.disposeAll();
+      layout.dispose();
+      vi.unstubAllGlobals();
     }
   });
 });
