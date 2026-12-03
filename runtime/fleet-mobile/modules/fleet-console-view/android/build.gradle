@@ -124,7 +124,8 @@ android {
   }
 }
 
-tasks.matching { it.name in ["generateDebugAssets", "generateReleaseAssets", "packageDebugAssets", "packageReleaseAssets"] }.configureEach {
+// Lint models read the same asset source set as packaging. Stage it before both.
+tasks.named("preBuild").configure {
   dependsOn(stageEmbeddedConsoleAssets)
 }
 
