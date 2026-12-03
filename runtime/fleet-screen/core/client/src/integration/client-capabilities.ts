@@ -19,7 +19,9 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 import type { ClientNavigateCapability } from "../../../../features/workspace/shared/navigation.js";
 import type { ClientTheaterInboxCapability } from "../../../../features/workspace/shared/theater-inbox.js";
 import type { ClientAgentChatCapability } from "../../../../features/execution/shared/chat-renderer.js";
+import type { ActiveServerAccess } from "../runtime/server-bucket.js";
 export interface ConsoleClientCapabilities {
+  readonly servers: ActiveServerAccess;
   readonly navigate: ClientNavigateCapability;
   readonly api: ClientApiCapability;
   readonly lifecycle: ClientLifecycleCapability;

@@ -11,6 +11,7 @@ const appMock = vi.hoisted(() => ({
   renders: [] as Array<{ readonly connectionId?: string | null; readonly hasManaged: boolean }>,
   mounts: 0,
   unmounts: 0,
+  registry: null as import("../core/client/src/runtime/server-store.js").ServerStoreRegistry | null,
 }));
 
 vi.mock("../features/workspace/client/objective-records.js", async (importOriginal) => {
@@ -33,11 +34,12 @@ vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
   const { useEffect } = await import("react");
   const { useConsoleState } = await import("../core/client/src/hooks/use-store.js");
-  const { useScreenViewMode } = await import("../core/client/src/runtime/screen-context.js");
+  const { useScreenViewMode, useOptionalServerRegistry } = await import("../core/client/src/runtime/screen-context.js");
   return {
     ...actual,
     App: (props: { readonly managed?: unknown; readonly connectionId?: string | null; readonly stopOverlayOpen?: boolean }) => {
       appMock.renders.push({ connectionId: props.connectionId, hasManaged: Boolean(props.managed) });
+      appMock.registry = useOptionalServerRegistry();
       useEffect(() => {
         appMock.mounts += 1;
         return () => { appMock.unmounts += 1; };
@@ -154,6 +156,7 @@ describe("mountScreen thin vertical slice", () => {
     appMock.renders = [];
     appMock.mounts = 0;
     appMock.unmounts = 0;
+    appMock.registry = null;
     activeHandle = null;
     warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     window.history.replaceState(null, "", "/");
@@ -186,7 +189,6 @@ describe("mountScreen thin vertical slice", () => {
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
-      controlReclaimed: null,
       connection: "connecting",
       connectionLostAt: null,
       releaseNotes: [],
@@ -248,7 +250,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(bundle.shell.locales[0]).toBe("ko");
     expect(bundle.shell.getSignalReadyCalls()).toBeGreaterThanOrEqual(1);
     expect(root.querySelector('[data-screen-state="empty"]')).not.toBeNull();
-    expect(root.textContent).toContain("연결된 Fleet 서버가 없습니다");
+    expect(root.textContent).toContain("연결된 Fleet Console이 없습니다");
     expect(document.documentElement.dataset.viewMode).toBe("mobile");
 
     unmountActive();
@@ -467,7 +469,7 @@ describe("mountScreen thin vertical slice", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(BOOT_STATUS_REVEAL_DELAY_MS); });
     expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
-    expect(root.textContent).toContain("Connecting to server");
+    expect(root.textContent).toContain("Connecting to console");
     unmountActive();
   });
 
@@ -603,7 +605,7 @@ describe("mountScreen thin vertical slice", () => {
 
     // 1) connecting (after grace delay)
     expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
-    expect(root.textContent).toContain("Connecting to server");
+    expect(root.textContent).toContain("Connecting to console");
     expect(bundle.shell.titleBarBands).toContain(52);
     expect(document.documentElement.dataset.windowDrag).toBe("true");
     expect(document.documentElement.style.getPropertyValue("--titlebar-leading-width")).toBe("78px");
@@ -613,7 +615,7 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { conn.status.set("incompatible"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-screen-state="incompatible"]')).not.toBeNull();
-    expect(root.textContent).toContain("Update Fleet Console on this server");
+    expect(root.textContent).toContain("Update Fleet Console on that device");
     const checkAgainBtn = root.querySelector<HTMLButtonElement>('button[data-action="check-again"]');
     expect(checkAgainBtn).not.toBeNull();
     expect(checkAgainBtn!.textContent).toBe("Check again");
@@ -722,10 +724,9 @@ describe("mountScreen thin vertical slice", () => {
     expect(connA.openStreams.size).toBe(1);
     expect(connB.openStreams.size).toBe(0);
 
-    const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-      .find((btn) => btn.textContent?.includes("Beta"));
-    expect(betaBtn).not.toBeUndefined();
-    act(() => { betaBtn!.click(); });
+    expect(root.querySelector(".screen-server-bar")).toBeNull();
+    expect(appMock.registry).not.toBeNull();
+    act(() => { appMock.registry!.select("srv-b"); });
     await flushUi();
 
     // M1-나: Alpha의 core:sse 스트림은 전환 시 닫히지 않고 백그라운드 유지, Beta는 자기 1스트림을 연다.
@@ -750,10 +751,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(root.querySelector('[data-testid="objective-titles"]')?.textContent).not.toContain("Background Alpha Task");
 
     // Alpha로 되돌아가면 중복 SSE 열기 없이 백그라운드 갱신이 즉시 보인다.
-    const alphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-      .find((btn) => btn.textContent?.includes("Alpha"));
-    expect(alphaBtn).not.toBeUndefined();
-    act(() => { alphaBtn!.click(); });
+    act(() => { appMock.registry!.select("srv-a"); });
     await flushUi();
     expect(connA.openStreams.size).toBe(1);
     expect(getState().objectiveRecords.map((rec) => rec.title)).toContain("Background Alpha Task");
@@ -1242,7 +1240,7 @@ describe("mountScreen thin vertical slice", () => {
     };
 
     try {
-      // (가) 1 server + manage present (mobile & desktop) -> NO .screen-server-bar rendered
+      // (가) 1 server + manage present (mobile & desktop) -> NO temporary .screen-server-bar rendered
       for (const layout of ["compact", "wide"] as const) {
         const oneBundle = createFakeScreenSlots({
           connections: [makeConn("srv-1", "Only Server")],
@@ -1256,7 +1254,6 @@ describe("mountScreen thin vertical slice", () => {
         mount(oneBundle.slots);
         await flushUi();
         expect(root.querySelector(".screen-server-bar")).toBeNull();
-        expect(root.querySelector(".screen-root-frame")?.getAttribute("data-has-server-bar")).toBeNull();
         if (layout === "compact") {
           const head = root.querySelector(".mobile-frame-head");
           expect(head).not.toBeNull();
@@ -1265,7 +1262,7 @@ describe("mountScreen thin vertical slice", () => {
         unmountActive();
       }
 
-      // (나) 2 servers + mobile layout + inset top 62 -> bar padding-top 66px, mobile-frame-head padding-top 0px (no double inset)
+      // (나) M2: 2 servers + mobile layout + inset top 62 -> NO temporary .screen-server-bar, mobile-frame-head owns single top inset (62px portrait / 24px landscape)
       const mobileMulti = createFakeScreenSlots({
         connections: [makeConn("srv-1", "Alpha"), makeConn("srv-2", "Beta")],
         layout: "compact",
@@ -1278,30 +1275,18 @@ describe("mountScreen thin vertical slice", () => {
       mount(mobileMulti.slots);
       await flushUi();
 
-      const mobileBar = root.querySelector(".screen-server-bar");
-      const mobileBody = root.querySelector(".screen-root-body");
       const mobileHead = root.querySelector(".mobile-frame-head");
-      expect(mobileBar).not.toBeNull();
-      expect(root.querySelector(".screen-root-frame")?.getAttribute("data-has-server-bar")).toBe("true");
-      expect(mobileBody).not.toBeNull();
+      expect(root.querySelector(".screen-server-bar")).toBeNull();
       expect(mobileHead).not.toBeNull();
-      expect(computePx(mobileBar!, "paddingTop")).toBe(66);
-      expect(computePx(mobileBar!, "paddingBottom")).toBe(4);
-      expect(computePx(mobileBar!, "paddingLeft")).toBe(8);
-      expect(computePx(mobileBar!, "paddingRight")).toBe(8);
-      expect(window.getComputedStyle(mobileBody!).getPropertyValue("--m-safe-top").trim()).toBe("0px");
-      expect(computePx(mobileHead!, "paddingTop")).toBe(0);
+      expect(computePx(mobileHead!, "paddingTop")).toBe(62);
 
-      // Landscape safe-area left/right insets on the bar as well
+      // Landscape safe-area top inset updates cleanly
       act(() => { mobileMulti.shell.insets.set({ top: 24, right: 44, bottom: 21, left: 44 }); });
       await flushUi();
-      expect(computePx(mobileBar!, "paddingTop")).toBe(28);
-      expect(computePx(mobileBar!, "paddingLeft")).toBe(52);
-      expect(computePx(mobileBar!, "paddingRight")).toBe(52);
-      expect(computePx(mobileHead!, "paddingTop")).toBe(0);
+      expect(computePx(mobileHead!, "paddingTop")).toBe(24);
       unmountActive();
 
-      // (다) Web (wide, inset 0) -> 1 server has no bar; 2 servers keeps 4px top/bottom & 8px left/right
+      // (다) M2: Web (wide, 2 servers) also renders zero temporary top .screen-server-bar (formal sidebar sections own switching)
       const webMulti = createFakeScreenSlots({
         connections: [makeConn("srv-1", "Alpha"), makeConn("srv-2", "Beta")],
         layout: "wide",
@@ -1310,12 +1295,7 @@ describe("mountScreen thin vertical slice", () => {
       });
       mount(webMulti.slots);
       await flushUi();
-      const webBar = root.querySelector(".screen-server-bar");
-      expect(webBar).not.toBeNull();
-      expect(computePx(webBar!, "paddingTop")).toBe(4);
-      expect(computePx(webBar!, "paddingBottom")).toBe(4);
-      expect(computePx(webBar!, "paddingLeft")).toBe(8);
-      expect(computePx(webBar!, "paddingRight")).toBe(8);
+      expect(root.querySelector(".screen-server-bar")).toBeNull();
       unmountActive();
     } finally {
       styleEl.remove();
@@ -1383,17 +1363,13 @@ describe("mountScreen thin vertical slice", () => {
     }));
 
     // 1) Seamless A -> B -> A switch: ZERO additional App mounts or unmounts!
-    const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-      .find((btn) => btn.textContent?.includes("Beta"));
-    const alphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-      .find((btn) => btn.textContent?.includes("Alpha"));
-    act(() => { betaBtn!.click(); });
+    act(() => { appMock.registry!.select("srv-m1c-b"); });
     await flushUi();
     expect(appMock.mounts).toBe(baselineMounts);
     expect(appMock.unmounts).toBe(baselineUnmounts);
     expect(root.querySelector('[data-testid="real-app-mount"]')?.getAttribute("data-connection-id")).toBe("srv-m1c-b");
 
-    act(() => { alphaBtn!.click(); });
+    act(() => { appMock.registry!.select("srv-m1c-a"); });
     await flushUi();
     expect(appMock.mounts).toBe(baselineMounts);
     expect(appMock.unmounts).toBe(baselineUnmounts);

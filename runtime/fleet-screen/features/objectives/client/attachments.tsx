@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { AttachImageIcon } from "../../execution/client/composer-primitives/icons.js";
 import type { Translate } from "@fleet-console/i18n";
@@ -6,8 +6,9 @@ import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin } from "@fl
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, serverMediaUrl, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { serverMediaUrl, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentWindow } from "./result-window.js";
 import { attachmentFileUrl } from "./file-urls.js";
@@ -24,9 +25,14 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_COUNT = 20;
 type T = Translate<ObjectiveMessageKey>;
 
-function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string): string {
+function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string, serverStore: ServerStore | null): string {
   const path = attachmentFileUrl(objectiveId, attachmentId);
-  return getTransitionalServer() ? serverMediaUrl(path) : path;
+  if (serverStore) return serverStore.mediaUrl(path);
+  try {
+    return serverMediaUrl(path);
+  } catch {
+    return path;
+  }
 }
 
 /** 클립보드·끌어놓기에서 이미지 파일만 고른다. */
@@ -34,32 +40,59 @@ export function imageFiles(list: FileList | readonly File[] | null | undefined):
   return [...(list ?? [])].filter((file) => file.type.startsWith("image/"));
 }
 
-/** 올리기 — 형식·크기·개수를 먼저 보고 하나씩 보낸다. 항목 갱신은 응답이 아니라 `objectives:objective` 사건으로 들어온다. */
+/** 올리기 — 형식·크기·개수를 먼저 보고 하나씩 보낸다. 시작 서버에 묶어 전환 중에도 끝까지 올리고, 항목 갱신은 `objectives:objective` 사건으로 들어온다. */
 export function useAttachmentUpload(objective: Objective, t: T) {
+  const activeServer = useOptionalActiveServerStore();
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(0);
-  const upload = useCallback(async (files: readonly File[]) => {
+  const mountedRef = useRef(true);
+  const activeServerRef = useRef(activeServer);
+  const objectiveIdRef = useRef(objective.id);
+  activeServerRef.current = activeServer;
+  objectiveIdRef.current = objective.id;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
     setError(null);
+    setSending(0);
+  }, [activeServer, objective.id]);
+
+  const upload = useCallback(async (files: readonly File[]) => {
+    const originatingServer = activeServer;
+    const targetObjectiveId = objective.id;
+    const isStillViewingOrigin = () =>
+      mountedRef.current
+      && activeServerRef.current === originatingServer
+      && objectiveIdRef.current === targetObjectiveId;
+    if (isStillViewingOrigin()) setError(null);
     let room = MAX_COUNT - (objective.attachments?.length ?? 0);
     for (const file of files) {
-      if (!TYPES.has(file.type)) { setError(t("objectives.att.errType", { name: file.name })); continue; }
-      if (file.size > MAX_BYTES) { setError(t("objectives.att.errSize", { name: file.name })); continue; }
-      if (room <= 0) { setError(t("objectives.att.errCount")); break; }
+      if (!TYPES.has(file.type)) { if (isStillViewingOrigin()) setError(t("objectives.att.errType", { name: file.name })); continue; }
+      if (file.size > MAX_BYTES) { if (isStillViewingOrigin()) setError(t("objectives.att.errSize", { name: file.name })); continue; }
+      if (room <= 0) { if (isStillViewingOrigin()) setError(t("objectives.att.errCount")); break; }
       room -= 1;
-      setSending((value) => value + 1);
+      if (isStillViewingOrigin()) setSending((value) => value + 1);
       try {
-        const response = await serverRequest(`/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(objective.id)}&name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": file.type }, body: file });
-        if (!response.ok) {
+        const path = `/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(targetObjectiveId)}&name=${encodeURIComponent(file.name)}`;
+        const init: RequestInit = { method: "POST", headers: { "Content-Type": file.type }, body: file };
+        const response = originatingServer
+          ? await originatingServer.request(path, init)
+          : await serverRequest(path, init);
+        if (!response.ok && isStillViewingOrigin()) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code === "attachment_type" ? t("objectives.att.errType", { name: file.name }) : code === "attachment_too_large" ? t("objectives.att.errSize", { name: file.name }) : code === "too_many_attachments" ? t("objectives.att.errCount") : t("objectives.att.errFailed", { name: file.name, code }));
         }
       } catch (error) {
         if (isConnectionSwitchedError(error)) break;
-        setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
+        if (isStillViewingOrigin()) setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
       }
-      finally { setSending((value) => value - 1); }
+      finally { if (isStillViewingOrigin()) setSending((value) => Math.max(0, value - 1)); }
     }
-  }, [objective.attachments?.length, objective.id, t]);
+  }, [activeServer, objective.attachments?.length, objective.id, t]);
   return { upload, error, sending };
 }
 
@@ -122,6 +155,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
   readonly onRemove: (attachment: ObjectiveAttachment) => void;
 }) {
   // 크게 보기는 결과물 창의 「브리핑」 모드가 맡는다. 썸네일 단추가 창을 연 주인이어서 닫으면 그 썸네일로 초점이 돌아간다.
+  const activeServer = useOptionalActiveServerStore();
   const thumbRefs = useRef(new Map<string, HTMLButtonElement>());
   const attachments = objective.attachments ?? [];
   const label = (attachment: ObjectiveAttachment) => t("objectives.att.label", { n: attachment.n });
@@ -133,7 +167,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
           {attachments.map((attachment) => (
             <div key={attachment.id} className="objectives-att-thumb">
               <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentWindow(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null)}>
-                <img src={resolveAttachmentImageSrc(objective.id, attachment.id)} alt="" loading="lazy" draggable={false} />
+                <img src={resolveAttachmentImageSrc(objective.id, attachment.id, activeServer)} alt="" loading="lazy" draggable={false} />
               </button>
               <span className="objectives-att-n" aria-hidden="true">{attachment.n}</span>
               {touchable ? <button type="button" className="objectives-att-x" aria-label={t("objectives.att.remove", { label: label(attachment) })} title={t("objectives.att.remove", { label: label(attachment) })} onClick={() => onRemove(attachment)}><CloseGlyph /></button> : null}

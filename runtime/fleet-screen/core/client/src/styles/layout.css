@@ -578,74 +578,17 @@ html[data-titlebar-trailing="true"] .update-outcome {
   display: none;
 }
 
-.screen-server-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding-top: calc(var(--space-1) + var(--m-safe-top, var(--fleet-shell-inset-top, env(safe-area-inset-top, 0px))));
-  padding-bottom: var(--space-1);
-  padding-left: calc(var(--space-2) + var(--titlebar-leading-width, 0px) + var(--m-safe-left, var(--fleet-shell-inset-left, env(safe-area-inset-left, 0px))));
-  padding-right: calc(var(--space-2) + var(--titlebar-trailing-width, 0px) + var(--m-safe-right, var(--fleet-shell-inset-right, env(safe-area-inset-right, 0px))));
-  border-bottom: 1px solid var(--hairline);
-  background: var(--surface-chrome);
-  overflow-x: auto;
-  flex: none;
-}
-
-/* 서버 전환 바가 맨 위에서 상단 안전 영역을 이미 소비했으므로,
-   그 아래 본문(`.mobile-frame-head`·모바일 메뉴·배너·전체 시트)이 `--m-safe-top`을 두 번 띄우지 않게 0으로 접는다.
-   M2에서 서버 전환이 모바일 프레임 머리로 통합되면 이 보정은 함께 걷는다. */
-.screen-root-frame[data-has-server-bar="true"] > .screen-root-body {
-  --m-safe-top: 0px;
-}
-
-:root[data-view-mode="mobile"] .screen-root-frame[data-has-server-bar="true"] > .screen-root-body {
-  --m-fade-top: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--m-bg) 90%, transparent) 0,
-    color-mix(in srgb, var(--m-bg) 80%, transparent) 0px,
-    color-mix(in srgb, var(--m-bg) 52%, transparent) 30px,
-    color-mix(in srgb, var(--m-bg) 20%, transparent) 58px,
-    transparent 84px
-  );
-}
-
-.screen-server-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xs);
-  background: var(--surface-panel);
-  color: var(--text-primary);
-  font-size: var(--t-xs);
-}
-
-.screen-server-chip.is-active {
-  border-color: var(--hairline-strong);
-  background: var(--control-wash);
-}
-
-.screen-server-chip-main {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 4px 8px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
 .screen-server-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   width: 20px;
   height: 20px;
-  border-radius: var(--radius-xs);
-  font-size: var(--t-xs);
+  border-radius: 6px;
+  font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
   background: var(--control-wash);
   color: var(--text-primary);
 }
@@ -660,23 +603,46 @@ html[data-titlebar-trailing="true"] .update-outcome {
   border-radius: var(--radius-md);
   font-size: var(--t-md);
   font-weight: var(--weight-bold);
+}
+
+.screen-brand-badge {
   background: var(--control-wash);
   color: var(--text-primary);
 }
 
-.screen-server-copy {
+.screen-server-mark[data-tone="crimson"] { background: color-mix(in oklch, var(--mongle-crimson) 20%, transparent); color: var(--mongle-crimson); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-crimson) 32%, transparent); }
+.screen-server-mark[data-tone="amber"] { background: color-mix(in oklch, var(--mongle-amber) 20%, transparent); color: var(--mongle-amber); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 32%, transparent); }
+.screen-server-mark[data-tone="moss"] { background: color-mix(in oklch, var(--mongle-moss) 20%, transparent); color: var(--mongle-moss); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-moss) 32%, transparent); }
+.screen-server-mark[data-tone="teal"] { background: color-mix(in oklch, var(--mongle-teal) 20%, transparent); color: var(--mongle-teal); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-teal) 32%, transparent); }
+.screen-server-mark[data-tone="cerulean"] { background: color-mix(in oklch, var(--mongle-cerulean) 20%, transparent); color: var(--mongle-cerulean); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-cerulean) 32%, transparent); }
+.screen-server-mark[data-tone="indigo"] { background: color-mix(in oklch, var(--mongle-indigo) 20%, transparent); color: var(--mongle-indigo); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-indigo) 32%, transparent); }
+.screen-server-mark[data-tone="plum"] { background: color-mix(in oklch, var(--mongle-plum) 20%, transparent); color: var(--mongle-plum); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-plum) 32%, transparent); }
+.screen-server-mark[data-tone="rose"] { background: color-mix(in oklch, var(--mongle-rose) 20%, transparent); color: var(--mongle-rose); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--mongle-rose) 32%, transparent); }
+
+.screen-attention-pill {
   display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  line-height: 1.2;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-hover);
+  color: var(--text-primary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
-.screen-server-detail {
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
+.screen-attention-pill.is-urgent {
+  background: color-mix(in oklch, var(--warn-ink) 18%, transparent);
+  color: var(--warn-ink);
 }
 
 .screen-server-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -688,6 +654,69 @@ html[data-titlebar-trailing="true"] .update-outcome {
 .screen-server-dot[data-status="connecting"] { background: var(--warn); }
 .screen-server-dot[data-status="unauthorized"],
 .screen-server-dot[data-status="incompatible"] { background: var(--coral); }
+
+.screen-status-switcher {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+  text-align: left;
+}
+
+.screen-status-switcher-title {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
+
+.screen-status-switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.screen-status-switch-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-capsule, var(--ink-abyss));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.screen-status-switch-btn:hover,
+.screen-status-switch-btn:focus-visible {
+  background: var(--wash-hover);
+  border-color: var(--hairline-strong);
+  outline: none;
+}
+
+.screen-status-switch-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+
+.screen-status-switch-status {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+}
 
 .screen-server-reopen-btn,
 .screen-server-btn {

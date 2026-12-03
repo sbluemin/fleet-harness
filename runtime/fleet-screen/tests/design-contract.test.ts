@@ -1169,10 +1169,10 @@ describe("Console core design contract", () => {
     expect(components).not.toMatch(/(^|\n)\.side-bar-row-fold/);
     // 활동 전이 추적은 사이드바와 무관하게 앱 수명에 묶인다 — 출발·도착 표식은 전이 순간에만 붙는다.
     expect(app).toContain("useEffect(() => subscribeObjectiveActivityTracking(), []);");
-    expect(idleArrival).toContain("let idleArrivalIds = new Set<string>();");
+    expect(idleArrival).toContain("idleArrivalIds: new Set(),");
     expect(idleArrival).toContain("export function subscribeIdleArrival(");
-    expect(sideBarStore).toContain("let previousActivityById = new Map<string, SideBarStatus>();");
-    expect(sideBarStore).toContain("let baselinedLiveActivityIds = new Set<string>();");
+    expect(sideBarStore).toContain("previousActivityById: new Map(),");
+    expect(sideBarStore).toContain("baselinedLiveActivityIds: new Set(),");
     expect(sideBarStore).not.toContain("idleUnseenIds");
     // 마크 축과 표시 활동 축은 갈라진 채로 각자의 자리에 실린다 — 하나로 합치면 색이 칸을 따라간다.
     expect(activity).toContain('return activity === "idle" && idleArrivalIds.has(objectiveId) ? "unseen" : activity;');
@@ -1350,8 +1350,6 @@ describe("Console core design contract", () => {
     for (const selector of [
       ".whatsnew-card",
       ".commissioning-card",
-      ".control-curtain-card",
-      ".control-reclaimed-card",
       ".directory-browser-card",
       ".add-host-card",
     ]) paintsPopoverFace(components, selector, "--dialog-face");
@@ -1359,6 +1357,10 @@ describe("Console core design contract", () => {
     expect(layout).not.toContain(".command-band-menu");
     // Activity Rail의 설정 메뉴는 해체됐다 — 레일에는 포털 팝업 재질이 더는 없다.
     expect(source("styles/rail.css")).not.toContain(".right-rail-menu");
+    // 원격 제어 커튼·반납 막대·종료 안내는 계약 v0.46 §8로 퇴역했다.
+    expect(components).not.toContain(".control-curtain");
+    expect(components).not.toContain(".control-bar");
+    expect(components).not.toContain(".control-reclaimed");
   });
 
   it("pins one popover size grammar and outline-free keyboard focus", () => {
@@ -2287,7 +2289,7 @@ describe("Console core design contract", () => {
     expect(dialog).toContain("settings.remote.hosts.addPlaceholder");
     expect(dialog).toContain("addRemoteHost");
 
-    // 포털이 아니면 팝업이 자기 자신을 inert로 만든다(control-curtain과 같은 계약).
+    // 포털이 아니면 팝업이 자기 자신을 inert로 만든다.
     expect(dialog).toContain("createPortal");
     expect(dialog).toContain('aria-modal="true"');
     expect(dialog).toContain("shell.inert = true");

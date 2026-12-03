@@ -6,8 +6,9 @@ import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client
 import { getState as getConsoleState, setActiveTheme, subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
+import { hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 
 export const GLOBAL_SETTINGS_RETAIN_KEY = "settings:global";
 
@@ -117,7 +118,11 @@ function disposeGlobalSettingsBucket(bucket: GlobalSettingsBucket): void {
 }
 
 const activeListeners = new Set<Listener>();
-const unboundBucket = createGlobalSettingsBucket();
+const buckets = createServerBucket<GlobalSettingsBucket>({
+  key: GLOBAL_SETTINGS_RETAIN_KEY,
+  create: () => createGlobalSettingsBucket(),
+  dispose: disposeGlobalSettingsBucket,
+});
 let lastSyncedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
 
@@ -126,7 +131,7 @@ function ensureConsoleSwitchWatcher(): void {
   consoleWatcherInstalled = true;
   try {
     subscribeConsoleStore(() => {
-      const active = getTransitionalServer();
+      const active = getActiveServer();
       if (active !== lastSyncedServer) {
         notifyGlobalSettingsActiveServerChanged();
       }
@@ -138,19 +143,12 @@ function ensureConsoleSwitchWatcher(): void {
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: GlobalSettingsBucket; readonly server: ServerStore | null } {
   ensureConsoleSwitchWatcher();
-  const server = target === undefined ? getTransitionalServer() : target;
-  if (!server) return { bucket: unboundBucket, server: null };
-  const bucket = server.retain(
-    GLOBAL_SETTINGS_RETAIN_KEY,
-    createGlobalSettingsBucket,
-    disposeGlobalSettingsBucket,
-  );
-  return { bucket, server };
+  return buckets.resolve(target);
 }
 
 /** 활성 서버 전환 시 새 서버의 전역 설정(글꼴·단축키·테마)을 문서에 즉시 반영하고 구독자를 깨운다. */
 export function notifyGlobalSettingsActiveServerChanged(): void {
-  const active = getTransitionalServer();
+  const active = getActiveServer();
   lastSyncedServer = active;
   const { bucket } = resolveBucket(active);
   applyDocumentSettings(bucket.snapshot.state);
@@ -160,7 +158,7 @@ export function notifyGlobalSettingsActiveServerChanged(): void {
 export function useGlobalSettingsStore(): GlobalSettingsStoreState {
   const contextServer = useOptionalActiveServerStore();
   useEffect(() => {
-    const active = contextServer ?? getTransitionalServer();
+    const active = contextServer ?? getActiveServer();
     if (active !== lastSyncedServer) {
       notifyGlobalSettingsActiveServerChanged();
     }
@@ -212,8 +210,15 @@ export function isSavingGlobalSettingsField(field: GlobalSettingsField): boolean
   return resolveBucket().bucket.savingFields.has(field);
 }
 
-export function subscribe(listener: Listener): () => void {
+export function subscribe(listener: Listener, targetServer?: ServerStore | null): () => void {
   ensureConsoleSwitchWatcher();
+  if (targetServer) {
+    const { bucket } = resolveBucket(targetServer);
+    bucket.listeners.add(listener);
+    return () => {
+      bucket.listeners.delete(listener);
+    };
+  }
   activeListeners.add(listener);
   return () => {
     activeListeners.delete(listener);
@@ -239,8 +244,12 @@ export async function loadGlobalSettings(signal?: AbortSignal): Promise<void> {
   }
 }
 
-export async function setGlobalSettingsField<Field extends GlobalSettingsField>(field: Field, value: GlobalSettingsState[Field]): Promise<boolean> {
-  const { bucket, server } = resolveBucket();
+export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
+  field: Field,
+  value: GlobalSettingsState[Field],
+  targetServer?: ServerStore | null,
+): Promise<boolean> {
+  const { bucket, server } = resolveBucket(targetServer);
   // 같은 필드에 대한 겹친 저장만 막는다. 다른 필드는 서로를 기다릴 이유가 없고, 기다리게 하면
   // 그 사이 눌린 설정이 아무 말 없이 버려진다.
   if (bucket.disposed || bucket.savingFields.has(field)) return false;
@@ -252,7 +261,7 @@ export async function setGlobalSettingsField<Field extends GlobalSettingsField>(
   bucket.failedFields.delete(field);
   setBucketSnapshot(bucket, server, { state: optimisticState, loading: false, error: currentError(bucket) });
   try {
-    const result = await updateGlobalSettings({ [field]: value });
+    const result = await updateGlobalSettings({ [field]: value }, undefined, server);
     if (bucket.disposed) return false;
     bucket.savingFields.delete(field);
     // 서버 응답을 통째로 덮으면 그 사이 낙관적으로 반영된 다른 필드가 되감긴다. 이 요청이
@@ -292,7 +301,7 @@ function setBucketSnapshot(
 ): void {
   if (bucket.disposed) return;
   bucket.snapshot = { ...bucket.snapshot, ...patch, savingFields: new Set(bucket.savingFields) };
-  const isActive = server === getTransitionalServer();
+  const isActive = server === getActiveServer();
   if (isActive) {
     lastSyncedServer = server;
     // 단축키·글꼴·테마는 활성 서버의 설정일 때만 문서에 반영한다 — 비활성 서버의 늦은 저장이

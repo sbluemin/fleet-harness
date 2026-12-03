@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
+import { getT } from "../core/client/src/i18n/index.js";
+import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
+import { pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
 import { getServerConsoleState, getState, openKeyboardShortcuts, setState } from "../core/client/src/integration/store.js";
@@ -23,6 +27,11 @@ import {
   resetServerBootState,
   runServerBootHooks,
 } from "../core/client/src/runtime/server-boot.js";
+import {
+  createServerBucket,
+  getActiveServer,
+  subscribeActiveServer,
+} from "../core/client/src/runtime/server-bucket.js";
 import { ConnectionSwitchedError, createServerStore } from "../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
 import {
@@ -65,7 +74,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
-      controlReclaimed: null,
       connection: "connecting",
       connectionLostAt: null,
     });
@@ -166,7 +174,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath.startsWith("/api/v1/updates/release-notes")) {
           return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }), { status: 200 });
         }
-        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [] }), { status: 200 });
+        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [], providers: {} }), { status: 200 });
       },
     });
 
@@ -246,10 +254,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
 
-      // Click Closed Beta chip in server bar
-      const closedBetaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Closed Beta"));
-      expect(closedBetaBtn).not.toBeUndefined();
+      // Click Closed Beta switch button in M2 formal Wide sidebar section
+      const closedBetaBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-closed-b"]');
+      expect(closedBetaBtn).not.toBeNull();
       act(() => { closedBetaBtn!.click(); });
 
       // Advance 10 full seconds (past the 6s cold-start status recheck timer too!)
@@ -272,10 +279,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(root.querySelector(".screen-add-notice")).toBeNull();
       expect(root.querySelector(".screen-readonly-notice")).toBeNull();
 
-      // Switching back to Open Alpha restores its retained records immediately without reopening core:sse
-      const openAlphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Open Alpha"));
-      expect(openAlphaBtn).not.toBeUndefined();
+      // Switching back to Open Alpha via the StoppedConnectionCard server switcher restores retained records immediately without reopening core:sse
+      const openAlphaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-open"]');
+      expect(openAlphaBtn).not.toBeNull();
       act(() => { openAlphaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(connA.openStreams.get("/api/v1/objectives/events")).toBe(alphaObjectivesStream);
@@ -432,10 +438,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         (error: unknown) => ({ ok: false as const, error }),
       );
 
-      // Switch Alpha -> Beta BEFORE Alpha's boot snapshots and deferred body resolve
-      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Clean Beta"));
-      expect(betaBtn).not.toBeUndefined();
+      // Switch Alpha -> Beta via M2 formal Wide sidebar BEFORE Alpha's boot snapshots and deferred body resolve
+      const betaBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-late-b"]');
+      expect(betaBtn).not.toBeNull();
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       const storeB = getTransitionalServer()!;
@@ -626,6 +631,20 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       });
       expect(getState().objectiveRecordSearchOpen).toBe(false);
 
+      // Transition to closed while link banner is offline -> banner keeps status text but hides duplicate ReconnectButton (strictly 1 Reconnect button on screen)
+      act(() => {
+        setState({ connection: "offline", connectionLostAt: Date.now() - 15_000 });
+        connA.status.set("closed");
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      const linkBanner = root.querySelector<HTMLElement>(".console-link-banner");
+      expect(linkBanner).not.toBeNull();
+      expect(linkBanner!.querySelectorAll("button").length).toBe(0);
+      const allReconnectButtons = [...root.querySelectorAll<HTMLButtonElement>("button")]
+        .filter((btn) => btn.textContent?.trim() === "Reconnect");
+      expect(allReconnectButtons.length).toBe(1);
+      expect(root.querySelector(".screen-stop-overlay")?.contains(allReconnectButtons[0]!)).toBe(true);
+
       // Transition unauthorized -> connecting keeps overlay visible with disabled connecting button, then open lifts it
       act(() => { connA.status.set("connecting"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
@@ -633,10 +652,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(connectingOverlay?.getAttribute("data-screen-state")).toBe("connecting");
       expect(connectingOverlay?.querySelector<HTMLButtonElement>("button:disabled")).not.toBeNull();
 
-      // Server switcher bar sits outside the overlay and stays clickable to jump straight to Beta
-      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Overlay Beta"));
-      expect(betaBtn).not.toBeUndefined();
+      // In-card server switcher sits inside the StoppedConnectionOverlay above inert App and stays clickable to jump straight to Beta
+      const betaBtn = root.querySelector<HTMLButtonElement>('.screen-status-switch-btn[data-server-id="srv-ov-b"]');
+      expect(betaBtn).not.toBeNull();
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();
@@ -791,7 +809,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath.startsWith("/api/v1/updates/release-notes")) {
           return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }), { status: 200 });
         }
-        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [] }), { status: 200 });
+        return new Response(JSON.stringify({ entries: [], hasMore: false, requests: [], plugins: [], providers: {} }), { status: 200 });
       },
     });
 
@@ -857,13 +875,23 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toContain("obj-alpha-secret");
 
-      // Switch to unvisited Server B -> URL immediately moves to B's home (/console/objectives, clean query)
-      const betaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Route Beta"));
-      expect(betaBtn).not.toBeUndefined();
-      act(() => { betaBtn!.click(); });
+      // Switch via M2 Mobile ConsoleSheet (uses visible [data-mobile-console-switcher] pill/card on Home & Settings, or ConsoleSheet directly when deep-linked)
+      const pickServerInSheet = async (serverId: string, expectVisibleTrigger: boolean) => {
+        const trigger = root.querySelector<HTMLButtonElement>("[data-mobile-console-switcher]");
+        if (expectVisibleTrigger) {
+          expect(trigger).not.toBeNull();
+          act(() => { trigger!.click(); });
+        } else {
+          act(() => { pushMobileSheet({ kind: "console" }); });
+        }
+        await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+        const rowBtn = root.querySelector<HTMLButtonElement>(`[data-server-id="${serverId}"] .mobile-sheet-row-main`);
+        expect(rowBtn).not.toBeNull();
+        act(() => { rowBtn!.click(); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(450); });
+      };
 
-      // Synchronously right after switch (before async timers): URL is already clean home for B!
+      await pickServerInSheet("srv-route-b", false);
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toBe("");
 
@@ -886,24 +914,41 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(resetErrors.length).toBeGreaterThanOrEqual(2);
       expect(resetErrors.every((err) => isNoActiveConnectionError(err))).toBe(true);
 
+      // Verify MobileHome (.mobile-home-console) and MobileSettingsPage (.mobile-console-card) both expose
+      // [data-mobile-console-switcher] for compat/mobile-legacy and open ConsoleSheet when clicked
+      const homePill = root.querySelector<HTMLButtonElement>(".mobile-home-console[data-mobile-console-switcher]");
+      expect(homePill).not.toBeNull();
+      act(() => { homePill!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(root.querySelector('[data-server-id="srv-route-a"] .mobile-sheet-row-main')).not.toBeNull();
+      act(() => { root.querySelector<HTMLButtonElement>(".mobile-sheet-close")?.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
+      act(() => { navigateConsoleRoute("/settings", ""); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      const settingsCard = root.querySelector<HTMLButtonElement>(".mobile-console-card[data-mobile-console-switcher]");
+      expect(settingsCard).not.toBeNull();
+      act(() => { settingsCard!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(root.querySelector('[data-server-id="srv-route-b"] .mobile-sheet-row-main')).not.toBeNull();
+      act(() => { root.querySelector<HTMLButtonElement>(".mobile-sheet-close")?.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
       // Navigate Server B to /settings?section=advanced
       act(() => { navigateConsoleRoute("/settings", "?section=advanced"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(window.location.pathname).toBe("/console/settings");
       expect(window.location.search).toBe("?section=advanced");
 
-      // Return to Server A -> restores A's saved route (including A's query params)
-      const alphaBtn = [...root.querySelectorAll<HTMLButtonElement>(".screen-server-chip-main")]
-        .find((btn) => btn.textContent?.includes("Route Alpha"));
-      expect(alphaBtn).not.toBeUndefined();
-      act(() => { alphaBtn!.click(); });
+      // Return to Server A via ConsoleSheet -> restores A's saved route (including A's query params)
+      await pickServerInSheet("srv-route-a", false);
       expect(window.location.pathname).toBe("/console/objectives");
       expect(window.location.search).toContain("obj-alpha-secret");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       expect(root.querySelector(".console-shell")).toBe(initialShell);
 
       // Switch back to Server B -> restores B's saved /settings?section=advanced route
-      act(() => { betaBtn!.click(); });
+      await pickServerInSheet("srv-route-b", false);
       expect(window.location.pathname).toBe("/console/settings");
       expect(window.location.search).toBe("?section=advanced");
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
@@ -989,5 +1034,293 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     storeB.dispose();
     storeC.dispose();
     storage.dispose();
+  });
+
+  it("delivers current active server immediately to late-imported modules and isolates createServerBucket writes without shadow variables", async () => {
+    const okJson = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+    const makeConn = (id: string, kind: "home" | "remote", label: string, status: "open" | "closed") => createFakeServerConnection({
+      id,
+      kind,
+      label,
+      status,
+      onRequest: (reqPath) => {
+        if (reqPath === "/api/v1/settings/global") {
+          return okJson({
+            consolePortMode: "dynamic",
+            consoleStaticPort: null,
+            seenFeatureTours: ["commissioning"],
+            theme: "dark",
+            language: "en",
+          });
+        }
+        if (reqPath === "/api/v1/commodore/list") return okJson({ commodores: [], order: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return okJson({ groups: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records")) return okJson({ objectiveRecords: [] });
+        return okJson({ entries: [], hasMore: false, requests: [], plugins: [], marketplaces: [], providers: {} });
+      },
+    });
+    const connA = makeConn("srv-late-a", "home", "Late A", "open");
+    const connB = makeConn("srv-late-b", "remote", "Late B", "closed");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    const prevRangeRect = Range.prototype.getBoundingClientRect;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+
+    try {
+      // 1) Boot mountScreen FIRST (before any lazy-imported module registers)
+      await act(async () => {
+        activeHandle = mountScreen(root, bundle.slots);
+        await Promise.resolve();
+      });
+
+      // 2) Simulate a module dynamically imported AFTER mountScreen bound srv-late-a (no server switch!)
+      const immediateEvents: string[] = [];
+      const deferredEvents: string[] = [];
+      const disposedIds: string[] = [];
+
+      const offImmediate = subscribeActiveServer((store, reason, previous) => {
+        immediateEvents.push(`${store?.id ?? "null"}:${reason}:${previous?.id ?? "null"}`);
+      });
+      const offDeferred = subscribeActiveServer((store, reason, previous) => {
+        deferredEvents.push(`${store?.id ?? "null"}:${reason}:${previous?.id ?? "null"}`);
+      }, { immediate: false });
+
+      // Immediate default notifies synchronously on registration with current active server
+      expect(immediateEvents).toEqual(["srv-late-a:initial:null"]);
+      expect(deferredEvents).toEqual([]);
+
+      // createServerBucket reads active server directly (no module shadow variable) and writes to srv-late-a, NOT unbound
+      const lateBucket = createServerBucket({
+        key: "test:late-import-clicks",
+        create: (server) => ({ serverId: server?.id ?? "unbound", clicked: false }),
+        dispose: (b) => { disposedIds.push(b.serverId); },
+      });
+
+      const activeA = lateBucket.activeServer();
+      expect(activeA?.id).toBe("srv-late-a");
+      expect(lateBucket.peek(activeA)).toBeUndefined();
+
+      // Non-React setter on single server writes into srv-late-a bucket, leaving unbound untouched
+      const resolved = lateBucket.resolve();
+      expect(resolved.server).toBe(activeA);
+      resolved.bucket.clicked = true;
+      expect(lateBucket.unbound.clicked).toBe(false);
+      expect(lateBucket.current().clicked).toBe(true);
+      expect(lateBucket.forServer(activeA!).clicked).toBe(true);
+      expect(lateBucket.peek(activeA)?.clicked).toBe(true);
+
+      // React component using bucket.useActive() sees the exact same srv-late-a bucket on a single server without switching
+      const readerHost = document.createElement("div");
+      document.body.appendChild(readerHost);
+      const readerRoot = createRoot(readerHost);
+      const LateReader = () => {
+        const b = lateBucket.useActive();
+        return <output data-late-read={`${b.serverId}:${String(b.clicked)}`} />;
+      };
+      try {
+        act(() => { readerRoot.render(<LateReader />); });
+        expect(readerHost.querySelector("output")?.getAttribute("data-late-read")).toBe("srv-late-a:true");
+      } finally {
+        act(() => { readerRoot.unmount(); });
+        readerHost.remove();
+      }
+
+      // ConsoleClientCapabilities.servers exposes active(), get(), all(), subscribeActive
+      const caps = createClientCapabilities();
+      expect(caps.servers.active()?.id).toBe("srv-late-a");
+      expect(caps.servers.get("srv-late-b")?.id).toBe("srv-late-b");
+      expect(caps.servers.all().map((s) => s.id)).toEqual(["srv-late-a", "srv-late-b"]);
+
+      // 3) During connection switch reset window, active() is suspended to null; afterwards switch delivers (next, "switch", prev)
+      const activeSeenDuringReset: Array<string | null> = [];
+      const unregisterReset = registerConnectionSwitchReset("test:late-import-reset-check", () => {
+        activeSeenDuringReset.push(getActiveServer()?.id ?? null);
+      });
+
+      try {
+        const switchBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-late-b"]');
+        expect(switchBtn).not.toBeNull();
+        await act(async () => {
+          switchBtn!.click();
+          await Promise.resolve();
+        });
+
+        expect(activeSeenDuringReset).toEqual([null]);
+        expect(immediateEvents).toEqual([
+          "srv-late-a:initial:null",
+          "srv-late-b:switch:srv-late-a",
+        ]);
+        expect(deferredEvents).toEqual(["srv-late-b:switch:srv-late-a"]);
+
+        // srv-late-b gets its own fresh bucket while srv-late-a preserves clicked=true
+        expect(lateBucket.current().clicked).toBe(false);
+        expect(lateBucket.forServer(activeA!).clicked).toBe(true);
+
+        // Reopening closed srv-late-b emits "reopened" once, and open <-> reconnecting does not churn
+        act(() => {
+          connB.status.set("open");
+          connB.status.set("reconnecting");
+          connB.status.set("open");
+        });
+        expect(immediateEvents).toEqual([
+          "srv-late-a:initial:null",
+          "srv-late-b:switch:srv-late-a",
+          "srv-late-b:reopened:srv-late-b",
+        ]);
+      } finally {
+        unregisterReset();
+        offImmediate();
+        offDeferred();
+      }
+
+      // 4) Unmount disposes retained server buckets and resets active server to null
+      act(() => {
+        activeHandle!.unmount();
+        activeHandle = null;
+      });
+      expect(getActiveServer()).toBeNull();
+      expect(disposedIds).toEqual(expect.arrayContaining(["srv-late-a", "srv-late-b"]));
+    } finally {
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
+  });
+
+  it("preserves canary wording keys verbatim while enforcing console-only wording (zero '서버'/'server') in new multi-console copy and add-dialog lede split", async () => {
+    const tKo = getT("ko");
+    const tEn = getT("en");
+
+    // 1) Canary keys remain verbatim in both ko and en (1-console parity)
+    expect(tKo("mobile.sheet.console.title")).toBe("Console");
+    expect(tEn("mobile.sheet.console.title")).toBe("Console");
+    expect(tKo("settings.remote.tab.connect")).toBe("다른 Console에 접속");
+    expect(tEn("settings.remote.tab.connect")).toBe("Connect to other consoles");
+    expect(tKo("chrome.hosts.add")).toBe("콘솔 추가...");
+    expect(tEn("chrome.hosts.add")).toBe("Add console...");
+    expect(tKo("chrome.hosts.addTitle")).toBe("콘솔 추가");
+    expect(tEn("chrome.hosts.addTitle")).toBe("Add a console");
+    expect(tKo("chrome.hosts.addLede")).toBe("다른 Fleet Console의 액세스 링크를 붙여넣어 주세요. 브라우저는 인증서를 대조할 수 없어서 Fleet Console 앱에서만 열려요.");
+    expect(tEn("chrome.hosts.addLede")).toBe("Paste an access link from another Fleet Console. Opening one needs the Fleet Console app; a browser cannot check its certificate.");
+    expect(tKo("settings.remote.hosts.title")).toBe("다른 콘솔");
+    expect(tEn("settings.remote.hosts.title")).toBe("Other consoles");
+
+    // 2) Every new M1/M2 screen.ts message uses 콘솔/console (0 occurrences of '서버' or 'server')
+    for (const [key, value] of Object.entries(screenKo)) {
+      expect(value, `screenKo[${key}] must not contain '서버'`).not.toContain("서버");
+    }
+    for (const [key, value] of Object.entries(screenEn)) {
+      expect(value, `screenEn[${key}] must not contain 'server'`).not.toMatch(/\bservers?\b/i);
+    }
+    expect(tKo("screen.servers.addManaged")).toBe("이 기기 콘솔 추가");
+    expect(tEn("screen.servers.addManaged")).toBe("Add local console");
+    expect(tKo("screen.servers.otherServerBadge", { count: "4" })).toBe("다른 콘솔에 확인할 일 4개");
+    expect(tEn("screen.servers.otherServerBadge", { count: "4" })).toBe("Other consoles: 4 need attention");
+
+    // 3) Wide 2+ console sidebar uses chrome.hosts.add ('콘솔 추가...') and opens AddHostDialog with screen.addDialog.lede when manage !== null
+    const okJson = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+    const makeConn = (id: string, kind: "home" | "remote", label: string) => createFakeServerConnection({
+      id,
+      kind,
+      label,
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath === "/api/v1/settings/global") {
+          return okJson({ consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: ["commissioning"], theme: "dark", language: "ko" });
+        }
+        if (reqPath === "/api/v1/commodore/list") return okJson({ commodores: [], order: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return okJson({ groups: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records")) return okJson({ objectiveRecords: [] });
+        return okJson({ entries: [], hasMore: false, requests: [], plugins: [], marketplaces: [], providers: {} });
+      },
+    });
+    const connA = makeConn("srv-word-a", "home", "집 Mac Studio");
+    const connB = makeConn("srv-word-b", "remote", "연구실 서버");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      withManage: true,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    const prevRangeRect = Range.prototype.getBoundingClientRect;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+
+    try {
+      await act(async () => {
+        activeHandle = mountScreen(root, bundle.slots);
+        await Promise.resolve();
+      });
+      const addRowBtn = root.querySelector<HTMLButtonElement>(".side-server-add-row");
+      expect(addRowBtn?.textContent?.trim()).toBe("콘솔 추가...");
+      act(() => { addRowBtn!.click(); });
+      await act(async () => { await Promise.resolve(); });
+      const dialog = document.body.querySelector<HTMLElement>(".add-host-card");
+      expect(dialog).not.toBeNull();
+      expect(dialog!.querySelector(".add-host-lede")?.textContent).toBe("다른 Fleet Console의 액세스 링크를 붙여넣어 연결해요.");
+      expect(dialog!.textContent).not.toContain("브라우저는 인증서를 대조할 수 없어서");
+      act(() => { dialog!.querySelector<HTMLButtonElement>(".add-host-close")?.click(); });
+    } finally {
+      if (activeHandle) {
+        const handle = activeHandle;
+        activeHandle = null;
+        act(() => { handle.unmount(); });
+      }
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
   });
 });

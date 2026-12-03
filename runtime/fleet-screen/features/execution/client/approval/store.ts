@@ -1,12 +1,18 @@
 import { APPROVAL_ANSWER_ROUTE, APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE, APPROVAL_NOTICE_CHANNEL, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
 import { subscribeConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 전역 승인 목록. 스냅숏은 대기만 담고, 끝난 요청은 `approval:notice` 한 번으로만 알린다.
  * 새 요청은 낭독 문구만 올리고 초점은 옮기지 않는다.
+ * 서버별 `ServerStore.retain("execution:approvals")`로 분리되어 A의 대기 목록·이미 본 요청(`seen`)이
+ * B와 섞이지 않고 복귀 시 즉시 복원된다(일시 팝오버 `open`·`toasts`만 전환 시 닫음).
  */
+
+export const APPROVALS_RETAIN_KEY = "execution:approvals";
 
 export interface ApprovalItem {
   readonly id: string;
@@ -23,29 +29,98 @@ export interface ApprovalToast {
   readonly type: string;
 }
 
-const listeners = new Set<() => void>();
-let items: readonly ApprovalItem[] = [];
-let tick = 0;
-let open = false;
-let toasts: readonly ApprovalToast[] = [];
-let announce = "";
-let seen: ReadonlySet<string> | null = null;
-/** 첫 스냅숏 이후에 새로 생긴 대기 id마다 1씩. 첫 로드에 이미 있던 요청은 세지 않는다. */
-let arrival = 0;
-let installed = false;
-let switchGeneration = 0;
-const toastTimers = new Set<ReturnType<typeof setTimeout>>();
+interface ApprovalBucket {
+  items: readonly ApprovalItem[];
+  open: boolean;
+  toasts: readonly ApprovalToast[];
+  announce: string;
+  seen: ReadonlySet<string> | null;
+  /** 첫 스냅숏 이후에 새로 생긴 대기 id마다 1씩. 첫 로드에 이미 있던 요청은 세지 않는다. */
+  arrival: number;
+  streamed: boolean;
+  fetchGeneration: number;
+  readonly toastTimers: Set<ReturnType<typeof setTimeout>>;
+}
 
-registerConnectionSwitchReset("execution:approvals", () => {
-  switchGeneration += 1;
-  for (const timer of toastTimers) clearTimeout(timer);
-  toastTimers.clear();
-  items = [];
-  open = false;
-  toasts = [];
-  announce = "";
-  seen = null;
-  arrival = 0;
+function createBucket(): ApprovalBucket {
+  return {
+    items: [],
+    open: false,
+    toasts: [],
+    announce: "",
+    seen: null,
+    arrival: 0,
+    streamed: false,
+    fetchGeneration: 0,
+    toastTimers: new Set(),
+  };
+}
+
+function clearTransientChrome(bucket: ApprovalBucket): boolean {
+  let changed = bucket.open || bucket.toasts.length > 0;
+  for (const timer of bucket.toastTimers) clearTimeout(timer);
+  bucket.toastTimers.clear();
+  if (bucket.open) bucket.open = false;
+  if (bucket.toasts.length > 0) bucket.toasts = [];
+  return changed;
+}
+
+function disposeBucket(bucket: ApprovalBucket): void {
+  bucket.fetchGeneration += 1;
+  clearTransientChrome(bucket);
+  bucket.items = [];
+  bucket.announce = "";
+  bucket.seen = null;
+  bucket.arrival = 0;
+  bucket.streamed = false;
+}
+
+const approvalBucket = createServerBucket<ApprovalBucket>({
+  key: APPROVALS_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
+
+function getBucket(targetStore?: ServerStore | null): ApprovalBucket {
+  return approvalBucket.current(targetStore);
+}
+
+const listeners = new Set<() => void>();
+let tick = 0;
+let installed = false;
+
+function emit(): void {
+  tick += 1;
+  for (const listener of [...listeners]) listener();
+}
+
+function fetchInitialApprovalsFor(targetStore: ServerStore | null): void {
+  if (targetStore !== null && !isServerBootAuthorized(targetStore)) return;
+  const bucket = getBucket(targetStore);
+  if (bucket.streamed || bucket.seen !== null) return;
+  const capturedGeneration = ++bucket.fetchGeneration;
+  const request = targetStore
+    ? targetStore.request(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
+    : serverRequest(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  void request
+    .then(async (response) => {
+      if (!response.ok || bucket.streamed || capturedGeneration !== bucket.fetchGeneration) return;
+      const payload = await response.json();
+      if (bucket.streamed || capturedGeneration !== bucket.fetchGeneration) return;
+      applySnapshot(payload, targetStore);
+    })
+    .catch(() => undefined);
+}
+
+approvalBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial") return;
+  if (previousStore !== null && previousStore !== nextStore) {
+    const prevBucket = approvalBucket.peek(previousStore);
+    if (prevBucket) clearTransientChrome(prevBucket);
+  }
+  if (installed && nextStore !== null) {
+    fetchInitialApprovalsFor(nextStore);
+  }
   emit();
 });
 
@@ -54,49 +129,47 @@ export function subscribeApprovals(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-function emit(): void {
-  tick += 1;
-  for (const listener of listeners) listener();
-}
-
 export function approvalTick(): number {
   return tick;
 }
 
-export function approvalItems(): readonly ApprovalItem[] {
-  return items;
+export function approvalItems(targetStore?: ServerStore | null): readonly ApprovalItem[] {
+  return getBucket(targetStore).items;
 }
 
-export function approvalOpen(): boolean {
-  return open;
+export function approvalOpen(targetStore?: ServerStore | null): boolean {
+  return getBucket(targetStore).open;
 }
 
-export function approvalToasts(): readonly ApprovalToast[] {
-  return toasts;
+export function approvalToasts(targetStore?: ServerStore | null): readonly ApprovalToast[] {
+  return getBucket(targetStore).toasts;
 }
 
-export function approvalAnnounce(): string {
-  return announce;
+export function approvalAnnounce(targetStore?: ServerStore | null): string {
+  return getBucket(targetStore).announce;
 }
 
-export function approvalArrival(): number {
-  return arrival;
+export function approvalArrival(targetStore?: ServerStore | null): number {
+  return getBucket(targetStore).arrival;
 }
 
-export function openApprovalList(): void {
-  if (open) return;
-  open = true;
+export function openApprovalList(targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (bucket.open) return;
+  bucket.open = true;
   emit();
 }
 
-export function closeApprovalList(): void {
-  if (!open) return;
-  open = false;
+export function closeApprovalList(targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if (!bucket.open) return;
+  bucket.open = false;
   emit();
 }
 
-export function toggleApprovalList(): void {
-  open = !open;
+export function toggleApprovalList(targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  bucket.open = !bucket.open;
   emit();
 }
 
@@ -119,59 +192,53 @@ function readItem(value: unknown): ApprovalItem | null {
   };
 }
 
-function applySnapshot(value: unknown): void {
+function applySnapshot(value: unknown, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
   const requests = value && typeof value === "object" ? (value as Partial<ApprovalSnapshot>).requests : undefined;
   const next = Array.isArray(requests) ? requests.flatMap((entry) => { const item = readItem(entry); return item ? [item] : []; }) : [];
   const ids = new Set(next.map((item) => item.id));
-  if (seen !== null) {
-    const fresh = next.find((item) => !seen!.has(item.id));
+  if (bucket.seen !== null) {
+    const fresh = next.find((item) => !bucket.seen!.has(item.id));
     if (fresh) {
-      announce = fresh.type;
-      arrival += 1;
+      bucket.announce = fresh.type;
+      bucket.arrival += 1;
     }
   }
-  seen = ids;
-  items = next;
+  bucket.seen = ids;
+  bucket.items = next;
   emit();
 }
 
-function pushToast(record: Partial<ApprovalRequestView>): void {
+function pushToast(record: Partial<ApprovalRequestView>, targetStore?: ServerStore | null): void {
   if (typeof record.id !== "string" || typeof record.type !== "string" || typeof record.status !== "string" || record.status === "pending") return;
+  const bucket = getBucket(targetStore);
   const reason = record.reason;
   const toast: ApprovalToast = { key: `${record.id}:${record.status}:${reason ?? ""}`, status: record.status, type: record.type, ...(reason ? { reason } : {}) };
-  toasts = [...toasts.filter((entry) => entry.key !== toast.key), toast].slice(-4);
-  announce = `notice:${toast.key}`;
+  bucket.toasts = [...bucket.toasts.filter((entry) => entry.key !== toast.key), toast].slice(-4);
+  bucket.announce = `notice:${toast.key}`;
   emit();
-  const capturedGeneration = switchGeneration;
+  const capturedGeneration = bucket.fetchGeneration;
   const timer = setTimeout(() => {
-    toastTimers.delete(timer);
-    if (capturedGeneration !== switchGeneration) return;
-    toasts = toasts.filter((entry) => entry.key !== toast.key);
+    bucket.toastTimers.delete(timer);
+    if (capturedGeneration !== bucket.fetchGeneration) return;
+    bucket.toasts = bucket.toasts.filter((entry) => entry.key !== toast.key);
     emit();
   }, 3800);
-  toastTimers.add(timer);
+  bucket.toastTimers.add(timer);
 }
 
 export function installApprovals(): () => void {
   if (installed) return () => {};
   installed = true;
-  let streamed = false;
-  const capturedGeneration = switchGeneration;
   const stopState = subscribeConsoleChannel(APPROVAL_CHANNEL, (payload) => {
-    streamed = true;
-    applySnapshot(payload);
+    const store = getActiveServer();
+    getBucket(store).streamed = true;
+    applySnapshot(payload, store);
   });
   const stopNotice = subscribeConsoleChannel(APPROVAL_NOTICE_CHANNEL, (payload) => {
-    if (payload && typeof payload === "object") pushToast(payload as Partial<ApprovalRequestView>);
+    if (payload && typeof payload === "object") pushToast(payload as Partial<ApprovalRequestView>, getActiveServer());
   });
-  void serverRequest(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
-    .then(async (response) => {
-      if (!response.ok || streamed || capturedGeneration !== switchGeneration) return;
-      const payload = await response.json();
-      if (streamed || capturedGeneration !== switchGeneration) return;
-      applySnapshot(payload);
-    })
-    .catch(() => undefined);
+  fetchInitialApprovalsFor(getActiveServer());
   return () => {
     installed = false;
     stopState();

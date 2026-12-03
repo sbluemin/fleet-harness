@@ -18,9 +18,9 @@ import { installModelRosterSync } from "../../../../features/ai-gateway/client/m
 import { bindGroupClusterSource, GroupClusterProvider } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { closeApprovalList } from "../../../../features/execution/client/approval/store.js";
 import { closeStandaloneCliPalette } from "../../../../features/execution/client/standalone-cli/store.js";
+import { AddHostDialog } from "../../../../features/remote-access/client/add-host-dialog.js";
 import { hydrateUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
-import { clearCommandBoardCommodoreFilter, closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { bindConversationSurfaceLayout, notifyConversationSurfaceActiveServerChanged } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { closeCommanderRowMenu } from "../../../../features/workspace/client/sidebar/commander-row-menu-store.js";
 import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
@@ -67,6 +67,19 @@ import { bindViewModeLayoutPolicy } from "../integration/view-mode-store.js";
 import { createLayoutPolicyStore } from "../runtime/layout-policy.js";
 import { readTokenColorHex } from "../runtime/appearance-color.js";
 import { describeServerAddResult } from "../runtime/server-add-result.js";
+import { markServerAttentionRead, useServerAttention } from "../runtime/server-attention.js";
+import {
+  clearPendingServerJump,
+  closeAddServerModal,
+  serverStatusMessageKey,
+  serverUrgentCount,
+  useAddServerModalOpen,
+} from "../runtime/server-navigation.js";
+import {
+  bindActiveServerController,
+  createActiveServerController,
+  type ActiveServerAccess,
+} from "../runtime/server-bucket.js";
 import {
   isServerBootAuthorized,
   markServerSettingsBooted,
@@ -104,7 +117,6 @@ import {
   bindTransitionalServer,
   bindTransitionalSlots,
   bindTransitionalStorage,
-  getTransitionalServer,
   notifyTransitionalServerListeners,
 } from "../runtime/transitional/index.js";
 import { App } from "./app.js";
@@ -360,64 +372,64 @@ function AddServerForm({
   );
 }
 
-function ServerRowChip({
+function StoppedSwitchTargetRow({
   store,
-  active,
   onSelect,
 }: {
   readonly store: ServerStore;
-  readonly active: boolean;
   readonly onSelect: (id: string) => void;
 }) {
+  const t = useT();
   const label = useSlotValue(store.connection.label);
-  const detail = useSlotValue(store.connection.detail);
   const status = useSlotValue(store.connection.status);
   const mark = resolveServerMark(store.connection);
-  const t = useT();
+  const attention = useServerAttention(status === "open" ? store : null);
+  const urgent = serverUrgentCount(attention);
 
   return (
-    <div className={`screen-server-chip${active ? " is-active" : ""}`} data-status={status}>
-      <button
-        type="button"
-        className="screen-server-chip-main"
-        aria-current={active ? "true" : undefined}
-        onClick={() => onSelect(store.id)}
-      >
-        <span className="screen-server-mark" data-tone={mark.tone} aria-hidden="true">{mark.letters}</span>
-        <span className="screen-server-copy">
-          <span className="screen-server-label">{label}</span>
-          {detail !== null ? <span className="screen-server-detail">{detail}</span> : null}
+    <button
+      type="button"
+      className="screen-status-switch-btn"
+      data-server-id={store.id}
+      data-status={status}
+      onClick={() => onSelect(store.id)}
+    >
+      <span className="screen-server-mark" data-tone={mark.tone} aria-hidden="true">{mark.letters}</span>
+      <span className="screen-status-switch-label">{label}</span>
+      <span className="screen-status-switch-status">{t(serverStatusMessageKey(status))}</span>
+      {urgent > 0 ? (
+        <span className="screen-attention-pill is-urgent" aria-label={t("screen.servers.attentionUrgent", { count: String(urgent) })}>
+          {urgent}
         </span>
-        <span className="screen-server-dot" data-status={status} aria-hidden="true" />
-      </button>
-      {status === "closed" ? (
-        <button
-          type="button"
-          className="screen-server-reopen-btn"
-          onClick={() => store.reopenByUser()}
-        >
-          {t("screen.servers.reconnect")}
-        </button>
+      ) : attention.unread > 0 ? (
+        <span className="screen-attention-pill" aria-label={t("screen.servers.attentionUnread", { count: String(attention.unread) })}>
+          {attention.unread}
+        </span>
       ) : null}
-    </div>
+      <span className="screen-server-dot" data-status={status} aria-hidden="true" />
+    </button>
   );
 }
 
-function MinimalServerSwitcherBar({ stores, activeId }: { readonly stores: readonly ServerStore[]; readonly activeId: string | null }) {
+function StoppedCardServerSwitcher({ currentId }: { readonly currentId: string }) {
+  const stores = useServerStores();
   const registry = useServerRegistry();
   const t = useT();
-  // 서버가 1대 이하일 때는 전환 대상이 없으므로 상단 막대를 그리지 않는다(모바일·데스크톱 1대 화면을 canary와 동일하게 유지).
-  if (stores.length <= 1) return null;
+  const others = stores.filter((item) => item.id !== currentId);
+  if (others.length === 0) return null;
+
   return (
-    <nav className="screen-server-bar" aria-label={t("screen.servers.navLabel")}>
-      {stores.map((store) => (
-        <ServerRowChip
-          key={store.id}
-          store={store}
-          active={store.id === activeId}
-          onSelect={(id) => registry.select(id)}
-        />
-      ))}
+    <nav className="screen-status-switcher" aria-label={t("screen.servers.switchOther")}>
+      <p className="screen-status-switcher-title">{t("screen.servers.switchOther")}</p>
+      <div className="screen-status-switcher-list">
+        {others.map((other) => (
+          <StoppedSwitchTargetRow
+            key={other.id}
+            store={other}
+            onSelect={(id) => registry.select(id)}
+          />
+        ))}
+      </div>
     </nav>
   );
 }
@@ -456,7 +468,7 @@ function StoppedConnectionCard({
   readonly overlay?: boolean;
 }) {
   const slots = useScreenSlots();
-  const registry = useServerRegistry();
+  const serverRegistry = useServerRegistry();
   const t = useT();
   const label = useSlotValue(store.connection.label);
   const detail = useSlotValue(store.connection.detail);
@@ -501,7 +513,7 @@ function StoppedConnectionCard({
           <AddServerForm
             submitLabel={t("screen.status.repairSubmit")}
             placeholder={t("screen.status.repairPlaceholder")}
-            onAdded={(id) => registry.select(id)}
+            onAdded={(id) => serverRegistry.select(id)}
             onAddNotice={onAddNotice}
           />
         </>
@@ -539,6 +551,7 @@ function StoppedConnectionCard({
           ) : null}
         </>
       )}
+      <StoppedCardServerSwitcher currentId={store.id} />
     </div>
   );
 }
@@ -589,9 +602,6 @@ function StoppedConnectionOverlay({
 
 function resetBuiltinUnmigratedFeatureStores(): void {
   abortReleaseNotesFetch();
-  closeTheaterInbox();
-  closeCommandBoard();
-  clearCommandBoardCommodoreFilter();
   closeCommanderRowMenu();
   closeApprovalList();
   closeStandaloneCliPalette();
@@ -619,6 +629,7 @@ function dismissAllForStopOverlay(): void {
   closeStandaloneCliPalette();
   closeCommanderRowMenu();
   closeTheaterInbox();
+  closeAddServerModal();
   dismissPopupsForStopOverlay();
 }
 
@@ -634,6 +645,7 @@ function ActiveServerAppHost({
   readonly lastHydratedSettingsServerIdRef: { current: string | null };
 }) {
   const slots = useScreenSlots();
+  const serverRegistry = useServerRegistry();
   const t = useT();
   const status = useSlotValue(store.connection.status);
   const access = useSlotValue(store.connection.access);
@@ -692,14 +704,14 @@ function ActiveServerAppHost({
     if (needsSettingsFetch) {
       void fetchGlobalSettingsState(controller.signal)
         .then(async (settings) => {
-          if (cancelled || getTransitionalServer() !== store) return;
+          if (cancelled || serverRegistry.activeId.get() !== store.id) return;
           lastHydratedSettingsServerIdRef.current = store.id;
           setActiveTheme(settings.theme);
           hydrateGlobalSettings(settings);
           await migrateStoredCommissioningSeen().catch(() => false);
         })
         .catch((error: unknown) => {
-          if (cancelled || getTransitionalServer() !== store || isConnectionStoppedError(error)) return;
+          if (cancelled || serverRegistry.activeId.get() !== store.id || isConnectionStoppedError(error)) return;
           failGlobalSettingsLoad(error);
         })
         .finally(() => {
@@ -711,7 +723,7 @@ function ActiveServerAppHost({
       cancelled = true;
       controller.abort();
     };
-  }, [store, activeOnline, bootState.settingsBooted, lastHydratedSettingsServerIdRef]);
+  }, [store, activeOnline, bootState.settingsBooted, lastHydratedSettingsServerIdRef, serverRegistry]);
 
   // 첫 의미 있는 프레임 완료 시 signalReady를 1회 호출한다.
   useEffect(() => {
@@ -880,11 +892,10 @@ function MountedScreenRoot({
     );
   }, [activeStore, featureRegistry, showAddNotice, showLoadingCard, t]);
 
-  const hasServerBar = stores.length > 1;
+  const addServerModalOpen = useAddServerModalOpen();
   const routerContent = (
-    <div className="screen-root-frame" data-has-server-bar={hasServerBar ? "true" : undefined}>
+    <div className="screen-root-frame">
       <ScreenAppearanceBridge />
-      <MinimalServerSwitcherBar stores={stores} activeId={activeStore?.id ?? null} />
       {externalAddNotice !== null && externalAddNoticeMessage !== null ? (
         <div
           className="screen-add-notice"
@@ -903,6 +914,7 @@ function MountedScreenRoot({
         </div>
       ) : null}
       <div className="screen-root-body">{content}</div>
+      {addServerModalOpen ? <AddHostDialog onClose={closeAddServerModal} /> : null}
     </div>
   );
 
@@ -921,6 +933,7 @@ function MountedScreenShell({
   storage,
   layoutPolicy,
   registry,
+  serverAccess,
   monitoringNoticeStore,
 }: {
   readonly screenRoot: HTMLElement;
@@ -928,6 +941,7 @@ function MountedScreenShell({
   readonly storage: ReturnType<typeof createScreenStorage>;
   readonly layoutPolicy: ReturnType<typeof createLayoutPolicyStore>;
   readonly registry: ReturnType<typeof createServerStoreRegistry>;
+  readonly serverAccess: ActiveServerAccess;
   readonly monitoringNoticeStore: MonitoringNoticeStore;
 }) {
   const monitoringNoticeNonce = useSyncExternalStore(
@@ -943,8 +957,8 @@ function MountedScreenShell({
   }, [monitoringNoticeNonce, monitoringNoticeStore]);
 
   const runtimeValue = useMemo(
-    () => ({ slots, storage, servers: registry, layout: layoutPolicy }),
-    [slots, storage, layoutPolicy, registry],
+    () => ({ slots, storage, servers: registry, serverAccess, layout: layoutPolicy }),
+    [slots, storage, layoutPolicy, registry, serverAccess],
   );
 
   return (
@@ -974,8 +988,11 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     screenStorage: storage,
     onMonitoringReadOnly: () => monitoringNoticeStore.notify(),
   });
+  const activeServerController = createActiveServerController(serverRegistry);
 
   const cleanups: Array<() => void> = [];
+  cleanups.push(() => activeServerController.dispose());
+  cleanups.push(bindActiveServerController(activeServerController));
   setPopupLayerFallbackWarning(true);
   cleanups.push(() => setPopupLayerFallbackWarning(false));
   cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
@@ -1020,6 +1037,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     switchServerRoute(previous, next, slots.shell.routeBase);
     // 2) 옛 서버를 먼저 풀어(`null`) 초기화 도중 동기 리스너가 보내는 요청이
     //    새 서버(`next`)로 나가지 못하게 `NoActiveConnectionError`로 차단한다.
+    activeServerController.suspendForSwitch();
     bindTransitionalServer(null, { deferNotify: true });
     if (hadPrevious) {
       closeMobileChoice();
@@ -1030,6 +1048,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       resetUnmigratedStoresForConnectionSwitch();
     }
     // 3) 모든 미분리 스토어 초기화가 끝난 뒤 새 서버를 묶고 코어 버킷·장수 스트림 구독자에게 알린다.
+    activeServerController.commitSwitch(next, { deferNotify: true });
     bindTransitionalServer(next, { deferNotify: true });
     if (hadPrevious) {
       closeObjectiveSearch();
@@ -1043,7 +1062,9 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     notifyMobileStoreActiveServerChanged();
     notifyConversationSurfaceActiveServerChanged();
     notifySseActiveServerChanged(next);
-    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 과도기 활성 서버 구독자(장수 SSE 등)를 깨운다.
+    if (next) markServerAttentionRead(next);
+    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 정식·과도기 활성 서버 구독자(장수 SSE 등)를 깨운다.
+    activeServerController.notifySwitch();
     notifyTransitionalServerListeners("switch");
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
@@ -1057,6 +1078,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
         storage={storage}
         layoutPolicy={layoutPolicy}
         registry={serverRegistry}
+        serverAccess={activeServerController}
         monitoringNoticeStore={monitoringNoticeStore}
       />
     </StrictMode>,
@@ -1067,6 +1089,8 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     unmount(): void {
       if (unmounted) return;
       unmounted = true;
+      closeAddServerModal();
+      clearPendingServerJump();
       reactRoot.unmount();
       resetPaneWidthCache();
       resetRailStoreHydration();

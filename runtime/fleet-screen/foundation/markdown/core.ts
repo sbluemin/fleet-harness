@@ -84,13 +84,71 @@ const FILE_COORDINATE_HREF = /^(?=[^:]*[./])[^:]+:\d+(?::\d+)?$/;
 // marked가 역슬래시를 %5C로 바꾼 경우도 드라이브 경로다. 다른 스킴의 허용 범위는 늘리지 않는다.
 const WINDOWS_DRIVE_HREF = /^[a-z]:(?:[/\\]|%2f|%5c)/i;
 // `<style>` 요소·`style` 속성은 래퍼 안에 있어도 문서 전역에 적용되므로 공유 출력에서 뺀다.
-// 자리표시자(div+data-*)·하이라이트(span.hljs+class)·하이드레이터 산출물은 class·data 속성만 쓰므로 영향이 없다.
-const sanitizeConfig = {
+// 에이전트 원시 HTML의 폼·버튼·입력 컨트롤이 같은 출처 `/s/<id>/` 경로로 POST·제출을 일으키지 않게
+// 원문 거름에서 모두 금지한다(GFM 작업 목록의 읽기 전용 체크 상자 `<input type="checkbox" disabled>`만 훅 예외).
+// 장식 뒤 2차 거름에서는 코드 블록 복사 단추(`button.copy-code`)만 허용하고 폼 태그·속성은 그대로 차단한다.
+const FORBID_FORM_TAGS = [
+  "form",
+  "textarea",
+  "select",
+  "option",
+  "optgroup",
+  "datalist",
+  "output",
+] as const;
+const FORBID_FORM_ATTRS = [
+  "formaction",
+  "form",
+  "action",
+  "formmethod",
+  "formtarget",
+] as const;
+const BASE_SANITIZE_CONFIG = {
   ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[a-z]:(?:[/\\]|%2f|%5c)|[#/]|\.{0,2}\/|[^:]+$|(?=[^:]*[./])[^:]+:\d+(?::\d+)?$)/i,
   ADD_ATTR: ["target", "rel", "data-entry-id"],
-  FORBID_TAGS: ["style"],
-  FORBID_ATTR: ["style"],
+  FORBID_ATTR: ["style", ...FORBID_FORM_ATTRS],
 };
+const rawSanitizeConfig = {
+  ...BASE_SANITIZE_CONFIG,
+  FORBID_TAGS: ["style", ...FORBID_FORM_TAGS, "button"],
+};
+const decoratedSanitizeConfig = {
+  ...BASE_SANITIZE_CONFIG,
+  FORBID_TAGS: ["style", ...FORBID_FORM_TAGS],
+};
+
+function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean): string {
+  const enforceInteractiveControls = (node: Element): void => {
+    const tag = node.tagName.toLowerCase();
+    if (tag === "input") {
+      if (node.getAttribute("type")?.trim().toLowerCase() !== "checkbox" || node.closest("li") === null) {
+        node.remove();
+        return;
+      }
+      const checked = node.hasAttribute("checked");
+      for (const attribute of [...node.attributes]) {
+        node.removeAttribute(attribute.name);
+      }
+      node.setAttribute("type", "checkbox");
+      node.setAttribute("disabled", "");
+      if (checked) node.setAttribute("checked", "");
+      return;
+    }
+    if (allowCopyButton && tag === "button") {
+      const isCopyButton = node.classList.contains("copy-code")
+        && node.getAttribute("type") === "button"
+        && node.getAttribute("data-action") === "copy-code";
+      if (!isCopyButton) node.remove();
+    }
+  };
+  DOMPurify.addHook("afterSanitizeAttributes", enforceInteractiveControls);
+  try {
+    return DOMPurify.sanitize(html, allowCopyButton ? decoratedSanitizeConfig : rawSanitizeConfig);
+  } finally {
+    DOMPurify.removeHook("afterSanitizeAttributes", enforceInteractiveControls);
+  }
+}
+
 const highlighter = configureHighlighter();
 
 export function renderMarkdown(body: string, options: RenderMarkdownOptions = {}): RenderedMarkdown {
@@ -98,7 +156,7 @@ export function renderMarkdown(body: string, options: RenderMarkdownOptions = {}
   const bodyWithWikiLinks = renderWikiLinks(content, options.resolveWikiLink);
   const rawHtml = marked.parse(bodyWithWikiLinks, { async: false }) as string;
   const frontmatterHtml = renderFrontmatterCard(entries);
-  const safeHtml = DOMPurify.sanitize(frontmatterHtml + rawHtml, sanitizeConfig);
+  const safeHtml = sanitizeMarkdownHtml(frontmatterHtml + rawHtml, false);
   const document = new DOMParser().parseFromString(safeHtml, "text/html");
   removeDuplicateTitleHeading(document, options.omitDuplicateTitle);
   stripOpenUIMarkers(document);
@@ -108,7 +166,7 @@ export function renderMarkdown(body: string, options: RenderMarkdownOptions = {}
     copyAriaLabel: options.copyAriaLabel ?? ((language) => `Copy ${language} code`),
   }, options.deferUnclosedMermaid === true ? bodyWithWikiLinks : undefined, options.openui === true);
   decorateLinks(document, options.resolveLink, options.siteLinks === true);
-  const html = DOMPurify.sanitize(document.body.innerHTML, sanitizeConfig);
+  const html = sanitizeMarkdownHtml(document.body.innerHTML, true);
   return {
     html,
     toc: extractToc(document),

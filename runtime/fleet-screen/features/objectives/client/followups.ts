@@ -7,7 +7,8 @@
  */
 
 import { useSyncExternalStore } from "react";
-import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
@@ -243,11 +244,47 @@ export function followupHoldRoute(objective: Objective): ObjectiveMessageKey {
         : "objectives.hold.route.followupLater";
 }
 
-// ── 탭 안 편의 상태 (초안과 같은 규칙: 접어도, 다른 목표를 보다 와도 남는다) ──
+// ── 탭 안 편의 상태 (초안과 같은 규칙: 접어도, 다른 목표·서버를 보다 와도 서버별로 남는다) ──
 
-const selections = new Map<string, Map<string, number>>();
+export const FOLLOWUPS_RETAIN_KEY = "objectives:followups";
+
+interface FollowupsBucket {
+  readonly selections: Map<string, Map<string, number>>;
+  readonly selectionSnapshots: Map<string, ReadonlySet<string>>;
+  readonly selectionRevSnapshots: Map<string, ReadonlyMap<string, number>>;
+  readonly compOpens: Map<string, boolean>;
+  readonly focusRequests: Set<string>;
+}
+
+function createBucket(): FollowupsBucket {
+  return {
+    selections: new Map(),
+    selectionSnapshots: new Map(),
+    selectionRevSnapshots: new Map(),
+    compOpens: new Map(),
+    focusRequests: new Set(),
+  };
+}
+
+function disposeBucket(bucket: FollowupsBucket): void {
+  bucket.selections.clear();
+  bucket.selectionSnapshots.clear();
+  bucket.selectionRevSnapshots.clear();
+  bucket.compOpens.clear();
+  bucket.focusRequests.clear();
+}
+
+const followupsBucket = createServerBucket<FollowupsBucket>({
+  key: FOLLOWUPS_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
+
+function getBucket(targetStore?: ServerStore | null): FollowupsBucket {
+  return followupsBucket.current(targetStore);
+}
+
 const selectionListeners = new Set<() => void>();
-const compOpens = new Map<string, boolean>();
 const compListeners = new Set<() => void>();
 
 /**
@@ -257,49 +294,55 @@ const compListeners = new Set<() => void>();
  */
 const EMPTY_SELECTION: ReadonlySet<string> = new Set();
 const EMPTY_SELECTION_REVS: ReadonlyMap<string, number> = new Map();
-const selectionSnapshots = new Map<string, ReadonlySet<string>>();
-const selectionRevSnapshots = new Map<string, ReadonlyMap<string, number>>();
 
 function notifySelections(): void {
-  for (const listener of selectionListeners) listener();
+  for (const listener of [...selectionListeners]) listener();
 }
 
 function notifyComp(): void {
-  for (const listener of compListeners) listener();
+  for (const listener of [...compListeners]) listener();
 }
 
-export function readSelection(objectiveId: string): ReadonlySet<string> {
-  return selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION;
+export function readSelection(objectiveId: string, targetStore?: ServerStore | null): ReadonlySet<string> {
+  return getBucket(targetStore).selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION;
 }
 
 /** 선택 순간의 rev — 보낼 때 이 값으로 보내 서버가 followup_changed 로 판정한다. */
-export function readSelectionRevs(objectiveId: string): ReadonlyMap<string, number> {
-  return selectionRevSnapshots.get(objectiveId) ?? EMPTY_SELECTION_REVS;
+export function readSelectionRevs(objectiveId: string, targetStore?: ServerStore | null): ReadonlyMap<string, number> {
+  return getBucket(targetStore).selectionRevSnapshots.get(objectiveId) ?? EMPTY_SELECTION_REVS;
 }
 
-function commitSelection(objectiveId: string, next: Map<string, number> | null): void {
-  const current = selections.get(objectiveId) ?? null;
+function commitSelection(objectiveId: string, next: Map<string, number> | null, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  const current = bucket.selections.get(objectiveId) ?? null;
   const same =
     (current === null && next === null) ||
     (current !== null && next !== null && current.size === next.size && [...current].every(([id, rev]) => next.get(id) === rev));
   if (same) return;
   if (next === null || next.size === 0) {
-    selections.delete(objectiveId);
-    selectionSnapshots.delete(objectiveId);
-    selectionRevSnapshots.delete(objectiveId);
+    bucket.selections.delete(objectiveId);
+    bucket.selectionSnapshots.delete(objectiveId);
+    bucket.selectionRevSnapshots.delete(objectiveId);
   } else {
-    selections.set(objectiveId, next);
-    selectionSnapshots.set(objectiveId, new Set(next.keys()));
-    selectionRevSnapshots.set(objectiveId, new Map(next));
+    bucket.selections.set(objectiveId, next);
+    bucket.selectionSnapshots.set(objectiveId, new Set(next.keys()));
+    bucket.selectionRevSnapshots.set(objectiveId, new Map(next));
   }
   notifySelections();
 }
 
-export function toggleFollowupSelection(objectiveId: string, candidateId: string, checked: boolean, rev: number): void {
-  const next = new Map(selections.get(objectiveId) ?? []);
+export function toggleFollowupSelection(
+  objectiveId: string,
+  candidateId: string,
+  checked: boolean,
+  rev: number,
+  targetStore?: ServerStore | null,
+): void {
+  const bucket = getBucket(targetStore);
+  const next = new Map(bucket.selections.get(objectiveId) ?? []);
   if (checked) next.set(candidateId, rev);
   else next.delete(candidateId);
-  commitSelection(objectiveId, next.size > 0 ? next : null);
+  commitSelection(objectiveId, next.size > 0 ? next : null, targetStore);
 }
 
 /**
@@ -307,18 +350,22 @@ export function toggleFollowupSelection(objectiveId: string, candidateId: string
  * 사람이 rev1 을 보고 골랐는데 지휘관이 rev2 로 고쳤다면 rev2 를 묵시 승인해 만들지 않는다 —
  * 선택을 풀어 새로 고친 본문을 확인한 뒤 다시 고르게 한다. 다시 고르면 그때의 rev 로 기억된다.
  */
-export function pruneSelection(objectiveId: string, openRevs: ReadonlyMap<string, number>): void {
-  const current = selections.get(objectiveId);
+export function pruneSelection(
+  objectiveId: string,
+  openRevs: ReadonlyMap<string, number>,
+  targetStore?: ServerStore | null,
+): void {
+  const current = getBucket(targetStore).selections.get(objectiveId);
   if (!current) return;
   const next = new Map<string, number>();
   for (const [id, rev] of current) {
     if (openRevs.get(id) === rev) next.set(id, rev);
   }
-  commitSelection(objectiveId, next.size > 0 ? next : null);
+  commitSelection(objectiveId, next.size > 0 ? next : null, targetStore);
 }
 
-export function clearSelection(objectiveId: string): void {
-  commitSelection(objectiveId, null);
+export function clearSelection(objectiveId: string, targetStore?: ServerStore | null): void {
+  commitSelection(objectiveId, null, targetStore);
 }
 
 export function subscribeSelection(listener: () => void): () => void {
@@ -327,17 +374,23 @@ export function subscribeSelection(listener: () => void): () => void {
 }
 
 export function useFollowupSelection(objectiveId: string): ReadonlySet<string> {
-  return useSyncExternalStore(subscribeSelection, () => readSelection(objectiveId), () => readSelection(objectiveId));
+  const bucket = followupsBucket.useActive();
+  return useSyncExternalStore(
+    subscribeSelection,
+    () => bucket.selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION,
+    () => bucket.selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION,
+  );
 }
 
-export function isFollowupOpen(objectiveId: string): boolean {
-  return compOpens.get(objectiveId) ?? false;
+export function isFollowupOpen(objectiveId: string, targetStore?: ServerStore | null): boolean {
+  return getBucket(targetStore).compOpens.get(objectiveId) ?? false;
 }
 
-export function setFollowupOpen(objectiveId: string, open: boolean): void {
-  if ((compOpens.get(objectiveId) ?? false) === open) return;
-  if (open) compOpens.set(objectiveId, true);
-  else compOpens.delete(objectiveId);
+export function setFollowupOpen(objectiveId: string, open: boolean, targetStore?: ServerStore | null): void {
+  const bucket = getBucket(targetStore);
+  if ((bucket.compOpens.get(objectiveId) ?? false) === open) return;
+  if (open) bucket.compOpens.set(objectiveId, true);
+  else bucket.compOpens.delete(objectiveId);
   notifyComp();
 }
 
@@ -347,28 +400,25 @@ function subscribeComp(listener: () => void): () => void {
 }
 
 /** 후보 칸을 열면서 첫 체크상자로 초점을 줄 목표 — 칸이 마운트될 때 한 번 가져간다(입력창이 다른 대화에 있으면 그 대화가 서야 칸이 선다). */
-const focusRequests = new Set<string>();
-export function requestFollowupFocus(objectiveId: string): void {
-  focusRequests.add(objectiveId);
+export function requestFollowupFocus(objectiveId: string, targetStore?: ServerStore | null): void {
+  getBucket(targetStore).focusRequests.add(objectiveId);
 }
-export function takeFollowupFocus(objectiveId: string): boolean {
-  return focusRequests.delete(objectiveId);
+export function takeFollowupFocus(objectiveId: string, targetStore?: ServerStore | null): boolean {
+  return getBucket(targetStore).focusRequests.delete(objectiveId);
 }
 
-registerConnectionSwitchReset("objectives:followups", () => {
-  const hadSelection = selections.size > 0 || selectionSnapshots.size > 0 || selectionRevSnapshots.size > 0;
-  const hadComp = compOpens.size > 0;
-  selections.clear();
-  selectionSnapshots.clear();
-  selectionRevSnapshots.clear();
-  compOpens.clear();
-  focusRequests.clear();
-  if (hadSelection) notifySelections();
-  if (hadComp) notifyComp();
-});
+followupsBucket.subscribeActive(() => {
+  notifySelections();
+  notifyComp();
+}, { immediate: false });
 
 export function useFollowupOpen(objectiveId: string): boolean {
-  return useSyncExternalStore(subscribeComp, () => isFollowupOpen(objectiveId), () => isFollowupOpen(objectiveId));
+  const bucket = followupsBucket.useActive();
+  return useSyncExternalStore(
+    subscribeComp,
+    () => bucket.compOpens.get(objectiveId) ?? false,
+    () => bucket.compOpens.get(objectiveId) ?? false,
+  );
 }
 
 /** 완료 멱등 키 — 서버가 UUID 로 받는다. 같은 batchId 를 다시 보내면 멱등이다. */

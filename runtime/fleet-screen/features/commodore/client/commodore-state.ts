@@ -4,8 +4,8 @@ import { uploadComposerAttachment, discardComposerAttachment } from "../../execu
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 
 import type { AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
@@ -163,7 +163,11 @@ let lastKnownLanguage: "en" | "ko" | null = null;
 let globalRevision = 0;
 
 const activeListeners = new Set<() => void>();
-const unboundBucket = createCommodoreStateBucket();
+const buckets = createServerBucket<CommodoreStateBucket>({
+  key: COMMODORE_STATE_RETAIN_KEY,
+  create: () => createCommodoreStateBucket(),
+  dispose: disposeCommodoreStateBucket,
+});
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
 
@@ -172,7 +176,7 @@ function ensureConsoleSwitchWatcher(): void {
   consoleWatcherInstalled = true;
   try {
     subscribeConsoleStore(() => {
-      const active = getTransitionalServer();
+      const active = getActiveServer();
       if (active !== lastNotifiedServer) {
         notifyCommodoreStateActiveServerChanged();
       }
@@ -184,20 +188,13 @@ function ensureConsoleSwitchWatcher(): void {
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: CommodoreStateBucket; readonly server: ServerStore | null } {
   ensureConsoleSwitchWatcher();
-  const server = target === undefined ? getTransitionalServer() : target;
-  if (!server) return { bucket: unboundBucket, server: null };
-  const bucket = server.retain(
-    COMMODORE_STATE_RETAIN_KEY,
-    createCommodoreStateBucket,
-    disposeCommodoreStateBucket,
-  );
-  return { bucket, server };
+  return buckets.resolve(target);
 }
 
 function emitBucket(bucket: CommodoreStateBucket, server: ServerStore | null): void {
   if (bucket.disposed) return;
   globalRevision += 1;
-  const isActive = server === getTransitionalServer();
+  const isActive = server === getActiveServer();
   if (isActive) lastNotifiedServer = server;
   const notified = new Set<() => void>();
   for (const listener of [...bucket.listeners]) {
@@ -213,7 +210,7 @@ function emitBucket(bucket: CommodoreStateBucket, server: ServerStore | null): v
 
 function canFetchForServer(server: ServerStore | null): boolean {
   if (server === null) return true;
-  return server.connection.status.get() === "open" && getTransitionalServer() === server;
+  return server.connection.status.get() === "open" && getActiveServer() === server;
 }
 
 function syncActiveServerBucketMetadata(loadMissing: boolean): void {
@@ -234,7 +231,7 @@ function syncActiveServerBucketMetadata(loadMissing: boolean): void {
  * 전환 알림 중에는 서버 HTTP 호출을 일으키지 않는다(새 서버의 목록·설정 수화가 뒤이어 읽는다).
  */
 export function notifyCommodoreStateActiveServerChanged(): void {
-  lastNotifiedServer = getTransitionalServer();
+  lastNotifiedServer = getActiveServer();
   syncActiveServerBucketMetadata(false);
   globalRevision += 1;
   for (const listener of [...activeListeners]) listener();
@@ -522,10 +519,10 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     if (installed === ctx) installed = null;
     // 서버별 보존(`ServerStore.retain`) — 바인딩된 서버 버킷은 `ServerStore.dispose()`까지 유지하고,
     // 단독 시험용 미바인딩 버킷만 언마운트 시 정리한다.
-    clearBucketData(unboundBucket);
-    unboundBucket.enabledSnapshot = false;
-    unboundBucket.experimentsKnown = false;
-    unboundBucket.mobileTab = "sessions";
+    clearBucketData(buckets.unbound);
+    buckets.unbound.enabledSnapshot = false;
+    buckets.unbound.experimentsKnown = false;
+    buckets.unbound.mobileTab = "sessions";
   };
 }
 
@@ -719,7 +716,7 @@ export function readCommodoreMemory(commodoreId: string | null, server?: ServerS
 /** 기억 칸이 서는 동안 — 처음 서면 읽기를 건다. */
 export function useCommodoreMemory(commodoreId: string | null): CommodoreMemoryView {
   const contextServer = useOptionalActiveServerStore();
-  const serverKey = contextServer?.id ?? getTransitionalServer()?.id ?? "";
+  const serverKey = contextServer?.id ?? getActiveServer()?.id ?? "";
   useEffect(() => {
     if (!commodoreId) return;
     const { bucket } = resolveBucket(contextServer ?? undefined);
@@ -859,7 +856,7 @@ async function write(commodoreId: string, path: string, body: Record<string, unk
 export async function renameCommodore(commodoreId: string, alias: string): Promise<void> {
   const { server } = resolveBucket();
   await write(commodoreId, "/commodore/alias", { alias: clampCommodoreAlias(alias) });
-  if (server === null || getTransitionalServer() === server) {
+  if (server === null || getActiveServer() === server) {
     await refreshCommodoreList(server).catch(() => undefined);
   }
 }

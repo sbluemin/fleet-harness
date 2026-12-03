@@ -1120,7 +1120,6 @@ export function FleetAtAGlanceHost(): React.JSX.Element | null {
     !state.bootstrapped ||
     state.onboardingOpen ||
     state.objectiveRecordSearchOpen ||
-    (state.controlHolder !== null && !state.controlCurtainDismissed) ||
     state.keyboardShortcutsOpen;
   if (suppressed) return null;
   return <FleetAtAGlanceDialog onClose={closeFleetAtAGlance} />;

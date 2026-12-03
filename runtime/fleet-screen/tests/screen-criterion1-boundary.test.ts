@@ -38,11 +38,8 @@ const PERMANENT_PLATFORM_ALLOW = new Set<string>([
   "core/client/src/runtime/keyboard-convention.ts",
 ]);
 
-/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그·네이티브 다리 파일 — M2 삭제 후 빈 목록 유지. */
-const REMAINING_PLATFORM_FILES = new Set<string>([
-  // 옛 모바일 네이티브 다리(`scope.webkit?.messageHandlers?.fleetAppearance` 등, M2에서 삭제 예정).
-  "core/client/src/integration/mobile-consoles-store.ts",
-]);
+/** 전환 진행 중인 플랫폼 판별·옛 셸 플래그·네이티브 다리 파일 — M2 삭제 완료로 0건 도달, 빈 목록 유지. */
+const REMAINING_PLATFORM_FILES = new Set<string>([]);
 
 const PERMANENT_DOCUMENT_API_URL_ALLOW = new Set<string>();
 
@@ -104,7 +101,7 @@ const SAFE_SERVER_CALL_NAMES = new Set([
 ]);
 
 /** AST 파싱 전 명백히 무관한 파일을 건너뛰기 위한 빠른 보수적 부분문자열 사전 필터. */
-const BASE_PREFILTER_RE = /fetch|WebSocket|EventSource|XMLHttpRequest|sendBeacon|navigator|userAgent|DesktopShell|MobileShell|data-desktop-|dataset\.desktop|fleetDesktop|fleetMobile|desktopShell|__FLEET_|__fleetMobile|__fleetDesktop|electron|webkit|messageHandlers|ReactNativeWebView|fleetAppearance|\/api\/v1\//;
+const BASE_PREFILTER_RE = /fetch|WebSocket|EventSource|XMLHttpRequest|sendBeacon|navigator|userAgent|DesktopShell|MobileShell|data-desktop-|dataset\.desktop|data-covers-native-view|covers-native|native-view|coversNative|fleetDesktop|fleetMobile|desktopShell|__FLEET_|__fleetMobile|__fleetDesktop|electron|webkit|messageHandlers|ReactNativeWebView|fleetAppearance|\/api\/v1\//;
 
 function walkProductionFiles(dir: string, relPrefix = ""): string[] {
   const results: string[] = [];
@@ -484,7 +481,7 @@ function scanCodeFile(
         if (
           ts.isPropertyAccessExpression(node.expression)
           && node.expression.name.text === "dataset"
-          && /^desktop[A-Z]/.test(key)
+          && (/^desktop[A-Z]/.test(key) || /^coversNative/.test(key))
         ) {
           platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: `dataset.${key}` });
         }
@@ -500,6 +497,13 @@ function scanCodeFile(
     ) {
       if (node.text.includes("data-desktop-")) {
         platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: "data-desktop-" });
+      }
+      if (
+        node.text.includes("data-covers-native-view")
+        || node.text.includes("covers-native")
+        || node.text.includes("native-view")
+      ) {
+        platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: "native-view marker" });
       }
       if (/^__fleet(?:Mobile|Desktop)/.test(node.text)) {
         platform.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: node.text });
@@ -625,13 +629,24 @@ function stripCssCommentsPreservingLines(css: string): string {
 }
 
 function scanCssFile(relPath: string, source: string): Finding[] {
-  if (!source.includes("data-desktop-")) return [];
+  if (
+    !source.includes("data-desktop-")
+    && !source.includes("data-covers-native-view")
+    && !source.includes("covers-native")
+    && !source.includes("native-view")
+  ) {
+    return [];
+  }
   const cleaned = stripCssCommentsPreservingLines(source);
   const findings: Finding[] = [];
   const lines = cleaned.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
-    if (lines[i]!.includes("data-desktop-")) {
+    const line = lines[i]!;
+    if (line.includes("data-desktop-")) {
       findings.push({ file: relPath, line: i + 1, detail: "CSS data-desktop-" });
+    }
+    if (line.includes("data-covers-native-view") || line.includes("covers-native") || line.includes("native-view")) {
+      findings.push({ file: relPath, line: i + 1, detail: "CSS native-view marker" });
     }
   }
   return findings;

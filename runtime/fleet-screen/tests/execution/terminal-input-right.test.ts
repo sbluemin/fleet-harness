@@ -400,32 +400,53 @@ describe("terminal input right (contract section 8)", () => {
     connection.dispose();
   });
 
-  it("preserves legacy server behavior when no input/held frame has ever been received on the socket", async () => {
-    const { connection, gate, socket, terminal } = await openAttachedSocket({
+  it("blocks auto-replies and control frames before the initial input{held} frame arrives on 1.0 sockets and never demotes to viewer on legacy 4000/4002", async () => {
+    let clock = 6_000;
+    const { connection, gate, socket, sockets, terminal } = await openAttachedSocket({
       initialSize: { cols: 110, rows: 35 },
+      now: () => clock,
     });
     expect(connection.getInputHeld()).toBeNull();
-    expect(socket.sent).toEqual([JSON.stringify({ type: "resize", cols: 110, rows: 35 })]);
-    socket.sent.length = 0;
+    // 1.0 contract §8: zero resize/flow/ack or auto-reply frames go out before input{held: true}.
+    expect(socket.sent).toEqual([]);
 
-    // Without any human DOM event (auto-replies + direct typing), legacy sockets forward everything
-    // with zero take_input frames and honor resize/flow/ack identically to before.
     terminal.emitData("\x1b[?1;2c");
-    terminal.emitData("ls\r");
     terminal.emitBinary("\x1b[M !!");
     connection.resize(120, 40);
     connection.setFlowControl(true);
     connection.acknowledge(1024);
-    connection.takeInput();
+    expect(socket.sent).toEqual([]);
 
+    // Genuine human input before the initial input frame still sends take_input first, then bytes.
+    gate.onKeyEvent({ type: "keydown", key: "a" });
+    terminal.emitData("a");
     expect(decodeFrames(socket.sent)).toEqual([
-      { bytes: "\x1b[?1;2c" },
-      { bytes: "ls\r" },
-      { bytes: "\x1b[M !!" },
+      JSON.stringify({ type: "take_input" }),
+      { bytes: "a" },
+    ]);
+
+    // Receiving input{held: true} negotiates latest resize + flow and enables normal output/ack.
+    socket.sent.length = 0;
+    socket.receive(JSON.stringify({ type: "input", held: true }));
+    expect(connection.getInputHeld()).toBe(true);
+    expect(socket.sent).toEqual([
       JSON.stringify({ type: "resize", cols: 120, rows: 40 }),
       JSON.stringify({ type: "flow", enabled: true }),
-      JSON.stringify({ type: "ack", bytes: 1024 }),
     ]);
+
+    socket.sent.length = 0;
+    terminal.emitData("\x1b[?1;2c");
+    connection.acknowledge(512);
+    expect(decodeFrames(socket.sent)).toEqual([
+      { bytes: "\x1b[?1;2c" },
+      JSON.stringify({ type: "ack", bytes: 512 }),
+    ]);
+
+    // Contract §8: 1.0 servers never send 4000/4002; even if a close carries 4000, the client
+    // reconnects as control without requesting role:"viewer".
+    socket.triggerClose(4000, "terminal_replaced");
+    await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 2_000 });
+    expect(sockets[1]?.fields).not.toHaveProperty("role");
 
     gate.dispose();
     connection.dispose();
@@ -794,7 +815,7 @@ describe("terminal input right (contract section 8)", () => {
     session.dispose();
   });
 
-  it("caps pre-replay_end frames at initial resize+flow (<=2) and flushes only the final changed resize/flow at replay_end (legacy & 1.0)", async () => {
+  it("buffers pre-input resize/flow changes (0 pre-replay_end frames) and flushes only the final size and flow once input{held: true} arrives", async () => {
     const conn = createFakeServerConnection({
       onSocket: () => ({ socket: createFakeSocket(), grant: { role: "control" } }),
     });
@@ -814,50 +835,45 @@ describe("terminal input right (contract section 8)", () => {
     await vi.waitFor(() => expect(conn.sockets).toHaveLength(1));
     const ws = conn.sockets[0]!.socket;
 
-    // Only initial resize + initial flow go out immediately on attach (<= 2 frames).
-    expect(ws.sent).toEqual([
-      JSON.stringify({ type: "resize", cols: 100, rows: 30 }),
-      JSON.stringify({ type: "flow", enabled: true }),
-    ]);
+    // 1.0 contract §8: zero frames go out before replay_end + input{held: true}.
+    expect(ws.sent).toEqual([]);
     // Status remains "connecting" until replay_end confirms attach completed.
     expect(statuses).toEqual(["connecting"]);
 
-    // 80 rapid resizes + repeated flow toggles during slow cold start MUST NOT hit the wire before replay_end.
+    // 80 rapid resizes + repeated flow toggles during slow cold start MUST NOT hit the wire before input{held: true}.
     for (let i = 1; i <= 80; i += 1) {
       connection.resize(100 + i, 30 + (i % 5));
       connection.setFlowControl(i % 2 === 1);
     }
     connection.setFlowControl(false);
     connection.acknowledge(4096);
-    expect(ws.sent).toHaveLength(2);
+    expect(ws.sent).toEqual([]);
 
-    // Legacy server (no input{held} frame): replay_end transitions to live and flushes ONLY the single latest resize + changed flow.
+    // replay_end transitions to live; resize/flow still wait for 1.0 input{held: true}.
     ws.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
     expect(statuses).toEqual(["connecting", "live"]);
-    expect(ws.sent).toEqual([
-      JSON.stringify({ type: "resize", cols: 100, rows: 30 }),
-      JSON.stringify({ type: "flow", enabled: true }),
-      JSON.stringify({ type: "resize", cols: 180, rows: 30 }),
-      JSON.stringify({ type: "flow", enabled: false }),
-    ]);
+    expect(ws.sent).toEqual([]);
 
-    // 1.0 server follow-up: receiving input{held: true} negotiates latest size without sending redundant flow: false.
-    ws.sent.length = 0;
+    // 1.0 server grants input{held: true} -> flushes ONLY the latest size (flow matches default false).
     ws.receive(JSON.stringify({ type: "input", held: true }));
     expect(ws.sent).toEqual([JSON.stringify({ type: "resize", cols: 180, rows: 30 })]);
 
-    // Reconnect case where pre-replay_end resize/flow return to their initial values -> 0 extra frames at replay_end.
+    // Reconnect case: zero pre-input frames across rapid changes, then flushes final size + flow:true once held:true arrives.
     ws.triggerClose(1006);
     await vi.waitFor(() => expect(conn.sockets).toHaveLength(2), { timeout: 2_000 });
     const ws2 = conn.sockets[1]!.socket;
-    expect(ws2.sent).toEqual([JSON.stringify({ type: "resize", cols: 180, rows: 30 })]);
+    expect(ws2.sent).toEqual([]);
     connection.resize(120, 40);
     connection.resize(180, 30);
     connection.setFlowControl(true);
-    connection.setFlowControl(false);
-    expect(ws2.sent).toHaveLength(1);
+    expect(ws2.sent).toEqual([]);
     ws2.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
-    expect(ws2.sent).toHaveLength(1);
+    expect(ws2.sent).toEqual([]);
+    ws2.receive(JSON.stringify({ type: "input", held: true }));
+    expect(ws2.sent).toEqual([
+      JSON.stringify({ type: "resize", cols: 180, rows: 30 }),
+      JSON.stringify({ type: "flow", enabled: true }),
+    ]);
 
     connection.dispose();
   });
@@ -983,6 +999,7 @@ describe("terminal input right (contract section 8)", () => {
       const terminal = new FakeTerminal();
       const statuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
       const connection = createTerminalConnection({
+        serverStore: store,
         ticketFields: { cli: "claude", commodoreId: "c1", theaterId: "missing" },
         colorScheme: "dark",
         terminal,
@@ -1050,6 +1067,7 @@ describe("terminal input right (contract section 8)", () => {
       try {
         const roStatuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
         const roTerminalConn = createTerminalConnection({
+          serverStore: roStore,
           ticketFields: { cli: "claude" },
           terminal: new FakeTerminal(),
           onStatus: (kind, code) => roStatuses.push({ kind, ...(code === undefined ? {} : { code }) }),

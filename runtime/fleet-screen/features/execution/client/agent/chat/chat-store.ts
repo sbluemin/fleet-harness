@@ -1,13 +1,14 @@
 import * as React from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { subscribeActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import {
   isConnectionSwitchedError,
   isSocketOpenError,
   type ServerStore,
 } from "../../../../../core/client/src/runtime/server-store.js";
 import {
-  getTransitionalServer,
   isNoActiveConnectionError,
   serverSocket,
 } from "../../../../../core/client/src/runtime/transitional/index.js";
@@ -46,6 +47,7 @@ const TERMINAL_CHAT_ERROR_CODES = new Set(["chat_transcript_missing", "session_i
  * 그려지므로 live로 남긴다.
  */
 export function useAgentChatStream(objectiveId: string, live = true): AgentChatViewState {
+  const activeServer = useOptionalActiveServerStore();
   const [connection, setConnection] = React.useState<AgentChatConnection>(live ? "connecting" : "idle");
   const [log, setLog] = React.useState<AgentChatLogState>(initialAgentChatLogState);
   const sessionRef = React.useRef<ChatSocketSession | null>(null);
@@ -69,10 +71,11 @@ export function useAgentChatStream(objectiveId: string, live = true): AgentChatV
     });
     const session = createChatSocketSession({
       objectiveId,
+      serverStore: activeServer,
       onConnection: (next) => {
         // 서버는 접속마다 보유 저널을 처음부터 되쓴다. 채팅 출생은 replay-start를 남기지
         // 않고, JOURNAL_CAP에 걸린 세션은 그 마커가 앞에서 잘린다. 열릴 때 비우지 않으면
-        // 재접속 리플레이가 남은 턴·잡·질문 카드 위에 겹친다(옛 EventSource onopen과 같은 자리).
+        // 재접속 리플레이가 남은 턴·잡·질문 카드 위에 겹친다(재연결 시 스트림 초기 스냅숏과 같은 자리).
         if (next === "open") {
           stream.flush();
           // 화면 로그는 snapshot으로 다시 쓰되, 서버가 준 누적 턴 좌표는 재접속 전 값을 보존한다.
@@ -96,7 +99,7 @@ export function useAgentChatStream(objectiveId: string, live = true): AgentChatV
       session.dispose();
       if (sessionRef.current === session) sessionRef.current = null;
     };
-  }, [objectiveId, live]);
+  }, [objectiveId, live, activeServer]);
 
   const stopTurn = React.useCallback(async () => {
     await sessionRef.current?.send({ type: "stop" });
@@ -134,12 +137,14 @@ interface ChatSocketSessionOptions {
   readonly objectiveId: string;
   readonly onConnection: (connection: AgentChatConnection) => void;
   readonly onEvent: (raw: string) => void;
-  /** 선택적 소켓 열기 주입(기본: 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  /** 명시적 서버 스토어(지정 시 과도기 창구 대신 이 서버의 소켓과 재개방 대기를 직접 사용). */
+  readonly serverStore?: ServerStore | null;
+  /** 선택적 소켓 열기 주입(기본: `serverStore.socket` 또는 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
   readonly openSocket?: ChatSocketOpener;
 }
 
-function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<void> {
-  if (signal.aborted || server.isOpen()) return Promise.resolve();
+function waitForServerReopen(server: ServerStore | null, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || server?.isOpen()) return Promise.resolve();
   return new Promise<void>((resolve) => {
     let settled = false;
     const finish = () => {
@@ -149,17 +154,23 @@ function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<
       signal.removeEventListener("abort", finish);
       resolve();
     };
-    const unsub = server.subscribeStatus((status) => {
-      if (status === "open") finish();
-    });
+    const unsub = server
+      ? server.subscribeStatus((status) => {
+          if (status === "open") finish();
+        })
+      : subscribeActiveServer((next, reason) => {
+          if (reason === "reopened" && next?.isOpen()) finish();
+        }, { immediate: false });
     signal.addEventListener("abort", finish, { once: true });
-    if (server.isOpen()) finish();
+    if (server?.isOpen()) finish();
   });
 }
 
 export function createChatSocketSession(options: ChatSocketSessionOptions): ChatSocketSession {
   const abort = new AbortController();
-  const openSocket: ChatSocketOpener = options.openSocket ?? serverSocket;
+  const serverStore = options.serverStore ?? null;
+  const openSocket: ChatSocketOpener = options.openSocket
+    ?? (serverStore ? (kind, fields) => serverStore.socket(kind, fields) : serverSocket);
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   let socket: SocketLike | null = null;
   let commandSeq = 0;
@@ -260,10 +271,9 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
             options.onEvent(JSON.stringify({ seq: 0, event: { kind: "error", code: error.code } }));
             return;
           }
-          if (error.kind === "unavailable") {
-            const bound = options.openSocket ? null : getTransitionalServer();
-            if (bound && !bound.isOpen()) {
-              await waitForServerReopen(bound, abort.signal);
+          if (error.kind === "unavailable" && !options.openSocket) {
+            if (serverStore ? !serverStore.isOpen() : (error.code === "closed" || error.code === "unauthorized" || error.code === "incompatible")) {
+              await waitForServerReopen(serverStore, abort.signal);
               waitedForReopen = true;
               reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
             }

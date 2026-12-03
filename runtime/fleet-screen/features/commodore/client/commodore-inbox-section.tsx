@@ -76,8 +76,9 @@ import {
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type T = Translate<CommodoreMessageKey>;
@@ -674,13 +675,15 @@ function disposeCommodoreDraftsBucket(bucket: CommodoreDraftsBucket): void {
   bucket.inboxListeners.clear();
 }
 
-const unboundDraftsBucket = createCommodoreDraftsBucket();
+const draftsBuckets = createServerBucket<CommodoreDraftsBucket>({
+  key: COMMODORE_DRAFTS_RETAIN_KEY,
+  create: () => createCommodoreDraftsBucket(),
+  dispose: disposeCommodoreDraftsBucket,
+});
 
 /** 서버별 사령관 입력 초안·수신함 저장소(`ServerStore.retain("commodore:drafts")`). 서버 전환 뒤 돌아와도 작성 중 글·첨부가 유지된다. */
 function resolveDraftsBucket(target?: ServerStore | null): CommodoreDraftsBucket {
-  const server = target === undefined ? getTransitionalServer() : target;
-  if (!server) return unboundDraftsBucket;
-  return server.retain(COMMODORE_DRAFTS_RETAIN_KEY, createCommodoreDraftsBucket, disposeCommodoreDraftsBucket);
+  return draftsBuckets.current(target);
 }
 
 function commodoreDraft(
@@ -803,7 +806,7 @@ interface CommodoreComposerProps {
 const touchFirst = () => typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 
 export function CommodoreComposer(props: CommodoreComposerProps) {
-  const activeServer = useOptionalActiveServerStore() ?? getTransitionalServer();
+  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
   // Theater·활성 서버가 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 서버별 외부 메모리에서 복원한다.
   return <CommodoreComposerBody key={`${activeServer?.id ?? ""}:${props.theaterId}`} server={activeServer} {...props} />;
 }

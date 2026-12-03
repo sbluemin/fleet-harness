@@ -215,3 +215,29 @@
 /* 행이 없는 머신의 맨 아래 알림 줄 — 기존 안내(.side-console-note) 모양에 단추 줄만 얹는다. */
 .unified-machine-notice-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .unified-machine-notice-actions .side-console-enter, .unified-machine-notice-actions .side-console-cert { align-self: auto; }
+
+/* ── M2 정식 다중 서버 사이드바 머리글(계약 6.1·6.2) ── */
+.side-server-mark-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.side-server-mark { width: 18px; height: 18px; border-radius: 5px; font-size: var(--t-2xs); }
+.side-server-status-dot { position: absolute; right: -2px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid var(--conversation-side, var(--canvas-side)); background: var(--text-tertiary); }
+.side-server-status-dot[data-status="open"] { background: var(--positive); }
+.side-server-status-dot[data-status="reconnecting"],
+.side-server-status-dot[data-status="connecting"] { background: var(--warn); }
+.side-server-status-dot[data-status="unauthorized"],
+.side-server-status-dot[data-status="incompatible"] { background: var(--coral); }
+.side-server-working-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--aurora-ink); }
+.side-server-confirm-copy { margin: 0; font-size: var(--t-xs); color: var(--text-primary); line-height: 1.4; }
+.side-console-head.is-row.is-seam.is-active .side-console-toggle { color: var(--text-primary); }
+.side-console.is-active-server + .side-console,
+.side-console + .side-console.is-active-server { margin-top: 6px; }
+.side-server-add-item { margin-top: 6px; }
+.side-server-add-row { display: flex; align-items: center; gap: 6px; width: calc(100% - 8px); height: 30px; margin: 0 4px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--text-tertiary); font: inherit; font-size: var(--t-xs); font-weight: var(--weight-medium); text-align: left; cursor: pointer; }
+.side-server-add-row svg { width: 13px; height: 13px; flex: none; }
+.side-server-add-row:hover,
+.side-server-add-row:focus-visible { background: var(--wash-hover); color: var(--text-primary); outline: none; }
+.side-server-menu { min-width: 176px; }
+.objective-records-side-bar.is-compact .side-console-toggle { width: 32px; height: 32px; border-radius: 8px; }
+.objective-records-side-bar.is-compact .side-server-mark { width: 24px; height: 24px; border-radius: 7px; font-size: var(--t-2xs); }
+.objective-records-side-bar.is-compact .side-server-compact-dot { position: absolute; right: -2px; top: -2px; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--conversation-side, var(--canvas-side)); background: var(--text-primary); }
+.objective-records-side-bar.is-compact .side-server-compact-dot.is-urgent { background: var(--warn-ink); }
+.objective-records-side-bar.is-compact :is(.screen-attention-pill, .side-server-working-dot, .side-console-start, .side-server-add-item) { display: none; }

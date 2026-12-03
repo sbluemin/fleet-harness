@@ -7,7 +7,6 @@ import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
 import { fetchGroups, fetchObjectiveRecords, restoreDeletion, type DeferredDeletionReceipt } from "../integration/api.js";
 import { afterBootLane, bootLanePending, openBootLane, startBootSnapshots } from "../integration/boot-schedule.js";
 import { CommissioningOverlay } from "../chrome/components/commissioning-overlay.js";
-import { ControlBar, ControlCurtain, ControlReclaimedNotice } from "../../../../features/remote-access/client/control-handover.js";
 import { KeyboardShortcutsDialog, isKeyboardShortcutsModalOpen } from "../chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../integration/shortcut-bindings.js";
 import { ObjectiveSearch } from "../chrome/components/objective-search.js";
@@ -84,7 +83,7 @@ import { resolveReleaseNotesLocale } from "../../../../features/updates/client/w
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
-import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
@@ -131,15 +130,13 @@ export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
     if (taskforceBubbleColor) root.dataset.taskforceBubbleColor = "on";
     else delete root.dataset.taskforceBubbleColor;
   }, [taskforceBubbleColor]);
-  const state = useConsoleState();
-  // 종료 안내는 같은 문서에 남기되 활성 화면 전체를 내려 WS·플러그인·폴링과 단축키를 정리한다.
-  return state.controlReclaimed === null
-    ? <ConnectedApp managed={managed} connectionId={connectionId} stopOverlayOpen={stopOverlayOpen} />
-    : <ControlReclaimedNotice />;
+  return <ConnectedApp managed={managed} connectionId={connectionId} stopOverlayOpen={stopOverlayOpen} />;
 }
 
 function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppProps) {
   useViewedTheaterId();
+  const screenRuntime = useOptionalScreenRuntime();
+  const serverAccess = screenRuntime?.serverAccess;
   const activeServer = useOptionalActiveServerStore();
   const activeServerRef = useRef(activeServer);
   activeServerRef.current = activeServer;
@@ -278,7 +275,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           if (originServer) hydrateServerObjectiveRecords(originServer, records);
           else hydrateObjectiveRecords(records);
         }).catch(() => {});
-      }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore });
+      }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore, servers: serverAccess });
       cleanups.push(registry.install(capabilities));
     };
     if (bootLanePending()) void afterBootLane().then(install);
@@ -287,7 +284,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       cancelled = true;
       for (const cleanup of cleanups) cleanup();
     };
-  }, [registry.providers]);
+  }, [registry.providers, serverAccess]);
 
   useEffect(() => {
     setObjectiveRecordsViewActive(objectiveRecordsViewVisible);
@@ -536,7 +533,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         }
         if (outcome === "reveal") navigate("/objectives");
         if (entry.activate) {
-          const capabilities = createHostCapabilities(undefined, { railBindings });
+          const capabilities = createHostCapabilities(undefined, { railBindings, servers: serverAccess });
           entry.activate({
             theaterId: getViewedTheaterId(),
             pathContext: { kind: "root", relPath: null, label: theaterLabelOf(null, getViewedTheaterId()) },
@@ -626,11 +623,11 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           내보내면 사용자는 더 무서운 쪽을 믿는다 — 커튼이 떠 있는 동안 배너는 침묵한다. */}
       {/* 모바일은 자동 재연결이 메우는 짧은 끊김을 말하지 않는다(`MOBILE_QUIET_MS`) — 사람이 탭하면 바로 말한다. */}
       {linkDown && mobileLayout ? (
-        mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}><ReconnectButton /></MobileConnectionBand> : null
+        mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen ? null : <ReconnectButton />}</MobileConnectionBand> : null
       ) : linkDown ? (
         <div className="console-link-banner" role="status" aria-live="polite">
           <span>{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}. {t("chrome.link.bannerDetail", { time: connectionLostTime })}</span>
-          <ReconnectButton />
+          {stopOverlayOpen ? null : <ReconnectButton />}
         </div>
       ) : null}
       <UpdateCurtain />
@@ -643,7 +640,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           <span>{t("chrome.runtime.degraded")}</span>
         </div>
       ) : null}
-      <ControlBar />
     </div>
   );
 
@@ -671,7 +667,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
                 도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation). 모바일 셸은 자기 머리와 탭 막대를 쓴다.
                 `/`·`/settings`처럼 /objectives로 갈아 끼우는 주소도 그 한 프레임 동안 빈 셸만 보인다. */}
             <FloatingWidgetLayer />
-            {/* 흐름 바(연결·저하 배너, 업데이트 결과 바, 제어 반납 바)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
+            {/* 흐름 바(연결·저하 배너, 업데이트 결과 바)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
                 상단 막대 아래에 놓는다. 상자는 만들지 않는다(display: contents). */}
             {mobileLayout ? null : shellBars}
             {(() => {
@@ -711,7 +707,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             {mobileLayout ? null : <CommissioningOverlay state={state} />}
             <FleetAtAGlanceHost />
             <FeatureCardsHost />
-            <ControlCurtain />
             {stopOverlayOpen ? null : (
               <ToastHost>
                 <CommodoreDeletionHost key={`deletion:${activeServerKey}`} />

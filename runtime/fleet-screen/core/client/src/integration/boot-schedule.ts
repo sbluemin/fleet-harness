@@ -5,8 +5,8 @@ import { getTransitionalServer } from "../runtime/transitional/index.js";
 
 /**
  * 부팅 스냅숏 약속(Objective 목록·그룹).
- * 전역 `window.fetch` 가로채기는 삭제했다(계약 6절). 연결당 동시 요청 예산은
- * 연결 구현과 `ServerStore`가 관리하며, 스냅숏 약속은 `core:boot` 슬롯에 서버별로 보관한다.
+ * 연결당 동시 요청 예산은 연결 구현과 `ServerStore`가 관리하며,
+ * 스냅숏 약속은 `core:boot` 슬롯에 서버별로 보관한다.
  */
 
 export interface BootSnapshots {
@@ -16,24 +16,16 @@ export interface BootSnapshots {
 
 let unboundSnapshots: BootSnapshots | null = null;
 
-export function armBootLane(): void {
-  // no-op: 전역 fetch 게이트 제거
-}
-
 export function bootLanePending(): boolean {
   return false;
 }
 
 export function openBootLane(): void {
-  // no-op: 전역 fetch 게이트 제거
+  // no-op: 요청 예산은 연결 구현과 ServerStore가 관리한다.
 }
 
 export function afterBootLane(): Promise<void> {
   return Promise.resolve();
-}
-
-export function installBootFetchGate(): void {
-  // no-op: 전역 window.fetch 가로채기 제거
 }
 
 /** 서버 전환·언마운트·`incompatible` 재부팅 시 캐시된 부팅 스냅숏 약속을 비운다. */
