@@ -517,6 +517,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const bundle = createFakeScreenSlots({
       connections: [connA, connB],
       home: connA,
+      withManaged: true,
       layout: "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
@@ -592,6 +593,18 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true, cancelable: true }));
       });
       expect(getState().objectiveRecordSearchOpen).toBe(false);
+
+      // A managed stop is not a lost link. Keep the offline transport constant and change only the supervisor state.
+      act(() => {
+        connA.status.set("reconnecting");
+        setState({ connection: "offline", connectionLostAt: Date.now() - 15_000 });
+      });
+      for (const lifecycle of ["stopped", "starting", "failed", "running"] as const) {
+        act(() => { bundle.managed!.states.set(new Map([[connA.id, { lifecycle, actions: [] }]])); });
+        const banner = root.querySelector(".console-link-banner");
+        if (lifecycle === "running") expect(banner?.querySelector("button")).toBeTruthy();
+        else expect(banner, lifecycle).toBeNull();
+      }
 
       // Transition to closed while link banner is offline -> banner keeps status text but hides duplicate ReconnectButton (strictly 1 Reconnect button on screen)
       act(() => {

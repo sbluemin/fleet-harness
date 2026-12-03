@@ -514,6 +514,7 @@ export function createFakePageSlot(): FakePageSlot {
 }
 
 export interface FakeManagedConsoleControls extends ManagedConsoleControls {
+  readonly states: FakeSlotValue<ReadonlyMap<string, ManagedServerState>>;
   readonly targets: FakeSlotValue<readonly string[]>;
   readonly runCalls: Array<{ readonly target: string; readonly action: "start" | "restart" | "stop" }>;
   readonly permissionCalls: Array<{ readonly target: string; readonly kind: "screen-recording" | "accessibility" }>;
