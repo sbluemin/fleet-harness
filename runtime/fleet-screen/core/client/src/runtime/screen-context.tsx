@@ -2,12 +2,14 @@ import { createContext, useContext, useSyncExternalStore, type ReactNode } from 
 import type { ScreenSlots, ServerConnection, SlotValue } from "../../../../slots/index.js";
 import type { LayoutPolicyStore, ViewModeSnapshot } from "./layout-policy.js";
 import type { ScreenStorage } from "./screen-storage.js";
+import type { ActiveServerAccess } from "./server-bucket.js";
 import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
 
 export interface ScreenRuntimeValue {
   readonly slots: ScreenSlots;
   readonly storage: ScreenStorage;
   readonly servers: ServerStoreRegistry;
+  readonly serverAccess?: ActiveServerAccess;
   readonly layout: LayoutPolicyStore;
 }
 

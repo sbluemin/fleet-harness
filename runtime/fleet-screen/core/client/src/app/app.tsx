@@ -84,7 +84,7 @@ import { resolveReleaseNotesLocale } from "../../../../features/updates/client/w
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
-import { useOptionalActiveServerStore, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
@@ -140,6 +140,8 @@ export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
 
 function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppProps) {
   useViewedTheaterId();
+  const screenRuntime = useOptionalScreenRuntime();
+  const serverAccess = screenRuntime?.serverAccess;
   const activeServer = useOptionalActiveServerStore();
   const activeServerRef = useRef(activeServer);
   activeServerRef.current = activeServer;
@@ -278,7 +280,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           if (originServer) hydrateServerObjectiveRecords(originServer, records);
           else hydrateObjectiveRecords(records);
         }).catch(() => {});
-      }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore });
+      }, { railBindings: () => railBindingsRef.current, commodore: registry.commodore, servers: serverAccess });
       cleanups.push(registry.install(capabilities));
     };
     if (bootLanePending()) void afterBootLane().then(install);
@@ -287,7 +289,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       cancelled = true;
       for (const cleanup of cleanups) cleanup();
     };
-  }, [registry.providers]);
+  }, [registry.providers, serverAccess]);
 
   useEffect(() => {
     setObjectiveRecordsViewActive(objectiveRecordsViewVisible);
@@ -536,7 +538,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         }
         if (outcome === "reveal") navigate("/objectives");
         if (entry.activate) {
-          const capabilities = createHostCapabilities(undefined, { railBindings });
+          const capabilities = createHostCapabilities(undefined, { railBindings, servers: serverAccess });
           entry.activate({
             theaterId: getViewedTheaterId(),
             pathContext: { kind: "root", relPath: null, label: theaterLabelOf(null, getViewedTheaterId()) },

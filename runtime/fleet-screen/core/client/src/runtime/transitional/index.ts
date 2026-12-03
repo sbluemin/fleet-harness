@@ -1,5 +1,9 @@
 import type { OpenedSocket, ScreenSlots, ServerEventStream, SocketLike } from "../../../../../slots/index.js";
 import type { ScreenStorage } from "../screen-storage.js";
+import {
+  notifyTransitionalTestFallbackServer,
+  syncTransitionalTestFallbackServer,
+} from "../server-bucket.js";
 import { ConnectionSwitchedError, type ServerStore } from "../server-store.js";
 
 /**
@@ -66,6 +70,7 @@ export function notifyTransitionalServerListeners(reason: TransitionalServerChan
       console.error("[fleet-screen] transitional server listener failed", error);
     }
   }
+  notifyTransitionalTestFallbackServer(reason);
 }
 
 function isStreamAuthorized(store: ServerStore): boolean {
@@ -218,6 +223,7 @@ export function bindTransitionalServer(
   closeGenerationTransports(prevId);
   activeStore = store;
   attachActiveStatusWatcher(store);
+  syncTransitionalTestFallbackServer(store);
   if (options?.deferNotify !== true) {
     notifyTransitionalServerListeners("switch");
   }
@@ -227,6 +233,7 @@ export function bindTransitionalServer(
     closeGenerationTransports(activeStore?.id ?? null);
     activeStore = null;
     attachActiveStatusWatcher(null);
+    syncTransitionalTestFallbackServer(null);
     notifyTransitionalServerListeners("switch");
   };
 }

@@ -3,19 +3,24 @@ import { assertObjectiveRecord, ApiError } from "../../../../features/execution/
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import {
-  getTransitionalServer,
   getTransitionalStorage,
-  serverEvents,
   serverRequest,
-  subscribeTransitionalServer,
 } from "../runtime/transitional/index.js";
+import {
+  getBoundActiveServerAccess,
+  type ActiveServerAccess,
+} from "../runtime/server-bucket.js";
 import type { ServerEventStream } from "../../../../slots/index.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 
 
-export function createClientCapabilities(resync: () => void = () => undefined): ConsoleClientCapabilities {
+export function createClientCapabilities(
+  resync: () => void = () => undefined,
+  servers: ActiveServerAccess = getBoundActiveServerAccess(),
+): ConsoleClientCapabilities {
   const disposables = new Set<() => void>();
   return {
+    servers,
     api: {
       fetch: (path, init) => serverRequest(resolveApiPath(path), init).then(assertSafeResponse),
       subscribe: (path, onMessage) => {
@@ -34,19 +39,18 @@ export function createClientCapabilities(resync: () => void = () => undefined): 
         const attach = (): void => {
           if (disposed) return;
           detach();
-          const active = getTransitionalServer();
+          const active = servers.active();
           const status = active?.connection.status.get();
           if (!active || (status !== "open" && status !== "reconnecting")) return;
-          const stream = serverEvents(resolvedPath);
+          const stream = active.events(resolvedPath);
           currentStream = stream;
           currentOff = stream.on("message", (data) => {
-            if (disposed || currentStream !== stream) return;
+            if (disposed || currentStream !== stream || servers.active() !== active) return;
             onMessage({ data } as MessageEvent);
           });
         };
 
-        attach();
-        const offSwitch = subscribeTransitionalServer(() => {
+        const offSwitch = servers.subscribeActive(() => {
           attach();
         });
         const cleanup = () => {
