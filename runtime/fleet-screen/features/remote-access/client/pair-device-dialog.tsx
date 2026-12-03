@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import qrcode from "qrcode-generator";
 
 import { fetchRemoteAccessStatus } from "../../settings/client/global-settings-api.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
 import type { RemoteAccessLink } from "./contracts.js";
-import { useModalCardKeys } from "./modal-card-keys.js";
 
 /** 붙었는지 보려고 설정 화면을 다시 읽게 하지 않으려면 이 창이 스스로 확인해야 한다. */
 const POLL_INTERVAL_MS = 2_000;
@@ -36,6 +35,7 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
   readonly openerRef?: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
+  const layerId = usePopupLayerId();
   const [remainingMs, setRemainingMs] = useState(() => Math.max(0, link.expiresAt - Date.now()));
   const [phase, setPhase] = useState<PairPhase>(() => (link.expiresAt <= Date.now() ? "expired" : "waiting"));
   const [pairedDevice, setPairedDevice] = useState<string | null>(null);
@@ -44,20 +44,34 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
   const cardRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
+  // 순서가 계약이다 — inert 해제를 `usePopupFocus`보다 앞선 layout effect에 두어
+  // 닫힐 때 `.console-shell.inert`를 먼저 푼 뒤 `openerRef` 포커스 복원이 실행되게 한다.
+  useLayoutEffect(() => {
     const shell = document.querySelector<HTMLElement>(".console-shell");
+    const previousInert = shell?.inert ?? false;
     if (shell) shell.inert = true;
-    closeRef.current?.focus();
     return () => {
-      // 순서가 계약이다 — inert를 먼저 풀지 않으면 focus()가 조용히 아무 일도 하지 않는다
-      // (add-host-dialog에서 실측으로 잡힌 결함과 같은 것).
-      if (shell) shell.inert = false;
-      openerRef?.current?.focus();
+      if (shell) shell.inert = previousInert;
     };
-  }, [openerRef]);
+  }, []);
 
-  // 키는 document에서 받는다 — 성사 후 버튼이 바뀌는 순간 포커스가 body로 옮겨도 Escape가 살아 있어야 한다.
-  useModalCardKeys(cardRef, onClose);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
+
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: cardRef,
+    initialFocusRef: closeRef,
+    returnFocusRef: openerRef,
+    trapTab: true,
+    restoreFocus: true,
+  });
 
   // 남은 시간은 만료 시각에서 다시 계산한다 — 흘려보낸 초를 세면 탭이 잠든 사이 시계가 어긋난다.
   useEffect(() => {
@@ -138,16 +152,17 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
     void navigator.clipboard.writeText(link.link).then(() => setCopied(true)).catch(() => setCopied(false));
   };
 
-  return createPortal(
-    <div className="pair-overlay" role="presentation">
-      <button type="button" className="pair-scrim" aria-label={t("common.close")} onClick={onClose} />
-      <div
-        ref={cardRef}
-        className="pair-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("settings.remote.pair.title")}
-      >
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="pair-overlay" role="presentation">
+        <div className="pair-scrim" role="presentation" aria-hidden="true" />
+        <div
+          ref={cardRef}
+          className="pair-card"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("settings.remote.pair.title")}
+        >
         <div className="pair-head">
           <h2 className="pair-title">{t("settings.remote.pair.title")}</h2>
           <button ref={closeRef} type="button" className="pair-close" onClick={onClose} aria-label={t("common.close")}>×</button>
@@ -203,8 +218,8 @@ export function PairDeviceDialog({ link, onClose, openerRef }: {
           </div>
         ) : null}
       </div>
-    </div>,
-    document.body,
+      </div>
+    </PopupPortal>
   );
 }
 

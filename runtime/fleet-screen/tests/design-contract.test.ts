@@ -2290,9 +2290,9 @@ describe("Console core design contract", () => {
     expect(dialog).toContain("addRemoteHost");
 
     // 포털이 아니면 팝업이 자기 자신을 inert로 만든다.
-    expect(dialog).toContain("createPortal");
+    expect(dialog).toContain("<PopupPortal");
     expect(dialog).toContain('aria-modal="true"');
-    expect(dialog).toContain("shell.inert = true");
+    expect(dialog).toContain("consoleShell.inert = true");
   });
 
   it("keeps the v4 navigation, Theater, map, CLI, and rail visual producers", () => {
@@ -2724,7 +2724,8 @@ describe("Effort track interaction grammar", () => {
     const knobHover = components.match(/\.effort-track:hover \.effort-track-knob \{[^}]*\}/)?.[0] ?? "";
 
     // 한 공유 계기가 추론 강도 트랙의 hover 문법을 소유한다.
-    expect(source("../../../features/execution/client/components/launch-model-effort.tsx")).toContain("<EffortTrack");
+    expect(source("../../../features/execution/client/agent/chat/coordinate-menu.tsx")).toContain("<EffortTrack");
+    expect(source("../../../features/ai-gateway/client/components/model-coordinate-picker.tsx")).toContain("<EffortTrack");
     expect(preview).toContain("background: var(--brass)");
     expect(preview).toContain("transform: scale(3)");
     expect(knobHover).toContain("transform: scale(1.1)");

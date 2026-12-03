@@ -329,8 +329,8 @@ function MentionText({ entry, language, speaker }: { readonly entry: TaskforceLe
 function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string; readonly language: "ko" | "en"; readonly onClose: () => void }) {
   const t = taskforceT(language);
   const [details, setDetails] = useState(false);
-  // 이 화면은 앱 틀의 시트 호스트(z-index 50대)보다 위에 서므로 시트를 호스트로 열 수 없다 — 하드웨어·브라우저 뒤로가 TaskForce 화면보다
-  // 시트를 먼저 닫도록 열려 있는 동안만 뒤로 겹침과 history 항목을 올린다(결과 창과 같은 계약).
+  // 하드웨어·브라우저 뒤로가 TaskForce 화면보다 ⓘ 상세 시트를 먼저 닫도록 열려 있는 동안만 뒤로 겹침과 history 항목을 올린다.
+  // 시트 자체는 MobileSheet(PopupPortal)가 .console-area-popup-root(z-index 92)로 올려 태스크포스 화면(z-index 89) 위에 그린다.
   useEffect(() => {
     if (!details) return;
     let historyId: number | null = pushOverlayHistory(() => { historyId = null; setDetails(false); });

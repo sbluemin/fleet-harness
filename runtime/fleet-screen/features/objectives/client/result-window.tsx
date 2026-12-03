@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
-import { PopupPortal } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePointerDrag, type SelectOption } from "@fleet-console/ui/react";
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
@@ -131,15 +131,16 @@ export function ResultWindowHost({ language = "en", mobile = false }: { readonly
       if (historyId !== null) releaseOverlayHistory(historyId);
     };
   }, [mobile, open]);
+  const layerId = usePopupLayerId();
   // 목표가 지워져도 명시적 닫기 전까지 창 틀은 남고, 오래된 증거를 다시 보여 주지는 않는다.
   return (
-    <PopupPortal open={opened !== null} mode={mobile ? "modal" : "passive"} blocking={mobile} interactive={!mobile}>
-      {opened ? <ResultWindow opened={opened} objective={objective} language={language} mobile={mobile} /> : null}
+    <PopupPortal open={opened !== null} layerId={layerId} mode={mobile ? "modal" : "passive"} blocking={mobile} interactive={!mobile}>
+      {opened ? <ResultWindow layerId={layerId} opened={opened} objective={objective} language={language} mobile={mobile} /> : null}
     </PopupPortal>
   );
 }
 
-function ResultWindow({ opened, objective, language, mobile }: { readonly opened: Selection; readonly objective: Objective | null; readonly language: ConsoleLocale; readonly mobile: boolean }) {
+function ResultWindow({ layerId, opened, objective, language, mobile }: { readonly layerId: string; readonly opened: Selection; readonly objective: Objective | null; readonly language: ConsoleLocale; readonly mobile: boolean }) {
   const activeServer = useOptionalActiveServerStore();
   const deviceStorage = useOptionalScreenStorage()?.device ?? null;
   const t = getT(language);
@@ -209,7 +210,22 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   }, [sharedMode, attachmentMode, objective, opened, sharedList]);
   const heading = t(attachmentMode ? "objectives.objective.memo" : sharedMode ? "objectives.shared.title" : "objectives.results.title");
   const title = shared ? sharedName : result ? result.kind === "evidence" ? result.label ?? result.name : result.kind === "pr" ? result.label ?? result.observation.title ?? `${result.owner}/${result.repo} #${result.number}` : result.label ?? t("objectives.results.artifact.untitled") : t("objectives.results.title");
-  useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, [opened.opener, opened.objectiveId]);
+  const [focusedInside, setFocusedInside] = useState(true);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: rootRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: mobile || focusedInside,
+    onDismiss: (reason) => {
+      if (reason === "escape") {
+        const root = rootRef.current;
+        if (!root || root.closest("[inert]")) return;
+      }
+      closeWindow();
+    },
+  });
+  useEffect(() => { rootRef.current?.focus({ preventScroll: true }); setFocusedInside(true); }, [opened.opener, opened.objectiveId]);
   useEffect(() => {
     const strip = rootRef.current?.querySelector<HTMLElement>(".objectives-rw-strip");
     const current = strip?.querySelector<HTMLElement>("[aria-current=true]");
@@ -227,7 +243,6 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
       const root = rootRef.current;
       if (!root || !root.contains(document.activeElement) || root.closest("[inert]") || event.defaultPrevented || event.isComposing) return;
       if (event.target instanceof Element && (event.target.closest(".objectives-rw-menu") || event.target.closest(".objectives-rw-switch") && (event.key !== "Escape" || event.target.closest("[aria-expanded=true]")))) return;
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeWindow(); return; }
       if (mobile && event.key === "Tab") {
         const focusable = [...root.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], [tabindex='0']")].filter((node) => node.getClientRects().length > 0);
         const at = focusable.indexOf(document.activeElement as HTMLElement);
@@ -293,7 +308,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   const hasSteps = !attachmentMode && (sharedMode ? sharedOrdered.length > 1 : result !== null && ordered.length > 1);
   const safeArtifactUrl = result && result.kind === "artifact" ? safeExternalResultUrl(result.url) : null;
   const fixedOrigin = getFixedOrigin(rootRef.current ?? getConsoleAreaPopupRoot());
-  return <div ref={rootRef} className={`objectives-result-window${sharedMode ? " is-shared" : ""}${attachmentMode ? " is-attachment" : ""}${mobile ? " is-mobile" : ""}${narrow ? " is-narrow" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={mobile} aria-label={`${heading} · ${objective?.title ?? ""}`} tabIndex={-1} onPointerDownCapture={() => focusFloatingWindow(RESULT_WINDOW_ID)} style={mobile ? undefined : { left: rect.x - fixedOrigin.x, top: rect.y - fixedOrigin.y, width: rect.w, height: rect.h, zIndex }}>
+  return <div ref={rootRef} className={`objectives-result-window${sharedMode ? " is-shared" : ""}${attachmentMode ? " is-attachment" : ""}${mobile ? " is-mobile" : ""}${narrow ? " is-narrow" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={mobile} aria-label={`${heading} · ${objective?.title ?? ""}`} tabIndex={-1} onFocus={() => setFocusedInside(true)} onBlur={(event) => { const next = event.relatedTarget as Node | null; if (!next || (!rootRef.current?.contains(next) && !(next instanceof Element && next.closest(".objectives-rw-menu")))) setFocusedInside(false); }} onPointerDownCapture={() => focusFloatingWindow(RESULT_WINDOW_ID)} style={mobile ? undefined : { left: rect.x - fixedOrigin.x, top: rect.y - fixedOrigin.y, width: rect.w, height: rect.h, zIndex }}>
     <header className="objectives-rw-head" onPointerDown={(event) => start(event)}>
       <span className="objectives-rw-titles"><span className="objectives-rw-heading">{heading}</span>
       <span className="objectives-rw-objective" title={objective?.title}>{objective?.title}</span></span>

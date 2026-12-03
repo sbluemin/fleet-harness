@@ -1,3 +1,4 @@
+import { PopupPortal, usePopupDismiss, usePopupLayerId, type PopupDismissReason } from "@fleet-console/ui/popup-layer";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { MobileCoordinateChoiceProps, MobileModelChoiceProps, MobileModelGroup } from "../../../../../features/settings/client/mobile-host.js";
@@ -38,20 +39,39 @@ function ChoiceShell({ title, titleId, onClosed, children, listRef, renderBody }
   readonly listRef: React.RefObject<HTMLDivElement | null>;
   readonly renderBody: (requestClose: () => void) => ReactNode;
 }) {
+  const layerId = usePopupLayerId();
+  const cardRef = useRef<HTMLDivElement>(null);
   const historyIdRef = useRef<number | null>(null);
+  const leaveTimerRef = useRef<number | null>(null);
   const [leaving, setLeaving] = useState(false);
   const closedRef = useRef(onClosed);
   closedRef.current = onClosed;
   const leavingRef = useRef(false);
 
+  const clearLeaveTimer = () => {
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
   const requestClose = () => {
     if (leavingRef.current) return;
     leavingRef.current = true;
     setLeaving(true);
-    window.setTimeout(() => closedRef.current(), LEAVE_MS);
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      closedRef.current();
+    }, LEAVE_MS);
+  };
+  const closeImmediately = () => {
+    clearLeaveTimer();
+    leavingRef.current = true;
+    closedRef.current();
   };
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
+
+  useEffect(() => clearLeaveTimer, []);
 
   useEffect(() => {
     const releaseLayer = pushBackLayer(() => requestCloseRef.current());
@@ -62,19 +82,26 @@ function ChoiceShell({ title, titleId, onClosed, children, listRef, renderBody }
     };
   }, []);
 
-  // 터치로 열면 포커스가 팝업 안에 없다 — 연결된 키보드의 Esc도 닫히도록 문서에서 듣는다(PR-0c 뒤에도 Esc가 닿게).
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); requestCloseRef.current(); } };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  // Esc·바깥 누름은 150ms 페이드를 유지하고, 서버 전환·정지 덮개의 일괄 닫기(`dismissAllLayers` → "blur")는 즉시 닫는다.
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason: PopupDismissReason) => {
+      if (reason === "blur") {
+        closeImmediately();
+        return;
+      }
+      requestClose();
+    },
+  });
 
   useEffect(() => {
     if (openedByKeyboard()) listRef.current?.querySelector<HTMLButtonElement>("[aria-checked='true']:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });
   }, [listRef]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); requestClose(); return; }
     const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
     if (buttons.length === 0) return;
     const index = buttons.findIndex((button) => button === document.activeElement);
@@ -83,13 +110,15 @@ function ChoiceShell({ title, titleId, onClosed, children, listRef, renderBody }
   };
 
   return (
-    <div className={`mobile-choice-scrim${leaving ? " is-leaving" : ""}`} onClick={requestClose}>
-      <div className="mobile-choice" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={(event) => event.stopPropagation()} onKeyDown={onKeyDown}>
-        <h2 id={titleId} className="mobile-choice-title">{title}</h2>
-        {renderBody(requestClose)}
-        {children}
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className={`mobile-choice-scrim${leaving ? " is-leaving" : ""}`}>
+        <div ref={cardRef} className="mobile-choice" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
+          <h2 id={titleId} className="mobile-choice-title">{title}</h2>
+          {renderBody(requestClose)}
+          {children}
+        </div>
       </div>
-    </div>
+    </PopupPortal>
   );
 }
 

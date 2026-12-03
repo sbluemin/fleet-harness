@@ -9580,6 +9580,13 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   --z-select-popover: 40;
 }
 
+/* `<PopupPortal>` 안(시트·모달·팔레트 등)에서 중첩으로 여는 선택 목록·도움말 팁은
+   기본 `--z-select-popover`(40) 대신 `--z-overlay`(100) 층에 세워 부모에 가려지지 않게 한다.
+   `body:has(...)` 대신 중첩 슬롯 속성만 써 스트리밍 중 문서 전체 스타일 재계산을 피한다. */
+.fc-popup-slot[data-popup-nested="true"] {
+  --z-select-popover: var(--z-overlay);
+}
+
 .fc-select {
   position: relative; display: inline-block; min-width: 220px; text-align: left;
 }
@@ -9868,19 +9875,6 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   .fc-select__option {
     transition: none;
   }
-}
-
-/* 모델 칩·추론강도 트랙 공유 부품(LaunchModelEffort)의 감싸개는 레이아웃에 끼지 않는다 — 칩과
-   트랙이 부모(새 세션 슬롯 등)의 한 줄 flex 항목으로 그대로 선다. 감싸개가 inline
-   상자로 남으면 트랙이 익명 블록을 만들어 칩 아래 줄로 떨어진다(1440px에서 실측). */
-.launch-model-effort {
-  display: contents;
-}
-
-/* 팝오버 기준점. 칩의 말줄임(flex: 0 1 auto)이 살도록 최소폭을 0으로 누른다. */
-.launch-model-effort-anchor {
-  display: inline-flex;
-  min-width: 0;
 }
 
 .launch-chip {

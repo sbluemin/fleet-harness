@@ -1,3 +1,4 @@
+import { PopupPortal, usePopupDismiss, usePopupLayerId, type PopupDismissReason } from "@fleet-console/ui/popup-layer";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
@@ -13,7 +14,11 @@ export function MobileMenu({ caption, items, label, onClose }: {
   readonly label: string;
   readonly onClose: () => void;
 }) {
+  const layerId = usePopupLayerId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const [leaving, setLeaving] = useState(false);
   const ordered = [...items.filter((item) => item.destructive !== true), ...items.filter((item) => item.destructive === true)];
 
@@ -22,22 +27,46 @@ export function MobileMenu({ caption, items, label, onClose }: {
   }, []);
 
   const closingRef = useRef(false);
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
   const close = (after?: () => void) => {
     if (closingRef.current) return;
     closingRef.current = true;
     setLeaving(true);
-    window.setTimeout(() => { onClose(); after?.(); }, 100);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onCloseRef.current();
+      after?.();
+    }, 100);
   };
-  // 터치로 열면 포커스가 메뉴 안에 없다 — 연결된 키보드의 Esc도 닫히도록 문서에서 듣는다(PR-0c 뒤에도 Esc가 닿게).
-  const closeRef = useRef(close);
-  closeRef.current = close;
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); closeRef.current(); } };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  const closeImmediately = () => {
+    clearCloseTimer();
+    closingRef.current = true;
+    onCloseRef.current();
+  };
+
+  useEffect(() => clearCloseTimer, []);
+
+  // Esc·바깥 누름은 100ms 페이드를 유지하고, 서버 전환·정지 덮개의 일괄 닫기(`dismissAllLayers` → "blur")는 즉시 닫는다.
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason: PopupDismissReason) => {
+      if (reason === "blur") {
+        closeImmediately();
+        return;
+      }
+      close();
+    },
+  });
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
     const buttons = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
     if (buttons.length === 0) return;
     const index = buttons.findIndex((button) => button === document.activeElement);
@@ -46,8 +75,8 @@ export function MobileMenu({ caption, items, label, onClose }: {
   };
 
   return (
-    <>
-      <div className="mobile-menu-cover" onClick={() => close()} />
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div className="mobile-menu-cover" role="presentation" aria-hidden="true" />
       <div className={`mobile-menu${leaving ? " is-leaving" : ""}`} role="menu" aria-label={label} ref={panelRef} onKeyDown={onKeyDown}>
         {caption ? <div className="mobile-menu-caption">{caption}</div> : null}
         {ordered.map((item) => (
@@ -67,6 +96,6 @@ export function MobileMenu({ caption, items, label, onClose }: {
           </button>
         ))}
       </div>
-    </>
+    </PopupPortal>
   );
 }

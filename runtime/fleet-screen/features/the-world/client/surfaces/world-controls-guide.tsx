@@ -139,7 +139,7 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
         if (event?.target === backdropRef.current) onClose();
         return;
       }
-      if (query.trim().length > 0) {
+      if (reason === "escape" && query.trim().length > 0) {
         setQuery("");
         return;
       }

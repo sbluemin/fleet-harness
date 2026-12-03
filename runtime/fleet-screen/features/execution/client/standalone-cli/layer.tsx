@@ -1,7 +1,7 @@
 import * as React from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { PopupPortal } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayer, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { launchProviderGlyph } from "../../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
@@ -167,6 +167,32 @@ export function StandaloneCliLayer({ language, theme, shortcutLabel }: {
 
   const [activeIndex, setActiveIndex] = React.useState(0);
   const paletteCardRef = React.useRef<HTMLDivElement | null>(null);
+  const paletteLayerId = usePopupLayerId();
+  const popup = usePopupLayer();
+
+  // 열기 전 포커스를 패널·팔레트가 모두 닫히면 그 자리(보던 대화의 입력창 등)로 돌려준다.
+  const layerRef = React.useRef<HTMLDivElement | null>(null);
+  const isLayerOpen = view.activeCli !== null || view.needsTheater;
+  const isLayerOpenRef = React.useRef(isLayerOpen);
+  isLayerOpenRef.current = isLayerOpen;
+
+  usePopupDismiss({
+    open: view.paletteOpen,
+    layerId: paletteLayerId,
+    surfaceRef: paletteCardRef,
+    outsidePolicy: "topmost",
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    onDismiss: () => closeStandaloneCliPalette(),
+  });
+  usePopupFocus({
+    open: view.paletteOpen,
+    layerId: paletteLayerId,
+    containerRef: paletteCardRef,
+    initialFocusRef: paletteCardRef,
+    trapTab: true,
+    restoreFocus: () => !isLayerOpenRef.current,
+  });
 
   React.useEffect(() => {
     if (!view.paletteOpen) return;
@@ -174,9 +200,6 @@ export function StandaloneCliLayer({ language, theme, shortcutLabel }: {
     paletteCardRef.current?.focus({ preventScroll: true });
   }, [view.paletteOpen, view.activeCli, view.lastCli]);
 
-  // 열기 전 포커스를 패널·팔레트가 모두 닫히면 그 자리(보던 대화의 입력창 등)로 돌려준다.
-  const layerRef = React.useRef<HTMLDivElement | null>(null);
-  const isLayerOpen = view.activeCli !== null || view.needsTheater;
   const wasVisibleRef = React.useRef(isLayerOpen || view.paletteOpen);
   React.useLayoutEffect(() => {
     const visible = isLayerOpen || view.paletteOpen;
@@ -192,12 +215,6 @@ export function StandaloneCliLayer({ language, theme, shortcutLabel }: {
   }, [isLayerOpen, view.paletteOpen]);
 
   const handlePaletteKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closeStandaloneCliPalette();
-      return;
-    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setActiveIndex((prev) => (prev + 1) % STANDALONE_CLI_KINDS.length);
@@ -262,7 +279,7 @@ export function StandaloneCliLayer({ language, theme, shortcutLabel }: {
         </div>
       ) : null}
 
-      {view.paletteOpen ? (
+      <PopupPortal open={view.paletteOpen} layerId={paletteLayerId} mode="modal" blocking>
         <div
           className="standalone-cli-palette-overlay"
           data-standalone-cli-palette="open"
@@ -270,7 +287,9 @@ export function StandaloneCliLayer({ language, theme, shortcutLabel }: {
           aria-modal="true"
           aria-label={t("terminal.standaloneCli.paletteAria")}
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) closeStandaloneCliPalette();
+            if (event.target === event.currentTarget && (!popup || popup.isTopmostDismissLayer(paletteLayerId))) {
+              closeStandaloneCliPalette();
+            }
           }}
         >
           <div
@@ -352,7 +371,7 @@ export function StandaloneCliLayer({ language, theme, shortcutLabel }: {
             ) : null}
           </div>
         </div>
-      ) : null}
+      </PopupPortal>
     </>
   );
 }

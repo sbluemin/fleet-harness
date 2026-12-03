@@ -8,11 +8,21 @@ import {
 import { useDesktopHomeOrigin } from "../../../core/client/src/integration/desktop-shell.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
-import { useT } from "../../../core/client/src/i18n/index.js";
+import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
 import { ConsoleGlyph } from "./console-section.js";
-import { consoleLifecycleKey } from "./manage-console-card.js";
 import { subscribeRemoteHostsChanged } from "./remote-hosts.js";
 import "./console-sections.css";
+
+/** 행의 상태 문구. 관리 대상의 생명주기가 연결 상태보다 먼저다 — 꺼진 콘솔은 "연결 불가"가 아니라 "중지됨"이다. */
+export function consoleLifecycleKey(entry: ConsoleSectionEntry): CoreMessageKey | null {
+  if (entry.managed?.updating) return "chrome.consoles.lifecycle.updating";
+  if (entry.managed?.installing) return "chrome.consoles.lifecycle.installing";
+  if (entry.lifecycle === "stopped") return "chrome.consoles.lifecycle.stopped";
+  if (entry.lifecycle === "starting") return "chrome.consoles.lifecycle.starting";
+  if (entry.lifecycle === "stopping") return "chrome.hosts.stopping";
+  if (entry.lifecycle === "failed") return "chrome.consoles.lifecycle.failed";
+  return null;
+}
 
 /**
  * 셸은 문서가 적재되자마자 상태를 건넨다 — 사이드바가 서기 전일 수 있다. 그래서 묶음이 평가되는 순간부터 듣고
