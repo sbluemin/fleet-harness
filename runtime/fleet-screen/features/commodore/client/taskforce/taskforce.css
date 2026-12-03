@@ -106,8 +106,9 @@
 .taskforce-action-kind { flex-shrink: 0; color: var(--text-secondary); font-size: var(--t-xs); }
 .taskforce-muted { margin: 0; color: var(--text-tertiary); font-size: var(--t-sm); }
 /* 폰 화면 — 대화가 화면 전체를 쓰고(위로 머리 뒤, 아래로 입력 독 뒤까지) 머리는 위에 떠 있다. 로그·독은 그룹 대화의 폰 규칙(--m-chrome-top, --m-dock-h, --m-safe-bottom)이 그대로 맡는다.
-   모바일 층 순서: 프레임·헤드·독(1~2) < 태스크포스 화면(40) < 메뉴(44~45) < 토스트(47) < 요청 배너(48) < MobileSheet(50~51) < 선택 팝업(60) < 업데이트 화면(95) < 대화상자·피커(--z-overlay+). */
-.taskforce-mobile-screen { --m-chrome-top: calc(60px + var(--m-safe-top, 0px)); position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; overflow: hidden; background: var(--m-bg, var(--surface-panel)); }
+   모바일 층 순서(셸 안): 요청 배너(48)·부유 위젯(60)·결과 창 모바일(70) < 태스크포스 화면(89) < 팝업 뿌리(.console-area-popup-root, 92) < 업데이트 화면(95).
+   `.mobile-update-screen`(95)은 canary에서 태스크포스(100)에 가렸으나, 업데이트 중 화면이 위에 서는 쪽이 의도이므로 89로 두어 위에 서게 한다. */
+.taskforce-mobile-screen { --m-chrome-top: calc(60px + var(--m-safe-top, 0px)); position: fixed; inset: 0; z-index: 89; display: flex; flex-direction: column; overflow: hidden; background: var(--m-bg, var(--surface-panel)); }
 /* 머리는 알약 줄 높이만 차지하고, ::before가 상태바~알약 아래까지 부드럽게 페이드된다. 단추·알약만 눌린다. */
 .taskforce-mobile-screen > header { position: absolute; top: 0; right: 0; left: 0; z-index: 2; display: flex; align-items: flex-start; gap: 8px; box-sizing: border-box; height: var(--m-chrome-top); padding: calc(var(--m-safe-top, 0px) + 7px) 14px 0; background: transparent; pointer-events: none; }
 .taskforce-mobile-screen > header::before { content: ""; position: absolute; top: 0; right: 0; left: 0; z-index: -1; height: calc(var(--m-safe-top, 0px) + 84px); pointer-events: none; background: var(--m-fade-top, var(--m-fade-down, var(--m-bg))); }

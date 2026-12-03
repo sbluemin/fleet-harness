@@ -330,7 +330,7 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
   const t = taskforceT(language);
   const [details, setDetails] = useState(false);
   // 하드웨어·브라우저 뒤로가 TaskForce 화면보다 ⓘ 상세 시트를 먼저 닫도록 열려 있는 동안만 뒤로 겹침과 history 항목을 올린다.
-  // 시트 자체는 MobileSheet(PopupPortal, z-index 50~51)가 .console-area-popup-root로 올려 태스크포스 화면(z-index 40) 위에 그린다.
+  // 시트 자체는 MobileSheet(PopupPortal)가 .console-area-popup-root(z-index 92)로 올려 태스크포스 화면(z-index 89) 위에 그린다.
   useEffect(() => {
     if (!details) return;
     let historyId: number | null = pushOverlayHistory(() => { historyId = null; setDetails(false); });
