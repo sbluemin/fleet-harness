@@ -152,9 +152,11 @@ function createScreenUnifiedController(
   const knownMachineIds = new Map<string, string>();
   let disposed = false;
   let homeReadState: "idle" | "loading" | "loaded" | "unsupported" = "idle";
+  let readRetryBlockedThisTick = false;
   let storedLayout: UnifiedSidebarLayout | null = null;
   let projected: UnifiedSidebarState | null = null;
-  let writeChain: Promise<void> = Promise.resolve();
+  let dirtyLayout: UnifiedSidebarLayout | null = null;
+  let writeInFlight = false;
 
   const emit = (): void => {
     if (!disposed) listeners.emit();
@@ -213,21 +215,43 @@ function createScreenUnifiedController(
     return snapshots;
   };
 
+  const flushPendingWrite = (): void => {
+    if (disposed || writeInFlight || dirtyLayout === null || homeReadState !== "loaded") return;
+    if (homeStore.connection.status.get() !== "open" || !isServerBootAuthorized(homeStore)) return;
+    writeInFlight = true;
+    void (async () => {
+      try {
+        while (
+          !disposed
+          && dirtyLayout !== null
+          && homeReadState === "loaded"
+          && homeStore.connection.status.get() === "open"
+          && isServerBootAuthorized(homeStore)
+        ) {
+          const candidate: UnifiedSidebarLayout = dirtyLayout;
+          const body = JSON.stringify({ layout: candidate });
+          try {
+            const response = await homeStore.request(UNIFIED_SIDEBAR_PATH, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body,
+            });
+            if (!response.ok) break;
+            if (dirtyLayout === candidate) dirtyLayout = null;
+          } catch {
+            break;
+          }
+        }
+      } finally {
+        writeInFlight = false;
+      }
+    })();
+  };
+
   const enqueueWrite = (layout: UnifiedSidebarLayout): void => {
     if (homeReadState !== "loaded" || disposed) return;
-    const body = JSON.stringify({ layout });
-    writeChain = writeChain.then(async () => {
-      if (disposed || !isServerBootAuthorized(homeStore)) return;
-      try {
-        await homeStore.request(UNIFIED_SIDEBAR_PATH, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        });
-      } catch {
-        // 쓰기 실패는 다음 읽기/명령에서 재동기화하며 UI 크래시를 내지 않는다.
-      }
-    });
+    dirtyLayout = layout;
+    flushPendingWrite();
   };
 
   const applyCreateOverrides = (state: UnifiedSidebarState): UnifiedSidebarState => {
@@ -284,16 +308,21 @@ function createScreenUnifiedController(
   };
 
   const syncFromHome = (): void => {
-    if (disposed) return;
-    if (homeReadState === "loading" || homeReadState === "loaded") return;
+    if (disposed || homeReadState !== "idle" || readRetryBlockedThisTick) return;
     if (homeStore.connection.status.get() !== "open" || !isServerBootAuthorized(homeStore)) return;
     homeReadState = "loading";
     void homeStore.request(UNIFIED_SIDEBAR_PATH, { method: "GET" })
       .then(async (response) => {
         if (disposed) return;
-        if (!response.ok) {
+        if (response.status === 404) {
           homeReadState = "unsupported";
           projectAndEmit(false);
+          return;
+        }
+        if (!response.ok) {
+          homeReadState = "idle";
+          readRetryBlockedThisTick = true;
+          queueMicrotask(() => { readRetryBlockedThisTick = false; });
           return;
         }
         const body: unknown = await response.json().catch(() => null);
@@ -322,6 +351,8 @@ function createScreenUnifiedController(
         if (disposed) return;
         // 일시적 오류면 다시 시도할 수 있게 idle로 되돌린다.
         homeReadState = "idle";
+        readRetryBlockedThisTick = true;
+        queueMicrotask(() => { readRetryBlockedThisTick = false; });
       });
   };
 
@@ -356,7 +387,10 @@ function createScreenUnifiedController(
         isActive: () => runtime.servers.activeId.get() === store.id,
       });
       const onChange = () => {
-        if (store.id === homeStore.id && homeReadState === "idle") syncFromHome();
+        if (store.id === homeStore.id) {
+          if (homeReadState === "idle") syncFromHome();
+          else if (dirtyLayout !== null) flushPendingWrite();
+        }
         projectAndEmit(true);
       };
       const offAtt = subscribeServerAttention(store, onChange);
@@ -478,6 +512,7 @@ function createScreenUnifiedController(
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      dirtyLayout = null;
       for (const cleanup of cleanups) {
         try { cleanup(); } catch { /* ignore */ }
       }
