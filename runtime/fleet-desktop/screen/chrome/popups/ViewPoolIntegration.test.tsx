@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+import themeCssRaw from "@fleet-console/screen/theme.css?raw";
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import {
   POPUP_LAYER_SLOT_DEFAULT_Z,
@@ -15,6 +16,7 @@ import {
   type PopupLayerSlotId,
 } from "../../../bridge/popups.js";
 import { createMemoryDesktopBridge } from "../../bridge-client.js";
+import popupCssRaw from "../../public/popup.css?raw";
 import { RuntimeUiHost, createRuntimeUiController } from "../../runtime-ui/index.js";
 import {
   POPUP_LAYER_DOC_CLASS,
@@ -23,6 +25,7 @@ import {
   decideScreenPopupLayerPlacement,
 } from "../../slots/popups.js";
 import { BrowserChrome } from "../BrowserChrome.js";
+import chromeCssRaw from "../chrome.css?raw";
 import { buildPreviewSnapshot, type PreviewOptions } from "../preview/fixtures.js";
 import type { ChromeLocalModalRequest, ChromePopoverRequest } from "../types.js";
 import type { PageDialogView } from "./PageDialogCard.js";
@@ -34,7 +37,11 @@ interface SlotIframeFixture {
   readonly cleanup: () => void;
 }
 
-function createSlotPoolFixtures(slotInnerWidth = 240, slotInnerHeight = 80): SlotIframeFixture {
+function createSlotPoolFixtures(
+  slotInnerWidth = 240,
+  slotInnerHeight = 80,
+  options: { readonly includePopupCss?: boolean } = {},
+): SlotIframeFixture {
   const iframes: HTMLIFrameElement[] = [];
   const slotDocs = {} as Record<PopupLayerSlotId, Document>;
   const slotWins = {} as Record<PopupLayerSlotId, Window>;
@@ -47,10 +54,11 @@ function createSlotPoolFixtures(slotInnerWidth = 240, slotInnerHeight = 80): Slo
     const doc = iframe.contentDocument!;
     doc.open();
     doc.write(`<!doctype html>
-<html lang="en" class="${POPUP_LAYER_DOC_CLASS}" data-theme="dark">
+<html lang="en" class="${POPUP_LAYER_DOC_CLASS}" data-theme="dark" data-view-mode="desktop">
   <head>
     <meta charset="UTF-8" />
     <meta name="fleet-popup-mirror-anchor" content="before" />
+    ${options.includePopupCss ? `<style data-fleet-popup-css="true">${popupCssRaw}</style>` : ""}
     <title>Slot ${slotId}</title>
   </head>
   <body class="fleet-popup-body">
@@ -200,7 +208,10 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     document.body.innerHTML = "";
   });
 
-  function createViewPoolRig(viewport = { width: 1200, height: 800 }) {
+  function createViewPoolRig(
+    viewport = { width: 1200, height: 800 },
+    options: { readonly includePopupCss?: boolean } = {},
+  ) {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: viewport.width });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: viewport.height });
     const fake = createMemoryDesktopBridge({
@@ -211,7 +222,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
         },
       },
     });
-    const fixtures = createSlotPoolFixtures();
+    const fixtures = createSlotPoolFixtures(240, 80, options);
     const popupsHandle = createPopupLayerSlot(fake.bridge, {
       viewPoolOptions: {
         screenDocument: document,
@@ -229,7 +240,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
 
   it("pre-opens 4 fixed slots via window.open, mirrors screen stylesheets and :root theme attributes into every slot (0 copied tokens), and binds PopupLayerSlot.root to primary", async () => {
     const themeStyle = document.createElement("style");
-    themeStyle.textContent = ":root { --surface: #111; }";
+    themeStyle.textContent = ":root { --canvas-abyss: #111; }";
     document.head.appendChild(themeStyle);
     document.documentElement.setAttribute("data-theme", "dark");
 
@@ -244,7 +255,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
       );
       const slotDoc = fixtures.slotDocs[slotId];
       expect(slotDoc.documentElement.getAttribute("data-theme")).toBe("dark");
-      expect(slotDoc.head.querySelector('style[data-fleet-mirrored-style="true"]')?.textContent).toContain("--surface: #111");
+      expect(slotDoc.head.querySelector('style[data-fleet-mirrored-style="true"]')?.textContent).toContain("--canvas-abyss: #111");
     }
 
     expect(popupsHandle.slot.root.get()).toBe(fixtures.slotDocs.primary.getElementById(POPUP_LAYER_ROOT_ID));
@@ -1034,5 +1045,398 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     expect(controller.getState().dialog).toBeNull();
     expect(popupsHandle.getCounts().holdCount).toBe(0);
     expect(findSlot(popupsHandle.chromePool!.getActiveSlots(), "primary")?.rect).toBeNull();
+  });
+
+  it("renders opaque chrome popup and rail panel backgrounds in dark and light themes with real theme.css mirrored into popup slots while preserving transparent click-through slot roots", async () => {
+    const resolveCssVars = (rawValue: string, computed: CSSStyleDeclaration, depth = 0): string => {
+      if (depth > 12) return "";
+      let value = rawValue.trim();
+      while (value.includes("var(")) {
+        let failed = false;
+        const next = value.replace(/var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\s*\)/gu, (_m, prop: string, fb?: string) => {
+          const lookedUp = computed.getPropertyValue(prop).trim();
+          if (lookedUp.length > 0) return lookedUp;
+          if (fb !== undefined && fb.trim().length > 0) return fb.trim();
+          failed = true;
+          return "";
+        });
+        if (failed) return "";
+        if (next === value) break;
+        value = next.trim();
+        depth += 1;
+        if (depth > 12) return "";
+      }
+      return value;
+    };
+
+    const failures: string[] = [];
+    const checkOpaquePanelBackground = (el: HTMLElement | null, label: string): string => {
+      if (!el) {
+        failures.push(`${label}: element not mounted`);
+        return "";
+      }
+      const win = el.ownerDocument.defaultView!;
+      const cs = win.getComputedStyle(el);
+      const raw = (cs.background || cs.backgroundColor || "").trim();
+      const resolved = resolveCssVars(raw, cs);
+      if (
+        resolved === ""
+        || resolved.includes("var(")
+        || /^(?:transparent|none|rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\))$/iu.test(resolved)
+        || /\/\s*(?:0(?:\.\d+)?|\d{1,2}(?:\.\d+)?%)\s*\)|rgba\([^)]*,\s*0(?:\.\d+)?\s*\)/iu.test(resolved)
+      ) {
+        failures.push(`${label}: raw=${JSON.stringify(raw)} -> resolved=${JSON.stringify(resolved)}`);
+      }
+      return resolved;
+    };
+
+    expect(themeCssRaw).toContain("--canvas-abyss");
+    expect(chromeCssRaw).toContain(".fc-rail");
+    expect(popupCssRaw).toContain("pointer-events: none");
+
+    const themeStyle = document.createElement("style");
+    themeStyle.textContent = themeCssRaw;
+    document.head.appendChild(themeStyle);
+    const chromeStyle = document.createElement("style");
+    chromeStyle.textContent = chromeCssRaw;
+    document.head.appendChild(chromeStyle);
+
+    document.documentElement.setAttribute("data-view-mode", "desktop");
+    document.documentElement.setAttribute("data-theme", "dark");
+
+    const geometry = {
+      host: { x: 600, y: 0, width: 600, height: 800 },
+      strip: { x: 600, y: 0, width: 600, height: 52 },
+      rail: { x: 600, y: 52, width: 54, height: 748 },
+      page: { x: 654, y: 52, width: 546, height: 748 },
+      urlBox: { x: 700, y: 8, width: 320, height: 34 },
+    };
+    const { fixtures, popupsHandle } = createViewPoolRig({ width: 1200, height: 800 }, { includePopupCss: true });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    stubChromeGeometry(container, geometry);
+
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => root.unmount());
+      container.remove();
+      document.documentElement.removeAttribute("data-view-mode");
+    });
+
+    const actions = createMockActions();
+    const recordedByTheme: Record<"dark" | "light", Record<string, string>> = { dark: {}, light: {} };
+
+    for (const theme of ["dark", "light"] as const) {
+      document.documentElement.setAttribute("data-theme", theme);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Slot document roots stay transparent and pointer-events: none (popup.css invariants).
+      for (const slotId of POPUP_LAYER_SLOT_IDS) {
+        const slotDoc = fixtures.slotDocs[slotId];
+        const slotWin = fixtures.slotWins[slotId];
+        expect(slotDoc.documentElement.getAttribute("data-theme")).toBe(theme);
+        expect(slotDoc.documentElement.getAttribute("data-view-mode")).toBe("desktop");
+        const htmlCs = slotWin.getComputedStyle(slotDoc.documentElement);
+        const bodyCs = slotWin.getComputedStyle(slotDoc.body);
+        const rootCs = slotWin.getComputedStyle(slotDoc.getElementById(POPUP_LAYER_ROOT_ID)!);
+        expect(htmlCs.backgroundColor).toMatch(/^(?:transparent|rgba\(0,\s*0,\s*0,\s*0\))$/u);
+        expect(bodyCs.backgroundColor).toMatch(/^(?:transparent|rgba\(0,\s*0,\s*0,\s*0\))$/u);
+        expect(rootCs.backgroundColor).toMatch(/^(?:transparent|rgba\(0,\s*0,\s*0,\s*0\))$/u);
+        expect(htmlCs.pointerEvents).toBe("none");
+        expect(bodyCs.pointerEvents).toBe("none");
+        expect(rootCs.pointerEvents).toBe("none");
+      }
+
+      const baseCollapsed = buildPreviewSnapshot({
+        mode: "managed",
+        layout: "vertical-collapsed",
+        scenario: "active",
+        surfaceMode: "pane",
+        lang: "ko",
+        platform: "darwin",
+        spaceId: "default",
+        activeTabId: "tab-1",
+      });
+      const basePinned = buildPreviewSnapshot({
+        mode: "managed",
+        layout: "vertical-pinned",
+        scenario: "active",
+        surfaceMode: "pane",
+        lang: "ko",
+        platform: "darwin",
+        spaceId: "default",
+        activeTabId: "tab-1",
+      });
+
+      // 1) Docked pinned vertical rail + chrome frame + strip + page area.
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-pinned`}
+            state={basePinned}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+          />,
+        );
+      });
+      recordedByTheme[theme].chromeFrame = checkOpaquePanelBackground(
+        container.querySelector<HTMLElement>(".fc-chrome"),
+        `${theme} .fc-chrome`,
+      );
+      recordedByTheme[theme].strip = checkOpaquePanelBackground(
+        container.querySelector<HTMLElement>(".fc-strip"),
+        `${theme} .fc-strip`,
+      );
+      recordedByTheme[theme].pinnedRail = checkOpaquePanelBackground(
+        container.querySelector<HTMLElement>(".fc-rail.is-pinned.is-open"),
+        `${theme} pinned .fc-rail`,
+      );
+      recordedByTheme[theme].pageArea = checkOpaquePanelBackground(
+        container.querySelector<HTMLElement>(".fc-page-area"),
+        `${theme} .fc-page-area`,
+      );
+
+      // 2) Vertical tab rail hover flyout (`slot="rail"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-flyout`}
+            state={baseCollapsed}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+            initialPopover={{ kind: "rail-flyout" }}
+          />,
+        );
+      });
+      recordedByTheme[theme].railFlyout = checkOpaquePanelBackground(
+        fixtures.slotDocs.rail.querySelector<HTMLElement>(".fc-rail-flyout"),
+        `${theme} TabRailFlyout .fc-rail-flyout`,
+      );
+
+      // 3) Spaces popover (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-spaces`}
+            state={baseCollapsed}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+            initialPopover={{ kind: "spaces" }}
+          />,
+        );
+      });
+      recordedByTheme[theme].spaces = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-spaces-screen"),
+        `${theme} SpacesPopover .fc-spaces-screen`,
+      );
+
+      // 4) More menu (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-menu`}
+            state={baseCollapsed}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+            initialPopover={{ kind: "menu" }}
+          />,
+        );
+      });
+      recordedByTheme[theme].moreMenu = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-menu"),
+        `${theme} MoreMenu .fc-menu`,
+      );
+
+      // 5) Tabs context menu (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-tabs-menu`}
+            state={baseCollapsed}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+            initialPopover={{ kind: "tabs-menu", x: 640, y: 90 }}
+          />,
+        );
+      });
+      recordedByTheme[theme].tabsMenu = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-menu.fc-tabs-menu"),
+        `${theme} TabsContextMenu .fc-tabs-menu`,
+      );
+
+      // 6) Address suggestions popover (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-suggestions`}
+            state={baseCollapsed}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+            initialPopover={{ kind: "suggestions", query: "fleet" }}
+            initialSuggestions={[{ value: "https://fleet.dev", title: "Fleet", favicon: null, history: true }]}
+          />,
+        );
+      });
+      recordedByTheme[theme].suggestions = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-suggestions"),
+        `${theme} SuggestionsPopover .fc-suggestions`,
+      );
+
+      // 7) Page dialog (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-page-dialog`}
+            state={baseCollapsed}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+            previewPromptDialog={{ id: "dlg-bg", type: "alert", message: "Alert check" }}
+          />,
+        );
+      });
+      recordedByTheme[theme].pageDialog = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-dialog"),
+        `${theme} PageDialogCard .fc-dialog`,
+      );
+
+      // 8) Password save card (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-pw-save`}
+            state={{
+              ...baseCollapsed,
+              passwordPrompt: {
+                id: "pw-bg",
+                tabId: "tab-1",
+                mode: "save",
+                origin: "https://app.fleet.test",
+                username: "dev@fleet.test",
+                maskedLength: 8,
+                hasPassword: true,
+                canReveal: true,
+              },
+            }}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+          />,
+        );
+      });
+      recordedByTheme[theme].passwordSave = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-dialog"),
+        `${theme} PasswordSaveCard .fc-dialog`,
+      );
+
+      // 9) Remote permission card (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-remote-perm`}
+            state={{
+              ...baseCollapsed,
+              viewOnly: {
+                place: "Remote Server",
+                status: "connected",
+                control: true,
+                permissionPrompts: [
+                  { id: "perm-bg", tabId: "tab-1", origin: "https://app.fleet.test", permission: "notifications" },
+                ],
+              },
+            }}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+          />,
+        );
+      });
+      recordedByTheme[theme].remotePermission = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-dialog"),
+        `${theme} RemotePermissionCard .fc-dialog`,
+      );
+
+      // 10) Annotate editor toolbar & hovercard (`slot="primary"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-annotate`}
+            state={baseCollapsed}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+            initialModal={{ kind: "annotate" }}
+            initialAnnotateHover={{
+              tag: "button",
+              id: "ok",
+              classes: [],
+              box: { x: 20, y: 120, width: 80, height: 32 },
+              component: null,
+              styles: { color: "rgb(0, 0, 0)", "font-size": "14px", "font-family": "sans-serif" },
+            }}
+          />,
+        );
+      });
+      recordedByTheme[theme].annotateBar = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-sketchbar"),
+        `${theme} AnnotateOverlay .fc-sketchbar`,
+      );
+      recordedByTheme[theme].annotateHover = checkOpaquePanelBackground(
+        fixtures.slotDocs.primary.querySelector<HTMLElement>(".fc-hovercard"),
+        `${theme} AnnotateOverlay .fc-hovercard`,
+      );
+
+      // 11) Toast (`slot="toast"`) and ControlGuard pill (`slot="guard"`).
+      act(() => {
+        root.render(
+          <BrowserChrome
+            key={`${theme}-toast-guard`}
+            state={{
+              ...baseCollapsed,
+              info: { text: "Saved" },
+              control: { holder: "agent", spaceId: "default", reason: null, pointer: null },
+            }}
+            actions={actions}
+            popups={popupsHandle.slot}
+            chromePool={popupsHandle.chromePool}
+            onPageAreaElement={() => undefined}
+          />,
+        );
+      });
+      recordedByTheme[theme].toast = checkOpaquePanelBackground(
+        fixtures.slotDocs.toast.querySelector<HTMLElement>(".fc-toast"),
+        `${theme} ChromeToast .fc-toast`,
+      );
+      recordedByTheme[theme].guardPill = checkOpaquePanelBackground(
+        fixtures.slotDocs.guard.querySelector<HTMLElement>(".fc-guard-pill"),
+        `${theme} ControlGuard .fc-guard-pill`,
+      );
+    }
+
+    expect(failures, `Non-opaque or unresolved chrome panel backgrounds:\n${failures.join("\n")}`).toEqual([]);
+
+    // Dark and light themes must paint distinct theme-appropriate surface colors.
+    expect(recordedByTheme.dark.railFlyout).not.toBe(recordedByTheme.light.railFlyout);
+    expect(recordedByTheme.dark.spaces).not.toBe(recordedByTheme.light.spaces);
+    expect(recordedByTheme.dark.railFlyout).toBe(recordedByTheme.dark.spaces);
+    expect(recordedByTheme.light.railFlyout).toBe(recordedByTheme.light.spaces);
   });
 });

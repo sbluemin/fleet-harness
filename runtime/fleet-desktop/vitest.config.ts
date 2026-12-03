@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    css: { include: [/[?&]raw\b/] },
     include: ["tests/**/*.test.ts", "screen/**/*.test.{ts,tsx}"],
   },
 });

@@ -5,7 +5,7 @@
  * position tracking to drive `pages.setBounds`. Renders:
  * - `RemoteFrameStage` when viewing/controlling a remote server surface (`viewOnly !== null`)
  * - `BrowserStageEmpty` when managed and no active tab is shown or the engine is unavailable
- * - Blank `--surface` backdrop when a managed native `WebContentsView` occupies this rect
+ * - Blank `--fc-chrome-frame` (`--canvas-abyss`) backdrop when a managed native `WebContentsView` occupies this rect
  */
 
 import { useCallback, useMemo, type ReactElement } from "react";

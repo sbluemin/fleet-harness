@@ -30,9 +30,10 @@
   --fc-rail-motion: 180ms;
   --fc-rail-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  /* Chrome role aliases resolved directly against fleet-screen theme.css tokens. */
-  --fc-chrome-frame: var(--surface);
-  --fc-chrome-toolbar: var(--surface);
+  /* Chrome role aliases resolved directly against fleet-screen theme.css tokens.
+   * Mirrors canary `assets/browser-chrome/chrome.css` (`--surface: var(--canvas-abyss)`). */
+  --fc-chrome-frame: var(--canvas-abyss);
+  --fc-chrome-toolbar: var(--canvas-abyss);
   --fc-chrome-field: var(--ink-veil);
   --fc-chrome-field-edge: transparent;
   --fc-chrome-field-hover: var(--ink-rim);
@@ -990,7 +991,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface);
+  background: var(--fc-chrome-frame);
   overscroll-behavior: none;
 }
 
@@ -1350,7 +1351,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   padding: var(--space-6) var(--space-4);
-  background: var(--surface);
+  background: var(--fc-chrome-frame);
   scrollbar-width: thin;
   animation: fc-spaces-in var(--duration-fast) ease-out;
 }
