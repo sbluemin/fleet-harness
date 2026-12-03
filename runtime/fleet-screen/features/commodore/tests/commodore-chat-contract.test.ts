@@ -396,4 +396,76 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     expect(ca1Entry?.kind === "board-action" ? ca1Entry.text : "").toBe("기준 A");
     expect(ca2Entry?.kind === "board-action" ? ca2Entry.text : "").toBe("- 기준 B\n- 기준 C");
   });
+
+  it("renders legacy objective aliases and the 5 split board tools with identical activity labels, targets, and read summaries", () => {
+    const t = getT("ko");
+    const boardObjectives = [
+      {
+        id: "obj-compat",
+        title: "보드 도구 분리 검증",
+        brief: "브리핑 원문",
+        addedBy: { kind: "commodore", commodoreId: "c1", why: "요청 정리" },
+        createdAt: 1_000,
+        done: null,
+        removed: null,
+        commenced: true,
+        planning: false,
+        stopped: false,
+        running: true,
+        awaitingReview: false,
+        awaitingHandoff: false,
+        decisions: [],
+        actions: [],
+        consults: [],
+      },
+    ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+    const index = { live: boardObjectives, finished: [] };
+
+    const writePairs: readonly { readonly oldName: string; readonly newName: string; readonly action: string; readonly summary?: string }[] = [
+      { oldName: "console_objectives", newName: "objective_run", action: "add" },
+      { oldName: "objective", newName: "objective_manage", action: "edit" },
+      { oldName: "objectives", newName: "objective_run", action: "commence", summary: "계획 승인 후 개시" },
+      { oldName: "console_objectives_detail", newName: "objective_review", action: "criteria_approve" },
+      { oldName: "objective", newName: "objective_consult", action: "decision_update", summary: "단위 도구 대신 5개 묶음 확정" },
+      { oldName: "objective", newName: "objective_consult", action: "consult_answer" },
+    ];
+    const buildWrites = (pick: "oldName" | "newName"): CommodoreTranscriptEntry[] => [
+      { seq: 1, at: 10_000, kind: "wake", reasons: ["message"] },
+      ...writePairs.map((pair, idx): CommodoreTranscriptEntry => ({
+        seq: idx + 2, at: 10_100 + idx * 100, kind: "tool", name: pair[pick], ok: true,
+        action: pair.action, objectiveId: "obj-compat", title: "보드 도구 분리 검증",
+        ...(pair.summary ? { summary: pair.summary } : {}),
+      })),
+      { seq: writePairs.length + 2, at: 12_000, kind: "result", outcome: "ok" },
+    ];
+
+    const oldConv = commodoreConversationEntries(t, "c1", buildWrites("oldName"), [], boardObjectives, undefined, [], "보리");
+    const newConv = commodoreConversationEntries(t, "c1", buildWrites("newName"), [], boardObjectives, undefined, [], "보리");
+    expect(newConv).toEqual(oldConv);
+    expect(newConv.filter((entry) => entry.kind === "board-action").map((entry) => [entry.actionKey, entry.target?.id])).toEqual([
+      ["add", "obj-compat"], ["edit", "obj-compat"], ["commence", "obj-compat"], ["criteria_approve", "obj-compat"], ["decision_update", "obj-compat"],
+    ]);
+    expect(buildDispatchTimeline(newConv, "ko", false)).toEqual(buildDispatchTimeline(oldConv, "ko", false));
+
+    const toolDetailsOf = (entries: readonly ReturnType<typeof commodoreChatEntries>[number][]) =>
+      entries.flatMap((entry) => (entry.event.kind === "tool" ? [{ detail: entry.event.detail, references: entry.event.references }] : []));
+    expect(toolDetailsOf(commodoreChatEntries(t, "c1", buildWrites("newName"), [], undefined, index)))
+      .toEqual(toolDetailsOf(commodoreChatEntries(t, "c1", buildWrites("oldName"), [], undefined, index)));
+
+    const reads: readonly { readonly oldName: string; readonly summary: string }[] = [
+      { oldName: "console_objectives", summary: "list" },
+      { oldName: "console_objectives_detail", summary: "read" },
+      { oldName: "objective", summary: "evidence" },
+      { oldName: "objective", summary: "search" },
+    ];
+    const buildReads = (useNew: boolean): CommodoreTranscriptEntry[] => [
+      { seq: 1, at: 20_000, kind: "wake", reasons: ["message"] },
+      ...reads.map((item, idx): CommodoreTranscriptEntry => ({ seq: idx + 2, at: 20_100 + idx * 100, kind: "tool", name: useNew ? "objective_view" : item.oldName, summary: item.summary, ok: true })),
+      { seq: reads.length + 2, at: 21_000, kind: "result", outcome: "ok" },
+    ];
+    const oldRead = toolDetailsOf(commodoreChatEntries(t, "c1", buildReads(false), [], undefined, index));
+    const newRead = toolDetailsOf(commodoreChatEntries(t, "c1", buildReads(true), [], undefined, index));
+    expect(newRead).toEqual(oldRead);
+    expect(newRead.map((item) => item.detail)).toEqual([t("commodore.readAction.list"), t("commodore.readAction.read"), t("commodore.readAction.evidence"), "search"]);
+  });
 });

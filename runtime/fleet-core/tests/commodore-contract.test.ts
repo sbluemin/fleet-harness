@@ -736,17 +736,17 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
       const mailSearch = await ownTools.conversation!.execute({ action: "search", target: "own", speaker: "other" }, { cwd: dir }) as any;
       const tfSearch = await ownTools.conversation!.execute({ action: "search", target: "taskforce", taskforceId: tf.state.id, query: "TF 사진" }, { cwd: dir }) as any;
       const tfAround = await ownTools.conversation!.execute({ action: "around", anchor: { source: tf.state.id, seq: tfEntry.entry.seq }, before: 0, after: 0 }, { cwd: dir }) as any;
-      const objAdd = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "이전 사진 목표", note: "비교", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
-      const objEdit = await ownTools.objective!.execute({ action: "edit", objectiveId: objAdd.structuredContent?.objectiveId, brief: "수정 브리핑", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
+      const objAdd = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "이전 사진 목표", note: "비교", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
+      const objEdit = await ownTools.objective_manage!.execute({ action: "edit", objectiveId: objAdd.structuredContent?.objectiveId, brief: "수정 브리핑", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
       const msgOk = await ownTools.commodores!.execute({ action: "message", to: from, text: "이전 사람 사진 전달", attachmentIds: [kept.id!] }, { cwd: dir }) as any;
-      const foreignObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "타 사령관", attachmentIds: [foreignId] }, { cwd: dir }) as any;
+      const foreignObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "타 사령관", attachmentIds: [foreignId] }, { cwd: dir }) as any;
       const foreignMsg = await ownTools.commodores!.execute({ action: "message", to: from, text: "타 사령관", attachmentIds: [foreignId] }, { cwd: dir }) as any;
-      const staleMailObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "지난 메일", attachmentIds: [mailId] }, { cwd: dir }) as any;
+      const staleMailObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "지난 메일", attachmentIds: [mailId] }, { cwd: dir }) as any;
       const staleMailMsg = await ownTools.commodores!.execute({ action: "message", to: from, text: "지난 메일", attachmentIds: [mailId] }, { cwd: dir }) as any;
       const tfMsg = await ownTools.commodores!.execute({ action: "message", to: from, text: "TF 사진 메일 전달 시도", attachmentIds: [tfImageId] }, { cwd: dir }) as any;
-      const tfObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "TF", attachmentIds: [tfImageId] }, { cwd: dir }) as any;
-      const outsideTfObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "비참여 TF", attachmentIds: [outsideTfImageId] }, { cwd: dir }) as any;
-      const evictedObj = await ownTools.objective!.execute({ action: "add", theaterId: "t1", title: "회수", attachmentIds: [evicted.id!] }, { cwd: dir }) as any;
+      const tfObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "TF", attachmentIds: [tfImageId] }, { cwd: dir }) as any;
+      const outsideTfObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "비참여 TF", attachmentIds: [outsideTfImageId] }, { cwd: dir }) as any;
+      const evictedObj = await ownTools.objective_run!.execute({ action: "add", theaterId: "t1", title: "회수", attachmentIds: [evicted.id!] }, { cwd: dir }) as any;
       turn2Checks = { searchRes, aroundRes, mailSearch, tfSearch, tfAround, objAdd, objEdit, msgOk, foreignObj, foreignMsg, staleMailObj, staleMailMsg, tfObj, tfMsg, outsideTfObj, evictedObj };
     };
     await postHumanMessage(to, "이전 턴 사진으로 목표 만들고 전달해줘");
@@ -787,7 +787,7 @@ it("attaches retained prior-turn person and covered taskforce images via objecti
     await supervisor.clear(to);
     let afterClearObj: any;
     onTurn = async () => {
-      afterClearObj = await toolsForTurn.objective!.execute({ action: "add", theaterId: "t1", title: "clear 뒤", attachmentIds: [kept.id!] }, { cwd: dir });
+      afterClearObj = await toolsForTurn.objective_run!.execute({ action: "add", theaterId: "t1", title: "clear 뒤", attachmentIds: [kept.id!] }, { cwd: dir });
     };
     await postHumanMessage(to, "clear 뒤 확인");
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);

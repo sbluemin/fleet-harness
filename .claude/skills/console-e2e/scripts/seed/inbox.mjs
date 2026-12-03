@@ -15,7 +15,7 @@ export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir }) 
   mkdirSync(fakeDir, { recursive: true });
   const titles = { criteria: "Inbox criteria", review: "Inbox review", followup: "Inbox follow-up" };
   await commodoreTurn(api, make, commodoreId, fakeDir, Object.values(titles).map((title) => ({
-    server: "fleet-commodore", tool: "objective", args: { action: "add", title, theaterId },
+    server: "fleet-commodore", tool: "objective_run", args: { action: "add", title, theaterId },
   })), "Create inbox objectives");
   const created = await until(async () => {
     const list = await make.objectives(commodoreId);
@@ -58,9 +58,9 @@ export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir }) 
 
   const criteriaId = id(titles.criteria);
   await commodoreTurn(api, make, commodoreId, fakeDir, [
-    { server: "fleet-commodore", tool: "objective", args: { action: "hand_to_person", objectiveId: criteriaId, target: "criteria", reason: "The threshold is the person's call." } },
-    { server: "fleet-commodore", tool: "objective", args: { action: "hand_to_person", objectiveId: reviewId, target: "review", reason: "Review the contrast result." } },
-    { server: "fleet-commodore", tool: "objective", args: { action: "hand_to_person", objectiveId: followId, target: "followup", reason: "Pick the follow-up." } },
+    { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: criteriaId, target: "criteria", reason: "The threshold is the person's call." } },
+    { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: reviewId, target: "review", reason: "Review the contrast result." } },
+    { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: followId, target: "followup", reason: "Pick the follow-up." } },
     { server: "fleet-commodore", tool: "ask", args: {
       action: "send", objectiveId: criteriaId, reason: "The note scope blocks the next mission.",
       questions: [{ header: "Scope", text: "Include internal refactors in the note?", options: [{ label: "Include", description: "List every change" }, { label: "Omit", description: "User-facing only" }] }],

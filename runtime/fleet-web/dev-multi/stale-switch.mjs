@@ -298,7 +298,7 @@ async function createAndCommenceObjective(api, fakeClaudeDir, { commodoreId, the
   writeFileSync(
     path.join(fakeClaudeDir, "sdk-calls"),
     JSON.stringify({
-      calls: [{ server: "fleet-commodore", tool: "objective", args: { action: "add", title, theaterId } }],
+      calls: [{ server: "fleet-commodore", tool: "objective_run", args: { action: "add", title, theaterId } }],
     }),
   );
   await api("POST", "/api/v1/commodore/message", { commodoreId, text: `Create ${title}` });

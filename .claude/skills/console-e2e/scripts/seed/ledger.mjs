@@ -66,7 +66,7 @@ export async function seedLedger({ api, make, commodoreId, theater, fakeDir, con
       return row && row.run?.phase !== "turn" && row.run?.phase !== "retrying" ? row : null;
     }, 60_000, "commodore idle");
     mkdirSync(fakeDir, { recursive: true });
-    writeFileSync(path.join(fakeDir, "sdk-calls"), JSON.stringify({ calls: [{ server: "fleet-commodore", tool: "objective", args: { action: "add", title: spec.title, theaterId: theater.theaterId } }] }));
+    writeFileSync(path.join(fakeDir, "sdk-calls"), JSON.stringify({ calls: [{ server: "fleet-commodore", tool: "objective_run", args: { action: "add", title: spec.title, theaterId: theater.theaterId } }] }));
     await api("POST", "/api/v1/commodore/message", { commodoreId, text: `Create ${spec.title}` });
     const found = await until(async () => (await make.objectives(commodoreId)).find((item) => item.title === spec.title), 60_000, `objective "${spec.title}"`);
     const known = new Set((found.members ?? []).map((member) => member.id));
