@@ -58,23 +58,117 @@ function parseHeaderTokens(raw) {
 }
 
 /**
- * 계약 v0.49 §7 규칙 6("중계된 응답은 앱으로 동작하지 않는다") 요청 종류 검사.
+ * 계약 v0.50 §7 규칙 6 다운로드 예외: 응답 `Content-Disposition`을 반드시 `attachment`로 강제하고
+ * 상류가 보낸 `filename`·`filename*` 매개변수만 안전하게 유지한다.
+ */
+export function forceAttachmentContentDisposition(raw) {
+  const value = Array.isArray(raw)
+    ? raw.find((item) => typeof item === "string" && item.trim().length > 0)
+    : raw;
+  if (typeof value !== "string") return "attachment";
+  if (/[\r\n\u0000]/u.test(value)) return "attachment";
+  const semiIdx = value.indexOf(";");
+  if (semiIdx === -1) return "attachment";
+  const rawParams = value.slice(semiIdx + 1);
+  const params = [];
+  let current = "";
+  let inQuotes = false;
+  let escaped = false;
+  for (let i = 0; i < rawParams.length; i += 1) {
+    const ch = rawParams[i];
+    if (inQuotes) {
+      current += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === "\"") {
+        inQuotes = false;
+      }
+      continue;
+    }
+    if (ch === "\"") {
+      inQuotes = true;
+      current += ch;
+    } else if (ch === ";") {
+      params.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (inQuotes) return "attachment";
+  if (current.trim().length > 0) params.push(current.trim());
+
+  const kept = [];
+  for (const param of params) {
+    const eqIdx = param.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = param.slice(0, eqIdx).trim().toLowerCase();
+    const val = param.slice(eqIdx + 1).trim();
+    if ((name === "filename" || name === "filename*") && val.length > 0) {
+      kept.push(`${name}=${val}`);
+    }
+  }
+  return kept.length > 0 ? `attachment; ${kept.join("; ")}` : "attachment";
+}
+
+/**
+ * 계약 v0.50 §7 규칙 6("중계된 응답은 앱으로 동작하지 않는다") 요청 종류 검사.
  * - 브라우저가 탐색(`Sec-Fetch-Mode: navigate`) 또는 문서·프레임·내장 객체·실행/스타일/폰트 자산
  *   (`Sec-Fetch-Dest`)으로 표기한 `/s/<id>/…`·`/_multi/…` 요청을 상류에 닿기 전에 거절한다.
+ * - 좁은 예외: 중계 경로(`/s/<id>/…`, `allowNavigateDownload: true`)의 `GET`이면서
+ *   `Sec-Fetch-Mode: navigate`·`Sec-Fetch-Dest: empty`(`<a download>`)인 요청만 통과시키고
+ *   응답에 `Content-Disposition: attachment`(상류 filename 유지)·`sandbox`·`nosniff`를 강제한다.
  * - Fetch 메타데이터가 없는 요청은 통과시키고 문서 CSP와 중계 `sandbox`+`nosniff`로 막는다.
  */
-export function inspectRelayRule6Request(headers) {
+export function inspectRelayRule6Request(headers, options = {}) {
+  const method = typeof options?.method === "string" ? options.method.trim().toUpperCase() : "";
+  const allowNavigateDownload = options?.allowNavigateDownload === true;
   const modes = parseHeaderTokens(headers?.["sec-fetch-mode"]);
   const dests = parseHeaderTokens(headers?.["sec-fetch-dest"]);
   const secFetchMode = modes.length > 0 ? modes.join(", ") : null;
   const secFetchDest = dests.length > 0 ? dests.join(", ") : null;
   if (modes.includes("navigate")) {
-    return { refused: true, reason: "sec_fetch_mode_navigate", secFetchMode, secFetchDest };
+    if (
+      allowNavigateDownload
+      && method === "GET"
+      && modes.length === 1
+      && dests.length === 1
+      && dests[0] === "empty"
+    ) {
+      return {
+        refused: false,
+        reason: null,
+        forcedAttachment: true,
+        secFetchMode,
+        secFetchDest,
+      };
+    }
+    return {
+      refused: true,
+      reason: "sec_fetch_mode_navigate",
+      forcedAttachment: false,
+      secFetchMode,
+      secFetchDest,
+    };
   }
   if (dests.some((dest) => RELAY_RULE6_REFUSED_DESTINATIONS.has(dest))) {
-    return { refused: true, reason: "sec_fetch_dest_forbidden", secFetchMode, secFetchDest };
+    return {
+      refused: true,
+      reason: "sec_fetch_dest_forbidden",
+      forcedAttachment: false,
+      secFetchMode,
+      secFetchDest,
+    };
   }
-  return { refused: false, reason: null, secFetchMode, secFetchDest };
+  return {
+    refused: false,
+    reason: null,
+    forcedAttachment: false,
+    secFetchMode,
+    secFetchDest,
+  };
 }
 
 /**
@@ -484,6 +578,9 @@ function writeJson(res, status, body, options = {}) {
   if (options.sandbox === true) {
     headers["Content-Security-Policy"] = "sandbox";
   }
+  if (options.attachment === true) {
+    headers["Content-Disposition"] = "attachment";
+  }
   res.writeHead(status, headers);
   res.end(payload);
 }
@@ -723,7 +820,7 @@ export function createMultiRelayServer(options = {}) {
   const rootBypass404s = [];
   /** @type {Array<{ seq: number; at: string; method: string; pathname: string; reason: string; secFetchMode: string | null; secFetchDest: string | null }>} */
   const rule6Refusals = [];
-  /** @type {Array<{ seq: number; at: string; serverId: string; kind: "http" | "sse" | "ws"; method: string; pathname: string; status: number; secFetchMode: string | null; secFetchDest: string | null }>} */
+  /** @type {Array<{ seq: number; at: string; serverId: string; kind: "http" | "sse" | "ws"; method: string; pathname: string; status: number; secFetchMode: string | null; secFetchDest: string | null; forcedAttachment: boolean }>} */
   const recentRequests = [];
   /** @type {Map<string, { http: number; sse: number; ws: number; errors: number }>} */
   const countsByServer = new Map();
@@ -731,8 +828,8 @@ export function createMultiRelayServer(options = {}) {
   const activeSockets = new Set();
   const activeUpstreamReqs = new Set();
 
-  function writeRelayJson(res, status, body) {
-    writeJson(res, status, body, { sandbox: true });
+  function writeRelayJson(res, status, body, options = {}) {
+    writeJson(res, status, body, { sandbox: true, attachment: options.attachment === true });
   }
 
   function recordRule6Refusal(method, rawUrl, check) {
@@ -807,6 +904,7 @@ export function createMultiRelayServer(options = {}) {
       status,
       secFetchMode: fetchMeta?.secFetchMode ?? null,
       secFetchDest: fetchMeta?.secFetchDest ?? null,
+      forcedAttachment: fetchMeta?.forcedAttachment === true,
     });
     if (recentRequests.length > MAX_RECENT_REQUESTS) {
       recentRequests.splice(0, recentRequests.length - MAX_RECENT_REQUESTS);
@@ -874,14 +972,15 @@ export function createMultiRelayServer(options = {}) {
   }
 
   function proxyHttpToServer(entry, subPathname, subPathWithQuery, clientReq, clientRes, fetchMeta = null) {
+    const forceAttachment = fetchMeta?.forcedAttachment === true;
     if (entry.simulatedMode === "closed") {
       recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 401, fetchMeta);
-      writeRelayJson(clientRes, 401, { error: "unauthorized", reason: "reclaimed" });
+      writeRelayJson(clientRes, 401, { error: "unauthorized", reason: "reclaimed" }, { attachment: forceAttachment });
       return;
     }
     if (entry.simulatedMode === "unauthorized") {
       recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 401, fetchMeta);
-      writeRelayJson(clientRes, 401, { error: "unauthorized" });
+      writeRelayJson(clientRes, 401, { error: "unauthorized" }, { attachment: forceAttachment });
       return;
     }
 
@@ -914,6 +1013,12 @@ export function createMultiRelayServer(options = {}) {
         const contentType = String(upstreamRes.headers["content-type"] ?? "").toLowerCase();
         const isSse = contentType.includes("text/event-stream");
         const status = upstreamRes.statusCode ?? 502;
+        if (forceAttachment && status >= 300 && status < 400) {
+          upstreamRes.resume();
+          recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 403, fetchMeta);
+          writeRelayJson(clientRes, 403, { error: "relay_rule6_redirect_refused" }, { attachment: true });
+          return;
+        }
         recordServerRequest(entry.id, isSse ? "sse" : "http", clientReq.method ?? "GET", subPathname, status, fetchMeta);
 
         /** @type {Record<string, string | string[]>} */
@@ -923,12 +1028,19 @@ export function createMultiRelayServer(options = {}) {
           const lower = key.toLowerCase();
           if (HOP_BY_HOP_RESPONSE_HEADERS.has(lower)) continue;
           if (STRIPPED_RELAY_RESPONSE_HEADERS.has(lower)) continue;
+          if (forceAttachment && lower === "content-disposition") continue;
           responseHeaders[key] = value;
         }
-        // 계약 v0.49 §7 규칙 6: WebSocket 업그레이드 외의 모든 중계 응답에 상류가 완화할 수 없는
-        // `Content-Security-Policy: sandbox`와 `X-Content-Type-Options: nosniff`를 강제한다.
+        // 계약 v0.50 §7 규칙 6: WebSocket 업그레이드 외의 모든 중계 응답에 상류가 완화할 수 없는
+        // `Content-Security-Policy: sandbox`와 `X-Content-Type-Options: nosniff`를 강제하고,
+        // 다운로드 예외(`GET` + `navigate` + `empty`)는 `Content-Disposition: attachment`(상류 filename 유지)도 강제한다.
         responseHeaders["content-security-policy"] = "sandbox";
         responseHeaders["x-content-type-options"] = "nosniff";
+        if (forceAttachment) {
+          responseHeaders["content-disposition"] = forceAttachmentContentDisposition(
+            upstreamRes.headers["content-disposition"],
+          );
+        }
         if (isSse) {
           clientRes.socket?.setTimeout(0);
           responseHeaders["cache-control"] = "no-cache";
@@ -955,7 +1067,7 @@ export function createMultiRelayServer(options = {}) {
       if (clientAborted) return;
       recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 502, fetchMeta);
       if (!clientRes.headersSent) {
-        writeRelayJson(clientRes, 502, { error: "upstream_unreachable" });
+        writeRelayJson(clientRes, 502, { error: "upstream_unreachable" }, { attachment: forceAttachment });
       } else if (!clientRes.writableEnded) {
         clientRes.end();
       }
@@ -1227,7 +1339,10 @@ export function createMultiRelayServer(options = {}) {
     }
 
     if (pathname === CONTROL_PREFIX || pathname.startsWith(`${CONTROL_PREFIX}/`)) {
-      const rule6 = inspectRelayRule6Request(req.headers);
+      const rule6 = inspectRelayRule6Request(req.headers, {
+        method: req.method,
+        allowNavigateDownload: false,
+      });
       if (rule6.refused) {
         recordRule6Refusal(req.method ?? "GET", rawUrl, rule6);
         writeRelayJson(res, 403, {
@@ -1245,7 +1360,10 @@ export function createMultiRelayServer(options = {}) {
     }
 
     if (pathname === "/s" || pathname.startsWith("/s/")) {
-      const rule6 = inspectRelayRule6Request(req.headers);
+      const rule6 = inspectRelayRule6Request(req.headers, {
+        method: req.method,
+        allowNavigateDownload: true,
+      });
       if (rule6.refused) {
         recordRule6Refusal(req.method ?? "GET", rawUrl, rule6);
         writeRelayJson(res, 403, {
@@ -1258,12 +1376,12 @@ export function createMultiRelayServer(options = {}) {
       }
       const route = parseRelayRoute(rawUrl);
       if (!route || !isSafeContractSubpath(route.subPathname)) {
-        writeRelayJson(res, 404, { error: "invalid_relay_path" });
+        writeRelayJson(res, 404, { error: "invalid_relay_path" }, { attachment: rule6.forcedAttachment });
         return;
       }
       const entry = servers.get(route.serverId);
       if (!entry) {
-        writeRelayJson(res, 404, { error: "unknown_server_id" });
+        writeRelayJson(res, 404, { error: "unknown_server_id" }, { attachment: rule6.forcedAttachment });
         return;
       }
       proxyHttpToServer(entry, route.subPathname, route.subPathWithQuery, req, res, rule6);
