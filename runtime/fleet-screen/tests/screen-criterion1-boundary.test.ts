@@ -46,6 +46,23 @@ const PERMANENT_DOCUMENT_API_URL_ALLOW = new Set<string>();
 /** 전환 진행 중인 계약 경로 직접 열기 파일 — `b4ac149f8`로 0건 도달, 빈 목록 유지. */
 const REMAINING_DOCUMENT_API_URL_FILES = new Set<string>([]);
 
+/**
+ * `createPortal(` 영구 허용 목록 — 단일 팝업 관문 1곳 + 팝업이 아닌 DOM 자리 꽂기 4곳뿐이다.
+ * 모든 팝업·모달·시트·툴팁은 `@fleet-console/ui/popup-layer`의 `<PopupPortal>`을 거쳐야 한다.
+ */
+const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
+  // 단일 팝업 포털 관문(`PopupPortal`) — 모든 팝업·모달·시트·툴팁이 통과하는 유일한 `createPortal` 출구.
+  "foundation/ui/popup-layer.tsx",
+  // 팝업 아님: 모바일 Objective 본문(터미널·대화)을 언마운트 없이 DOM에 주차하는 풀.
+  "core/client/src/chrome/mobile/objective-body-pool.tsx",
+  // 팝업 아님: 사령관 `contenteditable` 입력창의 토큰 노드에 인라인 `ReferenceMark` 아이콘을 꽂음.
+  "features/commodore/client/commodore-reference-input.tsx",
+  // 팝업 아님: 컨텍스트 레일 토글 단추를 대화 상단 헤더 슬롯에 꽂음.
+  "features/workspace/client/conversation/context-rail/rail.tsx",
+  // 팝업 아님: 대화 화면 상단 알약 도구를 헤더 띠 슬롯에 꽂음.
+  "features/workspace/client/conversation/conversation-shell.tsx",
+]);
+
 interface Finding {
   readonly file: string;
   readonly line: number;
@@ -859,5 +876,66 @@ describe("fleet-screen Criterion 1 boundary (direct network, platform detection,
       violations,
       `삭제된 runtime/transitional 임포트가 발견됨:\n${violations.join("\n")}`,
     ).toEqual([]);
+  });
+
+  it("forbids raw createPortal() outside PopupPortal and the 4 documented non-popup portals", () => {
+    for (const file of PERMANENT_CREATE_PORTAL_ALLOW) {
+      expect(existsSync(path.join(SCREEN_ROOT, file)), `영구 허용 createPortal 파일이 없음: ${file}`).toBe(true);
+    }
+
+    const portalByFile = new Map<string, Finding[]>();
+    for (const relPath of scan.files) {
+      if (!CODE_FILE_RE.test(relPath)) continue;
+      const source = readFileSync(path.join(SCREEN_ROOT, relPath), "utf8");
+      if (!source.includes("createPortal")) continue;
+      const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath));
+      const aliasedCreatePortalNames = new Set<string>(["createPortal"]);
+      const findings: Finding[] = [];
+
+      ts.forEachChild(sf, (stmt) => {
+        if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) return;
+        if (stmt.moduleSpecifier.text !== "react-dom") return;
+        const bindings = stmt.importClause?.namedBindings;
+        if (!bindings || !ts.isNamedImports(bindings)) return;
+        for (const el of bindings.elements) {
+          const imported = el.propertyName?.text ?? el.name.text;
+          if (imported === "createPortal") aliasedCreatePortalNames.add(el.name.text);
+        }
+      });
+
+      const visit = (node: ts.Node): void => {
+        if (ts.isCallExpression(node)) {
+          const expr = node.expression;
+          if (ts.isIdentifier(expr) && aliasedCreatePortalNames.has(expr.text)) {
+            findings.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: `${expr.text}(...)` });
+          } else if (ts.isPropertyAccessExpression(expr) && expr.name.text === "createPortal") {
+            findings.push({ file: relPath, line: lineOf(sf, node.getStart(sf)), detail: `${expr.getText(sf)}(...)` });
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+      if (findings.length > 0) portalByFile.set(relPath, findings);
+    }
+
+    const unlisted: string[] = [];
+    for (const [file, hits] of portalByFile) {
+      if (PERMANENT_CREATE_PORTAL_ALLOW.has(file)) continue;
+      const summary = hits.slice(0, 4).map((h) => `L${h.line}(${h.detail})`).join(", ");
+      unlisted.push(`  - ${file}: ${summary}`);
+    }
+    const staleAllow: string[] = [];
+    for (const file of PERMANENT_CREATE_PORTAL_ALLOW) {
+      if (!portalByFile.has(file)) staleAllow.push(`  - ${file}`);
+    }
+
+    const errors: string[] = [];
+    if (unlisted.length > 0) {
+      errors.push(`[createPortal 경계] PopupPortal 관문·허용 목록 밖에서 createPortal() 호출이 발견됨:\n${unlisted.join("\n")}`);
+    }
+    if (staleAllow.length > 0) {
+      errors.push(`[createPortal 경계] 더 이상 createPortal()을 쓰지 않는 파일은 허용 목록에서 빼라:\n${staleAllow.join("\n")}`);
+    }
+    expect(errors, errors.join("\n\n")).toEqual([]);
   });
 });
