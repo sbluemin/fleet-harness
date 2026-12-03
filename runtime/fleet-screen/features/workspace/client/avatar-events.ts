@@ -2,9 +2,9 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isMonitoringReadOnlyError } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 몽글 아바타 책의 브라우저 쪽 — 서버가 단일 진실이다.
@@ -75,11 +75,12 @@ function load(force = false): Promise<void> {
   if (loading) return loading;
   if (book && !force) return Promise.resolve();
   const capturedGeneration = switchGeneration;
+  const originStore = getActiveServer();
   let task: Promise<void> | null = null;
   task = (async () => {
     try {
-      const next = await readBook(await serverRequest(AVATARS_API_PATH, { headers: { Accept: "application/json" } }));
-      if (next && capturedGeneration === switchGeneration) publish(next, true);
+      const next = await readBook(await requestServer(AVATARS_API_PATH, { headers: { Accept: "application/json" } }, originStore));
+      if (next && capturedGeneration === switchGeneration && originStore === getActiveServer()) publish(next, true);
     } catch {
       // 읽지 못하면 키에서 정한 베이스로 그린다 — 다음 표시 때 다시 읽는다.
     } finally {
@@ -139,21 +140,22 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
 
 async function write(body: unknown): Promise<AvatarBook | null> {
   const capturedGeneration = switchGeneration;
+  const originStore = getActiveServer();
   let response: Response;
   try {
-    response = await serverRequest(AVATARS_API_PATH, {
+    response = await requestServer(AVATARS_API_PATH, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify(body),
-    });
+    }, originStore);
   } catch (error) {
-    if (capturedGeneration === switchGeneration && isMonitoringReadOnlyError(error)) claimsRefused = true;
+    if (capturedGeneration === switchGeneration && originStore === getActiveServer() && isMonitoringReadOnlyError(error)) claimsRefused = true;
     throw error;
   }
-  if (capturedGeneration !== switchGeneration) return null;
+  if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return null;
   if (response.status === 401 || response.status === 403) claimsRefused = true;
   const next = await readBook(response);
-  if (next && capturedGeneration === switchGeneration) publish(next, true);
+  if (next && capturedGeneration === switchGeneration && originStore === getActiveServer()) publish(next, true);
   return next;
 }
 

@@ -7,7 +7,7 @@ import { GraphPopup, scrollContainer } from "./graph-popup.js";
 import { ResultsGlyph } from "./results.js";
 import { usePointerDrag } from "@fleet-console/ui/react";
 import type { SubscribableKeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import "./graph.css";
 
 export type MissionState = "done" | "unplaced" | "ready" | "blocked" | "running" | "awaiting";
@@ -22,7 +22,7 @@ let unsubscribeOrientationStorage: (() => void) | null = null;
 let suppressOrientationEcho = false;
 
 function syncOrientationStorage(): SubscribableKeyValueStore | null {
-  const storage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  const storage = getOptionalScreenStorage()?.device ?? null;
   if (storage !== boundOrientationStorage) {
     unsubscribeOrientationStorage?.();
     unsubscribeOrientationStorage = null;

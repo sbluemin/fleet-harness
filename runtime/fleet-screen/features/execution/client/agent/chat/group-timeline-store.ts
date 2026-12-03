@@ -8,10 +8,9 @@ import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
-import { subscribeActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError } from "../../../../../core/client/src/runtime/server-store.js";
+import { getActiveServer, requestServer, subscribeActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
-import { serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
 import { createChatSocketSession } from "./chat-store.js";
@@ -221,8 +220,8 @@ export function resetGroupTimelineStore(): void {
 registerConnectionSwitchReset("execution:group-timeline", resetGroupTimelineForConnectionSwitch);
 
 /** 서버가 트랜스크립트에서 투영한 지난 대화. 응답 줄은 소켓 저널과 같은 모양이라 같은 해석기를 지난다. */
-async function fetchHistory(objectiveId: string, signal: AbortSignal): Promise<ConversationJournal | null> {
-  const response = await serverRequest(HISTORY_PATH(objectiveId), { signal });
+async function fetchHistory(objectiveId: string, signal: AbortSignal, targetStore: ServerStore | null): Promise<ConversationJournal | null> {
+  const response = await requestServer(HISTORY_PATH(objectiveId), { signal }, targetStore);
   if (!response.ok) return null;
   const payload = await response.json() as { readonly entries?: unknown; readonly truncated?: unknown };
   if (!Array.isArray(payload.entries)) return null;
@@ -259,6 +258,7 @@ export function installGroupTimeline(ctx: {
   let disposed = false;
   const sync = () => {
     if (disposed) return;
+    const originStore = getActiveServer();
     const state = getState();
     const all = [...state.objectiveRecords, ...state.nestedObjectiveRecords];
     const roots = new Set(state.objectiveRecords.map((objectiveRecord) => objectiveRecord.id));
@@ -301,12 +301,12 @@ export function installGroupTimeline(ctx: {
         const pending = record;
         const abort = new AbortController();
         pending.history = "loading"; pending.historyAbort = abort; pending.loading = true;
-        void fetchHistory(objectiveRecord.id, abort.signal).then(
+        void fetchHistory(objectiveRecord.id, abort.signal, originStore).then(
           (journal) => ({ kind: "ok" as const, journal }),
-          (error: unknown) => ({ kind: isConnectionSwitchedError(error) ? "switched" as const : "error" as const, journal: null }),
+          (error: unknown) => ({ kind: isConnectionSwitchedError(error) || isNoActiveConnectionError(error) ? "switched" as const : "error" as const, journal: null }),
         ).then((outcome) => {
-          // 그새 live 소켓이 섰거나 대화 화면을 떠났다면 abort가 이 응답을 버린다 — 늦은 이력이 live 스냅숏을 덮지 않는다.
-          if (disposed || abort.signal.aborted || held.get(objectiveRecord.id) !== pending || pending.historyAbort !== abort) return;
+          // 그새 live 소켓이 섰거나 대화 화면을 떠났거나 서버가 바뀌었다면 이 응답을 버린다 — 늦은 이력이 live 스냅숏이나 새 서버를 덮지 않는다.
+          if (disposed || abort.signal.aborted || held.get(objectiveRecord.id) !== pending || pending.historyAbort !== abort || originStore !== getActiveServer()) return;
           pending.historyAbort = undefined; pending.loading = false;
           if (outcome.kind === "switched") { pending.history = "idle"; notify(); return; }
           if (outcome.journal) { pending.journal = outcome.journal; pending.trimmed = false; pending.history = "done"; } else pending.history = "failed";
@@ -338,6 +338,7 @@ export function installGroupTimeline(ctx: {
       });
       const socket = createChatSocketSession({
         objectiveId: objectiveRecord.id,
+        serverStore: originStore,
         onConnection: (connection) => {
           if (disposed || held.get(objectiveRecord.id) !== current) return;
           current.available = connection === "open";

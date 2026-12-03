@@ -5,8 +5,8 @@ import { launchProviderFromGroupId } from "./components/launch-provider-glyphs.j
 import type { ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 모델 로스터의 브라우저 캐시 — 호스트 번들 안에 하나다. 플러그인은 `ctx.models`로, 코어 화면은 이 모듈로 읽는다.
@@ -48,19 +48,20 @@ function load(target: ModelRosterTarget): Promise<ModelRoster> {
     return running;
   }
   const capturedGeneration = switchGeneration;
-  const request = serverRequest(`${MODEL_ROSTER_PATH}?target=${target}`)
+  const originStore = getActiveServer();
+  const request = requestServer(`${MODEL_ROSTER_PATH}?target=${target}`, undefined, originStore)
     .then(async (response) => {
       if (!response.ok) throw new Error(`Model roster request failed: ${response.status}`);
       const body = await response.json() as { readonly roster?: unknown };
-      if (capturedGeneration !== switchGeneration) return [];
+      if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return [];
       const roster = parseModelRoster(body.roster);
       cache.set(target, roster);
       emit();
       return roster;
     })
-    .catch(() => (capturedGeneration === switchGeneration ? cache.get(target) ?? [] : []))
+    .catch(() => (capturedGeneration === switchGeneration && originStore === getActiveServer() ? cache.get(target) ?? [] : []))
     .finally(() => {
-      if (capturedGeneration !== switchGeneration) return;
+      if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
       if (inflight.get(target) === request) inflight.delete(target);
       if (stale.delete(target)) void load(target);
     });

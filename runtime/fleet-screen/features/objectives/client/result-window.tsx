@@ -6,11 +6,11 @@ import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePo
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import type { SubscribableKeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getTransitionalStorage, hasTransitionalStorage, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { getT } from "./i18n/index.js";
@@ -22,12 +22,7 @@ import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js"
 import "./result-window.css";
 
 function resolveObjectiveMediaUrl(path: string, serverStore: ServerStore | null): string {
-  if (serverStore) return serverStore.mediaUrl(path);
-  try {
-    return serverMediaUrl(path);
-  } catch {
-    return path;
-  }
+  return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
 }
 
 // 레일·탭의 수명 밖에 둔다. 선택한 목표가 아니라 창을 연 목표의 현재 보드를 계속 읽는다.
@@ -146,7 +141,7 @@ export function ResultWindowHost({ language = "en", mobile = false }: { readonly
 
 function ResultWindow({ opened, objective, language, mobile }: { readonly opened: Selection; readonly objective: Objective | null; readonly language: ConsoleLocale; readonly mobile: boolean }) {
   const activeServer = useOptionalActiveServerStore();
-  const deviceStorage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  const deviceStorage = useOptionalScreenStorage()?.device ?? null;
   const t = getT(language);
   const now = useNow();
   const rootRef = useRef<HTMLDivElement>(null);

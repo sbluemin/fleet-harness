@@ -8,12 +8,9 @@ import { resolveObjectiveActivity } from "../../../execution/client/objective-ac
 import { getState, subscribe } from "../../../../core/client/src/integration/store.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import {
-  getTransitionalStorage,
-  hasTransitionalStorage,
-} from "../../../../core/client/src/runtime/transitional/index.js";
 
 interface SideBarState {
   readonly width: number;
@@ -63,7 +60,7 @@ let conversationCompact = false;
 let loadedFromDevice: SubscribableKeyValueStore | null = null;
 
 function readDeviceStorage(): SubscribableKeyValueStore | null {
-  return hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  return getOptionalScreenStorage()?.device ?? null;
 }
 
 const initialDevice = readDeviceStorage();

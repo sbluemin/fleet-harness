@@ -2,12 +2,9 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import {
-  getTransitionalStorage,
-  hasTransitionalStorage,
-} from "../../../../core/client/src/runtime/transitional/index.js";
 import { getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
@@ -28,7 +25,7 @@ export const COMMAND_BOARD_RETAIN_KEY = "workspace:command-board";
 const VIEW_MODE_KEY = "fleet-console.commandBoard.viewMode";
 
 function readDeviceStorage(): SubscribableKeyValueStore | null {
-  return hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  return getOptionalScreenStorage()?.device ?? null;
 }
 
 function readViewModeFromStorage(device: KeyValueStore | null): CommandBoardViewMode {

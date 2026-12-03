@@ -5,8 +5,9 @@ import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
-import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
-import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 
@@ -173,23 +174,33 @@ function fencedJson(text: string): string {
 
 /** `plain` 은 확장자와 무관하게 글자 그대로만 보인다. 서식 보기는 출처와 무관하게 같은 무력화 규칙을 거친다. */
 export function EvidenceTextContent({ t, src, name, plain = false }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean }) {
+  const activeServer = useOptionalActiveServerStore();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [loaded, setLoaded] = useState<{ readonly text: string } | { readonly error: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
+    const originStore = activeServer ?? getActiveServer();
     setLoaded(null);
-    serverRequest(src, { signal: controller.signal })
+    requestServer(src, { signal: controller.signal }, originStore)
       .then(async (response) => {
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
+          if (controller.signal.aborted || originStore !== getActiveServer()) return;
           setLoaded({ error: code });
           return;
         }
-        setLoaded({ text: await response.text() });
+        const text = await response.text();
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        setLoaded({ text });
       })
-      .catch((error: unknown) => { if (!controller.signal.aborted && !isConnectionSwitchedError(error)) setLoaded({ error: "network" }); });
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && originStore === getActiveServer() && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+          setLoaded({ error: "network" });
+        }
+      });
     return () => controller.abort();
-  }, [src]);
+  }, [src, activeServer]);
   const mode = plain ? "plain" : textMode(name);
   const html = useMemo(() => {
     if (!loaded || !("text" in loaded) || mode === "plain") return "";

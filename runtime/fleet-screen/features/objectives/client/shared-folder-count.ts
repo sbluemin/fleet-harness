@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import { sharedListUrl } from "./file-urls.js";
 
 /**
@@ -37,18 +38,19 @@ function load(objective: Objective, fresh = false): void {
   const id = objective.id;
   if ((!fresh && cache.get(id)?.objective === objective) || pending.get(id) === objective) return;
   const capturedGeneration = switchGeneration;
+  const originStore = getActiveServer();
   pending.set(id, objective);
-  serverRequest(sharedListUrl(id))
+  requestServer(sharedListUrl(id), undefined, originStore)
     .then(async (response) => {
       if (!response.ok) throw new Error(`http_${response.status}`);
       return (await response.json()) as SharedFolderList;
     })
     .then(
       (list) => ({ objective, count: list.entries.length }) as Entry | null,
-      (error: unknown) => (isConnectionSwitchedError(error) ? null : ({ objective, count: null }) as Entry),
+      (error: unknown) => (isConnectionSwitchedError(error) || isNoActiveConnectionError(error) ? null : ({ objective, count: null }) as Entry),
     )
     .then((entry) => {
-      if (capturedGeneration !== switchGeneration || pending.get(id) !== objective) return;
+      if (capturedGeneration !== switchGeneration || originStore !== getActiveServer() || pending.get(id) !== objective) return;
       pending.delete(id);
       if (entry === null) return;
       cache.set(id, entry);
@@ -70,26 +72,36 @@ export function useSharedFileCount(objective: Objective | null, armed: boolean):
   return objective === null ? null : cache.get(objective.id)?.count ?? null;
 }
 
-type Load = { readonly objectiveId: string; readonly list: SharedFolderList | null; readonly failed: boolean };
+type Load = { readonly server: ServerStore | null; readonly objectiveId: string; readonly list: SharedFolderList | null; readonly failed: boolean };
 
 /**
  * 공유 폴더 목록 — 펼쳐 있는 동안만 읽고, 그 목표의 보드 객체가 바뀔 때 다시 읽는다. 폴링·새로 고침 단추는 없다.
- * 다시 읽는 동안에는 이전 목록을 그대로 둔다. 다른 목표의 응답은 쓰지 않는다.
+ * 다시 읽는 동안에는 이전 목록을 그대로 둔다. 다른 목표·다른 서버의 응답은 쓰지 않는다.
  */
 export function useSharedFolder(objective: Objective | null, open: boolean): { readonly list: SharedFolderList | null; readonly failed: boolean } {
+  const activeServer = useOptionalActiveServerStore();
   const [load, setLoad] = useState<Load | null>(null);
   useEffect(() => {
     if (!open || !objective) return;
     const controller = new AbortController();
     const objectiveId = objective.id;
-    serverRequest(sharedListUrl(objectiveId), { signal: controller.signal })
+    const originStore = activeServer ?? getActiveServer();
+    requestServer(sharedListUrl(objectiveId), { signal: controller.signal }, originStore)
       .then(async (response) => {
         if (!response.ok) throw new Error(`http_${response.status}`);
         return (await response.json()) as SharedFolderList;
       })
-      .then((list) => setLoad({ objectiveId, list, failed: false }))
-      .catch((error: unknown) => { if (!controller.signal.aborted && !isConnectionSwitchedError(error)) setLoad({ objectiveId, list: null, failed: true }); });
+      .then((list) => {
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        setLoad({ server: originStore, objectiveId, list, failed: false });
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && originStore === getActiveServer() && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+          setLoad({ server: originStore, objectiveId, list: null, failed: true });
+        }
+      });
     return () => controller.abort();
-  }, [open, objective]);
-  return objective && load?.objectiveId === objective.id ? load : { list: null, failed: false };
+  }, [open, objective, activeServer]);
+  const currentServer = activeServer ?? getActiveServer();
+  return objective && load?.objectiveId === objective.id && load.server === currentServer ? load : { list: null, failed: false };
 }

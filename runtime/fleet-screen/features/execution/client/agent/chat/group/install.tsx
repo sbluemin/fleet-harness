@@ -5,6 +5,7 @@ import * as React from "react";
 
 import { getState, selectNestedBody, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
+import { getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ObjectiveRecord } from "../../../../../../core/client/src/integration/types.js";
 import {
   setConversationBodyRenderer,
@@ -314,7 +315,7 @@ function StandInComposer({ rootId, language }: { readonly rootId: string; readon
 
 /** 한 명 정지 — 기존 실행 중 중지 경로(채팅 턴만 닫는다. 백그라운드 작업은 그대로). */
 function stopOne(speaker: ConversationSpeaker): Promise<void> {
-  return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId) : Promise.resolve();
+  return speaker.objectiveId ? stopAgentChatTurn(speaker.objectiveId, undefined, getActiveServer()) : Promise.resolve();
 }
 
 function MemberLedger({ root, member, language, children }: {

@@ -1,9 +1,8 @@
 import { APPROVAL_ANSWER_ROUTE, APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE, APPROVAL_NOTICE_CHANNEL, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
 import { subscribeConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
-import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 전역 승인 목록. 스냅숏은 대기만 담고, 끝난 요청은 `approval:notice` 한 번으로만 알린다.
@@ -99,9 +98,7 @@ function fetchInitialApprovalsFor(targetStore: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   if (bucket.streamed || bucket.seen !== null) return;
   const capturedGeneration = ++bucket.fetchGeneration;
-  const request = targetStore
-    ? targetStore.request(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
-    : serverRequest(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  const request = requestServer(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, targetStore);
   void request
     .then(async (response) => {
       if (!response.ok || bucket.streamed || capturedGeneration !== bucket.fetchGeneration) return;
@@ -246,12 +243,13 @@ export function installApprovals(): () => void {
   };
 }
 
-export async function answerApproval(id: string, decision: ApprovalDecision): Promise<void> {
-  const response = await serverRequest(`/api/v1/${APPROVAL_ANSWER_ROUTE}`, {
+export async function answerApproval(id: string, decision: ApprovalDecision, targetStore?: ServerStore | null): Promise<void> {
+  const originStore = targetStore ?? getActiveServer();
+  const response = await requestServer(`/api/v1/${APPROVAL_ANSWER_ROUTE}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id, decision }),
-  });
+  }, originStore);
   if (response.ok) return;
   let code = "failed";
   try {
