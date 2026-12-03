@@ -209,7 +209,7 @@ export function createConnectionSlot(
     flushPendingExternalSuccesses();
   });
 
-  const unsubExternalAdd = bridge.on.connectionsExternalAdd?.((raw) => {
+  const unsubExternalAdd = bridge.on.connectionsExternalAdd((raw) => {
     const result = sanitizeExternalAddResult(raw);
     if (result.ok && !byId.has(result.id)) {
       // Guarantee: a success is NEVER reported before `connections.all` holds `id`.
@@ -288,7 +288,7 @@ export function createConnectionSlot(
     slot,
     dispose() {
       unsubConnections();
-      unsubExternalAdd?.();
+      unsubExternalAdd();
       externalAddListeners.clear();
       latestUnheardExternalAdd = null;
       pendingSuccessesWaitingForList.length = 0;

@@ -8,9 +8,18 @@ import {
   type ChromeBridgeActionKey,
 } from "../bridge/chrome.js";
 import {
+  BRIDGE_BOOTSTRAP_CHANNEL,
+  BRIDGE_CALL_CHANNEL,
+  BRIDGE_EVENT_CHANNEL,
+  type DetachedWindowBootstrapData,
+} from "../bridge/index.js";
+import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
+import {
   createDetachedChromeActionsAdapter,
   createInitialDetachedChromeSnapshot,
   createMemoryDetachedBrowserWindowBridge,
+  DETACHED_PRELOAD_METHODS,
+  DETACHED_PRELOAD_ON_TOPICS,
   mountDetachedBrowserWindow,
   resolveDetachedBrowserWindowBridge,
 } from "./browser-window-entry.js";
@@ -81,10 +90,78 @@ describe("Detached browser window entry (browser-window.html)", () => {
     expect(document.documentElement.getAttribute("lang")).toBe("ko");
     expect(document.documentElement.getAttribute("data-view-mode")).toBe("desktop");
 
-    // Preload resolver recognizes the detached window bridge cleanly.
+    // Preload resolver recognizes the detached window bridge cleanly with zero missing methods/topics.
     const resolved = resolveDetachedBrowserWindowBridge();
     expect(resolved.mode).toBe("preload");
-    expect(resolved.bridge).toBe(fake.bridge);
+    expect(resolved.missingMethods).toEqual([]);
+    expect(resolved.missingTopics).toEqual([]);
+    expect(resolved.bridge.bootstrap).toBe(fake.bridge.bootstrap);
+  });
+
+  it("maintains exact 1:1 parity with real detached preload/api.ts and never mixes fakes when preload exists", async () => {
+    const detachedBootstrap: DetachedWindowBootstrapData = {
+      schemaVersion: 1,
+      document: "browser-window",
+      platform: "darwin",
+      surface: { connectionId: "home", surfaceId: "global" },
+      locale: "en",
+      theme: "dark",
+      storage: { entries: {} },
+      titleBar: { cutouts: { bandHeight: 52, leading: null, trailing: null } },
+      fonts: { scale: 1 },
+      popupLayer: { mode: "view-pool", slots: ["primary", "guard", "toast", "rail"] },
+    };
+    const invoked: Array<{ readonly channel: string; readonly action: string; readonly args: unknown }> = [];
+    let eventHandler: ((_event: unknown, envelope: unknown) => void) | null = null;
+    const ipc: PreloadIpcClient = {
+      sendSync(channel) {
+        expect(channel).toBe(BRIDGE_BOOTSTRAP_CHANNEL);
+        return detachedBootstrap;
+      },
+      async invoke(channel, action, args) {
+        invoked.push({ channel, action, args });
+        return { ok: true };
+      },
+      on(channel, listener) {
+        expect(channel).toBe(BRIDGE_EVENT_CHANNEL);
+        eventHandler = listener;
+      },
+    };
+
+    const preloadApi = createScreenPreloadApi(ipc) as unknown as Record<string, Record<string, unknown>>;
+    expect(Object.keys(preloadApi).sort()).toEqual(["bootstrap", "chrome", "on", "pages", "popups", "window"]);
+    for (const domain of Object.keys(DETACHED_PRELOAD_METHODS) as Array<keyof typeof DETACHED_PRELOAD_METHODS>) {
+      expect(Object.keys(preloadApi[domain] ?? {}).sort()).toEqual([...DETACHED_PRELOAD_METHODS[domain]].sort());
+    }
+    expect(Object.keys(preloadApi.on ?? {}).sort()).toEqual([...DETACHED_PRELOAD_ON_TOPICS].sort());
+
+    const resolved = resolveDetachedBrowserWindowBridge({ fleetDesktop: preloadApi });
+    expect(resolved.mode).toBe("preload");
+    expect(resolved.missingMethods).toEqual([]);
+    expect(resolved.missingTopics).toEqual([]);
+    const fakeDetached = createMemoryDetachedBrowserWindowBridge().bridge as unknown as Record<string, Record<string, unknown>>;
+    expect(Object.keys(fakeDetached).sort()).toEqual(["bootstrap", "on", ...Object.keys(DETACHED_PRELOAD_METHODS)].sort());
+    for (const [domain, methods] of Object.entries(DETACHED_PRELOAD_METHODS)) {
+      expect(Object.keys(fakeDetached[domain] ?? {}).sort()).toEqual([...methods].sort());
+    }
+    expect(Object.keys(fakeDetached.on ?? {}).sort()).toEqual([...DETACHED_PRELOAD_ON_TOPICS].sort());
+    await resolved.bridge.popups.setSlots({ slots: [] });
+    expect(invoked.at(-1)).toEqual({ channel: BRIDGE_CALL_CHANNEL, action: "popups.setSlots", args: { slots: [] } });
+
+    const receivedScale: number[] = [];
+    const unsubScale = resolved.bridge.on.fontsScaleChanged(({ scale }) => receivedScale.push(scale));
+    eventHandler!({}, { topic: "detached.fontsScaleChanged", payload: { scale: 1.25 } });
+    expect(receivedScale).toEqual([1.25]);
+    unsubScale();
+
+    // Partial or malformed detached preload NEVER falls back to createMemoryDetachedBrowserWindowBridge().
+    const emptyDetached = resolveDetachedBrowserWindowBridge({ fleetDesktop: { bootstrap: detachedBootstrap } });
+    expect(emptyDetached.mode).toBe("preload");
+    expect(emptyDetached.missingMethods).toContain("popups.setSlots");
+    expect(emptyDetached.missingTopics).toEqual([...DETACHED_PRELOAD_ON_TOPICS]);
+    await expect(emptyDetached.bridge.popups.setSlots({ slots: [] })).rejects.toThrow(/bridge_unavailable:popups\.setSlots/u);
+    await expect(emptyDetached.bridge.window.close()).rejects.toThrow(/bridge_unavailable:window\.close/u);
+    expect(() => resolveDetachedBrowserWindowBridge({ fleetDesktop: {} })).toThrow(/bridge_unavailable:bootstrap/u);
   });
 
   it("enforces DETACHED_WINDOW_CHROME_ACTIONS strictly and rejects disallowed chrome.detach", async () => {

@@ -668,7 +668,7 @@ export function createDesktopConnectionTransport(
   // Retry timer for `connections.setClosed(true)` so a transient rate-limit cannot drop persisted closed state.
   let setClosedRetryTimer: ReturnType<typeof setTimeout> | null = null;
   const persistClosedWithRetry = (attempt = 0): void => {
-    if (transportDisposed || !closedState || !bridge.connections.setClosed) return;
+    if (transportDisposed || !closedState) return;
     void bridge.connections.setClosed({ id: record.id, closed: true }).catch(() => {
       if (transportDisposed || !closedState || attempt >= MAX_SET_CLOSED_RETRIES) return;
       if (setClosedRetryTimer !== null) clearTimeout(setClosedRetryTimer);
@@ -695,7 +695,7 @@ export function createDesktopConnectionTransport(
         clearTimeout(setClosedRetryTimer);
         setClosedRetryTimer = null;
       }
-      if (nextClosed && bridge.connections.setClosed) {
+      if (nextClosed) {
         persistClosedWithRetry(0);
       }
     },
@@ -705,9 +705,6 @@ export function createDesktopConnectionTransport(
   // The cause goes to main unchanged: main sends only a "reopen" join to the server while it holds `closed`.
   const join: ((cause: JoinCause) => Promise<JoinOutcome>) | null = requiresJoin
     ? async (cause: JoinCause): Promise<JoinOutcome> => {
-      if (!bridge.connections.join) {
-        return { kind: "unreachable", retryAfterMs: null };
-      }
       try {
         return await bridge.connections.join({ id: record.id, cause });
       } catch {
@@ -1076,12 +1073,12 @@ export function bindDesktopWakeEvents(
   targetWindow: Pick<Window, "addEventListener" | "removeEventListener"> | null =
     typeof window !== "undefined" ? window : null,
 ): () => void {
-  const unsubBridge = bridge.on.connectionsWake?.((ev) => {
+  const unsubBridge = bridge.on.connectionsWake((ev) => {
     for (const conn of getConnections()) {
       if (ev.id !== undefined && conn.id !== ev.id) continue;
       conn.wake(ev.reason);
     }
-  }) ?? (() => {});
+  });
 
   const onWindowOnline = (): void => {
     for (const conn of getConnections()) {

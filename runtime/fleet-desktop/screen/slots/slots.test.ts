@@ -706,7 +706,7 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
     }
   });
 
-  it("prefers window.queryLocalFonts() before falling back to bridge.fonts.listDeviceFonts(), and wires updates", async () => {
+  it("enumerates device fonts via window.queryLocalFonts() (returning null when unavailable) and wires updates", async () => {
     const fake = createMemoryDesktopBridge();
     const mockWin = {
       document,
@@ -718,32 +718,23 @@ describe("PopupLayerSlot, PageSlot, FontSlot, and UpdateSlot", () => {
       ]),
     };
 
-    const withLocal = createFontSlot(fake.bridge, {
-      deviceFontsProvider: undefined,
-    });
-    withLocal.dispose();
-
     // Inject queryLocalFonts onto window.
     (window as unknown as { queryLocalFonts?: typeof mockWin.queryLocalFonts }).queryLocalFonts = mockWin.queryLocalFonts;
     const fontSlot1 = createFontSlot(fake.bridge);
     try {
+      expect(fontSlot1.deviceFonts.get()).toBe("granted");
       const list = await fontSlot1.slot.listDeviceFonts();
       expect(list?.map((f) => f.family)).toEqual(["Inter", "Zed Mono"]);
-      expect(fake.calls.some((c) => c.action === "fonts.listDeviceFonts")).toBe(false);
     } finally {
       fontSlot1.dispose();
       delete (window as unknown as { queryLocalFonts?: unknown }).queryLocalFonts;
     }
 
-    // Without queryLocalFonts, falls back to bridge.fonts.listDeviceFonts().
+    // Without queryLocalFonts, reports unavailable and returns null (no fake bridge fallback).
     const fontSlot2 = createFontSlot(fake.bridge);
     try {
-      const list = await fontSlot2.slot.listDeviceFonts();
-      expect(list).toEqual([
-        { family: "Menlo", monospace: true },
-        { family: "SF Pro", monospace: false },
-      ]);
-      expect(fake.calls.some((c) => c.action === "fonts.listDeviceFonts")).toBe(true);
+      expect(fontSlot2.deviceFonts.get()).toBe("unavailable");
+      expect(await fontSlot2.slot.listDeviceFonts()).toBeNull();
     } finally {
       fontSlot2.dispose();
     }

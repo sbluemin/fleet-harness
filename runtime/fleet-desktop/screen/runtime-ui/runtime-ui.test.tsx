@@ -423,21 +423,23 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
     }
   });
 
-  it("prepares Option A window-level deviceFonts permission ('granted' when available, 'unavailable' when neither API exists)", () => {
-    const fakeWithBridge = createMemoryDesktopBridge();
-    const withBridge = createFontSlot(fakeWithBridge.bridge, { targetWindow: {} as Window });
-    expect(withBridge.deviceFonts.get()).toBe("granted");
-    withBridge.dispose();
-
-    const bridgeWithoutFonts = { ...fakeWithBridge.bridge, fonts: undefined };
-    const withoutAny = createFontSlot(bridgeWithoutFonts, { targetWindow: {} as Window });
+  it("prepares Option A window-level deviceFonts permission ('granted' when available, 'unavailable' when queryLocalFonts is absent)", () => {
+    const fake = createMemoryDesktopBridge();
+    const withoutAny = createFontSlot(fake.bridge, { targetWindow: {} as Window });
     expect(withoutAny.deviceFonts.get()).toBe("unavailable");
     withoutAny.dispose();
 
-    const withQueryApi = createFontSlot(bridgeWithoutFonts, {
+    const withQueryApi = createFontSlot(fake.bridge, {
       targetWindow: { queryLocalFonts: async () => [] } as unknown as Window,
     });
     expect(withQueryApi.deviceFonts.get()).toBe("granted");
     withQueryApi.dispose();
+
+    const withProvider = createFontSlot(fake.bridge, {
+      targetWindow: {} as Window,
+      deviceFontsProvider: { list: async () => [{ family: "Menlo", monospace: true }] },
+    });
+    expect(withProvider.deviceFonts.get()).toBe("granted");
+    withProvider.dispose();
   });
 });
