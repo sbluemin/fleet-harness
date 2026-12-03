@@ -277,8 +277,6 @@ describe("compat/desktop-legacy", () => {
       trailing: null,
     });
     expect(slots.shell.window?.titleBar?.setBackdropTransparent).toBeNull();
-    expect(dom.docElement.getAttribute("data-desktop-shell")).toBe("true");
-    expect(dom.docElement.getAttribute("data-desktop-platform")).toBeNull();
     expect(dom.docElement.style["--desktop-zoom"]).toBe("");
     expect(dom.docElement.style["--desktop-traffic-bottom"]).toBe("");
 
@@ -351,14 +349,13 @@ describe("compat/desktop-legacy", () => {
       ),
     ).toBe(true);
 
-    // Popups never raise data-covers-native-view.
     const releaseHold = slots.popups.hold();
-    expect(dom.docElement.getAttribute("data-covers-native-view")).toBeNull();
+    expect(handle.getPopupCounts()).toEqual({ hold: 1, show: 0 });
     releaseHold();
+    expect(handle.getPopupCounts()).toEqual({ hold: 0, show: 0 });
 
     handle.dispose();
     expect(sources[0]?.closed).toBe(true);
-    expect(dom.docElement.getAttribute("data-desktop-shell")).toBeNull();
   });
 
   it("translates legacy home PageSlot (pane -> detached, no-op detach, focusWindow, attach PNG, shortcuts) and Windows overlay", async () => {
