@@ -64,26 +64,16 @@ function emitAntigravity(next: AntigravityRefreshState): void {
   for (const listener of listeners) listener();
 }
 
-/**
- * `QuotaSummaryDto.providers`에 `antigravity?: ProviderDto`가 합성되기 전/후 및
- * 구버전 서버 응답을 모두 안전하게 읽는다.
- */
+/** 구버전 Console의 요약에는 수동 조회 공급자가 없을 수 있다. */
 export function providerDtoOf(
   data: QuotaSummaryDto | null | undefined,
   id: ProviderId,
 ): ProviderDto | undefined {
-  if (data === null || data === undefined) return undefined;
-  return (data.providers as Partial<Record<ProviderId, ProviderDto>>)[id];
+  return data?.providers[id];
 }
 
-export function withAntigravityDto(data: QuotaSummaryDto, dto: ProviderDto): QuotaSummaryDto {
-  return {
-    ...data,
-    providers: {
-      ...data.providers,
-      antigravity: dto,
-    },
-  } as QuotaSummaryDto;
+function withAntigravityDto(data: QuotaSummaryDto, dto: ProviderDto): QuotaSummaryDto {
+  return { ...data, providers: { ...data.providers, antigravity: dto } };
 }
 
 function isValidProviderDto(value: unknown): value is ProviderDto {
