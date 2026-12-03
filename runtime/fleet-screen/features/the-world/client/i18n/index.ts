@@ -1020,6 +1020,17 @@ export const theWorldEn = {
   "theWorld.chat.slash.console": "Return smoothly to Fleet Console",
   "theWorld.controls.slashCommandsKeys": "Enter → /",
   "theWorld.controls.slashCommandsDesc": "Quick World slash commands (/warp · /focus · /quests · /console)",
+  "theWorld.chat.codeCopy": "Copy",
+  "theWorld.chat.codeCopied": "Copied",
+  "theWorld.chat.codeCopyAria": "Copy {language} code",
+  "theWorld.chat.resizeWidthAria": "Resize chat window width",
+  "theWorld.chat.resizeHeightAria": "Resize chat window height",
+  "theWorld.chat.resizeCornerAria": "Resize chat window width and height",
+  "theWorld.chat.resizeHandleTitle": "Drag to resize · Double-click to reset",
+  "theWorld.chat.resetSize": "Reset size",
+  "theWorld.chat.resetSizeAria": "Reset chat window to default size",
+  "theWorld.drawer.resizeAria": "Resize operations drawer width",
+  "theWorld.drawer.resizeTitle": "Drag to resize · Double-click to reset",
 };
 
 export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
@@ -2041,6 +2052,17 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.chat.slash.console": "더 월드 닫고 플릿 콘솔로 복귀",
   "theWorld.controls.slashCommandsKeys": "Enter → /",
   "theWorld.controls.slashCommandsDesc": "월드 슬래시 퀵 명령 (/warp · /focus · /quests · /console)",
+  "theWorld.chat.codeCopy": "복사",
+  "theWorld.chat.codeCopied": "복사됨",
+  "theWorld.chat.codeCopyAria": "{language} 코드 복사",
+  "theWorld.chat.resizeWidthAria": "채팅창 가로 너비 조절",
+  "theWorld.chat.resizeHeightAria": "채팅창 세로 높이 조절",
+  "theWorld.chat.resizeCornerAria": "채팅창 가로·세로 크기 조절",
+  "theWorld.chat.resizeHandleTitle": "드래그해 크기 조절 · 더블클릭해 기본 크기 복원",
+  "theWorld.chat.resetSize": "크기 초기화",
+  "theWorld.chat.resetSizeAria": "채팅창을 기본 크기로 복원",
+  "theWorld.drawer.resizeAria": "사령관 작전 수첩 너비 조절",
+  "theWorld.drawer.resizeTitle": "드래그해 너비 조절 · 더블클릭해 기본 너비 복원",
 };
 
 export type KoParticleKind = "으로" | "이가" | "을를" | "은는" | "과와";

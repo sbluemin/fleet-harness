@@ -1,6 +1,21 @@
-import type { Translate } from "@fleet-console/i18n";
+import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
+import { renderMarkdown } from "@fleet-console/markdown/core";
+import "@fleet-console/markdown/styles.css";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -41,9 +56,43 @@ interface StoredChatPrefs {
   readonly showTime: boolean;
   readonly backdrop: ChatBackdropMode;
   readonly expanded: boolean;
+  readonly customWidth: number | null;
+  readonly customHeight: number | null;
 }
 
 const PREFS_STORAGE_KEY = "fleet.theWorld.chatPrefs.v3";
+
+const CHAT_DEFAULT_WIDTH = 680;
+const CHAT_DEFAULT_HEIGHT = 360;
+const CHAT_EXPANDED_HEIGHT = 480;
+const CHAT_MIN_WIDTH = 400;
+const CHAT_MAX_WIDTH = 1120;
+const CHAT_MIN_HEIGHT = 240;
+const CHAT_MAX_HEIGHT = 760;
+
+type ChatResizeMode = "left" | "right" | "top" | "top-left" | "top-right";
+
+function getStageSize(el: HTMLElement | null): { readonly width: number; readonly height: number } {
+  const stage = el?.closest<HTMLElement>(".the-world-root") ?? null;
+  if (stage && stage.clientWidth > 0 && stage.clientHeight > 0) {
+    return { width: stage.clientWidth, height: stage.clientHeight };
+  }
+  if (typeof window === "undefined") return { width: 1440, height: 900 };
+  return {
+    width: window.innerWidth || 1440,
+    height: window.innerHeight || 900,
+  };
+}
+
+function clampChatWidth(width: number, stageWidth = getStageSize(null).width): number {
+  const maxAllowed = Math.min(CHAT_MAX_WIDTH, Math.max(CHAT_MIN_WIDTH, stageWidth - 32));
+  return Math.round(Math.max(CHAT_MIN_WIDTH, Math.min(maxAllowed, width)));
+}
+
+function clampChatHeight(height: number, stageHeight = getStageSize(null).height): number {
+  const maxAllowed = Math.min(CHAT_MAX_HEIGHT, Math.max(CHAT_MIN_HEIGHT, stageHeight - 110));
+  return Math.round(Math.max(CHAT_MIN_HEIGHT, Math.min(maxAllowed, height)));
+}
 
 const CHANNELS: readonly {
   readonly id: WorldChatChannel;
@@ -152,6 +201,8 @@ function loadPrefs(): StoredChatPrefs {
     showTime: true,
     backdrop: "soft",
     expanded: false,
+    customWidth: null,
+    customHeight: null,
   };
   try {
     const raw = getOptionalScreenStorage()?.device.get(PREFS_STORAGE_KEY) ?? null;
@@ -164,11 +215,19 @@ function loadPrefs(): StoredChatPrefs {
       system: { ...baseFilters.system, ...(parsed.filters?.system ?? {}) },
       action: { ...baseFilters.action, ...(parsed.filters?.action ?? {}) },
     };
+    const customWidth = typeof parsed.customWidth === "number" && Number.isFinite(parsed.customWidth)
+      ? Math.round(Math.max(CHAT_MIN_WIDTH, Math.min(CHAT_MAX_WIDTH, parsed.customWidth)))
+      : null;
+    const customHeight = typeof parsed.customHeight === "number" && Number.isFinite(parsed.customHeight)
+      ? Math.round(Math.max(CHAT_MIN_HEIGHT, Math.min(CHAT_MAX_HEIGHT, parsed.customHeight)))
+      : null;
     return {
       filters: merged,
       showTime: parsed.showTime === true,
       backdrop: parsed.backdrop === "ghost" || parsed.backdrop === "solid" ? parsed.backdrop : "soft",
       expanded: parsed.expanded === true,
+      customWidth,
+      customHeight,
     };
   } catch {
     return defaults;
@@ -202,6 +261,57 @@ function formatClock(at: number): string {
 
 const MAX_COMPACT_CACHE = 512;
 const compactLineCache = new Map<string, string>();
+const MAX_MARKDOWN_CACHE = 256;
+const markdownHtmlCache = new Map<string, string>();
+
+function renderWorldChatMarkdown(
+  text: string,
+  locale: ConsoleLocale,
+  t: Translate<TheWorldMessageKey>,
+  siteLinks: boolean,
+  streaming: boolean,
+): string {
+  const cacheKey = streaming ? null : `${locale}:${siteLinks ? 1 : 0}:${text}`;
+  if (cacheKey !== null) {
+    const cached = markdownHtmlCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+  const html = renderMarkdown(text, {
+    copyLabel: t("theWorld.chat.codeCopy"),
+    copyAriaLabel: (language) => t("theWorld.chat.codeCopyAria", { language }),
+    siteLinks,
+    deferUnclosedMermaid: streaming,
+  }).html;
+  if (cacheKey !== null) {
+    if (markdownHtmlCache.size >= MAX_MARKDOWN_CACHE) {
+      const oldestKey = markdownHtmlCache.keys().next().value;
+      if (oldestKey !== undefined) markdownHtmlCache.delete(oldestKey);
+    }
+    markdownHtmlCache.set(cacheKey, html);
+  }
+  return html;
+}
+
+const WorldChatMarkdown = memo(function WorldChatMarkdown({
+  text,
+  locale,
+  t,
+  siteLinks = false,
+  streaming = false,
+}: {
+  readonly text: string;
+  readonly locale: ConsoleLocale;
+  readonly t: Translate<TheWorldMessageKey>;
+  readonly siteLinks?: boolean | undefined;
+  readonly streaming?: boolean | undefined;
+}) {
+  const html = useMemo(
+    () => renderWorldChatMarkdown(text, locale, t, siteLinks, streaming),
+    [text, locale, t, siteLinks, streaming],
+  );
+  const innerHtml = useMemo(() => ({ __html: html }), [html]);
+  return <div className="markdown-body the-world-chat-md" dangerouslySetInnerHTML={innerHtml} />;
+});
 
 function compactLine(text: string, maxLen = 220): string {
   const key = `${maxLen}:${text}`;
@@ -369,6 +479,7 @@ const ChatLogLine = memo(function ChatLogLine({
   entry,
   actor,
   showTime,
+  locale,
   t,
   onFocusActor,
   onReplyActor,
@@ -381,6 +492,7 @@ const ChatLogLine = memo(function ChatLogLine({
   readonly entry: WorldChatFeedEntry;
   readonly actor?: WorldActorSpec | undefined;
   readonly showTime: boolean;
+  readonly locale: ConsoleLocale;
   readonly t: Translate<TheWorldMessageKey>;
   readonly onFocusActor: (actorId: string) => void;
   readonly onReplyActor?: ((actorId: string) => void) | undefined;
@@ -396,16 +508,18 @@ const ChatLogLine = memo(function ChatLogLine({
 
   const canExpand = Boolean(clampLines && onToggleExpand);
   const clampClass = clampLines ? (expanded ? " is-expanded-line" : " is-clamped") : "";
+  const useMarkdown = !ambient || expanded;
   const formatBody = (raw: string, limit: number) => (expanded ? raw : compactLine(raw, limit));
   const handleLineClick = canExpand
-    ? (e: React.MouseEvent<HTMLDivElement>) => {
-      if ((e.target as HTMLElement).closest("button")) return;
+    ? (e: ReactMouseEvent<HTMLDivElement>) => {
+      if ((e.target as HTMLElement).closest('button, a, [data-action="copy-code"]')) return;
+      if (window.getSelection()?.toString()) return;
       e.stopPropagation();
       onToggleExpand?.(entry.id);
     }
     : undefined;
   const handleLinePointerDown = canExpand
-    ? (e: React.PointerEvent<HTMLDivElement>) => {
+    ? (e: ReactPointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
     }
     : undefined;
@@ -472,9 +586,13 @@ const ChatLogLine = memo(function ChatLogLine({
           ) : null}
           <div className="the-world-chat-bubble-line is-mine">
             {timeNode}
-            <div className={`the-world-chat-bubble is-mine${clampClass}`}>
+            <div className={`the-world-chat-bubble is-mine${useMarkdown ? " is-markdown" : ""}${clampClass}`}>
               {entry.badge ? <span className="the-world-chat-inline-badge">{entry.badge}</span> : null}
-              <span className="the-world-chat-bubble-body">{formatBody(entry.text, 240)}</span>
+              {useMarkdown ? (
+                <WorldChatMarkdown text={entry.text} locale={locale} t={t} siteLinks={false} />
+              ) : (
+                <span className="the-world-chat-bubble-body">{formatBody(entry.text, 240)}</span>
+              )}
             </div>
           </div>
         </div>
@@ -543,11 +661,22 @@ const ChatLogLine = memo(function ChatLogLine({
 
         <div className="the-world-chat-bubble-line is-other">
           {isAsk ? (
-            <button
-              type="button"
-              className={`the-world-chat-bubble is-ask${clampClass}`}
+            <div
+              role="button"
+              tabIndex={ambient ? -1 : 0}
+              className={`the-world-chat-bubble is-ask${useMarkdown ? " is-markdown" : ""}${clampClass}`}
               data-tone={entry.actorTone}
-              onClick={() => onFocusActor(entry.actorId)}
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest('a, [data-action="copy-code"]')) return;
+                if (window.getSelection()?.toString()) return;
+                onFocusActor(entry.actorId);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onFocusActor(entry.actorId);
+                }
+              }}
             >
               {ambient && !grouped ? (
                 <span className="the-world-chat-ambient-head">
@@ -556,11 +685,15 @@ const ChatLogLine = memo(function ChatLogLine({
                   <span className="the-world-chat-ask-chip">{t("theWorld.chat.tagAsk")}</span>
                 </span>
               ) : null}
-              <span className="the-world-chat-bubble-body">{formatBody(entry.text, 200)}</span>
-            </button>
+              {useMarkdown ? (
+                <WorldChatMarkdown text={entry.text} locale={locale} t={t} siteLinks />
+              ) : (
+                <span className="the-world-chat-bubble-body">{formatBody(entry.text, 200)}</span>
+              )}
+            </div>
           ) : (
             <div
-              className={`the-world-chat-bubble is-other${isPeer ? " is-peer" : ""}${entry.streaming ? " is-streaming" : ""}${clampClass}`}
+              className={`the-world-chat-bubble is-other${isPeer ? " is-peer" : ""}${entry.streaming ? " is-streaming" : ""}${useMarkdown ? " is-markdown" : ""}${clampClass}`}
               data-tone={entry.actorTone}
             >
               {ambient && !grouped ? (
@@ -578,7 +711,11 @@ const ChatLogLine = memo(function ChatLogLine({
                   ) : null}
                 </div>
               ) : null}
-              <span className="the-world-chat-bubble-body">{formatBody(entry.text, ambient ? 160 : 260)}</span>
+              {useMarkdown ? (
+                <WorldChatMarkdown text={entry.text} locale={locale} t={t} siteLinks streaming={entry.streaming} />
+              ) : (
+                <span className="the-world-chat-bubble-body">{formatBody(entry.text, ambient ? 160 : 260)}</span>
+              )}
               {entry.streaming ? <span className="the-world-chat-cursor">▌</span> : null}
             </div>
           )}
@@ -1466,8 +1603,9 @@ export const WorldChatLog = memo(function WorldChatLog({
   const chatActive = store.chatActive && !hidden;
   const subscribedFeed = deps.useWorldChatFeed(actors);
   const feed = feedProp ?? subscribedFeed;
-  const locale = deps.commodore.language();
-  const t = getWorldT(locale);
+  const rawLocale = deps.commodore.language();
+  const locale: ConsoleLocale = rawLocale === "ko" ? "ko" : "en";
+  const t = getWorldT(rawLocale);
 
   const [prefs, setPrefs] = useState<StoredChatPrefs>(loadPrefs);
   const [channel, setChannel] = useState<WorldChatChannel>("all");
@@ -1486,6 +1624,11 @@ export const WorldChatLog = memo(function WorldChatLog({
   const [ambientActivityNonce, setAmbientActivityNonce] = useState(0);
   const [expandedEntryIds, setExpandedEntryIds] = useState<Readonly<Record<string, boolean>>>({});
   const [optimisticEntries, setOptimisticEntries] = useState<readonly WorldChatFeedEntry[]>([]);
+  const [resizeDraft, setResizeDraft] = useState<{
+    readonly width: number;
+    readonly height: number;
+    readonly mode: ChatResizeMode;
+  } | null>(null);
   const mountedAtRef = useRef(Date.now());
   const seenRailIdsRef = useRef<Set<string>>(new Set());
 
@@ -1493,6 +1636,9 @@ export const WorldChatLog = memo(function WorldChatLog({
     setExpandedEntryIds((prev) => ({ ...prev, [entryId]: !prev[entryId] }));
   }, []);
 
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<WorldChatComposerHandle | null>(null);
   const searchBarRef = useRef<HTMLDivElement | null>(null);
@@ -1515,6 +1661,8 @@ export const WorldChatLog = memo(function WorldChatLog({
       window.cancelAnimationFrame(scrollRafRef.current);
       scrollRafRef.current = null;
     }
+    resizeCleanupRef.current?.();
+    resizeCleanupRef.current = null;
   }, []);
 
   // 채팅창 활성 ↔ 앰비언트 전환 시 입력 포커스·설정 팝오버·스크롤을 동기화한다.
@@ -1529,6 +1677,9 @@ export const WorldChatLog = memo(function WorldChatLog({
       });
       return () => window.cancelAnimationFrame(rafId);
     } else {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+      setResizeDraft(null);
       setSettingsOpen(false);
       setSearchOpen(false);
       setSearchQuery("");
@@ -1865,12 +2016,170 @@ export const WorldChatLog = memo(function WorldChatLog({
     }));
   };
 
+  const resetChatSize = useCallback(() => {
+    resizeCleanupRef.current?.();
+    resizeCleanupRef.current = null;
+    setResizeDraft(null);
+    setPrefs((prev) => (
+      prev.customWidth === null && prev.customHeight === null && !prev.expanded
+        ? prev
+        : { ...prev, customWidth: null, customHeight: null, expanded: false }
+    ));
+  }, []);
+
+  const startChatResize = useCallback((mode: ChatResizeMode, event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    resizeCleanupRef.current?.();
+
+    const target = event.currentTarget;
+    const pointerId = event.pointerId;
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {
+      // 합성 이벤트나 미지원 환경에서는 window 리스너 폴백으로 처리한다.
+    }
+
+    const panelRect = panelRef.current?.getBoundingClientRect();
+    const shellRect = shellRef.current?.getBoundingClientRect();
+    const fallbackHeight = prefs.customHeight ?? (prefs.expanded ? CHAT_EXPANDED_HEIGHT : CHAT_DEFAULT_HEIGHT);
+    const fallbackWidth = prefs.customWidth ?? CHAT_DEFAULT_WIDTH;
+    const startWidth = Math.round((panelRect?.width || shellRect?.width || fallbackWidth));
+    const startHeight = Math.round((panelRect?.height || fallbackHeight));
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const resizeWidth = mode === "left" || mode === "right" || mode === "top-left" || mode === "top-right";
+    const resizeHeight = mode === "top" || mode === "top-left" || mode === "top-right";
+    const horizSign = mode === "left" || mode === "top-left" ? -1 : 1;
+
+    let latestWidth = startWidth;
+    let latestHeight = startHeight;
+    let moved = false;
+    setResizeDraft({ width: startWidth, height: startHeight, mode });
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      moved = true;
+      const stage = getStageSize(shellRef.current);
+      // 중앙 정렬(left: 50%; translateX(-50%))이므로 좌/우 경계 드래그는 2배 폭 증감으로 포인터와 테두리를 일치시킨다.
+      latestWidth = resizeWidth ? clampChatWidth(startWidth + dx * horizSign * 2, stage.width) : startWidth;
+      latestHeight = resizeHeight ? clampChatHeight(startHeight - dy, stage.height) : startHeight;
+      setResizeDraft({ width: latestWidth, height: latestHeight, mode });
+    };
+
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      resizeCleanupRef.current = null;
+      try {
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+      } catch {
+        // noop
+      }
+      setResizeDraft(null);
+      if (commit && moved) {
+        setPrefs((prev) => ({
+          ...prev,
+          customWidth: resizeWidth ? latestWidth : prev.customWidth,
+          customHeight: resizeHeight ? latestHeight : prev.customHeight,
+          expanded: resizeHeight ? latestHeight >= 440 : prev.expanded,
+        }));
+      }
+    };
+
+    const onPointerUp = () => finish(true);
+    const onPointerCancel = () => finish(false);
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    resizeCleanupRef.current = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+    };
+  }, [prefs.customHeight, prefs.customWidth, prefs.expanded]);
+
+  const handleChatResizeKeyDown = useCallback((mode: ChatResizeMode, event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Home" || event.key === "0") {
+      event.preventDefault();
+      event.stopPropagation();
+      resetChatSize();
+      return;
+    }
+    const step = event.shiftKey ? 64 : 28;
+    const handlesWidth = mode === "left" || mode === "right" || mode === "top-left" || mode === "top-right";
+    const handlesHeight = mode === "top" || mode === "top-left" || mode === "top-right";
+    let dw = 0;
+    let dh = 0;
+    if (handlesWidth && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      const growRight = mode === "right" || mode === "top-right";
+      dw = event.key === "ArrowRight" ? (growRight ? step : -step) : (growRight ? -step : step);
+    } else if (handlesHeight && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      dh = event.key === "ArrowUp" ? step : -step;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const stage = getStageSize(shellRef.current);
+    setPrefs((prev) => {
+      const currentW = prev.customWidth ?? Math.round(panelRef.current?.getBoundingClientRect().width || CHAT_DEFAULT_WIDTH);
+      const currentH = prev.customHeight ?? (prev.expanded ? CHAT_EXPANDED_HEIGHT : CHAT_DEFAULT_HEIGHT);
+      const nextWidth = dw !== 0 ? clampChatWidth(currentW + dw, stage.width) : prev.customWidth;
+      const nextHeight = dh !== 0 ? clampChatHeight(currentH + dh, stage.height) : prev.customHeight;
+      return {
+        ...prev,
+        customWidth: nextWidth,
+        customHeight: nextHeight,
+        expanded: nextHeight !== null ? nextHeight >= 440 : prev.expanded,
+      };
+    });
+  }, [resetChatSize]);
+
+  const handleLogClick = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-action="copy-code"]');
+    const code = button?.closest("pre")?.getAttribute("data-code");
+    if (!button || !code) return;
+    event.stopPropagation();
+    void navigator.clipboard?.writeText(code).then(() => {
+      const original = button.textContent;
+      button.textContent = t("theWorld.chat.codeCopied");
+      window.setTimeout(() => {
+        if (button.isConnected) button.textContent = original;
+      }, 1200);
+    }, () => undefined);
+  }, [t]);
+
   const activeChannelMeta = CHANNELS.find((c) => c.id === channel) ?? CHANNELS[0]!;
   const editingFilters = prefs.filters[settingsTab];
+  const effectiveWidth = resizeDraft?.width ?? prefs.customWidth;
+  const effectiveHeight = resizeDraft?.height ?? prefs.customHeight;
+  const hasCustomWidth = effectiveWidth !== null;
+  const hasCustomHeight = effectiveHeight !== null;
+  const hasCustomSize = prefs.customWidth !== null || prefs.customHeight !== null;
+  const shellStyle = useMemo<CSSProperties | undefined>(() => (
+    effectiveWidth !== null
+      ? ({ "--world-chat-width": `${effectiveWidth}px` } as CSSProperties)
+      : undefined
+  ), [effectiveWidth]);
+  const panelStyle = useMemo<CSSProperties | undefined>(() => (
+    effectiveHeight !== null
+      ? ({ "--world-chat-height": `${effectiveHeight}px` } as CSSProperties)
+      : undefined
+  ), [effectiveHeight]);
+  const resizeHandleTitle = t("theWorld.chat.resizeHandleTitle");
 
   return (
     <div
-      className={`the-world-chat-shell${chatActive ? " is-active" : " is-ambient"}${hidden ? " is-hidden" : ""}`}
+      ref={shellRef}
+      style={shellStyle}
+      className={`the-world-chat-shell${chatActive ? " is-active" : " is-ambient"}${hidden ? " is-hidden" : ""}${hasCustomWidth ? " has-custom-width" : ""}${resizeDraft ? " is-resizing" : ""}`}
       onPointerDown={chatActive ? (e) => e.stopPropagation() : undefined}
       onWheel={chatActive ? (e) => e.stopPropagation() : undefined}
     >
@@ -1882,13 +2191,17 @@ export const WorldChatLog = memo(function WorldChatLog({
         onMouseLeave={() => setAmbientHovered(false)}
       >
         {!ambientCollapsed && ambientEntries.length > 0 ? (
-          <div className={`the-world-chat-ambient-lines${ambientFaded ? " is-faded" : ""}`}>
+          <div
+            className={`the-world-chat-ambient-lines${ambientFaded ? " is-faded" : ""}`}
+            onClick={handleLogClick}
+          >
             {ambientEntries.map((entry, idx) => (
               <ChatLogLine
                 key={entry.id}
                 entry={entry}
                 actor={actorsById.get(entry.actorId)}
                 showTime={false}
+                locale={locale}
                 t={t}
                 onFocusActor={handleFocusActor}
                 grouped={isGroupedWithPrev(entry, ambientEntries[idx - 1])}
@@ -1956,9 +2269,94 @@ export const WorldChatLog = memo(function WorldChatLog({
       <div className="the-world-chat-panel-wrap" aria-hidden={!chatActive}>
         <div className="the-world-chat-panel-inner">
           <aside
-            className={`the-world-chat is-backdrop-${prefs.backdrop}${prefs.expanded ? " is-expanded" : ""}`}
+            ref={panelRef}
+            style={panelStyle}
+            className={`the-world-chat is-backdrop-${prefs.backdrop}${prefs.expanded ? " is-expanded" : ""}${hasCustomHeight ? " has-custom-height" : ""}${resizeDraft ? " is-resizing" : ""}`}
             aria-label={t("theWorld.chat.aria")}
           >
+            {/* 상단·좌·우·모서리 드래그 리사이즈 핸들 (더블클릭으로 기본 크기 복원) */}
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={t("theWorld.chat.resizeHeightAria")}
+              aria-valuemin={CHAT_MIN_HEIGHT}
+              aria-valuemax={CHAT_MAX_HEIGHT}
+              aria-valuenow={effectiveHeight ?? (prefs.expanded ? CHAT_EXPANDED_HEIGHT : CHAT_DEFAULT_HEIGHT)}
+              title={resizeHandleTitle}
+              tabIndex={chatActive ? 0 : -1}
+              className={`the-world-chat-resize-edge is-top${resizeDraft?.mode === "top" ? " is-active" : ""}`}
+              onPointerDown={(e) => startChatResize("top", e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                resetChatSize();
+              }}
+              onKeyDown={(e) => handleChatResizeKeyDown("top", e)}
+            />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("theWorld.chat.resizeWidthAria")}
+              aria-valuemin={CHAT_MIN_WIDTH}
+              aria-valuemax={CHAT_MAX_WIDTH}
+              aria-valuenow={effectiveWidth ?? CHAT_DEFAULT_WIDTH}
+              title={resizeHandleTitle}
+              tabIndex={chatActive ? 0 : -1}
+              className={`the-world-chat-resize-edge is-left${resizeDraft?.mode === "left" ? " is-active" : ""}`}
+              onPointerDown={(e) => startChatResize("left", e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                resetChatSize();
+              }}
+              onKeyDown={(e) => handleChatResizeKeyDown("left", e)}
+            />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("theWorld.chat.resizeWidthAria")}
+              aria-valuemin={CHAT_MIN_WIDTH}
+              aria-valuemax={CHAT_MAX_WIDTH}
+              aria-valuenow={effectiveWidth ?? CHAT_DEFAULT_WIDTH}
+              title={resizeHandleTitle}
+              tabIndex={chatActive ? 0 : -1}
+              className={`the-world-chat-resize-edge is-right${resizeDraft?.mode === "right" ? " is-active" : ""}`}
+              onPointerDown={(e) => startChatResize("right", e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                resetChatSize();
+              }}
+              onKeyDown={(e) => handleChatResizeKeyDown("right", e)}
+            />
+            <div
+              role="separator"
+              aria-label={t("theWorld.chat.resizeCornerAria")}
+              title={resizeHandleTitle}
+              tabIndex={chatActive ? 0 : -1}
+              className={`the-world-chat-resize-corner is-top-left${resizeDraft?.mode === "top-left" ? " is-active" : ""}`}
+              onPointerDown={(e) => startChatResize("top-left", e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                resetChatSize();
+              }}
+              onKeyDown={(e) => handleChatResizeKeyDown("top-left", e)}
+            />
+            <div
+              role="separator"
+              aria-label={t("theWorld.chat.resizeCornerAria")}
+              title={resizeHandleTitle}
+              tabIndex={chatActive ? 0 : -1}
+              className={`the-world-chat-resize-corner is-top-right${resizeDraft?.mode === "top-right" ? " is-active" : ""}`}
+              onPointerDown={(e) => startChatResize("top-right", e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                resetChatSize();
+              }}
+              onKeyDown={(e) => handleChatResizeKeyDown("top-right", e)}
+            />
+            {resizeDraft ? (
+              <div className="the-world-chat-resize-readout" aria-hidden="true">
+                {resizeDraft.width} × {resizeDraft.height}
+              </div>
+            ) : null}
             {/* 좌측 세로 채널 아이콘 레일 */}
             <nav className="the-world-chat-rail" role="tablist" aria-label={t("theWorld.chat.tabsAria")}>
               {CHANNELS.map((ch) => {
@@ -2033,7 +2431,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                     aria-label={prefs.expanded ? t("theWorld.chat.compactHeightAria") : t("theWorld.chat.expandHeightAria")}
                     aria-pressed={prefs.expanded}
                     title={prefs.expanded ? t("theWorld.chat.compactHeightAria") : t("theWorld.chat.expandHeightAria")}
-                    onClick={() => setPrefs((prev) => ({ ...prev, expanded: !prev.expanded }))}
+                    onClick={() => setPrefs((prev) => ({ ...prev, expanded: !prev.expanded, customHeight: null }))}
                   >
                     <WorldIcon name={prefs.expanded ? "collapse" : "expand"} size={14} />
                   </button>
@@ -2121,6 +2519,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                   ref={listRef}
                   className="the-world-chat-log"
                   onScroll={handleLogScroll}
+                  onClick={handleLogClick}
                 >
                   {visibleEntries.length === 0 ? (
                     <div className="the-world-chat-empty">
@@ -2135,6 +2534,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                         entry={entry}
                         actor={actorsById.get(entry.actorId)}
                         showTime={prefs.showTime}
+                        locale={locale}
                         t={t}
                         onFocusActor={handleFocusActor}
                         onReplyActor={handleQuickReply}
@@ -2298,10 +2698,20 @@ export const WorldChatLog = memo(function WorldChatLog({
                         className={`the-world-chat-settings-pill${prefs.expanded ? " is-active" : ""}`}
                         aria-label={t("theWorld.chat.sizeAria")}
                         aria-pressed={prefs.expanded}
-                        onClick={() => setPrefs((prev) => ({ ...prev, expanded: !prev.expanded }))}
+                        onClick={() => setPrefs((prev) => ({ ...prev, expanded: !prev.expanded, customHeight: null }))}
                       >
                         {prefs.expanded ? t("theWorld.chat.sizeCompact") : t("theWorld.chat.sizeExpanded")}
                       </button>
+                      {hasCustomSize ? (
+                        <button
+                          type="button"
+                          className="the-world-chat-settings-pill"
+                          aria-label={t("theWorld.chat.resetSizeAria")}
+                          onClick={resetChatSize}
+                        >
+                          {t("theWorld.chat.resetSize")}
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </div>

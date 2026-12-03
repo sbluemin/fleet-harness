@@ -219,6 +219,7 @@ html[data-window-drag="true"] .the-world-root :is(
   [role="listbox"],
   [role="dialog"],
   [role="alertdialog"],
+  [role="separator"],
   [role="switch"],
   [tabindex],
   .the-world-zone-badge,
@@ -2111,13 +2112,26 @@ html[data-window-drag="true"] .the-world-root :is(
   bottom: var(--space-3);
   transform: translateX(-50%);
   z-index: 6;
-  width: min(480px, calc(100% - 460px));
-  min-width: min(240px, calc(100% - 24px));
+  width: min(560px, calc(100% - 340px));
+  min-width: min(260px, calc(100% - 24px));
   display: flex;
   flex-direction: column;
   align-items: center;
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-soft), transform var(--duration-base) var(--ease-spring);
+}
+
+.the-world-chat-shell.is-active {
+  width: min(var(--world-chat-width, 680px), calc(100% - 340px));
+}
+
+.the-world-chat-shell.is-active.has-custom-width {
+  width: min(var(--world-chat-width, 680px), calc(100% - 32px));
+}
+
+.the-world-chat-shell.is-resizing {
+  transition: none;
+  user-select: none;
 }
 
 .the-world-chat-shell.is-hidden {
@@ -2319,7 +2333,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat {
   position: relative;
   width: 100%;
-  height: 318px;
+  height: min(360px, calc(100dvh - 110px));
   display: flex;
   flex-direction: row;
   border-radius: 16px;
@@ -2347,19 +2361,179 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat.is-expanded {
-  height: 432px;
+  height: min(480px, calc(100dvh - 110px));
+}
+
+.the-world-chat.has-custom-height {
+  height: min(var(--world-chat-height, 360px), calc(100dvh - 110px));
+}
+
+.the-world-chat.is-resizing {
+  transition: none;
+  user-select: none;
+}
+
+/* 가운데 채팅창 드래그 리사이즈 핸들 (상·좌·우·모서리) */
+.the-world-chat-resize-edge,
+.the-world-chat-resize-corner {
+  position: absolute;
+  z-index: 4;
+  touch-action: none;
+  pointer-events: auto;
+  outline: none;
+}
+
+.the-world-chat-resize-edge.is-top {
+  top: -5px;
+  left: 18px;
+  right: 18px;
+  height: 11px;
+  cursor: ns-resize;
+}
+
+.the-world-chat-resize-edge.is-top::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: oklch(92% 0.008 255 / 26%);
+  transition: background var(--duration-fast) var(--ease-soft), width var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-chat-resize-edge.is-top:hover::after,
+.the-world-chat-resize-edge.is-top:focus-visible::after,
+.the-world-chat-resize-edge.is-top.is-active::after {
+  width: 68px;
+  background: color-mix(in oklch, var(--mongle-amber) 82%, oklch(98% 0 0));
+  box-shadow: 0 0 10px color-mix(in oklch, var(--mongle-amber) 45%, transparent);
+}
+
+.the-world-chat-resize-edge.is-left,
+.the-world-chat-resize-edge.is-right {
+  top: 18px;
+  bottom: 18px;
+  width: 11px;
+  cursor: ew-resize;
+}
+
+.the-world-chat-resize-edge.is-left {
+  left: -5px;
+}
+
+.the-world-chat-resize-edge.is-right {
+  right: -5px;
+}
+
+.the-world-chat-resize-edge.is-left::after,
+.the-world-chat-resize-edge.is-right::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 38px;
+  border-radius: var(--radius-pill);
+  background: oklch(92% 0.008 255 / 24%);
+  opacity: 0.55;
+  transition: background var(--duration-fast) var(--ease-soft), height var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-chat-resize-edge.is-left:hover::after,
+.the-world-chat-resize-edge.is-left:focus-visible::after,
+.the-world-chat-resize-edge.is-left.is-active::after,
+.the-world-chat-resize-edge.is-right:hover::after,
+.the-world-chat-resize-edge.is-right:focus-visible::after,
+.the-world-chat-resize-edge.is-right.is-active::after {
+  height: 64px;
+  opacity: 1;
+  background: color-mix(in oklch, var(--mongle-amber) 82%, oklch(98% 0 0));
+  box-shadow: 0 0 10px color-mix(in oklch, var(--mongle-amber) 45%, transparent);
+}
+
+.the-world-chat-resize-corner {
+  top: -5px;
+  width: 16px;
+  height: 16px;
+  z-index: 5;
+}
+
+.the-world-chat-resize-corner.is-top-left {
+  left: -5px;
+  cursor: nwse-resize;
+}
+
+.the-world-chat-resize-corner.is-top-right {
+  right: -5px;
+  cursor: nesw-resize;
+}
+
+.the-world-chat-resize-corner::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  width: 9px;
+  height: 9px;
+  border-top: 2px solid transparent;
+  border-radius: 3px 0 0 0;
+  transition: border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-chat-resize-corner.is-top-left::after {
+  left: 4px;
+  border-left: 2px solid transparent;
+}
+
+.the-world-chat-resize-corner.is-top-right::after {
+  right: 4px;
+  border-right: 2px solid transparent;
+  border-radius: 0 3px 0 0;
+}
+
+.the-world-chat-resize-corner:hover::after,
+.the-world-chat-resize-corner:focus-visible::after,
+.the-world-chat-resize-corner.is-active::after {
+  border-color: color-mix(in oklch, var(--mongle-amber) 86%, oklch(98% 0 0));
+}
+
+.the-world-chat-resize-readout {
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 54%, oklch(100% 0 0 / 18%));
+  background: oklch(14% 0.018 258 / 94%);
+  color: oklch(97% 0.008 85);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-soft);
 }
 
 @container (max-width: 1080px) and (min-width: 781px) {
   .the-world-chat-shell.is-ambient {
-    width: min(360px, calc(100% - 480px));
-    min-width: min(210px, calc(100% - 24px));
+    width: min(440px, calc(100% - 340px));
+    min-width: min(220px, calc(100% - 24px));
   }
 }
 
 @container (max-width: 780px) {
-  .the-world-chat-shell {
-    width: min(420px, calc(100% - 24px));
+  .the-world-chat-shell,
+  .the-world-chat-shell.is-active {
+    width: min(560px, calc(100% - 24px));
+  }
+
+  .the-world-chat-shell.is-active.has-custom-width {
+    width: min(var(--world-chat-width, 560px), calc(100% - 24px));
   }
 }
 
@@ -2508,7 +2682,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  max-width: 94%;
+  max-width: 96%;
 }
 
 .the-world-chat-row.is-grouped {
@@ -2522,7 +2696,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat-row.is-mine {
   align-self: flex-end;
   justify-content: flex-end;
-  max-width: 86%;
+  max-width: 88%;
 }
 
 .the-world-chat-avatar-slot {
@@ -2598,6 +2772,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: flex-end;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .the-world-chat-bubble-line.is-mine {
@@ -2607,6 +2782,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat-bubble {
   position: relative;
   display: inline-block;
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 12px;
   border-radius: 4px 15px 15px 15px;
   border: 1px solid oklch(100% 0 0 / 13%);
@@ -2697,8 +2874,159 @@ html[data-window-drag="true"] .the-world-root :is(
   transform: translateY(-1px);
 }
 
+.the-world-chat-bubble.is-ask:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
 .the-world-chat-bubble-body {
   display: inline;
+}
+
+/* 가운데 채팅창 마크다운 본문: 다크 글래스 말풍선 밀도에 맞춘 컴팩트 타이포그래피 */
+.the-world-chat-bubble.is-markdown {
+  padding: 9px 13px;
+}
+
+.the-world-chat-md.markdown-body {
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  line-height: 1.56;
+  color: inherit;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.the-world-chat-md.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.the-world-chat-md.markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+.the-world-chat-md.markdown-body p {
+  margin: 0 0 0.48em;
+}
+
+.the-world-chat-md.markdown-body p:last-child {
+  margin-bottom: 0;
+}
+
+.the-world-chat-md.markdown-body :is(h1, h2, h3, h4) {
+  margin: 0.6em 0 0.3em;
+  color: oklch(99% 0.004 85);
+  font-weight: var(--weight-bold);
+  line-height: 1.35;
+  border: 0;
+  padding: 0;
+}
+
+.the-world-chat-md.markdown-body h1 { font-size: 1.14em; }
+.the-world-chat-md.markdown-body h2 { font-size: 1.08em; }
+.the-world-chat-md.markdown-body h3,
+.the-world-chat-md.markdown-body h4 { font-size: 1.02em; }
+
+.the-world-chat-md.markdown-body strong {
+  color: oklch(99% 0.004 85);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-chat-md.markdown-body :is(ul, ol) {
+  margin: 0.34em 0 0.48em;
+  padding-left: 1.35em;
+}
+
+.the-world-chat-md.markdown-body li + li {
+  margin-top: 0.16em;
+}
+
+.the-world-chat-md.markdown-body li > p {
+  margin: 0.16em 0;
+}
+
+.the-world-chat-md.markdown-body blockquote {
+  margin: 0.42em 0;
+  padding: 5px 10px;
+  border-left: 2.5px solid color-mix(in oklch, var(--mongle-cerulean) 70%, oklch(100% 0 0 / 25%));
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: oklch(14% 0.016 258 / 58%);
+  color: oklch(90% 0.008 255);
+}
+
+.the-world-chat-md.markdown-body hr {
+  margin: 0.55em 0;
+  border: 0;
+  border-top: 1px solid oklch(100% 0 0 / 16%);
+}
+
+.the-world-chat-md.markdown-body code:not(pre code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid oklch(100% 0 0 / 13%);
+  background: oklch(11% 0.016 258 / 72%);
+  color: color-mix(in oklch, var(--mongle-amber) 34%, oklch(96% 0.006 85));
+  font-family: var(--font-code);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.the-world-chat-md.markdown-body pre {
+  margin: 0.48em 0;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid oklch(100% 0 0 / 14%);
+  background: oklch(10% 0.016 258 / 88%);
+  overflow: hidden;
+}
+
+.the-world-chat-md.markdown-body pre .code-block-toolbar {
+  padding: 4px 8px;
+  background: oklch(15% 0.018 258 / 88%);
+  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  font-size: var(--t-2xs);
+}
+
+.the-world-chat-md.markdown-body pre code {
+  display: block;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: 0.84em;
+  line-height: 1.5;
+  background: transparent;
+}
+
+.the-world-chat-md.markdown-body a {
+  color: color-mix(in oklch, var(--mongle-cerulean) 74%, oklch(98% 0 0));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.the-world-chat-md.markdown-body a:hover {
+  color: oklch(99% 0.004 85);
+}
+
+.the-world-chat-md.markdown-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.45em 0;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.the-world-chat-md.markdown-body :is(th, td) {
+  padding: 4px 8px;
+  border: 1px solid oklch(100% 0 0 / 14%);
+  text-align: left;
+}
+
+.the-world-chat-md.markdown-body th {
+  background: oklch(16% 0.018 258 / 76%);
+  color: oklch(98% 0.004 85);
+  font-weight: var(--weight-bold);
 }
 
 .the-world-chat-target-pill {
@@ -3592,10 +3920,74 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-drawer.is-chat-mode {
   bottom: 16px;
-  width: clamp(420px, 48%, 560px);
+  width: clamp(420px, 48%, 580px);
   height: auto;
   max-height: none;
   background: oklch(16% 0.022 258 / 95%);
+}
+
+.the-world-drawer.has-custom-width,
+.the-world-drawer.is-chat-mode.has-custom-width {
+  width: min(var(--world-drawer-width, 480px), calc(100% - 24px));
+}
+
+.the-world-drawer.is-resizing {
+  transition: none;
+  user-select: none;
+}
+
+/* 사령관 작전 수첩 좌측 경계 드래그 리사이즈 핸들 */
+.the-world-drawer-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 11px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.the-world-drawer-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 52px;
+  border-radius: var(--radius-pill);
+  background: oklch(92% 0.008 255 / 26%);
+  opacity: 0.65;
+  transition: background var(--duration-fast) var(--ease-soft), height var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-drawer-resize-handle:hover::after,
+.the-world-drawer-resize-handle:focus-visible::after,
+.the-world-drawer-resize-handle.is-active::after {
+  height: 84px;
+  opacity: 1;
+  background: color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 82%, oklch(98% 0 0));
+  box-shadow: 0 0 12px color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 50%, transparent);
+}
+
+.the-world-drawer-resize-readout {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  z-index: 7;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 56%, oklch(100% 0 0 / 20%));
+  background: oklch(14% 0.02 258 / 95%);
+  color: oklch(98% 0.006 85);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-soft);
 }
 
 .the-world-drawer[data-tone="crimson"],
