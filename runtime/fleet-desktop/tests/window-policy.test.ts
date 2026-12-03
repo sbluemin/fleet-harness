@@ -95,6 +95,11 @@ describe("secure window policy", () => {
     expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/browser-window.html`, true)).toHaveBeenCalledOnce();
     expect(redirect(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`, true)).toHaveBeenCalledOnce();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toHaveBeenCalledOnce();
+    // Document navigation to a shared-file download URL (without <a download>) MUST remain blocked.
+    const sharedDownloadUrl = `${DESKTOP_APP_ORIGIN}/s/home/api/v1/objectives/shared/file?objectiveId=o1&path=report.txt&download=1`;
+    expect(navigate(sharedDownloadUrl)).toHaveBeenCalledOnce();
+    expect(frameNavigate(sharedDownloadUrl, true)).toHaveBeenCalledOnce();
+    expect(redirect(sharedDownloadUrl, true)).toHaveBeenCalledOnce();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`)).toHaveBeenCalledOnce();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/assets/index.js`)).toHaveBeenCalledOnce();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/unknown`)).toHaveBeenCalledOnce();
