@@ -1,0 +1,810 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { MountScreen } from "../slots/index.js";
+import { mountScreen } from "../index.js";
+import { setState } from "../core/client/src/integration/store.js";
+import {
+  createFakeScreenSlots,
+  createFakeServerConnection,
+  type FakeServerConnection,
+} from "../core/client/src/runtime/fake-slots.js";
+import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
+import { setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
+import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
+import { openCommodoreMobile } from "../features/commodore/client/commodore-state.js";
+import { openTaskforce } from "../features/commodore/client/taskforce/taskforce.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const ALPHA_COMMODORE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const ALPHA_THEATER_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const BETA_COMMODORE_1_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const BETA_THEATER_1_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const BETA_COMMODORE_2_ID = "12121212-1212-4121-8121-121212121212";
+const BETA_THEATER_2_ID = "34343434-3434-4343-8343-343434343434";
+
+interface MutableCommodoreSeed {
+  readonly commodoreId: string;
+  alias: string;
+  readonly theaterId: string;
+  readonly theaterName: string;
+  description: string;
+  asks: Array<{
+    readonly id: string;
+    readonly commodoreId: string;
+    readonly objectiveId: string;
+    readonly reason: string;
+    readonly createdAt: number;
+    readonly settled: boolean;
+    readonly questions: readonly {
+      readonly header: string;
+      readonly text: string;
+      readonly options: readonly { readonly label: string; readonly description: string }[];
+    }[];
+  }>;
+  transcript: Array<{
+    readonly seq: number;
+    readonly at: number;
+    readonly kind: "text" | "message";
+    readonly text: string;
+  }>;
+}
+
+interface MutableTaskforceSeed {
+  readonly id: string;
+  name: string;
+  topic: string;
+  readonly members: readonly string[];
+  entries: Array<{
+    readonly seq: number;
+    readonly at: number;
+    readonly speaker: { readonly kind: "person" } | { readonly kind: "commodore"; readonly commodoreId: string };
+    readonly text: string;
+    readonly mentions: readonly string[];
+  }>;
+}
+
+interface MutableServerState {
+  readonly id: string;
+  readonly kind: "home" | "remote";
+  readonly label: string;
+  commodores: MutableCommodoreSeed[];
+  globalPlugins: string[];
+  catalogPlugins: Array<{
+    readonly id: string;
+    readonly name: string;
+    readonly displayName: string;
+    readonly marketplace: string;
+    readonly description: string;
+  }>;
+  taskforceEnabled: boolean;
+  taskforces: MutableTaskforceSeed[];
+  updateProgress: Record<string, unknown>;
+  quotaToolbarProviders: string[];
+  quotaClaudeUtilization: number;
+}
+
+function makeMutableServer(initial: MutableServerState): {
+  readonly state: MutableServerState;
+  readonly connection: FakeServerConnection;
+  readonly requests: string[];
+} {
+  const state = initial;
+  const requests: string[] = [];
+
+  const toCommodoreSummary = (c: MutableCommodoreSeed) => ({
+    commodoreId: c.commodoreId,
+    alias: c.alias,
+    theaters: [{
+      theaterId: c.theaterId,
+      name: c.theaterName,
+      label: c.theaterName,
+      status: "available",
+      path: `/tmp/${state.id}/${c.theaterId}`,
+    }],
+    run: { phase: "idle", totals: { actions: 0 } },
+    openAskCount: c.asks.length,
+  });
+
+  const connection = createFakeServerConnection({
+    id: state.id,
+    kind: state.kind,
+    label: state.label,
+    status: "open",
+    onRequest: (reqPath, init) => {
+      requests.push(reqPath);
+      const body = typeof init?.body === "string" ? init.body : "";
+
+      if (reqPath === "/api/v1/settings/global") {
+        return new Response(JSON.stringify({
+          consolePortMode: "dynamic",
+          consoleStaticPort: null,
+          seenFeatureTours: ["commissioning", "taskforce"],
+          theme: "dark",
+          language: "en",
+          experiments: {
+            commodore: true,
+            taskforce: state.taskforceEnabled,
+          },
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/list") {
+        const ids = state.commodores.map((c) => c.commodoreId);
+        return new Response(JSON.stringify({
+          commodores: state.commodores.map(toCommodoreSummary),
+          order: ids,
+          layout: { sections: [], unsectioned: ids },
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/console-roster") {
+        return new Response(JSON.stringify({
+          v: 1,
+          commodores: state.commodores.map((c) => ({
+            id: c.commodoreId,
+            name: c.alias,
+            look: null,
+            run: "idle",
+            preview: "",
+            commanders: [],
+          })),
+          more: 0,
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/state") {
+        let requestedId = "";
+        try { requestedId = (JSON.parse(body) as { commodoreId?: string }).commodoreId ?? ""; } catch { /* ignore */ }
+        const found = state.commodores.find((c) => c.commodoreId === requestedId);
+        if (!found) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        const summary = toCommodoreSummary(found);
+        return new Response(JSON.stringify({
+          commodoreId: found.commodoreId,
+          theaterIds: [found.theaterId],
+          enabled: true,
+          active: true,
+          boardReady: true,
+          defaults: { backend: "claude", model: null, effort: null },
+          run: { phase: "idle", totals: { actions: 0 } },
+          asks: {
+            open: found.asks.length,
+            objectives: Object.fromEntries(found.asks.map((ask) => [ask.objectiveId, { title: ask.reason }])),
+          },
+          state: {
+            commodoreId: found.commodoreId,
+            alias: found.alias,
+            description: found.description,
+            intel: [],
+            asks: found.asks,
+            theaters: summary.theaters,
+            routines: [],
+          },
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/transcript") {
+        let requestedId = "";
+        try { requestedId = (JSON.parse(body) as { commodoreId?: string }).commodoreId ?? ""; } catch { /* ignore */ }
+        const found = state.commodores.find((c) => c.commodoreId === requestedId);
+        return new Response(JSON.stringify({
+          entries: found?.transcript ?? [],
+          hasMore: false,
+          clearedThrough: 0,
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/cli-status") {
+        return new Response(JSON.stringify({ status: "ready" }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/plugins/global/list") {
+        return new Response(JSON.stringify({
+          plugins: [...state.globalPlugins],
+          objectiveExcluded: [],
+          installedBy: {},
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/plugins/auth/status") {
+        return new Response(JSON.stringify({ plugins: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/marketplaces/list") {
+        return new Response(JSON.stringify({
+          marketplaces: [{
+            name: "official",
+            kind: "github",
+            locator: "fleet/official",
+            preset: true,
+            enabled: true,
+            status: "ready",
+            pluginCount: state.catalogPlugins.length,
+          }],
+          plugins: [...state.catalogPlugins],
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/taskforce/list") {
+        return new Response(JSON.stringify({
+          taskforces: state.taskforces.map((tf) => ({
+            id: tf.id,
+            name: tf.name,
+            topic: tf.topic,
+            createdAt: 1,
+            members: tf.members,
+            judging: [],
+            lastSeq: tf.entries.at(-1)?.seq ?? 0,
+          })),
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/taskforce/read") {
+        let tfId = "";
+        try {
+          const parsed = JSON.parse(body) as { taskforceId?: string; id?: string };
+          tfId = parsed.taskforceId ?? parsed.id ?? "";
+        } catch { /* ignore */ }
+        const found = state.taskforces.find((tf) => tf.id === tfId);
+        if (!found) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        return new Response(JSON.stringify({
+          taskforce: {
+            id: found.id,
+            name: found.name,
+            topic: found.topic,
+            members: found.members,
+            chain: { limit: 4, count: 0, paused: false },
+            lastSeq: found.entries.at(-1)?.seq ?? 0,
+          },
+          entries: found.entries,
+          hasMore: false,
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/settings/quota") {
+        return new Response(JSON.stringify({
+          value: {
+            toolbarProviders: [...state.quotaToolbarProviders],
+            providerOrder: [...state.quotaToolbarProviders],
+          },
+        }), { status: 200 });
+      }
+      if (reqPath.startsWith("/api/v1/quota/summary")) {
+        const idleProvider = { status: "disconnected" };
+        return new Response(JSON.stringify({
+          providers: {
+            anthropic: idleProvider,
+            claude: {
+              status: "ok",
+              plan: "Max",
+              fetchedAt: Date.now(),
+              windows: [{
+                id: "five_hour",
+                label: "5h",
+                utilization: state.quotaClaudeUtilization,
+                resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
+                windowSeconds: 18_000,
+              }],
+            },
+            codex: idleProvider,
+            gemini: idleProvider,
+            "muse-code": idleProvider,
+            opencode: idleProvider,
+            xai: idleProvider,
+          },
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/updates/progress") {
+        return new Response(JSON.stringify(state.updateProgress), { status: 200 });
+      }
+      if (reqPath === "/api/v1/updates/release-notes") {
+        return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 1, stale: false }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/status") {
+        return new Response(JSON.stringify({
+          name: state.label,
+          workspaces: 1,
+          version: "1.324.0",
+          channel: "local",
+          updateAvailable: false,
+          port: 3000,
+          portMode: "dynamic",
+          requestedPort: null,
+          effectivePort: 3000,
+          portHonored: true,
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/state") {
+        return new Response(JSON.stringify({ objectives: [], groups: [], launch: { available: true } }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/records") {
+        return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/records/groups") {
+        return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/records/archive") {
+        return new Response(JSON.stringify({ entries: [], count: 0, total: 0 }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/agent/state") {
+        return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/agent/sessions") {
+        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/standalone-cli/state") {
+        return new Response(JSON.stringify({ slots: {} }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/approvals/list") {
+        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/avatars") {
+        return new Response(JSON.stringify({ entries: {} }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    },
+  });
+
+  return { state, connection, requests };
+}
+
+function stubJsdomEnv() {
+  const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+  const prevRangeRect = Range.prototype.getBoundingClientRect;
+  const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  const prevGetContext = HTMLCanvasElement.prototype.getContext;
+  Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+  Range.prototype.getBoundingClientRect = () => ({
+    x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}),
+  });
+  HTMLElement.prototype.scrollIntoView = () => {};
+  HTMLCanvasElement.prototype.getContext = (() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  if (typeof globalThis.CSS === "undefined") {
+    vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/["\\]/g, "\\$&") });
+  }
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("EventSource", class {
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    addEventListener() {}
+    removeEventListener() {}
+    close() {}
+  });
+  return () => {
+    if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+    else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+    Range.prototype.getBoundingClientRect = prevRangeRect;
+    HTMLElement.prototype.scrollIntoView = prevScrollIntoView;
+    HTMLCanvasElement.prototype.getContext = prevGetContext;
+  };
+}
+
+function makeDefaultPair(options: { readonly taskforceEnabled?: boolean } = {}) {
+  const serverA = makeMutableServer({
+    id: "srv-a",
+    kind: "home",
+    label: "Alpha Server",
+    commodores: [{
+      commodoreId: ALPHA_COMMODORE_ID,
+      alias: "Alpha Commodore",
+      theaterId: ALPHA_THEATER_ID,
+      theaterName: "Alpha Harbor",
+      description: "Alpha description",
+      asks: [],
+      transcript: [{ seq: 1, at: 1, kind: "text", text: "Alpha initial note" }],
+    }],
+    globalPlugins: ["alpha-only@official"],
+    catalogPlugins: [{
+      id: "alpha-only@official",
+      name: "alpha-only",
+      displayName: "Alpha Only Catalog Plugin",
+      marketplace: "official",
+      description: "Catalog item belonging to Server A",
+    }],
+    taskforceEnabled: options.taskforceEnabled === true,
+    taskforces: options.taskforceEnabled
+      ? [{
+        id: "tf-alpha-1",
+        name: "Alpha Taskforce",
+        topic: "Alpha TF Topic",
+        members: [ALPHA_COMMODORE_ID],
+        entries: [{ seq: 1, at: 1, speaker: { kind: "person" }, text: "Alpha TF initial", mentions: [] }],
+      }]
+      : [],
+    updateProgress: { state: "idle" },
+    quotaToolbarProviders: ["claude"],
+    quotaClaudeUtilization: 18,
+  });
+
+  const serverB = makeMutableServer({
+    id: "srv-b",
+    kind: "remote",
+    label: "Beta Server",
+    commodores: [{
+      commodoreId: BETA_COMMODORE_1_ID,
+      alias: "Beta Commodore One",
+      theaterId: BETA_THEATER_1_ID,
+      theaterName: "Beta Dock",
+      description: "Initial Beta description",
+      asks: [],
+      transcript: [{ seq: 1, at: 1, kind: "text", text: "Initial Beta transcript line" }],
+    }],
+    globalPlugins: ["beta-base@official"],
+    catalogPlugins: [{
+      id: "beta-fresh-catalog@official",
+      name: "beta-fresh-catalog",
+      displayName: "Beta Fresh Catalog Plugin",
+      marketplace: "official",
+      description: "Catalog item belonging to Server B",
+    }],
+    taskforceEnabled: options.taskforceEnabled === true,
+    taskforces: options.taskforceEnabled
+      ? [{
+        id: "tf-beta-1",
+        name: "Beta Existing TF",
+        topic: "Old Beta TF Topic",
+        members: [BETA_COMMODORE_1_ID],
+        entries: [{ seq: 1, at: 1, speaker: { kind: "person" }, text: "Initial Beta TF note", mentions: [] }],
+      }]
+      : [],
+    updateProgress: { state: "idle" },
+    quotaToolbarProviders: ["claude"],
+    quotaClaudeUtilization: 42,
+  });
+
+  return { serverA, serverB };
+}
+
+describe("Feature B switch freshness across real App (wide + mobile)", () => {
+  let root: HTMLDivElement;
+  let activeHandle: ReturnType<MountScreen> | null = null;
+  let restoreDom: (() => void) | null = null;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    activeHandle = null;
+    window.history.replaceState(null, "", "/");
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    restoreDom = stubJsdomEnv();
+  });
+
+  afterEach(() => {
+    if (activeHandle) {
+      const handle = activeHandle;
+      activeHandle = null;
+      act(() => { handle.unmount(); });
+    }
+    root.remove();
+    restoreDom?.();
+    restoreDom = null;
+    resetRegisteredServerBootHooksForTest();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    setState({
+      bootstrapped: false,
+      objectiveRecords: [],
+      objectiveRecordsHydrated: false,
+      connection: "connecting",
+      connectionLostAt: null,
+    });
+  });
+
+  async function flushUi(ms = 400): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  async function mountPair(
+    layout: "wide" | "compact",
+    options: { readonly taskforceEnabled?: boolean; readonly preferred?: "srv-a" | "srv-b" } = {},
+  ) {
+    const { serverA, serverB } = makeDefaultPair(options);
+    const bundle = createFakeScreenSlots({
+      connections: [serverA.connection, serverB.connection],
+      home: serverA.connection,
+      preferred: options.preferred ?? "srv-a",
+      layout,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => {
+      activeHandle = mountScreen(root, bundle.slots);
+    });
+    await flushUi(500);
+
+    const selectServer = async (id: string) => {
+      if (layout === "wide") {
+        const section = root.querySelector<HTMLElement>(`[data-server-section="${id}"]`);
+        const btn = section?.querySelector<HTMLButtonElement>("[data-server-switch]")
+          ?? root.querySelector<HTMLButtonElement>(`[data-server-switch="${id}"]`);
+        expect(btn, `Wide server switcher for "${id}" should be present`).not.toBeNull();
+        act(() => { btn!.click(); });
+        await flushUi(500);
+        return;
+      }
+      // Mobile: return to home first if on a sub-screen, then tap the inactive server's roster row (or switch button).
+      act(() => { setMobileDestination({ kind: "home" }); });
+      await flushUi(300);
+      const group = root.querySelector<HTMLElement>(`.mobile-console-group[data-console-id="${id}"]`);
+      expect(group, `Mobile server group for "${id}" should be present`).not.toBeNull();
+      const switchBtn = group!.querySelector<HTMLButtonElement>(`[data-server-switch="${id}"]`)
+        ?? group!.querySelector<HTMLButtonElement>("[data-roster-commodore]");
+      expect(switchBtn, `Mobile switch target for "${id}" should be present`).not.toBeNull();
+      act(() => { switchBtn!.click(); });
+      await flushUi(500);
+      // After jumping via a roster commodore row, return to mobile home to inspect the active server's home list.
+      act(() => { setMobileDestination({ kind: "home" }); });
+      await flushUi(300);
+    };
+
+    return { serverA, serverB, bundle, selectServer };
+  }
+
+  it("commodore-list switch freshness (wide): shows commodore created on inactive server B after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair("wide");
+
+    // Visit B once so B's commodore-list bucket is hydrated with its initial commodore.
+    await selectServer("srv-b");
+    expect(root.textContent).toContain("Beta Commodore One");
+
+    // Return to A, then create a new commodore on B while B is inactive.
+    await selectServer("srv-a");
+    serverB.state.commodores.push({
+      commodoreId: BETA_COMMODORE_2_ID,
+      alias: "Beta Fresh Commodore",
+      theaterId: BETA_THEATER_2_ID,
+      theaterName: "Beta Pier Two",
+      description: "Created while B was inactive",
+      asks: [],
+      transcript: [],
+    });
+
+    // Switch back to B: the newly created commodore MUST appear in the wide sidebar.
+    await selectServer("srv-b");
+    const sidebar = root.querySelector<HTMLElement>(".objective-records-side-bar");
+    expect(sidebar).not.toBeNull();
+    expect(sidebar!.textContent).toContain("Beta Commodore One");
+    expect(sidebar!.textContent).toContain("Beta Fresh Commodore");
+  });
+
+  it("commodore-list switch freshness (mobile): shows commodore created on inactive server B after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair("compact");
+
+    await selectServer("srv-b");
+    const activeGroupBefore = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
+    expect(activeGroupBefore).not.toBeNull();
+    expect(activeGroupBefore!.textContent).toContain("Beta Commodore One");
+
+    await selectServer("srv-a");
+    serverB.state.commodores.push({
+      commodoreId: BETA_COMMODORE_2_ID,
+      alias: "Beta Fresh Mobile Commodore",
+      theaterId: BETA_THEATER_2_ID,
+      theaterName: "Beta Pier Two",
+      description: "Created while B was inactive",
+      asks: [],
+      transcript: [],
+    });
+
+    await selectServer("srv-b");
+    const activeGroupAfter = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
+    expect(activeGroupAfter).not.toBeNull();
+    expect(activeGroupAfter!.textContent).toContain("Beta Commodore One");
+    expect(activeGroupAfter!.textContent).toContain("Beta Fresh Mobile Commodore");
+  });
+
+  it("commodore-state switch freshness (wide): refreshes cached commodore asks and transcript mutated on inactive server B", async () => {
+    const wide = await mountPair("wide");
+    await wide.selectServer("srv-b");
+    act(() => {
+      expect(openCommodoreConversation(BETA_COMMODORE_1_ID)).toBe(true);
+    });
+    await flushUi(400);
+    expect(root.textContent).toContain("Initial Beta transcript line");
+
+    await wide.selectServer("srv-a");
+    wide.serverB.state.commodores[0]!.asks = [{
+      id: "ask-fresh-beta",
+      commodoreId: BETA_COMMODORE_1_ID,
+      objectiveId: "obj-fresh-beta",
+      reason: "Fresh Beta Approval Ask",
+      createdAt: 2,
+      settled: false,
+      questions: [{
+        header: "Deploy",
+        text: "Proceed with fresh beta deploy?",
+        options: [{ label: "Yes", description: "Deploy now" }],
+      }],
+    }];
+    wide.serverB.state.commodores[0]!.transcript.push({
+      seq: 2,
+      at: 2,
+      kind: "text",
+      text: "Fresh Beta Transcript Reply",
+    });
+
+    await wide.selectServer("srv-b");
+    act(() => {
+      openCommodoreConversation(BETA_COMMODORE_1_ID);
+    });
+    await flushUi(400);
+    expect(root.textContent).toContain("Fresh Beta Transcript Reply");
+    expect(root.textContent).toContain("Proceed with fresh beta deploy?");
+  });
+
+  it("commodore-state switch freshness (mobile): refreshes cached commodore transcript mutated on inactive server B", async () => {
+    const mobile = await mountPair("compact");
+    await mobile.selectServer("srv-b");
+    act(() => {
+      openCommodoreMobile("log", BETA_COMMODORE_1_ID, true);
+    });
+    await flushUi(400);
+    expect(root.textContent).toContain("Initial Beta transcript line");
+
+    await mobile.selectServer("srv-a");
+    mobile.serverB.state.commodores[0]!.transcript.push({
+      seq: 2,
+      at: 2,
+      kind: "text",
+      text: "Fresh Mobile Beta Transcript Reply",
+    });
+
+    await mobile.selectServer("srv-b");
+    act(() => {
+      openCommodoreMobile("log", BETA_COMMODORE_1_ID, true);
+    });
+    await flushUi(400);
+    expect(root.textContent).toContain("Fresh Mobile Beta Transcript Reply");
+  });
+
+  it("global-plugins switch freshness (wide): reloads global plugin count and catalog after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+
+    // B's initial global plugins pill loads cleanly with 1 installed plugin.
+    const pillBefore = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    expect(pillBefore).not.toBeNull();
+    expect(pillBefore!.querySelector(".commodore-global-pill-count")?.textContent?.trim()).toBe("1");
+
+    // Switch to A, open palette on A so module catalog caches A's plugins, then install a 2nd global plugin on B.
+    await selectServer("srv-a");
+    const pillOnA = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    expect(pillOnA).not.toBeNull();
+    act(() => { pillOnA!.click(); });
+    await flushUi(300);
+    expect(document.body.textContent).toContain("Alpha Only Catalog Plugin");
+
+    serverB.state.globalPlugins = ["beta-base@official", "fresh-beta-plugin@official"];
+
+    // Switch back to B: global plugins pill MUST reload to 2 and B's palette MUST show B's catalog plugin.
+    await selectServer("srv-b");
+    const pillAfter = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    expect(pillAfter).not.toBeNull();
+    expect(pillAfter!.querySelector(".commodore-global-pill-count")?.textContent?.trim()).toBe("2");
+
+    act(() => { pillAfter!.click(); });
+    await flushUi(300);
+    expect(document.body.textContent).toContain("Beta Fresh Catalog Plugin");
+  });
+
+  it("taskforce/state switch freshness (wide): shows taskforce created and ledger updated on inactive server B", async () => {
+    const wide = await mountPair("wide", { taskforceEnabled: true, preferred: "srv-b" });
+    expect(root.textContent).toContain("Beta Existing TF");
+    act(() => { openTaskforce("tf-beta-1"); });
+    await flushUi(400);
+    expect(root.textContent).toContain("Initial Beta TF note");
+
+    await wide.selectServer("srv-a");
+    wide.serverB.state.taskforces.push({
+      id: "tf-beta-2",
+      name: "Beta Fresh TF",
+      topic: "Fresh TF Topic",
+      members: [BETA_COMMODORE_1_ID],
+      entries: [],
+    });
+    wide.serverB.state.taskforces[0]!.entries.push({
+      seq: 2,
+      at: 2,
+      speaker: { kind: "person" },
+      text: "Fresh Beta TF Ledger Line",
+      mentions: [],
+    });
+
+    await wide.selectServer("srv-b");
+    expect(root.querySelector(".objective-records-side-bar")?.textContent).toContain("Beta Fresh TF");
+    act(() => { openTaskforce("tf-beta-1"); });
+    await flushUi(400);
+    expect(root.textContent).toContain("Fresh Beta TF Ledger Line");
+  });
+
+  it("taskforce/state switch freshness (mobile): shows taskforce created on inactive server B", async () => {
+    const mobile = await mountPair("compact", { taskforceEnabled: true, preferred: "srv-b" });
+    const mobileGroupBefore = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
+    expect(mobileGroupBefore?.textContent).toContain("Beta Existing TF");
+
+    await mobile.selectServer("srv-a");
+    mobile.serverB.state.taskforces.push({
+      id: "tf-beta-2",
+      name: "Beta Fresh Mobile TF",
+      topic: "Fresh Mobile TF Topic",
+      members: [BETA_COMMODORE_1_ID],
+      entries: [],
+    });
+
+    await mobile.selectServer("srv-b");
+    const mobileGroupAfter = root.querySelector<HTMLElement>('.mobile-console-group.is-active[data-console-id="srv-b"]');
+    expect(mobileGroupAfter?.textContent).toContain("Beta Fresh Mobile TF");
+  });
+
+  it("updates/update-progress-store switch freshness (wide): shows update curtain started on inactive server B", async () => {
+    const wide = await mountPair("wide");
+    await wide.selectServer("srv-b");
+    expect(root.querySelector(".update-curtain")).toBeNull();
+    expect(wide.serverB.requests).toContain("/api/v1/updates/progress");
+
+    await wide.selectServer("srv-a");
+    wide.serverB.state.updateProgress = {
+      state: "running",
+      fromVersion: "1.324.0",
+      targetVersion: "1.999.0",
+      startedAt: "2026-12-03T14:40:00Z",
+      phase: "installing",
+    };
+
+    await wide.selectServer("srv-b");
+    const wideCurtain = root.querySelector<HTMLElement>(".update-curtain");
+    expect(wideCurtain).not.toBeNull();
+    expect(wideCurtain!.textContent).toContain("1.999.0");
+  });
+
+  it("updates/update-progress-store switch freshness (mobile): shows mobile update curtain started on inactive server B", async () => {
+    const mobile = await mountPair("compact");
+    await mobile.selectServer("srv-b");
+    expect(root.querySelector(".mobile-update-screen")).toBeNull();
+    expect(mobile.serverB.requests).toContain("/api/v1/updates/progress");
+
+    await mobile.selectServer("srv-a");
+    mobile.serverB.state.updateProgress = {
+      state: "running",
+      fromVersion: "1.324.0",
+      targetVersion: "1.999.0",
+      startedAt: "2026-12-03T14:40:00Z",
+      phase: "installing",
+    };
+
+    await mobile.selectServer("srv-b");
+    const mobileCurtain = root.querySelector<HTMLElement>(".mobile-update-screen");
+    expect(mobileCurtain).not.toBeNull();
+    expect(mobileCurtain!.textContent).toContain("1.999.0");
+  });
+
+  it("quota toolbar-setting and summary-store switch freshness (wide): reloads toolbar setting and quota reading after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair("wide");
+
+    // First verify toolbar quota summary renders on home server A before any server switch.
+    act(() => {
+      expect(openCommodoreConversation(ALPHA_COMMODORE_ID)).toBe(true);
+    });
+    await flushUi(400);
+    expect(root.querySelector(".quota-toolbar-summary")).not.toBeNull();
+
+    // Update B's quota to elevated utilization (87%) while viewing A, then switch to B.
+    serverB.state.quotaClaudeUtilization = 87;
+    await selectServer("srv-b");
+    act(() => {
+      expect(openCommodoreConversation(BETA_COMMODORE_1_ID)).toBe(true);
+    });
+    await flushUi(400);
+
+    const quotaSummary = root.querySelector<HTMLElement>(".quota-toolbar-summary");
+    expect(quotaSummary).not.toBeNull();
+    expect(quotaSummary!.textContent).toContain("87%");
+  });
+});
