@@ -2,9 +2,8 @@ import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
-import { createServerBucket } from "../runtime/server-bucket.js";
+import { createServerBucket, requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { serverRequest } from "../runtime/transitional/index.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
@@ -566,9 +565,7 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
   const url = refresh ? `${THE_WORLD_METRICS_PATH}?refresh=1` : THE_WORLD_METRICS_PATH;
   const run = async (): Promise<void> => {
     try {
-      const response = originStore
-        ? await originStore.request(url, { method: "GET", headers: { Accept: "application/json" } })
-        : await serverRequest(url, { method: "GET", headers: { Accept: "application/json" } });
+      const response = await requestServer(url, { method: "GET", headers: { Accept: "application/json" } }, originStore);
       if (!response.ok) return;
       const body = await response.json() as Partial<WorldMetricsResponse> | null;
       const incoming = body?.metrics;

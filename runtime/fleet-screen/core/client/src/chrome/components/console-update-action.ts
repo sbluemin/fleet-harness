@@ -33,7 +33,7 @@ export interface UpdateApplyCopy {
  */
 export async function refreshConsole(): Promise<boolean> {
   const originStore = getActiveServer();
-  const status = await checkConsoleUpdate();
+  const status = await checkConsoleUpdate(undefined, originStore);
   const patch = { updateAvailable: status.updateAvailable, latestVersion: status.latestVersion, shellUpdateRequired: status.shellUpdateRequired };
   if (originStore) setServerConsoleState(originStore, patch);
   else setState(patch);

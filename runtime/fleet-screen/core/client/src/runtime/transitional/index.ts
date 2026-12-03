@@ -4,7 +4,12 @@ import {
   notifyTransitionalTestFallbackServer,
   syncTransitionalTestFallbackServer,
 } from "../server-bucket.js";
-import { ConnectionSwitchedError, type ServerStore } from "../server-store.js";
+import {
+  ConnectionSwitchedError,
+  NoActiveConnectionError,
+  isNoActiveConnectionError,
+  type ServerStore,
+} from "../server-store.js";
 
 /**
  * 과도기 연결 창구 (임시 — 임무 "표식·옛 경로 삭제"에서 임포트 0건 확인 후 폴더 삭제).
@@ -14,16 +19,7 @@ import { ConnectionSwitchedError, type ServerStore } from "../server-store.js";
  * 새 코드와 전환 완료 코드는 이 모듈을 임포트하지 않는다.
  */
 
-export class NoActiveConnectionError extends Error {
-  constructor() {
-    super("No active server connection is bound");
-    this.name = "NoActiveConnectionError";
-  }
-}
-
-export function isNoActiveConnectionError(error: unknown): error is NoActiveConnectionError {
-  return error instanceof NoActiveConnectionError;
-}
+export { NoActiveConnectionError, isNoActiveConnectionError };
 
 export class TransitionalStorageNotBoundError extends Error {
   constructor() {
