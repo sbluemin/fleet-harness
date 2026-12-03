@@ -31,6 +31,7 @@ vi.mock("../core/client/src/integration/store.js", async (importOriginal) => {
 
 import {
   STREAM_RECONNECT_GRACE_MS,
+  cancelPendingSwitchGlobalReconnect,
   connectObjectiveRecordsSse,
   disconnectObjectiveRecordsSse,
   ensureServerSseConnected,
@@ -360,7 +361,22 @@ describe("objectives SSE over ServerConnection.events", () => {
     }
   });
 
-  it("notifies global reconnect listeners with exact call counts across initial mount (0), normal switch (1), background reconnect return (1), and halted-to-open switch (1)", async () => {
+  it("defers switch global reconnect after next paint with exact call counts (0/1/1/1/1), cancels on rapid switch/unmount, and flushes deferred snapshots on connecting->open", async () => {
+    vi.useFakeTimers();
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      rafQueue[id - 1] = () => undefined;
+    });
+    const flushNextPaint = async () => {
+      const pending = rafQueue.splice(0, rafQueue.length);
+      for (const cb of pending) cb(0);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
     const connB = createFakeServerConnection({ id: "srv-sse-normal-b", status: "open" });
     const storeB = createServerStore({ connection: connB, screenStorage: storage });
     const connClosed = createFakeServerConnection({ id: "srv-sse-halted-c", status: "closed" });
@@ -373,26 +389,46 @@ describe("objectives SSE over ServerConnection.events", () => {
 
     let unbindActive: (() => void) | null = null;
     try {
-      // 1) Initial mount: 0 global reconnect notifications
+      // 1) Initial mount: 0 global reconnect notifications (even after paint)
       connectObjectiveRecordsSse();
       notifySseActiveServerChanged(store, { switched: false });
+      await flushNextPaint();
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
 
-      // 2) Normal switch A -> open B (even before B's SSE opens): exactly 1 global notification, 0 duplicate when B's SSE connects
+      // 2) Normal switch A -> open B: deferred until after next paint (0 before paint, 1 after paint, 0 duplicate on connect)
       unbindActive = bindActiveServerForTest(storeB);
       notifySseActiveServerChanged(storeB, { switched: true });
       ensureServerSseConnected(storeB);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      await flushNextPaint();
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
       expect(onServerBReconnect).toHaveBeenCalledTimes(0);
 
-      // 3) Return to A while B disconnects & reconnects in background: 0 global during background reconnect, server listener runs once
+      // 3) Rapid switch B -> A -> B before A paints: A's deferred notification is dropped; only B fires once after paint
+      onGlobalReconnect.mockClear();
       unbindActive();
       unbindActive = bindActiveServerForTest(store);
       notifySseActiveServerChanged(store, { switched: true });
-      expect(onGlobalReconnect).toHaveBeenCalledTimes(2);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+
+      unbindActive();
+      unbindActive = bindActiveServerForTest(storeB);
+      notifySseActiveServerChanged(storeB, { switched: true });
+      await flushNextPaint();
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+
+      // 4) Unmount / cancelPendingSwitchGlobalReconnect before paint cancels pending notification completely
+      onGlobalReconnect.mockClear();
+      unbindActive();
+      unbindActive = bindActiveServerForTest(store);
+      notifySseActiveServerChanged(store, { switched: true });
+      cancelPendingSwitchGlobalReconnect();
+      await flushNextPaint();
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+
+      // 5) Background reconnect on inactive B -> return switch to B (open): 0 during bg reconnect, 0 before paint, 1 after paint
       onGlobalReconnect.mockClear();
       mocks.hydrateServerObjectiveRecords.mockClear();
-
       const streamB = connB.openStreams.get("/api/v1/objectives/events")!;
       streamB.state.set("connecting");
       streamB.state.set("open");
@@ -400,30 +436,82 @@ describe("objectives SSE over ServerConnection.events", () => {
       expect(onServerBReconnect).toHaveBeenCalledTimes(1);
       expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(0);
 
-      // Returning to B flushes deferred snapshots + fires global reconnect exactly once without re-firing server listener
       unbindActive();
       unbindActive = bindActiveServerForTest(storeB);
       notifySseActiveServerChanged(storeB, { switched: true });
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      await flushNextPaint();
       await vi.waitFor(() => expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(1));
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
       expect(onServerBReconnect).toHaveBeenCalledTimes(1);
 
-      // 4) Switch to halted server C: 0 notifications & 0 stream open while halted, then 1 notification on first open
+      // 6) Reachability case: inactive B bg-reconnects (needsSnapshotRefreshOnActivate=true), then connection status
+      //    transitions to "connecting" while stream stays "open", switch A -> B, then status transitions to "open":
+      //    must flush deferred snapshots + observer status + archive + global reconnect via one path (1x, zero skip).
+      unbindActive();
+      unbindActive = bindActiveServerForTest(store);
+      notifySseActiveServerChanged(store, { switched: true });
+      await flushNextPaint();
+      onGlobalReconnect.mockClear();
+      mocks.hydrateServerObjectiveRecords.mockClear();
+      mocks.fetchObserverStatus.mockClear();
+
+      streamB.state.set("connecting");
+      streamB.state.set("open");
+      expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(0);
+
+      // status -> connecting while stream stays open (does NOT set needsReconnectNotify)
+      connB.status.set("connecting");
+      unbindActive();
+      unbindActive = bindActiveServerForTest(storeB);
+      notifySseActiveServerChanged(storeB, { switched: true });
+      await flushNextPaint();
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(0);
+
+      // status -> open flushes deferred snapshots, observer status, and global reconnect once
+      connB.status.set("open");
+      await vi.waitFor(() => expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(1));
+      expect(mocks.fetchObserverStatus).toHaveBeenCalledTimes(1);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+
+      // 7) Active reconnect remains synchronous (not deferred) and cancels any pending deferred switch notification
+      onGlobalReconnect.mockClear();
+      notifySseActiveServerChanged(storeB, { switched: true });
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      streamB.state.set("connecting");
+      streamB.state.set("open");
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+      await flushNextPaint();
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+
+      // 8) Mid-frame drop: switching to open B, status drops to "connecting" before paint fires -> promoted to pending and fires 1x on open
+      onGlobalReconnect.mockClear();
+      notifySseActiveServerChanged(storeB, { switched: true });
+      connB.status.set("connecting");
+      await flushNextPaint();
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      connB.status.set("open");
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+
+      // 9) Switch to halted server C: 0 notifications & 0 stream open while halted, then 1 notification on first open
       onGlobalReconnect.mockClear();
       unbindActive();
       unbindActive = bindActiveServerForTest(storeClosed);
       notifySseActiveServerChanged(storeClosed, { switched: true });
       ensureServerSseConnected(storeClosed);
+      await flushNextPaint();
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
       expect(connClosed.openStreams.size).toBe(0);
 
       connClosed.status.set("open");
       ensureServerSseConnected(storeClosed);
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
-      // Repeated ensureServerSseConnected after open does not double-fire
       ensureServerSseConnected(storeClosed);
+      await flushNextPaint();
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
     } finally {
+      vi.unstubAllGlobals();
       unbindActive?.();
       stopGlobal();
       stopServerB();
