@@ -1,7 +1,7 @@
 import type { ServerEventStream } from "../../../../slots/index.js";
 import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { getTransitionalServer } from "../runtime/transitional/index.js";
+import { getActiveServer } from "../runtime/server-bucket.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
 import { fetchGroups, fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
@@ -28,9 +28,9 @@ import type { ObjectiveRecord } from "./types.js";
  * - 스트림은 `store.events("/api/v1/objectives/events")`로 직접 열어, 활성 서버 전환 시 닫지 않고
  *   백그라운드에서 유지하며(연결당 1스트림 예산), 오직 `ServerStore.dispose()`(목록 이탈·언마운트)나
  *   명시적 `disconnectObjectiveRecordsSse()`에서만 닫는다.
- * - SSE 프레임 배달과 재연결 스냅숏·상태 기록은 전역 묶음(`getTransitionalServer()`)을 거치지 않고
+ * - SSE 프레임 배달과 재연결 스냅숏·상태 기록은 전역 묶음(`getActiveServer()`)을 거치지 않고
  *   항상 `store` 버킷(`getBucket(store)`)에 명시적으로 기록하며, 활성 화면 구독자 알림만 `store.ts`의
- *   `emitBucket`과 전역 과도기 리스너 계층에서 분리 처리한다.
+ *   `emitBucket`과 전역 리스너 계층에서 분리 처리한다.
  */
 
 export const CONSOLE_SSE_RETAIN_KEY = "core:sse";
@@ -78,7 +78,7 @@ function isHaltedConnectionStatus(status: string): boolean {
 function createServerSseController(store: ServerStore): ServerSseController {
   // 활성 여부 확인은 미분리 전역 채널·재연결 알림과 비활성 서버 선제 HTTP 조회 억제에만 쓰며,
   // 코어 스토어 프레임 배달과 응답 기록은 전역 묶음을 거치지 않고 항상 `store` 버킷으로 직행한다.
-  const isActive = (): boolean => getTransitionalServer() === store;
+  const isActive = (): boolean => getActiveServer() === store;
   const readConsoleState = () => getServerConsoleState(store);
   const setConnState = (next: "connecting" | "live" | "offline"): void => {
     setServerConnectionState(store, next);
@@ -530,7 +530,7 @@ export function notifySseActiveServerChanged(store: ServerStore | null): void {
 
 /** 명시적 연결 해제(언마운트·테스트). 활성 서버 전환에서는 부르지 않고 `ServerStore.dispose()`가 정리한다. */
 export function disconnectObjectiveRecordsSse(targetStore?: ServerStore | null): void {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const store = targetStore === undefined ? getActiveServer() : targetStore;
   if (!store) return;
   store.getRetained<ServerSseController>(CONSOLE_SSE_RETAIN_KEY)?.disconnect();
 }
@@ -543,7 +543,7 @@ export function resetConsoleChannelsForTest(): void {
 }
 
 export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlreadyRefreshed?: boolean; readonly reuseExisting?: boolean }): void {
-  const store = getTransitionalServer();
+  const store = getActiveServer();
   if (!store) return;
   getOrCreateController(store).connect(options);
 }
@@ -554,13 +554,13 @@ export function installObjectiveRecordsSseWake(): void {
 }
 
 export function reconnectObjectiveRecordsSseNow(): void {
-  const store = getTransitionalServer();
+  const store = getActiveServer();
   if (!store) return;
   getOrCreateController(store).reconnectNow();
 }
 
 export function refreshObserverStatus(targetStore?: ServerStore | null): void {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const store = targetStore === undefined ? getActiveServer() : targetStore;
   if (!store) return;
   getOrCreateController(store).refreshObserverStatus();
 }

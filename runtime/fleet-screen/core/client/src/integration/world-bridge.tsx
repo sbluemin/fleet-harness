@@ -2,8 +2,9 @@ import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
+import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalServer, serverRequest } from "../runtime/transitional/index.js";
+import { serverRequest } from "../runtime/transitional/index.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
@@ -485,22 +486,20 @@ function createWorldMetricsBucket(): WorldMetricsBucket {
 }
 
 const CLIENT_METRICS_TTL_MS = 45_000;
-const unboundWorldMetricsBucket: WorldMetricsBucket = createWorldMetricsBucket();
+const worldMetricsBuckets = createServerBucket<WorldMetricsBucket>({
+  key: WORLD_METRICS_RETAIN_KEY,
+  create: createWorldMetricsBucket,
+  dispose: (bucket) => {
+    bucket.map = {};
+    bucket.fetchedAt = 0;
+    bucket.loading = false;
+    bucket.inFlight = null;
+  },
+});
 const theaterMetricsListeners = new Set<() => void>();
 
 function getWorldMetricsBucket(targetStore?: ServerStore | null): WorldMetricsBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundWorldMetricsBucket;
-  return store.retain<WorldMetricsBucket>(
-    WORLD_METRICS_RETAIN_KEY,
-    createWorldMetricsBucket,
-    (bucket) => {
-      bucket.map = {};
-      bucket.fetchedAt = 0;
-      bucket.loading = false;
-      bucket.inFlight = null;
-    },
-  );
+  return worldMetricsBuckets.current(targetStore);
 }
 
 function emitTheaterMetrics(): void {
@@ -553,7 +552,7 @@ export function subscribeTheaterMetrics(listener: () => void): () => void {
 }
 
 export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): Promise<void> {
-  const originStore = getTransitionalServer();
+  const originStore = worldMetricsBuckets.activeServer();
   const bucket = getWorldMetricsBucket(originStore);
   const refresh = options?.refresh === true;
   if (!refresh && bucket.fetchedAt > 0 && Date.now() - bucket.fetchedAt < CLIENT_METRICS_TTL_MS) {
@@ -562,7 +561,7 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
   if (bucket.inFlight) return bucket.inFlight;
 
   bucket.loading = true;
-  if (originStore === getTransitionalServer()) emitTheaterMetrics();
+  if (originStore === worldMetricsBuckets.activeServer()) emitTheaterMetrics();
 
   const url = refresh ? `${THE_WORLD_METRICS_PATH}?refresh=1` : THE_WORLD_METRICS_PATH;
   const run = async (): Promise<void> => {
@@ -584,7 +583,7 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
     } finally {
       bucket.loading = false;
       bucket.inFlight = null;
-      if (originStore === getTransitionalServer()) emitTheaterMetrics();
+      if (originStore === worldMetricsBuckets.activeServer()) emitTheaterMetrics();
     }
   };
   bucket.inFlight = run();

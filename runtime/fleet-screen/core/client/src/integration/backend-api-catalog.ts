@@ -2,8 +2,9 @@
 // surface subscribes to. The store was the fetch's only caller.
 
 import { useSyncExternalStore } from "react";
+import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalServer, serverRequest } from "../runtime/transitional/index.js";
+import { serverRequest } from "../runtime/transitional/index.js";
 import type { ApiCatalogEntry } from "./types.js";
 import { ApiError } from "./api.js";
 import { createListenerSet } from "./listener-set.js";
@@ -100,16 +101,14 @@ const INITIAL_CATALOG_SNAPSHOT: ApiCatalogStoreState = {
 };
 
 const listeners = createListenerSet();
-const unboundBucket: ApiCatalogBucket = { snapshot: INITIAL_CATALOG_SNAPSHOT };
+const buckets = createServerBucket<ApiCatalogBucket>({
+  key: API_CATALOG_RETAIN_KEY,
+  create: () => ({ snapshot: INITIAL_CATALOG_SNAPSHOT }),
+  dispose: (bucket) => { bucket.snapshot = INITIAL_CATALOG_SNAPSHOT; },
+});
 
 function getBucket(targetStore?: ServerStore | null): ApiCatalogBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ApiCatalogBucket>(
-    API_CATALOG_RETAIN_KEY,
-    () => ({ snapshot: INITIAL_CATALOG_SNAPSHOT }),
-    (bucket) => { bucket.snapshot = INITIAL_CATALOG_SNAPSHOT; },
-  );
+  return buckets.current(targetStore);
 }
 
 export function useApiCatalogStore(): ApiCatalogStoreState {
@@ -128,7 +127,7 @@ export function notifyApiCatalogActiveServerChanged(): void {
 }
 
 export async function loadApiCatalog(signal?: AbortSignal): Promise<void> {
-  const targetStore = getTransitionalServer();
+  const targetStore = buckets.activeServer();
   const bucket = getBucket(targetStore);
   setBucketSnapshot(bucket, targetStore, { loading: true, error: null });
   try {
@@ -142,7 +141,7 @@ export async function loadApiCatalog(signal?: AbortSignal): Promise<void> {
 
 function setBucketSnapshot(bucket: ApiCatalogBucket, owner: ServerStore | null, patch: Partial<ApiCatalogStoreState>): void {
   bucket.snapshot = { ...bucket.snapshot, ...patch };
-  if (getTransitionalServer() === owner) listeners.emit();
+  if (buckets.activeServer() === owner) listeners.emit();
 }
 
 function toErrorMessage(error: unknown): string {
