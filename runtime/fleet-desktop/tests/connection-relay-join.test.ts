@@ -2286,18 +2286,20 @@ describe("relay concurrency: open SSE streams do not block concurrent requests a
 });
 
 describe("own-screen home shell republisher (main-process signals)", () => {
-  it("deduplicates initial boot publish and republishes on same-port new-token or cross-port restart", async () => {
+  it("deduplicates boot publish, backs off and deduplicates non-accepted logs, distinguishes transient relay failures from real restarts, and republishes on same-port new-token or cross-port restart", async () => {
     const published: string[] = [];
     const instanceChanges: HomeInstanceChangedEvent[] = [];
+    const logs: string[] = [];
     let currentToken = "token-v1";
-    let failNextPublish = false;
+    let failCount = 0;
+    let nowMs = 1_000_000;
 
     const republisher = createHomeShellRepublisher({
       publishShellHome: async (origin) => {
         published.push(origin);
-        if (failNextPublish) {
-          failNextPublish = false;
-          return { outcome: "failed", token: null };
+        if (failCount > 0) {
+          failCount -= 1;
+          return { outcome: "rejected", token: null };
         }
         return { outcome: "accepted", token: currentToken };
       },
@@ -2306,6 +2308,10 @@ describe("own-screen home shell republisher (main-process signals)", () => {
       },
       reconcileManagedHome: () => {},
       debounceReconcileMs: 10,
+      failureBackoffBaseMs: 30_000,
+      failureBackoffMaxMs: 300_000,
+      now: () => nowMs,
+      log: (m) => logs.push(m),
     });
     cleanups.push(() => republisher.dispose());
 
@@ -2329,11 +2335,11 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     await republisher.observeManagedHome({ origin: originA, token: "token-v2" });
     expect(published).toEqual([originA, originA]);
 
-    // Cross-port restart after home absence: notifies with originChanged=true & republishes to new origin.
-    // Simulate one transient failure first to verify it does not lock in the new token until accepted.
+    // Cross-port restart after home absence with repeated non-accepted outcomes:
+    // (a) backoff suppresses 15s repeated PUTs and logs the same (origin, outcome) only once.
     await republisher.observeManagedHome(null);
     currentToken = "token-v3";
-    failNextPublish = true;
+    failCount = 2;
     await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
     expect(published).toEqual([originA, originA, originB]);
     expect(instanceChanges).toEqual([
@@ -2341,14 +2347,64 @@ describe("own-screen home shell republisher (main-process signals)", () => {
       { origin: originB, originChanged: true },
     ]);
 
-    // Because the prior publish failed, the next observation retries and succeeds.
+    // 15s later: still inside 30s backoff window -> suppressed (no PUT, no extra log).
+    nowMs += 15_000;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB]);
+
+    // After 30s backoff elapses: retries once, fails again with same outcome -> backoff widens to 60s, log still deduplicated to 1 line!
+    nowMs += 15_000;
     await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
     expect(published).toEqual([originA, originA, originB, originB]);
+    expect(logs.filter((l) => l.includes("did not succeed"))).toHaveLength(1);
+
+    // 45s later: still inside 60s second backoff -> suppressed.
+    nowMs += 45_000;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB, originB]);
+
+    // After 60s backoff elapses: retries and succeeds!
+    nowMs += 15_000;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB, originB, originB]);
+
+    // (b) Single transient relay disconnect while the SAME proven (originB, token-v3) stays alive:
+    // must NOT emit a false onHomeInstanceChanged / self-recovery or duplicate PUT.
+    republisher.onHomeRelayDisconnected(originB);
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+    ]);
+    expect(published).toEqual([originA, originA, originB, originB, originB]);
+
+    // Transient SSE drop & reopen on the SAME (originB, token-v3): republishes with distinct reason, no self-recovery.
+    republisher.onHomeRelayDisconnected(originB);
+    await republisher.onHomeEventStreamOpened(originB);
+    expect(published).toEqual([originA, originA, originB, originB, originB, originB]);
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+    ]);
+    expect(logs.some((l) => l.includes("reason=relay-event-stream-reopened"))).toBe(true);
+
+    // Same-port restart where SSE reopens BEFORE observeManagedHome sees the new token:
+    // notifies onHomeInstanceChanged once, and subsequent observeManagedHome does not duplicate it.
+    currentToken = "token-v4";
+    republisher.onHomeRelayDisconnected(originB);
+    await republisher.onHomeEventStreamOpened(originB);
+    await republisher.observeManagedHome({ origin: originB, token: "token-v4" });
+    expect(published).toEqual([originA, originA, originB, originB, originB, originB, originB]);
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+      { origin: originB, originChanged: false },
+    ]);
 
     // Stale disconnect event from old originA must not flip disconnected state for originB.
     republisher.onHomeRelayDisconnected(originA);
     await republisher.onHomeEventStreamOpened(originB);
-    expect(published).toEqual([originA, originA, originB, originB]);
+    expect(published).toEqual([originA, originA, originB, originB, originB, originB, originB]);
   });
 
   it("republishes when relayed home SSE disconnects from upstream and reopens, but ignores client cancelRelay", async () => {

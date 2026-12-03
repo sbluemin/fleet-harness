@@ -18,7 +18,7 @@ export interface HomeShellRepublisherDeps {
   /** `PUT /api/v1/desktop/shell`을 호출해 관리 셸 증명을 게시한다(멱등). */
   readonly publishShellHome: (origin: string) => Promise<HomeShellPublishResult>;
   /**
-   * 집 Console이 새 프로세스(새 출처 또는 새 락 토큰)로 돌아왔을 때 메인 상태를 갱신한다.
+   * 집 Console이 실제로 새 프로세스(부재 뒤 복귀, 새 출처, 또는 새 락 토큰)로 바뀌었을 때만 호출한다.
    * 메인은 `localConsoleOrigin`, 연결 명부(`notifyHomeRecovered`), 감독 업데이트 구독을 갱신한다.
    */
   readonly onHomeInstanceChanged: (event: HomeInstanceChangedEvent) => void | Promise<void>;
@@ -27,6 +27,10 @@ export interface HomeShellRepublisherDeps {
    */
   readonly reconcileManagedHome: () => void | Promise<void>;
   readonly debounceReconcileMs?: number;
+  /** 게시가 `accepted`가 아닐 때 같은 인스턴스 재시도 백오프 초기 간격(기본 30초, 최대 5분). */
+  readonly failureBackoffBaseMs?: number;
+  readonly failureBackoffMaxMs?: number;
+  readonly now?: () => number;
   readonly setTimeout?: typeof globalThis.setTimeout;
   readonly clearTimeout?: typeof globalThis.clearTimeout;
   readonly log?: (message: string) => void;
@@ -52,6 +56,8 @@ export interface HomeShellRepublisher {
 }
 
 const DEFAULT_DEBOUNCE_RECONCILE_MS = 250;
+const DEFAULT_FAILURE_BACKOFF_BASE_MS = 30_000;
+const DEFAULT_FAILURE_BACKOFF_MAX_MS = 5 * 60_000;
 
 /**
  * `--own-screen` 모드에서 셸이 시키지 않은 집 Console 재기동(앱 내 업데이트 적용, 자체 복구,
@@ -61,9 +67,17 @@ const DEFAULT_DEBOUNCE_RECONCILE_MS = 250;
  * 집 서버는 `connections.join`을 쓰지 않으므로 메인 프로세스가 직접 관측하는 두 신호를 결합한다:
  * 1. 감독자(`managedBrowserLookup`)가 새 `(origin, token)` 인스턴스를 본 때.
  * 2. 메인 중계(`connection-relay`)에서 집 서버 이벤트 스트림·요청이 끊겼다가 다시 열린 때.
+ *
+ * - 단일 요청의 일시 실패 뒤 같은 `(origin, token)` 프로세스가 여전히 살아 있으면
+ *   실제 재기동(`onHomeInstanceChanged` / `self-recovery`)으로 취급하지 않는다.
+ * - 게시가 `accepted`가 아니면 같은 인스턴스에 대해 지수 백오프로 재시도 간격을 벌리고,
+ *   같은 `(origin, outcome)` 실패 로그는 한 번만 남긴다.
  */
 export function createHomeShellRepublisher(deps: HomeShellRepublisherDeps): HomeShellRepublisher {
   const debounceReconcileMs = deps.debounceReconcileMs ?? DEFAULT_DEBOUNCE_RECONCILE_MS;
+  const failureBackoffBaseMs = deps.failureBackoffBaseMs ?? DEFAULT_FAILURE_BACKOFF_BASE_MS;
+  const failureBackoffMaxMs = deps.failureBackoffMaxMs ?? DEFAULT_FAILURE_BACKOFF_MAX_MS;
+  const now = deps.now ?? (() => Date.now());
   const setTimeoutFn = deps.setTimeout ?? globalThis.setTimeout;
   const clearTimeoutFn = deps.clearTimeout ?? globalThis.clearTimeout;
 
@@ -72,6 +86,14 @@ export function createHomeShellRepublisher(deps: HomeShellRepublisherDeps): Home
   let lastPublishedToken: string | null = null;
   let sawHomeAbsent = false;
   let relayDisconnected = false;
+
+  // 같은 인스턴스의 비-accepted 게시 반복(15초 주기 PUT·로그 폭주)을 막는 백오프·로그 중복 제거 상태.
+  let failedOrigin: string | null = null;
+  let failedToken: string | null = null;
+  let lastFailureOutcome: Exclude<HomeShellPublishOutcome, "accepted"> | null = null;
+  let consecutiveFailures = 0;
+  let nextRetryAtMs = 0;
+
   let reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   let reconcileInFlight = false;
   let disposed = false;
@@ -81,6 +103,20 @@ export function createHomeShellRepublisher(deps: HomeShellRepublisherDeps): Home
     const run = workChain.then(task, task);
     workChain = run.then(() => undefined, () => undefined);
     return run;
+  };
+
+  const resetFailureBackoff = (): void => {
+    failedOrigin = null;
+    failedToken = null;
+    lastFailureOutcome = null;
+    consecutiveFailures = 0;
+    nextRetryAtMs = 0;
+  };
+
+  const isInFailureBackoffFor = (origin: string, token: string | null): boolean => {
+    if (consecutiveFailures === 0 || failedOrigin !== origin) return false;
+    if (token !== null && failedToken !== null && failedToken !== token) return false;
+    return now() < nextRetryAtMs;
   };
 
   const scheduleReconcile = (): void => {
@@ -99,30 +135,57 @@ export function createHomeShellRepublisher(deps: HomeShellRepublisherDeps): Home
     (reconcileTimer as { unref?: () => void }).unref?.();
   };
 
-  const runPublish = async (origin: string, reason: string): Promise<HomeShellPublishOutcome> => {
-    if (disposed) return "rejected";
+  const runPublish = async (
+    origin: string,
+    reason: string,
+    observedToken: string | null = null,
+  ): Promise<HomeShellPublishResult> => {
+    if (disposed) return { outcome: "rejected", token: null };
     const result = await deps.publishShellHome(origin);
-    if (disposed) return result.outcome;
+    if (disposed) return result;
     if (result.outcome === "accepted") {
+      const sameOrigin = lastPublishedOrigin === origin;
       lastPublishedOrigin = origin;
-      lastPublishedToken = result.token;
+      lastPublishedToken = result.token ?? (sameOrigin ? lastPublishedToken : null);
+      resetFailureBackoff();
       if (activeOrigin === origin) {
         relayDisconnected = false;
       }
       deps.log?.(`own-screen shell home published reason=${reason} proven=${result.token !== null}`);
     } else {
-      deps.log?.(`own-screen shell home publish skipped/failed reason=${reason} outcome=${result.outcome}`);
+      const tokenForFailure = result.token ?? observedToken;
+      const sameFailure = failedOrigin === origin && lastFailureOutcome === result.outcome;
+      consecutiveFailures = failedOrigin === origin && (failedToken === tokenForFailure || tokenForFailure === null)
+        ? consecutiveFailures + 1
+        : 1;
+      const backoffMs = Math.min(
+        failureBackoffBaseMs * 2 ** Math.min(consecutiveFailures - 1, 8),
+        failureBackoffMaxMs,
+      );
+      failedOrigin = origin;
+      failedToken = tokenForFailure;
+      lastFailureOutcome = result.outcome;
+      nextRetryAtMs = now() + backoffMs;
+      if (!sameFailure) {
+        deps.log?.(
+          `own-screen shell home publish did not succeed reason=${reason} outcome=${result.outcome} retryAfterMs=${backoffMs}`,
+        );
+      }
     }
-    return result.outcome;
+    return result;
   };
 
   return {
     noteActiveOrigin(origin) {
       return enqueue(async () => {
         if (disposed) return "rejected";
+        if (activeOrigin !== origin) {
+          resetFailureBackoff();
+        }
         activeOrigin = origin;
         sawHomeAbsent = false;
-        return runPublish(origin, "active-origin");
+        const result = await runPublish(origin, "active-origin");
+        return result.outcome;
       });
     },
 
@@ -133,6 +196,7 @@ export function createHomeShellRepublisher(deps: HomeShellRepublisherDeps): Home
           sawHomeAbsent = true;
           lastPublishedOrigin = null;
           lastPublishedToken = null;
+          resetFailureBackoff();
           return;
         }
         const samePublishedInstance =
@@ -140,24 +204,43 @@ export function createHomeShellRepublisher(deps: HomeShellRepublisherDeps): Home
           lastPublishedOrigin === home.origin &&
           lastPublishedToken !== null &&
           lastPublishedToken === home.token;
-        if (samePublishedInstance && !relayDisconnected) {
+        if (samePublishedInstance) {
           activeOrigin = home.origin;
+          // 같은 (origin, token) 프로세스가 그대로 살아 있으면 일시 중계 실패 표시만 내리고
+          // 실제 재기동(self-recovery) 알림이나 중복 PUT을 내지 않는다.
+          if (relayDisconnected) {
+            relayDisconnected = false;
+          }
           return;
         }
+
         const previousOrigin = activeOrigin;
         const originChanged = previousOrigin !== null && previousOrigin !== home.origin;
-        const instanceChanged =
+        const processRestarted =
           sawHomeAbsent ||
-          relayDisconnected ||
           originChanged ||
           (lastPublishedOrigin !== null && lastPublishedOrigin !== home.origin) ||
           (lastPublishedToken !== null && lastPublishedToken !== home.token);
+
+        if (processRestarted) {
+          resetFailureBackoff();
+        } else if (isInFailureBackoffFor(home.origin, home.token)) {
+          activeOrigin = home.origin;
+          return;
+        }
+
+        const wasRelayDisconnected = relayDisconnected;
         activeOrigin = home.origin;
         sawHomeAbsent = false;
-        if (instanceChanged) {
+        if (processRestarted) {
           await deps.onHomeInstanceChanged({ origin: home.origin, originChanged });
         }
-        await runPublish(home.origin, instanceChanged ? "managed-home-changed" : "managed-home-proven");
+        const reason = processRestarted
+          ? "managed-home-restarted"
+          : wasRelayDisconnected
+            ? "relay-recovered"
+            : "managed-home-proven";
+        await runPublish(home.origin, reason, home.token);
       });
     },
 
@@ -174,8 +257,21 @@ export function createHomeShellRepublisher(deps: HomeShellRepublisherDeps): Home
         if (activeOrigin !== null && origin !== activeOrigin) return;
         const needsPublish = relayDisconnected || lastPublishedOrigin !== origin;
         if (!needsPublish) return;
+        if (!relayDisconnected && isInFailureBackoffFor(origin, null)) return;
+        const previousPublishedOrigin = lastPublishedOrigin;
+        const previousPublishedToken = lastPublishedToken;
         activeOrigin = origin;
-        await runPublish(origin, "relay-event-stream-opened");
+        const result = await runPublish(origin, "relay-event-stream-reopened");
+        if (
+          !disposed &&
+          result.outcome === "accepted" &&
+          previousPublishedOrigin === origin &&
+          previousPublishedToken !== null &&
+          result.token !== null &&
+          result.token !== previousPublishedToken
+        ) {
+          await deps.onHomeInstanceChanged({ origin, originChanged: false });
+        }
         // 같은 포트로 새 콘솔이 떴더라도 browserHost·computerUseHost가 새 락 토큰을 바로 잡도록 재조회를 예약한다.
         scheduleReconcile();
       });
