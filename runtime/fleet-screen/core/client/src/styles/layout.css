@@ -29,8 +29,16 @@
   contain: layout;
 }
 
+/* 팝업 층 전용 쌓임 문맥 — `.console-shell` 안의 전체 화면·부유 창·서브메뉴(<= 91)가
+   포털된 시트(51)·선택 팝업(60)·대화상자(35~105)를 덮지 못하게 격리하되,
+   업데이트 화면(95)·teardown 커튼(130) 아래는 그대로 유지한다.
+   빈 영역은 `pointer-events: none`으로 아래 `.console-shell`로 통과시키고,
+   `<PopupPortal>`(`.fc-popup-slot`)과 라이트박스가 필요한 층만 `pointer-events: auto`를 되살린다. */
 .console-area-popup-root {
-  display: contents;
+  position: absolute;
+  inset: 0;
+  z-index: 92;
+  pointer-events: none;
 }
 
 /* 브라우저 칸이 열려 있을 때 콘솔 최소 폭 600px를 지키고(창이 좁아지면 칸부터 줄어듦),
