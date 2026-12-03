@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
-import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
 import { readConsoleReleaseTagOverride } from "@fleet-console/protocol/release";
 
 import { autoUpdater } from "electron-updater";
@@ -76,6 +76,7 @@ import { createConnectionRelay } from "./connection-relay.js";
 import { createConnectionSocketRelay } from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
+import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
 import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
 import { createOwnScreenController, toBridgeAppUpdateState, toBridgeConnectionRecords } from "./own-screen-controller.js";
@@ -114,10 +115,6 @@ import { resolveInitialWindow, trackWindowState } from "./window-state.js";
 type RuntimeProgress = (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>;
 
 const PACKAGE_NAME = "@dotobokuri/fleet-console";
-// Console 계약의 경로 리터럴 — 다른 동기화기와 같은 방식으로 여기서 선언한다(Console 내부를 import하지 않는다).
-const DESKTOP_SHELL_PATH = "/api/v1/desktop/shell";
-/** 이 셸이 해석하는 Console 신호(window-policy의 local-fonts 항해). Console 계약의 리터럴을 여기서 선언한다. */
-const DESKTOP_SHELL_CAPABILITIES = ["local-fonts", DESKTOP_BROWSER_SURFACE_CAPABILITY, DESKTOP_BROWSER_VIEWER_CAPABILITY, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY];
 const DESKTOP_BROWSER_CHROME_PROFILES = "Fleet.chromeProfiles";
 const DESKTOP_BROWSER_IMPORT_COOKIES = "Fleet.importChromeCookies";
 /** 세션 파티션 이름은 콘솔이 짓는다 — 뷰와 같은 모양만 받아 임의 세션에 쿠키가 들어가지 않게 한다. */
@@ -912,10 +909,11 @@ async function boot(): Promise<void> {
       logger.info("legacy-cookie-migration failed unexpectedly; continuing startup");
     }
     const ownScreenSession = session.fromPartition(DESKTOP_SCREEN_PARTITION);
+    const ownScreenUserAgent = `FleetDesktop Electron/${process.versions.electron}`;
     let ownScreenHomeRepublisher: HomeShellRepublisher | null = null;
     const ownScreenRelay = createConnectionRelay({
       registry: ownScreenRegistry,
-      userAgent: `FleetDesktop Electron/${process.versions.electron}`,
+      userAgent: ownScreenUserAgent,
       resolveProxy: (url) => ownScreenSession.resolveProxy(url),
       onHomeRelayEvent: (event) => {
         if (event.kind === "disconnected") {
@@ -924,6 +922,15 @@ async function boot(): Promise<void> {
           void ownScreenHomeRepublisher?.onHomeEventStreamOpened(event.origin);
         }
       },
+      log: (message) => logger.info(message),
+    });
+    const ownScreenRemoteShellPublisher = createRemoteShellPublisher({
+      registry: ownScreenRegistry,
+      relayHandler: ownScreenRelay.handler,
+      getHomeOrigin: () => localConsoleOrigin,
+      appVersion: app.getVersion(),
+      capabilities: DESKTOP_SHELL_CAPABILITIES,
+      userAgent: ownScreenUserAgent,
       log: (message) => logger.info(message),
     });
     let ownScreenMainWindowId = "main";
@@ -1019,7 +1026,24 @@ async function boot(): Promise<void> {
       isSelfOrigin: createHomeSelfOriginChecker(() => localConsoleOrigin),
       confirmApproval: confirmOwnScreenRemoteApproval,
       deviceName: os.hostname(),
+      onJoined: async (id, reason) => {
+        await ownScreenRemoteShellPublisher.onJoined(id, reason);
+      },
+      onBeforeForget: (connection, cookieHeader) => {
+        ownScreenRemoteShellPublisher.clearOnForget(
+          connection.id,
+          connection.origin && connection.fingerprint
+            ? {
+              origin: connection.origin,
+              fingerprint: connection.fingerprint,
+              closed: connection.closed,
+              cookieHeader,
+            }
+            : null,
+        );
+      },
       onConnectionTeardown: (id) => {
+        ownScreenRemoteShellPublisher.stopConnection(id);
         ownScreenSocketRelay.closeForConnection(id);
         ownScreenChrome?.closeConnection(id);
       },
@@ -1039,6 +1063,7 @@ async function boot(): Promise<void> {
             : await startHomeConsole();
           const origin = new URL(url).origin;
           localConsoleOrigin = origin;
+          ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
           await followSupervisedConsoleUpdates();
           await syncManagedBrowsers(currentShownConsoleOrigin() ?? origin);
           void publishShellHome(origin);
@@ -1088,6 +1113,7 @@ async function boot(): Promise<void> {
           ownScreenRelay.cancelConnection(HOME_CONNECTION_ID);
         }
         localConsoleOrigin = origin;
+        ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
         ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
         await followSupervisedConsoleUpdates().catch((error: unknown) => {
           logger.error(`own-screen supervised console updates follow failed: ${describeError(error)}`);
@@ -1580,6 +1606,7 @@ async function boot(): Promise<void> {
       ownScreenRelay.dispose();
       ownScreenHomeObserveHook = null;
       ownScreenHomeRepublisher.dispose();
+      ownScreenRemoteShellPublisher.dispose();
       unsubOwnScreenRegistry();
       detachScreenBridge?.();
       detachScreenBridge = null;
@@ -1803,6 +1830,7 @@ async function boot(): Promise<void> {
       dismissEntry: dismissStartupEntry,
       handoffOrigin: (origin) => {
         localConsoleOrigin = origin;
+        ownScreenRemoteShellPublisher.onHomeOriginChanged(origin);
         // 집 Console 기동·채택 결과를 연결 명부·수명 다리·관리 브라우저에 넘긴다.
         ownScreenManagedLifecycle.notifyHomeRecovered(origin, "self-recovery");
         ownScreenController.registerHomeServerConnection({ origin });
