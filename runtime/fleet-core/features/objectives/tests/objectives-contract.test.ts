@@ -115,6 +115,17 @@ const stubEnabledModels = () => vi.stubGlobal("fetch", async (url: string) => St
     ] })
   : new Response("", { status: 404 }));
 
+function toolForAction(tools: readonly ConsoleMcpTool[], action: unknown): ConsoleMcpTool {
+  const tool = tools.find((entry) => typeof action === "string" && entry.actionSchema?.available({ caller: "commodore" }).includes(action));
+  if (!tool) throw new Error(`No advertised board tool for ${action}`);
+  return tool;
+}
+
+/** 여러 묶음을 오가는 계약은 실제 광고 목록에서 그 동작을 가진 도구를 부른다. */
+function boardCalls(tools: readonly ConsoleMcpTool[]): Pick<ConsoleMcpTool, "execute"> {
+  return { execute: (args, context) => toolForAction(tools, (args as { action: unknown }).action).execute(args, context) };
+}
+
 function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null }) {
   // 실제 파일 저장소는 심볼릭 링크 경로를 거절한다 — macOS 의 /var 같은 임시 경로도 실경로로 고정한다.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objectives-")));
@@ -607,6 +618,11 @@ describe("Objectives contract", () => {
     const withMember = { ...replanned, members: [{ id: "m1", sessionName: "m1-session" } as (typeof replanned.members)[number]] };
     expect(criteriaSettleAdvice(withMember, (key) => (key === "m1" ? null : quiet()))).toMatchObject({ group: "unknown", next: null });
     expect(criteriaSettleAdvice({ ...replanned, removed: { at: 1 } as never }, quiet)).toMatchObject({ next: null, state: "removed" });
+    h.activity.set(id, "idle");
+    const pending = launch.planApplied(id, { criteria: [{ text: "One more criterion" }] });
+    const review = createCommodoreBoardTools(h.ctx, store, launch, "c1").find((tool) => tool.name === "objective_review")!;
+    const rejected = await review.execute({ action: "criteria_reject", objectiveId: id, proposalId: pending.criteriaProposals[0]!.id }, { cwd: h.workspace });
+    expect(rejected).toMatchObject({ structuredContent: { ok: true, hint: expect.stringContaining("Call objective_run with action plan") } });
     launch.dispose(); h.launch.dispose();
   });
 
@@ -620,7 +636,7 @@ describe("Objectives contract", () => {
     store.criterionMet(id, store.find(id)!.criteria[0]!.id, "evidence");
     store.handOff(id, { by: "commander", retrospective: { wentWell: [{ point: "p", because: "b" }], fellShort: [{ point: "p", ifOnly: "i" }] } });
     expect(store.find(id)).toMatchObject({ awaitingReview: true, planning: false });
-    const board = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
+    const board = boardCalls(createCommodoreBoardTools(ctx, store, launch, "c1"));
     const asBoard = async (args: Record<string, unknown>) => (await board.execute(args, { cwd: h.workspace }) as { structuredContent: Record<string, unknown> }).structuredContent;
     // 보드 감시는 사람이 답한 넘김과 새 계획의 개시 대기를 같은 보드에서 듣는다.
     const wakes: { code: string; input?: { detail?: string; objectiveId?: string } }[] = [];
@@ -1448,8 +1464,9 @@ describe("Objectives contract", () => {
       previewPurge: (id: string) => ({ targetId: id, objectiveIds: [id], revision }),
       purge,
     });
-    const commodore = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
-    const board = async (args: Record<string, unknown>, tool = commodore) => {
+    const commodore = createCommodoreBoardTools(ctx, store, launch, "c1");
+    const board = async (args: Record<string, unknown>, tools = commodore) => {
+      const tool = toolForAction(tools, args.action);
       const parsed = tool.actionSchema!.parse(args);
       expect(parsed.ok).toBe(true);
       if (!parsed.ok) throw new Error("action gate rejected archive input");
@@ -1463,7 +1480,7 @@ describe("Objectives contract", () => {
     expect(await board({ action: "purge", objectiveIds: [started.id, live.id, waiting.id, "missing"] })).toMatchObject({ error: "tidy_refused", refusals: [
       { objectiveId: live.id, reason: "not_archived" }, { objectiveId: waiting.id, reason: "not_archived" }, { objectiveId: "missing", reason: "unknown_objective" },
     ] });
-    expect(await board({ action: "purge", objectiveIds: [started.id] }, createCommodoreBoardTools(ctx, store, launch, "t2")[0]!)).toMatchObject({ error: "tidy_refused", refusals: [{ objectiveId: started.id, reason: "other_theater" }] });
+    expect(await board({ action: "purge", objectiveIds: [started.id] }, createCommodoreBoardTools(ctx, store, launch, "t2"))).toMatchObject({ error: "tidy_refused", refusals: [{ objectiveId: started.id, reason: "other_theater" }] });
     expect((await use({ action: "purge", objectiveIds: [caller.id] })).structuredContent).toMatchObject({ error: "tidy_refused", refusals: [{ objectiveId: caller.id, reason: "own_objective" }] });
     expect(purge).not.toHaveBeenCalled();
     const pendingPreview = vi.spyOn(ctx.objectiveRecords, "previewPurge").mockImplementation((id) => {
@@ -1777,7 +1794,7 @@ describe("Objectives contract", () => {
     expect((await call("search", { query: "pelican" })).structuredContent.error).toBe("not_participant");
     expect((await call("search", { query: "pelican" }, "not-a-session")).structuredContent.error).toBe("not_participant");
     const commodoreSearch = async (commodoreId: string) => {
-      const tool = createCommodoreBoardTools(ctx, store, launch, commodoreId)[0]!;
+      const tool = createCommodoreBoardTools(ctx, store, launch, commodoreId).find((tool) => tool.name === "objective_view")!;
       const parsed = tool.actionSchema!.parse({ action: "search", query: "pelican" });
       if (!parsed.ok) throw new Error("search refused by the action gate");
       return ((await tool.execute(parsed.call, { cwd: workspace })) as { structuredContent: Record<string, unknown> }).structuredContent;
@@ -1797,7 +1814,7 @@ describe("Objectives contract", () => {
     const member = store.find(commander)!.members[0]!.id;
     const missionId = store.find(commander)!.missions[0]!.id;
     expect(createObjectiveMcpTools(ctx, store, launch).some((tool) => tool.name === "request_decision" || tool.name === "withdraw_decision_request")).toBe(false);
-    const board = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
+    const board = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_consult")!;
     const rejectedTopic = await board.execute({ action: "decision_update", objectiveId: commander, topic: "Alias removed", answer: "No" }, { cwd: workspace }) as { isError?: boolean; structuredContent: Record<string, unknown> };
     expect(rejectedTopic.isError).toBe(true);
     const added = await board.execute({ action: "decision_update", objectiveId: commander, header: "Publishing", question: "How far should publishing go?", answer: "Open the PR", why: "The brief stops at a PR", missionId, memberId: member }, { cwd: workspace }) as { isError?: boolean; structuredContent: Record<string, unknown> };
@@ -2174,7 +2191,7 @@ describe("Objectives contract", () => {
     const durable = createObjectiveStore({ storage: persistence.board, dirOf: () => objectivesDir, objectiveRecords: objectiveRecordsHost, emit: () => undefined });
     const durableLaunch = createLaunchService(ctx, durable);
     launchServices.push(durableLaunch);
-    const tool = createCommodoreBoardTools(ctx, durable, durableLaunch, "c1")[0]!;
+    const tool = createCommodoreBoardTools(ctx, durable, durableLaunch, "c1").find((tool) => tool.name === "objective_manage")!;
     const merged = await tool.execute({ action: "merge", into, from: [targetId] }, { cwd: workspace }) as { structuredContent: Record<string, unknown> };
     expect(merged.structuredContent).toMatchObject({ ok: true, objectiveId: into, merged: [targetId] });
     expect(durable.find(source.id)!.followupBatches[0]!.items[0]!.state).toBe("deleted");
@@ -2215,8 +2232,8 @@ describe("Objectives contract", () => {
       }
       return new Response("", { status: 404 });
     });
-    const [commodore] = createCommodoreBoardTools(ctx, store, launch, "c1");
-    const call = async (args: Record<string, unknown>) => commodore!.execute(args, { cwd: workspace }) as Promise<{ structuredContent: Record<string, unknown> }>;
+    const commodore = boardCalls(createCommodoreBoardTools(ctx, store, launch, "c1"));
+    const call = async (args: Record<string, unknown>) => commodore.execute(args, { cwd: workspace }) as Promise<{ structuredContent: Record<string, unknown> }>;
     const created = await call({ action: "add", theaterId: "t1", title: "Stale" });
     expect(created.structuredContent).toMatchObject({ ok: true });
     expect(created.structuredContent).not.toHaveProperty("notice");
@@ -2234,8 +2251,8 @@ describe("Objectives contract", () => {
     const reloaded = createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => undefined });
     const relaunch = createLaunchService(ctx, reloaded, { commodoreCommander: () => configured, commodoreSession: () => running, commodoreCoordinates: () => coordinates });
     launchServices.push(relaunch);
-    const [reloadedTool] = createCommodoreBoardTools(ctx, reloaded, relaunch, "c1");
-    const again = async (args: Record<string, unknown>) => reloadedTool!.execute(args, { cwd: workspace }) as Promise<{ structuredContent: Record<string, unknown> }>;
+    const reloadedTool = boardCalls(createCommodoreBoardTools(ctx, reloaded, relaunch, "c1"));
+    const again = async (args: Record<string, unknown>) => reloadedTool.execute(args, { cwd: workspace }) as Promise<{ structuredContent: Record<string, unknown> }>;
     expect(reloaded.pending(id)).not.toHaveProperty("model");
     expect(reloaded.find(id)!.commander).not.toHaveProperty("model");
     const refused = await again({ action: "plan", objectiveId: id });
@@ -2252,7 +2269,7 @@ describe("Objectives contract", () => {
       models: enabled.models,
       hint: "Choose one of the supplied models.",
     });
-    expect((await again({ action: "edit", objectiveId: id, commanderModel: "xai--grok-4.7" })).structuredContent).toMatchObject({ error: "not_started", hint: "No Commander session yet; use plan or commence for initial model selection." });
+    expect((await again({ action: "edit", objectiveId: id, commanderModel: "xai--grok-4.7" })).structuredContent).toMatchObject({ error: "not_started", hint: "No Commander session yet; use objective_run with action plan or commence for initial model selection." });
     expect((await again({ action: "edit", objectiveId: id, title: "Renamed pending" })).structuredContent).toMatchObject({ ok: true, stored: { title: "Renamed pending" } });
     expect(reloaded.pending(id)).not.toHaveProperty("model");
     expect(objectiveRecords.has(id)).toBe(false);
@@ -2267,7 +2284,7 @@ describe("Objectives contract", () => {
     surfaces.set(id, "terminal");
     activity.set(id, "dormant");
     expect((await again({ action: "edit", objectiveId: id, commanderModel: "opus[1m]", commanderEffort: "high" })).structuredContent).toMatchObject({ ok: true, stored: { commanderModel: "opus[1m]" } });
-    expect((await again({ action: "plan", objectiveId: id, commanderModel: "sonnet[1m]" })).structuredContent).toMatchObject({ ok: true, notice: "Model/effort ignored: the Commander already has a session. Change them through edit." });
+    expect((await again({ action: "plan", objectiveId: id, commanderModel: "sonnet[1m]" })).structuredContent).toMatchObject({ ok: true, notice: "Model/effort ignored: the Commander already has a session. Use objective_manage with action edit." });
     expect(objectiveRecords.get(id)!.session).toMatchObject({ model: "opus[1m]" });
     surfaces.delete(id);
     activity.set(id, "running");
@@ -2394,8 +2411,14 @@ describe("Objectives contract", () => {
       return found;
     });
     const firstImage = image();
-    const [commodore] = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments) as [ConsoleMcpTool];
-    // 사령관 묶음은 보드 한 도구 — 두 화면의 action 을 그대로 받는다.
+    const boardTools = createCommodoreBoardTools(ctx, store, launch, "c1", readAttachments);
+    const commodore = boardCalls(boardTools);
+    const run = boardTools.find((tool) => tool.name === "objective_run")!;
+    expect(boardTools.map((tool) => tool.name).sort()).toEqual(["objective_consult", "objective_manage", "objective_review", "objective_run", "objective_view"]);
+    const actions = boardTools.flatMap((tool) => tool.actionSchema!.available({ caller: "commodore" }));
+    expect(actions).toHaveLength(30);
+    expect(new Set(actions).size).toBe(30);
+    for (const { name, description, inputSchema } of boardTools) expect(JSON.stringify({ name, description, inputSchema }).length).toBeLessThan(2574);
     const board = async (args: Record<string, unknown>) => {
       const result = await commodore.execute(args, { cwd: workspace }) as { isError: boolean; structuredContent: Record<string, unknown> };
       expect(result.isError).toBe(false);
@@ -2454,15 +2477,15 @@ describe("Objectives contract", () => {
     const attachmentRefusal = async (args: Record<string, unknown>, tool = commodore) => ((await tool.execute(args, { cwd: workspace })) as { structuredContent: { error: string } }).structuredContent.error;
     const beforeAttachments = JSON.stringify(store.find(id));
     const beforeFiles = fs.readdirSync(path.join(objectivesDir, id, "attachments"));
-    const edit = { action: "edit_brief", objectiveId: id, brief: "Must not replace the brief" };
+    const edit = { action: "edit", objectiveId: id, brief: "Must not replace the brief" };
     expect(await attachmentRefusal({ ...edit, attachmentIds: [firstImage, randomUUID()] })).toBe("attachment_not_available");
     expect(await attachmentRefusal({ ...edit, attachmentIds: [firstImage, firstImage] })).toBe("duplicate_attachment");
     expect(await attachmentRefusal({ ...edit, attachmentIds: ["/etc/passwd"] })).toBe("invalid_arguments");
     expect(await attachmentRefusal({ ...edit, attachmentIds: [image(Buffer.from("not an image"))] })).toBe("attachment_unsupported");
     expect(await attachmentRefusal({ ...edit, attachmentIds: [image(Buffer.alloc(10 * 1024 * 1024 + 1))] })).toBe("attachment_too_large");
     expect(await attachmentRefusal({ ...edit, attachmentIds: Array.from({ length: 18 }, () => image()) })).toBe("too_many_attachments");
-    expect(await attachmentRefusal({ ...edit, attachmentIds: [firstImage] }, createCommodoreBoardTools(ctx, store, launch, "t2", readAttachments)[0]!)).toBe("other_theater");
-    expect(await attachmentRefusal({ ...edit, attachmentIds: [firstImage] }, consoleDetail)).toBe("objectiveRecord_caller_required");
+    expect(await attachmentRefusal({ ...edit, attachmentIds: [firstImage] }, createCommodoreBoardTools(ctx, store, launch, "t2", readAttachments).find((tool) => tool.name === "objective_manage")!)).toBe("other_theater");
+    expect(await attachmentRefusal({ ...edit, action: "edit_brief", attachmentIds: [firstImage] }, consoleDetail)).toBe("objectiveRecord_caller_required");
     // 이진들이 쓰인 뒤 레코드 교체가 실패해도 옛 브리핑·첨부·귀속은 그대로이고 새 이진은 남지 않는다.
     const rename = fs.renameSync;
     const failedWrite = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
@@ -2532,7 +2555,7 @@ describe("Objectives contract", () => {
     expect((await board({ action: "list", view: "inbox" })).objectives).toContainEqual(expect.objectContaining({ id, reasons: ["criteria"] }));
     expect(beforeStart.criteriaProposals).toHaveLength(2);
     // 승인 응답은 그룹 활동과 재개 action·이유를 싣는다 — 쉬는 그룹의 처음 계획은 commence 를 안내받는다.
-    expect(await board({ action: "criteria_approve", objectiveId: id, proposalId: "all" })).toMatchObject({ ok: true, group: "idle", next: "commence", hint: expect.stringContaining("Call commence") });
+    expect(await board({ action: "criteria_approve", objectiveId: id, proposalId: "all" })).toMatchObject({ ok: true, group: "idle", next: "commence", hint: expect.stringContaining("Call objective_run with action commence") });
     const priorNote = store.find(id)!.note;
     expect(await board({ action: "edit", objectiveId: id, brief: "b".repeat(700) })).toMatchObject({ stored: { brief: `${"b".repeat(300)}…(700 chars)…${"b".repeat(300)}` } });
     await board({ action: "edit", objectiveId: id, brief: priorNote });
@@ -2541,19 +2564,19 @@ describe("Objectives contract", () => {
     // 바깥 손은 목표의 행위와 제목·브리핑만 쓴다 — 임무·기준·구성원 모델은 사령관에게도 Objective 에게도 없고, 보드는 그대로다.
     const lineupBefore = JSON.stringify([store.find(id)!.missions, store.find(id)!.criteria, store.find(id)!.members]);
     for (const write of [{ action: "mission_add", text: "outer" }, { action: "criterion_add", text: "outer" }, { action: "member", memberId: workerId, launch: { mode: "model", model: "opus[1m]" } }]) {
-      expect(await refusal(commodore, { objectiveId: id, ...write })).toBe("invalid_arguments");
+      expect(await refusal(run, { objectiveId: id, ...write })).toBe("invalid_arguments");
       expect(await refusal(consoleDetail, { objectiveId: id, ...write }, "outsider")).toBe("invalid_arguments");
     }
     expect(JSON.stringify([store.find(id)!.missions, store.find(id)!.criteria, store.find(id)!.members])).toBe(lineupBefore);
     // 지휘관에게 건네는 말은 짧은 첨언이다.
     expect(await refusal(commodore, { action: "steer", objectiveId: id, context: "x".repeat(MAX_REMARK + 1) })).toBe("invalid_arguments");
     // 사령관도 같은 위치 계약을 쓴다. 다른 Theater의 목표는 보관·삭제·복원하지 못한다.
-    expect(await refusal(createCommodoreBoardTools(ctx, store, launch, "t2")[0]!, { action: "remove", objectiveIds: [personal] })).toBe("other_theater");
+    expect(await refusal(createCommodoreBoardTools(ctx, store, launch, "t2").find((tool) => tool.name === "objective_manage")!, { action: "remove", objectiveIds: [personal] })).toBe("other_theater");
     expect(await board({ action: "archive", objectiveIds: [personal], reason: "duplicate" })).toMatchObject({ removed: [personal], archived: [personal], deleted: [] });
     expect(store.find(personal)).toMatchObject({ archived: true, hasSession: true });
     expect(await board({ action: "restore", objectiveIds: [personal] })).toMatchObject({ restored: [personal] });
     expect(store.find(personal)).toMatchObject({ archived: false, hasSession: true });
-    expect(await refusal(createCommodoreBoardTools(ctx, store, launch, "t2")[0]!, { action: "read", objectiveId: id })).toBe("other_theater");
+    expect(await refusal(createCommodoreBoardTools(ctx, store, launch, "t2").find((tool) => tool.name === "objective_view")!, { action: "read", objectiveId: id })).toBe("other_theater");
     // 사령관은 사람 메시지 없이 완료 목표를 보관한다. 미기동 완료 목표도 삭제하지 않고 완료 기록과 함께 보관한다.
     const completed = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Completed before launch", groupId: null });
     await launch.complete(completed.id);
@@ -2726,7 +2749,8 @@ describe("Objectives contract", () => {
     expect(await refusal(commodore, { action: "followup_discard", objectiveId: id, followups: [{ id: stray, rev: strayRev }] })).toBe("not_in_review");
     expect(await refusal(commodore, { action: "hand_to_person", objectiveId: id, target: "followup", reason: "Too early" })).toBe("not_in_review");
     // 사령관의 첨언은 steer 다. message 는 사령관에게 광고되지 않고, 다른 action 에 붙인 context 는 steer 가 받는다고 말한다.
-    expect(await refusal(commodore, { action: "message", objectiveId: id, text: "Re-read the board" })).toBe("permission_required");
+    expect(await refusal(run, { action: "message", objectiveId: id, text: "Re-read the board" })).toBe("invalid_arguments");
+    expect(await refusal(run, { action: "purge", objectiveIds: [id] })).toBe("invalid_arguments");
     const misdirected = await commodore.execute({ action: "stop", objectiveId: id, context: "Re-read the board" }, { cwd: workspace }) as { structuredContent: Record<string, unknown> };
     expect(misdirected.structuredContent).toEqual({ error: "invalid_arguments", issues: [{ path: [], code: "unrecognized_keys", keys: ["context"], acceptedBy: { context: expect.arrayContaining(["steer"]) } }] });
     for (const title of ["Review pick", "Done pick"]) await command("followup", { add: { title, summary: "Follow up", userImpact: "Improved output", fromMission: missionId, brief: "Continue improvement", evidence: [{ kind: "command", text: "verification" }] } }, id);
@@ -2763,7 +2787,7 @@ describe("Objectives contract", () => {
       nextId = completed.followupBatches[1]!.items[0]!.objectiveId;
     });
     const restarted = restart();
-    const replay = createCommodoreBoardTools(ctx, restarted.store, restarted.launch, "c1")[0]!;
+    const replay = createCommodoreBoardTools(ctx, restarted.store, restarted.launch, "c1").find((tool) => tool.name === "objective_review")!;
     expect((await replay.execute(completeSelection, { cwd: workspace }) as { structuredContent: unknown }).structuredContent).toMatchObject({ ok: true });
     expect(restarted.store.find(id)!.followupBatches).toHaveLength(2);
     expect(restarted.store.list("c1").filter((entry) => entry.origin?.candidateId === candidate.id).map((entry) => entry.id)).toEqual([nextId]);
@@ -2881,9 +2905,9 @@ describe("Objectives contract", () => {
       error_details: "The backend is temporarily overloaded. Please retry.",
       last_assistant_message: "API Error: 529 The backend is temporarily overloaded. Please retry. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:49188).",
     };
-    const board = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
+    const board = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_view")!;
     const failureRows = async () => {
-      const result = await board.execute({ action: "inbox" }, { cwd: workspace }) as { isError: boolean; structuredContent: { objectives: { id: string; reasons: string[] }[] } };
+      const result = await board.execute({ action: "list", view: "inbox" }, { cwd: workspace }) as { isError: boolean; structuredContent: { objectives: { id: string; reasons: string[] }[] } };
       expect(result.isError).toBe(false);
       return result.structuredContent.objectives.filter((row) => row.id === id && row.reasons.includes("member-failed"));
     };
@@ -2970,15 +2994,15 @@ describe("Objectives contract", () => {
       // 한 행의 오류 원문만으로 예산을 넘겨도 식별자·상태·상세 입구를 잃지 않고 다음 페이지로 간다.
       h.add("inbox-after");
       store.adopt("inbox-after", {});
-      const compactInbox = await board.execute({ action: "inbox", limit: 1 }, { cwd: workspace }) as { content: { text: string }[]; structuredContent: { total: number; nextOffset: number | null; objectives: unknown[] } };
+      const compactInbox = await board.execute({ action: "list", view: "inbox", limit: 1 }, { cwd: workspace }) as { content: { text: string }[]; structuredContent: { total: number; nextOffset: number | null; objectives: unknown[] } };
       expect(compactInbox.structuredContent.total).toBe(2);
       expect(compactInbox.structuredContent.nextOffset).toBe(1);
-      const following = await board.execute({ action: "inbox", offset: 1 }, { cwd: workspace }) as { structuredContent: { nextOffset: number | null; objectives: { id: string }[] } };
+      const following = await board.execute({ action: "list", view: "inbox", offset: 1 }, { cwd: workspace }) as { structuredContent: { nextOffset: number | null; objectives: { id: string }[] } };
       expect(following.structuredContent.objectives.map((row) => row.id)).toEqual(["inbox-after"]);
       expect(following.structuredContent.nextOffset).toBeNull();
       expect(Buffer.byteLength(compactInbox.content[0]!.text, "utf8")).toBeLessThanOrEqual(8_000);
       expect.soft(compactInbox.structuredContent.objectives).toContainEqual(expect.objectContaining({ id, rowTruncated: true, failedMembers: 1, reasons: ["member-failed"] }));
-      const detail = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
+      const detail = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_view")!;
       let joined = "";
       let offset = 0;
       do {
@@ -3032,7 +3056,7 @@ describe("Objectives contract", () => {
       await vi.advanceTimersByTimeAsync(5_000);
       const restartedMember = () => after.store.find(id)!.members.find((member) => member.id === memberId);
       const restartedRows = async () => {
-        const result = await createCommodoreBoardTools(ctx, after.store, after.launch, "c1")[0]!.execute({ action: "inbox" }, { cwd: workspace }) as { structuredContent: { objectives: { id: string; reasons: string[] }[] } };
+        const result = await createCommodoreBoardTools(ctx, after.store, after.launch, "c1").find((tool) => tool.name === "objective_view")!.execute({ action: "list", view: "inbox" }, { cwd: workspace }) as { structuredContent: { objectives: { id: string; reasons: string[] }[] } };
         return result.structuredContent.objectives.filter((row) => row.id === id && row.reasons.includes("member-failed"));
       };
       expect(restartedMember()).toMatchObject({ failure: { ...compaction, consecutiveFailures: 1, acknowledged: true } });
@@ -3603,7 +3627,7 @@ describe("Objectives contract", () => {
     const { store, launch, call, ctx, sent, savedObjective } = h;
     const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Consult", groupId: null, note: "brief", missions: [{ text: "keep the brief" }] });
     const missionId = store.find(objective.id)!.missions[0]!.id;
-    const boardForDecision = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
+    const boardForDecision = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_consult")!;
     await boardForDecision.execute({ action: "decision_update", objectiveId: objective.id, question: "Keep the brief?", answer: "Yes" }, { cwd: h.workspace });
     const before = store.find(objective.id)!;
     const asked = await call("consult_ask", { question: "What did the person already require?", missionId }, objective.id);
@@ -3616,8 +3640,8 @@ describe("Objectives contract", () => {
     const member = store.memberAdd(objective.id, { role: "reader", launch: SONNET }, "human").members.at(-1)!;
     expect((await call("consult_ask", { question: "again" }, member.id)).structuredContent.error).toBe("not_participant");
     expect(createMemberMcpTools(ctx, store, launch).some((tool) => tool.name === "consult_ask")).toBe(false);
-    const board = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
-    const outsider = createCommodoreBoardTools(ctx, store, launch, "t2")[0]!;
+    const board = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_consult")!;
+    const outsider = createCommodoreBoardTools(ctx, store, launch, "t2").find((tool) => tool.name === "objective_consult")!;
     const sentBefore = sent.length;
     const answer = "Existing requirement: keep the brief. Source: the person, 2026-11-08.";
     const asRecord = async (tool: ConsoleMcpTool, args: Record<string, unknown>) => (await tool.execute(args, { cwd: h.workspace })) as { structuredContent: Record<string, unknown> };
@@ -3655,7 +3679,7 @@ describe("Objectives contract", () => {
     activity.set(objective.id, "awaiting");
     const asked = await call("consult_ask", { question: "Which constraint still holds?" }, objective.id);
     const consultId = asked.structuredContent.consultId as string;
-    const board = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
+    const board = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_consult")!;
     const before = sent.length;
     await board.execute({ action: "consult_answer", objectiveId: objective.id, consultId, answer: "The brief still holds. Source: the person." }, { cwd: h.workspace });
     expect(sent.length).toBe(before);
@@ -3763,7 +3787,7 @@ describe("Objectives contract", () => {
       const asked = await call("consult_ask", { question: "Retry after busy?" }, objective.id);
       const consultId = asked.structuredContent.consultId as string;
       hostFault.duringSend = () => { activity.set(objective.id, "awaiting"); };
-      const board = createCommodoreBoardTools(ctx, store, launch, "c1")[0]!;
+      const board = createCommodoreBoardTools(ctx, store, launch, "c1").find((tool) => tool.name === "objective_consult")!;
       const before = sent.length;
       await board.execute({ action: "consult_answer", objectiveId: objective.id, consultId, answer: "The brief still holds." }, { cwd: h.workspace });
       expect(sent.length).toBe(before);
@@ -3852,9 +3876,10 @@ describe("Objectives contract", () => {
   it("caps objective tool titles at 20 code points with a short hint while keeping human patch limit at 120", async () => {
     const { ctx, store, launch, add, route, workspace, consoleTool, consoleDetail } = harness();
     const caller = add("title-caller", { title: "Title caller" });
-    const [commodore] = createCommodoreBoardTools(ctx, store, launch, "c1") as [ConsoleMcpTool];
+    const catalog = createCommodoreBoardTools(ctx, store, launch, "c1");
+    const commodore = boardCalls(catalog);
     // 광고 스키마를 통과한 20자(서로게이트 쌍 포함)는 허용되고, 21자는 실행 거절에서 안내 힌트와 함께 막힌다.
-    const advertised = z.fromJSONSchema(commodore.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
+    const advertised = z.fromJSONSchema(toolForAction(catalog, "add").inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
     const exact20 = "console-e2e 이웃 탐지 격리";
     const emoji20 = "😀".repeat(MAX_TOOL_TITLE);
     const over21 = `${exact20}!`;

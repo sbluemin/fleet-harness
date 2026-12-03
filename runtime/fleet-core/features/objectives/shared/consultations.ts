@@ -2,8 +2,6 @@
 
 export const CONSULT_ASK_DESCRIPTION = "Ask your Commodore for context, advice, or a decision beyond your authority. Returns an id; replies arrive asynchronously on the board. Decisions are recorded separately. Consultations do not hold the objective, grant approval, delegate work, or change requirements, permissions, or holds.";
 
-export const CONSULT_ANSWER_DESCRIPTION = "Reply with context or advice for the Commander's judgment, or omit answer for \"No additional advice.\" Distinguish your opinion from existing requirements; cite the original source of any person's requirement you relay. This reply grants no approval, delegates no work, and changes no requirements, permissions, or holds; use decision_update for board decisions.";
-
 export const CONSULT_ANSWER_OMIT = "Reply with context or advice for the Commander's judgment, or omit answer for \"No additional advice.\"";
 
 export const CONSULT_ANSWER_SOURCE = "Distinguish your opinion from existing requirements; cite the original source of any person's requirement you relay.";

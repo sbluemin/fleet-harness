@@ -1,5 +1,4 @@
 import type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
-import { commodoreSessionToolName } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 export type { CommodoreAttachmentReader, CommodorePersonMessageReader } from "../shared/commodore-board.js";
 import { type ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import { type ConsoleUseCallTarget, type ConsoleMcpTool, inputIssues } from "../../execution/shared/tools.js";
@@ -13,7 +12,7 @@ import { createModelCatalog } from "./catalog.js";
 import { createObjectiveActions } from "./actions.js";
 import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
-import { CONSULT_ANSWER_DESCRIPTION, CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
+import { CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
 import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
 import { followupSelectionSchema, objectiveRequestSourceSchema, patchObjectiveSchema } from "./schemas/types.js";
 import { createBoardViews, refuse, roleIn, storedText, text } from "./views.js";
@@ -23,7 +22,7 @@ import { searchInputShape, searchObjectives } from "./search.js";
 /**
  * 바깥 루프의 보드 자료 도구. `console_objectives` 는 목표 목록(그룹·확인 필요·진행 중·이력·모델, 추가·정리)을,
  * `console_objectives_detail` 은 목표 하나의 자료(읽기·증거, 사람의 행위)를 다룬다. `console_` 정의는 이 이름을 그대로 쓰고,
- * 사령관 세션은 두 도구의 action 합집합을 `objective` 하나로 `fleet-commodore` 에 싣는다.
+ * 사령관 세션은 두 도구의 action을 성격별 보드 도구로 `fleet-commodore` 에 싣는다.
  * 호출자는 행위의 귀속과 사령관의 Theater 경계만 가른다.
  *
  * 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 임무·달성 기준·구성원(모델 포함)은 지휘관의 구상에서 나오고, 기준은 지휘관의 제안을
@@ -51,7 +50,7 @@ const context = z.string().max(MAX_REMARK).optional().describe("What you judged 
 const commanderModelInput = z.string().trim().min(1).max(128).optional().describe("Initial launch only; omit for routing, else from fleet-ai-gateway models. Ignored if session or person-set; use edit.");
 const commanderEffortInput = z.string().trim().min(1).max(32).optional().describe("Only with commanderModel, from its efforts; omitted uses its default.");
 /** edit 가 세션 없는 목표의 모델·강도를 거절할 때만 붙인다. 전사 읽기의 not_started 와 공유하지 않는다. */
-const NO_COMMANDER_SESSION_HINT = "No Commander session yet; use plan or commence for initial model selection.";
+const NO_COMMANDER_SESSION_HINT = "No Commander session yet; use objective_run with action plan or commence for initial model selection.";
 const offsetPages = "Follow nextOffset with the same view until null; slices restart at 0 if the revision changes.";
 /** 조각 읽기의 위치 — 목표 구역(UTF-16 문자, 8000바이트 예산)과 증거(16000자) 모두 nextOffset 을 따라간다. */
 const sliceOffset = z.number().int().min(0).optional().describe(offsetPages);
@@ -59,34 +58,24 @@ const sliceOffset = z.number().int().min(0).optional().describe(offsetPages);
  * 기준 승인·거절 응답의 hint — 처리 뒤의 사실과 이어서 부를 재개 action 하나만 말한다. 미래의 전달·깨움을 약속하지 않고, 재개 호출이 필요 없다는 말은
  * 이 기준 결정에 한정한다(목표에 다른 판단할 일이 없다는 뜻이 아니다).
  */
-const criteriaSettleHint = (advice: ReturnType<typeof criteriaSettleAdvice>, action: "criteria_approve" | "criteria_reject"): string => {
-  if (advice.next === "commence") return "This planned round awaits commencement. Call commence.";
-  if (advice.next === "steer") return `This criteria ${action === "criteria_reject" ? "rejection" : "decision"} did not wake the idle commander. Call steer to resume it.`;
+const criteriaSettleHint = (advice: ReturnType<typeof criteriaSettleAdvice>, action: "criteria_approve" | "criteria_reject", bound: boolean): string => {
+  const run = bound ? "objective_run" : "console_objectives_detail";
+  if (advice.next === "commence") return `This planned round awaits commencement. Call ${run} with action commence.`;
+  if (advice.next === "steer") return `This criteria ${action === "criteria_reject" ? "rejection" : "decision"} did not wake the idle commander. Call ${run} with action steer to resume it.`;
   switch (advice.state) {
-    case "rejected-plan": return "The rejection did not approve the remaining lineup. Call plan to ask for another plan, or commence if you judge it ready.";
+    case "rejected-plan": return `The rejection did not approve the remaining lineup. Call ${run} with action plan to ask for another plan, or action commence if you judge it ready.`;
     case "proposals": return "Criteria proposals remain. Review them before resuming execution.";
     case "held": return "A board item is held for the person; it stays theirs until they answer it or return it to you.";
-    case "review": return "The objective awaits review. steer would clear its met marks, so judge the review first.";
+    case "review": return `The objective awaits review. ${run} with action steer would clear its met marks, so judge the review first.`;
     case "handoff": return "The objective awaits hand-off from the commander; this criteria decision suggests no resume call.";
     case "stopped": return "The objective is stopped. Resume it as its own decision, not as part of this criteria decision.";
     case "awaiting": return "The group is blocked on a permission or input prompt; this criteria decision does not clear it.";
-    case "unknown": return "Group activity cannot be observed. Read the board before resuming.";
+    case "unknown": return `Group activity cannot be observed. Call ${bound ? "objective_view" : "console_objectives_detail"} with action read before resuming.`;
     case "planning": return "The current plan has no lineup ready to commence; this criteria decision suggests no resume call.";
     case "done": return "The objective is done; a criteria decision does not reopen it.";
     case "removed": return "The objective was removed; a criteria decision does not restore it.";
     default: return "No additional resume call is needed for this criteria decision.";
   }
-};
-/** 거절의 뜻은 거절 응답에 싣는다 — 도구 설명에 미리 싣지 않는다. */
-const HINTS: Readonly<Record<string, string>> = {
-  own_objective: "An Objective cannot act on an objective it commands or belongs to.",
-  objective_working: "A session is working and the objective waits on nothing; judge it by its results on the board.",
-  budget_exceeded: "Too many calls in 10 minutes; wait before calling again.",
-  followup_changed: "That candidate was revised since you read it; read the board again and name it with its current rev.",
-  held_for_person: "You handed this to the person. It is theirs until they answer it or return it to you; either wakes you.",
-  model_not_in_catalog: "The model is unavailable in the launch catalog; check fleet-ai-gateway models.",
-  model_not_enabled: "That model is off in the person's AI Gateway settings; see fleet-ai-gateway models for enabled choices.",
-  invalid_effort: "Pick one of efforts for that model, or omit commanderEffort.",
 };
 
 const dueDate = patchObjectiveSchema.shape.dueDate.unwrap().describe("YYYY-MM-DD; null clears the due date.");
@@ -101,7 +90,7 @@ const toolTitle = z.string().trim().min(1).superRefine((value, ctx) => {
 const scope = { commodoreId: ids.optional() };
 const rows = { ...scope, groupId: ids.optional(), offset: z.number().int().min(0).optional().describe(offsetPages), limit: z.number().int().min(1).max(100).optional() };
 const tidyIds = z.array(ids).min(1).max(MAX_TIDY_IDS).describe("Objective IDs the action applies to.");
-/** 목록 화면의 action — `console_objectives`와 사령관의 `objective` 가 같은 정의를 쓴다. */
+/** 목록 화면의 action — `console_objectives`와 사령관 보드가 같은 정의를 쓴다. */
 const listActions = {
     groups: { kind: "read", input: z.object(scope) },
     list: { kind: "read", input: z.object({ ...rows, filter: z.enum(["today", "due", "all"]).optional().describe("all adds completed objectives here; archived lists the archive.") }) },
@@ -131,7 +120,7 @@ const followupTarget = { batchId: ids, candidateId: ids };
  * 목표 화면 — 목표의 행위와 제목·브리핑·기한 편집. 임무·달성 기준·구성원은 지휘관의 구상이 정하고(기준은 제안·승인), 이 화면은 그것을 쓰지 않는다.
  * 전사는 목표가 무언가를 기다리거나 일하는 세션이 없을 때만 연다(objective_working).
  */
-/** 목표 화면의 action — `console_objectives_detail`와 사령관의 `objective` 가 같은 정의를 쓴다. */
+/** 목표 화면의 action — `console_objectives_detail`와 사령관 보드가 같은 정의를 쓴다. */
 const detailActions = {
     read: { kind: "read", input: z.object({ ...target, section: z.enum(OBJECTIVE_READ_SECTIONS).optional().describe("Omitted, a bounded summary naming sections."), offset: sliceOffset }) },
     evidence: { kind: "read", input: z.object({ ...target, resultId: ids, offset: sliceOffset }) },
@@ -203,23 +192,19 @@ const sessionEditInput = z.object({
   commanderModel: z.string().trim().min(1).max(128).optional().describe("From fleet-ai-gateway models. Applies now if dormant/idle, next turn if running; can change person-set models."),
   commanderEffort: z.string().trim().min(1).max(32).optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
 }).strict();
-const { list: _retiredList, inbox: _retiredInbox, fleet: _retiredFleet, history: _retiredHistory, archived: _retiredArchived, ...sessionListBase } = listActions;
-const { edit_title: _retiredEditTitle, edit_brief: _retiredEditBrief, edit_due: _retiredEditDue, ...sessionDetailBase } = detailActions;
-/**
- * 사령관 세션의 보드 도구 하나 — 목록·편집을 view·edit 입력으로 합친 형태. `console_` 정의는 위의 둘을 그대로 둔다.
- * 목록 고르기와 조각 읽기는 action 안의 입력으로 받고, 화면·구역마다 도구를 나누지 않는다. 옛 목록·편집 action 이름으로
- * 불러도 아래 실행이 같은 길로 잇는다(광고에는 새 이름만 싣는다).
- */
-const objectiveTool = defineConsoleTool({
-  name: "console_objective",
-  description: "Objectives board: lists, detail, acts, tidy. archive/remove: restorable; purge: archived only, irreversible after 10s. hand_off: all-idle stalls only. Judge follow-ups together at review.",
-  actions: {
-    ...sessionListBase,
-    list: { kind: "read", input: sessionListInput },
-    ...sessionDetailBase,
-    edit: { kind: "write", input: sessionEditInput },
-  },
-});
+// 실행 스키마를 복사하지 않고 사령관에게 광고할 동작만 묶는다. 각 묶음의 이름·동작은 실행 경계에도 쓴다.
+const sessionActions = { ...listActions, ...detailActions, list: { kind: "read", input: sessionListInput }, edit: { kind: "write", input: sessionEditInput } } as const;
+function boardGroup(name: string, description: string, keys: readonly (keyof typeof sessionActions)[]) {
+  const actions = Object.fromEntries(keys.map((key) => [key, sessionActions[key]]));
+  return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
+}
+const sessionGroups = [
+  boardGroup("objective_view", "Browse and search your objectives, their evidence and session transcripts.", ["list", "groups", "search", "read", "evidence", "transcript"]),
+  boardGroup("objective_manage", "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
+  boardGroup("objective_run", "Create an objective or direct the Commander's work. hand_off: all-idle stalls only.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
+  boardGroup("objective_review", "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
+  boardGroup("objective_consult", "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Record settled decisions anytime with decision_update; omit decisionId to add, pass it to update.", ["consult_answer", "decision_update"]),
+];
 /** `console_` 표식의 행위 낱말 — 내부 action 이름을 보이지 않는다. 쓰기 action 이 늘면 타입이 여기 낱말을 요구한다. */
 type DetailWriteAction = { [K in keyof typeof detailTool.actions]: (typeof detailTool.actions)[K]["kind"] extends "write" ? K : never }[keyof typeof detailTool.actions];
 const DETAIL_WRITE_WORDS: Record<Exclude<DetailWriteAction, "edit_due">, string> = {
@@ -235,7 +220,7 @@ export function createObjectiveConsoleTools(ctx: ObjectivesFeatureDeps, store: O
   return createBoardTools(ctx, store, launch);
 }
 
-/** 호스트가 호출자를 넣지 않는 사령관 전용 도구 하나. 소유 UUID는 호스트가 고정하고 생성 장소는 별도로 받는다. */
+/** 호스트가 호출자를 넣지 않는 사령관 전용 보드 도구. 소유 UUID는 호스트가 고정하고 생성 장소는 별도로 받는다. */
 export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, commodoreId: string, readAttachments?: CommodoreAttachmentReader): readonly ConsoleMcpTool[] {
   // 호스트와 플러그인 번들은 오류 클래스도 따로 갖는다 — 공개 포트의 거절을 보드 오류로 옮겨 코드·힌트를 보존한다.
   const read: CommodoreAttachmentReader | undefined = readAttachments ? (ids) => {
@@ -246,15 +231,21 @@ export function createCommodoreBoardTools(ctx: ObjectivesFeatureDeps, store: Obj
       throw error;
     }
   } : undefined;
-  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read).map((tool) => {
-    const name = commodoreSessionToolName(tool.name);
-    const description = tool.name === "console_objective" ? `${tool.description}\nconsult_answer: ${CONSULT_ANSWER_DESCRIPTION}\ndecision_update: Record a settled board decision anytime; omit decisionId to add, pass it to update.` : tool.description;
-    return { ...tool, name, description };
-  });
+  return createBoardTools(ctx, store, launch, { kind: "commodore", commodoreId }, read);
 }
 type CommodoreCaller = { readonly kind: "commodore"; readonly commodoreId: string };
 type BoardCaller = ConsoleCaller | CommodoreCaller;
 function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService, bound?: CommodoreCaller, readAttachments?: CommodoreAttachmentReader): readonly ConsoleMcpTool[] {
+  const hints: Readonly<Record<string, string>> = {
+    own_objective: "An Objective cannot act on an objective it commands or belongs to.",
+    objective_working: "A session is working and the objective waits on nothing; judge it by its results on the board.",
+    budget_exceeded: "Too many calls in 10 minutes; wait before calling again.",
+    followup_changed: `That candidate was revised; call ${bound ? "objective_view" : "console_objectives_detail"} with action read and use its current rev.`,
+    held_for_person: "You handed this to the person. It is theirs until they answer it or return it to you; either wakes you.",
+    model_not_in_catalog: "The model is unavailable in the launch catalog; check fleet-ai-gateway models.",
+    model_not_enabled: "That model is off in the person's AI Gateway settings; see fleet-ai-gateway models for enabled choices.",
+    invalid_effort: "Pick one of efforts for that model, or omit commanderEffort.",
+  };
   const { languageOf, sessions } = createBoardViews(ctx, store);
   const { rowView, historyView, detailRead } = createConsoleBoardViews(ctx, store);
   const modelCatalog = createModelCatalog(ctx);
@@ -337,7 +328,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
           // 정리는 에이전트 Objective 이나 사령관이 한다 — 누가 지웠는지가 사람의 보드에 남아야 한다. 사령관은 자기 Theater 목표만 정리한다.
           if (caller?.kind !== "objectiveRecord" && caller?.kind !== "commodore") return refuse("objectiveRecord_caller_required");
           if (bound && call.action !== "purge") for (const id of call.action === "merge" ? [call.into, ...call.from] : call.objectiveIds) scoped(id);
-          if (!spend(tidyBudget, callerKey(caller), MAX_TIDY_PER_TURN)) return refuse("budget_exceeded", { limit: MAX_TIDY_PER_TURN, hint: HINTS.budget_exceeded });
+          if (!spend(tidyBudget, callerKey(caller), MAX_TIDY_PER_TURN)) return refuse("budget_exceeded", { limit: MAX_TIDY_PER_TURN, hint: hints.budget_exceeded });
           if (call.action === "purge") return await purgeObjectives(call.objectiveIds, caller);
           const actor = (why?: string) => ({ ...(caller.kind === "commodore" ? { objectiveId: `${COMMODORE_TIDY_PREFIX}${caller.commodoreId}`, title: null } : { objectiveId: caller.objectiveId, title: ctx.objectiveRecords.get(caller.objectiveId)?.title ?? null }), ...(why ? { reason: why } : {}) });
           // 후속으로 태어난 목표면 원본의 배치 표시(생성됨·삭제됨)가 이 목표의 지운 표시에서 나온다 — 바뀐 목표마다 원본을 다시 방송한다.
@@ -347,7 +338,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
             const refusals = targets.flatMap((found) => {
               const reason = caller.kind === "objectiveRecord" && roleIn(found, caller) ? "own_objective"
                 : caller.kind === "objectiveRecord" && found.commodoreId !== ownerOfCaller(caller) ? "other_theater" : null;
-              return reason ? [{ objectiveId: found.id, reason, ...(HINTS[reason] ? { hint: HINTS[reason] } : {}) }] : [];
+              return reason ? [{ objectiveId: found.id, reason, ...(hints[reason] ? { hint: hints[reason] } : {}) }] : [];
             });
             if (refusals.length) return refuse("tidy_refused", { refusals });
             const archived: string[] = [], deleted: string[] = [];
@@ -372,7 +363,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
           return text(read(call, commodoreId, caller));
         }
         if (!commodoreId) return refuse("commodore_required");
-        if (caller?.kind === "objectiveRecord" && !spend(addBudget, callerKey(caller), MAX_ADD_PER_TURN)) return refuse("budget_exceeded", { limit: MAX_ADD_PER_TURN, hint: HINTS.budget_exceeded });
+        if (caller?.kind === "objectiveRecord" && !spend(addBudget, callerKey(caller), MAX_ADD_PER_TURN)) return refuse("budget_exceeded", { limit: MAX_ADD_PER_TURN, hint: hints.budget_exceeded });
         // 그룹은 입력으로 받지 않는다 — 호출 Objective 의 그룹을 그대로 따른다.
         const groupId = caller?.kind === "objectiveRecord" ? ctx.objectiveRecords.get(caller.objectiveId)?.groupId ?? null : null;
         // 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 달성 기준·임무·구성원은 지휘관의 구상이 제안한다. AI 생성 표시는 목표의 addedBy 로 남는다.
@@ -385,7 +376,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         const kept = store.find(objective.id) ?? objective;
         return text({ ok: true, objectiveId: objective.id, stored: { title: kept.title, dueDate: kept.dueDate, requestSource: kept.requestSource, ...(kept.note ? { note: storedText(kept.note) } : {}), ...(call.attachmentIds ? { attachments: kept.attachments } : {}) } });
       } catch (error) {
-        if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(HINTS[error.code] ? { hint: HINTS[error.code] } : {}), ...error.details });
+        if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
         return refuse("objectives_failed");
       }
     },
@@ -429,7 +420,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         if (call.action === "transcript") return text(await transcript(current, call, context.signal));
         const actor = actorOf(caller);
         if (!actor) return refuse("objectiveRecord_caller_required");
-        if (caller?.kind === "objectiveRecord" && roleIn(current, caller)) return refuse("own_objective", { hint: HINTS.own_objective });
+        if (caller?.kind === "objectiveRecord" && roleIn(current, caller)) return refuse("own_objective", { hint: hints.own_objective });
         const actions = createObjectiveActions(ctx, store, launch, actor);
         const ref = { objectiveId: current.id, language: language(caller) };
         if (call.action === "complete" && call.batchId !== undefined && call.followups === undefined) return refuse("invalid_arguments", { issues: [{ path: ["followups"], code: "invalid_type" }] });
@@ -507,9 +498,9 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
           : undefined;
         const settle = kept && (call.action === "criteria_approve" || call.action === "criteria_reject") ? { action: call.action, advice: criteriaSettleAdvice(kept, (id) => launch.observeBoard(id), call.action === "criteria_reject") } : null;
         const echo = stored;
-        return text({ ok: true, objectiveId: updated.id, ...details, ...(echo ? { stored: echo } : {}), ...(settle ? { group: settle.advice.group, next: settle.advice.next, hint: criteriaSettleHint(settle.advice, settle.action) } : {}) });
+        return text({ ok: true, objectiveId: updated.id, ...details, ...(echo ? { stored: echo } : {}), ...(settle ? { group: settle.advice.group, next: settle.advice.next, hint: criteriaSettleHint(settle.advice, settle.action, !!bound) } : {}) });
       } catch (error) {
-        if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(HINTS[error.code] ? { hint: HINTS[error.code] } : {}), ...error.details });
+        if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
         return refuse("objectives_failed");
       }
     },
@@ -641,8 +632,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
   }
 
   if (bound) {
-    // 사령관 세션에는 보드 한 도구 — 목록·편집은 view·edit 입력으로 합친 형태로 받고, 나머지는 두 도구의 실행을 action 이름으로 골라 그대로 둔다.
-    const objective: ConsoleMcpTool = objectiveTool.plugin({
+    return sessionGroups.map(({ name, spec }) => ({ ...spec.plugin({
       surface: {
         panelId: "objectives",
         describe: (args) => {
@@ -656,12 +646,14 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       },
       execute: async (raw, context) => {
         const action = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as { readonly action?: unknown }).action : undefined;
+        if (typeof action !== "string" || !Object.hasOwn(spec.actions, action)) {
+          return refuse("invalid_arguments", { issues: [{ path: ["action"], code: action === undefined ? "invalid_type" : "invalid_value" }] });
+        }
         if (action === "list") return executeSessionList(raw, context);
         if (action === "edit") return executeSessionEdit(raw, context);
-        return (typeof action === "string" && Object.hasOwn(detailActions, action) ? detail : list).execute(raw, context);
+        return (Object.hasOwn(detailActions, action) ? detail : list).execute(raw, context);
       },
-    }, boundFilter);
-    return [objective];
+    }, boundFilter), name }));
   }
   return [list, detail];
 
@@ -700,7 +692,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       const caller: BoardCaller | undefined = bound ?? context.caller;
       const actor = actorOf(caller);
       if (!actor) return refuse("objectiveRecord_caller_required");
-      if (caller?.kind === "objectiveRecord" && roleIn(current, caller)) return refuse("own_objective", { hint: HINTS.own_objective });
+      if (caller?.kind === "objectiveRecord" && roleIn(current, caller)) return refuse("own_objective", { hint: hints.own_objective });
       const { title, brief, dueDate, attachmentIds, commanderModel, commanderEffort } = call;
       if (title === undefined && brief === undefined && dueDate === undefined && commanderModel === undefined && commanderEffort === undefined) {
         return refuse("invalid_arguments", { issues: [{ path: [], code: "custom" }], hint: "Provide title, brief, dueDate, commanderModel or commanderEffort." });
@@ -753,7 +745,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       const stored = storedFields && Object.keys(storedFields).length > 0 ? storedFields : undefined;
       return text({ ok: true, objectiveId: updated.id, ...details, ...(stored ? { stored } : {}), ...(scheduled ? { scheduled } : {}) });
     } catch (error) {
-      if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(HINTS[error.code] ? { hint: HINTS[error.code] } : {}), ...error.details });
+      if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(hints[error.code] ? { hint: hints[error.code] } : {}), ...error.details });
       return refuse("objectives_failed");
     }
   }

@@ -25,7 +25,7 @@ export { FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "./objective
  * Objective은 실행·화면 호환을 위한 메모리 어댑터다. 목록의 그룹은 Objective 그룹 그 자체이고, 변경은 전부 `objectives:objective` 사건으로 브라우저에 닿는다.
  * 목표를 수행하는 세션은 역할 서버 하나만 받는다 — 지휘관은 `fleet-commander` 로, 구성원은 `fleet-member` 로.
  * 보드는 `console_objectives`(목록 화면)·`console_objectives_detail`(목표 화면)로,
- * 사령관 세션은 같은 보드를 `fleet-commodore` 의 `objective` 하나로 쓴다.
+ * 사령관 세션은 같은 보드를 `fleet-commodore` 의 성격별 `objective_*` 도구로 쓴다.
  */
 const objectiveIdOf = (payload: unknown): string | null => {
   const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;

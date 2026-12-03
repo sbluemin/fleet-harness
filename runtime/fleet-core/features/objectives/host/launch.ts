@@ -187,7 +187,7 @@ const languageOf = (options?: LaunchOptions): PromptLanguage => (options?.langua
 /** 사람 설정이 호출이 넘긴 모델보다 앞선다. plan·commence 가 이 문장을 그대로 돌려준다. */
 export const PERSON_COMMANDER_NOTICE = "Supplied model/effort ignored; using person's Commander setting.";
 /** 세션이 있는 목표에 plan·commence 가 모델이나 강도를 넘겼다. */
-export const SESSION_COMMANDER_NOTICE = "Model/effort ignored: the Commander already has a session. Change them through edit.";
+export const SESSION_COMMANDER_NOTICE = "Model/effort ignored: the Commander already has a session.";
 /** 라우팅이 모델을 주지 못했다. 통신 실패와 409 가 같은 문장이다. */
 const ROUTING_UNAVAILABLE_HINT = "AI Gateway routing could not assign a model.";
 const ROUTING_ASSIGN_PATH = "/api/v1/ai-gateway/routing-assign";
@@ -511,7 +511,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
    * 실행 카탈로그 가용성만 본다. 그 밖의 모델은 enabled-models 에 없으면 거절하고, 최신 목록을 실어 고르게 한다.
    * critical 이라는 이유만으로 거절하지 않는다. 목록을 읽지 못하면 추측으로 통과시키지 않는다.
    */
-  const assertCommanderCandidate = async (objectiveId: string): Promise<void> => {
+  const assertCommanderCandidate = async (objectiveId: string, edit: string): Promise<void> => {
     const choice = commanderPresetOf(objectiveId);
     if (!choice.model) return;
     const current = store.find(objectiveId);
@@ -524,7 +524,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       await modelCatalog.checkProposal({ model: choice.model, ...(choice.effort ? { effort: choice.effort } : {}) }, undefined);
     } catch (error) {
       if (error instanceof ObjectiveStoreError && error.code === "model_not_in_gateway_models") {
-        throw new ObjectiveStoreError(error.code, undefined, { ...error.details, hint: "Edit commanderModel to one of the supplied models, and commanderEffort if needed; retry." });
+        throw new ObjectiveStoreError(error.code, undefined, { ...error.details, hint: `${edit} to set commanderModel to one of the supplied models, and commanderEffort if needed; retry.` });
       }
       throw error;
     }
@@ -597,9 +597,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const supplied = options?.commander?.model !== undefined || options?.commander?.effort !== undefined;
     const node = referenceNode(objectiveId);
     if (node && !unstartedWithoutModel(node)) {
-      await assertCommanderCandidate(objectiveId);
+      const commodore = typeof options?.actor === "object" && options.actor.kind === "commodore";
+      await assertCommanderCandidate(objectiveId, commodore ? "Use objective_manage with action edit" : "Edit the Commander settings");
       await ensureCommander(objectiveId);
-      return supplied ? SESSION_COMMANDER_NOTICE : undefined;
+      return supplied ? `${SESSION_COMMANDER_NOTICE} ${commodore ? "Use objective_manage with action edit." : "Change them through edit."}` : undefined;
     }
     const decided = await resolveFirstCommander(objectiveId, options);
     if (node) await writeUnstartedModel(objectiveId, decided.choice);
