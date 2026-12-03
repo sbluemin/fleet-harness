@@ -17,7 +17,13 @@ import {
   fillCommodoreComposerDraft,
 } from "../features/commodore/client/commodore-inbox-section.js";
 import { openAsks } from "../features/commodore/client/commodore-state.js";
+import {
+  fillGroupComposerDraft,
+  readGroupComposerDraftText,
+} from "../features/execution/client/agent/chat/group/group-composer.js";
 import { getComposerDraft } from "../features/execution/client/objective-view-state.js";
+import { selectStandaloneCli } from "../features/execution/client/standalone-cli/store.js";
+import { ensureCommanderExpanded } from "../features/workspace/client/sidebar/commander-expansion.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -54,6 +60,11 @@ interface FakeServerSeed {
   readonly openAskReason?: string;
   readonly attachmentId?: string;
   readonly holdCommodoreState?: boolean;
+  readonly holdAttachmentUpload?: {
+    readonly onStarted: (info: { readonly signal: AbortSignal | undefined; readonly release: () => void }) => void;
+  };
+  readonly liveAgentSession?: boolean;
+  readonly standaloneCliInstalled?: boolean;
 }
 
 interface CapturedRequest {
@@ -96,6 +107,7 @@ function makeFakeServer(seed: FakeServerSeed): {
     id: seed.objectiveId,
     commodoreId: seed.commodoreId,
     theaterId: seed.theaterId,
+    groupId: null,
     title: seed.objectiveTitle,
     note: `Note for ${seed.label}`,
     attachments: [],
@@ -103,25 +115,35 @@ function makeFakeServer(seed: FakeServerSeed): {
     planning: false,
     criteriaOpen: false,
     archived: false,
-    removed: false,
-    done: false,
-    commenced: false,
+    hasSession: true,
+    removed: null,
+    done: null,
+    commenced: true,
     stoppedAt: null,
+    dueDate: null,
+    today: false,
+    addedBy: null,
+    requestSource: null,
     awaitingReview: false,
     awaitingHandoff: false,
-    commander: { started: false, sessionName: null },
+    handoff: null,
+    extensions: [],
+    extensionActive: false,
+    commander: { started: true, sessionName: `cmd-${seed.id}` },
     members: [],
     criteria: [],
     criteriaProposals: [],
     missions: [],
     decisions: [],
     consultations: [],
-    inboxHolds: [],
     personHolds: [],
     followups: [],
+    followupBatches: [],
+    followupHistory: null,
+    origin: null,
+    merged: [],
     createdAt: 1,
-    updatedAt: 1,
-    ts: { createdAt: 1, updatedAt: 1 },
+    boardUpdatedAt: 1,
   };
 
   const commodoreSummary = {
@@ -151,7 +173,7 @@ function makeFakeServer(seed: FakeServerSeed): {
         return new Response(JSON.stringify({
           consolePortMode: "dynamic",
           consoleStaticPort: null,
-          seenFeatureTours: ["commissioning"],
+          seenFeatureTours: ["commissioning", "taskforce"],
           theme: "dark",
           language: "en",
         }), { status: 200 });
@@ -202,9 +224,11 @@ function makeFakeServer(seed: FakeServerSeed): {
         return new Response(JSON.stringify({ entries: [], hasMore: false, clearedThrough: 0 }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/state") {
-        let requestedId = "";
-        try { requestedId = (JSON.parse(body) as { commodoreId?: string }).commodoreId ?? ""; } catch { /* ignore */ }
-        const matched = requestedId === seed.commodoreId;
+        let parsed: { commodoreId?: string; theaterId?: string } = {};
+        try { parsed = JSON.parse(body) as { commodoreId?: string; theaterId?: string }; } catch { /* ignore */ }
+        const matched = (parsed.commodoreId === undefined && parsed.theaterId === undefined)
+          || parsed.commodoreId === seed.commodoreId
+          || parsed.theaterId === seed.theaterId;
         return new Response(JSON.stringify({
           objectives: matched ? [objectiveBoardItem] : [],
           groups: [],
@@ -225,21 +249,67 @@ function makeFakeServer(seed: FakeServerSeed): {
       }
       if (reqPath === "/api/v1/agent/attachments" && method === "POST") {
         const id = seed.attachmentId ?? `att-${seed.id}-1`;
-        return new Response(JSON.stringify({
+        const makeOk = () => new Response(JSON.stringify({
           id,
           name: `${seed.id}.png`,
           mimeType: "image/png",
           size: 68,
         }), { status: 200 });
+        if (seed.holdAttachmentUpload) {
+          const signal = init?.signal ?? undefined;
+          return new Promise<Response>((resolve, reject) => {
+            if (signal?.aborted) {
+              reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+              return;
+            }
+            const onAbort = () => {
+              reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+            };
+            signal?.addEventListener("abort", onAbort, { once: true });
+            seed.holdAttachmentUpload!.onStarted({
+              signal,
+              release: () => {
+                signal?.removeEventListener("abort", onAbort);
+                resolve(makeOk());
+              },
+            });
+          });
+        }
+        return makeOk();
       }
       if (reqPath.startsWith("/api/v1/agent/attachments/") && method === "DELETE") {
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }
-      if (reqPath === "/api/v1/agent/sessions") {
-        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
-      }
       if (reqPath === "/api/v1/agent/state") {
-        return new Response(JSON.stringify({ sessions: [], active: null }), { status: 200 });
+        return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/agent/sessions") {
+        const sessions = seed.liveAgentSession
+          ? [{
+            sessionId: seed.objectiveId,
+            terminalSessionId: `term-${seed.id}-${seed.objectiveId}`,
+            cwdLabel: `${seed.id}-repo`,
+            status: "live",
+            turnState: "ended",
+            chatActive: true,
+            createdAt: 1,
+            theaterId: seed.theaterId,
+            generation: `gen-${seed.id}`,
+          }]
+          : [];
+        return new Response(JSON.stringify({ sessions }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/standalone-cli/state") {
+        return new Response(JSON.stringify({
+          slots: {
+            claude: {
+              installed: seed.standaloneCliInstalled === true,
+              live: false,
+              placement: null,
+              generation: 0,
+            },
+          },
+        }), { status: 200 });
       }
       if (reqPath === "/api/v1/approvals/list") {
         return new Response(JSON.stringify({ requests: [] }), { status: 200 });
@@ -279,10 +349,41 @@ function stubJsdomEnv() {
   const prevRangeRect = Range.prototype.getBoundingClientRect;
   const prevCreateObjectURL = URL.createObjectURL;
   const prevRevokeObjectURL = URL.revokeObjectURL;
+  const prevGetContext = HTMLCanvasElement.prototype.getContext;
   Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
   Range.prototype.getBoundingClientRect = () => ({
     x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}),
   });
+  HTMLCanvasElement.prototype.getContext = (function (this: HTMLCanvasElement, contextId: string) {
+    // Provide a minimal 2D context for xterm's detached WidthCache / terminal canvases without activating intro or 3D WebGL loops.
+    if (contextId !== "2d" || (this.isConnected && !this.closest(".standalone-cli-layer, .xterm"))) return null;
+    return {
+      measureText: (text: string) => ({ width: Math.max(8, text.length * 8), actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 2 }),
+      fillRect() {},
+      clearRect() {},
+      fillText() {},
+      strokeRect() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      save() {},
+      restore() {},
+      scale() {},
+      translate() {},
+      setTransform() {},
+      drawImage() {},
+      getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+      putImageData() {},
+      createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+      font: "",
+      fillStyle: "",
+      strokeStyle: "",
+      textBaseline: "alphabetic",
+      globalAlpha: 1,
+      canvas: { width: 800, height: 600 },
+    };
+  }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
   URL.createObjectURL = () => "blob:http://localhost/fake-attachment";
   URL.revokeObjectURL = () => {};
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -308,6 +409,7 @@ function stubJsdomEnv() {
     if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
     else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
     Range.prototype.getBoundingClientRect = prevRangeRect;
+    HTMLCanvasElement.prototype.getContext = prevGetContext;
     URL.createObjectURL = prevCreateObjectURL;
     URL.revokeObjectURL = prevRevokeObjectURL;
   };
@@ -468,16 +570,26 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(root.querySelector(".objectives-commodore-mark-badge")?.textContent).toBe("1");
     expect(serverA.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
 
-    // Seed Objective draft + uploaded attachment on Server A (default open Objective composer in DOM)
+    // Seed Objective draft + uploaded attachment on Server A (real GroupComposer DOM + standalone composer store)
     const pngFile = makeTestPng();
     act(() => {
+      fillGroupComposerDraft(SHARED_OBJECTIVE_ID, "ALPHA_SAME_ID_OBJ_DRAFT");
       const objDraft = getComposerDraft(SHARED_OBJECTIVE_ID);
       objDraft.setText("ALPHA_SAME_ID_OBJ_DRAFT");
       objDraft.addFile(pngFile);
     });
+    const alphaFileInput = root.querySelector<HTMLInputElement>(".group-composer input[type='file']");
+    expect(alphaFileInput).not.toBeNull();
+    act(() => {
+      Object.defineProperty(alphaFileInput!, "files", { configurable: true, value: [pngFile] });
+      alphaFileInput!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await flushUi(250);
-    const alphaObjTextarea = root.querySelector<HTMLTextAreaElement>("textarea.agent-chat-composer-input");
+    const alphaObjTextarea = root.querySelector<HTMLTextAreaElement>(
+      "textarea.group-composer-input, textarea.agent-chat-composer-input",
+    );
     expect(alphaObjTextarea?.value).toBe("ALPHA_SAME_ID_OBJ_DRAFT");
+    expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBeGreaterThanOrEqual(1);
     expect(getComposerDraft(SHARED_OBJECTIVE_ID).read().attachments.length).toBe(1);
 
     // Open Alpha Commodore conversation in real App UI and seed Commodore draft + PNG attachment
@@ -505,11 +617,15 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(root.querySelector(".objectives-commodore-mark-badge")).toBeNull();
     expect(serverB.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
 
-    // Same-ID Objective composer on Beta (both DOM textarea and store) must be empty, never Alpha's
-    const betaObjTextarea = root.querySelector<HTMLTextAreaElement>("textarea.agent-chat-composer-input");
+    // Same-ID Objective composer on Beta (both GroupComposer DOM/store and standalone store) must be empty, never Alpha's
+    const betaObjTextarea = root.querySelector<HTMLTextAreaElement>(
+      "textarea.group-composer-input, textarea.agent-chat-composer-input",
+    );
     if (betaObjTextarea) {
       expect(betaObjTextarea.value).toBe("");
     }
+    expect(readGroupComposerDraftText(SHARED_OBJECTIVE_ID)).toBe("");
+    expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBe(0);
     expect(getComposerDraft(SHARED_OBJECTIVE_ID).read().text).toBe("");
     expect(getComposerDraft(SHARED_OBJECTIVE_ID).read().attachments).toEqual([]);
 
@@ -526,6 +642,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     await flushUi(500);
     expect(serverA.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(root.querySelector(".objectives-commodore-mark-badge")?.textContent).toBe("1");
+    expect(readGroupComposerDraftText(SHARED_OBJECTIVE_ID)).toBe("ALPHA_SAME_ID_OBJ_DRAFT");
     expect(getComposerDraft(SHARED_OBJECTIVE_ID).read().text).toBe("ALPHA_SAME_ID_OBJ_DRAFT");
     expect(getComposerDraft(SHARED_OBJECTIVE_ID).read().attachments.length).toBe(1);
     openCommodoreInUi(SHARED_COMMODORE_ID);
@@ -642,5 +759,230 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     await flushUi(500);
     expect(serverA.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(serverA.connection.openStreams.has("/api/v1/agent/events")).toBe(true);
+  });
+
+  // Ratchet: remove `.fails` once Feature A binds in-flight attachment uploads (`uploadLaunchAttachment` / `uploadCommodoreAttachment`)
+  // to the originating `ServerStore.request` instead of transitional `serverRequest`, so switching A -> B while an upload is
+  // in-flight does not abort it via `closeGenerationTransports` (`ConnectionSwitchedError`) and lose the user's attachment on B -> A.
+  it.fails("preserves an in-flight Objective attachment upload across A -> B -> A without aborting it on switch", async () => {
+    let uploadSignal: AbortSignal | undefined;
+    let releaseUpload: (() => void) | null = null;
+
+    const serverA = makeFakeServer({
+      id: "srv-a",
+      kind: "home",
+      label: "Alpha Upload",
+      commodoreId: ALPHA_COMMODORE_ID,
+      commodoreName: "Alpha Commodore",
+      theaterId: ALPHA_THEATER_ID,
+      objectiveId: ALPHA_OBJECTIVE_ID,
+      objectiveTitle: "Alpha Objective",
+      attachmentId: "att-alpha-inflight",
+      holdAttachmentUpload: {
+        onStarted: ({ signal, release }) => {
+          uploadSignal = signal;
+          releaseUpload = release;
+        },
+      },
+    });
+    const serverB = makeFakeServer({
+      id: "srv-b",
+      kind: "remote",
+      label: "Beta Upload",
+      commodoreId: BETA_COMMODORE_ID,
+      commodoreName: "Beta Commodore",
+      theaterId: BETA_THEATER_ID,
+      objectiveId: BETA_OBJECTIVE_ID,
+      objectiveTitle: "Beta Objective",
+      attachmentId: "att-beta-upload",
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [serverA.connection, serverB.connection],
+      home: serverA.connection,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(500);
+
+    // Begin attachment upload on Alpha via the real GroupComposer file input and confirm HTTP upload is held in-flight
+    act(() => {
+      fillGroupComposerDraft(ALPHA_OBJECTIVE_ID, "ALPHA_INFLIGHT_UPLOAD");
+    });
+    const alphaFileInput = root.querySelector<HTMLInputElement>(".group-composer input[type='file']");
+    expect(alphaFileInput).not.toBeNull();
+    act(() => {
+      Object.defineProperty(alphaFileInput!, "files", { configurable: true, value: [makeTestPng("inflight.png")] });
+      alphaFileInput!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flushUi(100);
+    expect(releaseUpload, "POST /api/v1/agent/attachments should be in-flight on Server A").not.toBeNull();
+    expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBe(1);
+
+    // Switch A -> B WHILE the upload is still in-flight, then allow Server A's upload response to finish
+    serverB.captured.length = 0;
+    clickServerChip(root, "Beta Upload");
+    await flushUi(300);
+    act(() => { releaseUpload?.(); });
+    await flushUi(300);
+
+    // Originating upload must NOT have been aborted by ConnectionSwitchedError on switch
+    expect(uploadSignal?.aborted).toBe(false);
+    expect(
+      serverB.captured.filter((req) => req.path.includes("att-alpha-inflight") || req.method === "DELETE"),
+    ).toEqual([]);
+
+    // Switch B -> A: Alpha's Objective draft & attachment must survive intact with no failure notice
+    clickServerChip(root, "Alpha Upload");
+    await flushUi(500);
+    expect(readGroupComposerDraftText(ALPHA_OBJECTIVE_ID)).toBe("ALPHA_INFLIGHT_UPLOAD");
+    expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBe(1);
+    expect(root.querySelector(".fc-composer-attach-notice")).toBeNull();
+  });
+
+  it("preserves same-ID commander expansion child objective row in the sidebar across A -> B -> A", async () => {
+    const serverA = makeFakeServer({
+      id: "srv-a",
+      kind: "home",
+      label: "Alpha Clone",
+      commodoreId: SHARED_COMMODORE_ID,
+      commodoreName: "Alpha Commodore",
+      theaterId: SHARED_THEATER_ID,
+      objectiveId: SHARED_OBJECTIVE_ID,
+      objectiveTitle: "Alpha Shared Objective",
+    });
+    const serverB = makeFakeServer({
+      id: "srv-b",
+      kind: "remote",
+      label: "Beta Clone",
+      commodoreId: SHARED_COMMODORE_ID,
+      commodoreName: "Beta Commodore",
+      theaterId: SHARED_THEATER_ID,
+      objectiveId: SHARED_OBJECTIVE_ID,
+      objectiveTitle: "Beta Shared Objective",
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [serverA.connection, serverB.connection],
+      home: serverA.connection,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(500);
+
+    const getSidebar = () => root.querySelector<HTMLElement>(".objective-records-side-bar") ?? root.querySelector<HTMLElement>("aside");
+    const readSidebarText = () => (getSidebar()?.textContent ?? "").replace(/\s+/g, " ").trim();
+
+    // Expand Alpha's Commodore so its active child objective row is visible in the sidebar
+    act(() => { ensureCommanderExpanded(SHARED_COMMODORE_ID); });
+    await flushUi(300);
+    expect(readSidebarText()).toContain("Alpha Shared Objective");
+
+    // Switch A -> B: Beta sidebar renders Beta Commodore (not Alpha's child objective)
+    clickServerChip(root, "Beta Clone");
+    await flushUi(500);
+    expect(readSidebarText()).toContain("Beta Commodore");
+    expect(readSidebarText()).not.toContain("Alpha Shared Objective");
+
+    // Switch B -> A: Alpha's expanded Commodore MUST still show its child objective row without re-expanding
+    clickServerChip(root, "Alpha Clone");
+    await flushUi(500);
+    expect(readSidebarText()).toContain("Alpha Commodore");
+    expect(readSidebarText()).toContain("Alpha Shared Objective");
+  });
+
+  it("sends zero Alpha IDs in Server B ticket POSTs, terminal/chat WebSocket fields, and outbound first frames during A -> B", async () => {
+    const serverA = makeFakeServer({
+      id: "srv-a",
+      kind: "home",
+      label: "Alpha Sockets",
+      commodoreId: ALPHA_COMMODORE_ID,
+      commodoreName: "Alpha Commodore",
+      theaterId: ALPHA_THEATER_ID,
+      objectiveId: ALPHA_OBJECTIVE_ID,
+      objectiveTitle: "Alpha Objective",
+      liveAgentSession: true,
+      standaloneCliInstalled: true,
+    });
+    const serverB = makeFakeServer({
+      id: "srv-b",
+      kind: "remote",
+      label: "Beta Sockets",
+      commodoreId: BETA_COMMODORE_ID,
+      commodoreName: "Beta Commodore",
+      theaterId: BETA_THEATER_ID,
+      objectiveId: BETA_OBJECTIVE_ID,
+      objectiveTitle: "Beta Objective",
+      liveAgentSession: true,
+      standaloneCliInstalled: true,
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [serverA.connection, serverB.connection],
+      home: serverA.connection,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(600);
+
+    // Mount live Standalone CLI TerminalSurface on Server A alongside the active Objective chat socket
+    await act(async () => {
+      await selectStandaloneCli("claude", { commodoreId: ALPHA_COMMODORE_ID, theaterId: ALPHA_THEATER_ID });
+    });
+    await flushUi(500);
+
+    // Confirm Server A actually opened BOTH live chat AND terminal sockets before switching A -> B
+    expect(serverA.connection.sockets.some((s) => s.kind === "chat")).toBe(true);
+    expect(serverA.connection.sockets.some((s) => s.kind === "terminal")).toBe(true);
+
+    // Clear Server B observations, switch A -> B, and mount Beta's live Standalone CLI terminal as well
+    serverB.captured.length = 0;
+    const betaSocketsBefore = serverB.connection.sockets.length;
+    clickServerChip(root, "Beta Sockets");
+    await flushUi(600);
+    await act(async () => {
+      await selectStandaloneCli("claude", { commodoreId: BETA_COMMODORE_ID, theaterId: BETA_THEATER_ID });
+    });
+    await flushUi(500);
+
+    const alphaTokens = [
+      ALPHA_COMMODORE_ID,
+      ALPHA_OBJECTIVE_ID,
+      ALPHA_THEATER_ID,
+      `sess-srv-a-${ALPHA_OBJECTIVE_ID}`,
+      `term-srv-a-${ALPHA_OBJECTIVE_ID}`,
+    ];
+
+    // Confirm Server B actually opened both its own chat and terminal sockets after A -> B
+    const newBetaSockets = serverB.connection.sockets.slice(betaSocketsBefore);
+    expect(newBetaSockets.some((s) => s.kind === "chat")).toBe(true);
+    expect(newBetaSockets.some((s) => s.kind === "terminal")).toBe(true);
+
+    // 1) Terminal & chat ticket POSTs on Server B must contain 0 Alpha IDs
+    const betaTicketLeaks = serverB.captured
+      .filter((req) => req.path.endsWith("/ticket"))
+      .filter((req) => alphaTokens.some((tok) => req.path.includes(tok) || req.body.includes(tok)));
+    expect(betaTicketLeaks).toEqual([]);
+
+    // 2) Terminal & chat WebSocket open fields and outbound first frames on Server B must contain 0 Alpha IDs
+    const betaSocketLeaks = newBetaSockets.filter((opened) => {
+      const serializedFields = JSON.stringify(opened.fields);
+      const serializedFrames = opened.socket.sent
+        .map((frame) => (typeof frame === "string" ? frame : ""))
+        .join("\n");
+      return alphaTokens.some((tok) => serializedFields.includes(tok) || serializedFrames.includes(tok));
+    });
+    expect(
+      betaSocketLeaks.map((s) => ({ kind: s.kind, fields: s.fields, firstFrames: s.socket.sent.slice(0, 3) })),
+    ).toEqual([]);
   });
 });
