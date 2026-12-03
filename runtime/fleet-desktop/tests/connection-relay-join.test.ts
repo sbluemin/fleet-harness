@@ -34,6 +34,8 @@ import {
   RELAY_RESPONSE_CSP,
   RelayPinMismatchError,
   createConnectionRelay,
+  extractDownloadFallbackFilename,
+  forceAttachmentContentDisposition,
   type HomeRelayLifecycleEvent,
 } from "../src/connection-relay.js";
 import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
@@ -599,6 +601,45 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
         res.end(Buffer.from("bin-payload"));
         return;
       }
+      if (req.url?.startsWith("/api/v1/objectives/shared/file")) {
+        const parsed = new URL(req.url, "https://127.0.0.1");
+        const mode = parsed.searchParams.get("mode") ?? "attachment-ko";
+        if (mode === "attachment-ko") {
+          res.writeHead(200, {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": "attachment; filename*=UTF-8''%ED%99%88-%EB%B3%B4%EA%B3%A0%EC%84%9C.txt",
+          });
+          res.end(Buffer.from("ko-bytes"));
+          return;
+        }
+        if (mode === "inline-with-name") {
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": 'inline; filename="fallback.html"; filename*=UTF-8\'\'%ED%95%9C%EA%B8%80.html',
+          });
+          res.end(Buffer.from("<html>evil</html>"));
+          return;
+        }
+        if (mode === "inline-bare") {
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": "inline",
+          });
+          res.end(Buffer.from("<html>bare-inline</html>"));
+          return;
+        }
+        if (mode === "no-disposition") {
+          res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end(Buffer.from("plain-body"));
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Disposition": "inline",
+        });
+        res.end(Buffer.from("preview-text"));
+        return;
+      }
       if (req.url === "/api/v1/reclaim-me") {
         res.writeHead(401, {
           "Content-Type": "application/json",
@@ -762,6 +803,76 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     expect(dlRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
     expect(await dlRes.text()).toBe("bin-payload");
 
+    // Contract v0.50 §7 Rule 6 download exception:
+    // - download=1 preserves server's Korean UTF-8 filename* and enforces attachment + sandbox + nosniff
+    const koDlRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=%ED%99%88-%EB%B3%B4%EA%B3%A0%EC%84%9C.txt&download=1&mode=attachment-ko`,
+      ),
+    );
+    expect(koDlRes.status).toBe(200);
+    expect(koDlRes.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''%ED%99%88-%EB%B3%B4%EA%B3%A0%EC%84%9C.txt",
+    );
+    expect(koDlRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(koDlRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await koDlRes.text()).toBe("ko-bytes");
+
+    // - If server answers `inline` (with or without filename) on download=1, relay forces `attachment`
+    //   preserving safe filename/filename* or falling back to `?path=` / contract path tail.
+    const forcedNamedRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=dir%2F%ED%95%9C%EA%B8%80.html&download=1&mode=inline-with-name`,
+      ),
+    );
+    expect(forcedNamedRes.status).toBe(200);
+    expect(forcedNamedRes.headers.get("content-disposition")).toBe(
+      'attachment; filename="fallback.html"; filename*=UTF-8\'\'%ED%95%9C%EA%B8%80.html',
+    );
+    expect(forcedNamedRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(forcedNamedRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const forcedBareRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=sub%2F%EA%B2%B0%EA%B3%BC.bin&download=1&mode=inline-bare`,
+      ),
+    );
+    expect(forcedBareRes.status).toBe(200);
+    expect(forcedBareRes.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''%EA%B2%B0%EA%B3%BC.bin",
+    );
+    expect(forcedBareRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(forcedBareRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    // - Fetch metadata download (GET + Sec-Fetch-Mode: navigate + Sec-Fetch-Dest: empty) passes and forces attachment
+    const fetchMetaDlRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=meta-%ED%8C%8C%EC%9D%BC.txt&mode=no-disposition`,
+        { headers: { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty" } },
+      ),
+    );
+    expect(fetchMetaDlRes.status).toBe(200);
+    expect(fetchMetaDlRes.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''meta-%ED%8C%8C%EC%9D%BC.txt",
+    );
+    expect(fetchMetaDlRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(fetchMetaDlRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    // - Non-download preview keeps server's `inline` disposition untouched
+    const previewRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=note.txt&mode=preview`,
+      ),
+    );
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.headers.get("content-disposition")).toBe("inline");
+
+    // - Unsafe path-traversal server filename falls back to safe basename; contract path tail fallback works without ?path=
+    expect(
+      forceAttachmentContentDisposition('inline; filename="../../etc/passwd"', "safe-보고.txt"),
+    ).toBe("attachment; filename*=UTF-8''safe-%EB%B3%B4%EA%B3%A0.txt");
+    expect(extractDownloadFallbackFilename("/api/v1/files/archive.tar.gz", "?download=1")).toBe("archive.tar.gz");
+
     for (const badDest of ["document", "iframe", "script", "worker", "object", "style"]) {
       const blocked = await appHandler(
         new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`, { headers: { "Sec-Fetch-Dest": badDest } }),
@@ -769,6 +880,20 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       expect(blocked.status, `Sec-Fetch-Dest=${badDest}`).toBe(403);
       expect(blocked.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
     }
+    // Non-GET or non-empty-dest navigate requests are refused with 403
+    const badNavPost = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`, {
+        method: "POST",
+        headers: { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty" },
+      }),
+    );
+    expect(badNavPost.status).toBe(403);
+    const badNavNoDest = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`, {
+        headers: { "Sec-Fetch-Mode": "navigate" },
+      }),
+    );
+    expect(badNavNoDest.status).toBe(403);
 
     // Absorbed Set-Cookie is sent on the next request to serverA
     const nextRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
