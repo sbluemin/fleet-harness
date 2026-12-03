@@ -18,6 +18,7 @@ import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
 import { SETTINGS_PANE_ID } from "../../../../features/settings/client/settings-entry.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { createClientCapabilities } from "./http-capabilities.js";
+import type { ActiveServerAccess } from "../runtime/server-bucket.js";
 
 import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/ai-gateway/client/model-roster-store.js";
 import { getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
@@ -92,6 +93,8 @@ function viewTheaterInbox(theaterId: string, commodoreId: string | null = null):
 
 export interface HostCapabilityDependencies {
   readonly commodore?: CommodoreClientHost;
+  /** 정식 활성 서버 접근자(`mountScreen` 소유 `ActiveServerController`). 생략 시 바인딩된 기본 접근자 사용. */
+  readonly servers?: ActiveServerAccess;
   /**
    * 레일 바인딩. 함수를 주면 부를 때마다 지금의 목록을 읽는다 — 설치한 능력이 레일 목록이 바뀔 때마다(대화 중심 화면의 탭이
    * 서고 걷힐 때마다) 다시 만들어지지 않게, 앱은 함수로 넘긴다. 배열을 주면 그 시점의 목록으로 고정된다.
@@ -210,7 +213,7 @@ export function createHostCapabilities(
   resync: () => void = () => undefined,
   dependencies: HostCapabilityDependencies = { railBindings: [] },
 ): ConsoleClientCapabilities {
-  const base = createClientCapabilities(resync);
+  const base = createClientCapabilities(resync, dependencies.servers);
   const source = dependencies.railBindings;
   const readBindings = (): readonly PaneTargetBinding[] => (typeof source === "function" ? source() : source);
   const land = (target: PaneTarget) => landPaneTarget(target, createHostPaneTargetPorts(readBindings()));

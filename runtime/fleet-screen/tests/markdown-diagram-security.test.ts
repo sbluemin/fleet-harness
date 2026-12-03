@@ -160,9 +160,9 @@ describe("diagram hydrator security", () => {
     expect(block.querySelector("text")?.textContent).toBe("label");
   });
 
-  it("strips <foreignObject> from rendered SVG", async () => {
+  it("strips <foreignObject> and form controls from rendered SVG", async () => {
     renderMock.mockResolvedValue({
-      svg: `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>html in svg</div></foreignObject><text>safe</text></svg>`,
+      svg: `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><form action="/s/other/api"><button formaction="/s/other/api">go</button><input form="f"></form></foreignObject><form action="/s/other/api"><button>submit</button><input type="submit"></form><text>safe</text></svg>`,
     });
     document.body.innerHTML = placeholderHtml("graph TD; A");
     const { installDiagramHydrator } = await loadHydrator();
@@ -170,7 +170,8 @@ describe("diagram hydrator security", () => {
     const block = document.querySelector<HTMLElement>(".diagram-block")!;
     await waitFor(() => block.dataset.diagramState === "rendered");
 
-    expect(block.querySelector("foreignObject")).toBeNull();
+    expect(block.querySelector("foreignObject, form, button, input, textarea, select, option, optgroup, datalist, output")).toBeNull();
+    expect(block.querySelector("[action], [formaction], [form], [formmethod], [formtarget]")).toBeNull();
     expect(block.outerHTML).not.toMatch(/<foreignObject/i);
     expect(block.querySelector("text")?.textContent).toBe("safe");
   });
@@ -274,6 +275,80 @@ it("strips document-escaping <style> elements and style attributes from shared o
   expect(container.innerHTML).not.toContain("style=");
   expect(container.querySelector(".diagram-block")?.getAttribute("data-mermaid-source")).toBeTruthy();
   expect(container.querySelector("pre code.hljs")).not.toBeNull();
+});
+
+// 에이전트 원시 HTML의 폼·버튼·입력 컨트롤이 같은 출처 `/s/<id>/` 경로로 POST·제출을 일으키지 않게 차단하되,
+// 코드 블록 복사 단추, GFM 작업 목록의 읽기 전용 체크 상자, OpenUI 답 단추는 그대로 유지한다.
+it("strips raw HTML forms, buttons, inputs, and form attributes while preserving copy buttons, GFM task checkboxes, and OpenUI reply buttons", async () => {
+  const container = document.createElement("div");
+  const markdown = [
+    '<form action="/s/other/api/v1/agent/sessions" method="post"><button type="submit">Send</button><input name="x" value="1"></form>',
+    '<button formaction="/s/other/api/v1/quit" formmethod="post" formtarget="_top" form="f">Spoof</button>',
+    '<button class="copy-code" type="button" data-action="copy-code">Forged Copy</button>',
+    '<input form="f" type="submit" value="Go"><input form="f" value="Text"><input type="image" formaction="/s/other/api">',
+    '<input type="checkbox" form="f" formaction="/s/other/api" name="k" value="v">',
+    '<ul><li><input type="checkbox" form="f" name="k" value="v"> raw li checkbox</li></ul>',
+    '<textarea form="f">body</textarea><select form="f"><optgroup label="g"><option>a</option></optgroup></select><datalist id="d"><option>b</option></datalist><output form="f">out</output>',
+    '<a href="https://example.com" action="/s/other" formaction="/s/other" form="f" formmethod="post" formtarget="_self">link</a>',
+    "",
+    "- [ ] open task",
+    "- [x] done task",
+    "",
+    "- [ ] loose task",
+    "",
+    "- [x] loose done",
+    "",
+    "```ts",
+    "const safe = 1;",
+    "```",
+    "",
+    "```openui-lang",
+    'root = Card("다음", [Button("요약 요청", @ToAssistant("요약해 주세요"))])',
+    "```",
+  ].join("\n");
+  container.innerHTML = renderMarkdown(markdown, { openui: true }).html;
+
+  // 원시 HTML 폼·입력·위조 버튼 및 폼 속성은 0건이어야 한다.
+  expect(container.querySelectorAll("form, textarea, select, option, optgroup, datalist, output")).toHaveLength(0);
+  expect(container.querySelectorAll("[action], [formaction], [form], [formmethod], [formtarget]")).toHaveLength(0);
+
+  // 장식이 만든 코드 블록 복사 단추(`pre.code-block > .code-block-toolbar > button.copy-code`)만 남고 원시 위조 버튼은 0건이다.
+  const preHydrateButtons = [...container.querySelectorAll<HTMLButtonElement>("button")];
+  expect(preHydrateButtons).toHaveLength(2);
+  for (const button of preHydrateButtons) {
+    expect(button.classList.contains("copy-code")).toBe(true);
+    expect(button.dataset.action).toBe("copy-code");
+    expect(button.textContent).toBe("Copy");
+    expect(button.closest("pre.code-block > .code-block-toolbar")).not.toBeNull();
+  }
+  expect(container.querySelectorAll("button:not(.copy-code)")).toHaveLength(0);
+
+  // `<input>`은 목록 항목 안의 disabled checkbox만 남는다(비-체크박스·목록 밖 raw checkbox 0건, 위험 속성 제거).
+  const inputs = [...container.querySelectorAll<HTMLInputElement>("input")];
+  expect(inputs).toHaveLength(5);
+  for (const input of inputs) {
+    expect(input.type).toBe("checkbox");
+    expect(input.disabled).toBe(true);
+    expect(input.closest("li")).not.toBeNull();
+    expect(input.hasAttribute("name")).toBe(false);
+    expect(input.hasAttribute("value")).toBe(false);
+  }
+  expect(inputs.map((box) => box.checked)).toEqual([false, false, true, false, true]);
+
+  // OpenUI 답 단추는 하이드레이터(React)가 소유 칸에 그대로 그린다.
+  document.body.append(container);
+  const { installOpenUIHydrator, releaseOpenUIHydrator } = await import("@fleet-console/markdown/openui");
+  try {
+    installOpenUIHydrator(container, undefined, vi.fn());
+    const block = container.querySelector<HTMLElement>(".openui-block")!;
+    await waitFor(() => block.dataset.openuiState === "rendered" && block.querySelector("button.openui-button") !== null, 5000);
+    const replyButton = block.querySelector<HTMLButtonElement>("[data-openui-owned] button.openui-button")!;
+    expect(replyButton.textContent).toBe("요약 요청");
+    expect(replyButton.disabled).toBe(false);
+  } finally {
+    releaseOpenUIHydrator(container);
+    container.remove();
+  }
 });
 
 // OpenUI — 사령관·지휘관 말풍선의 생성형 UI는 원문을 HTML로 해석하지 않는다. 화이트리스트 컴포넌트만 고정 태그로 그리고,

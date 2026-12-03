@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { SettingsGroup, SettingsItem, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { getT } from "./i18n.js";
@@ -29,7 +30,7 @@ const MASK = "••••••••";
  */
 export function PasswordManagerCard() {
   const t = getT(useConsoleLocale());
-  const serverId = getTransitionalServer()?.id ?? null;
+  const serverId = (useOptionalActiveServerStore() ?? getActiveServer())?.id ?? null;
   const [vault, setVault] = useState<PasswordVaultView | null>(null);
   const [query, setQuery] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -324,11 +325,12 @@ function PasswordDialog({ title, onClose, children }: { readonly title: string; 
 }
 
 function SiteIcon({ origin, size }: { readonly origin: string; readonly size: number }) {
+  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
   const [phase, setPhase] = useState<"pending" | "ok" | "bad">("pending");
   const label = passwordSiteLabel(origin).replace(/^www\./, "");
   const initial = label.charAt(0).toUpperCase() || "•";
   const faviconPath = `/api/v1/browser/passwords/favicon?origin=${encodeURIComponent(origin)}`;
-  const faviconSrc = getTransitionalServer() ? serverMediaUrl(faviconPath) : faviconPath;
+  const faviconSrc = activeServer ? activeServer.mediaUrl(faviconPath) : faviconPath;
   return (
     <span className="settings-password-icon" style={{ width: size, height: size }}>
       {phase === "ok" ? null : <span className="settings-password-badge" aria-hidden="true">{initial}</span>}

@@ -23,6 +23,13 @@ import { openConsoleSwitcher, useMobileAppearance } from "../../integration/mobi
 import { focusObjective } from "../../integration/store.js";
 import { getViewedTheaterId } from "../../integration/viewed-theater.js";
 import type { ConsoleState } from "../../integration/types.js";
+import {
+  useOptionalActiveServerStore,
+  useOptionalServerStores,
+  useOptionalSlotValue,
+} from "../../runtime/screen-context.js";
+import { useOtherServersAttentionSummary } from "../../runtime/server-navigation.js";
+import { resolveServerMark } from "../../runtime/server-store.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
@@ -142,7 +149,27 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   // 이 화면이 자기 머리를 그린다 — 호스트 상단 막대는 숨긴다.
   useClaimMobileBar({ variant: "centered", title: "", leading: "back", hidden: true });
 
-  const consoleName = appearance.console?.label ?? (state.consoleName || "Fleet Console");
+  const serverStores = useOptionalServerStores();
+  const activeServerStore = useOptionalActiveServerStore();
+  const activeServerLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
+  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
+  useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
+  const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
+  const otherAttention = useOtherServersAttentionSummary(serverStores, activeServerStore?.id ?? null);
+  const hasMultiServer = serverStores.length > 1;
+
+  const consoleName = activeServerLabel?.trim() || appearance.console?.label || (state.consoleName || "Fleet Console");
+  const consoleTone = activeMark?.tone ?? appearance.console?.tone ?? null;
+  const consoleMonogram = activeMark?.letters ?? appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase();
+  const consoleDotState = activeServerStatus === "closed" || activeServerStatus === "unauthorized" || activeServerStatus === "incompatible"
+    ? "failed"
+    : activeServerStatus === "reconnecting" || activeServerStatus === "connecting"
+      ? "reconnecting"
+      : state.connection === "live"
+        ? "live"
+        : state.connection === "offline"
+          ? "failed"
+          : "reconnecting";
   const fallbackName = t("sidebar.commodore.fallback");
   const open = openMobileHomeCommodore;
   const openChipObjective = (commodore: ConsoleCommodoreSummary, cluster: ObjectiveCluster) => {
@@ -165,6 +192,16 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   useMobileHomeScrollRestore(scrollRef);
 
   const visibleAttention = attentionRows.slice(0, HOME_ATTENTION_LIMIT);
+  const otherBadgeCount = hasMultiServer
+    ? (otherAttention.urgentCount > 0 ? otherAttention.urgentCount : otherAttention.unreadCount)
+    : 0;
+  const otherBadgeUrgent = hasMultiServer && otherAttention.urgentCount > 0;
+  const otherBadgeAria = otherBadgeCount > 0
+    ? t(otherBadgeUrgent ? "screen.servers.otherServerBadge" : "screen.servers.otherServerUnread", { count: String(otherBadgeCount) })
+    : null;
+  const consoleSwitchAria = otherBadgeAria
+    ? `${t("mobile.home.consoleSwitchAria", { name: consoleName })} · ${otherBadgeAria}`
+    : t("mobile.home.consoleSwitchAria", { name: consoleName });
 
   return (
     <section ref={listRef} className="mobile-conv-list mobile-home">
@@ -174,13 +211,26 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
           type="button"
           data-press="r1"
           className="mobile-home-console"
-          aria-label={t("mobile.home.consoleSwitchAria", { name: consoleName })}
+          data-mobile-console-switcher=""
+          aria-label={consoleSwitchAria}
           onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}
         >
-          <MobileMonogram label={consoleName} toneKey={consoleName} tone={appearance.console?.tone ?? null} letters={appearance.console?.monogram ?? consoleName.charAt(0).toUpperCase()} round size={28} />
+          <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={28} />
           <span className="mobile-home-console-name">{consoleName}</span>
-          <span className="mobile-home-console-dot" data-state={state.connection === "live" ? "live" : state.connection === "offline" ? "failed" : "reconnecting"} aria-hidden="true" />
-          <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
+          <span className="mobile-home-console-dot" data-state={consoleDotState} aria-hidden="true" />
+          {otherBadgeCount > 0 && otherBadgeAria ? (
+            <span className="mobile-home-console-switch-meta">
+              <span
+                className={`mobile-home-console-badge${otherBadgeUrgent ? " is-urgent" : ""}`}
+                aria-label={otherBadgeAria}
+              >
+                {otherBadgeCount}
+              </span>
+              <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
+            </span>
+          ) : (
+            <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
+          )}
         </button>
         <span className="mobile-conv-gap" />
         <button

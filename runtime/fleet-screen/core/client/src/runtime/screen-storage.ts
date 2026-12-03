@@ -28,6 +28,7 @@ export const LEGACY_SERVER_STORAGE_KEYS = [
   "fleet-console.sidebar.commanderExpanded",
   "fleet-console.sidebar.commanderSections.collapsed",
   "fleet-console.commanderTab.folds",
+  "fleet-console.commanderTab.sort",
   "fleet-console.commanderTab.keepExpanded",
   "fleet-console.contextRail.off",
   "fleet-console.contextRail.cards",

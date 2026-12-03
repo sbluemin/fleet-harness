@@ -1989,7 +1989,8 @@ class AppGatewayTest {
       assertTrue(entryCsp.contains("frame-src 'none'"))
       assertTrue(entryCsp.contains("form-action 'none'"))
 
-      // 2. Fetch-Metadata gate refuses navigate & embedded-document dests on /s/ and /app/v1/ with 0 upstream hits & 0 mutations.
+      // 2. Fetch-Metadata gate refuses navigate & blocked dests (docs + script/worker/style/font/manifest)
+      //    on /s/ and /app/v1/ with 0 upstream hits & 0 mutations.
       val refusedCases = listOf(
         Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Mode", "navigate"))),
         Triple("POST", "/s/${target.id}/api/v1/status", listOf(Header("Sec-Fetch-Mode", "navigate"), Header("Sec-Fetch-Dest", "document"))),
@@ -1997,17 +1998,39 @@ class AppGatewayTest {
         Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "frame"))),
         Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "embed"))),
         Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "object"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "script"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "worker"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "sharedworker"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "serviceworker"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "style"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "font"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "manifest"))),
         Triple("POST", "/app/v1/servers", listOf(Header("Sec-Fetch-Mode", "navigate"), Header("Sec-Fetch-Dest", "document"))),
         Triple("DELETE", "/app/v1/servers/${target.id}", listOf(Header("Sec-Fetch-Mode", "navigate"))),
         Triple("GET", "/app/v1/events", listOf(Header("Sec-Fetch-Dest", "iframe"))),
+        Triple("GET", "/app/v1/events", listOf(Header("Sec-Fetch-Dest", "script"))),
+        Triple("GET", "/app/v1/events", listOf(Header("Sec-Fetch-Dest", "serviceworker"))),
       )
       for ((method, path, hdrs) in refusedCases) {
         val resp = GatewayTestClient.request(gw, method, path, body = if (method == "POST") "{}" else null, extraHeaders = hdrs)
         assertEquals("Expected 403 for $method $path $hdrs", 403, resp.code)
         assertEquals("navigation_refused", resp.headers.first("X-Fleet-Gateway-Error"))
+        assertEquals(listOf("sandbox"), resp.headers.values("Content-Security-Policy"))
+        assertEquals(listOf("nosniff"), resp.headers.values("X-Content-Type-Options"))
       }
       assertEquals("Refused navigation/document requests must never reach upstream", 0, upstreamHits.get())
       assertNotNull("Refused DELETE /app/v1/servers/<id> must not delete target", targetStore.findById(target.id))
+
+      // Gateway-generated error responses (e.g. 404 unknown_server, 404 plain) also carry sandbox CSP + nosniff.
+      val missingTarget = GatewayTestClient.request(gw, "GET", "/s/missing-id/api/v1/status")
+      assertEquals(404, missingTarget.code)
+      assertEquals("unknown_server", missingTarget.headers.first("X-Fleet-Gateway-Error"))
+      assertEquals(listOf("sandbox"), missingTarget.headers.values("Content-Security-Policy"))
+      assertEquals(listOf("nosniff"), missingTarget.headers.values("X-Content-Type-Options"))
+      val plainNotFound = GatewayTestClient.request(gw, "GET", "/not-a-route")
+      assertEquals(404, plainNotFound.code)
+      assertEquals(listOf("sandbox"), plainNotFound.headers.values("Content-Security-Policy"))
+      assertEquals(listOf("nosniff"), plainNotFound.headers.values("X-Content-Type-Options"))
 
       // 3. Normal traffic passes: fetch (cors + empty), img (no-cors + image), EventSource (/app/v1/events cors + empty), WebSocket (websocket).
       val fetchResp = GatewayTestClient.request(

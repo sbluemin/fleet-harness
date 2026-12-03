@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import type { ExpandedSurfaceOpenRequest } from "../../../shared/expanded-surface.js";
 
@@ -16,8 +16,8 @@ import {
   type WorkbenchTile,
   type WorkbenchTileSource,
 } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
-import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
-import { getTransitionalServer, serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { createServerBucket, getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 
 /**
  * 사령관별 도구 작업대 — 목표·구성원 화면은 소유 사령관과 같은 도구 키로 배치를 읽는다.
@@ -26,7 +26,10 @@ import { getTransitionalServer, serverRequest } from "../../../../../core/client
  * 잠시 모아 쓴다. 칸이 무엇을 그리는지는 이 스토어가 모른다 — 칸의 출처(entry·surface)와 자리만 안다.
  *
  * 포커스(어느 칸을 마지막에 만졌는가)는 저장하지 않는 화면 상태다.
+ * 서버별 상태는 `ServerStore.retain("workspace:workbench")`에 분리 보관하고, 호스트 포트(`toolEntryIds`·`surfaceClosed`·`closeGuard`)는 문서 수명 동안 유지한다.
  */
+
+export const WORKBENCH_RETAIN_KEY = "workspace:workbench";
 
 type Listener = () => void;
 
@@ -35,30 +38,115 @@ type WorkbenchTilePlace =
   | { readonly area: "column"; readonly column: number; readonly index: number }
   | { readonly area: "below"; readonly index: number };
 
+interface SurfaceSnapshot {
+  readonly instances: readonly { readonly instanceId: string; readonly surfaceId: string; readonly params: Readonly<Record<string, string>>; readonly weight: number }[];
+  readonly focusedInstanceId: string | null;
+}
+
+const EMPTY_SURFACE_SNAPSHOT: SurfaceSnapshot = { instances: [], focusedInstanceId: null };
 const SAVE_DELAY_MS = 400;
 const NON_CONVERSATION_KEY = "console";
 
-const listeners = new Set<Listener>();
-let layouts = new Map<string, WorkbenchLayout>();
-const forgottenKeys = new Set<string>();
-let currentKey: string = NON_CONVERSATION_KEY;
-let focusedTileId: string | null = null;
-let loadState: "idle" | "loading" | "loaded" = "idle";
-/** 읽기 전에는 빈 배치의 스냅샷이 아니라 조작 의도를 보관한다. 사령관을 옮겨도 원래 키에 적용한다. */
-const pendingChanges: { readonly key: string; readonly apply: () => void }[] = [];
-/** 수화 전 open이 돌려준 임시 id — 이미 저장된 같은 출처의 칸을 재사용하면 그 id로 이어 준다. */
-const pendingTileIds = new Map<string, { readonly key: string; readonly id: string | null }>();
-let replayingChanges = false;
-const dirty = new Set<string>();
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-let tileSeq = 0;
-let version = 0;
-let switchGeneration = 0;
-function notify(): void {
-  version += 1;
-  if (replayingChanges) return;
-  for (const listener of listeners) listener();
+interface WorkbenchBucket {
+  layouts: Map<string, WorkbenchLayout>;
+  readonly forgottenKeys: Set<string>;
+  currentKey: string;
+  focusedTileId: string | null;
+  loadState: "idle" | "loading" | "loaded";
+  /** 읽기 전에는 빈 배치의 스냅샷이 아니라 조작 의도를 보관한다. 사령관을 옮겨도 원래 키에 적용한다. */
+  readonly pendingChanges: { readonly key: string; readonly apply: () => void }[];
+  /** 수화 전 open이 돌려준 임시 id — 이미 저장된 같은 출처의 칸을 재사용하면 그 id로 이어 준다. */
+  readonly pendingTileIds: Map<string, { readonly key: string; readonly id: string | null }>;
+  replayingChanges: boolean;
+  readonly dirty: Set<string>;
+  saveTimer: ReturnType<typeof setTimeout> | null;
+  pendingClose: { readonly tileId: string; readonly message: string } | null;
+  surfaceSnapshot: SurfaceSnapshot;
+  surfaceSnapshotVersion: number;
+  tileSeq: number;
+  version: number;
+  loadGeneration: number;
+  disposed: boolean;
 }
+
+function createWorkbenchBucket(): WorkbenchBucket {
+  return {
+    layouts: new Map(),
+    forgottenKeys: new Set(),
+    currentKey: NON_CONVERSATION_KEY,
+    focusedTileId: null,
+    loadState: "idle",
+    pendingChanges: [],
+    pendingTileIds: new Map(),
+    replayingChanges: false,
+    dirty: new Set(),
+    saveTimer: null,
+    pendingClose: null,
+    surfaceSnapshot: EMPTY_SURFACE_SNAPSHOT,
+    surfaceSnapshotVersion: -1,
+    tileSeq: 0,
+    version: 0,
+    loadGeneration: 0,
+    disposed: false,
+  };
+}
+
+function resetBucket(bucket: WorkbenchBucket): void {
+  bucket.loadGeneration += 1;
+  bucket.forgottenKeys.clear();
+  bucket.layouts = new Map();
+  bucket.currentKey = NON_CONVERSATION_KEY;
+  bucket.focusedTileId = null;
+  bucket.loadState = "idle";
+  bucket.pendingChanges.length = 0;
+  bucket.pendingTileIds.clear();
+  bucket.replayingChanges = false;
+  bucket.dirty.clear();
+  bucket.pendingClose = null;
+  bucket.surfaceSnapshot = EMPTY_SURFACE_SNAPSHOT;
+  bucket.surfaceSnapshotVersion = -1;
+  if (bucket.saveTimer !== null) {
+    clearTimeout(bucket.saveTimer);
+    bucket.saveTimer = null;
+  }
+  bucket.version += 1;
+}
+
+function disposeWorkbenchBucket(bucket: WorkbenchBucket): void {
+  bucket.disposed = true;
+  resetBucket(bucket);
+}
+
+const workbenchBucket = createServerBucket<WorkbenchBucket>({
+  key: WORKBENCH_RETAIN_KEY,
+  create: createWorkbenchBucket,
+  dispose: disposeWorkbenchBucket,
+});
+const listeners = new Set<Listener>();
+let globalVersion = 0;
+
+function resolveBucket(target?: ServerStore | null): { readonly bucket: WorkbenchBucket; readonly server: ServerStore | null } {
+  return workbenchBucket.resolve(target);
+}
+
+function emitAllListeners(): void {
+  for (const listener of [...listeners]) listener();
+}
+
+function notifyBucket(bucket: WorkbenchBucket, server: ServerStore | null): void {
+  if (bucket.disposed) return;
+  bucket.version += 1;
+  globalVersion += 1;
+  if (bucket.replayingChanges) return;
+  if (server === getActiveServer()) emitAllListeners();
+}
+
+workbenchBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason !== "initial" && previousStore !== nextStore) {
+    globalVersion += 1;
+    emitAllListeners();
+  }
+});
 
 export function subscribeWorkbench(listener: Listener): () => void {
   listeners.add(listener);
@@ -66,128 +154,172 @@ export function subscribeWorkbench(listener: Listener): () => void {
 }
 
 export function getWorkbenchVersion(): number {
-  return version;
+  return globalVersion;
+}
+
+function getBucketLayout(bucket: WorkbenchBucket): WorkbenchLayout {
+  return bucket.layouts.get(bucket.currentKey) ?? EMPTY_WORKBENCH_LAYOUT;
 }
 
 /** 지금 대화의 배치. 같은 상태에는 같은 객체다. */
-export function getWorkbenchLayout(): WorkbenchLayout {
-  return layouts.get(currentKey) ?? EMPTY_WORKBENCH_LAYOUT;
+export function getWorkbenchLayout(server?: ServerStore | null): WorkbenchLayout {
+  return getBucketLayout(resolveBucket(server).bucket);
 }
 
-export function getWorkbenchKey(): string {
-  return currentKey;
+export function getWorkbenchKey(server?: ServerStore | null): string {
+  return resolveBucket(server).bucket.currentKey;
 }
 
-export function getWorkbenchFocusedTileId(): string | null {
-  return focusedTileId;
+export function getWorkbenchFocusedTileId(server?: ServerStore | null): string | null {
+  return resolveBucket(server).bucket.focusedTileId;
 }
 
 export function useWorkbenchLayout(): WorkbenchLayout {
-  return useSyncExternalStore(subscribeWorkbench, getWorkbenchLayout, getWorkbenchLayout);
+  const bucket = workbenchBucket.useActive();
+  const getSnapshot = useCallback(
+    () => getBucketLayout(bucket),
+    [bucket],
+  );
+  return useSyncExternalStore(subscribeWorkbench, getSnapshot, getSnapshot);
 }
 
 export function useWorkbenchFocusedTileId(): string | null {
-  return useSyncExternalStore(subscribeWorkbench, getWorkbenchFocusedTileId, () => null);
+  const bucket = workbenchBucket.useActive();
+  const getSnapshot = useCallback(
+    () => bucket.focusedTileId,
+    [bucket],
+  );
+  return useSyncExternalStore(subscribeWorkbench, getSnapshot, () => null);
 }
 
 /** 대화 칸이 보이는 대화를 알린다. 대화가 아닌 화면(새 세션·빈 칸)은 null — 그 자리의 Console 도구는 한 배치를 함께 쓴다. */
-export function setWorkbenchConversation(key: string | null): void {
-  const next = key && !forgottenKeys.has(key) ? key : NON_CONVERSATION_KEY;
-  if (next === currentKey) return;
-  currentKey = next;
-  focusedTileId = null;
-  pendingClose = null;
-  notify();
+export function setWorkbenchConversation(key: string | null, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  const next = key && !bucket.forgottenKeys.has(key) ? key : NON_CONVERSATION_KEY;
+  if (next === bucket.currentKey) return;
+  bucket.currentKey = next;
+  bucket.focusedTileId = null;
+  bucket.pendingClose = null;
+  notifyBucket(bucket, server);
 }
 
 /** 삭제된 대화의 읽기·보류 저장도 폐기한다. 서버 삭제를 빈 배치 쓰기로 흉내 내지 않는다. */
-export function forgetWorkbenchConversation(key: string): void {
-  forgottenKeys.add(key); layouts.delete(key); dirty.delete(key);
-  for (let index = pendingChanges.length - 1; index >= 0; index -= 1) if (pendingChanges[index]!.key === key) pendingChanges.splice(index, 1);
-  for (const [id, value] of pendingTileIds) if (value.key === key) pendingTileIds.delete(id);
-  if (currentKey === key) { currentKey = NON_CONVERSATION_KEY; focusedTileId = null; pendingClose = null; }
-  notify();
+export function forgetWorkbenchConversation(key: string, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  bucket.forgottenKeys.add(key);
+  bucket.layouts.delete(key);
+  bucket.dirty.delete(key);
+  for (let index = bucket.pendingChanges.length - 1; index >= 0; index -= 1) {
+    if (bucket.pendingChanges[index]!.key === key) bucket.pendingChanges.splice(index, 1);
+  }
+  for (const [id, value] of bucket.pendingTileIds) {
+    if (value.key === key) bucket.pendingTileIds.delete(id);
+  }
+  if (bucket.currentKey === key) {
+    bucket.currentKey = NON_CONVERSATION_KEY;
+    bucket.focusedTileId = null;
+    bucket.pendingClose = null;
+  }
+  notifyBucket(bucket, server);
 }
 
 // ── 저장 ──────────────────────────────────────────────────────────────────
 
-/** 서버의 배치를 먼저 읽고, 기다리던 조작을 그 배치 위에 순서대로 적용한다. 읽기 실패를 빈 배치로 저장하지 않는다. */
-export function loadWorkbenchLayouts(): void {
-  if (loadState !== "idle" || !getTransitionalServer()) return;
-  loadState = "loading";
-  const capturedGeneration = switchGeneration;
-  void serverRequest(CONVERSATION_WORKBENCH_API_PATH, { headers: { Accept: "application/json" } })
+function loadWorkbenchLayoutsInBucket(bucket: WorkbenchBucket, server: ServerStore | null): void {
+  if (bucket.disposed || bucket.loadState !== "idle" || !server) return;
+  const status = server.connection.status.get();
+  if (status !== "open" && status !== "reconnecting") return;
+  bucket.loadState = "loading";
+  const capturedGeneration = bucket.loadGeneration;
+  void server.request(CONVERSATION_WORKBENCH_API_PATH, { headers: { Accept: "application/json" } })
     .then(async (response) => {
       if (!response.ok) throw new Error("Workbench load failed");
       return await response.json() as unknown;
     })
     .then((body) => {
-      if (capturedGeneration !== switchGeneration) return;
+      if (bucket.disposed || capturedGeneration !== bucket.loadGeneration) return;
       const book = sanitizeLayoutBook(body !== null && typeof body === "object" ? (body as { readonly layouts?: unknown }).layouts : null);
-      layouts = new Map(Object.entries(book).filter(([key]) => !forgottenKeys.has(key)).map(([key, stored]) => [key, singleColumnLayout(stored.layout)]));
-      loadState = "loaded";
-      const activeKey = currentKey;
-      const focusByKey = new Map<string, string | null>([[activeKey, focusedTileId]]);
-      const closeByKey = new Map<string, typeof pendingClose>([[activeKey, pendingClose]]);
-      replayingChanges = true;
+      bucket.layouts = new Map(Object.entries(book).filter(([key]) => !bucket.forgottenKeys.has(key)).map(([key, stored]) => [key, singleColumnLayout(stored.layout)]));
+      bucket.loadState = "loaded";
+      const activeKey = bucket.currentKey;
+      const focusByKey = new Map<string, string | null>([[activeKey, bucket.focusedTileId]]);
+      const closeByKey = new Map<string, WorkbenchBucket["pendingClose"]>([[activeKey, bucket.pendingClose]]);
+      bucket.replayingChanges = true;
       try {
-        for (const change of pendingChanges.splice(0)) {
-          currentKey = change.key;
-          focusedTileId = focusByKey.get(currentKey) ?? null;
-          pendingClose = closeByKey.get(currentKey) ?? null;
+        for (const change of bucket.pendingChanges.splice(0)) {
+          bucket.currentKey = change.key;
+          bucket.focusedTileId = focusByKey.get(bucket.currentKey) ?? null;
+          bucket.pendingClose = closeByKey.get(bucket.currentKey) ?? null;
           change.apply();
-          focusByKey.set(currentKey, focusedTileId);
-          closeByKey.set(currentKey, pendingClose);
+          focusByKey.set(bucket.currentKey, bucket.focusedTileId);
+          closeByKey.set(bucket.currentKey, bucket.pendingClose);
         }
       } finally {
-        currentKey = activeKey;
-        focusedTileId = focusByKey.get(activeKey) ?? null;
-        pendingClose = closeByKey.get(activeKey) ?? null;
-        replayingChanges = false;
+        bucket.currentKey = activeKey;
+        bucket.focusedTileId = focusByKey.get(activeKey) ?? null;
+        bucket.pendingClose = closeByKey.get(activeKey) ?? null;
+        bucket.replayingChanges = false;
       }
-          notify();
+      notifyBucket(bucket, server);
     }, () => {
-      if (capturedGeneration !== switchGeneration) return;
+      if (bucket.disposed || capturedGeneration !== bucket.loadGeneration) return;
       // 다음 조작이나 마운트가 다시 읽는다. 기다리던 의도는 성공할 때까지 남긴다.
-      loadState = "idle";
+      bucket.loadState = "idle";
     });
 }
 
-function deferUntilLoaded(apply: () => void): boolean {
-  if (loadState === "loaded") return false;
-  pendingChanges.push({ key: currentKey, apply });
-  loadWorkbenchLayouts();
+/** 서버의 배치를 먼저 읽고, 기다리던 조작을 그 배치 위에 순서대로 적용한다. 읽기 실패를 빈 배치로 저장하지 않는다. */
+export function loadWorkbenchLayouts(targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  loadWorkbenchLayoutsInBucket(bucket, server);
+}
+
+function deferUntilLoaded(bucket: WorkbenchBucket, server: ServerStore | null, apply: () => void): boolean {
+  if (bucket.loadState === "loaded") return false;
+  bucket.pendingChanges.push({ key: bucket.currentKey, apply });
+  loadWorkbenchLayoutsInBucket(bucket, server);
   return true;
 }
 
-function resolvedTileId(tileId: string): string {
+function resolvedTileId(bucket: WorkbenchBucket, tileId: string): string {
   // 자리가 없어 열리지 않은 임시 id는 어느 실제 칸과도 맞지 않는다.
-  const resolved = pendingTileIds.get(tileId);
-  return resolved?.key === currentKey ? resolved.id ?? tileId : tileId;
+  const resolved = bucket.pendingTileIds.get(tileId);
+  return resolved?.key === bucket.currentKey ? resolved.id ?? tileId : tileId;
 }
 
-function scheduleSave(key: string): void {
-  if (forgottenKeys.has(key)) return;
-  dirty.add(key);
-  if (saveTimer !== null) return;
-  saveTimer = setTimeout(flushWorkbenchSaves, SAVE_DELAY_MS);
+function scheduleSave(bucket: WorkbenchBucket, server: ServerStore | null, key: string): void {
+  if (bucket.disposed || bucket.forgottenKeys.has(key)) return;
+  bucket.dirty.add(key);
+  if (bucket.saveTimer !== null) return;
+  bucket.saveTimer = setTimeout(() => flushWorkbenchSavesInBucket(bucket, server), SAVE_DELAY_MS);
 }
 
-/** 모아 둔 배치를 지금 쓴다. 실패해도 화면의 배치는 그대로다 — 다음 변경이 다시 쓴다. */
-export function flushWorkbenchSaves(): void {
-  if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
-  if (loadState !== "loaded") return;
-  if (!getTransitionalServer()) { dirty.clear(); return; }
-  for (const key of dirty) {
-    const layout = layouts.get(key) ?? null;
-    void serverRequest(CONVERSATION_WORKBENCH_API_PATH, {
+function flushWorkbenchSavesInBucket(bucket: WorkbenchBucket, server: ServerStore | null): void {
+  if (bucket.saveTimer !== null) {
+    clearTimeout(bucket.saveTimer);
+    bucket.saveTimer = null;
+  }
+  if (bucket.disposed || bucket.loadState !== "loaded") return;
+  if (!server) {
+    bucket.dirty.clear();
+    return;
+  }
+  for (const key of bucket.dirty) {
+    const layout = bucket.layouts.get(key) ?? null;
+    void server.request(CONVERSATION_WORKBENCH_API_PATH, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ key, layout: layout === null || isWorkbenchEmpty(layout) ? null : persistable(layout) }),
       keepalive: true,
     }).catch(() => undefined);
   }
-  dirty.clear();
+  bucket.dirty.clear();
+}
+
+/** 모아 둔 배치를 지금 쓴다. 실패해도 화면의 배치는 그대로다 — 다음 변경이 다시 쓴다. */
+export function flushWorkbenchSaves(targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  flushWorkbenchSavesInBucket(bucket, server);
 }
 
 /** 저장하는 모양 — 펼침은 남기되(재시작 뒤에도 돌아온다) 화면 상태(포커스)는 싣지 않는다. */
@@ -195,17 +327,22 @@ function persistable(layout: WorkbenchLayout): WorkbenchLayout {
   return layout;
 }
 
-function commit(next: WorkbenchLayout, options: { readonly persist?: boolean } = {}): void {
-  const key = currentKey;
-  if (forgottenKeys.has(key)) return;
-  const previous = layouts.get(key) ?? EMPTY_WORKBENCH_LAYOUT;
+function commit(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  next: WorkbenchLayout,
+  options: { readonly persist?: boolean } = {},
+): void {
+  const key = bucket.currentKey;
+  if (bucket.disposed || bucket.forgottenKeys.has(key)) return;
+  const previous = bucket.layouts.get(key) ?? EMPTY_WORKBENCH_LAYOUT;
   if (next === previous) return;
-  const map = new Map(layouts);
+  const map = new Map(bucket.layouts);
   if (isWorkbenchEmpty(next)) map.delete(key);
   else map.set(key, next);
-  layouts = map;
-  if (options.persist !== false) scheduleSave(key);
-  notify();
+  bucket.layouts = map;
+  if (options.persist !== false) scheduleSave(bucket, server, key);
+  notifyBucket(bucket, server);
 }
 
 // ── 순수 조작 ─────────────────────────────────────────────────────────────
@@ -272,8 +409,8 @@ function averageWeight(weights: readonly number[]): number {
   return weights.length === 0 ? 1 : weights.reduce((sum, weight) => sum + weight, 0) / weights.length;
 }
 
-function findWorkbenchTile(layout: WorkbenchLayout, tileId: string): { readonly tile: WorkbenchTile; readonly place: WorkbenchTilePlace } | null {
-  tileId = resolvedTileId(tileId);
+function findWorkbenchTile(bucket: WorkbenchBucket, layout: WorkbenchLayout, tileId: string): { readonly tile: WorkbenchTile; readonly place: WorkbenchTilePlace } | null {
+  tileId = resolvedTileId(bucket, tileId);
   for (let column = 0; column < layout.columns.length; column += 1) {
     const index = layout.columns[column]!.tiles.findIndex((tile) => tile.id === tileId);
     if (index !== -1) return { tile: layout.columns[column]!.tiles[index]!, place: { area: "column", column, index } };
@@ -289,9 +426,9 @@ function sameSource(tile: WorkbenchTile, source: WorkbenchTileSource): boolean {
   return false;
 }
 
-function nextTileId(): string {
-  tileSeq += 1;
-  return `t${Date.now().toString(36)}${tileSeq.toString(36)}`;
+function nextTileId(bucket: WorkbenchBucket): string {
+  bucket.tileSeq += 1;
+  return `t${Date.now().toString(36)}${bucket.tileSeq.toString(36)}`;
 }
 
 function removeTile(draft: MutableLayout, tileId: string): { readonly tile: WorkbenchTile; readonly weight: number } | null {
@@ -367,18 +504,36 @@ export interface OpenTileOptions {
   readonly reuse?: boolean;
 }
 
-/** 칸을 연다. 같은 출처는 재사용한다(표면은 params 를 갈아탄다). 수화 전에는 후속 조작용 임시 id, 수화 뒤 자리가 없으면 null. */
-export function openWorkbenchTile(source: WorkbenchTileSource, options: OpenTileOptions = {}): string | null {
-  if (loadState !== "loaded") {
-    const id = nextTileId();
-    deferUntilLoaded(() => { pendingTileIds.set(id, { key: currentKey, id: openLoadedWorkbenchTile(source, options, id) }); });
+function openWorkbenchTileInBucket(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  source: WorkbenchTileSource,
+  options: OpenTileOptions = {},
+): string | null {
+  if (bucket.loadState !== "loaded") {
+    const id = nextTileId(bucket);
+    deferUntilLoaded(bucket, server, () => {
+      bucket.pendingTileIds.set(id, { key: bucket.currentKey, id: openLoadedWorkbenchTile(bucket, server, source, options, id) });
+    });
     return id;
   }
-  return openLoadedWorkbenchTile(source, options);
+  return openLoadedWorkbenchTile(bucket, server, source, options);
 }
 
-function openLoadedWorkbenchTile(source: WorkbenchTileSource, options: OpenTileOptions, reservedId?: string): string | null {
-  const layout = getWorkbenchLayout();
+/** 칸을 연다. 같은 출처는 재사용한다(표면은 params 를 갈아탄다). 수화 전에는 후속 조작용 임시 id, 수화 뒤 자리가 없으면 null. */
+export function openWorkbenchTile(source: WorkbenchTileSource, options: OpenTileOptions = {}, targetServer?: ServerStore | null): string | null {
+  const { bucket, server } = resolveBucket(targetServer);
+  return openWorkbenchTileInBucket(bucket, server, source, options);
+}
+
+function openLoadedWorkbenchTile(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  source: WorkbenchTileSource,
+  options: OpenTileOptions,
+  reservedId?: string,
+): string | null {
+  const layout = getBucketLayout(bucket);
   if (options.reuse !== false) {
     const existing = workbenchTiles(layout).find((tile) => sameSource(tile, source));
     if (existing) {
@@ -388,20 +543,20 @@ function openLoadedWorkbenchTile(source: WorkbenchTileSource, options: OpenTileO
       }
       // 펼친 다른 칸이 있으면 접는다 — 여는 것은 보려는 뜻이다.
       if (next.expandedTileId !== null && next.expandedTileId !== existing.id) next = { ...next, expandedTileId: null };
-      commit(next);
-      focusWorkbenchTile(existing.id);
+      commit(bucket, server, next);
+      focusWorkbenchTileInBucket(bucket, server, existing.id);
       return existing.id;
     }
   }
   const draft = thaw(layout);
-  const id = reservedId ?? nextTileId();
+  const id = reservedId ?? nextTileId(bucket);
   const tile: WorkbenchTile = source.kind === "surface"
     ? { id, kind: "surface", surfaceId: source.surfaceId, params: sanitizeWorkbenchParams(source.params) }
     : { id, kind: "entry", entryId: source.entryId };
   if (!insertIntoColumn(draft, tile)) return null;
   draft.expandedTileId = null;
-  focusedTileId = id;
-  commit(freeze(draft));
+  bucket.focusedTileId = id;
+  commit(bucket, server, freeze(draft));
   return id;
 }
 
@@ -417,7 +572,7 @@ function sameParams(a: Readonly<Record<string, string>>, b: Readonly<Record<stri
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 }
 
-/** 닫힌 표면 칸을 알릴 곳 — 확대 표면 스토어의 닫힘 통보 배달부가 묶인다. */
+/** 닫힌 표면 칸을 알릴 곳 — 확대 표면 스토어의 닫힘 통보 배달부가 묶인다(문서 수명 유지). */
 let surfaceClosed: (closed: readonly { readonly surfaceId: string; readonly instanceId: string; readonly params: Readonly<Record<string, string>> }[]) => void = () => undefined;
 
 export function bindWorkbenchSurfaceCloseNotifier(notifier: typeof surfaceClosed): () => void {
@@ -426,12 +581,11 @@ export function bindWorkbenchSurfaceCloseNotifier(notifier: typeof surfaceClosed
 }
 
 /**
- * 사람이 닫는 길(닫기 단추·도구 아이콘)에서 닫기 전에 물어볼 말 — 칸을 그리는 쪽이 서술자의 `confirmClose`로 답한다.
+ * 사람이 닫는 길(닫기 단추·도구 아이콘)에서 닫기 전에 물어볼 말 — 칸을 그리는 쪽이 서술자의 `confirmClose`로 답한다(문서 수명 유지).
  * null 이면 묻지 않는다.
  */
 type CloseGuard = (tile: WorkbenchTile) => string | null | Promise<string | null>;
 let closeGuard: CloseGuard = () => null;
-let pendingClose: { readonly tileId: string; readonly message: string } | null = null;
 
 export function bindWorkbenchCloseGuard(guard: CloseGuard): () => void {
   closeGuard = guard;
@@ -439,108 +593,189 @@ export function bindWorkbenchCloseGuard(guard: CloseGuard): () => void {
 }
 
 export function useWorkbenchPendingClose(): { readonly tileId: string; readonly message: string } | null {
-  return useSyncExternalStore(subscribeWorkbench, () => pendingClose, () => null);
+  const bucket = workbenchBucket.useActive();
+  const getSnapshot = useCallback(
+    () => bucket.pendingClose,
+    [bucket],
+  );
+  return useSyncExternalStore(subscribeWorkbench, getSnapshot, () => null);
 }
 
-function askBeforeClose(tileId: string, message: string): void {
-  pendingClose = { tileId, message };
-  notify();
+function askBeforeClose(bucket: WorkbenchBucket, server: ServerStore | null, tileId: string, message: string): void {
+  bucket.pendingClose = { tileId, message };
+  notifyBucket(bucket, server);
 }
 
 export function cancelWorkbenchClose(): void {
-  if (pendingClose === null) return;
-  pendingClose = null;
-  notify();
+  const { bucket, server } = resolveBucket();
+  if (bucket.pendingClose === null) return;
+  bucket.pendingClose = null;
+  notifyBucket(bucket, server);
+}
+
+function closeWorkbenchTileInBucket(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  tileId: string,
+  options: { readonly confirmed?: boolean } = {},
+): void {
+  if (deferUntilLoaded(bucket, server, () => closeWorkbenchTileInBucket(bucket, server, tileId, options))) return;
+  tileId = resolvedTileId(bucket, tileId);
+  if (options.confirmed !== true) {
+    const found = findWorkbenchTile(bucket, getBucketLayout(bucket), tileId);
+    const answer = found === null ? null : closeGuard(found.tile);
+    if (answer instanceof Promise) {
+      // 물을지는 표면이 서버에 물어 답한다 — 그 사이 대화가 바뀌었거나 칸이 이미 닫혔으면 아무것도 하지 않는다.
+      const key = bucket.currentKey;
+      void answer.catch(() => null).then((message) => {
+        if (bucket.disposed || bucket.currentKey !== key || findWorkbenchTile(bucket, getBucketLayout(bucket), tileId) === null) return;
+        if (message === null) closeWorkbenchTileInBucket(bucket, server, tileId, { confirmed: true });
+        else askBeforeClose(bucket, server, tileId, message);
+      });
+      return;
+    }
+    if (answer !== null) {
+      askBeforeClose(bucket, server, tileId, answer);
+      return;
+    }
+  }
+  if (bucket.pendingClose?.tileId === tileId) bucket.pendingClose = null;
+  const draft = thaw(getBucketLayout(bucket));
+  const removed = removeTile(draft, tileId);
+  if (removed === null) return;
+  dropEmptyColumns(draft);
+  if (draft.expandedTileId === tileId) draft.expandedTileId = null;
+  if (bucket.focusedTileId === tileId) bucket.focusedTileId = null;
+  commit(bucket, server, freeze(draft));
+  if (removed.tile.kind === "surface") surfaceClosed([{ surfaceId: removed.tile.surfaceId, instanceId: removed.tile.id, params: removed.tile.params }]);
 }
 
 /**
  * 칸을 닫는다. 사람이 닫는 길이면 먼저 물을 말이 있는지 보고, 있으면 칸이 한 줄로 묻는다(`confirmed`로 다시 부르면 닫는다).
  * 표면이 스스로 부르는 `close()`와 확인을 마친 닫기는 묻지 않는다.
  */
-export function closeWorkbenchTile(tileId: string, options: { readonly confirmed?: boolean } = {}): void {
-  if (deferUntilLoaded(() => closeWorkbenchTile(tileId, options))) return;
-  tileId = resolvedTileId(tileId);
-  if (options.confirmed !== true) {
-    const found = findWorkbenchTile(getWorkbenchLayout(), tileId);
-    const answer = found === null ? null : closeGuard(found.tile);
-    if (answer instanceof Promise) {
-      // 물을지는 표면이 서버에 물어 답한다 — 그 사이 대화가 바뀌었거나 칸이 이미 닫혔으면 아무것도 하지 않는다.
-      const key = currentKey;
-      void answer.catch(() => null).then((message) => {
-        if (currentKey !== key || findWorkbenchTile(getWorkbenchLayout(), tileId) === null) return;
-        if (message === null) closeWorkbenchTile(tileId, { confirmed: true });
-        else askBeforeClose(tileId, message);
-      });
-      return;
-    }
-    if (answer !== null) {
-      askBeforeClose(tileId, answer);
-      return;
-    }
-  }
-  if (pendingClose?.tileId === tileId) pendingClose = null;
-  const draft = thaw(getWorkbenchLayout());
-  const removed = removeTile(draft, tileId);
-  if (removed === null) return;
-  dropEmptyColumns(draft);
-  if (draft.expandedTileId === tileId) draft.expandedTileId = null;
-  if (focusedTileId === tileId) focusedTileId = null;
-  commit(freeze(draft));
-  if (removed.tile.kind === "surface") surfaceClosed([{ surfaceId: removed.tile.surfaceId, instanceId: removed.tile.id, params: removed.tile.params }]);
+export function closeWorkbenchTile(tileId: string, options: { readonly confirmed?: boolean } = {}, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  closeWorkbenchTileInBucket(bucket, server, tileId, options);
 }
 
-function closeWhere(predicate: (tile: WorkbenchTile) => boolean): void {
-  if (deferUntilLoaded(() => closeWhere(predicate))) return;
-  const targets = workbenchTiles(getWorkbenchLayout()).filter(predicate);
-  for (const tile of targets) closeWorkbenchTile(tile.id);
+function closeWhereInBucket(bucket: WorkbenchBucket, server: ServerStore | null, predicate: (tile: WorkbenchTile) => boolean): void {
+  if (deferUntilLoaded(bucket, server, () => closeWhereInBucket(bucket, server, predicate))) return;
+  const targets = workbenchTiles(getBucketLayout(bucket)).filter(predicate);
+  for (const tile of targets) closeWorkbenchTileInBucket(bucket, server, tile.id);
 }
 
-export function focusWorkbenchTile(tileId: string | null): void {
-  if (deferUntilLoaded(() => focusWorkbenchTile(tileId))) return;
+function focusWorkbenchTileInBucket(bucket: WorkbenchBucket, server: ServerStore | null, tileId: string | null): void {
+  if (deferUntilLoaded(bucket, server, () => focusWorkbenchTileInBucket(bucket, server, tileId))) return;
   if (tileId !== null) {
-    tileId = resolvedTileId(tileId);
-    if (findWorkbenchTile(getWorkbenchLayout(), tileId) === null) return;
+    tileId = resolvedTileId(bucket, tileId);
+    if (findWorkbenchTile(bucket, getBucketLayout(bucket), tileId) === null) return;
   }
-  if (focusedTileId === tileId) return;
-  focusedTileId = tileId;
-  notify();
+  if (bucket.focusedTileId === tileId) return;
+  bucket.focusedTileId = tileId;
+  notifyBucket(bucket, server);
 }
 
-export function setWorkbenchExpanded(tileId: string | null): void {
-  if (deferUntilLoaded(() => setWorkbenchExpanded(tileId))) return;
-  if (tileId !== null) tileId = resolvedTileId(tileId);
-  const layout = getWorkbenchLayout();
+export function focusWorkbenchTile(tileId: string | null, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  focusWorkbenchTileInBucket(bucket, server, tileId);
+}
+
+function setWorkbenchExpandedInBucket(bucket: WorkbenchBucket, server: ServerStore | null, tileId: string | null): void {
+  if (deferUntilLoaded(bucket, server, () => setWorkbenchExpandedInBucket(bucket, server, tileId))) return;
+  if (tileId !== null) tileId = resolvedTileId(bucket, tileId);
+  const layout = getBucketLayout(bucket);
   if (layout.expandedTileId === tileId) return;
-  const found = tileId === null ? null : findWorkbenchTile(layout, tileId);
+  const found = tileId === null ? null : findWorkbenchTile(bucket, layout, tileId);
   if (tileId !== null && found === null) return;
-  commit({ ...layout, expandedTileId: tileId });
+  commit(bucket, server, { ...layout, expandedTileId: tileId });
 }
 
-export function replaceWorkbenchTileParams(tileId: string, params: Readonly<Record<string, string>>): void {
-  if (deferUntilLoaded(() => replaceWorkbenchTileParams(tileId, params))) return;
-  tileId = resolvedTileId(tileId);
-  const layout = getWorkbenchLayout();
-  const found = findWorkbenchTile(layout, tileId);
+export function setWorkbenchExpanded(tileId: string | null, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  setWorkbenchExpandedInBucket(bucket, server, tileId);
+}
+
+function replaceWorkbenchTileParamsInBucket(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  tileId: string,
+  params: Readonly<Record<string, string>>,
+): void {
+  if (deferUntilLoaded(bucket, server, () => replaceWorkbenchTileParamsInBucket(bucket, server, tileId, params))) return;
+  tileId = resolvedTileId(bucket, tileId);
+  const layout = getBucketLayout(bucket);
+  const found = findWorkbenchTile(bucket, layout, tileId);
   if (found === null || found.tile.kind !== "surface") return;
   const clean = sanitizeWorkbenchParams(params);
   if (sameParams(found.tile.params, clean)) return;
-  commit(replaceTile(layout, tileId, { ...found.tile, params: clean }));
+  commit(bucket, server, replaceTile(layout, tileId, { ...found.tile, params: clean }));
 }
 
-export function setWorkbenchSplitRatio(ratio: number | null, options: { readonly persist?: boolean } = {}): void {
-  if (deferUntilLoaded(() => setWorkbenchSplitRatio(ratio, options))) return;
-  const layout = getWorkbenchLayout();
+export function replaceWorkbenchTileParams(tileId: string, params: Readonly<Record<string, string>>, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  replaceWorkbenchTileParamsInBucket(bucket, server, tileId, params);
+}
+
+function setWorkbenchSplitRatioInBucket(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  ratio: number | null,
+  options: { readonly persist?: boolean } = {},
+): void {
+  if (deferUntilLoaded(bucket, server, () => setWorkbenchSplitRatioInBucket(bucket, server, ratio, options))) return;
+  const layout = getBucketLayout(bucket);
   const next = ratio === null ? null : Math.min(0.92, Math.max(0.05, ratio));
   if (layout.splitRatio === next) return;
-  commit({ ...layout, splitRatio: next }, options);
+  commit(bucket, server, { ...layout, splitRatio: next }, options);
 }
 
-export function setWorkbenchBelowRatio(ratio: number | null, options: { readonly persist?: boolean } = {}): void {
-  if (deferUntilLoaded(() => setWorkbenchBelowRatio(ratio, options))) return;
-  const layout = getWorkbenchLayout();
+export function setWorkbenchSplitRatio(ratio: number | null, options: { readonly persist?: boolean } = {}, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  setWorkbenchSplitRatioInBucket(bucket, server, ratio, options);
+}
+
+function setWorkbenchBelowRatioInBucket(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  ratio: number | null,
+  options: { readonly persist?: boolean } = {},
+): void {
+  if (deferUntilLoaded(bucket, server, () => setWorkbenchBelowRatioInBucket(bucket, server, ratio, options))) return;
+  const layout = getBucketLayout(bucket);
   const next = ratio === null ? null : Math.min(0.85, Math.max(0.08, ratio));
   if (layout.belowRatio === next) return;
-  commit({ ...layout, belowRatio: next }, options);
+  commit(bucket, server, { ...layout, belowRatio: next }, options);
+}
+
+export function setWorkbenchBelowRatio(ratio: number | null, options: { readonly persist?: boolean } = {}, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  setWorkbenchBelowRatioInBucket(bucket, server, ratio, options);
+}
+
+function setWorkbenchWeightsInBucket(
+  bucket: WorkbenchBucket,
+  server: ServerStore | null,
+  target: { readonly area: "columns" } | { readonly area: "column"; readonly column: number } | { readonly area: "below" },
+  weights: readonly number[],
+  options: { readonly persist?: boolean } = {},
+): void {
+  if (deferUntilLoaded(bucket, server, () => setWorkbenchWeightsInBucket(bucket, server, target, weights, options))) return;
+  const layout = getBucketLayout(bucket);
+  const clean = weights.map((weight) => (Number.isFinite(weight) && weight > 0 ? weight : 1));
+  if (target.area === "columns") {
+    if (clean.length !== layout.columns.length) return;
+    commit(bucket, server, { ...layout, columnWeights: clean }, options);
+    return;
+  }
+  if (target.area === "below") {
+    if (clean.length !== layout.below.tiles.length) return;
+    commit(bucket, server, { ...layout, below: { tiles: layout.below.tiles, weights: clean } }, options);
+    return;
+  }
+  const column = layout.columns[target.column];
+  if (column === undefined || clean.length !== column.tiles.length) return;
+  commit(bucket, server, { ...layout, columns: layout.columns.map((stack, index) => (index === target.column ? { tiles: stack.tiles, weights: clean } : stack)) }, options);
 }
 
 /** 가중치 갈아 끼우기 — 열 사이(`columns`), 한 열 안(`column`), 대화 아래 줄(`below`). 끄는 동안은 persist 없이 따라간다. */
@@ -548,34 +783,26 @@ export function setWorkbenchWeights(
   target: { readonly area: "columns" } | { readonly area: "column"; readonly column: number } | { readonly area: "below" },
   weights: readonly number[],
   options: { readonly persist?: boolean } = {},
+  targetServer?: ServerStore | null,
 ): void {
-  if (deferUntilLoaded(() => setWorkbenchWeights(target, weights, options))) return;
-  const layout = getWorkbenchLayout();
-  const clean = weights.map((weight) => (Number.isFinite(weight) && weight > 0 ? weight : 1));
-  if (target.area === "columns") {
-    if (clean.length !== layout.columns.length) return;
-    commit({ ...layout, columnWeights: clean }, options);
-    return;
-  }
-  if (target.area === "below") {
-    if (clean.length !== layout.below.tiles.length) return;
-    commit({ ...layout, below: { tiles: layout.below.tiles, weights: clean } }, options);
-    return;
-  }
-  const column = layout.columns[target.column];
-  if (column === undefined || clean.length !== column.tiles.length) return;
-  commit({ ...layout, columns: layout.columns.map((stack, index) => (index === target.column ? { tiles: stack.tiles, weights: clean } : stack)) }, options);
+  const { bucket, server } = resolveBucket(targetServer);
+  setWorkbenchWeightsInBucket(bucket, server, target, weights, options);
+}
+
+function persistWorkbenchInBucket(bucket: WorkbenchBucket, server: ServerStore | null): void {
+  if (deferUntilLoaded(bucket, server, () => persistWorkbenchInBucket(bucket, server))) return;
+  scheduleSave(bucket, server, bucket.currentKey);
 }
 
 /** 끌기가 끝났다 — 그 사이 따라간 값을 쓴다. */
-export function persistWorkbench(): void {
-  if (deferUntilLoaded(persistWorkbench)) return;
-  scheduleSave(currentKey);
+export function persistWorkbench(targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  persistWorkbenchInBucket(bucket, server);
 }
 
 // ── 도구 질의 ─────────────────────────────────────────────────────────────
 
-/** 칸으로 여는 레일 엔트리(도구) — 대화 칸이 지금 레지스트리에서 골라 알린다. 오른쪽 사이드바의 탭(대상의 탭·설정)은 여기 없다. */
+/** 칸으로 여는 레일 엔트리(도구) — 대화 칸이 지금 레지스트리에서 골라 알린다(문서 수명 유지). 오른쪽 사이드바의 탭(대상의 탭·설정)은 여기 없다. */
 let toolEntryIds: ReadonlySet<string> = new Set();
 
 export function setWorkbenchToolEntries(ids: Iterable<string>): void {
@@ -591,102 +818,95 @@ function isTileShown(layout: WorkbenchLayout, tile: WorkbenchTile): boolean {
   return layout.expandedTileId === null || layout.expandedTileId === tile.id;
 }
 
-function isWorkbenchShown(predicate: (tile: WorkbenchTile) => boolean): boolean {
-  const layout = getWorkbenchLayout();
+function isWorkbenchShownInBucket(bucket: WorkbenchBucket, predicate: (tile: WorkbenchTile) => boolean): boolean {
+  const layout = getBucketLayout(bucket);
   return workbenchTiles(layout).some((tile) => predicate(tile) && isTileShown(layout, tile));
 }
 
-export function isWorkbenchEntryShown(entryId: string): boolean {
-  return isWorkbenchShown((tile) => tile.kind === "entry" && tile.entryId === entryId);
+export function isWorkbenchEntryShown(entryId: string, targetServer?: ServerStore | null): boolean {
+  return isWorkbenchShownInBucket(resolveBucket(targetServer).bucket, (tile) => tile.kind === "entry" && tile.entryId === entryId);
 }
 
-export function isWorkbenchSurfaceShown(surfaceId: string): boolean {
-  return isWorkbenchShown((tile) => tile.kind === "surface" && tile.surfaceId === surfaceId);
+export function isWorkbenchSurfaceShown(surfaceId: string, targetServer?: ServerStore | null): boolean {
+  return isWorkbenchShownInBucket(resolveBucket(targetServer).bucket, (tile) => tile.kind === "surface" && tile.surfaceId === surfaceId);
 }
 
-export function openWorkbenchEntry(entryId: string): void {
-  openWorkbenchTile({ kind: "entry", entryId });
+export function openWorkbenchEntry(entryId: string, targetServer?: ServerStore | null): void {
+  openWorkbenchTile({ kind: "entry", entryId }, {}, targetServer);
 }
 
-export function closeWorkbenchEntry(entryId: string): void {
-  closeWhere((tile) => tile.kind === "entry" && tile.entryId === entryId);
+export function closeWorkbenchEntry(entryId: string, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  closeWhereInBucket(bucket, server, (tile) => tile.kind === "entry" && tile.entryId === entryId);
+}
+
+function toggleWorkbenchEntryInBucket(bucket: WorkbenchBucket, server: ServerStore | null, entryId: string): void {
+  if (deferUntilLoaded(bucket, server, () => toggleWorkbenchEntryInBucket(bucket, server, entryId))) return;
+  if (isWorkbenchShownInBucket(bucket, (tile) => tile.kind === "entry" && tile.entryId === entryId)) {
+    closeWhereInBucket(bucket, server, (tile) => tile.kind === "entry" && tile.entryId === entryId);
+  } else {
+    openWorkbenchTileInBucket(bucket, server, { kind: "entry", entryId });
+  }
 }
 
 /** 보이는 칸은 닫고, 없거나 다른 칸에 가려 있으면 연다. 가려진 칸은 다시 열기 경로가 펼침을 접고 초점을 준다. */
-export function toggleWorkbenchEntry(entryId: string): void {
-  if (deferUntilLoaded(() => toggleWorkbenchEntry(entryId))) return;
-  if (isWorkbenchEntryShown(entryId)) closeWorkbenchEntry(entryId);
-  else openWorkbenchEntry(entryId);
+export function toggleWorkbenchEntry(entryId: string, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  toggleWorkbenchEntryInBucket(bucket, server, entryId);
 }
 
 // ── 확대 표면 호스트 ──────────────────────────────────────────────────────
 
-interface SurfaceSnapshot {
-  readonly instances: readonly { readonly instanceId: string; readonly surfaceId: string; readonly params: Readonly<Record<string, string>>; readonly weight: number }[];
-  readonly focusedInstanceId: string | null;
-}
-
-let surfaceSnapshot: SurfaceSnapshot = { instances: [], focusedInstanceId: null };
-let surfaceSnapshotVersion = -1;
-
 /** 지금 대화의 표면 칸 — 확대 표면 스토어가 호스트 상태로 읽는다. 같은 상태에는 같은 객체다. */
-export function getWorkbenchSurfaceSnapshot(): SurfaceSnapshot {
-  if (surfaceSnapshotVersion === version) return surfaceSnapshot;
-  surfaceSnapshotVersion = version;
-  const instances = workbenchTiles(getWorkbenchLayout()).flatMap((tile) => tile.kind === "surface"
+export function getWorkbenchSurfaceSnapshot(targetServer?: ServerStore | null): SurfaceSnapshot {
+  const { bucket } = resolveBucket(targetServer);
+  if (bucket.surfaceSnapshotVersion === bucket.version) return bucket.surfaceSnapshot;
+  bucket.surfaceSnapshotVersion = bucket.version;
+  const instances = workbenchTiles(getBucketLayout(bucket)).flatMap((tile) => tile.kind === "surface"
     ? [{ instanceId: tile.id, surfaceId: tile.surfaceId, params: tile.params, weight: 1 }]
     : []);
-  const focused = instances.some((instance) => instance.instanceId === focusedTileId) ? focusedTileId : null;
-  const previous = surfaceSnapshot;
+  const focused = instances.some((instance) => instance.instanceId === bucket.focusedTileId) ? bucket.focusedTileId : null;
+  const previous = bucket.surfaceSnapshot;
   const same = previous.focusedInstanceId === focused
     && previous.instances.length === instances.length
     && previous.instances.every((instance, index) => {
       const next = instances[index]!;
       return instance.instanceId === next.instanceId && instance.surfaceId === next.surfaceId && instance.params === next.params;
     });
-  if (!same) surfaceSnapshot = { instances, focusedInstanceId: focused };
-  return surfaceSnapshot;
+  if (!same) bucket.surfaceSnapshot = { instances, focusedInstanceId: focused };
+  return bucket.surfaceSnapshot;
 }
 
-export function openWorkbenchSurface(request: ExpandedSurfaceOpenRequest): string {
+export function openWorkbenchSurface(request: ExpandedSurfaceOpenRequest, targetServer?: ServerStore | null): string {
   const params = request.params ?? {};
-  return openWorkbenchTile({ kind: "surface", surfaceId: request.surfaceId, params }, { reuse: request.mode !== "split" }) ?? "";
+  return openWorkbenchTile({ kind: "surface", surfaceId: request.surfaceId, params }, { reuse: request.mode !== "split" }, targetServer) ?? "";
 }
 
-export function closeWorkbenchSurfacesOf(surfaceId: string): void {
-  closeWhere((tile) => tile.kind === "surface" && tile.surfaceId === surfaceId);
+export function closeWorkbenchSurfacesOf(surfaceId: string, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  closeWhereInBucket(bucket, server, (tile) => tile.kind === "surface" && tile.surfaceId === surfaceId);
 }
 
-export function closeAllWorkbenchSurfaces(): void {
-  closeWhere((tile) => tile.kind === "surface");
+export function closeAllWorkbenchSurfaces(targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  closeWhereInBucket(bucket, server, (tile) => tile.kind === "surface");
+}
+
+function revealWorkbenchConversationInBucket(bucket: WorkbenchBucket, server: ServerStore | null): void {
+  if (deferUntilLoaded(bucket, server, () => revealWorkbenchConversationInBucket(bucket, server))) return;
+  if (getBucketLayout(bucket).expandedTileId !== null) setWorkbenchExpandedInBucket(bucket, server, null);
 }
 
 /** 대화를 드러낸다 — 펼친 칸을 접는다. */
-export function revealWorkbenchConversation(): void {
-  if (deferUntilLoaded(revealWorkbenchConversation)) return;
-  if (getWorkbenchLayout().expandedTileId !== null) setWorkbenchExpanded(null);
+export function revealWorkbenchConversation(targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  revealWorkbenchConversationInBucket(bucket, server);
 }
 
-/** 테스트·핫 리로드 전용 — 모듈 상태를 비운다. */
-export function resetWorkbenchForTest(): void {
-  switchGeneration += 1;
-  forgottenKeys.clear();
-  layouts = new Map();
-  currentKey = NON_CONVERSATION_KEY;
-  focusedTileId = null;
-  loadState = "idle";
-  pendingChanges.length = 0;
-  pendingTileIds.clear();
-  replayingChanges = false;
-  dirty.clear();
-  pendingClose = null;
-  surfaceSnapshot = { instances: [], focusedInstanceId: null };
-  surfaceSnapshotVersion = -1;
-  if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
-  version += 1;
+/** 테스트·핫 리로드 전용 — 현재 버킷 상태를 비운다. */
+export function resetWorkbenchForTest(targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  resetBucket(bucket);
+  globalVersion += 1;
+  if (server === getActiveServer()) emitAllListeners();
 }
-
-registerConnectionSwitchReset("workspace:workbench", () => {
-  resetWorkbenchForTest();
-  for (const listener of listeners) listener();
-});

@@ -2,8 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { BrowserSuggestionSettings } from "@fleet-console/protocol/features/browser/shared/suggestions";
 
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getTransitionalServer, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 
 const endpoint = "/api/v1/browser/suggestion-settings";
 const listeners = new Set<() => void>();
@@ -15,7 +15,7 @@ const getSnapshot = () => snapshot;
 function publish(next: typeof snapshot) { snapshot = next; listeners.forEach((listener) => listener()); }
 
 function resetSuggestionSettingsForSwitch(): void {
-  snapshotServerId = getTransitionalServer()?.id ?? null;
+  snapshotServerId = getActiveServer()?.id ?? null;
   ++generation;
   if (snapshot.settings !== null || snapshot.saving || snapshot.failed) {
     publish({ settings: null, saving: false, failed: false });
@@ -24,12 +24,13 @@ function resetSuggestionSettingsForSwitch(): void {
 
 registerConnectionSwitchReset("browser:suggestion-settings", resetSuggestionSettingsForSwitch);
 
-function syncServerScope(): string | null {
-  const activeId = getTransitionalServer()?.id ?? null;
+function syncServerScope() {
+  const activeServer = getActiveServer();
+  const activeId = activeServer?.id ?? null;
   if (activeId !== snapshotServerId) {
     resetSuggestionSettingsForSwitch();
   }
-  return activeId;
+  return activeServer;
 }
 
 async function readSettings(response: Response): Promise<BrowserSuggestionSettings> {
@@ -40,33 +41,35 @@ async function readSettings(response: Response): Promise<BrowserSuggestionSettin
 }
 
 export async function loadSuggestionSettings(): Promise<void> {
-  const activeId = syncServerScope();
-  if (activeId === null || snapshot.saving) return;
+  const activeServer = syncServerScope();
+  if (activeServer === null || snapshot.saving) return;
+  const activeId = activeServer.id;
   const current = ++generation;
   try {
-    const settings = await readSettings(await serverRequest(endpoint, { cache: "no-store" }));
-    if (current === generation && getTransitionalServer()?.id === activeId) publish({ settings, saving: false, failed: false });
+    const settings = await readSettings(await activeServer.request(endpoint, { cache: "no-store" }));
+    if (current === generation && getActiveServer()?.id === activeId) publish({ settings, saving: false, failed: false });
   } catch {
-    if (current === generation && getTransitionalServer()?.id === activeId) publish({ settings: null, saving: false, failed: true });
+    if (current === generation && getActiveServer()?.id === activeId) publish({ settings: null, saving: false, failed: true });
   }
 }
 
 export async function saveSuggestionSettings(enabled: boolean): Promise<void> {
-  const activeId = syncServerScope();
-  if (activeId === null || snapshot.saving) return;
+  const activeServer = syncServerScope();
+  if (activeServer === null || snapshot.saving) return;
+  const activeId = activeServer.id;
   const current = ++generation;
   publish({ ...snapshot, saving: true, failed: false });
   try {
-    const settings = await readSettings(await serverRequest(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) }));
-    if (current === generation && getTransitionalServer()?.id === activeId) publish({ settings, saving: false, failed: false });
+    const settings = await readSettings(await activeServer.request(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) }));
+    if (current === generation && getActiveServer()?.id === activeId) publish({ settings, saving: false, failed: false });
   } catch {
-    if (current === generation && getTransitionalServer()?.id === activeId) publish({ ...snapshot, saving: false, failed: true });
+    if (current === generation && getActiveServer()?.id === activeId) publish({ ...snapshot, saving: false, failed: true });
   }
 }
 
 export function useSuggestionSettings() {
   const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const serverId = (useOptionalActiveServerStore() ?? getTransitionalServer())?.id ?? null;
+  const serverId = (useOptionalActiveServerStore() ?? getActiveServer())?.id ?? null;
   // 섹션에 들어오는 마운트, 창 포커스, 활성 서버가 바뀌는 순간마다 다시 읽는다.
   useEffect(() => {
     if (serverId === null) return;

@@ -183,10 +183,13 @@ class GatewayPolicyTest {
   }
 
   @Test fun fetchMetadataGateRefusesNavigationAndEmbeddedDocDestsAndAllowsNormalRequests() {
-    // Refused: Sec-Fetch-Mode: navigate and Sec-Fetch-Dest in {document, iframe, frame, embed, object}
+    // Refused: Sec-Fetch-Mode: navigate and Sec-Fetch-Dest matching Desktop's blocked set
     assertTrue(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(Header("Sec-Fetch-Mode", "navigate")))))
     assertTrue(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(Header("Sec-Fetch-Mode", "NAVIGATE")))))
-    for (dest in listOf("document", "iframe", "frame", "embed", "object", "IFRAME")) {
+    for (dest in listOf(
+      "document", "iframe", "frame", "embed", "object", "IFRAME",
+      "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest", "SCRIPT",
+    )) {
       assertTrue(
         "Sec-Fetch-Dest: $dest must be refused",
         GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(

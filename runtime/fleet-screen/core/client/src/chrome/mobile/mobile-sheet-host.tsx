@@ -21,7 +21,21 @@ import { MongleAvatarPicker, type MongleAvatarPreviewState } from "../../../../.
 import { MongleAvatar } from "../../../../../features/workspace/client/components/mongle-avatar.js";
 import { useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { useHostCapabilities } from "../../integration/use-host-capabilities.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import {
+  useOptionalActiveServerStore,
+  useOptionalScreenRuntime,
+  useOptionalScreenSlots,
+  useOptionalServerStores,
+  useOptionalSlotValue,
+  useSlotValue,
+} from "../../runtime/screen-context.js";
+import { describeServerAddResult } from "../../runtime/server-add-result.js";
+import { useServerAttention } from "../../runtime/server-attention.js";
+import { serverStatusMessageKey, serverUrgentCount } from "../../runtime/server-navigation.js";
+import { resolveServerMark, type ServerStore } from "../../runtime/server-store.js";
+import type { ServerAddResult } from "../../../../../slots/index.js";
+
+type ServerAddFailure = Extract<ServerAddResult, { readonly ok: false }>;
 import { mobileHomeCommodoreId } from "./mobile-destinations.js";
 import type { ConsoleState } from "../../integration/types.js";
 import { pushBackLayer } from "./mobile-back.js";
@@ -395,18 +409,417 @@ function CreateSheet(_props: { readonly state: ConsoleState }) {
   );
 }
 
-/** S-18 (브라우저, D12) — 이 Console 한 줄만. 다른 Console의 이름·주소·상태는 이 페이지에 오지 않는다. 앱에서는 네이티브가 같은 모양의 시트를 직접 띄운다. */
+const EMPTY_MANAGED_IDS: readonly string[] = [];
+
+function ServerSheetAttentionBadge({ store }: { readonly store: ServerStore }) {
+  const t = useT();
+  const status = useSlotValue(store.connection.status);
+  const attention = useServerAttention(store);
+  if (status !== "open") return null;
+  const urgent = serverUrgentCount(attention);
+  if (urgent > 0) {
+    return (
+      <span className="screen-attention-pill is-urgent" aria-label={t("screen.servers.attentionUrgent", { count: String(urgent) })}>
+        {urgent}
+      </span>
+    );
+  }
+  if (attention.unread > 0) {
+    return (
+      <span className="screen-attention-pill" aria-label={t("screen.servers.attentionUnread", { count: String(attention.unread) })}>
+        {attention.unread}
+      </span>
+    );
+  }
+  if (attention.working > 0) {
+    return <span className="side-server-working-dot" aria-hidden="true" />;
+  }
+  return null;
+}
+
+function ServerRenameSheet({ store, currentLabel, onClose }: {
+  readonly store: ServerStore;
+  readonly currentLabel: string;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const slots = useOptionalScreenSlots();
+  const manage = slots?.connections.manage ?? null;
+  const [value, setValue] = useState(currentLabel);
+  const [saving, setSaving] = useState(false);
+  const trimmed = value.trim();
+  const save = () => {
+    if (!trimmed || !manage || saving) return;
+    setSaving(true);
+    void manage.rename(store.id, trimmed).then(() => {
+      onClose();
+    }).catch(() => setSaving(false));
+  };
+  return (
+    <MobileSheet
+      title={t("screen.servers.rename")}
+      onClose={onClose}
+      footer={<>
+        <button type="button" className="mobile-pill-secondary" onClick={onClose}>{t("mobile.sheet.cancel")}</button>
+        <button type="button" className="mobile-pill-secondary is-inverse" onClick={save} disabled={!trimmed || saving}>{t("mobile.sheet.save")}</button>
+      </>}
+    >
+      <input
+        className="mobile-field"
+        value={value}
+        maxLength={80}
+        aria-label={t("screen.servers.renameLabel")}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); } }}
+        autoFocus
+      />
+    </MobileSheet>
+  );
+}
+
+function ServerActionsSheet({ store, isActive, isManaged, onClose }: {
+  readonly store: ServerStore;
+  readonly isActive: boolean;
+  readonly isManaged: boolean;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const slots = useOptionalScreenSlots();
+  const label = useSlotValue(store.connection.label);
+  const status = useSlotValue(store.connection.status);
+  const manage = slots?.connections.manage ?? null;
+  const managed = slots?.shell.managed ?? null;
+
+  return (
+    <MobileSheet title={label} onClose={onClose}>
+      {!isActive ? (
+        <button type="button" className="mobile-sheet-row" onClick={() => runAfterSheetRelease(() => runtime?.servers.select(store.id))}>
+          <span className="mobile-sheet-row-glyph"><MobileIcon name="right" /></span>
+          <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.switchHere")}</strong></span>
+        </button>
+      ) : null}
+      {status === "closed" ? (
+        <button type="button" className="mobile-sheet-row" onClick={() => { store.reopenByUser(); closeMobileSheets(); }}>
+          <span className="mobile-sheet-row-glyph"><MobileIcon name="spark" /></span>
+          <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.reconnect")}</strong></span>
+        </button>
+      ) : null}
+      {status === "incompatible" ? (
+        <button type="button" className="mobile-sheet-row" onClick={() => { store.reopenByUser(); closeMobileSheets(); }}>
+          <span className="mobile-sheet-row-glyph"><MobileIcon name="spark" /></span>
+          <span className="mobile-sheet-row-copy"><strong>{t("screen.status.checkAgain")}</strong></span>
+        </button>
+      ) : null}
+      {manage !== null ? (
+        <button
+          type="button"
+          className="mobile-sheet-row"
+          onClick={() => pushMobileSheet({
+            kind: "custom",
+            render: (dismiss) => <ServerRenameSheet store={store} currentLabel={label} onClose={dismiss} />,
+          })}
+        >
+          <span className="mobile-sheet-row-glyph"><MobileIcon name="pencil" /></span>
+          <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.rename")}</strong></span>
+        </button>
+      ) : null}
+      {isManaged && managed !== null ? (
+        <>
+          <div className="mobile-sheet-sep" role="separator" />
+          {status === "closed" ? (
+            <button type="button" className="mobile-sheet-row" onClick={() => { void managed.run(store.id, "start"); closeMobileSheets(); }}>
+              <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedStart")}</strong></span>
+            </button>
+          ) : (
+            <>
+              <button type="button" className="mobile-sheet-row" onClick={() => { void managed.run(store.id, "restart"); closeMobileSheets(); }}>
+                <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedRestart")}</strong></span>
+              </button>
+              <button type="button" className="mobile-sheet-row" onClick={() => { void managed.run(store.id, "stop"); closeMobileSheets(); }}>
+                <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedStop")}</strong></span>
+              </button>
+            </>
+          )}
+          {managed.openDetails ? (
+            <button type="button" className="mobile-sheet-row" onClick={() => { managed.openDetails?.(store.id); closeMobileSheets(); }}>
+              <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedDetails")}</strong></span>
+            </button>
+          ) : null}
+        </>
+      ) : null}
+      {manage !== null && store.kind !== "home" ? (
+        <>
+          <div className="mobile-sheet-sep" role="separator" />
+          <button
+            type="button"
+            className="mobile-sheet-row is-danger"
+            onClick={() => pushMobileSheet({
+              kind: "confirm",
+              spec: {
+                question: t("screen.servers.forgetConfirmTitle", { name: label }),
+                cancelLabel: t("mobile.sheet.cancel"),
+                confirmLabel: t("screen.servers.forget"),
+                danger: true,
+              },
+              resolve: (confirmed) => {
+                if (!confirmed) return;
+                void manage.forget(store.id);
+                closeMobileSheets();
+              },
+            })}
+          >
+            <span className="mobile-sheet-row-glyph"><MobileIcon name="trash" /></span>
+            <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.forget")}</strong></span>
+          </button>
+        </>
+      ) : null}
+    </MobileSheet>
+  );
+}
+
+function MobileAddServerSheet({ onClose }: { readonly onClose: () => void }) {
+  const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const slots = useOptionalScreenSlots();
+  const manage = slots?.connections.manage ?? null;
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [errorState, setErrorState] = useState<ServerAddFailure | "generic" | null>(null);
+
+  const errorMessage = (() => {
+    if (errorState === null) return null;
+    if (errorState === "generic") return t("screen.addError.generic");
+    const outcome = describeServerAddResult(errorState, t);
+    return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
+  })();
+
+  const submitValue = async (raw: string) => {
+    const trimmed = raw.trim();
+    if (!manage || !trimmed || busy) return;
+    setBusy(true);
+    setErrorState(null);
+    try {
+      const result = await manage.add(trimmed);
+      const outcome = describeServerAddResult(result, t);
+      if (outcome.kind === "added") {
+        runAfterSheetRelease(() => runtime?.servers.select(outcome.id));
+        return;
+      }
+      if (outcome.kind === "canceled") return;
+      if (outcome.kind === "self") {
+        if (slots?.connections.home) runtime?.servers.select(slots.connections.home.id);
+        setErrorState(result.ok ? "generic" : result);
+        return;
+      }
+      setErrorState(result.ok ? "generic" : result);
+    } catch (error) {
+      console.error("[fleet-screen] mobile add server failed", error);
+      setErrorState("generic");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanQr = async () => {
+    if (!manage?.scanAccessLink || busy) return;
+    setBusy(true);
+    setErrorState(null);
+    try {
+      const scanned = await manage.scanAccessLink();
+      if (scanned && scanned.trim()) {
+        setLink(scanned);
+        setBusy(false);
+        await submitValue(scanned);
+        return;
+      }
+    } catch (error) {
+      console.error("[fleet-screen] mobile QR scan failed", error);
+      setErrorState("generic");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <MobileSheet
+      title={t("screen.servers.addServer")}
+      onClose={onClose}
+      footer={<>
+        {manage?.scanAccessLink ? (
+          <button type="button" className="mobile-pill-secondary" disabled={busy} onClick={() => { void handleScanQr(); }}>
+            {t("screen.servers.scanQr")}
+          </button>
+        ) : null}
+        <button type="button" className="mobile-pill-secondary" onClick={onClose}>{t("mobile.sheet.cancel")}</button>
+        <button type="button" className="mobile-pill-secondary is-inverse" disabled={busy || !link.trim()} onClick={() => { void submitValue(link); }}>
+          {t("screen.empty.addSubmit")}
+        </button>
+      </>}
+    >
+      <input
+        className="mobile-field"
+        value={link}
+        placeholder={t("screen.empty.addPlaceholder")}
+        aria-label={t("screen.empty.addPlaceholder")}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={busy}
+        onChange={(event) => setLink(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void submitValue(link); } }}
+        autoFocus
+      />
+      {errorMessage ? <p className="mobile-sheet-error" role="alert">{errorMessage}</p> : null}
+    </MobileSheet>
+  );
+}
+
+function ConsoleSheetServerRow({
+  store,
+  isActive,
+  showAttention,
+  isManaged,
+  hasActions,
+}: {
+  readonly store: ServerStore;
+  readonly isActive: boolean;
+  readonly showAttention: boolean;
+  readonly isManaged: boolean;
+  readonly hasActions: boolean;
+}) {
+  const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const label = useSlotValue(store.connection.label);
+  const detail = useSlotValue(store.connection.detail);
+  const status = useSlotValue(store.connection.status);
+  const access = useSlotValue(store.connection.access);
+  useSlotValue(store.connection.mark);
+  const mark = resolveServerMark(store.connection);
+  const statusText = t(serverStatusMessageKey(status));
+  const subtitle = detail ? `${detail} · ${statusText}` : statusText;
+
+  return (
+    <div className={`mobile-sheet-row mobile-server-sheet-row${hasActions ? " is-split" : ""}`} data-server-id={store.id} data-status={status}>
+      <button
+        type="button"
+        className="mobile-sheet-row-main"
+        aria-current={isActive ? "true" : undefined}
+        onClick={() => {
+          if (!isActive) {
+            runAfterSheetRelease(() => runtime?.servers.select(store.id));
+            return;
+          }
+          closeMobileSheets();
+        }}
+      >
+        <MobileMonogram label={label} toneKey={label} tone={mark.tone} letters={mark.letters} round size={36} />
+        <span className="mobile-sheet-row-copy">
+          <span className="mobile-server-sheet-title-line">
+            <strong>{label}</strong>
+            {access === "monitoring" ? <span className="mobile-console-tag">{t("screen.servers.readOnly")}</span> : null}
+          </span>
+          <small>{subtitle}</small>
+        </span>
+        {showAttention ? <ServerSheetAttentionBadge store={store} /> : null}
+        {isActive ? <MobileIcon name="check" className="mobile-sheet-check" /> : null}
+      </button>
+      {hasActions ? (
+        <button
+          type="button"
+          className="mobile-sheet-kebab"
+          aria-label={`${label}: ${t("screen.servers.moreActions")}`}
+          onClick={() => pushMobileSheet({
+            kind: "custom",
+            render: (dismiss) => <ServerActionsSheet store={store} isActive={isActive} isManaged={isManaged} onClose={dismiss} />,
+          })}
+        >
+          <MobileIcon name="kebab" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * S-18 정식 서버 전환·관리 하단 시트(`design.md` 4.3절).
+ * 서버 1대 + 관리 불가 웹에서는 canary와 동일하게 현재 Console 한 줄만 보이고,
+ * 다중 서버 또는 `slots.connections.manage`가 있으면 전체 서버 목록·주의 배지·전환·이름 변경·잊기·서버 추가를 제공한다.
+ */
 function ConsoleSheet() {
   const t = useT();
+  const slots = useOptionalScreenSlots();
+  const stores = useOptionalServerStores();
+  const activeStore = useOptionalActiveServerStore();
   const appearance = useMobileAppearance();
-  const name = appearance.console?.label ?? "Fleet Console";
+  const manage = slots?.connections.manage ?? null;
+  const managed = slots?.shell.managed ?? null;
+  const managedTargets = useOptionalSlotValue(managed?.targets ?? null, EMPTY_MANAGED_IDS);
+
+  if (stores.length === 0 || (stores.length === 1 && manage === null && !managed?.openAddManaged)) {
+    const only = stores[0] ?? null;
+    const name = only?.connection.label.get().trim() || appearance.console?.label || "Fleet Console";
+    const mark = only ? resolveServerMark(only.connection) : null;
+    return (
+      <MobileSheet title={t("mobile.sheet.console.title")} onClose={popMobileSheet}>
+        <div className="mobile-sheet-row" aria-current="true">
+          <MobileMonogram
+            label={name}
+            toneKey={name}
+            tone={mark?.tone ?? appearance.console?.tone ?? null}
+            letters={mark?.letters ?? appearance.console?.monogram ?? name.charAt(0).toUpperCase()}
+            round
+            size={36}
+          />
+          <span className="mobile-sheet-row-copy"><strong>{name}</strong><small>{t("mobile.sheet.console.connected")}</small></span>
+          <MobileIcon name="check" className="mobile-sheet-check" />
+        </div>
+      </MobileSheet>
+    );
+  }
+
+  const hasMultiServer = stores.length > 1;
   return (
     <MobileSheet title={t("mobile.sheet.console.title")} onClose={popMobileSheet}>
-      <div className="mobile-sheet-row" aria-current="true">
-        <MobileMonogram label={name} toneKey={name} tone={appearance.console?.tone ?? null} letters={appearance.console?.monogram ?? name.charAt(0).toUpperCase()} round size={36} />
-        <span className="mobile-sheet-row-copy"><strong>{name}</strong><small>{t("mobile.sheet.console.connected")}</small></span>
-        <MobileIcon name="check" className="mobile-sheet-check" />
-      </div>
+      {stores.map((store) => {
+        const isActive = activeStore?.id === store.id;
+        const isManaged = managedTargets.includes(store.id);
+        const status = store.connection.status.get();
+        const hasActions = manage !== null || isManaged || status === "closed" || status === "incompatible";
+        return (
+          <ConsoleSheetServerRow
+            key={store.id}
+            store={store}
+            isActive={isActive}
+            showAttention={hasMultiServer && !isActive}
+            isManaged={isManaged}
+            hasActions={hasActions}
+          />
+        );
+      })}
+      {manage !== null || managed?.openAddManaged ? <div className="mobile-sheet-sep" role="separator" /> : null}
+      {manage !== null ? (
+        <button
+          type="button"
+          className="mobile-sheet-row"
+          onClick={() => pushMobileSheet({
+            kind: "custom",
+            render: (dismiss) => <MobileAddServerSheet onClose={dismiss} />,
+          })}
+        >
+          <span className="mobile-sheet-row-glyph"><MobileIcon name="plus" /></span>
+          <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.addServer")}</strong></span>
+        </button>
+      ) : null}
+      {managed?.openAddManaged ? (
+        <button
+          type="button"
+          className="mobile-sheet-row"
+          onClick={() => { managed.openAddManaged?.(); closeMobileSheets(); }}
+        >
+          <span className="mobile-sheet-row-glyph"><MobileIcon name="plus" /></span>
+          <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.addManaged")}</strong></span>
+        </button>
+      ) : null}
     </MobileSheet>
   );
 }

@@ -26,9 +26,9 @@ describe("terminal connection replay input gate", () => {
     expect(conn.sockets[0]?.kind).toBe("terminal");
     expect(conn.sockets[0]?.fields).toEqual({ cli: "claude", commodoreId: "comm-a", theaterId: "theater-a" });
 
-    expect(socket.sent).toEqual([JSON.stringify({ type: "resize", cols: 120, rows: 40 })]);
+    expect(socket.sent).toEqual([]);
     terminal.emitData("before-replay-end");
-    expect(socket.sent).toHaveLength(1);
+    expect(socket.sent).toEqual([]);
 
     socket.receive(JSON.stringify({
       type: "replay_state",
@@ -41,9 +41,10 @@ describe("terminal connection replay input gate", () => {
     expect(terminal.written).toEqual([replay]);
 
     socket.receive(JSON.stringify({ type: "replay_end", alternateScreenActive: false }));
+    socket.receive(JSON.stringify({ type: "input", held: true }));
     expect(terminal.pendingDrains).toHaveLength(1);
     terminal.emitData("while-draining");
-    expect(socket.sent).toHaveLength(1);
+    expect(socket.sent).toEqual([JSON.stringify({ type: "resize", cols: 120, rows: 40 })]);
 
     terminal.releaseDrain();
     expect(socket.sent).toEqual([JSON.stringify({ type: "resize", cols: 120, rows: 40 })]);

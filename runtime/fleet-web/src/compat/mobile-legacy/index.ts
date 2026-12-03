@@ -606,7 +606,7 @@ export function createMobileLegacySlots(
     managed: null,
   };
 
-  // --- PopupLayerSlot (웹과 동일, data-covers-native-view 미부여) ---
+  // --- PopupLayerSlot (웹과 동일, 동일 문서 팝업 층) ---
   const popupLayer = createInDocumentPopupLayer(doc, options.popupContainer);
 
   // --- FontSlot ---

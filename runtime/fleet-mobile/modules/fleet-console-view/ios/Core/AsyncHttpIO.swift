@@ -908,6 +908,8 @@ enum HttpWire {
     headers.append(name: "Content-Type", value: "application/json; charset=utf-8")
     headers.append(name: "Content-Length", value: String(body.count))
     headers.append(name: "X-Content-Type-Options", value: "nosniff")
+    // 계약 7절 규칙 6: 게이트웨이가 스스로 내는 응답도 문서로 실리면 앱 출처 권한을 갖지 못한다.
+    headers.append(name: "Content-Security-Policy", value: "sandbox")
     headers.append(name: "Cache-Control", value: "no-store")
     for h in extraHeaders { headers.append(name: h.name, value: h.value) }
     headers.append(name: "Connection", value: "close")
@@ -919,6 +921,7 @@ enum HttpWire {
   static func emptyResponse(status: Int, reason: String, extraHeaders: [Header] = []) -> Data {
     var headers = Headers()
     headers.append(name: "X-Content-Type-Options", value: "nosniff")
+    headers.append(name: "Content-Security-Policy", value: "sandbox")
     headers.append(name: "Cache-Control", value: "no-store")
     for h in extraHeaders { headers.append(name: h.name, value: h.value) }
     headers.append(name: "Connection", value: "close")
@@ -931,6 +934,7 @@ enum HttpWire {
     headers.append(name: "Content-Type", value: "text/plain; charset=utf-8")
     headers.append(name: "Content-Length", value: String(body.count))
     headers.append(name: "X-Content-Type-Options", value: "nosniff")
+    headers.append(name: "Content-Security-Policy", value: "sandbox")
     headers.append(name: "Cache-Control", value: "no-store")
     headers.append(name: "Connection", value: "close")
     var data = head(startLine: "HTTP/1.1 \(status) \(reason)", headers: headers)

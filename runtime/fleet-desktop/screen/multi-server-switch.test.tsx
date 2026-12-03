@@ -209,13 +209,47 @@ function createMultiServerFetchHarness(initialServers: Record<string, Partial<Se
   };
 }
 
-function findServerChip(root: HTMLElement, label: string): HTMLElement | null {
-  for (const chip of root.querySelectorAll<HTMLElement>(".screen-server-chip")) {
-    if (chip.querySelector(".screen-server-label")?.textContent === label) {
-      return chip;
+function findServerSection(root: HTMLElement, label: string): HTMLElement | null {
+  for (const section of root.querySelectorAll<HTMLElement>("[data-server-section]")) {
+    if (section.querySelector(".side-console-name b")?.textContent?.trim() === label) {
+      return section;
     }
   }
   return null;
+}
+
+function findStoppedSwitchBtn(root: HTMLElement, label: string): HTMLButtonElement | null {
+  for (const btn of root.querySelectorAll<HTMLButtonElement>(".screen-status-switch-btn")) {
+    if (btn.querySelector(".screen-status-switch-label")?.textContent?.trim() === label) {
+      return btn;
+    }
+  }
+  return null;
+}
+
+function getServerStatus(root: HTMLElement, label: string): string | null {
+  const section = findServerSection(root, label);
+  if (section) {
+    return section.dataset.status ?? section.querySelector<HTMLElement>(".side-console-head")?.dataset.status ?? null;
+  }
+  return findStoppedSwitchBtn(root, label)?.dataset.status ?? null;
+}
+
+function isServerActive(root: HTMLElement, label: string): boolean {
+  const section = findServerSection(root, label);
+  if (!section) return false;
+  return (
+    section.classList.contains("is-active-server")
+    && section.querySelector<HTMLButtonElement>(".side-console-toggle")?.getAttribute("aria-current") === "true"
+  );
+}
+
+function clickServerSwitch(root: HTMLElement, label: string): void {
+  const section = findServerSection(root, label);
+  const btn = section?.querySelector<HTMLButtonElement>("[data-server-switch]")
+    ?? findStoppedSwitchBtn(root, label);
+  expect(btn, `Server switch button for "${label}" should be present`).not.toBeNull();
+  btn!.click();
 }
 
 describe("Desktop real mountScreen multi-server concurrent connections and zero-reload switching", () => {
@@ -296,16 +330,11 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
 
     try {
       // Wait for all 3 concurrent connections to settle into their respective statuses.
-      await waitUntil(() => {
-        const homeChip = findServerChip(rootEl, "This Mac");
-        const remoteAChip = findServerChip(rootEl, "Studio Remote");
-        const remoteBChip = findServerChip(rootEl, "Legacy Remote");
-        return (
-          homeChip?.dataset.status === "open"
-          && remoteAChip?.dataset.status === "open"
-          && remoteBChip?.dataset.status === "incompatible"
-        );
-      }, 4_000, "all 3 servers settled");
+      await waitUntil(() => (
+        getServerStatus(rootEl, "This Mac") === "open"
+        && getServerStatus(rootEl, "Studio Remote") === "open"
+        && getServerStatus(rootEl, "Legacy Remote") === "incompatible"
+      ), 4_000, "all 3 servers settled");
 
       // Attach a live background event stream on `home` (distinct from fleet-screen's own feature streams)
       // to verify the Desktop connection slot keeps the left server's stream alive across switches.
@@ -325,16 +354,14 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
 
       const switchSequence = ["Studio Remote", "This Mac", "Studio Remote", "This Mac", "Studio Remote"];
       for (const targetLabel of switchSequence) {
-        const chip = findServerChip(rootEl, targetLabel)!;
-        const btn = chip.querySelector<HTMLButtonElement>(".screen-server-chip-main")!;
         await act(async () => {
-          btn.click();
+          clickServerSwitch(rootEl, targetLabel);
           await flush(20);
         });
-        expect(btn.getAttribute("aria-current")).toBe("true");
-        expect(findServerChip(rootEl, "This Mac")?.dataset.status).toBe("open");
-        expect(findServerChip(rootEl, "Studio Remote")?.dataset.status).toBe("open");
-        expect(findServerChip(rootEl, "Legacy Remote")?.dataset.status).toBe("incompatible");
+        expect(isServerActive(rootEl, targetLabel)).toBe(true);
+        expect(getServerStatus(rootEl, "This Mac")).toBe("open");
+        expect(getServerStatus(rootEl, "Studio Remote")).toBe("open");
+        expect(getServerStatus(rootEl, "Legacy Remote")).toBe("incompatible");
       }
 
       // Zero document reload across all 5 switches.
@@ -355,12 +382,12 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
 
       // Select incompatible `remote-b`: shows incompatible card ONLY on `remote-b`, peers stay open.
       await act(async () => {
-        findServerChip(rootEl, "Legacy Remote")!.querySelector<HTMLButtonElement>(".screen-server-chip-main")!.click();
+        clickServerSwitch(rootEl, "Legacy Remote");
         await flush(20);
       });
       expect(rootEl.querySelector('[data-screen-state="incompatible"]')).not.toBeNull();
-      expect(findServerChip(rootEl, "This Mac")?.dataset.status).toBe("open");
-      expect(findServerChip(rootEl, "Studio Remote")?.dataset.status).toBe("open");
+      expect(getServerStatus(rootEl, "This Mac")).toBe("open");
+      expect(getServerStatus(rootEl, "Studio Remote")).toBe("open");
 
       // Upgrade `remote-b` server to contract 1.0 and click "Check again" (reopen without app restart).
       harness.setServerBehavior("remote-b", {
@@ -376,7 +403,11 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await act(async () => {
         checkAgainBtn.click();
       });
-      await waitUntil(() => findServerChip(rootEl, "Legacy Remote")?.dataset.status === "open", 3_000, "remote-b recovered to open");
+      await waitUntil(
+        () => getServerStatus(rootEl, "Legacy Remote") === "open" && isServerActive(rootEl, "Legacy Remote"),
+        3_000,
+        "remote-b recovered to open",
+      );
       expect(rootEl.querySelector('[data-screen-state="incompatible"]')).toBeNull();
 
       // Zero origins, hosts, ports, fingerprints, or session cookies in rendered DOM.
@@ -436,37 +467,46 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     });
 
     try {
-      await waitUntil(() => {
-        return (
-          findServerChip(rootEl, "Home Mac")?.dataset.status === "open"
-          && findServerChip(rootEl, "Closed Server")?.dataset.status === "closed"
-          && findServerChip(rootEl, "Revoked Server")?.dataset.status === "unauthorized"
-          && findServerChip(rootEl, "Future Server")?.dataset.status === "incompatible"
-        );
-      }, 4_000, "all 4 server states settled");
+      await waitUntil(() => (
+        getServerStatus(rootEl, "Home Mac") === "open"
+        && getServerStatus(rootEl, "Closed Server") === "closed"
+        && getServerStatus(rootEl, "Revoked Server") === "unauthorized"
+        && getServerStatus(rootEl, "Future Server") === "incompatible"
+      ), 4_000, "all 4 server states settled");
 
       // Zero requests ever went to `remote-closed` while closed.
       expect(harness.requestsByServer.get("remote-closed") ?? []).toHaveLength(0);
 
       // Selecting `remote-future` shows incompatible screen with update-app & check-again actions; home remains open.
       await act(async () => {
-        findServerChip(rootEl, "Future Server")!.querySelector<HTMLButtonElement>(".screen-server-chip-main")!.click();
+        clickServerSwitch(rootEl, "Future Server");
         await flush(20);
       });
       expect(rootEl.querySelector('[data-screen-state="incompatible"]')).not.toBeNull();
-      expect(findServerChip(rootEl, "Home Mac")?.dataset.status).toBe("open");
+      expect(getServerStatus(rootEl, "Home Mac")).toBe("open");
 
-      // Clicking Reconnect button directly on the closed server chip calls join("reopen") and recovers it.
-      const reconnectBtn = findServerChip(rootEl, "Closed Server")!.querySelector<HTMLButtonElement>(".screen-server-reopen-btn")!;
+      // Return to `Home Mac` via the stopped-screen switcher, then click Reconnect directly inside `Closed Server`'s sidebar section.
+      await act(async () => {
+        clickServerSwitch(rootEl, "Home Mac");
+        await flush(20);
+      });
+      expect(isServerActive(rootEl, "Home Mac")).toBe(true);
+
+      const reconnectBtn = findServerSection(rootEl, "Closed Server")!
+        .querySelector<HTMLButtonElement>(".side-console-enter:not([data-server-switch])")!;
       expect(reconnectBtn).not.toBeNull();
       await act(async () => {
         reconnectBtn.click();
       });
-      await waitUntil(() => findServerChip(rootEl, "Closed Server")?.dataset.status === "open", 3_000, "remote-closed reopened");
+      await waitUntil(() => getServerStatus(rootEl, "Closed Server") === "open", 3_000, "remote-closed reopened");
       expect(fake.calls.some((c) => c.action === "connections.join" && (c.args as { id: string; cause: string }).id === "remote-closed" && (c.args as { cause: string }).cause === "reopen")).toBe(true);
-      expect(findServerChip(rootEl, "Home Mac")?.dataset.status).toBe("open");
+      expect(getServerStatus(rootEl, "Home Mac")).toBe("open");
 
-      // Re-pairing `remote-unauth` via manage.add (same id) preserves ServerConnection identity and recovers to open.
+      // Unauthorized server exposes its re-pair action in the sidebar; re-pairing via manage.add (same id)
+      // preserves ServerConnection identity and recovers to open without disturbing home.
+      expect(
+        findServerSection(rootEl, "Revoked Server")!.querySelector<HTMLButtonElement>(".side-console-enter:not([data-server-switch])"),
+      ).not.toBeNull();
       const unauthConnBefore = slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-unauth")!;
       unauthPaired = true;
       fake.setNextAddResult({ ok: true, id: "remote-unauth", repaired: true });
@@ -475,9 +515,9 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         repairResult = await slotsHandle.slots.connections.manage!.add("fleet://join?token=fresh-pair");
       });
       expect(repairResult).toEqual({ ok: true, id: "remote-unauth" });
-      await waitUntil(() => findServerChip(rootEl, "Revoked Server")?.dataset.status === "open", 3_000, "remote-unauth re-paired");
+      await waitUntil(() => getServerStatus(rootEl, "Revoked Server") === "open", 3_000, "remote-unauth re-paired");
       expect(slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-unauth")).toBe(unauthConnBefore);
-      expect(findServerChip(rootEl, "Home Mac")?.dataset.status).toBe("open");
+      expect(getServerStatus(rootEl, "Home Mac")).toBe("open");
     } finally {
       await act(async () => {
         screenHandle.unmount();
@@ -512,8 +552,8 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     try {
       await waitUntil(
         () =>
-          findServerChip(rootEl, "Home Mac")?.dataset.status === "open"
-          && findServerChip(rootEl, "Old Server")?.dataset.status === "incompatible",
+          getServerStatus(rootEl, "Home Mac") === "open"
+          && getServerStatus(rootEl, "Old Server") === "incompatible",
         4_000,
         "initial 2 servers settled",
       );
@@ -530,18 +570,18 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await act(async () => {
         fake.emitConnectionsWake({ reason: "online", id: "remote-old" });
       });
-      await waitUntil(() => findServerChip(rootEl, "Old Server")?.dataset.status === "open", 3_000, "remote-old woke to open");
+      await waitUntil(() => getServerStatus(rootEl, "Old Server") === "open", 3_000, "remote-old woke to open");
 
-      // 2. Rename updates switcher chip reactively while keeping the same ServerConnection object identity.
+      // 2. Rename updates sidebar server section reactively while keeping the same ServerConnection object identity.
       const oldConn = slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-old")!;
       await act(async () => {
         await slotsHandle.slots.connections.manage!.rename("remote-old", "Upgraded Studio");
         await flush(20);
       });
-      expect(findServerChip(rootEl, "Upgraded Studio")?.dataset.status).toBe("open");
+      expect(getServerStatus(rootEl, "Upgraded Studio")).toBe("open");
       expect(slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-old")).toBe(oldConn);
 
-      // 3. Open an SSE stream on `remote-old`, then forget `remote-old` -> cancels relay, drops chip, removes `c:remote-old:*`, keeps `home` open.
+      // 3. Open an SSE stream on `remote-old`, then forget `remote-old` -> cancels relay, drops section, removes `c:remote-old:*`, keeps `home` open.
       const oldStream = oldConn.events("/api/v1/agent/events");
       await waitUntil(() => oldStream.state.get() === "open", 2_000, "remote-old SSE open");
       const oldSseHandle = harness.sseStreams.find((s) => s.connectionId === "remote-old" && s.path === "/api/v1/agent/events")!;
@@ -551,15 +591,15 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         await slotsHandle.slots.connections.manage!.forget("remote-old");
         await flush(20);
       });
-      expect(findServerChip(rootEl, "Upgraded Studio")).toBeNull();
+      expect(findServerSection(rootEl, "Upgraded Studio")).toBeNull();
       expect(fake.canceledRelayIds).toContain(oldSseHandle.relayId);
       expect(slotsHandle.slots.shell.storage!.get("c:remote-old:pane")).toBeNull();
       expect(slotsHandle.slots.shell.storage!.get("fleet-console.theme-hint")).toBe("dark");
       expect(slotsHandle.slots.connections.all.get().find((c) => c.id === "home")).toBe(homeConnBefore);
       expect(homeConnBefore.status.get()).toBe("open");
-      // With only 1 server left, MinimalServerSwitcherBar intentionally hides `.screen-server-bar`
-      // (`runtime/fleet-screen/core/client/src/app/mount-screen.tsx:371-372`).
-      expect(rootEl.querySelector(".screen-server-bar")).toBeNull();
+      // With only 1 server left, the sidebar exits multi-server section mode (`hasMultiServer === false`)
+      // (`runtime/fleet-screen/features/workspace/client/sidebar/objective-records-side-bar.tsx:955`).
+      expect(rootEl.querySelector("[data-server-section]")).toBeNull();
     } finally {
       await act(async () => {
         screenHandle.unmount();
@@ -598,8 +638,8 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     try {
       await waitUntil(
         () =>
-          findServerChip(rootEl, "This Mac")?.dataset.status === "open"
-          && findServerChip(rootEl, "Studio Remote")?.dataset.status === "open"
+          getServerStatus(rootEl, "This Mac") === "open"
+          && getServerStatus(rootEl, "Studio Remote") === "open"
           && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events" && !s.isClosed())
           && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events" && !s.isClosed()),
         4_000,
@@ -611,12 +651,13 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
 
       // Switch A -> B (`home` -> `remote-a`): `home` keeps its per-server `/api/v1/objectives/events` open while `remote-a` opens both streams.
       await act(async () => {
-        findServerChip(rootEl, "Studio Remote")!.querySelector<HTMLButtonElement>(".screen-server-chip-main")!.click();
+        clickServerSwitch(rootEl, "Studio Remote");
         await flush(30);
       });
       await waitUntil(
         () =>
-          harness.sseStreams.some((s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events" && !s.isClosed())
+          isServerActive(rootEl, "Studio Remote")
+          && harness.sseStreams.some((s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events" && !s.isClosed())
           && harness.sseStreams.some((s) => s.connectionId === "remote-a" && s.path === "/api/v1/agent/events" && !s.isClosed()),
         4_000,
         "remote-a objectives & agent SSE opened after A -> B switch",
@@ -632,11 +673,13 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       // Switch B -> A (`remote-a` -> `home`): both servers retain their `/api/v1/objectives/events` stream without reconnect,
       // and `home` reopens `/api/v1/agent/events`.
       await act(async () => {
-        findServerChip(rootEl, "This Mac")!.querySelector<HTMLButtonElement>(".screen-server-chip-main")!.click();
+        clickServerSwitch(rootEl, "This Mac");
         await flush(30);
       });
       await waitUntil(
-        () => harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events" && !s.isClosed()),
+        () =>
+          isServerActive(rootEl, "This Mac")
+          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events" && !s.isClosed()),
         4_000,
         "home agent SSE reopened after B -> A switch",
       );

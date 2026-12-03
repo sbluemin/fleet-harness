@@ -1,7 +1,9 @@
-import { useSyncExternalStore } from "react";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+import { useCallback, useSyncExternalStore } from "react";
+import type { KeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
-import { createServerSyncedValue } from "./commander-server-sync.js";
+import { createServerSyncedValue, type ServerSyncedValue } from "./commander-server-sync.js";
 
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
 import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
@@ -27,8 +29,8 @@ export const SORTS: readonly { readonly key: SortKey; readonly label: CoreMessag
   { key: "manual", label: "commanderTab.sort.manual", direction: "asc" },
 ];
 
-// 정렬은 브라우저에 하나 — 모든 사령관이 함께 쓴다(사이드바 닫힘과 같은 전역 규칙).
-// 같은 origin의 localStorage는 첫 그리기용 캐시로만 쓰고, 원천은 settings.json(`general.commanderSort`)이다.
+export const COMMANDER_SORT_RETAIN_KEY = "workspace:commander-sort";
+// 정렬은 서버마다 하나 — 서버별 저장소(`server.storage`)는 첫 그리기용 캐시로만 쓰고, 원천은 settings.json(`general.commanderSort`)이다.
 const SORT_KEY = "fleet-console.commanderTab.sort";
 const DEFAULT_SORT: SortPreference = { key: "activity", direction: "desc", answerFirst: true, grouped: false };
 
@@ -51,9 +53,9 @@ function equalSortPreference(left: SortPreference, right: SortPreference): boole
     && left.answerFirst === right.answerFirst && left.grouped === right.grouped;
 }
 
-function readCache(): SortPreference {
+function readCache(storage: KeyValueStore | null): SortPreference {
   try {
-    const raw = typeof window === "undefined" ? null : window.localStorage.getItem(SORT_KEY);
+    const raw = storage?.get(SORT_KEY) ?? null;
     if (raw === null) return DEFAULT_SORT;
     return parseSortPreference(JSON.parse(raw)) ?? DEFAULT_SORT;
   } catch {
@@ -61,39 +63,85 @@ function readCache(): SortPreference {
   }
 }
 
-function writeCache(next: SortPreference): void {
+function writeCache(storage: KeyValueStore | null, next: SortPreference): void {
   try {
-    window.localStorage.setItem(SORT_KEY, JSON.stringify(next));
+    storage?.set(SORT_KEY, JSON.stringify(next));
   } catch {
     // 저장하지 못하면 이번 화면에서만 기억한다.
   }
 }
 
-const syncedSort = createServerSyncedValue({
-  field: "commanderSort",
-  defaultValue: DEFAULT_SORT,
-  readCache,
-  writeCache,
-  parseServerValue: parseSortPreference,
-  equal: equalSortPreference,
-  isDefault: (value) => equalSortPreference(value, DEFAULT_SORT),
-});
-
-registerConnectionSwitchReset("workspace:commander-sort", () => {
-  syncedSort.reset();
-});
-
-/** 동기 읽기 — 서버 값을 받기 전·실패 시에는 같은 origin 캐시(기본 최근 활동)를 돌려준다. */
-export function readSort(): SortPreference {
-  return syncedSort.get();
+interface CommanderSortBucket {
+  readonly synced: ServerSyncedValue<SortPreference>;
+  readonly unsubscribe: () => void;
 }
 
-export function setSort(next: SortPreference): void {
-  syncedSort.set(next);
+const listeners = new Set<() => void>();
+
+function emit(): void {
+  for (const listener of [...listeners]) listener();
+}
+
+function createBucket(server: ServerStore | null): CommanderSortBucket {
+  const storage = server?.storage ?? null;
+  const synced = createServerSyncedValue({
+    field: "commanderSort",
+    server,
+    defaultValue: DEFAULT_SORT,
+    readCache: () => readCache(storage),
+    writeCache: (next) => writeCache(storage, next),
+    parseServerValue: parseSortPreference,
+    equal: equalSortPreference,
+    isDefault: (value) => equalSortPreference(value, DEFAULT_SORT),
+  });
+  const unsubscribe = synced.subscribe(() => {
+    if (server === getActiveServer()) emit();
+  });
+  return { synced, unsubscribe };
+}
+
+function disposeBucket(bucket: CommanderSortBucket): void {
+  bucket.unsubscribe();
+  bucket.synced.dispose();
+}
+
+const commanderSortBucket = createServerBucket<CommanderSortBucket>({
+  key: COMMANDER_SORT_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
+
+function resolveBucket(target?: ServerStore | null): CommanderSortBucket {
+  return commanderSortBucket.current(target);
+}
+
+commanderSortBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason !== "initial" && previousStore !== nextStore) {
+    emit();
+  }
+});
+
+function subscribeSort(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** 동기 읽기 — 서버 값을 받기 전·실패 시에는 같은 서버 캐시(기본 최근 활동)를 돌려준다. */
+export function readSort(server?: ServerStore | null): SortPreference {
+  return resolveBucket(server).synced.get();
+}
+
+export function setSort(next: SortPreference, server?: ServerStore | null): void {
+  resolveBucket(server).synced.set(next);
 }
 
 export function useSortPreference(): SortPreference {
-  return useSyncExternalStore(syncedSort.subscribe, syncedSort.get, syncedSort.get);
+  const bucket = commanderSortBucket.useActive();
+  const getSnapshot = useCallback(
+    () => bucket.synced.get(),
+    [bucket],
+  );
+  return useSyncExternalStore(subscribeSort, getSnapshot, getSnapshot);
 }
 
 function entriesOf(item: SideBarRowItem) {

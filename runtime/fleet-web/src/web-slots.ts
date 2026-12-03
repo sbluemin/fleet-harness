@@ -211,7 +211,6 @@ export async function queryWindowLocalFonts(
 
 /**
  * 웹과 두 옛 셸 호환 구현이 공유하는 동일 문서 팝업 층(계약 6.3·9절, v0.21).
- * `data-covers-native-view` 표식은 어떤 구현에서도 올리지 않는다.
  */
 export function createInDocumentPopupLayer(
   doc: Document | null,

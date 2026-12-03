@@ -227,7 +227,6 @@ function sleep(ms: number): Promise<void> {
  * 여섯 자리 호환 구현(`ScreenSlots`, 계약 6·9절 v0.28).
  *
  * - 별도 3번째 `EventSource`를 열지 않고 `connection.events("/api/v1/objectives/events")` 스트림을 탭한다.
- * - `popups.hold()`/`show()`는 `data-covers-native-view` 표식을 올리지 않는다.
  * - `shell.managed.targets`는 `desktop:shell` 확인 전까지 `[]`를 유지한다.
  * - `pages`는 옛 `pane`·`window` 모두 `presentation: "detached"`로 투영하고 `detach`는 no-op이다.
  */
@@ -307,12 +306,7 @@ export function createDesktopLegacySlots(
     pageHandle?.refreshCapabilities();
   }
 
-  // --- 문서 루트 표식(`data-desktop-shell`, `isDesktopShell()` 소비처가 남는 동안만 유지) 및 줌·컷아웃 추적 ---
-  const appliedShellMarker = Boolean(doc?.documentElement);
-  if (doc?.documentElement) {
-    doc.documentElement.setAttribute("data-desktop-shell", "true");
-  }
-
+  // --- 줌·컷아웃 추적 ---
   let zoomFactor = 1;
   let browserPaneOpen = false;
 
@@ -1141,7 +1135,7 @@ export function createDesktopLegacySlots(
     },
   };
 
-  // --- PopupLayerSlot (웹과 동일, data-covers-native-view 미부여) ---
+  // --- PopupLayerSlot (웹과 동일, 동일 문서 팝업 층) ---
   const popupLayer = createInDocumentPopupLayer(doc, options.popupContainer);
 
   const slots: ScreenSlots = {
@@ -1194,10 +1188,6 @@ export function createDesktopLegacySlots(
       if (fallbackBrandMark !== null) {
         fallbackBrandMark.remove();
         fallbackBrandMark = null;
-      }
-
-      if (appliedShellMarker && doc?.documentElement) {
-        doc.documentElement.removeAttribute("data-desktop-shell");
       }
 
       stopPostDenialPoll();

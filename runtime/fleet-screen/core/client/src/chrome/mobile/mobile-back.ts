@@ -1,7 +1,7 @@
 /**
  * 하드웨어·제스처 뒤로 내비게이션 스택.
  *
- * 계약 6.2 `slots.shell.back.register(handler)`를 통해 런타임에 등록한다(옛 `window.__fleetMobileBack` 전역 제거).
+ * 계약 6.2 `slots.shell.back.register(handler)`를 통해 런타임에 등록한다.
  * 1) 열린 겹침(메뉴·시트)을 맨 위부터 하나 닫고,
  * 2) 쌓인 상세(설정 섹션 등)를 걷고,
  * 3) 남은 fallback(홈 복귀 등)을 실행하며, 더 갈 곳이 없으면 false를 돌려 런타임 기본 뒤로에 맡긴다.

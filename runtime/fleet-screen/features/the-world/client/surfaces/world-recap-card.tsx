@@ -1,6 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo } from "react";
 
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { WorldVillageSpec } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
 import { WorldIcon } from "./world-icons.js";
@@ -26,9 +27,8 @@ export interface WorldRecapDeltaItem {
 }
 
 export function readWorldRecapBaseline(): WorldRecapBaseline | null {
-  if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(RECAP_BASELINE_STORAGE_KEY);
+    const raw = getActiveServer()?.storage.get(RECAP_BASELINE_STORAGE_KEY) ?? null;
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
@@ -53,7 +53,7 @@ export function readWorldRecapBaseline(): WorldRecapBaseline | null {
 }
 
 export function writeWorldRecapBaseline(villages: readonly WorldVillageSpec[]): void {
-  if (typeof window === "undefined" || villages.length === 0) return;
+  if (villages.length === 0) return;
   try {
     const map: Record<string, WorldRecapVillageRecord> = {};
     for (const v of villages) {
@@ -63,7 +63,7 @@ export function writeWorldRecapBaseline(villages: readonly WorldVillageSpec[]): 
         asks: v.openAsksCount,
       };
     }
-    window.localStorage.setItem(
+    getActiveServer()?.storage.set(
       RECAP_BASELINE_STORAGE_KEY,
       JSON.stringify({ savedAt: Date.now(), villages: map } satisfies WorldRecapBaseline),
     );

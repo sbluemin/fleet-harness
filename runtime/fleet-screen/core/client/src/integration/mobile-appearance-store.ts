@@ -9,7 +9,6 @@ import { createListenerSet } from "./listener-set.js";
 /*
  * 모바일 겉모습(색상 모드·글자 배율·인셋·시스템 바) — 자리(`shell.preferences`·`shell.insets`·
  * `shell.systemBars`·`shell.appVersion`)와 `ScreenStorage.device`로 구동하는 어댑터다.
- * 옛 네이티브 전역(`__fleetMobileAppearance`·`webkit.messageHandlers`)은 쓰지 않는다.
  */
 
 export type MobileColorMode = "system" | "dark" | "light";
