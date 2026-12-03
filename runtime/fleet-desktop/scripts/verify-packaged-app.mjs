@@ -105,7 +105,9 @@ export function assertShellOnlyAsarEntries(entryPaths, readUtf8) {
   for (const file of files) if (forbidden.some((prefix) => file === prefix || (prefix.endsWith("/") && file.startsWith(prefix)) || file.includes(`/${prefix}`))) throw new Error(`Shell ASAR embeds forbidden runtime payload: ${file}`);
   const entryHtml = readUtf8("dist/assets/entry/index.html");
   if (!entryHtml.includes("default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'")) throw new Error("Entry CSP contract is missing");
-  if (/<(script|button|a|form|input)\b|contenteditable|tabindex/i.test(entryHtml)) throw new Error("Entry HTML is not passive and scriptless");
+  if (/<(script|a|form|input)\b|contenteditable|tabindex|\bon[a-z]+\s*=/i.test(entryHtml)) throw new Error("Entry HTML is not passive and scriptless");
+  const entryHtmlWithoutRetryButton = entryHtml.replace('<button type="button" class="retry-button" id="retry-button" hidden>', "");
+  if (/<button\b/i.test(entryHtmlWithoutRetryButton)) throw new Error("Entry HTML is not passive and scriptless");
   const preloadContent = readUtf8("dist/preload/screen.cjs");
   if (preloadContent.trim().length === 0) throw new Error("Screen preload dist/preload/screen.cjs is empty");
   for (const doc of SCREEN_HTML_DOCUMENTS) {

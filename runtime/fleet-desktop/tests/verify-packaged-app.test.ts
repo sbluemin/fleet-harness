@@ -106,8 +106,9 @@ describe("release package verification", () => {
   });
 
   it("verifies screen bundle entry documents, preload, referenced assets, and zero inline scripts in app.asar", async () => {
+    const realEntryHtml = await readFile(path.join(desktopRoot, "assets", "entry", "index.html"), "utf8");
     const baseFiles: Record<string, string> = {
-      "dist/assets/entry/index.html": `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"></head><body></body></html>`,
+      "dist/assets/entry/index.html": realEntryHtml,
       "dist/assets/entry/entry.css": "",
       "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2": "font",
       "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2": "font",
@@ -165,6 +166,10 @@ describe("release package verification", () => {
       expect(() => assertEntries(verifier, { "dist/screen/assets/index.js": null })).toThrow("references missing ASAR asset: dist/screen/assets/index.js");
       expect(() => assertEntries(verifier, { "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script></head></html>' })).toThrow("missing a bundled /assets/*.js script");
       expect(() => assertEntries(verifier, { "node_modules/pkg/index.js": "" })).toThrow("forbidden runtime payload");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": `${realEntryHtml}<button id="other">x</button>` })).toThrow("Entry HTML is not passive and scriptless");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": `${realEntryHtml}<button type="button" class="retry-button" id="retry-button" hidden></button>` })).toThrow("Entry HTML is not passive and scriptless");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": realEntryHtml.replace("<body", '<body onclick="alert(1)"') })).toThrow("Entry HTML is not passive and scriptless");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": `${realEntryHtml}<script>alert(1)</script>` })).toThrow("Entry HTML is not passive and scriptless");
     } finally {
       await rm(directory, { force: true, recursive: true });
     }

@@ -127,9 +127,10 @@ describe("desktop package boundary", () => {
     const css = fs.readFileSync(path.join(entryRoot, "entry.css"), "utf8");
     expect(html).toContain("default-src 'none'; style-src 'self'; script-src 'none'; connect-src 'none'; img-src 'none'; font-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'");
     expect(html).not.toMatch(/<(script|a|form|input)\b|contenteditable|tabindex|\bon[a-z]+\s*=/i);
-    // 허용되는 조작 요소는 집 Console 필수 업데이트 회복용 숨김 단추 하나뿐이다.
-    const buttons = [...html.matchAll(/<button\b[^>]*>/gi)].map((match) => match[0]);
-    expect(buttons).toEqual(['<button type="button" class="retry-button" id="retry-button" hidden>']);
+    // 허용되는 조작 요소는 집 Console 필수 업데이트 회복용 숨김 단추 하나뿐이다(verify-packaged-app.mjs와 동일 규칙).
+    const allowedRetryButton = '<button type="button" class="retry-button" id="retry-button" hidden>';
+    expect(html).toContain(allowedRetryButton);
+    expect(html.replace(allowedRetryButton, "")).not.toMatch(/<button\b/i);
     expect(html).not.toMatch(/https?:|runtime\/fleet-console/i);
     expect(css).toContain("--brass:");
     expect(css).toContain("--positive:");
