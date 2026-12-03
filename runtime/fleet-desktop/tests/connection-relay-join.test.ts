@@ -38,6 +38,11 @@ import {
 } from "../src/connection-relay.js";
 import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
 import {
+  DESKTOP_SHELL_CAPABILITIES,
+  DESKTOP_SHELL_PATH,
+  createRemoteShellPublisher,
+} from "../src/remote-shell-publisher.js";
+import {
   legacyPairingCookieName,
   migrateLegacyPairingCookies,
   selectLegacyPairingCookie,
@@ -3132,5 +3137,507 @@ describe("legacy remote pairing cookie migration (Admiral 5 checkpoints)", () =>
     expect(failCalls).toBe(3);
     expect(logs.join("\n")).not.toContain("RAW_SECRET_IN_ERROR_42");
     expect(logs.join("\n")).not.toContain("err.local");
+  });
+});
+
+describe("remote shell capability publisher (PUT /api/v1/desktop/shell over relay)", () => {
+  it("publishes capabilities with exact Origin, Electron UA, and zero lock token on add/join/rejoin/reopen, stops on close, and clears on forget", async () => {
+    const HOME_ORIGIN = "http://127.0.0.1:4173";
+    const APP_VERSION = "0.50.0-test";
+    const PAIRING_SECRET = "pair-secret-remote-cap-999";
+    let sessionSeq = 0;
+
+    interface ObservedShellPut {
+      readonly origin: string | undefined;
+      readonly userAgent: string | undefined;
+      readonly cookie: string | undefined;
+      readonly authorization: string | undefined;
+      readonly ownerHeader: string | undefined;
+      readonly body: Record<string, unknown>;
+    }
+    const shellPuts: ObservedShellPut[] = [];
+    const desktopShellsBySession = new Map<string, Record<string, unknown>>();
+
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8");
+        if (req.url === "/api/v1/join" && req.method === "POST") {
+          sessionSeq += 1;
+          const handle = `SES_HANDLE_${sessionSeq}`;
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=${handle}; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `fleet_console_pairing_${remoteServer.port}=${PAIRING_SECRET}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+
+        if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+          const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+          const match = cookieHeader?.match(new RegExp(`fleet_console_session_${remoteServer.port}=([^;]+)`, "u"));
+          const sessionHandle = match?.[1] ?? null;
+          if (!sessionHandle || req.headers.origin !== remoteServer.origin) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "unauthorized" }));
+            return;
+          }
+          const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+          shellPuts.push({
+            origin: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
+            userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined,
+            cookie: cookieHeader,
+            authorization: typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+            ownerHeader: typeof req.headers[DESKTOP_BROWSER_OWNER_HEADER] === "string"
+              ? req.headers[DESKTOP_BROWSER_OWNER_HEADER]
+              : undefined,
+            body: parsed,
+          });
+          if (parsed.homeOrigin === null) {
+            desktopShellsBySession.delete(sessionHandle);
+          } else {
+            desktopShellsBySession.set(sessionHandle, parsed);
+          }
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    const dir = makeTempDir();
+    const logs: string[] = [];
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "connections.json"),
+      cookiesPath: path.join(dir, "cookies.json"),
+    });
+    const relayUserAgent = "FleetDesktop Electron/43.1.0";
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: relayUserAgent,
+    });
+    const publisher = createRemoteShellPublisher({
+      registry,
+      relayHandler: relay.handler,
+      getHomeOrigin: () => HOME_ORIGIN,
+      appVersion: APP_VERSION,
+      capabilities: DESKTOP_SHELL_CAPABILITIES,
+      userAgent: relayUserAgent,
+      log: (msg) => logs.push(msg),
+    });
+    const joinExecutor = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmIdentity: async () => {},
+      confirmApproval: async () => true,
+      onJoined: async (id, reason) => {
+        await publisher.onJoined(id, reason);
+      },
+      onBeforeForget: (connection, cookieHeader) => {
+        publisher.clearOnForget(
+          connection.id,
+          connection.origin && connection.fingerprint
+            ? {
+              origin: connection.origin,
+              fingerprint: connection.fingerprint,
+              closed: connection.closed,
+              cookieHeader,
+            }
+            : null,
+        );
+      },
+      onConnectionTeardown: (id) => {
+        publisher.stopConnection(id);
+      },
+    });
+
+    try {
+      // 1) Initial pairing (add) publishes capabilities to session handle SES_HANDLE_1.
+      const link = encodeAccessLink({
+        endpoint: remoteServer.origin,
+        token: VALID_GRANT_TOKEN,
+        fingerprint: FP_A,
+        label: "Remote Cap Host",
+      });
+      const added = await joinExecutor.add(link);
+      expect(added.ok).toBe(true);
+      if (!added.ok) return;
+      const connId = added.id;
+
+      expect(shellPuts).toHaveLength(1);
+      expect(desktopShellsBySession.get("SES_HANDLE_1")).toEqual({
+        homeOrigin: HOME_ORIGIN,
+        version: APP_VERSION,
+        capabilities: DESKTOP_SHELL_CAPABILITIES,
+      });
+
+      // 2) First open join -> new session handle SES_HANDLE_2 MUST be published.
+      expect(await joinExecutor.join(connId, "open")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(2);
+      expect(desktopShellsBySession.get("SES_HANDLE_2")?.capabilities).toContain("browser-remote-control");
+
+      // 3) Session recovery re-join ("session-lost") -> new session handle SES_HANDLE_3 MUST be published.
+      expect(await joinExecutor.join(connId, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(3);
+      expect(desktopShellsBySession.get("SES_HANDLE_3")?.capabilities).toContain("browser-remote-control");
+
+      // 4) Closing the connection stops all publishing; closed connections NEVER receive PUT.
+      joinExecutor.setClosed(connId, true);
+      expect(await publisher.onJoined(connId, "open")).toBe("stopped");
+      publisher.onHomeOriginChanged("http://127.0.0.1:4999");
+      await publisher.whenIdle();
+      expect(shellPuts).toHaveLength(3);
+
+      // 5) Reopening ("reopen") -> new session handle SES_HANDLE_4 MUST be published.
+      expect(await joinExecutor.join(connId, "reopen")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(4);
+      expect(desktopShellsBySession.get("SES_HANDLE_4")?.capabilities).toContain("browser-remote-control");
+
+      // Verify exact Origin, Electron UA, cookies, and ZERO lock tokens / owner headers on all 4 publishes.
+      for (let i = 0; i < 4; i += 1) {
+        const put = shellPuts[i]!;
+        expect(put.origin).toBe(remoteServer.origin);
+        expect(put.userAgent).toBe(relayUserAgent);
+        expect(put.userAgent).toMatch(/\bElectron\//u);
+        expect(put.cookie).toContain(`fleet_console_session_${remoteServer.port}=SES_HANDLE_${i + 1}`);
+        expect(put.authorization).toBeUndefined();
+        expect(put.ownerHeader).toBeUndefined();
+      }
+
+      // 6) Forgetting an open connection sends non-blocking best-effort { homeOrigin: null } to clear remote shell.
+      await joinExecutor.forget(connId);
+      await vi.waitFor(() => {
+        expect(shellPuts).toHaveLength(5);
+      }, { timeout: 2_000 });
+      expect(shellPuts[4]).toMatchObject({
+        origin: remoteServer.origin,
+        userAgent: relayUserAgent,
+        authorization: undefined,
+        ownerHeader: undefined,
+        body: { homeOrigin: null },
+      });
+      expect(desktopShellsBySession.has("SES_HANDLE_4")).toBe(false);
+
+      // 7) Log redaction: never log sent values, cookies, origins, or raw errors.
+      const combinedLogs = logs.join("\n");
+      expect(combinedLogs).not.toContain(HOME_ORIGIN);
+      expect(combinedLogs).not.toContain(remoteServer.origin);
+      expect(combinedLogs).not.toContain(APP_VERSION);
+      expect(combinedLogs).not.toContain("browser-remote-control");
+      expect(combinedLogs).not.toContain(PAIRING_SECRET);
+      expect(combinedLogs).not.toContain("SES_HANDLE_");
+    } finally {
+      publisher.dispose();
+      relay.dispose();
+    }
+  });
+
+  it("falls back on 400 without capabilities (even if 400 sets a cookie), treats 401 as non-error, and deduplicates backoff logs until closed", async () => {
+    const HOME_ORIGIN = "http://127.0.0.1:4174";
+    const APP_VERSION = "0.50.0-fallback";
+    type ServerMode = "legacy-no-caps" | "legacy-home-only" | "unauthorized-401" | "server-503";
+    let mode: ServerMode = "legacy-no-caps";
+    const receivedBodies: Record<string, unknown>[] = [];
+    let sessionSeq = 0;
+
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8");
+        if (req.url === "/api/v1/join" && req.method === "POST") {
+          sessionSeq += 1;
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=FB_SES_${sessionSeq}; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `fleet_console_pairing_${remoteServer.port}=FB_PAIR; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+
+        if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+          const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+          receivedBodies.push(parsed);
+          if (mode === "legacy-no-caps") {
+            if ("capabilities" in parsed) {
+              // Simulate a legacy Console returning 400 AND rotating a cookie header simultaneously.
+              res.writeHead(400, {
+                "Content-Type": "application/json",
+                "Set-Cookie": `fleet_console_session_${remoteServer.port}=FB_SES_${sessionSeq}_ROT; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              });
+              res.end(JSON.stringify({ error: "invalid_desktop_shell" }));
+              return;
+            }
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          if (mode === "legacy-home-only") {
+            if ("capabilities" in parsed || "version" in parsed) {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: "invalid_desktop_shell" }));
+              return;
+            }
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          if (mode === "unauthorized-401") {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "SECRET_RAW_401_BODY" }));
+            return;
+          }
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "SECRET_RAW_503_BODY" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    const dir = makeTempDir();
+    const logs: string[] = [];
+    const scheduled: Array<{ readonly delayMs: number; readonly fn: () => void; cancelled: boolean }> = [];
+    let fakeNow = 1_000;
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "connections.json"),
+      cookiesPath: path.join(dir, "cookies.json"),
+    });
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/43.1.0",
+    });
+    const publisher = createRemoteShellPublisher({
+      registry,
+      relayHandler: relay.handler,
+      getHomeOrigin: () => HOME_ORIGIN,
+      appVersion: APP_VERSION,
+      capabilities: DESKTOP_SHELL_CAPABILITIES,
+      publishTimeoutMs: 0,
+      failureBackoffBaseMs: 30_000,
+      failureBackoffMaxMs: 300_000,
+      now: () => fakeNow,
+      setTimeout: ((fn: () => void, delayMs = 0) => {
+        const entry = { delayMs, fn, cancelled: false };
+        scheduled.push(entry);
+        return entry as unknown as ReturnType<typeof setTimeout>;
+      }) as typeof globalThis.setTimeout,
+      clearTimeout: ((handle: ReturnType<typeof setTimeout>) => {
+        const entry = handle as unknown as { cancelled?: boolean } | null;
+        if (entry) entry.cancelled = true;
+      }) as typeof globalThis.clearTimeout,
+      log: (msg) => logs.push(msg),
+    });
+    const joinExecutor = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmIdentity: async () => {},
+      confirmApproval: async () => true,
+      joinBudget: { capacity: 10, refillPerSecond: 10 },
+      onJoined: async (id, reason) => {
+        await publisher.onJoined(id, reason);
+      },
+      onConnectionTeardown: (id) => {
+        publisher.stopConnection(id);
+      },
+    });
+
+    try {
+      const { connection } = registry.upsertRemote({
+        origin: remoteServer.origin,
+        hostname: "127.0.0.1",
+        port: remoteServer.port,
+        fingerprint: FP_A,
+        label: "Legacy Remote",
+      });
+      await registry.seedCookiesIfEmpty(connection.id, [
+        { name: `fleet_console_pairing_${remoteServer.port}`, value: "FB_PAIR" },
+      ]);
+
+      // 1) 400 on capabilities -> retries with { homeOrigin, version } and succeeds.
+      expect(await joinExecutor.join(connection.id, "open")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toEqual([
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION, capabilities: DESKTOP_SHELL_CAPABILITIES },
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION },
+      ]);
+
+      // 2) 400 on capabilities AND version -> falls back to { homeOrigin }.
+      receivedBodies.length = 0;
+      mode = "legacy-home-only";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toEqual([
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION, capabilities: DESKTOP_SHELL_CAPABILITIES },
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION },
+        { homeOrigin: HOME_ORIGIN },
+      ]);
+
+      // 3) 401 is NOT an error: join succeeds, no backoff retry timer scheduled, raw error omitted from logs.
+      receivedBodies.length = 0;
+      mode = "unauthorized-401";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toHaveLength(1);
+      expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(0);
+
+      // 4) 503 failure -> schedules 30s backoff, logs once; retry fails with 60s backoff and does NOT duplicate log.
+      receivedBodies.length = 0;
+      logs.length = 0;
+      mode = "server-503";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain("outcome=rejected");
+      expect(logs[0]).toContain("retryAfterMs=30000");
+      expect(scheduled).toHaveLength(1);
+      expect(scheduled[0]!.delayMs).toBe(30_000);
+
+      // Fire first backoff retry -> still 503 -> doubles backoff to 60s, still only 1 failure log line.
+      fakeNow += 30_000;
+      scheduled[0]!.fn();
+      await publisher.whenIdle(connection.id);
+      expect(receivedBodies).toHaveLength(2);
+      expect(logs).toHaveLength(1);
+      expect(scheduled).toHaveLength(2);
+      expect(scheduled[1]!.delayMs).toBe(60_000);
+
+      // Closing the connection cancels the pending 60s retry timer immediately.
+      joinExecutor.setClosed(connection.id, true);
+      expect(scheduled[1]!.cancelled).toBe(true);
+      expect(logs.join("\n")).not.toContain("SECRET_RAW_401_BODY");
+      expect(logs.join("\n")).not.toContain("SECRET_RAW_503_BODY");
+      expect(logs.join("\n")).not.toContain(HOME_ORIGIN);
+    } finally {
+      publisher.dispose();
+      relay.dispose();
+    }
+  });
+
+  it("defers publishing until homeOrigin is ready and keeps forget non-blocking even when remote hangs", async () => {
+    let homeOrigin: string | null = null;
+    const shellPuts: Record<string, unknown>[] = [];
+    let hangNullPublish = false;
+    const hungResponses: http.ServerResponse[] = [];
+
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8");
+        if (req.url === "/api/v1/join" && req.method === "POST") {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=DEFER_SES_1; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `fleet_console_pairing_${remoteServer.port}=DEFER_PAIR; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+        if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+          const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+          shellPuts.push(parsed);
+          if (parsed.homeOrigin === null && hangNullPublish) {
+            hungResponses.push(res);
+            return;
+          }
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    const dir = makeTempDir();
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "connections.json"),
+      cookiesPath: path.join(dir, "cookies.json"),
+    });
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/43.1.0",
+    });
+    const publisher = createRemoteShellPublisher({
+      registry,
+      relayHandler: relay.handler,
+      getHomeOrigin: () => homeOrigin,
+      appVersion: "0.50.0",
+      userAgent: "FleetDesktop Electron/43.1.0",
+      clearTimeoutMs: 5_000,
+    });
+    const joinExecutor = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmIdentity: async () => {},
+      confirmApproval: async () => true,
+      onJoined: async (id, reason) => {
+        await publisher.onJoined(id, reason);
+      },
+      onBeforeForget: (connection, cookieHeader) => {
+        publisher.clearOnForget(
+          connection.id,
+          connection.origin && connection.fingerprint
+            ? {
+              origin: connection.origin,
+              fingerprint: connection.fingerprint,
+              closed: connection.closed,
+              cookieHeader,
+            }
+            : null,
+        );
+      },
+      onConnectionTeardown: (id) => {
+        publisher.stopConnection(id);
+      },
+    });
+
+    try {
+      const { connection } = registry.upsertRemote({
+        origin: remoteServer.origin,
+        hostname: "127.0.0.1",
+        port: remoteServer.port,
+        fingerprint: FP_A,
+        label: "Deferred Remote",
+      });
+      await registry.seedCookiesIfEmpty(connection.id, [
+        { name: `fleet_console_pairing_${remoteServer.port}`, value: "DEFER_PAIR" },
+      ]);
+
+      // Join while homeOrigin is still null -> sends 0 PUTs (never publishes null homeOrigin on join).
+      expect(await joinExecutor.join(connection.id, "open")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(0);
+
+      // Once homeOrigin becomes known, publisher immediately sends capabilities.
+      homeOrigin = "http://127.0.0.1:4199";
+      publisher.onHomeOriginChanged(homeOrigin);
+      await publisher.whenIdle(connection.id);
+      expect(shellPuts).toEqual([
+        { homeOrigin: "http://127.0.0.1:4199", version: "0.50.0", capabilities: DESKTOP_SHELL_CAPABILITIES },
+      ]);
+
+      // Forget returns immediately even if remote hangs on the best-effort { homeOrigin: null } PUT.
+      hangNullPublish = true;
+      const t0 = Date.now();
+      await joinExecutor.forget(connection.id);
+      expect(Date.now() - t0).toBeLessThan(1_000);
+      expect(registry.get(connection.id)).toBeNull();
+    } finally {
+      publisher.dispose();
+      relay.dispose();
+      for (const r of hungResponses) {
+        if (!r.writableEnded) r.destroy();
+      }
+    }
   });
 });
