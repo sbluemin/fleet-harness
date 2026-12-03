@@ -46,7 +46,7 @@ import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { closeArchiveSheet, ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
-import { ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
+import { cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
 import {
   closeFeatureCardsReplay,
   closeFleetAtAGlance,
@@ -1079,6 +1079,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     unmount(): void {
       if (unmounted) return;
       unmounted = true;
+      cancelPendingSwitchGlobalReconnect();
       closeAddServerModal();
       clearPendingServerJump();
       reactRoot.unmount();

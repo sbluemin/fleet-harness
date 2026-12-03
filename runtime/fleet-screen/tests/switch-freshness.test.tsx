@@ -330,12 +330,39 @@ describe("multi-server switch freshness single core path (real App)", () => {
       let resolveBetaCommodores!: (response: Response) => void;
       serverB.data.interceptCommodores = () => new Promise<Response>((resolve) => { resolveBetaCommodores = resolve; });
 
-      // 5) Switch A -> B: fires global reconnect once (+1 -> total 3), keeps previous commodore visible while loading
+      // 5) Switch A -> B: deferred until after first paint (0 in switch click tick), keeps previous commodore visible (no flicker)
+      const beforeRevisitReqCount = serverB.conn.requests.length;
       switchServerViaUi("srv-fresh-b");
       expect(getActiveServer()?.id).toBe("srv-fresh-b");
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(2);
+      expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b1"]);
+      expect(resolveBetaCommodores).toBeUndefined();
+      const prePaintPaths = serverB.conn.requests.slice(beforeRevisitReqCount).map((entry) => entry.path);
+      // Reconnect-driven refreshes must not pile into the switch-commit tick before first paint.
+      expect(prePaintPaths).not.toContain(COMMODORE_ROUTES.list);
+      expect(prePaintPaths).not.toContain("/api/v1/commodore/state");
+      expect(prePaintPaths).not.toContain("/api/v1/objectives/state");
+      expect(prePaintPaths).not.toContain("/api/v1/approvals/list");
+      expect(prePaintPaths).not.toContain("/api/v1/conversation-workbench");
+      expect(prePaintPaths).not.toContain("/api/v1/updates/progress");
+      expect(prePaintPaths).not.toContain("/api/v1/settings/quota");
+      expect(prePaintPaths).not.toContain("/api/v1/browser/objectives/global/state");
+
+      // Advance past post-paint tick (16ms fake rAF + 0ms timer): fires global reconnect once (+1 -> total 3), previous commodore still held while in flight
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
       expect(onGlobalReconnect).toHaveBeenCalledTimes(3);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b1"]);
       expect(resolveBetaCommodores).toBeTypeOf("function");
+      const postPaintPaths = serverB.conn.requests.slice(beforeRevisitReqCount + prePaintPaths.length).map((entry) => entry.path);
+      expect(postPaintPaths).toContain(COMMODORE_ROUTES.list);
+      expect(postPaintPaths).toContain("/api/v1/commodore/state");
+      expect(postPaintPaths).toContain("/api/v1/objectives/state");
+      expect(postPaintPaths).toContain("/api/v1/approvals/list");
+      expect(postPaintPaths).toContain("/api/v1/conversation-workbench");
+      expect(postPaintPaths).toContain("/api/v1/updates/progress");
+      expect(postPaintPaths).toContain("/api/v1/settings/quota");
+      expect(postPaintPaths).toContain("/api/v1/browser/objectives/global/state");
+      expect(postPaintPaths.length).toBeGreaterThanOrEqual(8);
 
       // Resolve B's fresh commodore list and flush effects
       serverB.data.interceptCommodores = undefined;
@@ -445,15 +472,30 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
       expect(getObjectiveArchiveState(storeB).total).toBe(4);
 
-      // 3) Rapid A -> B -> A and B -> A -> B late response isolation: neither server's late response crosses buckets
+      // 3) Rapid A -> B -> A before paint drops B's deferred notification (0 requests to B), then late cross-server isolation
       switchServerViaUi("srv-edge-a");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      onGlobalReconnect.mockClear();
+
+      let bRapidHits = 0;
+      serverB.data.interceptCommodores = () => {
+        bRapidHits += 1;
+        return null;
+      };
+      switchServerViaUi("srv-edge-b");
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      // Immediately switch back to A before post-paint tick: B's deferred refresh must be cancelled
+      switchServerViaUi("srv-edge-a");
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(bRapidHits).toBe(0);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
 
       let resolveLateB!: (response: Response) => void;
       serverB.data.interceptCommodores = () => new Promise<Response>((resolve) => { resolveLateB = resolve; });
       serverA.data.commodores = [makeCommodore("cmd-a2", "Alpha Fresh", "th-a2")];
 
       switchServerViaUi("srv-edge-b");
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
       expect(resolveLateB).toBeTypeOf("function");
 
       serverB.data.interceptCommodores = undefined;
@@ -512,6 +554,38 @@ describe("multi-server switch freshness single core path (real App)", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-c1"]);
+
+      // 5) Background reconnect -> status "connecting" (stream stays open) -> switch -> status "open" flushes archive + snapshots + reconnect once
+      switchServerViaUi("srv-edge-a");
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      onGlobalReconnect.mockClear();
+
+      serverB.data.archiveTotal = 7;
+      serverB.data.objectiveRecords = [makeObjectiveRecord("obj-b-after-connecting", "cmd-b2", "th-b2", "Recovered After Connecting")];
+      act(() => {
+        streamB.state.set("connecting");
+        streamB.state.set("open");
+        serverB.conn.status.set("connecting");
+      });
+      switchServerViaUi("srv-edge-b");
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+
+      act(() => { serverB.conn.status.set("open"); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+      expect(getObjectiveArchiveState(storeB).total).toBe(7);
+      expect(getServerConsoleState(storeB).objectiveRecords.map((r) => r.id)).toEqual(["obj-b-after-connecting"]);
+
+      // 6) Unmount while a switch notification is still pending cancels it cleanly (0 calls after unmount)
+      onGlobalReconnect.mockClear();
+      switchServerViaUi("srv-edge-a");
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      const handleToUnmount = activeHandle!;
+      activeHandle = null;
+      act(() => { handleToUnmount.unmount(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
     } finally {
       stopReconnectSpy();
     }
