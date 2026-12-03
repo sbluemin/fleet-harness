@@ -79,6 +79,18 @@ interface MutableServerState {
     readonly marketplace: string;
     readonly description: string;
   }>;
+  pluginDetails: Record<string, {
+    readonly id: string;
+    readonly name: string;
+    readonly displayName: string;
+    readonly marketplace: string;
+    readonly description: string;
+    readonly readme?: string;
+  }>;
+  browserState: {
+    driving: boolean;
+    tabs: Array<{ readonly id: string }>;
+  };
   taskforceEnabled: boolean;
   taskforces: MutableTaskforceSeed[];
   updateProgress: Record<string, unknown>;
@@ -216,6 +228,20 @@ function makeMutableServer(initial: MutableServerState): {
             pluginCount: state.catalogPlugins.length,
           }],
           plugins: [...state.catalogPlugins],
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/plugins/detail") {
+        let pluginId = "";
+        try { pluginId = (JSON.parse(body) as { pluginId?: string }).pluginId ?? ""; } catch { /* ignore */ }
+        const detail = state.pluginDetails[pluginId] ?? state.catalogPlugins.find((p) => p.id === pluginId);
+        if (!detail) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        return new Response(JSON.stringify({ plugin: detail }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/browser/objectives/global/state") {
+        return new Response(JSON.stringify({
+          browserId: "global",
+          driving: state.browserState.driving,
+          tabs: state.browserState.tabs,
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/taskforce/list") {
@@ -396,13 +422,32 @@ function makeDefaultPair(options: { readonly taskforceEnabled?: boolean } = {}) 
       transcript: [{ seq: 1, at: 1, kind: "text", text: "Alpha initial note" }],
     }],
     globalPlugins: ["alpha-only@official"],
-    catalogPlugins: [{
-      id: "alpha-only@official",
-      name: "alpha-only",
-      displayName: "Alpha Only Catalog Plugin",
-      marketplace: "official",
-      description: "Catalog item belonging to Server A",
-    }],
+    catalogPlugins: [
+      {
+        id: "alpha-only@official",
+        name: "alpha-only",
+        displayName: "Alpha Only Catalog Plugin",
+        marketplace: "official",
+        description: "Catalog item belonging to Server A",
+      },
+      {
+        id: "shared-plugin@official",
+        name: "shared-plugin",
+        displayName: "Shared Plugin",
+        marketplace: "official",
+        description: "Shared plugin on Server A",
+      },
+    ],
+    pluginDetails: {
+      "shared-plugin@official": {
+        id: "shared-plugin@official",
+        name: "shared-plugin",
+        displayName: "Shared Plugin",
+        marketplace: "official",
+        description: "Alpha Server Plugin Detail",
+      },
+    },
+    browserState: { driving: false, tabs: [] },
     taskforceEnabled: options.taskforceEnabled === true,
     taskforces: options.taskforceEnabled
       ? [{
@@ -432,13 +477,32 @@ function makeDefaultPair(options: { readonly taskforceEnabled?: boolean } = {}) 
       transcript: [{ seq: 1, at: 1, kind: "text", text: "Initial Beta transcript line" }],
     }],
     globalPlugins: ["beta-base@official"],
-    catalogPlugins: [{
-      id: "beta-fresh-catalog@official",
-      name: "beta-fresh-catalog",
-      displayName: "Beta Fresh Catalog Plugin",
-      marketplace: "official",
-      description: "Catalog item belonging to Server B",
-    }],
+    catalogPlugins: [
+      {
+        id: "beta-fresh-catalog@official",
+        name: "beta-fresh-catalog",
+        displayName: "Beta Fresh Catalog Plugin",
+        marketplace: "official",
+        description: "Catalog item belonging to Server B",
+      },
+      {
+        id: "shared-plugin@official",
+        name: "shared-plugin",
+        displayName: "Shared Plugin",
+        marketplace: "official",
+        description: "Shared plugin on Server B",
+      },
+    ],
+    pluginDetails: {
+      "shared-plugin@official": {
+        id: "shared-plugin@official",
+        name: "shared-plugin",
+        displayName: "Shared Plugin",
+        marketplace: "official",
+        description: "Beta Server Plugin Detail",
+      },
+    },
+    browserState: { driving: false, tabs: [] },
     taskforceEnabled: options.taskforceEnabled === true,
     taskforces: options.taskforceEnabled
       ? [{
@@ -665,7 +729,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(root.textContent).toContain("Fresh Mobile Beta Transcript Reply");
   });
 
-  it("global-plugins switch freshness (wide): reloads global plugin count and catalog after switching A -> B", async () => {
+  it("global-plugins switch freshness (wide): reloads global plugin count after switching A -> B", async () => {
     const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
 
     // B's initial global plugins pill loads cleanly with 1 installed plugin.
@@ -673,25 +737,83 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(pillBefore).not.toBeNull();
     expect(pillBefore!.querySelector(".commodore-global-pill-count")?.textContent?.trim()).toBe("1");
 
-    // Switch to A, open palette on A so module catalog caches A's plugins, then install a 2nd global plugin on B.
+    // Switch to A, then install a 2nd global plugin on B while B is inactive.
     await selectServer("srv-a");
+    serverB.state.globalPlugins = ["beta-base@official", "fresh-beta-plugin@official"];
+
+    // Switch back to B: global plugins pill MUST reload to 2.
+    await selectServer("srv-b");
+    const pillAfter = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    expect(pillAfter).not.toBeNull();
+    expect(pillAfter!.querySelector(".commodore-global-pill-count")?.textContent?.trim()).toBe("2");
+  });
+
+  it("commodore-plugins catalog and detail cache switch freshness (wide): refreshes catalog and plugin detail after switching A -> B", async () => {
+    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-a" });
+
+    // Open plugin palette on A so module-level catalog & detailCache hydrate with Server A's plugins.
     const pillOnA = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
     expect(pillOnA).not.toBeNull();
     act(() => { pillOnA!.click(); });
     await flushUi(300);
     expect(document.body.textContent).toContain("Alpha Only Catalog Plugin");
 
-    serverB.state.globalPlugins = ["beta-base@official", "fresh-beta-plugin@official"];
-
-    // Switch back to B: global plugins pill MUST reload to 2 and B's palette MUST show B's catalog plugin.
-    await selectServer("srv-b");
-    const pillAfter = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
-    expect(pillAfter).not.toBeNull();
-    expect(pillAfter!.querySelector(".commodore-global-pill-count")?.textContent?.trim()).toBe("2");
-
-    act(() => { pillAfter!.click(); });
+    const sharedBtnA = document.body.querySelector<HTMLButtonElement>('[data-plugin-id="shared-plugin@official"]');
+    expect(sharedBtnA).not.toBeNull();
+    act(() => { sharedBtnA!.click(); });
     await flushUi(300);
-    expect(document.body.textContent).toContain("Beta Fresh Catalog Plugin");
+    expect(document.body.textContent).toContain("Alpha Server Plugin Detail");
+
+    // Mutate B's catalog & detail while B is inactive, then switch A -> B.
+    serverB.state.catalogPlugins.push({
+      id: "beta-mutated@official",
+      name: "beta-mutated",
+      displayName: "Beta Mutated While Inactive Plugin",
+      marketplace: "official",
+      description: "Added on B while viewing A",
+    });
+    serverB.state.pluginDetails["shared-plugin@official"] = {
+      id: "shared-plugin@official",
+      name: "shared-plugin",
+      displayName: "Shared Plugin",
+      marketplace: "official",
+      description: "Beta Fresh Plugin Detail After Switch",
+    };
+
+    await selectServer("srv-b");
+    const pillOnB = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    expect(pillOnB).not.toBeNull();
+    act(() => { pillOnB!.click(); });
+    await flushUi(300);
+
+    // Palette MUST show B's fresh catalog (not A's stale cached catalog) and B's fresh plugin detail.
+    expect(document.body.textContent).toContain("Beta Mutated While Inactive Plugin");
+    const sharedBtnB = document.body.querySelector<HTMLButtonElement>('[data-plugin-id="shared-plugin@official"]');
+    expect(sharedBtnB).not.toBeNull();
+    act(() => { sharedBtnB!.click(); });
+    await flushUi(300);
+    expect(document.body.textContent).toContain("Beta Fresh Plugin Detail After Switch");
+  });
+
+  it("browser-surface switch freshness (wide): refreshes browser driving state mutated on inactive server B", async () => {
+    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+
+    // Visit B while browser is idle: initial GET .../global/state completes and button is not driving.
+    expect(serverB.requests).toContain("/api/v1/browser/objectives/global/state");
+    const browserBtnBefore = root.querySelector<HTMLButtonElement>(".conversation-side-browser");
+    expect(browserBtnBefore).not.toBeNull();
+    expect(browserBtnBefore!.classList.contains("is-driving")).toBe(false);
+
+    // Switch to A, then start agent browser driving on inactive server B.
+    await selectServer("srv-a");
+    serverB.state.browserState = { driving: true, tabs: [{ id: "tab-1" }, { id: "tab-2" }] };
+
+    // Switch back to B: SideBarBrowserButton MUST reflect B's fresh driving state.
+    await selectServer("srv-b");
+    const browserBtnAfter = root.querySelector<HTMLButtonElement>(".conversation-side-browser");
+    expect(browserBtnAfter).not.toBeNull();
+    expect(browserBtnAfter!.classList.contains("is-driving")).toBe(true);
+    expect(browserBtnAfter!.querySelector(".conversation-side-browser-live")).not.toBeNull();
   });
 
   it("taskforce/state switch freshness (wide): shows taskforce created and ledger updated on inactive server B", async () => {
