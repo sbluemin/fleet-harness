@@ -19,6 +19,7 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
+import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -50,7 +51,7 @@ interface FakeUnifiedServerSeed {
   readonly machineId?: string;
   readonly kind: "home" | "remote";
   readonly label: string;
-  readonly status?: "open" | "connecting" | "closed";
+  readonly status?: "open" | "connecting" | "reconnecting" | "closed";
   readonly commodores: readonly {
     readonly id: string;
     readonly name: string;
@@ -61,6 +62,7 @@ interface FakeUnifiedServerSeed {
   readonly initialUnifiedLayout?: UnifiedSidebarLayout | null;
   readonly supportUnifiedEndpoint?: boolean;
   readonly unifiedGetStatus?: () => number;
+  readonly includeRemoteAccess?: boolean;
 }
 
 function makeFakeServer(seed: FakeUnifiedServerSeed): {
@@ -151,6 +153,28 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
           seenFeatureTours: ["commissioning", "taskforce"],
           theme: "dark",
           language: "en",
+          ...(seed.includeRemoteAccess ? {
+            remoteAccess: {
+              enabled: false,
+              publicEndpointEnabled: false,
+              listenAddress: "",
+              advertisedHost: "",
+              listenPort: { mode: "auto", value: 52000 },
+              advertisedPort: { mode: "auto", value: 52000 },
+              acknowledgment: null,
+            },
+          } : {}),
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/access-links") {
+        return new Response(JSON.stringify({
+          listener: { listening: false, origin: null, lastError: null },
+          publicReachability: "unverified",
+          rejectedJoins: { count: 0, lastAt: null },
+          fingerprint: null,
+          links: [],
+          devices: [],
+          interfaces: [],
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/list") {
@@ -318,6 +342,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
   });
 
   afterEach(() => {
+    act(() => { closeSettingsModal(); });
     if (activeHandle) {
       const handle = activeHandle;
       activeHandle = null;
@@ -1102,5 +1127,101 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     });
     await flushUi(300);
     expect(oldGets()).toHaveLength(1);
+  });
+
+  it("lists only remote consoles in Remote Access settings with canary unreachable status/buttons and keeps Open switching alive", async () => {
+    const home = makeFakeServer({
+      id: "home",
+      machineId: UNIFIED_SIDEBAR_HOME,
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      includeRemoteAccess: true,
+    });
+    const wsl = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_MACHINE_ID,
+      kind: "remote",
+      label: "Ubuntu",
+      status: "connecting",
+      commodores: [],
+    });
+    const remote = makeFakeServer({
+      id: REMOTE_MACHINE_ID,
+      machineId: REMOTE_MACHINE_ID,
+      kind: "remote",
+      label: "Mac-Studio",
+      status: "reconnecting",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "원격 사령관", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, wsl.connection, remote.connection],
+      home: home.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(500);
+
+    // Open Settings -> Remote Access -> "Connect to other consoles" subtab.
+    act(() => { openSettingsModal("connectivity"); });
+    await flushUi(300);
+
+    const subtabs = [...document.querySelectorAll<HTMLButtonElement>('.remote-subtab[role="tab"]')];
+    expect(subtabs).toHaveLength(2);
+    const connectTab = subtabs[1]!;
+    // Subtab badge counts only remote consoles (1), excluding home ("This computer") and managed WSL.
+    expect(connectTab.querySelector(".remote-subtab-count")?.textContent?.trim()).toBe("1");
+
+    act(() => { connectTab.click(); });
+    await flushUi(150);
+
+    // Only the remote console row appears — home and managed WSL must never appear here.
+    const rows = () => [...document.querySelectorAll<HTMLLIElement>('[data-remote-card="hosts"] .remote-host.is-slot-server')];
+    expect(rows()).toHaveLength(1);
+    expect(document.querySelector('[data-remote-card="hosts"] [data-server-id="home"]')).toBeNull();
+    expect(document.querySelector(`[data-remote-card="hosts"] [data-server-id="${WSL_CONNECTION_ID}"]`)).toBeNull();
+
+    // Stopped (reconnecting) remote matches canary copy/buttons: "no answer", disabled "Open", enabled "Forget".
+    const stoppedRow = rows()[0]!;
+    expect(stoppedRow.dataset.serverId).toBe(REMOTE_MACHINE_ID);
+    const stoppedMeta = stoppedRow.querySelector("small")?.textContent ?? "";
+    expect(stoppedMeta).toContain("no answer");
+    expect(stoppedMeta.toLowerCase()).not.toContain("reconnecting");
+
+    const openBtnBefore = stoppedRow.querySelector<HTMLButtonElement>(".remote-host-open");
+    const forgetBtn = stoppedRow.querySelector<HTMLButtonElement>(".remote-revoke");
+    expect(openBtnBefore).not.toBeNull();
+    expect(openBtnBefore!.textContent?.trim()).toBe("Open");
+    expect(openBtnBefore!.disabled).toBe(true);
+    expect(forgetBtn).not.toBeNull();
+    expect(forgetBtn!.textContent?.trim()).toBe("Forget");
+    expect(forgetBtn!.disabled).toBe(false);
+
+    // When the remote comes back open, status becomes "answering", "Open" enables, and clicking it switches active server zero-reload.
+    (window as { __ext3DocMarker?: string }).__ext3DocMarker = "no-reload-settings-open";
+    act(() => { remote.connection.status.set("open"); });
+    await flushUi(200);
+
+    const liveRow = rows()[0]!;
+    expect(liveRow.querySelector("small")?.textContent ?? "").toContain("answering");
+    const openBtnLive = liveRow.querySelector<HTMLButtonElement>(".remote-host-open");
+    expect(openBtnLive).not.toBeNull();
+    expect(openBtnLive!.textContent?.trim()).toBe("Open");
+    expect(openBtnLive!.disabled).toBe(false);
+
+    act(() => { openBtnLive!.click(); });
+    await flushUi(400);
+
+    expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-settings-open");
+    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe(REMOTE_MACHINE_ID);
   });
 });
