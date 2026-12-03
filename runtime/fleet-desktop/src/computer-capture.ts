@@ -20,25 +20,37 @@ export interface WindowVerifier {
 }
 
 export const DEFAULT_CAPTURE_RESERVATION_TTL_MS = 5_000;
+/** claim된 뒤 진행 중인 요청 전체의 상한(Windows ARM64 x64 에뮬레이션 .NET single-file 헬퍼 콜드 실행 포함). */
+export const DEFAULT_CAPTURE_IN_FLIGHT_TIMEOUT_MS = 20_000;
 
-function verifyWindow(verifier: WindowVerifier | undefined, target: DesktopComputerCaptureTarget, signal: AbortSignal): Promise<WindowVerification> {
-  if (!verifier || signal.aborted) return Promise.resolve("unknown");
+function verifyWindow(
+  verifier: WindowVerifier | undefined,
+  target: DesktopComputerCaptureTarget,
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<WindowVerification> {
+  if (!verifier || signal.aborted || timeoutMs <= 0) return Promise.resolve("unknown");
   return new Promise<WindowVerification>((resolve) => {
     const { pid, windowId, processStartedAt } = target;
     const body = Buffer.from(JSON.stringify({ version: 1, method: "verifyWindowIdentity", params: { pid, windowId, processStartedAt } }));
-    const child = execFile(verifier.executable, ["--platform"], { env: verifier.env, signal, timeout: 3000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true }, (error, stdout) => {
-      if (!error) {
-        try {
-          const result = JSON.parse(stdout);
-          const identity = result?.result?.identity;
-          if (result?.version === 1 && result.ok === true && (identity === "matches" || identity === "mismatch")) {
-            resolve(identity);
-            return;
-          }
-        } catch { /* A malformed reply is not proof of a mismatch. */ }
-      }
-      resolve("unknown");
-    });
+    const child = execFile(
+      verifier.executable,
+      ["--platform"],
+      { env: verifier.env, signal, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true },
+      (error, stdout) => {
+        if (!error) {
+          try {
+            const result = JSON.parse(stdout);
+            const identity = result?.result?.identity;
+            if (result?.version === 1 && result.ok === true && (identity === "matches" || identity === "mismatch")) {
+              resolve(identity);
+              return;
+            }
+          } catch { /* A malformed reply is not proof of a mismatch. */ }
+        }
+        resolve("unknown");
+      },
+    );
     child.stdin?.on("error", () => resolve("unknown"));
     child.stdin?.end(Buffer.concat([Buffer.from(String(body.length).padStart(8, "0")), body]));
   }).catch(() => "unknown");
@@ -136,7 +148,12 @@ export interface OwnScreenComputerCaptureDeps {
   readonly verifier?: WindowVerifier;
   readonly log: (message: string) => void;
   readonly platform?: NodeJS.Platform;
+  /** 예약된 `getDisplayMedia` 요청이 도착해 claim될 수 있는 시한(ms). */
   readonly reservationTtlMs?: number;
+  /** claim된 뒤 진행 중인 요청 전체의 상한(ms). */
+  readonly inFlightTimeoutMs?: number;
+  /** 단일 헬퍼 검증 호출의 상한(ms). 생략 시 남은 진행 상한을 따른다. */
+  readonly verifierTimeoutMs?: number;
   readonly now?: () => number;
 }
 
@@ -153,7 +170,10 @@ interface ActiveCaptureReservation {
   readonly target: string;
   readonly origin: string;
   readonly requestedWindowId: string;
+  /** 예약된 `getDisplayMedia` 요청이 도착해 claim될 수 있는 시한. */
   readonly expiresAt: number;
+  /** claim된 뒤 진행 중인 요청 전체의 마감 시각. claim 전에는 null. */
+  inFlightDeadlineAt: number | null;
   claimed: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 }
@@ -161,11 +181,13 @@ interface ActiveCaptureReservation {
 /**
  * 자기 화면 문서(`DESKTOP_SCREEN_PARTITION`)용 1회성 창 미리보기 캡처 제어기.
  *
- * - `shell.managedPrepareCapture({ target, windowId })`가 짧은 만료의 1회 예약을 건다.
+ * - `shell.managedPrepareCapture({ target, windowId })`가 짧은 도착 시한(`reservationTtlMs`, 기본 5초)의 1회 예약을 건다.
  * - `window-policy.ts`의 `isCaptureReservationActive`와 `session.setDisplayMediaRequestHandler`가
  *   같은 예약 상태를 본다.
- * - `setDisplayMediaRequestHandler`는 예약이 살아 있고, 자기 문서 `mainFrame` + `fleet-desktop://app`
- *   출처에서 온 영상 전용 요청만 받으며, 한 번 쓰면 예약을 즉시 지운다.
+ * - `setDisplayMediaRequestHandler`는 예약이 도착 시한 안에 살아 있고, 자기 문서 `mainFrame` +
+ *   `fleet-desktop://app` 출처에서 온 영상 전용 요청만 동기적으로 claim한다.
+ * - claim된 뒤에는 도착 타이머를 끄고 별도 진행 상한(`inFlightTimeoutMs`, 기본 20초)으로 전환해
+ *   Windows ARM64 헬퍼 첫 콜드 실행을 덮되, 상한 초과·`clear`·이동·종료·선택 변경 시 즉시 중단한다.
  * - 대상 검증은 관리 Console의 `DESKTOP_COMPUTER_CAPTURE_PATH` 조회, 화면 권한 사유 게시,
  *   헬퍼 창 신원 전후 검증, 선택 변경 거절을 그대로 수행한다.
  */
@@ -173,14 +195,23 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
   const fetchImpl = deps.fetch ?? ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => globalThis.fetch(input, init));
   const platform = deps.platform ?? process.platform;
   const ttlMs = deps.reservationTtlMs ?? DEFAULT_CAPTURE_RESERVATION_TTL_MS;
+  const inFlightTimeoutMs = deps.inFlightTimeoutMs ?? DEFAULT_CAPTURE_IN_FLIGHT_TIMEOUT_MS;
+  const verifierTimeoutMs = deps.verifierTimeoutMs ?? inFlightTimeoutMs;
   const now = deps.now ?? (() => Date.now());
 
   const lifetime = new AbortController();
   let disposed = false;
   let reservationSeq = 0;
   let reservation: ActiveCaptureReservation | null = null;
-  let inFlightAbort: AbortController | null = null;
+  let inFlightCancel: (() => void) | null = null;
   let detachCurrent: (() => void) | null = null;
+
+  const isExpiredEntry = (entry: ActiveCaptureReservation): boolean => {
+    const deadline = entry.claimed
+      ? (entry.inFlightDeadlineAt ?? entry.expiresAt)
+      : entry.expiresAt;
+    return now() >= deadline;
+  };
 
   const clearReservationState = (abortInFlight: boolean): void => {
     if (reservation?.timer) {
@@ -188,15 +219,16 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
       reservation.timer = null;
     }
     reservation = null;
-    if (abortInFlight && inFlightAbort) {
-      inFlightAbort.abort();
-      inFlightAbort = null;
+    if (abortInFlight && inFlightCancel) {
+      const cancel = inFlightCancel;
+      inFlightCancel = null;
+      cancel();
     }
   };
 
   const isReservationActive = (): boolean => {
     if (disposed || reservation === null) return false;
-    if (now() >= reservation.expiresAt) {
+    if (isExpiredEntry(reservation)) {
       clearReservationState(true);
       return false;
     }
@@ -238,11 +270,12 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
       origin,
       requestedWindowId: input.windowId,
       expiresAt: now() + ttlMs,
+      inFlightDeadlineAt: null,
       claimed: false,
       timer: null,
     };
     entry.timer = setTimeout(() => {
-      if (reservation?.id === id) {
+      if (reservation?.id === id && !reservation.claimed) {
         clearReservationState(true);
       }
     }, ttlMs);
@@ -258,8 +291,9 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
 
     contents.session.setDisplayMediaRequestHandler((request, callback) => {
       const active = reservation;
-      if (disposed || attachAbort.signal.aborted || !active || active.claimed || now() >= active.expiresAt) {
-        if (active && now() >= active.expiresAt) {
+      const expired = active !== null && isExpiredEntry(active);
+      if (disposed || attachAbort.signal.aborted || !active || active.claimed || expired) {
+        if (expired) {
           clearReservationState(true);
         }
         deps.log("computer capture rejected: reservation inactive");
@@ -271,26 +305,37 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
         return;
       }
 
-      // 1회성 예약을 동기적으로 소비해 두 번째 동시·연속 요청이 재사용하지 못하게 한다.
+      // 1회성 예약을 동기적으로 소비해 두 번째 동시·연속 요청이 재사용하지 못하게 하고,
+      // 도착 시한 타이머를 해제한 뒤 별도 진행 상한으로 전환한다.
       active.claimed = true;
+      if (active.timer) {
+        clearTimeout(active.timer);
+        active.timer = null;
+      }
+      active.inFlightDeadlineAt = now() + inFlightTimeoutMs;
+
       const requestAbort = new AbortController();
-      inFlightAbort = requestAbort;
       const requestSignal = AbortSignal.any([lifetime.signal, attachAbort.signal, requestAbort.signal]);
 
       let answered = false;
+      const cancelInFlight = (): void => {
+        if (!requestAbort.signal.aborted) requestAbort.abort();
+        respond({});
+      };
       const respond: typeof callback = (streams: Streams) => {
         if (answered) return;
         answered = true;
+        if (inFlightCancel === cancelInFlight) inFlightCancel = null;
         try {
           callback(streams);
         } catch (error: unknown) {
           if (Object.keys(streams).length > 0) throw error;
           /* Electron 43 rejects videoRequested with an empty stream by throwing from callback({}). */
         } finally {
-          if (inFlightAbort === requestAbort) inFlightAbort = null;
           if (reservation?.id === active.id) clearReservationState(false);
         }
       };
+      inFlightCancel = cancelInFlight;
 
       const frame = request.frame;
       const sameFrame = () =>
@@ -312,10 +357,22 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
         return;
       }
 
+      active.timer = setTimeout(() => {
+        if (reservation?.id === active.id) {
+          deps.log("computer capture rejected: in-flight timeout");
+          clearReservationState(true);
+        }
+      }, inFlightTimeoutMs);
+      active.timer.unref?.();
+
       void (async () => {
+        const remainingInFlightMs = (): number =>
+          active.inFlightDeadlineAt === null ? 0 : Math.max(0, active.inFlightDeadlineAt - now());
+
         const stillCurrent = () =>
           sameFrame()
           && reservation?.id === active.id
+          && remainingInFlightMs() > 0
           && deps.resolveManagedOrigin(active.target) === active.origin;
 
         // The renderer reads the permission reason after getDisplayMedia rejects.
@@ -353,7 +410,12 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
 
         const matchesWindow = async (): Promise<boolean> => {
           if (!stillCurrent()) return false;
-          const verification = await verifyWindow(deps.verifier, target, requestSignal);
+          const budgetMs = Math.min(verifierTimeoutMs, remainingInFlightMs());
+          if (budgetMs <= 0) {
+            deps.log(`computer capture rejected: in-flight timeout, screen permission=${screenAccess(platform)}`);
+            return false;
+          }
+          const verification = await verifyWindow(deps.verifier, target, requestSignal, budgetMs);
           if (verification === "matches") return true;
           const reason = verification === "mismatch" ? "window owner changed or closed" : "window verification unavailable";
           deps.log(`computer capture rejected: ${reason}, screen permission=${screenAccess(platform)}`);
@@ -378,7 +440,7 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
           respond({});
         }
       }).finally(() => {
-        if (inFlightAbort === requestAbort) inFlightAbort = null;
+        if (inFlightCancel === cancelInFlight) inFlightCancel = null;
         if (reservation?.id === active.id) clearReservationState(false);
       });
     }, { useSystemPicker: false });
