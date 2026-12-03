@@ -5,6 +5,7 @@ import { getActiveServer } from "../runtime/server-bucket.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
 import { fetchGroups, fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
+import { markBootSnapshotsHydrated } from "./boot-schedule.js";
 import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
 import { refreshObjectiveArchive } from "./objective-archive.js";
@@ -393,6 +394,8 @@ function createServerSseController(store: ServerStore): ServerSseController {
       pendingActivationGlobalRefresh.delete(store);
       refreshSnapshotsAfterReconnect(controller, controller.connectionGeneration);
       controller.refreshObserverStatus();
+      // 비활성 중 백그라운드 재연결은 handleStreamState가 isActive() 가드로 보관함을 건너뛰므로 복귀 시 맞춘다.
+      void refreshObjectiveArchive(store);
       // 서버별 리스너는 백그라운드 재연결 때 이미 실행됐으므로 전역 리스너만 1회 울린다.
       notifyGlobalReconnected();
       return true;
@@ -451,6 +454,7 @@ function refreshSnapshotsAfterReconnect(controller: ServerSseController, generat
   void Promise.all([fetchObjectiveRecords(null, undefined, originStore), fetchGroups(null, undefined, originStore).catch(() => null)])
     .then(([objectiveRecords, groups]) => {
       if (generation !== controller.connectionGeneration) return;
+      markBootSnapshotsHydrated(originStore);
       if (groups) hydrateServerGroups(originStore, groups);
       hydrateServerObjectiveRecords(originStore, objectiveRecords);
     })
