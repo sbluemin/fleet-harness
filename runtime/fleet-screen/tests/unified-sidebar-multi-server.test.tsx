@@ -16,9 +16,9 @@ import {
   createFakeScreenSlots,
   createFakeServerConnection,
   type FakeServerConnection,
-  type FakeSlotValue,
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
+import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -73,7 +73,10 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
   let storedLayout: UnifiedSidebarLayout | null = seed.initialUnifiedLayout ?? null;
   const supportUnified = seed.supportUnifiedEndpoint ?? (seed.kind === "home");
 
-  const commodoreList = seed.commodores.map((c) => ({
+  const commodores = [...seed.commodores];
+  let createdSeq = 0;
+
+  const buildCommodoreList = () => commodores.map((c) => ({
     commodoreId: c.id,
     alias: c.name,
     theaters: [{
@@ -88,6 +91,7 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
 
   const connection = createFakeServerConnection({
     id: seed.id,
+    ...(seed.machineId !== undefined ? { machineId: seed.machineId } : {}),
     kind: seed.kind,
     label: seed.label,
     status: seed.status ?? "open",
@@ -117,14 +121,23 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
           v: 1,
           more: 0,
           sections: [],
-          commodores: seed.commodores.map((c) => ({
+          commodores: commodores.map((c) => ({
             id: c.id,
             name: c.name,
+            run: "quiet",
             preview: c.preview ?? `Ready on ${seed.label}`,
             look: { base: 1, tone: "teal" },
             commanders: [],
           })),
         }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/create" && method === "POST") {
+        createdSeq += 1;
+        let alias = `Created ${createdSeq}`;
+        try { alias = (JSON.parse(body) as { alias?: string }).alias ?? alias; } catch { /* ignore */ }
+        const newId = `44444444-${String(createdSeq).padStart(4, "0")}-4444-8444-444444444444`;
+        commodores.push({ id: newId, name: alias, theaterId: `th-${newId}`, objectiveId: `obj-${newId}` });
+        return new Response(JSON.stringify({ commodoreId: newId }), { status: 200 });
       }
       if (reqPath === "/api/v1/settings/global") {
         return new Response(JSON.stringify({
@@ -137,15 +150,15 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
       }
       if (reqPath === "/api/v1/commodore/list") {
         return new Response(JSON.stringify({
-          commodores: commodoreList,
-          order: seed.commodores.map((c) => c.id),
-          layout: { sections: [], unsectioned: seed.commodores.map((c) => c.id) },
+          commodores: buildCommodoreList(),
+          order: commodores.map((c) => c.id),
+          layout: { sections: [], unsectioned: commodores.map((c) => c.id) },
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/state") {
         let requestedId = "";
         try { requestedId = (JSON.parse(body) as { commodoreId?: string }).commodoreId ?? ""; } catch { /* ignore */ }
-        const matched = seed.commodores.find((c) => c.id === requestedId);
+        const matched = commodores.find((c) => c.id === requestedId);
         if (!matched) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
         return new Response(JSON.stringify({
           commodoreId: matched.id,
@@ -206,10 +219,6 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
     },
   });
 
-  if (seed.machineId !== undefined) {
-    Object.assign(connection, { machineId: seed.machineId });
-  }
-
   return {
     connection,
     captured,
@@ -222,7 +231,7 @@ function setManagedStates(
   managed: NonNullable<ReturnType<typeof createFakeScreenSlots>["managed"]>,
   entries: ReadonlyArray<readonly [string, ManagedServerState]>,
 ): void {
-  (managed.states as FakeSlotValue<ReadonlyMap<string, ManagedServerState>>).set(new Map(entries));
+  managed.states.set(new Map(entries));
 }
 
 function installDomStubs(): () => void {
@@ -231,9 +240,25 @@ function installDomStubs(): () => void {
   const prevCreateObjectURL = URL.createObjectURL;
   const prevRevokeObjectURL = URL.revokeObjectURL;
   const prevScrollIntoView = Element.prototype.scrollIntoView;
+  const prevGetContext = HTMLCanvasElement.prototype.getContext;
   Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
   Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
   Element.prototype.scrollIntoView = () => {};
+  HTMLCanvasElement.prototype.getContext = ((contextId: string) => {
+    if (contextId !== "2d") return null;
+    return {
+      clearRect() {}, fillRect() {}, strokeRect() {}, beginPath() {}, closePath() {},
+      moveTo() {}, lineTo() {}, arc() {}, fill() {}, stroke() {}, save() {}, restore() {},
+      scale() {}, translate() {}, setTransform() {}, drawImage() {},
+      getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+      putImageData() {}, createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+      font: "", fillStyle: "", strokeStyle: "", textBaseline: "alphabetic", globalAlpha: 1,
+      canvas: { width: 64, height: 64 },
+    };
+  }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  if (typeof globalThis.CSS === "undefined" || typeof globalThis.CSS.escape !== "function") {
+    vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/([^\w-])/gu, "\\$1") });
+  }
   URL.createObjectURL = () => "blob:http://localhost/fake";
   URL.revokeObjectURL = () => {};
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -260,6 +285,7 @@ function installDomStubs(): () => void {
     else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
     Range.prototype.getBoundingClientRect = prevRangeRect;
     Element.prototype.scrollIntoView = prevScrollIntoView;
+    HTMLCanvasElement.prototype.getContext = prevGetContext;
     URL.createObjectURL = prevCreateObjectURL;
     URL.revokeObjectURL = prevRevokeObjectURL;
   };
@@ -386,7 +412,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(leakedOpaqueId).toBe(false);
   });
 
-  it("persists section moves to home POST /api/v1/desktop/unified-sidebar and switches to a remote commodore with zero reload", async () => {
+  it("persists section moves, collapse, reorder, and remote commodore creation via home POST /api/v1/desktop/unified-sidebar, switches zero-reload, and preserves membership when remote stops", async () => {
     const existingLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -435,7 +461,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi(600);
 
-    // 1. Move remote commodore from "플릿" to "플릿 메타" via row menu.
+    // 1. Move remote commodore from "플릿" to "플릿 메타" via row menu -> Move-to-section submenu.
     const remoteRowBefore = root.querySelector<HTMLElement>(`[data-sidebar-section="sec-fleet"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
     expect(remoteRowBefore).not.toBeNull();
     const menuTrigger = remoteRowBefore!.querySelector<HTMLButtonElement>(".unified-row-menu-trigger");
@@ -443,20 +469,75 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { menuTrigger!.click(); });
     await flushUi(100);
 
-    const moveBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    const submenuTrigger = document.querySelector<HTMLButtonElement>('[role="menu"] [aria-haspopup="menu"]');
+    expect(submenuTrigger).not.toBeNull();
+    act(() => { submenuTrigger!.click(); });
+    await flushUi(100);
+
+    const moveBtn = [...document.querySelectorAll<HTMLButtonElement>('[data-section-submenu] [role="menuitemradio"]')]
       .find((btn) => btn.textContent?.includes("플릿 메타"));
-    expect(moveBtn).not.toBeNull();
+    expect(moveBtn).toBeDefined();
     act(() => { moveBtn!.click(); });
     await flushUi(300);
 
     // Home received POST /api/v1/desktop/unified-sidebar with updated membership; remote received 0.
     expect(homeServer.savedLayouts.length).toBeGreaterThanOrEqual(1);
-    const lastSaved = homeServer.savedLayouts.at(-1)!;
-    expect(lastSaved.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
+    expect(homeServer.savedLayouts.at(-1)!.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
     expect(remoteServer.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
 
-    // 2. Click remote commodore -> switches server and opens it with zero document reload.
+    // 2. Collapse "플릿" and reorder "플릿 메타" up -> both persist via home POST in serial order.
+    const savesBeforeCollapse = homeServer.savedLayouts.length;
+    const fleetHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workspace-commodore-section-head');
+    expect(fleetHead).not.toBeNull();
+    act(() => { fleetHead!.click(); });
+    await flushUi(200);
+    expect(homeServer.savedLayouts.length).toBeGreaterThan(savesBeforeCollapse);
+    expect(homeServer.savedLayouts.at(-1)!.sections.find((s) => s.id === "sec-fleet")?.collapsed).toBe(true);
+
+    const metaHead = root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-meta"] .workspace-commodore-section-head');
+    expect(metaHead).not.toBeNull();
+    act(() => { metaHead!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 })); });
+    await flushUi(100);
+    const moveUpBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] [role="menuitem"]')]
+      .find((btn) => /move up|위로/i.test(btn.textContent ?? ""));
+    expect(moveUpBtn).toBeDefined();
+    act(() => { moveUpBtn!.click(); });
+    await flushUi(200);
+    expect(homeServer.savedLayouts.at(-1)!.sections.map((s) => s.id)).toEqual(["sec-meta", "sec-fleet"]);
+    // Re-expand "플릿" so home row is clickable below.
+    act(() => { root.querySelector<HTMLButtonElement>('[data-sidebar-section="sec-fleet"] .workspace-commodore-section-head')!.click(); });
+    await flushUi(200);
+
+    // 3. Create a new commodore on the remote machine -> remote create + home POST unified-sidebar.
+    const savesBeforeCreate = homeServer.savedLayouts.length;
+    act(() => { requestCommodoreCreate(); });
+    await flushUi(100);
+    const machineSelectBtn = document.querySelector<HTMLButtonElement>(".commodore-create-machine button");
+    expect(machineSelectBtn).not.toBeNull();
+    act(() => { machineSelectBtn!.click(); });
+    await flushUi(100);
+    const remoteOption = [...document.querySelectorAll<HTMLElement>('.commodore-create-machine-popup [role="option"]')]
+      .find((opt) => opt.textContent?.includes("macos-27.shared"));
+    expect(remoteOption).toBeDefined();
+    act(() => { remoteOption!.click(); });
+    await flushUi(100);
+    const nameInput = document.querySelector<HTMLInputElement>("input.commodore-create-name");
+    expect(nameInput).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(nameInput!, "새 원격 사령관");
+      nameInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const submitBtn = document.querySelector<HTMLButtonElement>(".commodore-create-foot .fc-btn--primary");
+    expect(submitBtn).not.toBeNull();
+    act(() => { submitBtn!.click(); });
+    await flushUi(400);
+    expect(remoteServer.captured.some((req) => req.method === "POST" && req.path === "/api/v1/commodore/create")).toBe(true);
+    expect(homeServer.savedLayouts.length).toBeGreaterThan(savesBeforeCreate);
+    expect(homeServer.savedLayouts.at(-1)!.order.some((row) => row.consoleId === REMOTE_MACHINE_ID && row.commodoreId !== REMOTE_COMMODORE_ID)).toBe(true);
+
+    // 4. Click remote commodore -> switches server and opens it with zero reload; click home -> switches back zero reload.
     (window as { __ext3DocMarker?: string }).__ext3DocMarker = "no-reload-alive";
     remoteServer.captured.length = 0;
     const activateRemote = root.querySelector<HTMLButtonElement>(
@@ -471,6 +552,32 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     const activeRemoteRow = root.querySelector<HTMLElement>(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
     expect(activeRemoteRow?.classList.contains("side-bar-theater-section--active")).toBe(true);
     expect(activeRemoteRow?.querySelector(".unified-machine-chip")).not.toBeNull();
+
+    // Switch back to home commodore with zero reload.
+    homeServer.captured.length = 0;
+    const activateHome = root.querySelector<HTMLButtonElement>(
+      `[data-commodore-id="${HOME_COMMODORE_ID}"] .side-bar-theater-activate`,
+    );
+    expect(activateHome).not.toBeNull();
+    act(() => { activateHome!.click(); });
+    await flushUi(600);
+    expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-alive");
+    expect(homeServer.captured.some((req) => req.path === "/api/v1/commodore/state" && req.body.includes(HOME_COMMODORE_ID))).toBe(true);
+
+    // 5. Remote disconnects (reconnecting): remote rows drop, notice shows unavailable + Forget, layout membership stays intact.
+    act(() => { remoteServer.connection.status.set("reconnecting"); });
+    await flushUi(300);
+    expect(root.querySelector(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).toBeNull();
+    const remoteNotice = root.querySelector<HTMLElement>(`.unified-machine-notice[data-console-id="${REMOTE_MACHINE_ID}"]`);
+    expect(remoteNotice).not.toBeNull();
+    expect(remoteNotice!.dataset.status).toBe("unreachable");
+    expect(remoteNotice!.querySelector(".unified-machine-forget")).not.toBeNull();
+    expect(homeServer.getStoredLayout()?.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
+
+    // Remote recovers -> row returns to "플릿 메타" automatically.
+    act(() => { remoteServer.connection.status.set("open"); });
+    await flushUi(600);
+    expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
   });
 
   it("renders Start (calling managed.run) without New-commodore guidance for a stopped managed WSL connection", async () => {

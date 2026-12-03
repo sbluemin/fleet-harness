@@ -336,6 +336,10 @@ export function markServerAttentionRead(store: ServerStore, key?: string): void 
   getOrCreateAttention(store).markRead(key);
 }
 
+export function refreshServerAttentionRoster(store: ServerStore): void {
+  getOrCreateAttention(store).refreshRoster();
+}
+
 export function useServerAttention(store: ServerStore | null): ServerAttentionSnapshot {
   useEffect(() => {
     if (!store) return undefined;

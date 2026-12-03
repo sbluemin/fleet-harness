@@ -145,7 +145,6 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "workspace:conversation-slots",
   "workspace:mobile-context-rail",
   "workspace:remote-sidebar",
-  "workspace:unified-sidebar",
 ] as const;
 
 const PROMOTED_RETAINED_KEYS = [
@@ -169,6 +168,7 @@ const PROMOTED_RETAINED_KEYS = [
   "workspace:group-collapse",
   "workspace:sidebar-activity",
   "workspace:theater-inbox",
+  "workspace:unified-sidebar",
   "workspace:workbench",
 ] as const;
 

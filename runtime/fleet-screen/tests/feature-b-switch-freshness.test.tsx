@@ -619,9 +619,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     const selectServer = async (id: string) => {
       if (layout === "wide") {
-        const section = root.querySelector<HTMLElement>(`[data-server-section="${id}"]`);
-        const btn = section?.querySelector<HTMLButtonElement>("[data-server-switch]")
-          ?? root.querySelector<HTMLButtonElement>(`[data-server-switch="${id}"]`);
+        const btn = root.querySelector<HTMLButtonElement>(`[data-server-switch="${id}"]`)
+          ?? root.querySelector<HTMLButtonElement>(`li.side-bar-theater-section[data-server-id="${id}"] .side-bar-theater-activate`);
         expect(btn, `Wide server switcher for "${id}" should be present`).not.toBeNull();
         act(() => { btn!.click(); });
         await flushUi(500);
@@ -970,7 +969,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     // First visit A -> B with immediate palette open (before deferred rAF reconnect): must coalesce to 1 marketplaces/list.
     const beforeFirstVisit = serverB.connection.requests.length;
-    const switchBtn = root.querySelector<HTMLButtonElement>('[data-server-section="srv-b"] [data-server-switch="srv-b"]');
+    const switchBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-b"]')
+      ?? root.querySelector<HTMLButtonElement>('li.side-bar-theater-section[data-server-id="srv-b"] .side-bar-theater-activate');
     expect(switchBtn).not.toBeNull();
     act(() => {
       switchBtn!.click();
@@ -1052,9 +1052,9 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     expect(readCommodore(BETA_COMMODORE_DELETE_ID).view).toBeNull();
     expect(readCommodore(BETA_COMMODORE_2_ID).view?.state.alias).toBe("Beta OOB Comm");
 
-    const activeSection = root.querySelector<HTMLElement>('[data-server-section="srv-b"].is-active-server');
-    expect(activeSection?.textContent).toContain("Beta OOB Comm");
-    expect(activeSection?.textContent).not.toContain("Beta Delete Me");
+    const sidebarList = root.querySelector<HTMLElement>(".objective-records-side-bar-chips");
+    expect(sidebarList?.textContent).toContain("Beta OOB Comm");
+    expect(sidebarList?.textContent).not.toContain("Beta Delete Me");
 
     // Non-list state change ("description") must NOT trigger commodore/list; list-affecting change ("alias") MUST refresh list.
     const beforeNonListEvent = serverB.connection.requests.length;
@@ -1100,7 +1100,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     });
     await flushUi(200);
     expect(serverB.connection.requests.slice(beforeAliasEvent).filter((r) => r.path === "/api/v1/commodore/list")).toHaveLength(1);
-    expect(activeSection?.textContent).toContain("Beta Renamed Live");
+    expect(sidebarList?.textContent).toContain("Beta Renamed Live");
   });
 
   it("commodore-state coalesces multiple in-flight force reloads into one follow-up and prunes 404 unknown_commodore silently", async () => {

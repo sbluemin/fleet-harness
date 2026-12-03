@@ -14,6 +14,17 @@ import type {
   UnifiedSidebarRow,
 } from "@fleet-console/protocol/desktop/console-section";
 import { useT } from "../../../../core/client/src/i18n/index.js";
+import {
+  useOptionalActiveServerStore,
+  useOptionalScreenRuntime,
+  useOptionalScreenSlots,
+  useOptionalServerStores,
+  useSlotValue,
+} from "../../../../core/client/src/runtime/screen-context.js";
+import { useServerAttention } from "../../../../core/client/src/runtime/server-attention.js";
+import { openAddServerModal, requestServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
+import { managedActionLabel, useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { IDENTITY_TONES, isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { MongleAvatar } from "../components/mongle-avatar.js";
@@ -29,7 +40,7 @@ import { CommanderRosterRow, currentRightPanel } from "./console-roster.js";
 import { CommodoreSectionMoveMenu, CompactSectionRule, MenuItem, SectionMenu, SectionNameInput } from "./commodore-sidebar-sections.js";
 import { PlusIcon, TrashIcon, PencilIcon } from "./sidebar-menu-icons.js";
 import { commodoreSectionDropFromPoint, theaterDropIndexFromPoint, type CommodoreSectionDrop } from "./objective-records-side-bar-hit-test.js";
-import type { UnifiedSidebarController } from "./unified-sidebar.js";
+import { resolveStoreMachineId, type UnifiedSidebarController } from "./unified-sidebar.js";
 import type { SidebarCommodore } from "../../../commodore/client/commodore-list.js";
 import "./commodore-sidebar-sections.css";
 import "../../../remote-access/client/console-sections.css";
@@ -126,9 +137,10 @@ export interface UnifiedStandingFrame {
  * 통합 사이드바 — 머신 머리글과 머신별 섹션 반복 없이, 배치 한 벌에 모든 머신의 사령관을 그린다.
  * 셸 능력이 없을 때(브라우저·모바일·옛 셸)는 호출자가 옛 경로를 그대로 그린다.
  */
-export function UnifiedSidebarList({ consoles, list, unified, standingCommodores, owningCommodoreId, onOpenHomeCommodore, standingMenu }: {
+export function UnifiedSidebarList({ consoles, list, unified, standingCommodores, commodoresLoaded = true, owningCommodoreId, onOpenHomeCommodore, standingMenu }: {
   readonly consoles: ConsoleSections;
   readonly standingCommodores: readonly SidebarCommodore[];
+  readonly commodoresLoaded?: boolean;
   readonly list: () => HTMLElement | null;
   readonly unified: UnifiedSidebarController;
   /** 지금 문서가 연 사령관 — 같은 이름이 여러 머신에 있어도 지금 콘솔의 것만 밝힌다. */
@@ -141,6 +153,12 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
   const t = useT();
   const compact = useSideBarState().compact;
   const layout = unified.layout;
+  const isScreenMode = unified.mode === "screen";
+  const serverStores = useOptionalServerStores();
+  const activeServerStore = useOptionalActiveServerStore();
+  const slots = useOptionalScreenSlots();
+  const homeStoreId = slots?.connections.home?.id ?? null;
+  const storeById = useMemo(() => new Map(serverStores.map((store) => [store.id, store])), [serverStores]);
   const remoteDirectory = useRemoteSidebarDirectory(consoles);
   const [drag, setDrag] = useState<UnifiedDragState | null>(null);
   const dragRef = useRef<UnifiedDragState | null>(null);
@@ -153,32 +171,44 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
   // 인증서가 바뀐 머신의 마지막 목록은 그리지 않는다 — 행이 없으면 맨 아래 알림 줄이 재검토로 이끈다. 배치는 layout.order에 남는다.
   const rows = useMemo(() => {
     const standingById = new Map(standingCommodores.map((commodore) => [commodore.commodoreId, commodore]));
-    const currentMachine = unified.machines.find((machine) => unifiedEntryForMachine(consoles.entries, machine)?.active);
-    const rows = unified.rows.filter((row) => row.status !== "untrusted" && (!unifiedEntryForRow(consoles.entries, row)?.active || standingById.has(row.commodoreId))).map((row) => {
-      const commodore = unifiedEntryForRow(consoles.entries, row)?.active ? standingById.get(row.commodoreId) : null;
-      return commodore ? { ...row, name: commodore.alias ?? commodore.label } : row;
-    });
+    const isMachineActive = (machine: UnifiedSidebarMachine): boolean =>
+      isScreenMode
+        ? activeServerStore !== null && machine.entryId === activeServerStore.id
+        : unifiedEntryForMachine(consoles.entries, machine)?.active === true;
+    const isRowActive = (row: UnifiedSidebarRow): boolean =>
+      isScreenMode
+        ? activeServerStore !== null && row.entryId === activeServerStore.id
+        : unifiedEntryForRow(consoles.entries, row)?.active === true;
+    const currentMachine = unified.machines.find((machine) => isMachineActive(machine));
+    const rows = unified.rows
+      .filter((row) => row.status !== "untrusted" && (!isRowActive(row) || !commodoresLoaded || standingById.has(row.commodoreId)))
+      .map((row) => {
+        const commodore = isRowActive(row) ? standingById.get(row.commodoreId) : null;
+        return commodore ? { ...row, name: commodore.alias ?? commodore.label } : row;
+      });
     // 현재 Console은 명부의 개수·바이트 상한이나 첫 폴링을 기다리지 않는다.
     if (currentMachine) for (const commodore of standingCommodores) {
       if (rows.some((row) => row.consoleId === currentMachine.consoleId && row.commodoreId === commodore.commodoreId)) continue;
       rows.push({ consoleId: currentMachine.consoleId, commodoreId: commodore.commodoreId, name: commodore.alias ?? commodore.label,
         home: currentMachine.home, entryId: currentMachine.entryId, machineLabel: currentMachine.label, machineAddress: currentMachine.address, status: currentMachine.status });
     }
-    for (const machine of unified.machines) {
-      const entry = unifiedEntryForMachine(consoles.entries, machine);
-      const page = entry && remoteDirectory.get(entry.id);
-      if (!page) continue;
-      for (const commodore of page.commodores) {
-        const existing = rows.findIndex((row) => row.consoleId === machine.consoleId && row.commodoreId === commodore.id);
-        const row = { consoleId: machine.consoleId, commodoreId: commodore.id, name: commodore.name, home: machine.home,
-          entryId: machine.entryId, machineLabel: machine.label, machineAddress: machine.address, status: machine.status };
-        if (existing >= 0) rows[existing] = { ...rows[existing]!, ...row }; else rows.push(row);
+    if (!isScreenMode) {
+      for (const machine of unified.machines) {
+        const entry = unifiedEntryForMachine(consoles.entries, machine);
+        const page = entry && remoteDirectory.get(entry.id);
+        if (!page) continue;
+        for (const commodore of page.commodores) {
+          const existing = rows.findIndex((row) => row.consoleId === machine.consoleId && row.commodoreId === commodore.id);
+          const row = { consoleId: machine.consoleId, commodoreId: commodore.id, name: commodore.name, home: machine.home,
+            entryId: machine.entryId, machineLabel: machine.label, machineAddress: machine.address, status: machine.status };
+          if (existing >= 0) rows[existing] = { ...rows[existing]!, ...row }; else rows.push(row);
+        }
+        // 완전한 페이지 목록이 온 뒤에만 삭제를 반영한다. 예전 명부의 40명 cap을 삭제로 해석하지 않는다.
+        for (let index = rows.length - 1; index >= 0; index--) if (rows[index]!.consoleId === machine.consoleId && !page.commodores.some((item) => item.id === rows[index]!.commodoreId)) rows.splice(index, 1);
       }
-      // 완전한 페이지 목록이 온 뒤에만 삭제를 반영한다. 예전 명부의 40명 cap을 삭제로 해석하지 않는다.
-      for (let index = rows.length - 1; index >= 0; index--) if (rows[index]!.consoleId === machine.consoleId && !page.commodores.some((item) => item.id === rows[index]!.commodoreId)) rows.splice(index, 1);
     }
     return rows;
-  }, [unified.rows, unified.machines, consoles.entries, standingCommodores, remoteDirectory]);
+  }, [unified.rows, unified.machines, consoles.entries, standingCommodores, commodoresLoaded, remoteDirectory, isScreenMode, activeServerStore]);
   const byKey = useMemo(() => {
     const map = new Map<string, UnifiedSidebarRow>();
     for (const row of rows) map.set(unifiedRowKey(row), row);
@@ -289,7 +319,9 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
 
   if (!layout) return null;
   const sections = layout.sections;
-  const standingHome = consoles.active?.home === true;
+  const standingHome = isScreenMode
+    ? (activeServerStore !== null && homeStoreId !== null && activeServerStore.id === homeStoreId)
+    : consoles.active?.home === true;
   const bucket = (sectionId: string | null) => orderedKeys.filter((key) => {
     if (!byKey.has(key)) return false;
     return (membership.get(key) ?? null) === sectionId;
@@ -300,8 +332,11 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
     if (!row) return null;
     const index = orderedKeys.indexOf(key);
     const target = drag?.sectionDrop?.targetId === key;
+    const targetStore = isScreenMode && row.entryId ? (storeById.get(row.entryId) ?? null) : null;
     return <UnifiedCommodoreRow key={key} rowKey={key} row={row} consoles={consoles} list={list}
-      remotePage={remoteDirectory.get(unifiedEntryForRow(consoles.entries, row)?.id ?? "") ?? null}
+      remotePage={isScreenMode ? null : (remoteDirectory.get(unifiedEntryForRow(consoles.entries, row)?.id ?? "") ?? null)}
+      screenStore={targetStore}
+      screenActive={isScreenMode && activeServerStore !== null && row.entryId === activeServerStore.id}
       compact={compact} standingHome={standingHome} unified={unified} owningCommodoreId={owningCommodoreId} onOpenHomeCommodore={onOpenHomeCommodore} standingMenu={standingMenu}
       dragging={drag?.sourceKey === key && drag.dragging} dragOffsetY={drag?.sourceKey === key && drag.dragging ? drag.currentY - drag.startY : 0}
       dropBefore={drag !== null && drag.dragging && drag.sourceKey !== key
@@ -329,7 +364,9 @@ export function UnifiedSidebarList({ consoles, list, unified, standingCommodores
           unified={unified} index={-1} total={sections.length}>
           {bucket(null).map((key) => renderRow(key, false))}
         </UnifiedSection>}
-    <UnifiedMachineNotices consoles={consoles} machines={unified.machines} rows={rows} />
+    {isScreenMode
+      ? <ScreenMachineNotices serverStores={serverStores} activeServerStore={activeServerStore} homeStoreId={homeStoreId} layout={layout} rows={rows} />
+      : <UnifiedMachineNotices consoles={consoles} machines={unified.machines} rows={rows} />}
   </>;
 }
 
@@ -405,10 +442,12 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
 }
 
 /** 통합 배치의 사령관 행 — 집 행에는 칩이 없고, 다른 머신 행에는 이름 바로 오른쪽에 머신 칩이 선다. */
-function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
+function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenStore, screenActive, compact, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
   readonly rowKey: string;
   readonly row: UnifiedSidebarRow;
   readonly remotePage: SidebarRemotePage | null;
+  readonly screenStore: ServerStore | null;
+  readonly screenActive: boolean;
   readonly consoles: ConsoleSections;
   readonly list: () => HTMLElement | null;
   readonly compact: boolean;
@@ -425,14 +464,18 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact,
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, key: string) => void;
 }) {
   const t = useT();
-  const entry = unifiedEntryForRow(consoles.entries, row);
-  const blocked = rowBlocked(entry, row.status);
+  const runtime = useOptionalScreenRuntime();
+  const isScreenMode = unified.mode === "screen";
+  const entry = isScreenMode ? null : unifiedEntryForRow(consoles.entries, row);
+  const blocked = isScreenMode
+    ? (row.status === "unreachable" || row.status === "untrusted" || row.status === "stopping")
+    : rowBlocked(entry, row.status);
   // 지금 문서가 서 있는 콘솔의 행(집이든 원격이든)은 문서 안에서 연다. 같은 콘솔 안에서까지 셸 전환을 타면 문서가 다시 뜨면서 상태가 깨진다.
-  const standingHere = entry?.active === true;
+  const standingHere = isScreenMode ? screenActive : entry?.active === true;
   const homeHere = standingHere || (row.home && standingHome);
   // 같은 이름의 사령관이 여러 머신에 있을 때, 지금 서 있는 콘솔의 그 사령관만 현재로 밝힌다.
   const current = owningCommodoreId !== null && row.commodoreId === owningCommodoreId
-    && (row.home ? standingHome : entry?.active === true);
+    && (row.home ? standingHome : standingHere);
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const [menuFocusFirst, setMenuFocusFirst] = useState(false);
   const [chipCard, setChipCard] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement } | null>(null);
@@ -464,6 +507,11 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact,
       } else onOpenHomeCommodore(row);
       return;
     }
+    if (isScreenMode) {
+      if (!screenStore || !runtime) return;
+      requestServerJump(runtime.servers, screenStore, { commodoreId: row.commodoreId, commanderId });
+      return;
+    }
     if (!entry) return;
     const box = list();
     const top = box?.getBoundingClientRect().top ?? 0;
@@ -477,21 +525,29 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact,
 
   const look = row.look ?? { base: fallbackMongleBase(commodoreAvatarKey(row.commodoreId)), tone: null };
   const tone = look.tone !== null && isIdentityTone(look.tone) ? look.tone : null;
+  const avatarState = row.run === "waiting" ? "awaiting" : row.run === "working" ? "running" : "idle";
   // 서 있는 콘솔의 행에만 기존 사령관 동작을 둔다 — 별칭 입력은 행 머리에, 나머지는 ⋯ 메뉴의 통합 이동 아래에.
   const standingRow = standingHere && standingMenu ? row : null;
   const previewText = row.preview && row.preview.length > 0 ? row.preview : t("sidebar.commodore.noConversation");
   const commanders = row.commanders ?? [];
   const moreCommanders = row.moreCommanders ?? 0;
   const dim = row.status === "unreachable";
+  const renderMachineCard = () => {
+    if (!chipCard || row.home) return null;
+    if (isScreenMode && screenStore) {
+      return <ScreenMachineCard anchor={chipCard.anchor} opener={chipCard.opener} store={screenStore} isActive={standingHere} isHome={row.home} onClose={() => setChipCard(null)} />;
+    }
+    return <UnifiedMachineCard anchor={chipCard.anchor} opener={chipCard.opener} row={row} entry={entry} consoles={consoles} onClose={() => setChipCard(null)} />;
+  };
 
   if (standingRow && standingMenu) return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}`}
-    data-theater-id={rowKey} data-commodore-id={row.commodoreId}>
+    data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={isScreenMode ? row.entryId : undefined}>
     {standingMenu.renderHeader(row, { accessory: !row.home && !compact ? <UnifiedMachineChip row={row} expanded={chipCard !== null} onOpenCard={openChipCard} /> : null, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
       onMenu: (anchor, opener, _atCursor, focusFirst) => openMenu(anchor, opener, focusFirst),
       onPointerDragStart: (event) => onPointerDragStart(event, rowKey) })}
     {!compact ? standingMenu.renderCommanders(row) : null}
     {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
-    {chipCard && !row.home ? <UnifiedMachineCard anchor={chipCard.anchor} opener={chipCard.opener} row={row} entry={entry} consoles={consoles} onClose={() => setChipCard(null)} /> : null}
+    {renderMachineCard()}
   </li>;
 
   const remoteSummary = remotePage?.commodores.find((item) => item.id === row.commodoreId);
@@ -501,17 +557,18 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact,
     <RemoteSidebarRow row={row} console={entry.id} summary={remoteSummary} directory={remotePage} compact={compact}
       frame={{ accessory: !row.home && !compact ? <UnifiedMachineChip row={row} expanded={chipCard !== null} onOpenCard={openChipCard} /> : null, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: false, onMenu: onCancelPendingDrag, onPointerDragStart: (event) => onPointerDragStart(event, rowKey) }}
       onOpen={open} placement={(close) => <UnifiedPlacementMenu unified={unified} rowKey={rowKey} onClose={close} />} />
-    {chipCard && !row.home ? <UnifiedMachineCard anchor={chipCard.anchor} opener={chipCard.opener} row={row} entry={entry} consoles={consoles} onClose={() => setChipCard(null)} /> : null}
+    {renderMachineCard()}
   </li>;
 
   if (compact) {
-    return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dim ? " is-unified-dim" : ""}`} data-theater-id={rowKey} data-commodore-id={row.commodoreId}>
+    return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dim ? " is-unified-dim" : ""}`}
+      data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={isScreenMode ? row.entryId : undefined}>
       <button type="button" className="unified-compact-row" title={`${row.name}${row.home ? "" : ` · ${row.machineLabel}`}`}
         aria-label={row.name} aria-disabled={blocked && !homeHere || undefined}
         onClick={(event) => open(null, event.currentTarget)}
         onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); openMenu(new DOMRect(event.clientX, event.clientY, 0, 0), null); }}>
         <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-          <MongleAvatar base={look.base} tone={tone} role="commodore" state="idle" size={32} label={row.name} decorative />
+          <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} size={32} label={row.name} decorative />
         </span>
       </button>
       {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={null} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
@@ -519,7 +576,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact,
   }
 
   return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
-    data-theater-id={rowKey} data-commodore-id={row.commodoreId}>
+    data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={isScreenMode ? row.entryId : undefined}>
     <div
       className={`side-bar-theater-header side-bar-theater-header--split is-card unified-row-head${dragging ? " side-bar-theater-header--dragging" : ""}`}
       style={dragging ? ({ "--drag-dy": `${Math.round(dragOffsetY)}px` } as CSSProperties) : undefined}
@@ -553,11 +610,11 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact,
         }}
       />
       <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-        <MongleAvatar base={look.base} tone={tone} role="commodore" state="idle" size={32} label={row.name} decorative />
+        <MongleAvatar base={look.base} tone={tone} role="commodore" state={avatarState} size={32} label={row.name} decorative />
       </span>
       <span className="side-bar-theater-text">
         <span className="unified-row-line">
-          <span className="side-bar-theater-name" onClick={(event) => open(null, event.currentTarget.closest<HTMLElement>(".side-bar-theater-header") ?? event.currentTarget)}>{row.name}</span>
+          <span className={row.run === "working" ? "side-bar-theater-name is-live" : "side-bar-theater-name"} onClick={(event) => open(null, event.currentTarget.closest<HTMLElement>(".side-bar-theater-header") ?? event.currentTarget)}>{row.name}</span>
           {!row.home ? <UnifiedMachineChip row={row} expanded={chipCard !== null} onOpenCard={openChipCard} /> : null}
         </span>
         <span className="side-bar-theater-sub">{previewText}</span>
@@ -579,7 +636,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, compact,
       </div>
     </div> : null}
     {menu ? <UnifiedRowMenu anchor={menu} focusFirst={menuFocusFirst} opener={returnFocusRef.current} label={row.name} unified={unified} rowKey={rowKey} onClose={closeMenu} standingRow={standingRow} standingMenu={standingMenu} /> : null}
-    {chipCard && !row.home ? <UnifiedMachineCard anchor={chipCard.anchor} opener={chipCard.opener} row={row} entry={entry} consoles={consoles} onClose={() => setChipCard(null)} /> : null}
+    {renderMachineCard()}
   </li>;
 }
 
@@ -651,7 +708,7 @@ function UnifiedMachineCard({ anchor, opener, row, entry, consoles, onClose }: {
 
 function UnifiedMachineRenameForm({ inputRef, entry, name, onChange, onCancel, onSubmit, onForget }: {
   readonly inputRef: RefObject<HTMLInputElement | null>;
-  readonly entry: ConsoleSectionEntry;
+  readonly entry: { readonly label: string; readonly active: boolean };
   readonly name: string;
   readonly onChange: (value: string) => void;
   readonly onCancel: () => void;
@@ -757,5 +814,330 @@ function UnifiedMachineNotices({ consoles, machines, rows }: {
         </div>
       </li>;
     })}
+  </>;
+}
+
+/**
+ * 새 Desktop 다중 서버 자리 기반 머신 카드 — 주소·출처를 노출하지 않고 `detail`·상태와
+ * `useManagedServer(store)`의 허용 동작(`start`/`restart`/`stop`·상세 관리) 또는 원격 `rename`·`forget`·복구 동작을 둔다.
+ */
+function ScreenMachineCard({ anchor, opener, store, isActive, isHome, onClose }: {
+  readonly anchor: DOMRect;
+  readonly opener: HTMLElement;
+  readonly store: ServerStore;
+  readonly isActive: boolean;
+  readonly isHome: boolean;
+  readonly onClose: () => void;
+}) {
+  const t = useT();
+  const slots = useOptionalScreenSlots();
+  const label = useSlotValue(store.connection.label);
+  const detail = useSlotValue(store.connection.detail);
+  const connStatus = useSlotValue(store.connection.status);
+  const managed = useManagedServer(store);
+  const manage = slots?.connections.manage ?? null;
+  const shellManaged = slots?.shell.managed ?? null;
+  const [editing, setEditing] = useState(false);
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState(label);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const statusText = managed.label
+    ? t(managed.label)
+    : connStatus === "open"
+      ? t("sidebar.unified.connected")
+      : t(managed.statusLabel);
+  const metaText = [detail, statusText].filter(Boolean).join(" · ");
+  const isRemote = !isHome && !managed.isManaged;
+
+  return <>
+    <SectionMenu anchor={anchor} focusFirst={false} opener={opener} label={label} onClose={onClose}>
+      <div className="unified-machine-card" role="presentation" data-server-id={store.id} data-lifecycle={managed.lifecycle ?? undefined}>
+        <b>{label}</b>
+        {metaText ? <div>{metaText}</div> : null}
+        {managed.isManaged && shellManaged !== null ? <>
+          {managed.actions.map((action) => (
+            <button
+              key={action}
+              type="button"
+              className={action === "start" ? "side-console-start" : "side-console-cert"}
+              onClick={() => { onClose(); void shellManaged.run(store.id, action); }}
+            >
+              {t(managedActionLabel[action])}
+            </button>
+          ))}
+          {shellManaged.openDetails ? (
+            <button type="button" className="side-console-cert" onClick={() => { onClose(); shellManaged.openDetails?.(store.id); }}>
+              {t("chrome.consoles.manageThis")}
+            </button>
+          ) : null}
+        </> : null}
+        {!managed.isManaged && connStatus === "closed" ? (
+          <button type="button" className="side-console-enter" onClick={() => { onClose(); store.reopenByUser(); }}>
+            {t("screen.servers.reconnect")}
+          </button>
+        ) : null}
+        {!managed.isManaged && connStatus === "unauthorized" && manage !== null ? (
+          <button type="button" className="side-console-cert" onClick={() => { onClose(); openAddServerModal(); }}>
+            {t("screen.status.repairSubmit")}
+          </button>
+        ) : null}
+        {!managed.isManaged && connStatus === "incompatible" ? (
+          <button type="button" className="side-console-enter" onClick={() => { onClose(); store.reopenByUser(); }}>
+            {t("screen.status.checkAgain")}
+          </button>
+        ) : null}
+        {isRemote && manage !== null && !editing ? (
+          <button
+            type="button"
+            className="side-console-cert unified-machine-rename"
+            aria-label={`${label}: ${t("settings.remote.hosts.rename")}`}
+            title={t("settings.remote.hosts.rename")}
+            onClick={() => { setName(label); setEditing(true); }}
+          >
+            {t("settings.remote.hosts.rename")}
+          </button>
+        ) : null}
+        {isRemote && manage !== null && editing ? (
+          <UnifiedMachineRenameForm
+            inputRef={renameInputRef}
+            entry={{ label, active: isActive }}
+            name={name}
+            onChange={setName}
+            onCancel={() => setEditing(false)}
+            onSubmit={() => {
+              const next = name.trim();
+              if (!next || busy) return;
+              setBusy(true);
+              void manage.rename(store.id, next).finally(() => { setBusy(false); setEditing(false); });
+            }}
+            onForget={() => { setEditing(false); setConfirmForget(true); }}
+          />
+        ) : null}
+      </div>
+    </SectionMenu>
+    {confirmForget && manage !== null ? (
+      <ConfirmDialog
+        question={t("screen.servers.forgetConfirmTitle", { name: label })}
+        cancelLabel={t("common.cancel")}
+        confirmLabel={t("screen.servers.forget")}
+        danger
+        busy={busy}
+        error={null}
+        onCancel={() => setConfirmForget(false)}
+        onConfirm={() => {
+          setBusy(true);
+          void manage.forget(store.id).finally(() => { setBusy(false); setConfirmForget(false); onClose(); });
+        }}
+      />
+    ) : null}
+  </>;
+}
+
+/**
+ * 새 Desktop 다중 서버 자리 기반 무행·정지 머신 알림 줄.
+ * - 멈춘 관리 서버(WSL 등): `useManagedServer(store)`의 `actions`만 노출(예: "시작"만)하고 "새 사령관"·빈 목록 안내는 숨긴다.
+ * - 연결 끊긴 원격 서버(`reconnecting`): canary 042ee2884와 같이 "목록을 받지 못했어요" + 삭제 단추를 띄운다.
+ * - `closed`·`unauthorized`·`incompatible`·사령관 0명 서버: 복구·전환·삭제 진입점을 제공한다.
+ */
+function ScreenMachineNotices({ serverStores, activeServerStore, homeStoreId, layout, rows }: {
+  readonly serverStores: readonly ServerStore[];
+  readonly activeServerStore: ServerStore | null;
+  readonly homeStoreId: string | null;
+  readonly layout: { readonly order: readonly UnifiedSidebarRef[] };
+  readonly rows: readonly UnifiedSidebarRow[];
+}) {
+  const withRows = useMemo(() => {
+    const set = new Set<string>();
+    for (const row of rows) set.add(row.consoleId);
+    return set;
+  }, [rows]);
+  const savedConsoles = useMemo(() => {
+    const set = new Set<string>();
+    for (const ref of layout.order) set.add(ref.consoleId);
+    return set;
+  }, [layout.order]);
+
+  const effectiveHomeId = homeStoreId ?? "";
+  return <>
+    {serverStores.map((store) => {
+      const consoleId = resolveStoreMachineId(store, effectiveHomeId);
+      if (withRows.has(consoleId)) return null;
+      return (
+        <ScreenMachineNoticeRow
+          key={store.id}
+          store={store}
+          consoleId={consoleId}
+          hasSavedRows={savedConsoles.has(consoleId)}
+          isActive={activeServerStore?.id === store.id}
+          isHome={store.id === homeStoreId}
+        />
+      );
+    })}
+  </>;
+}
+
+function ScreenMachineNoticeRow({ store, consoleId, hasSavedRows, isActive, isHome }: {
+  readonly store: ServerStore;
+  readonly consoleId: string;
+  readonly hasSavedRows: boolean;
+  readonly isActive: boolean;
+  readonly isHome: boolean;
+}) {
+  const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const slots = useOptionalScreenSlots();
+  const label = useSlotValue(store.connection.label);
+  const connStatus = useSlotValue(store.connection.status);
+  const managed = useManagedServer(store);
+  const attention = useServerAttention(store);
+  const manage = slots?.connections.manage ?? null;
+  const shellManaged = slots?.shell.managed ?? null;
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // 멈췄거나 생성 불가 상태인 관리 서버(예: 멈춘 WSL)는 활성·비활성 무관하게 관리 수명 상태와 허용 동작만 노출한다.
+  if (managed.isManaged && !managed.canCreate) {
+    if (isHome && connStatus === "connecting" && !managed.label) return null;
+    const noticeStatus = managed.lifecycle === "stopping" ? "stopping" : "unreachable";
+    return (
+      <li
+        className="side-console-note unified-machine-notice"
+        data-console-id={consoleId}
+        data-server-id={store.id}
+        data-status={noticeStatus}
+        data-connection-status={connStatus}
+        data-lifecycle={managed.lifecycle ?? undefined}
+      >
+        <p><b>{label}</b>{" · "}{t(managed.statusLabel)}</p>
+        {shellManaged !== null && managed.actions.length > 0 ? (
+          <div className="unified-machine-notice-actions">
+            {managed.actions.map((action) => (
+              <button
+                key={action}
+                type="button"
+                className={action === "start" ? "side-console-start" : "side-console-cert"}
+                onClick={() => { void shellManaged.run(store.id, action); }}
+              >
+                {t(managedActionLabel[action])}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </li>
+    );
+  }
+
+  // 지금 서 있는 일반 서버(사령관 0명)는 SideBarStarter가 안내하므로 중복 알림을 그리지 않는다.
+  if (isActive) return null;
+
+  // 집 배치에 이미 행이 있는 서버의 첫 명부 수신 중에는 빈 목록 알림을 깜빡이지 않는다.
+  if (hasSavedRows && connStatus === "open" && attention.rosterStatus === "idle") return null;
+
+  const isUntrusted = connStatus === "unauthorized";
+  const isReconnecting = connStatus === "reconnecting";
+  const isConnecting = connStatus === "connecting";
+  const isClosed = connStatus === "closed";
+  const isIncompatible = connStatus === "incompatible";
+  const dataStatus = isUntrusted ? "untrusted" : connStatus === "open" ? "ready" : isConnecting ? undefined : "unreachable";
+
+  const note = isUntrusted
+    ? t("chrome.consoles.rosterUntrusted")
+    : isConnecting
+      ? t("screen.status.connecting")
+      : isIncompatible
+        ? t("screen.status.incompatible")
+        : isReconnecting || isClosed
+          ? t("chrome.consoles.rosterUnavailable")
+          : attention.rosterStatus === "unsupported"
+            ? t("chrome.consoles.rosterUnsupported")
+            : attention.rosterStatus === "unavailable"
+              ? t("chrome.consoles.rosterUnavailable")
+              : t("chrome.consoles.rosterEmpty");
+
+  const forgettable = manage !== null && !isHome && !managed.isManaged && !isActive;
+
+  return <>
+    <li
+      className="side-console-note unified-machine-notice"
+      data-console-id={consoleId}
+      data-server-id={store.id}
+      data-status={dataStatus}
+      data-connection-status={connStatus}
+      data-lifecycle={managed.lifecycle ?? undefined}
+    >
+      <p><b>{label}</b>{" · "}{note}</p>
+      <div className="unified-machine-notice-actions">
+        {!managed.isManaged && isClosed ? (
+          <button type="button" className="side-console-enter" data-server-action="reconnect" onClick={() => store.reopenByUser()}>
+            {t("screen.servers.reconnect")}
+          </button>
+        ) : null}
+        {!managed.isManaged && isUntrusted && manage !== null ? (
+          <button type="button" className="side-console-cert" data-server-action="repair" onClick={() => openAddServerModal()}>
+            {t("screen.status.repairSubmit")}
+          </button>
+        ) : null}
+        {!managed.isManaged && isIncompatible ? (
+          <button type="button" className="side-console-enter" data-server-action="check-again" onClick={() => store.reopenByUser()}>
+            {t("screen.status.checkAgain")}
+          </button>
+        ) : null}
+        {!isReconnecting ? (
+          <button
+            type="button"
+            className="side-console-enter"
+            data-server-switch={store.id}
+            onClick={() => runtime?.servers.select(store.id)}
+          >
+            {t("chrome.consoles.switchHere")}
+          </button>
+        ) : null}
+        {managed.isManaged && shellManaged !== null ? <>
+          {managed.actions.map((action) => (
+            <button
+              key={action}
+              type="button"
+              className={action === "start" ? "side-console-start" : "side-console-cert"}
+              onClick={() => { void shellManaged.run(store.id, action); }}
+            >
+              {t(managedActionLabel[action])}
+            </button>
+          ))}
+          {shellManaged.openDetails ? (
+            <button type="button" className="side-console-cert" onClick={() => shellManaged.openDetails?.(store.id)}>
+              {t("chrome.consoles.manage")}
+            </button>
+          ) : null}
+        </> : null}
+        {forgettable ? (
+          <button
+            type="button"
+            className="side-console-cert unified-machine-forget"
+            aria-label={`${label}: ${t("settings.remote.hosts.forget")}`}
+            title={t("settings.remote.hosts.forget")}
+            onClick={() => setConfirmForget(true)}
+          >
+            {t("settings.remote.hosts.forget")}
+          </button>
+        ) : null}
+      </div>
+    </li>
+    {confirmForget && manage !== null ? (
+      <ConfirmDialog
+        question={t("screen.servers.forgetConfirmTitle", { name: label })}
+        cancelLabel={t("common.cancel")}
+        confirmLabel={t("screen.servers.forget")}
+        danger
+        busy={busy}
+        error={null}
+        onCancel={() => setConfirmForget(false)}
+        onConfirm={() => {
+          setBusy(true);
+          void manage.forget(store.id).finally(() => { setBusy(false); setConfirmForget(false); });
+        }}
+      />
+    ) : null}
   </>;
 }

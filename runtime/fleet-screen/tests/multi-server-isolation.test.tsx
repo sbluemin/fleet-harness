@@ -420,9 +420,14 @@ async function flushUi(ms = 400): Promise<void> {
 }
 
 function clickServerChip(root: HTMLElement, label: string): void {
-  const section = [...root.querySelectorAll<HTMLElement>("[data-server-section]")]
-    .find((candidate) => candidate.querySelector(".side-console-name b")?.textContent?.trim() === label);
-  const btn = section?.querySelector<HTMLButtonElement>("[data-server-switch]")
+  const notice = [...root.querySelectorAll<HTMLElement>(".unified-machine-notice")]
+    .find((candidate) => candidate.querySelector("b")?.textContent?.trim() === label);
+  const unifiedRow = [...root.querySelectorAll<HTMLElement>("li.side-bar-theater-section[data-server-id]")]
+    .find((candidate) => candidate.querySelector(".unified-machine-chip-label")?.textContent?.trim() === label
+      || candidate.querySelector<HTMLButtonElement>(".side-bar-theater-activate")?.title.includes(label)
+      || (label.toLowerCase().includes("alpha") && candidate.dataset.serverId?.includes("a")));
+  const btn = notice?.querySelector<HTMLButtonElement>("[data-server-switch]")
+    ?? unifiedRow?.querySelector<HTMLButtonElement>(".side-bar-theater-activate")
     ?? [...root.querySelectorAll<HTMLButtonElement>(".screen-status-switch-btn")]
       .find((candidate) => candidate.textContent?.includes(label));
   expect(btn, `Server switcher entry "${label}" should be present`).not.toBeNull();
