@@ -2380,7 +2380,15 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: 4;
   touch-action: none;
   pointer-events: auto;
-  outline: none;
+  border-radius: var(--radius-xs);
+  transition: background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-chat-resize-edge:hover,
+.the-world-chat-resize-edge.is-active,
+.the-world-chat-resize-corner:hover,
+.the-world-chat-resize-corner.is-active {
+  background: var(--wash-hover);
 }
 
 .the-world-chat-resize-edge.is-top {
@@ -2411,12 +2419,10 @@ html[data-window-drag="true"] .the-world-root :is(
   background: oklch(95% 0.004 255 / 78%);
 }
 
-.the-world-chat-resize-edge.is-top:focus-visible,
-.the-world-chat-resize-edge.is-left:focus-visible,
-.the-world-chat-resize-edge.is-right:focus-visible,
+.the-world-chat-resize-edge:focus-visible,
 .the-world-chat-resize-corner:focus-visible {
-  background: var(--focus-face);
-  border-radius: var(--radius-xs);
+  outline: none;
+  box-shadow: var(--focus-face);
 }
 
 .the-world-chat-resize-edge.is-left,
@@ -3949,7 +3955,7 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: 6;
   cursor: col-resize;
   touch-action: none;
-  outline: none;
+  transition: background var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-drawer-resize-handle::after {
@@ -3972,7 +3978,17 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-drawer-resize-handle:focus-visible {
-  background: var(--focus-face);
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+@media (forced-colors: active) {
+  .the-world-chat-resize-edge:focus-visible,
+  .the-world-chat-resize-corner:focus-visible,
+  .the-world-drawer-resize-handle:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+  }
 }
 
 .the-world-drawer-resize-handle:hover::after,

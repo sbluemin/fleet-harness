@@ -540,7 +540,7 @@ const ChatLogLine = memo(function ChatLogLine({
   const formatBody = (raw: string, limit: number) => (expanded ? raw : compactLine(raw, limit));
   const handleLineClick = canExpand
     ? (e: ReactMouseEvent<HTMLDivElement>) => {
-      if ((e.target as HTMLElement).closest('button, a, [data-action="copy-code"]')) return;
+      if ((e.target as HTMLElement).closest('button, a, [data-action="copy-code"], .diagram-block')) return;
       if (window.getSelection()?.toString()) return;
       e.stopPropagation();
       onToggleExpand?.(entry.id);
