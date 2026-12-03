@@ -31,7 +31,8 @@ import {
 } from "../../runtime/screen-context.js";
 import { describeServerAddResult } from "../../runtime/server-add-result.js";
 import { useServerAttention } from "../../runtime/server-attention.js";
-import { serverStatusMessageKey, serverUrgentCount } from "../../runtime/server-navigation.js";
+import { managedActionLabel, useManagedServer } from "../../runtime/managed-server.js";
+import { serverUrgentCount } from "../../runtime/server-navigation.js";
 import { resolveServerMark, type ServerStore } from "../../runtime/server-store.js";
 import type { ServerAddResult } from "../../../../../slots/index.js";
 
@@ -500,6 +501,7 @@ function ServerActionsSheet({ store, isActive, isManaged, onClose }: {
   const slots = useOptionalScreenSlots();
   const label = useSlotValue(store.connection.label);
   const status = useSlotValue(store.connection.status);
+  const { actions, label: lifecycleLabel } = useManagedServer(store);
   const manage = slots?.connections.manage ?? null;
   const managed = slots?.shell.managed ?? null;
 
@@ -511,7 +513,7 @@ function ServerActionsSheet({ store, isActive, isManaged, onClose }: {
           <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.switchHere")}</strong></span>
         </button>
       ) : null}
-      {status === "closed" ? (
+      {!lifecycleLabel && status === "closed" ? (
         <button type="button" className="mobile-sheet-row" onClick={() => { store.reopenByUser(); closeMobileSheets(); }}>
           <span className="mobile-sheet-row-glyph"><MobileIcon name="spark" /></span>
           <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.reconnect")}</strong></span>
@@ -539,20 +541,11 @@ function ServerActionsSheet({ store, isActive, isManaged, onClose }: {
       {isManaged && managed !== null ? (
         <>
           <div className="mobile-sheet-sep" role="separator" />
-          {status === "closed" ? (
-            <button type="button" className="mobile-sheet-row" onClick={() => { void managed.run(store.id, "start"); closeMobileSheets(); }}>
-              <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedStart")}</strong></span>
+          {actions.map(action => (
+            <button key={action} type="button" className="mobile-sheet-row" onClick={() => { void managed.run(store.id, action); closeMobileSheets(); }}>
+              <span className="mobile-sheet-row-copy"><strong>{t(managedActionLabel[action])}</strong></span>
             </button>
-          ) : (
-            <>
-              <button type="button" className="mobile-sheet-row" onClick={() => { void managed.run(store.id, "restart"); closeMobileSheets(); }}>
-                <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedRestart")}</strong></span>
-              </button>
-              <button type="button" className="mobile-sheet-row" onClick={() => { void managed.run(store.id, "stop"); closeMobileSheets(); }}>
-                <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedStop")}</strong></span>
-              </button>
-            </>
-          )}
+          ))}
           {managed.openDetails ? (
             <button type="button" className="mobile-sheet-row" onClick={() => { managed.openDetails?.(store.id); closeMobileSheets(); }}>
               <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedDetails")}</strong></span>
@@ -707,7 +700,7 @@ function ConsoleSheetServerRow({
   const access = useSlotValue(store.connection.access);
   useSlotValue(store.connection.mark);
   const mark = resolveServerMark(store.connection);
-  const statusText = t(serverStatusMessageKey(status));
+  const statusText = t(useManagedServer(store).statusLabel);
   const subtitle = detail ? `${detail} · ${statusText}` : statusText;
 
   return (

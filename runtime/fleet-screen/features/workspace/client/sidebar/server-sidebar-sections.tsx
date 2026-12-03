@@ -1,3 +1,4 @@
+import { managedActionLabel, useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConsoleRosterCommodore } from "@fleet-console/protocol/desktop/console-section";
 import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -9,14 +10,12 @@ import { useT } from "../../../../core/client/src/i18n/index.js";
 import {
   useOptionalScreenSlots,
   useOptionalScreenRuntime,
-  useOptionalSlotValue,
   useSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
 import { useServerAttention, type ServerAttentionSnapshot } from "../../../../core/client/src/runtime/server-attention.js";
 import {
   openAddServerModal,
   requestServerJump,
-  serverStatusMessageKey,
   serverUrgentCount,
 } from "../../../../core/client/src/runtime/server-navigation.js";
 import { resolveServerMark, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
@@ -25,7 +24,6 @@ import { CommanderRosterRow } from "./console-roster.js";
 import "../../../remote-access/client/console-sections.css";
 
 const FOLDED_SERVERS_STORAGE_KEY = "fleet-console.server-sections-folded";
-const EMPTY_MANAGED_TARGETS: readonly string[] = [];
 
 function readFoldedServers(getItem: ((key: string) => string | null) | null): ReadonlySet<string> {
   if (!getItem) return new Set();
@@ -76,8 +74,7 @@ function ServerActionMenu({
   const runtime = useOptionalScreenRuntime();
   const slots = useOptionalScreenSlots();
   const status = useSlotValue(store.connection.status);
-  const managedTargets = useOptionalSlotValue(slots?.shell.managed?.targets ?? null, EMPTY_MANAGED_TARGETS);
-  const isManaged = managedTargets.includes(store.id);
+  const { isManaged, actions, label: lifecycleLabel } = useManagedServer(store);
   const manage = slots?.connections.manage ?? null;
   const managed = slots?.shell.managed ?? null;
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -104,7 +101,7 @@ function ServerActionMenu({
             <span className="theater-menu-label">{t("screen.servers.switchHere")}</span>
           </button>
         ) : null}
-        {status === "closed" ? (
+        {!lifecycleLabel && status === "closed" ? (
           <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { store.reopenByUser(); onClose(); }}>
             <span className="theater-menu-label">{t("screen.servers.reconnect")}</span>
           </button>
@@ -127,20 +124,11 @@ function ServerActionMenu({
         {isManaged && managed !== null ? (
           <>
             <div className="theater-menu-separator" role="separator" />
-            {status === "closed" ? (
-              <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { void managed.run(store.id, "start"); onClose(); }}>
-                <span className="theater-menu-label">{t("screen.servers.managedStart")}</span>
+            {actions.map((action) => (
+              <button key={action} type="button" role="menuitem" className="theater-menu-item" onClick={() => { void managed.run(store.id, action); onClose(); }}>
+                <span className="theater-menu-label">{t(managedActionLabel[action])}</span>
               </button>
-            ) : (
-              <>
-                <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { void managed.run(store.id, "restart"); onClose(); }}>
-                  <span className="theater-menu-label">{t("screen.servers.managedRestart")}</span>
-                </button>
-                <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { void managed.run(store.id, "stop"); onClose(); }}>
-                  <span className="theater-menu-label">{t("screen.servers.managedStop")}</span>
-                </button>
-              </>
-            )}
+            ))}
             {managed.openDetails ? (
               <button type="button" role="menuitem" className="theater-menu-item" onClick={() => { managed.openDetails?.(store.id); onClose(); }}>
                 <span className="theater-menu-label">{t("screen.servers.managedDetails")}</span>
@@ -203,9 +191,10 @@ export function ServerSectionHead({
   const urgent = !active && status === "open" && attention ? serverUrgentCount(attention) : 0;
   const unread = !active && status === "open" && attention ? attention.unread : 0;
   const working = !active && status === "open" && attention ? attention.working : 0;
-  const isStopped = status === "closed" || status === "unauthorized" || status === "incompatible";
+  const { label: lifecycleLabel, lifecycle, statusLabel } = useManagedServer(store);
+  const isStopped = !!lifecycleLabel || status === "closed" || status === "unauthorized" || status === "incompatible";
 
-  const statusText = status !== "open" ? t(serverStatusMessageKey(status)) : null;
+  const statusText = lifecycleLabel || status !== "open" ? t(statusLabel) : null;
   const tooltipParts = [
     label,
     detail,
@@ -309,6 +298,7 @@ export function ServerSectionHead({
       className={`side-console-head is-row is-seam${active ? " is-active" : ""}${folded ? " is-folded" : ""}`}
       data-server-id={store.id}
       data-status={status}
+      data-lifecycle={lifecycle ?? undefined}
     >
       <div className="side-console-plate">
         <button
@@ -441,7 +431,8 @@ export function InactiveServerSidebarSection({
   const attention = useServerAttention(store);
   const roster = attention.roster;
   const rows = status === "unauthorized" || status === "incompatible" ? [] : roster?.commodores ?? [];
-  const isStopped = status === "closed" || status === "unauthorized" || status === "incompatible";
+  const { label: lifecycleLabel } = useManagedServer(store);
+  const isStopped = !!lifecycleLabel || status === "closed" || status === "unauthorized" || status === "incompatible";
   const dim = status === "closed" && rows.length > 0;
 
   const openCommodore = (commodore: ConsoleRosterCommodore, commanderId: string | null) => {
@@ -537,7 +528,7 @@ export function InactiveServerSidebarSection({
             <li className="side-console-note">
               {emptyNote ? <p>{emptyNote}</p> : null}
               <div className="unified-machine-notice-actions">
-                {status === "closed" ? (
+                {!lifecycleLabel && status === "closed" ? (
                   <button type="button" className="side-console-enter" onClick={() => store.reopenByUser()}>
                     {t("screen.servers.reconnect")}
                   </button>

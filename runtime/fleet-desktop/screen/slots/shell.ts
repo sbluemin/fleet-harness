@@ -10,6 +10,7 @@ import {
 import type {
   DeviceStorage,
   ManagedConsoleControls,
+  ManagedServerState,
   ShellSlot,
   TitleBar,
   WindowControls,
@@ -172,7 +173,17 @@ export function createShellSlot(
       ? (constraints: DisplayMediaStreamOptions) => navigator.mediaDevices.getDisplayMedia(constraints)
       : null);
 
+  const states = createSlotValue<ReadonlyMap<string, ManagedServerState>>(new Map(
+    (bootstrap.managed.states ?? []).map(({ target, lifecycle, actions }) => [target, { lifecycle, actions }]),
+  ));
+  const unsubManagedDetails = bridge.on.managedDetailsChanged(({ target, details }) => {
+    const next = new Map(states.get());
+    if (details) next.set(target, { lifecycle: details.lifecycle, actions: details.actions });
+    else next.delete(target);
+    states.set(next);
+  });
   const managed: ManagedConsoleControls = {
+    states,
     targets: managedTargets,
     run(target, action) {
       return bridge.shell.managedRun({ target, action });
@@ -277,6 +288,7 @@ export function createShellSlot(
       unsubWindowState();
       unsubCutouts();
       unsubManagedTargets();
+      unsubManagedDetails();
     },
   };
 }

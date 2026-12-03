@@ -1,3 +1,4 @@
+import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { FolderIcon, PencilIcon, PlusIcon, TaskforceIcon, TrashIcon } from "./sidebar-menu-icons.js";
 import { ConsoleSectionHead, useConsoleSections, type ConsoleSections } from "../../../remote-access/client/console-sections.js";
 
@@ -1296,6 +1297,8 @@ function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, d
 function SideBarStarter({ compact }: { readonly compact: boolean }) {
   const t = useT();
   const searchShortcut = useSearchShortcutLabel();
+  const server = useManagedServer(useOptionalActiveServerStore());
+  if (!server.canCreate) return <li className="side-console-note">{t(server.statusLabel)}</li>;
   return (
     <li className="side-bar-starter" data-testid="side-bar-starter">
       {!compact ? <>

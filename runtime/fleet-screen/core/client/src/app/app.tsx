@@ -83,6 +83,7 @@ import { resolveReleaseNotesLocale } from "../../../../features/updates/client/w
 import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
+import { useManagedServer } from "../runtime/managed-server.js";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
@@ -183,7 +184,8 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const objectiveRecordsViewVisible = pathname.startsWith("/objectives");
   const mobileLayout = useViewMode().effective === "mobile";
   const desktopObjectiveRecordsVisible = !mobileLayout && objectiveRecordsViewVisible;
-  const linkDown = state.connection !== "live" && state.connectionLostAt !== null && !updateProgress.watching;
+  const { lifecycle } = useManagedServer(activeServer);
+  const linkDown = (lifecycle == null || lifecycle === "running") && state.connection !== "live" && state.connectionLostAt !== null && !updateProgress.watching;
   const mobileLinkLostAt = mobileLayout && linkDown ? state.connectionLostAt : null;
   const mobileLinkBandHeld = useHeldFor(mobileLinkLostAt, MOBILE_QUIET_MS);
   const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);

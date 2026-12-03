@@ -1,3 +1,4 @@
+import { CONSOLE_MANAGED_LIFECYCLES, isConsoleLifecycleAction } from "@fleet-console/protocol/lifecycle/management";
 import {
   createConnection,
   type ConnectionTransport,
@@ -10,6 +11,7 @@ import type {
   ConnectionSlot,
   FontSlot,
   ManagedConsoleControls,
+  ManagedServerState,
   ScreenSlots,
   ServerConnection,
   ShellSlot,
@@ -267,16 +269,20 @@ export function createDesktopLegacySlots(
   let initialShellSnapshotSettled = hasCapabilitiesSnapshot || options.autoFetch === false;
   let managedConfirmed = false;
   let sectionHomeId = "home";
-  let sectionManagedIds: readonly string[] = [];
+  const emptyStates: ReadonlyMap<string, ManagedServerState> = new Map();
+  let sectionStates = emptyStates;
+  const managedStates = createSlotValue(emptyStates);
 
   const managedTargets = createSlotValue<readonly string[]>([]);
 
   function recomputeManagedTargets(): void {
     if (!isLoopback || !managedConfirmed) {
+      managedStates.set(emptyStates);
       managedTargets.set([]);
       return;
     }
-    const next = ["home", ...sectionManagedIds.filter((entry) => entry !== "home")];
+    managedStates.set(sectionStates);
+    const next = ["home", ...Array.from(sectionStates.keys()).filter(id => id !== "home")];
     const prev = managedTargets.get();
     if (prev.length === next.length && prev.every((item, index) => item === next[index])) return;
     managedTargets.set(next);
@@ -489,18 +495,18 @@ export function createDesktopLegacySlots(
     if (disposed || !isRecord(event)) return;
     const detail = event.detail;
     if (!isRecord(detail) || detail.v !== 1 || !Array.isArray(detail.entries)) return;
-    const nextManaged: string[] = [];
+    const nextStates = new Map<string, ManagedServerState>();
     for (const entry of detail.entries) {
       if (!isRecord(entry) || typeof entry.id !== "string" || entry.id.length === 0) continue;
-      if (entry.home === true) {
-        sectionHomeId = entry.id;
-        continue;
-      }
-      if (entry.management === "managed" || entry.lifecycle != null) {
-        nextManaged.push(entry.id);
-      }
+      const home = entry.home === true;
+      if (home) sectionHomeId = entry.id;
+      else if (entry.id === "home" || (entry.management !== "managed" && entry.lifecycle == null)) continue;
+      nextStates.set(home ? "home" : entry.id, {
+        lifecycle: CONSOLE_MANAGED_LIFECYCLES.find(value => value === entry.lifecycle) ?? null,
+        actions: Array.isArray(entry.actions) ? entry.actions.filter(isConsoleLifecycleAction) : [],
+      });
     }
-    sectionManagedIds = nextManaged;
+    sectionStates = nextStates;
     recomputeManagedTargets();
   };
 
@@ -860,6 +866,7 @@ export function createDesktopLegacySlots(
   const managed: ManagedConsoleControls | null = isLoopback
     ? {
       targets: managedTargets,
+      states: managedStates,
       async run(target: string, action: "start" | "restart" | "stop") {
         if (!managedTargets.get().includes(target) || navigateImpl === null) {
           return { ok: false, reason: "unsupported" };

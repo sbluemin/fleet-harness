@@ -1,6 +1,7 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
+import type { ConsoleLifecycleAction, ConsoleManagedLifecycle } from "@fleet-console/protocol/lifecycle/management";
 
 export interface ScreenSlots {
   readonly connections: ConnectionSlot;
@@ -263,7 +264,13 @@ export interface BackNavigation {
   register(handler: () => boolean): () => void;
 }
 
+export interface ManagedServerState {
+  readonly lifecycle: ConsoleManagedLifecycle | null;
+  readonly actions: readonly ConsoleLifecycleAction[];
+}
+
 export interface ManagedConsoleControls {
+  readonly states: SlotValue<ReadonlyMap<string, ManagedServerState>>;
   /** Connection ids this runtime manages (home, registered WSL). */
   readonly targets: SlotValue<readonly string[]>;
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;

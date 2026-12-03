@@ -696,6 +696,9 @@ importers:
 
   runtime/fleet-web:
     dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../fleet-protocol
       '@fleet-console/screen':
         specifier: workspace:*
         version: link:../fleet-screen

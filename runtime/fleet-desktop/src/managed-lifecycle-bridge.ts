@@ -171,6 +171,7 @@ export interface ManagedLifecycleBridge {
   run(target: string, action: ConsoleLifecycleAction): Promise<ManagedRunResult>;
   /** `shell.managedGetDetails` 처리기. 관리 대상이 아니면 null. */
   getDetails(target: string): Promise<BridgeManagedConsoleDetails | null>;
+  cachedDetails(target: string): BridgeManagedConsoleDetails | undefined;
   /** `shell.managedRequestPermission` 처리기. 관리 증명이 있는 대상만 OS 권한 안내를 연다. */
   requestPermission(target: string, kind: BridgeManagedPermissionKind): { readonly ok: boolean };
   /** `shell.managedWslList` 처리기. */
@@ -209,7 +210,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   const { registry } = deps;
   const inFlight = new Set<string>();
   const lastWslRunningOrigin = new Map<string, string | null>();
-  const lastDetailsJsonByTarget = new Map<string, string>();
+  const lastDetailsByTarget = new Map<string, BridgeManagedConsoleDetails>();
   let lastManagedTargetsJson = JSON.stringify(registry.managedTargetIds());
   let disposed = false;
 
@@ -222,12 +223,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   };
 
   const emitDetailsIfChanged = (target: string, details: BridgeManagedConsoleDetails | null): void => {
-    if (disposed || !deps.emitManagedDetailsChanged) return;
-    const serialized = JSON.stringify(details);
-    if (lastDetailsJsonByTarget.get(target) === serialized) return;
-    if (details === null) lastDetailsJsonByTarget.delete(target);
-    else lastDetailsJsonByTarget.set(target, serialized);
-    deps.emitManagedDetailsChanged({ target, details });
+    if (disposed) return;
+    if (JSON.stringify(lastDetailsByTarget.get(target)) === JSON.stringify(details)) return;
+    if (details === null) lastDetailsByTarget.delete(target);
+    else lastDetailsByTarget.set(target, details);
+    deps.emitManagedDetailsChanged?.({ target, details });
   };
 
   const emitWakeSafe = (event: ManagedWakeEvent): void => {
@@ -649,6 +649,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   return {
     run,
     getDetails,
+    cachedDetails: (target) => lastDetailsByTarget.get(target),
     requestPermission,
     wslList,
     wslInspect,
@@ -670,7 +671,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       disposed = true;
       deps.powerMonitor?.removeListener("resume", onResume);
       inFlight.clear();
-      lastDetailsJsonByTarget.clear();
+      lastDetailsByTarget.clear();
     },
   };
 }

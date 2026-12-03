@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
   },
   "dependencies": {
+    "@fleet-console/protocol": "workspace:*",
     "@fleet-console/screen": "workspace:*",
     "react": "19.2.7",
     "react-dom": "19.2.7"
