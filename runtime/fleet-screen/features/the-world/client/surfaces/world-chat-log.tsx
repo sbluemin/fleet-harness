@@ -1,5 +1,6 @@
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { renderMarkdown } from "@fleet-console/markdown/core";
+import { installDiagramHydrator, releaseDiagramHydrator, type DiagramHydratorLabels } from "@fleet-console/markdown/mermaid";
 import "@fleet-console/markdown/styles.css";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
@@ -292,6 +293,23 @@ function renderWorldChatMarkdown(
   return html;
 }
 
+function createWorldDiagramLabels(t: Translate<TheWorldMessageKey>): DiagramHydratorLabels {
+  return {
+    renderFailed: (message) => t("theWorld.chat.diagram.failed", { message }),
+    openExpandedAria: t("theWorld.chat.diagram.open"),
+    lightboxTitle: t("theWorld.chat.diagram.title"),
+    close: t("theWorld.chat.diagram.close"),
+    closeExpandedAria: t("theWorld.chat.diagram.closeAria"),
+    zoomControlsAria: t("theWorld.chat.diagram.zoomControls"),
+    zoomOutAria: t("theWorld.chat.diagram.zoomOut"),
+    zoomInAria: t("theWorld.chat.diagram.zoomIn"),
+    fit: t("theWorld.chat.diagram.fit"),
+    fitAria: t("theWorld.chat.diagram.fitAria"),
+    reset: t("theWorld.chat.diagram.reset"),
+    resetAria: t("theWorld.chat.diagram.resetAria"),
+  };
+}
+
 const WorldChatMarkdown = memo(function WorldChatMarkdown({
   text,
   locale,
@@ -305,12 +323,22 @@ const WorldChatMarkdown = memo(function WorldChatMarkdown({
   readonly siteLinks?: boolean | undefined;
   readonly streaming?: boolean | undefined;
 }) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const html = useMemo(
     () => renderWorldChatMarkdown(text, locale, t, siteLinks, streaming),
     [text, locale, t, siteLinks, streaming],
   );
   const innerHtml = useMemo(() => ({ __html: html }), [html]);
-  return <div className="markdown-body the-world-chat-md" dangerouslySetInnerHTML={innerHtml} />;
+  const hasDiagram = html.includes("diagram-block");
+
+  useEffect(() => {
+    const target = rootRef.current;
+    if (!target || !hasDiagram) return;
+    installDiagramHydrator(target, createWorldDiagramLabels(t));
+    return () => releaseDiagramHydrator(target);
+  }, [hasDiagram, html, t]);
+
+  return <div ref={rootRef} className="markdown-body the-world-chat-md" dangerouslySetInnerHTML={innerHtml} />;
 });
 
 function compactLine(text: string, maxLen = 220): string {
@@ -667,11 +695,12 @@ const ChatLogLine = memo(function ChatLogLine({
               className={`the-world-chat-bubble is-ask${useMarkdown ? " is-markdown" : ""}${clampClass}`}
               data-tone={entry.actorTone}
               onClick={(e) => {
-                if ((e.target as HTMLElement).closest('a, [data-action="copy-code"]')) return;
+                if ((e.target as HTMLElement).closest('a, button, [data-action="copy-code"], .diagram-block')) return;
                 if (window.getSelection()?.toString()) return;
                 onFocusActor(entry.actorId);
               }}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   onFocusActor(entry.actorId);

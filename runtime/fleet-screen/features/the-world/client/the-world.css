@@ -2408,8 +2408,15 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat-resize-edge.is-top:focus-visible::after,
 .the-world-chat-resize-edge.is-top.is-active::after {
   width: 68px;
-  background: color-mix(in oklch, var(--mongle-amber) 82%, oklch(98% 0 0));
-  box-shadow: 0 0 10px color-mix(in oklch, var(--mongle-amber) 45%, transparent);
+  background: oklch(95% 0.004 255 / 78%);
+}
+
+.the-world-chat-resize-edge.is-top:focus-visible,
+.the-world-chat-resize-edge.is-left:focus-visible,
+.the-world-chat-resize-edge.is-right:focus-visible,
+.the-world-chat-resize-corner:focus-visible {
+  background: var(--focus-face);
+  border-radius: var(--radius-xs);
 }
 
 .the-world-chat-resize-edge.is-left,
@@ -2451,8 +2458,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat-resize-edge.is-right.is-active::after {
   height: 64px;
   opacity: 1;
-  background: color-mix(in oklch, var(--mongle-amber) 82%, oklch(98% 0 0));
-  box-shadow: 0 0 10px color-mix(in oklch, var(--mongle-amber) 45%, transparent);
+  background: oklch(95% 0.004 255 / 78%);
 }
 
 .the-world-chat-resize-corner {
@@ -2476,28 +2482,25 @@ html[data-window-drag="true"] .the-world-root :is(
   content: "";
   position: absolute;
   top: 4px;
-  width: 9px;
-  height: 9px;
-  border-top: 2px solid transparent;
-  border-radius: 3px 0 0 0;
-  transition: border-color var(--duration-fast) var(--ease-soft);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: transparent;
+  transition: background var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-chat-resize-corner.is-top-left::after {
   left: 4px;
-  border-left: 2px solid transparent;
 }
 
 .the-world-chat-resize-corner.is-top-right::after {
   right: 4px;
-  border-right: 2px solid transparent;
-  border-radius: 0 3px 0 0;
 }
 
 .the-world-chat-resize-corner:hover::after,
 .the-world-chat-resize-corner:focus-visible::after,
 .the-world-chat-resize-corner.is-active::after {
-  border-color: color-mix(in oklch, var(--mongle-amber) 86%, oklch(98% 0 0));
+  background: oklch(95% 0.004 255 / 72%);
 }
 
 .the-world-chat-resize-readout {
@@ -2508,7 +2511,7 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: 6;
   padding: 2px 9px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 54%, oklch(100% 0 0 / 18%));
+  border: 1px solid oklch(100% 0 0 / 22%);
   background: oklch(14% 0.018 258 / 94%);
   color: oklch(97% 0.008 85);
   font-family: var(--font-code);
@@ -3963,13 +3966,21 @@ html[data-window-drag="true"] .the-world-root :is(
   transition: background var(--duration-fast) var(--ease-soft), height var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
 }
 
+.the-world-drawer-resize-handle:hover,
+.the-world-drawer-resize-handle.is-active {
+  background: var(--wash-hover);
+}
+
+.the-world-drawer-resize-handle:focus-visible {
+  background: var(--focus-face);
+}
+
 .the-world-drawer-resize-handle:hover::after,
 .the-world-drawer-resize-handle:focus-visible::after,
 .the-world-drawer-resize-handle.is-active::after {
   height: 84px;
   opacity: 1;
-  background: color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 82%, oklch(98% 0 0));
-  box-shadow: 0 0 12px color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 50%, transparent);
+  background: oklch(95% 0.004 255 / 78%);
 }
 
 .the-world-drawer-resize-readout {
@@ -3979,7 +3990,7 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: 7;
   padding: 2px 9px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 56%, oklch(100% 0 0 / 20%));
+  border: 1px solid oklch(100% 0 0 / 22%);
   background: oklch(14% 0.02 258 / 95%);
   color: oklch(98% 0.006 85);
   font-family: var(--font-code);
