@@ -7,9 +7,12 @@ import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { commodoreName, loadCommodore, postCommodorePlugins, setCommodorePlugin, setCommodorePluginReach, useCommodore, useCommodoreEnabled } from "./commodore-state.js";
@@ -41,7 +44,7 @@ const EXPAND_STEP = 60;
 const MAX_RESULTS = 120;
 const SYNC_POLL_MS = 2_000;
 
-/* ── 카탈로그 상태 ─────────────────────────────────────────────────── */
+/* ── 카탈로그 상태 (서버별 버킷, 재연결·전환 단일 경로로 무효화) ─────────── */
 
 interface CatalogState {
   readonly view: PluginCatalogView | null;
@@ -49,123 +52,276 @@ interface CatalogState {
   readonly error: string | null;
 }
 
-let catalog: CatalogState = { view: null, loading: false, error: null };
-const listeners = new Set<() => void>();
-let inflight: Promise<void> | null = null;
+const COMMODORE_PLUGINS_RETAIN_KEY = "commodore:plugins-catalog";
+const EMPTY_CATALOG: CatalogState = { view: null, loading: false, error: null };
 
-function setCatalog(next: Partial<CatalogState>): void {
-  catalog = { ...catalog, ...next };
-  for (const listener of listeners) listener();
+interface PluginsCatalogBucket {
+  catalog: CatalogState;
+  inflight: Promise<void> | null;
+  generation: number;
+  readonly detailCache: Map<string, PluginDetail>;
+  readonly detailInflight: Map<string, { readonly generation: number; readonly promise: Promise<PluginDetail> }>;
+  detailGeneration: number;
+  readonly marketplaceRefreshCounts: Map<string, number>;
+  marketplaceRefreshing: readonly string[];
+  disposed: boolean;
+  readonly catalogListeners: Set<() => void>;
+  readonly detailListeners: Set<() => void>;
+  readonly refreshListeners: Set<() => void>;
 }
-function subscribeCatalog(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+
+function createPluginsCatalogBucket(): PluginsCatalogBucket {
+  return {
+    catalog: EMPTY_CATALOG,
+    inflight: null,
+    generation: 0,
+    detailCache: new Map(),
+    detailInflight: new Map(),
+    detailGeneration: 0,
+    marketplaceRefreshCounts: new Map(),
+    marketplaceRefreshing: [],
+    disposed: false,
+    catalogListeners: new Set(),
+    detailListeners: new Set(),
+    refreshListeners: new Set(),
+  };
 }
+
+function disposePluginsCatalogBucket(bucket: PluginsCatalogBucket): void {
+  bucket.disposed = true;
+  bucket.generation += 1;
+  bucket.inflight = null;
+  bucket.catalog = EMPTY_CATALOG;
+  bucket.detailGeneration += 1;
+  bucket.detailCache.clear();
+  bucket.detailInflight.clear();
+  bucket.marketplaceRefreshCounts.clear();
+  bucket.marketplaceRefreshing = [];
+  bucket.catalogListeners.clear();
+  bucket.detailListeners.clear();
+  bucket.refreshListeners.clear();
+}
+
+const catalogBuckets = createServerBucket<PluginsCatalogBucket>({
+  key: COMMODORE_PLUGINS_RETAIN_KEY,
+  create: createPluginsCatalogBucket,
+  dispose: disposePluginsCatalogBucket,
+});
+
+const activeCatalogListeners = new Set<() => void>();
+const activeDetailListeners = new Set<() => void>();
+const activeRefreshListeners = new Set<() => void>();
+/** 현재 마운트된 카탈로그 수요 수 — 전환·재연결 무효화 뒤 즉시 다시 읽을지 가른다. */
+let liveCatalogDemand = 0;
+
+function resolveCatalogBucket(target?: ServerStore | null): { readonly bucket: PluginsCatalogBucket; readonly server: ServerStore | null } {
+  return catalogBuckets.resolve(target);
+}
+
+function emitKind(bucket: PluginsCatalogBucket, server: ServerStore | null, kind: "catalog" | "detail" | "refresh"): void {
+  if (bucket.disposed) return;
+  const bucketSet = kind === "catalog" ? bucket.catalogListeners : kind === "detail" ? bucket.detailListeners : bucket.refreshListeners;
+  const activeSet = kind === "catalog" ? activeCatalogListeners : kind === "detail" ? activeDetailListeners : activeRefreshListeners;
+  const notified = new Set<() => void>();
+  for (const listener of [...bucketSet]) {
+    notified.add(listener);
+    listener();
+  }
+  if (server === getActiveServer()) {
+    for (const listener of [...activeSet]) {
+      if (!notified.has(listener)) listener();
+    }
+  }
+}
+
+function setCatalogInBucket(bucket: PluginsCatalogBucket, server: ServerStore | null, next: Partial<CatalogState>): void {
+  if (bucket.disposed) return;
+  bucket.catalog = { ...bucket.catalog, ...next };
+  emitKind(bucket, server, "catalog");
+}
+
 function usePluginCatalog(): CatalogState {
-  return useSyncExternalStore(subscribeCatalog, () => catalog, () => catalog);
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => {
+    activeCatalogListeners.add(listener);
+    const bucket = contextServer ? resolveCatalogBucket(contextServer).bucket : null;
+    bucket?.catalogListeners.add(listener);
+    return () => {
+      activeCatalogListeners.delete(listener);
+      bucket?.catalogListeners.delete(listener);
+    };
+  }, [contextServer]);
+  const getSnapshot = useCallback(
+    () => resolveCatalogBucket(contextServer ?? undefined).bucket.catalog,
+    [contextServer],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 const codeOf = (error: unknown): string => (error instanceof Error && /^[a-z_]{1,64}$/.test(error.message) ? error.message : "failed");
 
-function loadPluginCatalog(force = false): Promise<void> {
-  if (inflight) return inflight;
-  if (catalog.view && !force) return Promise.resolve();
-  setCatalog({ loading: true });
-  inflight = postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {})
-    .then((view) => setCatalog({ view, loading: false, error: null }), (error) => setCatalog({ loading: false, error: codeOf(error) }))
-    .finally(() => { inflight = null; });
-  return inflight;
+function loadPluginCatalog(force = false, targetServer?: ServerStore | null): Promise<void> {
+  const { bucket, server } = resolveCatalogBucket(targetServer);
+  if (bucket.disposed) return Promise.resolve();
+  if (bucket.inflight && !force) return bucket.inflight;
+  if (bucket.catalog.view && !force) return Promise.resolve();
+  const generation = ++bucket.generation;
+  setCatalogInBucket(bucket, server, { loading: true });
+  const pending = postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {})
+    .then(
+      (view) => {
+        if (bucket.disposed || generation !== bucket.generation) return;
+        setCatalogInBucket(bucket, server, { view, loading: false, error: null });
+      },
+      (error) => {
+        if (bucket.disposed || generation !== bucket.generation) return;
+        setCatalogInBucket(bucket, server, { loading: false, error: codeOf(error) });
+      },
+    )
+    .finally(() => {
+      if (bucket.inflight === pending) bucket.inflight = null;
+    });
+  bucket.inflight = pending;
+  return pending;
 }
 async function applyCatalog(path: string, body: Record<string, unknown>): Promise<void> {
+  const { bucket, server } = resolveCatalogBucket();
   const view = await postCommodorePlugins<PluginCatalogView>(path, body);
-  invalidatePluginDetails();
-  setCatalog({ view, error: null });
+  if (bucket.disposed) return;
+  invalidatePluginDetailsInBucket(bucket, server);
+  setCatalogInBucket(bucket, server, { view, error: null });
 }
 /**
  * 마켓플레이스 갱신 진행 — 이름이 없으면 전부. 서버는 CLI 가 끝난 뒤에야 최종 등록부를 돌려줘서 요청이 도는
  * 동안에는 등록부 상태가 바뀌지 않으므로, 비행 중 표시는 이 상태로 쥐고 응답·실패 뒤에 놓는다. 같은 자리에서
- * 거듭 누르면 요청이 겹치므로 비행 수를 세어 마지막 응답 뒤에야 놓는다. 목록·폰 상세·팔레트 머리 글리프가
- * 같은 비행을 보도록 모듈에 둔다. 카드의 고리와 「받는 중…」은 이 목록을 그대로 읽는다.
+ * 거듭 누르면 요청이 겹치므로 비행 수를 세어 마지막 응답 뒤에야 놓는다.
  */
-const marketplaceRefreshCounts = new Map<string, number>();
-let marketplaceRefreshing: readonly string[] = [];
-const marketplaceRefreshListeners = new Set<() => void>();
-function publishMarketplaceRefresh(): void {
-  marketplaceRefreshing = [...marketplaceRefreshCounts.keys()];
-  for (const listener of marketplaceRefreshListeners) listener();
-}
-function subscribeMarketplaceRefresh(listener: () => void): () => void {
-  marketplaceRefreshListeners.add(listener);
-  return () => { marketplaceRefreshListeners.delete(listener); };
+function publishMarketplaceRefresh(bucket: PluginsCatalogBucket, server: ServerStore | null): void {
+  if (bucket.disposed) return;
+  bucket.marketplaceRefreshing = [...bucket.marketplaceRefreshCounts.keys()];
+  emitKind(bucket, server, "refresh");
 }
 function useMarketplaceRefreshing(): readonly string[] {
-  return useSyncExternalStore(subscribeMarketplaceRefresh, () => marketplaceRefreshing, () => marketplaceRefreshing);
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => {
+    activeRefreshListeners.add(listener);
+    const bucket = contextServer ? resolveCatalogBucket(contextServer).bucket : null;
+    bucket?.refreshListeners.add(listener);
+    return () => {
+      activeRefreshListeners.delete(listener);
+      bucket?.refreshListeners.delete(listener);
+    };
+  }, [contextServer]);
+  const getSnapshot = useCallback(
+    () => resolveCatalogBucket(contextServer ?? undefined).bucket.marketplaceRefreshing,
+    [contextServer],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 function useMarketplaceRefresh() {
   const refreshing = useMarketplaceRefreshing();
   const refresh = async (name?: string): Promise<void> => {
-    const names = name ? [name] : (catalog.view?.marketplaces.map((marketplace) => marketplace.name) ?? []);
-    for (const item of names) marketplaceRefreshCounts.set(item, (marketplaceRefreshCounts.get(item) ?? 0) + 1);
-    publishMarketplaceRefresh();
+    const { bucket, server } = resolveCatalogBucket();
+    const names = name ? [name] : (bucket.catalog.view?.marketplaces.map((marketplace) => marketplace.name) ?? []);
+    for (const item of names) bucket.marketplaceRefreshCounts.set(item, (bucket.marketplaceRefreshCounts.get(item) ?? 0) + 1);
+    publishMarketplaceRefresh(bucket, server);
     try {
       await applyCatalog("/commodore/marketplaces/update", name ? { name } : {});
     } finally {
       for (const item of names) {
-        const left = (marketplaceRefreshCounts.get(item) ?? 1) - 1;
-        if (left <= 0) marketplaceRefreshCounts.delete(item);
-        else marketplaceRefreshCounts.set(item, left);
+        const left = (bucket.marketplaceRefreshCounts.get(item) ?? 1) - 1;
+        if (left <= 0) bucket.marketplaceRefreshCounts.delete(item);
+        else bucket.marketplaceRefreshCounts.set(item, left);
       }
-      publishMarketplaceRefresh();
+      publishMarketplaceRefresh(bucket, server);
     }
   };
   return { refreshing, refresh };
 }
 async function inspectPlugin(pluginId: string): Promise<PluginCatalogEntry> {
+  const { bucket, server } = resolveCatalogBucket();
   const { plugin } = await postCommodorePlugins<{ readonly plugin: PluginCatalogEntry }>("/commodore/plugins/inspect", { pluginId });
-  const view = catalog.view;
-  if (view) setCatalog({ view: { ...view, plugins: view.plugins.map((entry) => (entry.id === plugin.id ? { ...entry, ...plugin } : entry)) } });
+  const view = bucket.catalog.view;
+  if (!bucket.disposed && view) {
+    setCatalogInBucket(bucket, server, { view: { ...view, plugins: view.plugins.map((entry) => (entry.id === plugin.id ? { ...entry, ...plugin } : entry)) } });
+  }
   return plugin;
 }
 
 /**
  * 상세 응답 캐시 — 같은 카드를 다시 열면 구성·README 를 다시 받지 않는다. 목록 항목 자체는 바꾸지 않는다.
- * 마켓을 갱신·추가·제거·켜고 끄면 세대를 올려 비운다. 받는 중 폴링은 세대를 올리지 않아 열려 있는 상세를 비우지 않는다.
- * 세대가 바뀐 뒤에 끝나는 예전 요청은 캐시를 다시 채우지 않는다.
+ * 마켓을 갱신·추가·제거·켜고 끄거나 재연결·전환 신호가 오면 세대를 올려 비운다.
  */
-const detailCache = new Map<string, PluginDetail>();
-const detailInflight = new Map<string, { readonly generation: number; readonly promise: Promise<PluginDetail> }>();
-let detailGeneration = 0;
-const detailGenerationListeners = new Set<() => void>();
-function invalidatePluginDetails(): void {
-  detailGeneration += 1;
-  detailCache.clear();
-  for (const listener of detailGenerationListeners) listener();
+function invalidatePluginDetailsInBucket(bucket: PluginsCatalogBucket, server: ServerStore | null): void {
+  if (bucket.disposed) return;
+  bucket.detailGeneration += 1;
+  bucket.detailCache.clear();
+  bucket.detailInflight.clear();
+  emitKind(bucket, server, "detail");
+}
+function readCachedPluginDetail(pluginId: string): PluginDetail | undefined {
+  return resolveCatalogBucket().bucket.detailCache.get(pluginId);
 }
 function useDetailGeneration(): number {
-  return useSyncExternalStore(
-    (listener) => { detailGenerationListeners.add(listener); return () => { detailGenerationListeners.delete(listener); }; },
-    () => detailGeneration,
-    () => detailGeneration,
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => {
+    activeDetailListeners.add(listener);
+    const bucket = contextServer ? resolveCatalogBucket(contextServer).bucket : null;
+    bucket?.detailListeners.add(listener);
+    return () => {
+      activeDetailListeners.delete(listener);
+      bucket?.detailListeners.delete(listener);
+    };
+  }, [contextServer]);
+  const getSnapshot = useCallback(
+    () => resolveCatalogBucket(contextServer ?? undefined).bucket.detailGeneration,
+    [contextServer],
   );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 function loadPluginDetail(pluginId: string): Promise<PluginDetail> {
-  const generation = detailGeneration;
-  const cached = detailCache.get(pluginId);
+  const { bucket } = resolveCatalogBucket();
+  const generation = bucket.detailGeneration;
+  const cached = bucket.detailCache.get(pluginId);
   if (cached) return Promise.resolve(cached);
-  const pending = detailInflight.get(pluginId);
+  const pending = bucket.detailInflight.get(pluginId);
   if (pending?.generation === generation) return pending.promise;
   const promise = postCommodorePlugins<{ readonly plugin: PluginDetail }>("/commodore/plugins/detail", { pluginId }).then(({ plugin }) => {
-    if (generation === detailGeneration) detailCache.set(pluginId, plugin);
+    if (!bucket.disposed && generation === bucket.detailGeneration) bucket.detailCache.set(pluginId, plugin);
     return plugin;
-  }).finally(() => { if (detailInflight.get(pluginId)?.promise === promise) detailInflight.delete(pluginId); });
-  detailInflight.set(pluginId, { generation, promise });
+  }).finally(() => { if (bucket.detailInflight.get(pluginId)?.promise === promise) bucket.detailInflight.delete(pluginId); });
+  bucket.detailInflight.set(pluginId, { generation, promise });
   return promise;
+}
+
+/** 재연결·활성 서버 전환의 단일 신호로 카탈로그·상세 캐시를 무효화하고, 열린 수요가 있으면 다시 읽는다. */
+export function installCommodorePluginCatalog(events: ClientConsoleEventsCapability): () => void {
+  const offReconnect = events.onReconnect?.(() => {
+    const { bucket, server } = resolveCatalogBucket();
+    if (bucket.disposed) return;
+    bucket.generation += 1;
+    bucket.inflight = null;
+    invalidatePluginDetailsInBucket(bucket, server);
+    if (liveCatalogDemand > 0 && (server === null || server.connection.status.get() === "open")) {
+      emitKind(bucket, server, "catalog");
+      void loadPluginCatalog(true, server);
+      return;
+    }
+    bucket.catalog = EMPTY_CATALOG;
+    emitKind(bucket, server, "catalog");
+  });
+  return () => { offReconnect?.(); };
 }
 
 /** 등록부를 읽고, 받는 중인 마켓플레이스가 있는 동안에는 몇 초마다 다시 읽는다(카탈로그에는 사건 채널이 없다). */
 function useLiveCatalog(active: boolean): CatalogState {
   const state = usePluginCatalog();
   const syncing = state.view?.marketplaces.some((marketplace) => marketplace.status === "syncing") ?? false;
-  useEffect(() => { if (active) void loadPluginCatalog(); }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    liveCatalogDemand += 1;
+    void loadPluginCatalog();
+    return () => { liveCatalogDemand = Math.max(0, liveCatalogDemand - 1); };
+  }, [active]);
   useEffect(() => {
     if (!active || !syncing) return;
     const timer = window.setTimeout(() => { void loadPluginCatalog(true); }, SYNC_POLL_MS);
@@ -628,11 +784,12 @@ function MarketplaceAdd({ t }: { readonly t: T }) {
     if (adding || kind === null || kind === "bad") return;
     setState({ kind: "adding" });
     const body = { source: source.trim(), ...(takesRef && ref.trim() ? { ref: ref.trim() } : {}) };
+    const { bucket, server } = resolveCatalogBucket();
     void postCommodorePlugins<{ readonly marketplace: MarketplaceView }>("/commodore/marketplaces/add", body).then(({ marketplace }) => {
       setSource(""); setRef("");
       setState({ kind: "done", name: marketplace.name });
-      invalidatePluginDetails();
-      void loadPluginCatalog(true);
+      invalidatePluginDetailsInBucket(bucket, server);
+      void loadPluginCatalog(true, server);
     }, (error) => setState({ kind: "failed", code: codeOf(error) }));
   };
   const line = adding ? <span className="commodore-plugins-state is-syncing" role="status">{t("commodore.marketplaces.add.adding")}</span>
@@ -947,9 +1104,12 @@ function usePluginUpdates() {
     setTrust(null);
     setUpdates((current) => ({ ...current, [pluginId]: { kind: "updating" } }));
     try {
+      const { bucket, server } = resolveCatalogBucket();
       const { view } = await postCommodorePlugins<{ readonly view: PluginCatalogView }>("/commodore/plugins/update", { pluginId, ...(reviewed ? { trusted: true, version: reviewed.version, runs: reviewed.runs } : {}) });
-      invalidatePluginDetails();
-      setCatalog({ view, error: null });
+      if (!bucket.disposed) {
+        invalidatePluginDetailsInBucket(bucket, server);
+        setCatalogInBucket(bucket, server, { view, error: null });
+      }
       setUpdates((current) => ({ ...current, [pluginId]: { kind: "done" } }));
       return "done";
     } catch (error) {
@@ -1258,7 +1418,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
   useEffect(() => {
     if (!openedId) return;
     const id = openedId;
-    if (detailCache.has(id)) { setDetailLoading(false); setDetailError(null); return; }
+    if (readCachedPluginDetail(id) !== undefined) { setDetailLoading(false); setDetailError(null); return; }
     let cancelled = false;
     setDetailLoading(true);
     setDetailError(null);
@@ -1289,7 +1449,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     scrollTop.current = listRef.current?.scrollTop ?? 0;
     returnFocusId.current = id;
     setDetailError(null);
-    setDetailLoading(!detailCache.has(id));
+    setDetailLoading(readCachedPluginDetail(id) === undefined);
     setOpenedId(id);
   };
   const backToList = () => setOpenedId(null);
@@ -1345,7 +1505,8 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     surfaceRef: dialogRef,
     outsidePolicy: "topmost",
     onDismiss: (reason) => {
-      if (reason === "outside") {
+      // 서버 전환·정지 덮개의 일괄 닫기("blur")에서도 팔레트를 내려 이전 서버 상세가 남지 않게 한다.
+      if (reason === "outside" || reason === "blur") {
         onClose();
         return;
       }
@@ -1368,7 +1529,7 @@ function PluginPalette({ t, phone = false, onClose }: { readonly t: T; readonly 
     restoreFocus: false,
   });
   const opened = openedId ? view?.plugins.find((entry) => entry.id === openedId) ?? (effectiveSet.has(openedId) ? { id: openedId, name: splitPluginId(openedId).plugin, marketplace: splitPluginId(openedId).marketplace } : null) : null;
-  const openedDetail = openedId ? detailCache.get(openedId) : undefined;
+  const openedDetail = openedId ? readCachedPluginDetail(openedId) : undefined;
   const renderUpdate = (entry: PluginCatalogEntry, visible: boolean): ReactNode => {
     if (!effectiveSet.has(entry.id)) return null;
     const state = pluginUpdates.updates[entry.id];

@@ -8,7 +8,7 @@ import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import {
   BROWSER_DEFAULT_SURFACE_ID,
   createBrowserPageSurface,
@@ -121,7 +121,9 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   let hasMetaFrame = false;
   let started = false;
   let disposed = false;
+  let fetchGeneration = 0;
   let unsubscribeSse: (() => void) | null = null;
+  let unsubscribeReconnect: (() => void) | null = null;
   let subscribedPages: PageSlot | null = null;
   let unsubscribePresentation: (() => void) | null = null;
   let lastPresentation: PagePresentationState = "none";
@@ -161,7 +163,20 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     if (disposed || getActiveServer()?.id !== server.id) return;
     const frame = payload as { browserId?: unknown; driving?: unknown; tabs?: unknown } | null;
     if (!frame || frame.browserId !== BROWSER_GLOBAL_ID) return;
+    fetchGeneration += 1;
     applyMeta(readMeta(frame));
+  };
+
+  const refreshState = (initialOnly: boolean) => {
+    if (disposed || server.connection.status.get() !== "open") return;
+    const generation = ++fetchGeneration;
+    void server.request(`${endpoint}/state`).then(async (response) => {
+      if (disposed || generation !== fetchGeneration || !response.ok) return;
+      if (initialOnly && hasMetaFrame) return;
+      const body = await response.json() as { driving?: unknown; tabs?: unknown };
+      if (disposed || generation !== fetchGeneration) return;
+      applyMeta(readMeta(body));
+    }).catch(() => undefined);
   };
 
   const store: ServerBrowserSurfaceStore = {
@@ -179,11 +194,12 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
       if (started || disposed) return;
       started = true;
       unsubscribeSse = subscribeConsoleChannel(BROWSER_STATE_EVENT, receive);
-      void server.request(`${endpoint}/state`).then(async (response) => {
-        if (disposed || !response.ok || hasMetaFrame) return;
-        const body = await response.json() as { driving?: unknown; tabs?: unknown };
-        applyMeta(readMeta(body));
-      }).catch(() => undefined);
+      // 비활성 중 놓친 브라우저 상태를 재연결·전환 단일 신호로 다시 읽는다.
+      unsubscribeReconnect = subscribeConsoleReconnect(() => {
+        if (disposed || getActiveServer()?.id !== server.id) return;
+        refreshState(false);
+      });
+      refreshState(true);
     },
     syncPresentationSubscription(pages: PageSlot | null) {
       if (disposed || pages === subscribedPages) return;
@@ -206,8 +222,11 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     },
     dispose() {
       disposed = true;
+      fetchGeneration += 1;
       unsubscribeSse?.();
       unsubscribeSse = null;
+      unsubscribeReconnect?.();
+      unsubscribeReconnect = null;
       unsubscribePresentation?.();
       unsubscribePresentation = null;
       subscribedPages = null;

@@ -9,6 +9,7 @@ import { parseConsoleLifecycleWait, type ConsoleLifecycleWait } from "@fleet-con
 
 import { ApiError, ConsoleUpdateApplyFailure } from "../../../core/client/src/integration/api.js";
 import { hasConsoleVersionDrifted } from "../../../core/client/src/integration/console-version.js";
+import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import type {
   ConsoleUpdateApplyAcceptedResponse,
   ConsoleUpdateApplyFailureProgress,
@@ -533,6 +534,59 @@ function createServerUpdateStore(server: ServerStore): ServerUpdateStore {
     setStore(IDLE_SNAPSHOT);
   };
 
+  const hydrateUpdateProgress = (): void => {
+    if (disposed) return;
+    const resumed = readSessionValue(WATCH_KEY);
+    if (resumed !== null) {
+      // 이 문서를 받았다는 것은 서버가 닿는다는 뜻이다. 앞선 문서가 끊김을 겪었다면 지금이
+      // 곧 재연결이다 — 버전이 바뀌어 다시 받은 문서가 이 경우다.
+      const resumedStage = readSessionValue(STAGE_KEY);
+      const disconnected = resumedStage !== null && resumedStage !== "stopping";
+      reloadedAfterDisconnect = disconnected;
+      if (disconnected) writeSessionValue(STAGE_KEY, "reconnecting");
+      setStore({ ...store, watching: true, stage: disconnected ? "reconnecting" : "stopping" });
+      schedulePoll(0);
+      return;
+    }
+    const generation = watchGeneration;
+    void (async () => {
+      let progress: ConsoleUpdateProgress | null = null;
+      try {
+        progress = await fetchProgressOnServer(server);
+      } catch {
+        return;
+      }
+      if (disposed || generation !== watchGeneration || progress.state === "idle") return;
+      // 이 탭은 업데이트를 시작시키지 않았지만, 서버는 지금 갈아 끼워지는 중이다. 정상 화면을
+      // 내주면 곧 사라질 콘솔을 멀쩡한 것처럼 보여주게 된다 — 지금 붙어서 함께 지켜본다.
+      if (progress.state === "running") {
+        adoptRunningProgress(progress);
+        return;
+      }
+      if (progress.startedAt && readLocalValue(SEEN_KEY) === progress.startedAt) return;
+      if (progress.state === "completed") {
+        rememberSeen(progress);
+        return;
+      }
+      setStore({
+        ...store,
+        watching: false,
+        progress,
+        outcome: "failed",
+        delegated: false,
+        targetVersion: progress.targetVersion ?? null,
+      });
+    })();
+  };
+
+  // 최초 부팅 훅은 서버당 1회만 돌므로, 비활성 중 시작된 업데이트는 재연결·전환 단일 신호로 다시 확인한다.
+  const unsubscribeReconnect = subscribeConsoleReconnect(() => {
+    if (disposed || server !== getActiveServer()) return;
+    if (server.connection.status.get() !== "open") return;
+    if (store.watching || store.preparing !== null) return;
+    hydrateUpdateProgress();
+  });
+
   return {
     getSnapshot: () => store,
     subscribe(listener: Listener): () => void {
@@ -579,55 +633,13 @@ function createServerUpdateStore(server: ServerStore): ServerUpdateStore {
       stopWatching();
       setStore(IDLE_SNAPSHOT);
     },
-    hydrateUpdateProgress(): void {
-      if (disposed) return;
-      const resumed = readSessionValue(WATCH_KEY);
-      if (resumed !== null) {
-        // 이 문서를 받았다는 것은 서버가 닿는다는 뜻이다. 앞선 문서가 끊김을 겪었다면 지금이
-        // 곧 재연결이다 — 버전이 바뀌어 다시 받은 문서가 이 경우다.
-        const resumedStage = readSessionValue(STAGE_KEY);
-        const disconnected = resumedStage !== null && resumedStage !== "stopping";
-        reloadedAfterDisconnect = disconnected;
-        if (disconnected) writeSessionValue(STAGE_KEY, "reconnecting");
-        setStore({ ...store, watching: true, stage: disconnected ? "reconnecting" : "stopping" });
-        schedulePoll(0);
-        return;
-      }
-      const generation = watchGeneration;
-      void (async () => {
-        let progress: ConsoleUpdateProgress | null = null;
-        try {
-          progress = await fetchProgressOnServer(server);
-        } catch {
-          return;
-        }
-        if (disposed || generation !== watchGeneration || progress.state === "idle") return;
-        // 이 탭은 업데이트를 시작시키지 않았지만, 서버는 지금 갈아 끼워지는 중이다. 정상 화면을
-        // 내주면 곧 사라질 콘솔을 멀쩡한 것처럼 보여주게 된다 — 지금 붙어서 함께 지켜본다.
-        if (progress.state === "running") {
-          adoptRunningProgress(progress);
-          return;
-        }
-        if (progress.startedAt && readLocalValue(SEEN_KEY) === progress.startedAt) return;
-        if (progress.state === "completed") {
-          rememberSeen(progress);
-          return;
-        }
-        setStore({
-          ...store,
-          watching: false,
-          progress,
-          outcome: "failed",
-          delegated: false,
-          targetVersion: progress.targetVersion ?? null,
-        });
-      })();
-    },
+    hydrateUpdateProgress,
     dispose(): void {
       if (disposed) return;
       disposed = true;
       watchGeneration += 1;
       silentSince = null;
+      unsubscribeReconnect();
       if (pollTimer !== null) {
         clearTimeout(pollTimer);
         pollTimer = null;

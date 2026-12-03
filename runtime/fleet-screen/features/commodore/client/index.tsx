@@ -7,7 +7,7 @@ import type { CommodoreClientHost, CommodoreClientSnapshot } from "../shared/con
 import type { PaneDescriptor } from "../../workspace/shared/pane.js";
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 import { commodoreInboxSection } from "./commodore-inbox-section.js";
-import { GlobalPluginsHost, GlobalPluginsEntry } from "./commodore-plugins.js";
+import { GlobalPluginsHost, GlobalPluginsEntry, installCommodorePluginCatalog } from "./commodore-plugins.js";
 import { installGlobalPlugins } from "./global-plugins.js";
 import { COMMODORE_MOBILE_PANE, commodoreDestinationTrailing, MobileCommodore, PennantIcon } from "./commodore-mobile.js";
 import { commodoreTheaterContribution } from "./commodore-header.js";
@@ -91,11 +91,12 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
       const offState = installCommodoreState(ctx);
       const offList = installCommodoreList(ctx.consoleEvents);
       const offGlobalPlugins = installGlobalPlugins(ctx.consoleEvents);
+      const offPluginCatalog = installCommodorePluginCatalog(ctx.consoleEvents);
       const offConversation = connectCommodoreConversation(ctx.conversation, ctx.theaterInbox);
       const offContextRail = registerCommodoreContextRail();
       const offTaskforces = installTaskforces(ctx);
       const offTaskforceConversation = connectTaskforceConversation(ctx.conversation);
-      return () => { offRemoved(); offContextRail(); offTaskforceConversation(); offTaskforces(); offConversation(); offGlobalPlugins(); offList(); offState(); offBoard(); snapshots.clear(); };
+      return () => { offRemoved(); offContextRail(); offTaskforceConversation(); offTaskforces(); offConversation(); offPluginCatalog(); offGlobalPlugins(); offList(); offState(); offBoard(); snapshots.clear(); };
 
   };
   const plugin: ClientFeatureDescriptor = {
