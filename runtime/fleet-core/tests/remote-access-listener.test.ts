@@ -701,6 +701,15 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       expect(reclaimed.status).toBe(401);
       expect(JSON.parse(reclaimed.body)).toEqual({ error: "unauthorized", reason: "reclaimed" });
       expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, second)).status).toBe(200);
+      // 회수된 세션은 살아 있지 않으므로 그 쿠키를 싣고 다시 붙어도 이어받지 못한다(계약 7.1의 재사용은 살아 있는 세션만):
+      // 사람이 reopen()으로 다시 붙으면 새 세션이 열리고, 회수된 쿠키는 계속 401이다.
+      const sessionCookieOf = (cookies: string) => cookies.split("; ").find((pair) => pair.startsWith("fleet_console_session_"));
+      const reopenedAfterReclaim = await remoteRequest(fixture, "POST", "/api/v1/join", "{}", current);
+      expect(reopenedAfterReclaim.status).toBe(200);
+      expect(sessionCookieOf(cookiesOf(reopenedAfterReclaim))).toBeDefined();
+      expect(sessionCookieOf(cookiesOf(reopenedAfterReclaim))).not.toBe(sessionCookieOf(current));
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, current)).status).toBe(401);
+      expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookiesOf(reopenedAfterReclaim))).status).toBe(200);
 
       // 재시작은 메모리 사유를 잊어 사유 없는 401이 된다. 페어링은 남고 다시 join할 수 있다.
       const restarted = await restartFixture(fixture);
