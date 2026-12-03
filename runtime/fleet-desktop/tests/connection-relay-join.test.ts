@@ -36,6 +36,12 @@ import {
   type HomeRelayLifecycleEvent,
 } from "../src/connection-relay.js";
 import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
+import {
+  legacyPairingCookieName,
+  migrateLegacyPairingCookies,
+  selectLegacyPairingCookie,
+  type LegacyCookieLike,
+} from "../src/legacy-migration/index.js";
 
 const FP_A = "4E65DB042A0B820A0833F016ADAD49B03D7DB5BC43100696AD023A77B647E325";
 const CERT_A = [
@@ -2454,5 +2460,386 @@ describe("own-screen home shell republisher (main-process signals)", () => {
 
     relay.cancelRelay("home-sse-3");
     await reader3.cancel().catch(() => {});
+  });
+});
+
+describe("legacy remote pairing cookie migration (Admiral 5 checkpoints)", () => {
+  it("migrates only known-hosts pairing cookie bound to its fingerprint, keeps legacy storage read-only, logs zero secrets, and joins without re-pairing", async () => {
+    const PAIR_SECRET = "legacy-pairing-secret-token-xyz987";
+    const SESSION_SECRET = "legacy-session-secret-must-not-migrate";
+    const SIBLING_SECRET = "sibling-port-secret-must-not-migrate";
+    const OTHER_SECRET = "other-cookie-must-not-migrate";
+
+    let receivedJoinCookieHeader: string | undefined;
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        receivedJoinCookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+        const expected = `${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}`;
+        if (receivedJoinCookieHeader === expected) {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=FRESH_SESSION_AFTER_MIGRATION; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "pairing_required" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const dir = makeTempDir();
+    const userDataDir = path.join(dir, "userData");
+    const statePath = path.join(userDataDir, "desktop-connections.json");
+    const cookiesPath = path.join(userDataDir, "desktop-relay-cookies.json");
+    const knownHostsPath = path.join(dir, "console", "remote", "known-hosts.json");
+    fs.mkdirSync(path.dirname(knownHostsPath), { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const mismatchedOrigin = "https://remote-mismatch.local:9443";
+    const knownHostsPayload = `${JSON.stringify({
+      version: 1,
+      hosts: [
+        {
+          id: "known-host-a",
+          label: "Remote A",
+          origin: remoteServer.origin,
+          hostname: "127.0.0.1",
+          port: remoteServer.port,
+          fingerprint: FP_A,
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+        {
+          id: "known-host-mismatch",
+          label: "Remote Mismatch",
+          origin: mismatchedOrigin,
+          hostname: "remote-mismatch.local",
+          port: 9443,
+          fingerprint: FP_A,
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+        {
+          id: "known-host-bad-fp",
+          label: "Bad Fingerprint",
+          origin: "https://remote-badfp.local:9444",
+          hostname: "remote-badfp.local",
+          port: 9444,
+          fingerprint: "not-a-valid-sha256",
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+      ],
+    }, null, 2)}\n`;
+    fs.writeFileSync(knownHostsPath, knownHostsPayload, "utf8");
+
+    const logs: string[] = [];
+    const safeStorageCalls: string[] = [];
+    const fakeSafeStorage: SafeStorageLike = {
+      isEncryptionAvailable: () => {
+        safeStorageCalls.push("isEncryptionAvailable");
+        return true;
+      },
+      encryptString: (plaintext) => {
+        safeStorageCalls.push("encryptString");
+        return Buffer.from(`enc:${plaintext}`, "utf8");
+      },
+      decryptString: (ciphertext) => {
+        safeStorageCalls.push("decryptString");
+        const text = ciphertext.toString("utf8");
+        if (!text.startsWith("enc:")) throw new Error("bad_ciphertext");
+        return text.slice(4);
+      },
+    };
+
+    const registry = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      knownHostsPath,
+      cookieCipher: createSafeStorageCookieCipher(fakeSafeStorage),
+      log: (m) => logs.push(m),
+    });
+    // Simulate that remote-mismatch.local was already re-paired in the new shell with FP_B.
+    registry.upsertRemote({
+      origin: mismatchedOrigin,
+      hostname: "remote-mismatch.local",
+      port: 9443,
+      fingerprint: FP_B,
+      label: "Remote Mismatch",
+      approved: true,
+    });
+
+    const futureEpochSec = Math.floor(Date.now() / 1000) + 86_400;
+    const pastEpochSec = Math.floor(Date.now() / 1000) - 60;
+    const legacyCookiesByOrigin = new Map<string, LegacyCookieLike[]>([
+      [
+        remoteServer.origin,
+        [
+          { name: `fleet_console_session_${remoteServer.port}`, value: SESSION_SECRET, secure: true, hostOnly: true, path: "/", domain: "127.0.0.1" },
+          { name: "fleet_console_pairing_65000", value: SIBLING_SECRET, secure: true, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+          { name: "other_app_cookie", value: OTHER_SECRET, secure: true, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+          // Invalid candidates with same name must be skipped in favor of the valid host-only Secure cookie.
+          { name: legacyPairingCookieName(remoteServer.port), value: "insecure-reject", secure: false, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+          { name: legacyPairingCookieName(remoteServer.port), value: "domain-wildcard-reject", secure: true, hostOnly: false, path: "/", domain: ".127.0.0.1", expirationDate: futureEpochSec },
+          { name: legacyPairingCookieName(remoteServer.port), value: "expired-reject", secure: true, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: pastEpochSec },
+          { name: legacyPairingCookieName(remoteServer.port), value: PAIR_SECRET, secure: true, hostOnly: true, httpOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+        ],
+      ],
+      [
+        mismatchedOrigin,
+        [{ name: "fleet_console_pairing_9443", value: "mismatch-fp-secret", secure: true, hostOnly: true, path: "/", domain: "remote-mismatch.local", expirationDate: futureEpochSec }],
+      ],
+      [
+        "https://unlisted.local:7443",
+        [{ name: "fleet_console_pairing_7443", value: "unlisted-secret", secure: true, hostOnly: true, path: "/", domain: "unlisted.local", expirationDate: futureEpochSec }],
+      ],
+    ]);
+    const legacySnapshotBefore = JSON.stringify([...legacyCookiesByOrigin.entries()]);
+    const queriedOrigins: string[] = [];
+
+    const result = await migrateLegacyPairingCookies({
+      userDataDir,
+      knownHostsPath,
+      registry,
+      readLegacyCookies: async (origin) => {
+        queriedOrigins.push(origin);
+        return legacyCookiesByOrigin.get(origin) ?? [];
+      },
+      log: (m) => logs.push(m),
+    });
+
+    expect(result).toEqual({
+      status: "migrated",
+      inspectedHosts: 1,
+      migratedCount: 1,
+      migratedIds: ["known-host-a"],
+    });
+
+    // Checkpoint 1: ONLY known-host-a was queried; mismatched fingerprint, invalid fingerprint, and unlisted origin were never queried.
+    expect(queriedOrigins).toEqual([remoteServer.origin]);
+    const creds = registry.snapshotRequestCredentials("known-host-a");
+    expect(creds?.cookieHeader).toBe(`${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}`);
+    expect(registry.snapshotRequestCredentials("known-host-mismatch")?.cookieHeader).toBeNull();
+
+    // Direct defense-in-depth checks on importLegacyPairingCookie & selectLegacyPairingCookie.
+    expect(
+      await registry.importLegacyPairingCookie({
+        id: "known-host-mismatch",
+        expectedFingerprint: FP_A,
+        name: "fleet_console_pairing_9443",
+        value: "should-reject-fp",
+        expiresAtMs: null,
+      }),
+    ).toBe(false);
+    expect(
+      await registry.importLegacyPairingCookie({
+        id: "known-host-a",
+        expectedFingerprint: FP_A,
+        name: `fleet_console_session_${remoteServer.port}`,
+        value: SESSION_SECRET,
+        expiresAtMs: null,
+      }),
+    ).toBe(false);
+    expect(
+      selectLegacyPairingCookie(
+        [{ name: "fleet_console_pairing_8443", value: "bad-path", secure: true, hostOnly: true, path: "/sub", domain: "box.local" }],
+        { hostname: "box.local", port: 8443 },
+        Date.now(),
+      ),
+    ).toBeNull();
+
+    // Checkpoint 3: Legacy stores (known-hosts.json & legacy cookies) are completely unmodified.
+    expect(fs.readFileSync(knownHostsPath, "utf8")).toBe(knownHostsPayload);
+    expect(JSON.stringify([...legacyCookiesByOrigin.entries()])).toBe(legacySnapshotBefore);
+
+    // Checkpoint 4: Zero cookie values, origins, hostnames, or fingerprints in logs, marker file, or result.
+    const markerPath = path.join(userDataDir, "desktop-legacy-cookie-migration.json");
+    const markerText = fs.readFileSync(markerPath, "utf8");
+    const combinedAudit = `${logs.join("\n")}\n${markerText}\n${JSON.stringify(result)}`;
+    for (const secret of [
+      PAIR_SECRET,
+      SESSION_SECRET,
+      SIBLING_SECRET,
+      OTHER_SECRET,
+      remoteServer.origin,
+      mismatchedOrigin,
+      "remote-mismatch.local",
+      "unlisted.local",
+      FP_A,
+      FP_B,
+    ]) {
+      expect(combinedAudit).not.toContain(secret);
+    }
+    if (process.platform !== "win32") {
+      expect(fs.statSync(cookiesPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+      expect(fs.statSync(markerPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
+
+    // End-to-end join proof: migrated pairing cookie joins the pinned remote HTTPS server WITHOUT re-pairing.
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      confirmApproval: async () => false, // Must NOT prompt for approval/re-pairing!
+    });
+    expect(await joinExec.join("known-host-a", "open")).toEqual({ kind: "joined", access: "full" });
+    expect(receivedJoinCookieHeader).toBe(`${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}`);
+    expect(registry.snapshotRequestCredentials("known-host-a")?.cookieHeader).toContain("FRESH_SESSION_AFTER_MIGRATION");
+  });
+
+  it("runs only once and never revives a forgotten migrated server or its cookie on subsequent boots while leaving known-hosts.json intact", async () => {
+    const dir = makeTempDir();
+    const userDataDir = path.join(dir, "userData");
+    const statePath = path.join(userDataDir, "desktop-connections.json");
+    const cookiesPath = path.join(userDataDir, "desktop-relay-cookies.json");
+    const knownHostsPath = path.join(dir, "console", "remote", "known-hosts.json");
+    fs.mkdirSync(path.dirname(knownHostsPath), { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const remoteOrigin = "https://studio.example.local:8443";
+    const knownHostsContent = `${JSON.stringify({
+      version: 1,
+      hosts: [
+        {
+          id: "studio-1",
+          label: "Studio",
+          origin: remoteOrigin,
+          hostname: "studio.example.local",
+          port: 8443,
+          fingerprint: FP_A,
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+      ],
+    }, null, 2)}\n`;
+    fs.writeFileSync(knownHostsPath, knownHostsContent, "utf8");
+
+    const futureEpochSec = Math.floor(Date.now() / 1000) + 86_400;
+    let readCalls = 0;
+    const readLegacyCookies = async (): Promise<readonly LegacyCookieLike[]> => {
+      readCalls += 1;
+      return [{ name: "fleet_console_pairing_8443", value: "pair-once-token", secure: true, hostOnly: true, path: "/", domain: "studio.example.local", expirationDate: futureEpochSec }];
+    };
+
+    // Boot 1: migrates once and stores pairing cookie.
+    const reg1 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    const res1 = await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: reg1, readLegacyCookies });
+    expect(res1).toEqual({ status: "migrated", inspectedHosts: 1, migratedCount: 1, migratedIds: ["studio-1"] });
+    expect(readCalls).toBe(1);
+    expect(reg1.snapshotRequestCredentials("studio-1")?.cookieHeader).toBe("fleet_console_pairing_8443=pair-once-token");
+
+    // User forgets the server in the new shell.
+    expect(reg1.forget("studio-1").removed).toBe(true);
+    expect(reg1.get("studio-1")).toBeNull();
+    // Legacy known-hosts.json remains strictly untouched for rollback.
+    expect(fs.readFileSync(knownHostsPath, "utf8")).toBe(knownHostsContent);
+
+    // Boot 2: neither the forgotten server nor its legacy cookie revives, and readLegacyCookies is NOT called.
+    const reg2 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    expect(reg2.findByOrigin(remoteOrigin)).toBeNull();
+    expect(reg2.get("studio-1")).toBeNull();
+    const res2 = await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: reg2, readLegacyCookies });
+    expect(res2).toEqual({ status: "already_completed" });
+    expect(readCalls).toBe(1);
+
+    // If the user later deliberately re-adds the server in the new shell, it persists cleanly across Boot 3.
+    reg2.upsertRemote({
+      origin: remoteOrigin,
+      hostname: "studio.example.local",
+      port: 8443,
+      fingerprint: FP_B,
+      label: "Studio Re-Added",
+      approved: true,
+    });
+    const reg3 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    const reloaded = reg3.findByOrigin(remoteOrigin);
+    expect(reloaded).not.toBeNull();
+    expect(reloaded?.fingerprint).toBe(FP_B);
+    expect(reloaded?.label).toBe("Studio Re-Added");
+  });
+
+  it("never opens legacy cookies or safeStorage when known-hosts.json has no valid remotes, and abandons after 3 failures without leaking error details", async () => {
+    const dir = makeTempDir();
+    const userDataDir = path.join(dir, "userData");
+    const statePath = path.join(userDataDir, "desktop-connections.json");
+    const cookiesPath = path.join(userDataDir, "desktop-relay-cookies.json");
+    const knownHostsPath = path.join(dir, "console", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    let safeStorageCalls = 0;
+    const spySafeStorage: SafeStorageLike = {
+      isEncryptionAvailable: () => { safeStorageCalls += 1; return true; },
+      encryptString: (s) => { safeStorageCalls += 1; return Buffer.from(s, "utf8"); },
+      decryptString: (b) => { safeStorageCalls += 1; return b.toString("utf8"); },
+    };
+    let legacyReadCalls = 0;
+    const spyReadLegacy = async (): Promise<readonly LegacyCookieLike[]> => {
+      legacyReadCalls += 1;
+      return [];
+    };
+
+    // Checkpoint 5a: Absent known-hosts.json -> 0 cookies.get calls, 0 safeStorage calls.
+    const regAbsent = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      knownHostsPath,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    expect(
+      await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regAbsent, readLegacyCookies: spyReadLegacy }),
+    ).toEqual({ status: "no_known_hosts" });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+
+    // Checkpoint 5b: Empty / invalid-only known-hosts.json -> still 0 cookies.get calls, 0 safeStorage calls.
+    fs.mkdirSync(path.dirname(knownHostsPath), { recursive: true });
+    fs.writeFileSync(knownHostsPath, JSON.stringify({
+      version: 1,
+      hosts: [
+        { id: "loopback", label: "Local", origin: "http://127.0.0.1:4173", hostname: "127.0.0.1", port: 4173, fingerprint: FP_A },
+        { id: "nofp", label: "NoFP", origin: "https://nofp.local:8443", hostname: "nofp.local", port: 8443, fingerprint: "" },
+      ],
+    }), "utf8");
+    const regInvalid = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      knownHostsPath,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    expect(
+      await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regInvalid, readLegacyCookies: spyReadLegacy }),
+    ).toEqual({ status: "no_known_hosts" });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+
+    // Failure redaction + abandon after 3 consecutive read failures.
+    fs.writeFileSync(knownHostsPath, JSON.stringify({
+      version: 1,
+      hosts: [
+        { id: "err-host", label: "Err", origin: "https://err.local:8443", hostname: "err.local", port: 8443, fingerprint: FP_A },
+      ],
+    }), "utf8");
+    const regErr = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    const logs: string[] = [];
+    let failCalls = 0;
+    const failingRead = async (): Promise<readonly LegacyCookieLike[]> => {
+      failCalls += 1;
+      throw new Error("OSCrypt failed with RAW_SECRET_IN_ERROR_42");
+    };
+    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
+    expect(failCalls).toBe(3);
+
+    // 4th boot skips immediately without calling readLegacyCookies again.
+    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
+    expect(failCalls).toBe(3);
+    expect(logs.join("\n")).not.toContain("RAW_SECRET_IN_ERROR_42");
+    expect(logs.join("\n")).not.toContain("err.local");
   });
 });

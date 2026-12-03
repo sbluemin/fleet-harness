@@ -76,7 +76,7 @@ import { createConnectionRelay } from "./connection-relay.js";
 import { createConnectionSocketRelay } from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
-import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
+import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
 import { createOwnScreenController, toBridgeAppUpdateState, toBridgeConnectionRecords } from "./own-screen-controller.js";
 import {
@@ -890,12 +890,21 @@ async function boot(): Promise<void> {
   };
   const lifecycle = createDesktopLifecycle(app, async () => {
     const ownScreenDeviceStorage = createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json"));
+    const ownScreenKnownHostsPath = path.join(environment.dataDir, "remote", "known-hosts.json");
     const ownScreenRegistry = createConnectionRegistry({
       statePath: path.join(app.getPath("userData"), "desktop-connections.json"),
       cookiesPath: path.join(app.getPath("userData"), "desktop-relay-cookies.json"),
-      knownHostsPath: path.join(os.homedir(), ".fleet", "console", "remote", "known-hosts.json"),
+      knownHostsPath: ownScreenKnownHostsPath,
       cookieCipher: createSafeStorageCookieCipher(safeStorage),
       pins: remotePins,
+      log: (message) => logger.info(message),
+    });
+    // 옛 셸이 session.defaultSession에 남긴 원격 페어링 쿠키를 한 번만 새 연결 쿠키 저장소로 넘긴다(옛 저장소는 읽기만).
+    await migrateLegacyPairingCookies({
+      userDataDir: app.getPath("userData"),
+      knownHostsPath: ownScreenKnownHostsPath,
+      registry: ownScreenRegistry,
+      readLegacyCookies: (origin) => consoleSession.cookies.get({ url: origin }),
       log: (message) => logger.info(message),
     });
     const ownScreenSession = session.fromPartition(DESKTOP_SCREEN_PARTITION);
