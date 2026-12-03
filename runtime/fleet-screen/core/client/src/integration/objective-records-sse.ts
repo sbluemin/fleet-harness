@@ -1,7 +1,6 @@
 import type { ServerEventStream } from "../../../../slots/index.js";
 import { OBJECTIVE_CLUSTER_CHANGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import type { SessionEndedReason } from "../../../../features/remote-access/client/control-session.js";
 import { getTransitionalServer } from "../runtime/transitional/index.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
@@ -10,8 +9,6 @@ import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./de
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
 import { refreshObjectiveArchive } from "./objective-archive.js";
 import {
-  applyServerControlHolder,
-  applyServerControlReclaimed,
   applyServerGroupRemoved,
   applyServerGroupUpdate,
   applyServerObserverStatus,
@@ -22,7 +19,7 @@ import {
   hydrateServerObjectiveRecords,
   setServerConnectionState,
 } from "./store.js";
-import type { ControlHolder, ObjectiveRecord } from "./types.js";
+import type { ObjectiveRecord } from "./types.js";
 
 /**
  * `/api/v1/objectives/events` 스트림 소비자(`core:sse`, 서버별 `ServerStore.retain` 분리).
@@ -30,7 +27,7 @@ import type { ControlHolder, ObjectiveRecord } from "./types.js";
  * - 각 서버가 자신의 `ServerSseController`를 `ServerStore.retain("core:sse", ...)`에 보관한다.
  * - 스트림은 `store.events("/api/v1/objectives/events")`로 직접 열어, 활성 서버 전환 시 닫지 않고
  *   백그라운드에서 유지하며(연결당 1스트림 예산), 오직 `ServerStore.dispose()`(목록 이탈·언마운트)나
- *   `control:reclaimed`·명시적 `disconnectObjectiveRecordsSse()`에서만 닫는다.
+ *   명시적 `disconnectObjectiveRecordsSse()`에서만 닫는다.
  * - SSE 프레임 배달과 재연결 스냅숏·상태 기록은 전역 묶음(`getTransitionalServer()`)을 거치지 않고
  *   항상 `store` 버킷(`getBucket(store)`)에 명시적으로 기록하며, 활성 화면 구독자 알림만 `store.ts`의
  *   `emitBucket`과 전역 과도기 리스너 계층에서 분리 처리한다.
@@ -138,7 +135,6 @@ function createServerSseController(store: ServerStore): ServerSseController {
     },
 
     connect(options?: { readonly snapshotsAlreadyRefreshed?: boolean; readonly reuseExisting?: boolean }): void {
-      if (readConsoleState().controlReclaimed !== null) return;
       if (options?.reuseExisting === true) {
         if (controller.activeStream !== null) return;
         if (!isServerBootAuthorized(store)) return;
@@ -249,24 +245,6 @@ function createServerSseController(store: ServerStore): ServerSseController {
         try { applyDesktopShellUpdateSnapshot(JSON.parse(raw)); } catch { /* ignore */ }
       });
 
-      // 얇은 경로 조정 #2: 제어권 이벤트 처리는 임무 "원격 접속 화면 교체"까지 유지한다.
-      listen("control:changed", (raw) => {
-        try {
-          const data = JSON.parse(raw) as { readonly holder?: unknown };
-          if (isControlHolderSnapshot(data)) {
-            applyServerControlHolder(store, data.holder);
-          }
-        } catch { /* ignore malformed SSE event */ }
-      });
-
-      listen("control:reclaimed", (raw) => {
-        try {
-          const data = JSON.parse(raw) as { readonly reason?: unknown };
-          if (!isSessionEnded(data)) return;
-          endSessionInController(controller, data.reason);
-        } catch { /* ignore malformed SSE event */ }
-      });
-
       const scheduleDropState = (target: "connecting" | "offline"): void => {
         if (!controller.hasOpenedOnce || readConsoleState().connection !== "live") {
           clearPendingDropTimer(controller);
@@ -348,7 +326,6 @@ function createServerSseController(store: ServerStore): ServerSseController {
     },
 
     reconnectNow(): void {
-      if (readConsoleState().controlReclaimed !== null) return;
       const status = store.connection.status.get();
       if (isHaltedConnectionStatus(status)) return;
 
@@ -373,7 +350,6 @@ function createServerSseController(store: ServerStore): ServerSseController {
     },
 
     refreshObserverStatus(): void {
-      if (readConsoleState().controlReclaimed !== null) return;
       const status = store.connection.status.get();
       if (isHaltedConnectionStatus(status)) return;
       if (!isActive()) return;
@@ -398,7 +374,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
 
     flushPendingActivationRefresh(): void {
       if (!controller.needsSnapshotRefreshOnActivate) return;
-      if (!isServerBootAuthorized(store) || readConsoleState().controlReclaimed !== null) return;
+      if (!isServerBootAuthorized(store)) return;
       controller.needsSnapshotRefreshOnActivate = false;
       refreshSnapshotsAfterReconnect(controller, controller.connectionGeneration);
       controller.refreshObserverStatus();
@@ -450,13 +426,6 @@ function closeActiveStream(controller: ServerSseController): void {
     controller.activeStream = null;
     try { closing.close(); } catch { /* ignore */ }
   }
-}
-
-function endSessionInController(controller: ServerSseController, reason: SessionEndedReason): void {
-  closeActiveStream(controller);
-  controller.connectionGeneration += 1;
-  setServerConnectionState(controller.store, "offline");
-  applyServerControlReclaimed(controller.store, reason);
 }
 
 function refreshSnapshotsAfterReconnect(controller: ServerSseController, generation: number): void {
@@ -598,18 +567,4 @@ export function refreshObserverStatus(targetStore?: ServerStore | null): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isControlHolderSnapshot(value: unknown): value is { readonly holder: ControlHolder | null } {
-  if (!isRecord(value) || Object.keys(value).length !== 1 || !("holder" in value)) return false;
-  if (value.holder === null) return true;
-  if (!isRecord(value.holder) || Object.keys(value.holder).length !== 3) return false;
-  return typeof value.holder.handle === "string"
-    && (value.holder.device === null || typeof value.holder.device === "string")
-    && typeof value.holder.openedAt === "number"
-    && Number.isFinite(value.holder.openedAt);
-}
-
-function isSessionEnded(value: unknown): value is { readonly reason: SessionEndedReason } {
-  return isRecord(value) && (value.reason === "reclaimed" || value.reason === "superseded");
 }

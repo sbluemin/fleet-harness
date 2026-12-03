@@ -112,9 +112,8 @@ export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readon
  * "이 컴퓨터" 목록에 지금 콘솔이 실렸는지(`nearbyCurrent`)로 대신한다.
  */
 export function useStandingAway(): boolean {
-  const state = useConsoleState();
   const activeStore = useOptionalActiveServerStore();
-  return state.controlHolder === null && activeStore?.kind === "remote";
+  return activeStore?.kind === "remote";
 }
 
 /** 루프백 콘솔만 이 창이 주소 그대로 열 수 있다 — 다른 기계의 127.0.0.1은 여기서 우리 기계다. */

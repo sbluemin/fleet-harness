@@ -1350,8 +1350,6 @@ describe("Console core design contract", () => {
     for (const selector of [
       ".whatsnew-card",
       ".commissioning-card",
-      ".control-curtain-card",
-      ".control-reclaimed-card",
       ".directory-browser-card",
       ".add-host-card",
     ]) paintsPopoverFace(components, selector, "--dialog-face");
@@ -1359,6 +1357,10 @@ describe("Console core design contract", () => {
     expect(layout).not.toContain(".command-band-menu");
     // Activity Rail의 설정 메뉴는 해체됐다 — 레일에는 포털 팝업 재질이 더는 없다.
     expect(source("styles/rail.css")).not.toContain(".right-rail-menu");
+    // 원격 제어 커튼·반납 막대·종료 안내는 계약 v0.46 §8로 퇴역했다.
+    expect(components).not.toContain(".control-curtain");
+    expect(components).not.toContain(".control-bar");
+    expect(components).not.toContain(".control-reclaimed");
   });
 
   it("pins one popover size grammar and outline-free keyboard focus", () => {
@@ -2287,7 +2289,7 @@ describe("Console core design contract", () => {
     expect(dialog).toContain("settings.remote.hosts.addPlaceholder");
     expect(dialog).toContain("addRemoteHost");
 
-    // 포털이 아니면 팝업이 자기 자신을 inert로 만든다(control-curtain과 같은 계약).
+    // 포털이 아니면 팝업이 자기 자신을 inert로 만든다.
     expect(dialog).toContain("createPortal");
     expect(dialog).toContain('aria-modal="true"');
     expect(dialog).toContain("shell.inert = true");

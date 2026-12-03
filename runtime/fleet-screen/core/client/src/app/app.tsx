@@ -7,7 +7,6 @@ import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
 import { fetchGroups, fetchObjectiveRecords, restoreDeletion, type DeferredDeletionReceipt } from "../integration/api.js";
 import { afterBootLane, bootLanePending, openBootLane, startBootSnapshots } from "../integration/boot-schedule.js";
 import { CommissioningOverlay } from "../chrome/components/commissioning-overlay.js";
-import { ControlBar, ControlCurtain, ControlReclaimedNotice } from "../../../../features/remote-access/client/control-handover.js";
 import { KeyboardShortcutsDialog, isKeyboardShortcutsModalOpen } from "../chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../integration/shortcut-bindings.js";
 import { ObjectiveSearch } from "../chrome/components/objective-search.js";
@@ -131,11 +130,7 @@ export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
     if (taskforceBubbleColor) root.dataset.taskforceBubbleColor = "on";
     else delete root.dataset.taskforceBubbleColor;
   }, [taskforceBubbleColor]);
-  const state = useConsoleState();
-  // 종료 안내는 같은 문서에 남기되 활성 화면 전체를 내려 WS·플러그인·폴링과 단축키를 정리한다.
-  return state.controlReclaimed === null
-    ? <ConnectedApp managed={managed} connectionId={connectionId} stopOverlayOpen={stopOverlayOpen} />
-    : <ControlReclaimedNotice />;
+  return <ConnectedApp managed={managed} connectionId={connectionId} stopOverlayOpen={stopOverlayOpen} />;
 }
 
 function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppProps) {
@@ -645,7 +640,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           <span>{t("chrome.runtime.degraded")}</span>
         </div>
       ) : null}
-      <ControlBar />
     </div>
   );
 
@@ -673,7 +667,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
                 도구를 오른쪽 패널 머리의 글자 탭으로 든다(features/workspace/client/conversation). 모바일 셸은 자기 머리와 탭 막대를 쓴다.
                 `/`·`/settings`처럼 /objectives로 갈아 끼우는 주소도 그 한 프레임 동안 빈 셸만 보인다. */}
             <FloatingWidgetLayer />
-            {/* 흐름 바(연결·저하 배너, 업데이트 결과 바, 제어 반납 바)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
+            {/* 흐름 바(연결·저하 배너, 업데이트 결과 바)는 전부 이 한 자리에 모은다. 모바일 배치는 같은 자리를
                 상단 막대 아래에 놓는다. 상자는 만들지 않는다(display: contents). */}
             {mobileLayout ? null : shellBars}
             {(() => {
@@ -713,7 +707,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
             {mobileLayout ? null : <CommissioningOverlay state={state} />}
             <FleetAtAGlanceHost />
             <FeatureCardsHost />
-            <ControlCurtain />
             {stopOverlayOpen ? null : (
               <ToastHost>
                 <CommodoreDeletionHost key={`deletion:${activeServerKey}`} />
