@@ -117,22 +117,67 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 0;
+  width: 100%;
+  min-width: 0;
   height: var(--fc-strip);
-  padding: 0 var(--space-2);
+  padding: 0;
+  overflow: hidden;
   background: var(--fc-chrome-toolbar);
   border-bottom: 1px solid var(--fc-chrome-divider);
   -webkit-app-region: drag;
 }
 
-.fc-strip > * {
+.fc-strip > .fc-pad {
+  flex: 0 0 auto;
+  height: 100%;
+  -webkit-app-region: drag;
+}
+
+.fc-strip-main {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  -webkit-app-region: drag;
+}
+
+.fc-strip-main > * {
   -webkit-app-region: no-drag;
 }
 
-.fc-strip > .fc-pad {
-  flex: none;
-  height: 100%;
-  -webkit-app-region: drag;
+.fc-strip-main[data-density="compact"] {
+  gap: 2px;
+  padding: 0 6px;
+}
+
+.fc-strip-main[data-density="compact"] > .fc-icon {
+  width: 28px;
+}
+
+.fc-strip-main[data-density="compact"] > .fc-url {
+  min-width: 72px;
+}
+
+.fc-strip-main[data-density="tight"] {
+  gap: 2px;
+  padding: 0 4px;
+}
+
+.fc-strip-main[data-density="tight"] > .fc-icon {
+  width: 26px;
+}
+
+.fc-strip-main[data-density="tight"] > .fc-url {
+  min-width: 56px;
+}
+
+.fc-strip-main[data-url-shrink="true"] > .fc-url {
+  min-width: 0;
 }
 
 .fc-icon {
@@ -277,17 +322,34 @@
 }
 
 @container (max-width: 360px) {
-  .fc-strip {
+  .fc-strip-main[data-density="normal"] {
     gap: 2px;
     padding: 0 6px;
   }
-  .fc-strip > .fc-icon {
+  .fc-strip-main[data-density="normal"] > .fc-icon {
     width: 28px;
   }
 }
 
 .fc-more-button {
+  position: relative;
   border-radius: var(--radius-pill);
+}
+
+.fc-more-button.is-elsewhere::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--agent-control-badge);
+  box-shadow: 0 0 0 1.5px var(--fc-chrome-toolbar);
+}
+
+.fc-more-button.is-attention::after {
+  background: var(--aurora);
 }
 
 .fc-more-button.is-open {
@@ -323,12 +385,13 @@
 /* ---- Execution host chip ---- */
 
 .fc-view-mark {
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  max-width: 46%;
+  max-width: 40%;
+  overflow: hidden;
   padding-inline: var(--space-1);
   font-size: var(--t-xs);
   white-space: nowrap;
@@ -824,6 +887,10 @@
 
 .fc-rail.is-horizontal > .fc-pad-lead {
   order: -1;
+}
+
+.fc-rail.is-horizontal > .fc-pad-lead[data-empty="true"] {
+  display: none;
 }
 
 .fc-rail.is-horizontal > .fc-pad-tail {

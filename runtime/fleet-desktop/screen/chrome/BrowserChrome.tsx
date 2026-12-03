@@ -9,6 +9,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,7 +28,7 @@ import type {
 } from "../../bridge/chrome.js";
 import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
 import { createChromeTranslator } from "./messages.js";
-import { activeTabOf, isAgentLocked, isChromeViewLocked } from "./model.js";
+import { activeTabOf, deriveAddressBarOverflowLayout, isAgentLocked, isChromeViewLocked } from "./model.js";
 import { PageArea } from "./PageArea.js";
 import {
   AnnotateOverlay,
@@ -123,6 +124,7 @@ function BrowserChromeInner({
     readonly noticeText: string | null;
     readonly info: ChromeInfoNotice | null;
   } | null>(null);
+  const [stripWidthPx, setStripWidthPx] = useState<number | null>(null);
 
   const chromeRootRef = useRef<HTMLDivElement | null>(null);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -383,6 +385,49 @@ function BrowserChromeInner({
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const agentLocked = isAgentLocked(state);
 
+  // Measure the address strip width so narrow panes/windows collapse secondary buttons into `⋮`
+  // before any control can invade the native leading/trailing title-bar cutout spacers.
+  useLayoutEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const measure = (): void => {
+      const rectWidth = el.getBoundingClientRect().width;
+      const measured = rectWidth > 0 ? rectWidth : el.clientWidth;
+      const next = measured > 0 ? Math.round(measured) : null;
+      setStripWidthPx((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    const win = el.ownerDocument.defaultView;
+    win?.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      win?.removeEventListener("resize", measure);
+    };
+  }, [horizontal]);
+
+  const addressBarOverflow = useMemo(
+    () =>
+      deriveAddressBarOverflowLayout({
+        stripWidthPx,
+        leadingPx: horizontal ? 0 : state.leading,
+        trailingPx: horizontal ? 0 : state.trailing,
+        showNav: !viewLocked,
+        showClose: state.mode === "pane" || viewing,
+        showViewMark: viewing,
+      }),
+    [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, state.mode, viewing],
+  );
+
+  const handleToggleDetach = useCallback(() => {
+    if (state.mode === "window") {
+      void actions.reattach({ surface: state.surface });
+    } else {
+      void actions.detach({ surface: state.surface });
+    }
+  }, [actions, state.mode, state.surface]);
+
   // Determine active surface card according to legacy bar.ts priority:
   // popover/local modal > local password prompt > local password picker > page dialog > remote cards.
   const hasInteractiveOverlay = activePopover !== null || activeModal !== null;
@@ -595,6 +640,7 @@ function BrowserChromeInner({
             selectedSuggestionIndex={selectedSuggestionIndex}
             onSelectedSuggestionChange={setSelectedSuggestionIndex}
             submitApiRef={submitApiRef}
+            overflow={addressBarOverflow}
           />
           <PageArea
             state={state}
@@ -620,6 +666,7 @@ function BrowserChromeInner({
             selectedSuggestionIndex={selectedSuggestionIndex}
             onSelectedSuggestionChange={setSelectedSuggestionIndex}
             submitApiRef={submitApiRef}
+            overflow={addressBarOverflow}
           />
           <div className="fc-chrome-body">
             <TabStrip
@@ -681,7 +728,7 @@ function BrowserChromeInner({
           actions={actions}
           surfaceRect={surfaceRect}
           stripRect={stripRect}
-          returnFocusTo={spacesButtonRef}
+          returnFocusTo={addressBarOverflow.collapseSpaces ? moreButtonRef : spacesButtonRef}
           onClose={closePopover}
         />
       )}
@@ -707,7 +754,10 @@ function BrowserChromeInner({
           actions={actions}
           stripRect={stripRect}
           returnFocusTo={moreButtonRef}
+          overflow={addressBarOverflow}
           onClose={closePopover}
+          onOpenSpaces={() => handlePopoverChange({ kind: "spaces" })}
+          onToggleDetach={handleToggleDetach}
           onAttachScreenshot={handleAttachScreenshot}
           onOpenAnnotate={() => handleModalChange({ kind: "annotate" })}
           onChooseProfile={handleChooseProfile}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   CHROME_BRIDGE_ACTIONS,
@@ -315,6 +315,85 @@ describe("Detached browser window entry (browser-window.html)", () => {
       await act(async () => {
         handle.unmount();
       });
+      expect(rafCtrl.pendingCount()).toBe(0);
+    }
+  });
+
+  it("keeps detached-window controls strictly before the Windows trailing cutout at narrow width and routes collapsed reattach through MoreMenu", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const surface = { connectionId: "home", surfaceId: "global" };
+    const fake = createMemoryDetachedBrowserWindowBridge({
+      platform: "win32",
+      surface,
+      locale: "en",
+      theme: "dark",
+      titleBar: {
+        cutouts: {
+          bandHeight: 52,
+          leading: null,
+          trailing: { width: 138, height: 52 },
+        },
+      },
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const rafCtrl = createManualRafController();
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("fc-strip")) {
+        return {
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          width: 356,
+          height: 52,
+          right: 356,
+          bottom: 52,
+          toJSON: () => ({}),
+        };
+      }
+      return origGetRect.call(this);
+    });
+
+    let handle!: ReturnType<typeof mountDetachedBrowserWindow>;
+    try {
+      await act(async () => {
+        handle = mountDetachedBrowserWindow(host, fake.bridge, {
+          requestAnimationFrame: rafCtrl.requestAnimationFrame,
+          cancelAnimationFrame: rafCtrl.cancelAnimationFrame,
+        });
+      });
+
+      const pads = Array.from(host.querySelectorAll(".fc-strip > .fc-pad")) as HTMLElement[];
+      expect(pads[0]?.style.width).toBe("0px");
+      expect(pads[1]?.style.width).toBe("138px");
+
+      // At 356px width with 138px trailing cutout (218px usable), reattach (↙) & spaces (🏠) collapse into ⋮.
+      expect(host.querySelector(".fc-detach")).toBeNull();
+      expect(host.querySelector(".fc-spaces-button")).toBeNull();
+      const moreBtn = host.querySelector<HTMLButtonElement>(".fc-more-button");
+      expect(moreBtn).not.toBeNull();
+
+      await act(async () => {
+        moreBtn!.click();
+      });
+      const overflowReattach = document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="detach"]');
+      expect(overflowReattach).not.toBeNull();
+      expect(overflowReattach!.textContent).toContain("Return to the main window");
+
+      await act(async () => {
+        overflowReattach!.click();
+      });
+      expect(fake.calls.some((c) => c.action === "chrome.reattach")).toBe(true);
+      expect(fake.calls.some((c) => c.action === "chrome.detach")).toBe(false);
+    } finally {
+      rectSpy.mockRestore();
+      await act(async () => {
+        handle?.unmount();
+      });
+      host.remove();
       expect(rafCtrl.pendingCount()).toBe(0);
     }
   });
