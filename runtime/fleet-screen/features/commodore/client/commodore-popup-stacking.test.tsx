@@ -480,6 +480,7 @@ const MOBILE_SHEET_STACKING_CSS = [
   readFileSync(resolve(STYLES_DIR, "layout.css"), "utf8"),
   readFileSync(resolve(STYLES_DIR, "components.css"), "utf8"),
   readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8"),
+  readFileSync(resolve(import.meta.dirname, "../../objectives/client/result-window.css"), "utf8"),
   readFileSync(resolve(import.meta.dirname, "taskforce/taskforce.css"), "utf8"),
 ].join("\n");
 
@@ -487,10 +488,11 @@ function resolveComputedZIndex(el: Element): number {
   const raw = getComputedStyle(el).zIndex.trim();
   const direct = Number(raw);
   if (Number.isFinite(direct)) return direct;
-  // jsdom keeps CSS custom properties inside `calc(var(--z-overlay) + N)` verbatim; resolve against theme tokens.
+  // jsdom keeps CSS custom properties inside `var(...)` / `calc(...)` verbatim; resolve against theme/layout tokens.
   const vars: Record<string, number> = {
     "--z-overlay": 100,
     "--z-select-popover": 40,
+    "--z-floating": 60,
     "--z-lightbox": 104,
   };
   const substituted = raw.replace(/var\((--[a-z0-9-]+)(?:\s*,\s*([^)]+))?\)/gi, (_m, name: string, fallback?: string) => {
@@ -890,10 +892,40 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       const tfScreen = host.shell.querySelector<HTMLElement>(".taskforce-mobile-screen");
       expect(tfScreen).not.toBeNull();
       const tfScreenZ = resolveComputedZIndex(tfScreen!);
-      // Mobile layer ladder: frame (1..2) < taskforce-mobile-screen (40) < menu (44..45) < toast (47) < banner (48) < MobileSheet (50..51).
-      expect(tfScreenZ).toBe(40);
+      const popupRootZ = resolveComputedZIndex(host.popupRoot);
 
-      // 1a. Header MobileContextRail sheet mounts in console-area-popup-root above .taskforce-mobile-screen.
+      // Probe in-shell peers from real CSS: request banner (48), floating widget (60), mobile result window (70) < taskforce screen (89) < popup root (92) < update screen (95).
+      const probeBanner = document.createElement("div");
+      probeBanner.className = "mobile-request-banner";
+      const probeFloating = document.createElement("div");
+      probeFloating.className = "floating-widget-layer";
+      const probeResult = document.createElement("div");
+      probeResult.className = "objectives-result-window is-mobile";
+      const probeUpdate = document.createElement("div");
+      probeUpdate.className = "mobile-update-screen";
+      host.shell.append(probeBanner, probeFloating, probeResult, probeUpdate);
+      const bannerZ = resolveComputedZIndex(probeBanner);
+      const floatingZ = resolveComputedZIndex(probeFloating);
+      const mobileResultZ = resolveComputedZIndex(probeResult);
+      const updateScreenZ = resolveComputedZIndex(probeUpdate);
+      probeBanner.remove();
+      probeFloating.remove();
+      probeResult.remove();
+      probeUpdate.remove();
+
+      expect(bannerZ).toBe(48);
+      expect(floatingZ).toBe(60);
+      expect(mobileResultZ).toBe(70);
+      expect(tfScreenZ).toBe(89);
+      expect(popupRootZ).toBe(92);
+      expect(updateScreenZ).toBe(95);
+      expect(bannerZ).toBeLessThan(tfScreenZ);
+      expect(floatingZ).toBeLessThan(tfScreenZ);
+      expect(mobileResultZ).toBeLessThan(tfScreenZ);
+      expect(tfScreenZ).toBeLessThan(popupRootZ);
+      expect(popupRootZ).toBeLessThan(updateScreenZ);
+
+      // 1a. Header MobileContextRail sheet mounts in console-area-popup-root (z 92 > 89) above .taskforce-mobile-screen.
       const railChip = tfScreen!.querySelector<HTMLButtonElement>(".context-rail-hchip.is-mobile");
       expect(railChip).not.toBeNull();
       act(() => { railChip!.click(); });
@@ -905,12 +937,12 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       expect(host.shell.querySelector(".mobile-sheet")).toBeNull();
       expect(resolveComputedZIndex(railScrim!)).toBe(50);
       expect(resolveComputedZIndex(railSheet!)).toBe(51);
-      expect(resolveComputedZIndex(railSheet!)).toBeGreaterThan(tfScreenZ);
+      expect(popupRootZ).toBeGreaterThan(tfScreenZ);
       act(() => { host.getController()!.dismissAllLayers(); });
       expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
       act(() => { vi.advanceTimersByTime(10); });
 
-      // 1b. Taskforce ⓘ overview sheet mounts in console-area-popup-root above .taskforce-mobile-screen and retains padding.
+      // 1b. Taskforce ⓘ overview sheet mounts in console-area-popup-root (z 92 > 89) above .taskforce-mobile-screen and retains padding.
       const infoBtn = tfScreen!.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
       expect(infoBtn).not.toBeNull();
       act(() => { infoBtn!.click(); });
@@ -930,8 +962,8 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       const sheetZ = resolveComputedZIndex(sheet!);
       expect(scrimZ).toBe(50);
       expect(sheetZ).toBe(51);
-      expect(scrimZ).toBeGreaterThan(tfScreenZ);
       expect(sheetZ).toBeGreaterThan(scrimZ);
+      expect(popupRootZ).toBeGreaterThan(tfScreenZ);
       expect(getComputedStyle(details!).padding).toBe("0px 16px 16px");
 
       // 2. Escape triggers 220ms exit animation while keeping .taskforce-mobile-screen open.
@@ -966,7 +998,7 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       expect(host.shell.querySelector(".taskforce-mobile-screen")).not.toBeNull();
       expect(underlyingBack).not.toHaveBeenCalled();
 
-      // 4a. Child popup: TaskforceChainLimitRow Select stacks above MobileSheet (z 101 > 51 > 40) and closes first on Escape.
+      // 4a. Child popup: TaskforceChainLimitRow Select stacks above MobileSheet (local z 101 > 51, inside popupRoot z 92 > 89) and closes first on Escape.
       act(() => { infoBtn!.click(); });
       const activeSheet = host.popupRoot.querySelector<HTMLElement>(".mobile-sheet");
       expect(activeSheet).not.toBeNull();
@@ -984,7 +1016,7 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       expect(host.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
       expect(host.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
 
-      // 4b. Child popup: MemberPicker stacks above MobileSheet (z 106 > 51 > 40) and closes first on Escape.
+      // 4b. Child popup: MemberPicker stacks above MobileSheet (local z 106 > 51, inside popupRoot z 92 > 89) and closes first on Escape.
       const addMemberBtn = host.popupRoot.querySelector<HTMLButtonElement>(".taskforce-members-section .commodore-theaters-add");
       expect(addMemberBtn).not.toBeNull();
       act(() => { addMemberBtn!.click(); });
@@ -999,7 +1031,7 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       expect(host.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
       expect(host.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
 
-      // 4c. Child popup: ConfirmDialog stacks above MobileSheet (z 105 > 51 > 40) and closes first on Escape, then 2nd Escape exits sheet.
+      // 4c. Child popup: ConfirmDialog stacks above MobileSheet (local z 105 > 51, inside popupRoot z 92 > 89) and closes first on Escape, then 2nd Escape exits sheet.
       const removeBtn = host.popupRoot.querySelector<HTMLButtonElement>(".taskforce-member-remove");
       expect(removeBtn).not.toBeNull();
       act(() => { removeBtn!.click(); });
