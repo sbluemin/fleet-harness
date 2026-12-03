@@ -3,22 +3,17 @@ import { ComposerQuoteList } from "../../composer-primitives/quote-tray.js";
 import { composerT } from "../../composer-primitives/messages.js";
 import * as React from "react";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
-import { serverMediaUrl } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { agentChatAttachmentPreviewUrl } from "../api.js";
 import { getT } from "../i18n/index.js";
 import type { AgentChatAttachment } from "./chat-events.js";
 
-/** 미리보기가 열 수 있는 계약 API 경로 — 목표·사령관·태스크포스 첨부 경로만 허용하고, 검사 뒤 `serverMediaUrl`로 해석한다. */
+/** 미리보기가 열 수 있는 계약 API 경로 — 목표·사령관·태스크포스 첨부 경로만 허용하고, 검사 뒤 `ServerStore.mediaUrl`로 해석한다. */
 const PREVIEW_PREFIXES = ["/api/v1/objectives/attachment/file?", "/api/v1/commodore/attachment?", "/api/v1/taskforce/image?"] as const;
 
 function resolvePreviewMediaUrl(path: string, serverStore: ServerStore | null): string {
-  if (serverStore) return serverStore.mediaUrl(path);
-  try {
-    return serverMediaUrl(path);
-  } catch {
-    return path;
-  }
+  return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
 }
 
 /**

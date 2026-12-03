@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FontSlot } from "../../../slots/index.js";
 import {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
+  bindScreenStorageForTest,
   bindTestStorage,
   createFakeDeviceStorage,
   createFakeScreenSlots,
@@ -17,11 +20,6 @@ import {
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, LOCALE_STORAGE_KEY } from "../../../core/client/src/runtime/screen-storage.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import {
-  bindTransitionalServer,
-  bindTransitionalSlots,
-  bindTransitionalStorage,
-} from "../../../core/client/src/runtime/transitional/index.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import type { BrowserEngineState } from "../../browser/client/browser-engine.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
@@ -134,7 +132,7 @@ describe("settings slot contracts (B2)", () => {
     });
     const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
     cleanups.push(() => server.dispose());
-    cleanups.push(bindTransitionalServer(server));
+    cleanups.push(bindActiveServerForTest(server));
 
     container = document.createElement("div");
     document.body.append(container);
@@ -172,14 +170,14 @@ describe("settings slot contracts (B2)", () => {
 
     const fake = createFakeScreenSlots({ withPages: true, withManaged: true });
     fake.managed!.targets.set(["srv-managed"]);
-    cleanups.push(bindTransitionalSlots(fake.slots));
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const managedServer = createServerStore({
       connection: createFakeServerConnection({ id: "srv-managed", kind: "home", status: "open" }),
       screenStorage: testStorage!.storage,
     });
     cleanups.push(() => managedServer.dispose());
-    cleanups.push(bindTransitionalServer(managedServer));
+    cleanups.push(bindActiveServerForTest(managedServer));
     expect(readNativeBrowserSettingsCapability()).toEqual({ hasNativePages: true, managedTarget: true });
 
     const unmanagedServer = createServerStore({
@@ -187,7 +185,7 @@ describe("settings slot contracts (B2)", () => {
       screenStorage: testStorage!.storage,
     });
     cleanups.push(() => unmanagedServer.dispose());
-    cleanups.push(bindTransitionalServer(unmanagedServer));
+    cleanups.push(bindActiveServerForTest(unmanagedServer));
     expect(readNativeBrowserSettingsCapability()).toEqual({ hasNativePages: true, managedTarget: false });
   });
 
@@ -222,7 +220,7 @@ describe("settings slot contracts (B2)", () => {
       screenStorage: testStorage!.storage,
     });
     cleanups.push(() => server.dispose());
-    cleanups.push(bindTransitionalServer(server));
+    cleanups.push(bindActiveServerForTest(server));
 
     const fake = createFakeScreenSlots();
     const listDeviceFonts = vi.fn<() => Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>>();
@@ -230,7 +228,7 @@ describe("settings slot contracts (B2)", () => {
       ...fake.slots,
       fonts: { ...fake.slots.fonts, listDeviceFonts },
     };
-    cleanups.push(bindTransitionalSlots(slots));
+    cleanups.push(bindScreenSlotsForTest(slots));
 
     const mountTypography = async () => {
       act(() => root?.unmount());
@@ -436,7 +434,7 @@ describe("settings slot contracts (B2)", () => {
     const deviceBackend = createFakeDeviceStorage();
     const sessionBackend = createFakeDeviceStorage();
     const storage = createScreenStorage({ backend: deviceBackend, sessionBackend, coalesceMs: 0 });
-    cleanups.push(bindTransitionalStorage(storage));
+    cleanups.push(bindScreenStorageForTest(storage));
     cleanups.push(() => storage.dispose());
 
     const serializeHeaders = (headers: HeadersInit | undefined): string => {
@@ -517,13 +515,13 @@ describe("settings slot contracts (B2)", () => {
 
     const serverA = makeRecordedServer("srv-remote-a");
     const serverB = makeRecordedServer("srv-remote-b");
-    const unbindA = bindTransitionalServer(serverA.server);
+    const unbindA = bindActiveServerForTest(serverA.server);
     cleanups.push(unbindA);
 
     const fake = createFakeScreenSlots();
     fake.fonts.deviceFonts.set("granted");
     const listDeviceFonts = vi.fn(async () => PROBES.map((family) => ({ family, monospace: false })));
-    cleanups.push(bindTransitionalSlots({
+    cleanups.push(bindScreenSlotsForTest({
       ...fake.slots,
       fonts: { ...fake.slots.fonts, listDeviceFonts },
     }));
@@ -596,13 +594,13 @@ describe("settings slot contracts (B2)", () => {
     // 3. Switching active server to Server B and re-assembling screen with the same persisted storage
     // does NOT revive the device font list from storage (must be requested again).
     unbindA();
-    cleanups.push(bindTransitionalServer(serverB.server));
+    cleanups.push(bindActiveServerForTest(serverB.server));
     act(() => root!.unmount());
 
     // Simulate a fresh screen assembly on the same persisted device/session backends (memory cleared, slot in prompt).
     resetDeviceFontsState();
     const reassembledStorage = createScreenStorage({ backend: deviceBackend, sessionBackend, coalesceMs: 0 });
-    cleanups.push(bindTransitionalStorage(reassembledStorage));
+    cleanups.push(bindScreenStorageForTest(reassembledStorage));
     cleanups.push(() => reassembledStorage.dispose());
     fake.fonts.deviceFonts.set("prompt");
     listDeviceFonts.mockClear();

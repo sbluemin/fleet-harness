@@ -1071,7 +1071,7 @@ export const pagesKo: Record<keyof typeof pagesEn, string> = {
   "mobile.sheet.folder.title": "작전 구역 추가",
   "mobile.sheet.folder.filter": "폴더 이름으로 거르기",
   "mobile.menu.prompt": "시스템 프롬프트",
-  "mobile.sheet.console.title": "Console",
+  "mobile.sheet.console.title": "콘솔",
   "mobile.sheet.console.connected": "지금 연결됨",
   "mobile.toast.restored": "복원했어요",
   "mobile.archive.search": "검색",

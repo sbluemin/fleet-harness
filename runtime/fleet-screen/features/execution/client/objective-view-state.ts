@@ -114,7 +114,7 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
       update({ sending: true, failed: false });
       try {
         // 인용은 문면 끝 줄로 합성된다 — 서버가 말풍선 문면에서 그 줄을 떼어 칩으로 기록한다(`splitQuotedPrompt`).
-        await messageAgentSession(objectiveId, composeQuotedPrompt(text, composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined);
+        await messageAgentSession(objectiveId, composeQuotedPrompt(text, composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined, undefined, originatingStore);
         if (disposed) return true;
         attachments.releaseSent(sentKeys);
         quotes.releaseSent(sentQuotes.map((quote) => quote.key));

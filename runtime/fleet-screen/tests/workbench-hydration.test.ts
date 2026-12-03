@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
 import * as workbench from "../features/workspace/client/conversation/workbench/workbench-store.js";
 import { EMPTY_WORKBENCH_LAYOUT, sanitizeWorkbenchLayout, workbenchTiles, type WorkbenchLayout, type WorkbenchWrite } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
@@ -46,7 +46,7 @@ function server() {
     },
   });
   const store = createServerStore({ connection: conn, screenStorage: boundStorage.storage });
-  const unbind = bindTransitionalServer(store);
+  const unbind = bindActiveServerForTest(store);
   unbindServer = () => {
     unbind();
     store.dispose();

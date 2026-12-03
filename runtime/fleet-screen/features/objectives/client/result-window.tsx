@@ -6,28 +6,23 @@ import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePo
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import type { SubscribableKeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getTransitionalStorage, hasTransitionalStorage, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { getT } from "./i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
-import { absolute, bytesLabel, EvidenceTextContent, groupSharedFolderEntries, PrRow, sharedFolderPreviewable, useNow } from "./result-content.js";
+import { absolute, bytesLabel, EvidenceTextContent, groupSharedFolderEntries, PrRow, safeExternalResultUrl, sharedFolderPreviewable, useNow } from "./result-content.js";
 import { LinkText } from "./link-text.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import "./result-window.css";
 
 function resolveObjectiveMediaUrl(path: string, serverStore: ServerStore | null): string {
-  if (serverStore) return serverStore.mediaUrl(path);
-  try {
-    return serverMediaUrl(path);
-  } catch {
-    return path;
-  }
+  return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
 }
 
 // 레일·탭의 수명 밖에 둔다. 선택한 목표가 아니라 창을 연 목표의 현재 보드를 계속 읽는다.
@@ -146,7 +141,7 @@ export function ResultWindowHost({ language = "en", mobile = false }: { readonly
 
 function ResultWindow({ opened, objective, language, mobile }: { readonly opened: Selection; readonly objective: Objective | null; readonly language: ConsoleLocale; readonly mobile: boolean }) {
   const activeServer = useOptionalActiveServerStore();
-  const deviceStorage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  const deviceStorage = useOptionalScreenStorage()?.device ?? null;
   const t = getT(language);
   const now = useNow();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -296,6 +291,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   const label = (item: typeof groups[number]) => `${item.n || "—"} · ${item.title}`;
   const narrow = !mobile && rect.w < 520;
   const hasSteps = !attachmentMode && (sharedMode ? sharedOrdered.length > 1 : result !== null && ordered.length > 1);
+  const safeArtifactUrl = result && result.kind === "artifact" ? safeExternalResultUrl(result.url) : null;
   const fixedOrigin = getFixedOrigin(rootRef.current ?? getConsoleAreaPopupRoot());
   return <div ref={rootRef} className={`objectives-result-window${sharedMode ? " is-shared" : ""}${attachmentMode ? " is-attachment" : ""}${mobile ? " is-mobile" : ""}${narrow ? " is-narrow" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={mobile} aria-label={`${heading} · ${objective?.title ?? ""}`} tabIndex={-1} onPointerDownCapture={() => focusFloatingWindow(RESULT_WINDOW_ID)} style={mobile ? undefined : { left: rect.x - fixedOrigin.x, top: rect.y - fixedOrigin.y, width: rect.w, height: rect.h, zIndex }}>
     <header className="objectives-rw-head" onPointerDown={(event) => start(event)}>
@@ -331,7 +327,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
             : result.kind === "evidence" ? result.mediaType === "text/plain"
               ? <EvidenceTextContent key={`${result.id}:${result.evidenceId}`} t={t} src={resultFileUrl(objective.id, result)} name={result.name} />
               : <img className="objectives-rw-image" key={`${result.id}:${result.evidenceId}`} src={resolveObjectiveMediaUrl(resultFileUrl(objective.id, result), activeServer)} alt={title} draggable={false} />
-            : <div className="objectives-rw-link-card">{result.kind === "pr" ? <PrRow result={result} t={t} language={language} now={now} missionTag="" /> : <div className="objectives-rw-artifact"><b>{title}</b><span>claude.ai</span>{result.note ? <p>{result.note}</p> : null}<p>{t("objectives.results.artifact.notice")}</p><a href={result.url} target="_blank" rel="noopener noreferrer">{t("objectives.results.artifact.newTab")} ↗</a></div>}</div>}
+            : <div className="objectives-rw-link-card">{result.kind === "pr" ? <PrRow result={result} t={t} language={language} now={now} missionTag="" /> : <div className="objectives-rw-artifact"><b>{title}</b><span>claude.ai</span>{result.note ? <p>{result.note}</p> : null}<p>{t("objectives.results.artifact.notice")}</p>{safeArtifactUrl ? <a href={safeArtifactUrl} target="_blank" rel="noopener noreferrer">{t("objectives.results.artifact.newTab")} ↗</a> : result.url ? <span>{result.url}</span> : null}</div>}</div>}
           {attachmentMode
             ? attachments.length > 1 && attachment ? <>
             <button type="button" className="objectives-att-view-step is-prev" aria-label={t("objectives.results.window.previous")} disabled={shownAttachmentAt <= 0} onClick={() => { const previous = attachments[shownAttachmentAt - 1]; if (previous) chooseAttachment(previous.id); }}><ChevronGlyph direction="left" /></button>

@@ -83,6 +83,17 @@ export function isConnectionSwitchedError(error: unknown): error is ConnectionSw
   return error instanceof ConnectionSwitchedError;
 }
 
+export class NoActiveConnectionError extends Error {
+  constructor() {
+    super("No active server connection is bound");
+    this.name = "NoActiveConnectionError";
+  }
+}
+
+export function isNoActiveConnectionError(error: unknown): error is NoActiveConnectionError {
+  return error instanceof NoActiveConnectionError;
+}
+
 export class MonitoringReadOnlyError extends Error {
   readonly connectionId: string;
   readonly path: string;

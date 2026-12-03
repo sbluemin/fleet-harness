@@ -711,7 +711,7 @@ export function createMultiServerSlots(
     preferences: null,
     storage: null,
     openExternal(url: string): void {
-      openSafeExternalUrl(win, url);
+      openSafeExternalUrl(win, url, { blockedSameOriginPrefixes: ["/_multi"] });
     },
     window: null,
     back: null,

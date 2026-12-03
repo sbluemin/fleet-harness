@@ -6,12 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConsoleUpdateProgress } from "../../../core/client/src/integration/types.js";
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import {
   dismissUpdateWatch,
   hydrateUpdateProgress,
@@ -97,7 +97,7 @@ describe("a screen waiting before an update is accepted (over ServerConnection)"
   function attachFakeServer(onRequest: (path: string, init?: RequestInit) => Response | Promise<Response>): void {
     const conn = createFakeServerConnection({ id: "srv-update", kind: "home", status: "open", onRequest });
     boundStore = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-    unbindServer = bindTransitionalServer(boundStore);
+    unbindServer = bindActiveServerForTest(boundStore);
   }
 
   it("keeps preparing until the apply answer, then releases the button after a delegated restart does not arrive", async () => {

@@ -2,7 +2,7 @@ import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import { describe, expect, it } from "vitest";
 
 import { detectWebShell } from "./detect-shell.js";
-import { createWebSlots } from "./web-slots.js";
+import { createWebSlots, isSafeExternalUrl } from "./web-slots.js";
 
 function createMinimalDocument() {
   const attrs = new Map<string, string>();
@@ -64,6 +64,7 @@ describe("createWebSlots and detectWebShell", () => {
     const handle = createWebSlots({
       document: doc,
       window: {
+        location: { origin: "http://127.0.0.1:41234" },
         open(url, target, features) {
           openedUrls.push([String(url), String(target), String(features)]);
         },
@@ -112,8 +113,35 @@ describe("createWebSlots and detectWebShell", () => {
     expect(docElement.getAttribute("data-fleet-console-ready")).toBe("");
 
     slots.shell.openExternal("https://example.com/docs");
+    slots.shell.openExternal("https://example.com/s/public-share");
     slots.shell.openExternal("javascript:alert(1)");
-    expect(openedUrls).toEqual([["https://example.com/docs", "_blank", "noopener,noreferrer"]]);
+    slots.shell.openExternal("/s/home/api/v1/status");
+    slots.shell.openExternal("settings?section=experiments");
+    slots.shell.openExternal("//evil.example/path");
+    slots.shell.openExternal("http://127.0.0.1:41234/s/home/api/v1/status");
+    slots.shell.openExternal("http://127.0.0.1:41234/%73/home/api/v1/status");
+    slots.shell.openExternal("http://127.0.0.1:41234/api/v1/status");
+    slots.shell.openExternal("http://127.0.0.1:41234/_control/status");
+    slots.shell.openExternal("http://127.0.0.1:41234/app/v1/servers");
+    expect(openedUrls).toEqual([
+      ["https://example.com/docs", "_blank", "noopener,noreferrer"],
+      ["https://example.com/s/public-share", "_blank", "noopener,noreferrer"],
+    ]);
+
+    expect(isSafeExternalUrl("https://github.com/sbluemin/fleet-harness", { appOrigin: "http://127.0.0.1:41234" })).toBe(true);
+    expect(isSafeExternalUrl("http://example.com/docs", { appOrigin: "http://127.0.0.1:41234" })).toBe(true);
+    expect(isSafeExternalUrl("/s/home/api/v1/status", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("relative/path", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("//example.com/path", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("javascript:alert(1)", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("data:text/html,<h1>x</h1>", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("http://127.0.0.1:41234/s/home/api/v1/status", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("http://127.0.0.1:41234/s", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("http://127.0.0.1:41234/_internal/diagnostics", { appOrigin: "http://127.0.0.1:41234" })).toBe(false);
+    expect(isSafeExternalUrl("http://127.0.0.1:41234/custom-ctl/x", {
+      appOrigin: "http://127.0.0.1:41234",
+      blockedSameOriginPrefixes: ["/custom-ctl"],
+    })).toBe(false);
 
     expect(children).toHaveLength(1);
     expect(slots.popups.root.get()).not.toBeNull();

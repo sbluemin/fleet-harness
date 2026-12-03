@@ -1,7 +1,7 @@
 import { parseConsoleUpdateFailureReason, parseConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle/update";
 import { parseConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
+import { requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { serverRequest } from "../runtime/transitional/index.js";
 import type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateProgress, ObjectiveGroup, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
 
 export interface TheaterFolderListEntry {
@@ -86,17 +86,17 @@ export class ConsoleUpdateApplyFailure extends ApiError {
 export async function fetchObserverStatus(commodoreId: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObserverStatus> {
   const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
   const path = `/api/v1/status${suffix}`;
-  const response = await (targetStore ? targetStore.request(path, { signal }) : serverRequest(path, { signal }));
+  const response = await requestServer(path, { signal }, targetStore);
   await assertOk(response);
   return assertObserverStatus(await response.json(), response.status);
 }
 
-export async function fetchReleaseNotes(options: ReleaseNotesFetchOptions = {}): Promise<ReleaseNotesResponse> {
+export async function fetchReleaseNotes(options: ReleaseNotesFetchOptions = {}, targetStore?: ServerStore | null): Promise<ReleaseNotesResponse> {
   const query = new URLSearchParams();
   if (options.locale) query.set("locale", options.locale);
   if (options.force) query.set("force", "true");
   const suffix = query.size > 0 ? `?${query}` : "";
-  const response = await serverRequest(`/api/v1/updates/release-notes${suffix}`, { signal: options.signal });
+  const response = await requestServer(`/api/v1/updates/release-notes${suffix}`, { signal: options.signal }, targetStore);
   await assertOk(response);
   return assertReleaseNotesResponse(await response.json(), response.status);
 }
@@ -112,8 +112,8 @@ export interface ApplyConsoleUpdateOptions {
 }
 
 /** 캐시를 건너뛰고 Release를 지금 다시 묻는다. 응답이 곧 최신 상태다. */
-export async function checkConsoleUpdate(signal?: AbortSignal): Promise<{ readonly updateAvailable: boolean; readonly latestVersion: string | null; readonly shellUpdateRequired: boolean }> {
-  const response = await serverRequest("/api/v1/updates/check", { method: "POST", ...(signal ? { signal } : {}) });
+export async function checkConsoleUpdate(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<{ readonly updateAvailable: boolean; readonly latestVersion: string | null; readonly shellUpdateRequired: boolean }> {
+  const response = await requestServer("/api/v1/updates/check", { method: "POST", ...(signal ? { signal } : {}) }, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly updateAvailable?: unknown; readonly latestVersion?: unknown; readonly shellUpdateRequired?: unknown };
   return {
@@ -123,13 +123,13 @@ export async function checkConsoleUpdate(signal?: AbortSignal): Promise<{ readon
   };
 }
 
-export async function applyConsoleUpdate(options: ApplyConsoleUpdateOptions = {}): Promise<ConsoleUpdateApplyAcceptedResponse> {
+export async function applyConsoleUpdate(options: ApplyConsoleUpdateOptions = {}, targetStore?: ServerStore | null): Promise<ConsoleUpdateApplyAcceptedResponse> {
   const body = options.acknowledgeHostRestart === true ? JSON.stringify({ acknowledgeHostRestart: true }) : undefined;
-  const response = await serverRequest("/api/v1/updates/apply", {
+  const response = await requestServer("/api/v1/updates/apply", {
     method: "POST",
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body }),
     ...(options.signal ? { signal: options.signal } : {}),
-  });
+  }, targetStore);
   if (response.status === 503) {
     const body: unknown = await response.clone().json().catch(() => null);
     const failure = body as { error?: unknown; progress?: Partial<ConsoleUpdateApplyFailureProgress> } | null;
@@ -151,52 +151,52 @@ export async function applyConsoleUpdate(options: ApplyConsoleUpdateOptions = {}
   return assertConsoleUpdateApplyAccepted(await response.json(), response.status);
 }
 
-export async function fetchUpdateProgress(signal?: AbortSignal): Promise<ConsoleUpdateProgress> {
-  const response = await serverRequest("/api/v1/updates/progress", { cache: "no-store", signal });
+export async function fetchUpdateProgress(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ConsoleUpdateProgress> {
+  const response = await requestServer("/api/v1/updates/progress", { cache: "no-store", signal }, targetStore);
   await assertOk(response);
   return assertConsoleUpdateProgress(await response.json(), response.status);
 }
 
 /** 별칭은 사령관 UUID로 쓴다. 자율 운영 상태와 무관하다. */
-export async function setCommodoreAlias(commodoreId: string, alias: string | null, signal?: AbortSignal): Promise<void> {
-  const response = await serverRequest("/api/v1/commodore/alias", {
+export async function setCommodoreAlias(commodoreId: string, alias: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<void> {
+  const response = await requestServer("/api/v1/commodore/alias", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ commodoreId, alias }), signal,
-  });
+  }, targetStore);
   await assertOk(response);
 }
 
-export async function listTheaterFolders(path: string | null, signal?: AbortSignal): Promise<TheaterFolderListResponse> {
-  const response = await serverRequest("/api/v1/theaters/folder-listings", {
+export async function listTheaterFolders(path: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<TheaterFolderListResponse> {
+  const response = await requestServer("/api/v1/theaters/folder-listings", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
     signal,
-  });
+  }, targetStore);
   await assertOk(response);
   return assertTheaterFolderList(await response.json(), response.status);
 }
 
-export async function issueTheaterFolderGrant(path: string, signal?: AbortSignal): Promise<string> {
-  const response = await serverRequest("/api/v1/theaters/folder-grants", {
+export async function issueTheaterFolderGrant(path: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<string> {
+  const response = await requestServer("/api/v1/theaters/folder-grants", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
     signal,
-  });
+  }, targetStore);
   await assertOk(response);
   const payload = (await response.json()) as { folderGrantId?: unknown };
   if (typeof payload.folderGrantId !== "string") throw new ApiError(response.status, "Invalid folder grant response");
   return payload.folderGrantId;
 }
 
-export async function deleteObjective(objectiveId: string, signal?: AbortSignal): Promise<DeferredDeletionResponse> {
-  const response = await serverRequest(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE", signal });
+export async function deleteObjective(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<DeferredDeletionResponse> {
+  const response = await requestServer(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE", signal }, targetStore);
   await assertOk(response);
   return assertDeferredDeletionResponse(await response.json(), response.status);
 }
 
-export async function restoreDeletion(deletionId: string, signal?: AbortSignal): Promise<DeferredRestoreResponse> {
-  const response = await serverRequest(`/api/v1/deletions/${encodeURIComponent(deletionId)}/restore`, { method: "POST", signal });
+export async function restoreDeletion(deletionId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<DeferredRestoreResponse> {
+  const response = await requestServer(`/api/v1/deletions/${encodeURIComponent(deletionId)}/restore`, { method: "POST", signal }, targetStore);
   await assertOk(response);
   const payload = await response.json() as Partial<DeferredRestoreResponse>;
   if (!payload || payload.ok !== true || (payload.kind !== "objectiveRecord" && payload.kind !== "theater") || typeof payload.targetId !== "string" || hasForbiddenBrowserPayloadKey(payload)) {
@@ -208,7 +208,7 @@ export async function restoreDeletion(deletionId: string, signal?: AbortSignal):
 export async function fetchObjectiveRecords(theaterId?: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ObjectiveRecord[]> {
   const suffix = theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : "";
   const path = `/api/v1/objectives/records${suffix}`;
-  const response = await (targetStore ? targetStore.request(path, { signal }) : serverRequest(path, { signal }));
+  const response = await requestServer(path, { signal }, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecords?: unknown };
   if (!Array.isArray(payload.objectiveRecords)) throw new ApiError(response.status, "Invalid objectives response");
@@ -221,7 +221,7 @@ export async function putObjectiveOrder(theaterId: string, objectiveIds: readonl
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ theaterId, objectiveIds }),
   };
-  const response = await (targetStore ? targetStore.request("/api/v1/objectives/records/order", init) : serverRequest("/api/v1/objectives/records/order", init));
+  const response = await requestServer("/api/v1/objectives/records/order", init, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecords?: unknown };
   if (!Array.isArray(payload.objectiveRecords)) throw new ApiError(response.status, "Invalid objectives response");
@@ -231,56 +231,56 @@ export async function putObjectiveOrder(theaterId: string, objectiveIds: readonl
 export async function fetchGroups(commodoreId?: string | null, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ObjectiveGroup[]> {
   const suffix = commodoreId ? `?commodoreId=${encodeURIComponent(commodoreId)}` : "";
   const path = `/api/v1/objectives/records/groups${suffix}`;
-  const response = await (targetStore ? targetStore.request(path, { signal }) : serverRequest(path, { signal }));
+  const response = await requestServer(path, { signal }, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly groups?: unknown };
   if (!Array.isArray(payload.groups)) throw new ApiError(response.status, "Invalid groups response");
   return payload.groups.map((group) => assertObjectiveGroup(group, response.status));
 }
 
-export async function createGroup(input: ObjectiveGroupCreateInput, signal?: AbortSignal): Promise<ObjectiveGroup> {
+export async function createGroup(input: ObjectiveGroupCreateInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveGroup> {
   // 그룹은 사령관의 것이다 — 부르는 쪽이 자기 문맥의 사령관을 싣는다. Theater 에서 주인을 찾지 않는다.
   const commodoreId = input.commodoreId ?? null;
   if (!commodoreId) throw new Error("commodore_required");
-  const response = await serverRequest("/api/v1/objectives/records/groups", {
+  const response = await requestServer("/api/v1/objectives/records/groups", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...input, commodoreId }),
     signal,
-  });
+  }, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly group?: unknown };
   return assertObjectiveGroup(payload.group, response.status);
 }
 
-export async function updateGroup(groupId: string, patch: ObjectiveGroupPatchInput, signal?: AbortSignal): Promise<ObjectiveGroup> {
-  const response = await serverRequest(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, {
+export async function updateGroup(groupId: string, patch: ObjectiveGroupPatchInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveGroup> {
+  const response = await requestServer(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
     signal,
-  });
+  }, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly group?: unknown };
   return assertObjectiveGroup(payload.group, response.status);
 }
 
-export async function deleteGroup(groupId: string, signal?: AbortSignal): Promise<void> {
-  const response = await serverRequest(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, { method: "DELETE", signal });
+export async function deleteGroup(groupId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<void> {
+  const response = await requestServer(`/api/v1/objectives/records/groups/${encodeURIComponent(groupId)}`, { method: "DELETE", signal }, targetStore);
   await assertOk(response);
 }
 
-export async function renameObjective(objectiveId: string, title: string, signal?: AbortSignal): Promise<ObjectiveRecord> {
-  return patchObjective(objectiveId, { title }, signal);
+export async function renameObjective(objectiveId: string, title: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveRecord> {
+  return patchObjective(objectiveId, { title }, signal, targetStore);
 }
 
-export async function patchObjective(objectiveId: string, input: ObjectivePatchClientInput, signal?: AbortSignal): Promise<ObjectiveRecord> {
-  const response = await serverRequest(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
+export async function patchObjective(objectiveId: string, input: ObjectivePatchClientInput, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveRecord> {
+  const response = await requestServer(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
     signal,
-  });
+  }, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecord?: unknown };
   return assertObjectiveRecord(payload.objectiveRecord, response.status);
@@ -295,16 +295,16 @@ export async function createObjective(input: {
   readonly title: string;
   readonly payload?: Record<string, unknown>;
   readonly geometry?: ObjectiveRecord["geometry"];
-}, signal?: AbortSignal): Promise<ObjectiveRecord> {
+}, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveRecord> {
   // Objective 은 사령관의 것이다 — 부르는 쪽이 자기 문맥의 사령관을 싣는다. Theater 에서 주인을 찾지 않는다.
   const commodoreId = input.commodoreId ?? null;
   if (!commodoreId) throw new Error("commodore_required");
-  const response = await serverRequest("/api/v1/objectives/records", {
+  const response = await requestServer("/api/v1/objectives/records", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...input, commodoreId }),
     signal,
-  });
+  }, targetStore);
   await assertOk(response);
   const payload = await response.json() as { readonly objectiveRecord?: unknown };
   return assertObjectiveRecord(payload.objectiveRecord, response.status);

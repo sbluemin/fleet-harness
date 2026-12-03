@@ -1,5 +1,6 @@
 import { clampCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 import { refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
+import { getActiveServer } from "../runtime/server-bucket.js";
 import { setCommodoreAlias } from "./api.js";
 
 const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,7 +10,10 @@ export const commodoreAliasEditor = {
   clamp: clampCommodoreAlias,
   async save(commodoreId: string, alias: string | null): Promise<void> {
     if (!COMMODORE_UUID.test(commodoreId)) throw new Error("commodore_required");
-    await setCommodoreAlias(commodoreId, alias);
-    await refreshCommodoreList().catch(() => {});
+    const originStore = getActiveServer();
+    await setCommodoreAlias(commodoreId, alias, undefined, originStore);
+    if (getActiveServer() === originStore) {
+      await refreshCommodoreList().catch(() => {});
+    }
   },
 };

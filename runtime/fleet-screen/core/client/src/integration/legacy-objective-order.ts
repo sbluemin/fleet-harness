@@ -3,13 +3,13 @@
  * 키는 예전 캔버스 저장(`fleet-console.canvas.<theaterId>`)의 `objectiveRecordOrder` 필드다.
  */
 
-import { getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getScreenStorage } from "../runtime/screen-runtime.js";
 
 const STORAGE_KEY_PREFIX = "fleet-console.canvas.";
 
 export function readLegacyObjectiveOrder(theaterId: string): readonly string[] {
   try {
-    const raw = getTransitionalStorage().device.get(storageKey(theaterId));
+    const raw = getScreenStorage().device.get(storageKey(theaterId));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     return isRecord(parsed) ? normalizeObjectiveOrder(parsed.objectiveRecordOrder) : [];
@@ -20,7 +20,7 @@ export function readLegacyObjectiveOrder(theaterId: string): readonly string[] {
 
 export function clearLegacyObjectiveOrder(theaterId: string): void {
   try {
-    const device = getTransitionalStorage().device;
+    const device = getScreenStorage().device;
     const raw = device.get(storageKey(theaterId));
     if (!raw) return;
     const parsed: unknown = JSON.parse(raw);

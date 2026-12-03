@@ -6,6 +6,8 @@ import { DirectoryBrowserModal } from "../../../core/client/src/chrome/component
 import { MobileFolderSheet } from "../../../core/client/src/chrome/mobile/mobile-folder-sheet.js";
 import { pushMobileSheet } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { describeTheaterRegistrationError } from "../../../core/client/src/integration/failure-notices.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { addCommodoreTheaterFromPath, removeCommodoreTheater } from "./theaters-api.js";
 import { refreshCommodoreList, useCommodoreList } from "./commodore-list.js";
 
@@ -22,25 +24,32 @@ export function CommodoreTheaters({ commodoreId, phone = false }: { readonly com
   const [failureMessage, setFailureMessage] = useState<string | null>(null);
   const theaters = commodore?.theaters ?? [];
 
-  const run = (work: () => Promise<void>) => {
+  const run = (work: (originServer: ServerStore | null) => Promise<void>) => {
     if (busy) return;
+    const originServer = getActiveServer();
     setBusy(true);
     setFailureMessage(null);
-    void work().catch((error) => setFailureMessage(describeTheaterRegistrationError(error, t))).finally(() => setBusy(false));
+    void work(originServer)
+      .catch((error) => {
+        if (originServer === null || getActiveServer() === originServer) {
+          setFailureMessage(describeTheaterRegistrationError(error, t));
+        }
+      })
+      .finally(() => setBusy(false));
   };
   const doRemove = (theaterId: string) => {
-    void run(async () => {
-      await removeCommodoreTheater({ commodoreId, theaterId });
-      await refreshCommodoreList();
+    void run(async (originServer) => {
+      await removeCommodoreTheater({ commodoreId, theaterId }, undefined, originServer);
+      await refreshCommodoreList(originServer);
     });
   };
   const remove = (theaterId: string) => {
     if (busy) return;
     doRemove(theaterId);
   };
-  const addFolder = (path: string) => run(async () => {
-    await addCommodoreTheaterFromPath(commodoreId, path);
-    await refreshCommodoreList();
+  const addFolder = (path: string) => run(async (originServer) => {
+    await addCommodoreTheaterFromPath(commodoreId, path, originServer);
+    await refreshCommodoreList(originServer);
   });
   const pickFolder = () => {
     if (busy) return;

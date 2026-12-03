@@ -42,6 +42,7 @@ export {
   EventStreamLimitError,
   MAX_EVENT_STREAMS_PER_CONNECTION,
   MonitoringReadOnlyError,
+  NoActiveConnectionError,
   REQUIRED_API_MINOR,
   SERVER_IDENTITY_TONES,
   createServerStore,
@@ -54,6 +55,7 @@ export {
   isConnectionUnavailableError,
   isEventStreamLimitError,
   isMonitoringReadOnlyError,
+  isNoActiveConnectionError,
   isSocketOpenError,
   judgeConnectionCompatibility,
   resolveServerMark,
@@ -79,6 +81,8 @@ export {
   useActiveConnection,
   useActiveServerStore,
   useOptionalActiveServerStore,
+  useOptionalScreenSlots,
+  useOptionalScreenStorage,
   useOptionalSlotValue,
   useScreenRuntime,
   useScreenSlots,
@@ -89,6 +93,30 @@ export {
   useSlotValue,
   type ScreenRuntimeValue,
 } from "./core/client/src/runtime/screen-context.js";
+
+export {
+  ScreenStorageNotBoundError,
+  bindScreenRuntimeHost,
+  getOptionalScreenStorage,
+  getScreenSlots,
+  getScreenStorage,
+  hasScreenStorage,
+  isScreenStorageNotBoundError,
+  type ScreenRuntimeHost,
+} from "./core/client/src/runtime/screen-runtime.js";
+
+export {
+  createServerBucket,
+  getActiveServer,
+  requestServer,
+  subscribeActiveServer,
+  type ActiveServerAccess,
+  type ActiveServerChangeReason,
+  type ActiveServerListener,
+  type CreateServerBucketOptions,
+  type ServerBucketHandle,
+  type SubscribeActiveServerOptions,
+} from "./core/client/src/runtime/server-bucket.js";
 
 export {
   SERVER_BOOT_RETAIN_KEY,

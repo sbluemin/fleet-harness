@@ -1,9 +1,9 @@
 import type { BrowserExecutionHost, BrowserSurfaceModeKind } from "@fleet-console/protocol/desktop/browser-surface";
 import * as React from "react";
 
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { resolveBrowserSurfaceMode } from "./browser-page-slot.js";
 
 /**
@@ -122,7 +122,7 @@ export function readBrowserEngineBody(body: { readonly available?: unknown; read
   const surfaceMode: BrowserSurfaceMode = body.surfaceMode === "native" || body.surfaceMode === "remote" || body.surfaceMode === "viewer"
     ? body.surfaceMode
     : resolveBrowserSurfaceMode(
-      getTransitionalSlots()?.pages ?? null,
+      getScreenSlots()?.pages ?? null,
       getActiveServer()?.kind ?? "home",
       null,
     );

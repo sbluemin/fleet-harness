@@ -7,7 +7,8 @@ import {
   LinkOpenCard,
   type LinkOpenAt,
 } from "../../../browser/client/link-open-card.js";
-import { getTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
+import { getScreenSlots } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { httpLinkHref } from "../terminal/shared/terminal-options.js";
 import { gestureFromEvent, openInDefaultOsBrowser, type OpenLinkGesture } from "@fleet-console/link/core";
 
@@ -48,11 +49,14 @@ export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice 
   // 아직 물어보지 못한 동안(null)은 닫힌 것으로 보지 않는다 — 캡션의 지구본과 같은 판정이다.
   // `remote` 는 보기 전용이 아니다. 카드의 플릿 브라우저 행을 연다. 웹·모바일·`viewer` 는 기존처럼 막는다.
   const viewer = engine?.surfaceMode === "viewer";
+  const slots = useOptionalScreenSlots();
+  const slotsRef = React.useRef(slots);
+  slotsRef.current = slots;
   const canOfferRef = React.useRef(true);
   canOfferRef.current = viewer || engine === null || engine.available;
   const choose = React.useCallback((url: string, at: LinkOpenAt) => {
     // 보기 전용 화면은 카드를 세워 세션 브라우저를 막고 기본 브라우저만 남긴다.
-    const hasEmbeddedPages = (getTransitionalSlots()?.pages ?? null) !== null;
+    const hasEmbeddedPages = (slotsRef.current?.pages ?? null) !== null;
     if (!viewer && (!hasEmbeddedPages || !canOfferRef.current)) return false;
     setPending({ url, at });
     return true;
@@ -75,11 +79,14 @@ export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice 
 
 /** Shell 에는 Session 이 없다 — 카드를 세우지 않고 내 브라우저로 연다. */
 export function useShellLinkChoice(_language: ObjectiveRenderContext["language"]): LinkOpenChoice {
+  const slots = useOptionalScreenSlots();
+  const slotsRef = React.useRef(slots);
+  slotsRef.current = slots;
   const engine = useBrowserEngine();
   const canOfferRef = React.useRef(true);
   canOfferRef.current = engine === null || engine.available;
   const choose = React.useCallback((url: string, _at: LinkOpenAt) => {
-    const hasWindowShell = (getTransitionalSlots()?.shell.window ?? null) !== null;
+    const hasWindowShell = (slotsRef.current?.shell.window ?? null) !== null;
     if (!hasWindowShell || !canOfferRef.current) return false;
     openInDefaultOsBrowser(url);
     return true;
@@ -110,7 +117,7 @@ export function openObjectiveLink(
     openInDefaultOsBrowser(url);
     return true;
   }
-  if ((getTransitionalSlots()?.pages ?? null) === null) return false;
+  if ((getScreenSlots()?.pages ?? null) === null) return false;
   if (!availability.canOffer) return false;
   if (gesture === "click") return false;
   if (gesture === "background" || gesture === "companion") {
@@ -131,7 +138,7 @@ export function openShellLink(url: string, gesture: OpenLinkGesture, availabilit
     openInDefaultOsBrowser(url);
     return true;
   }
-  if ((getTransitionalSlots()?.shell.window ?? null) === null) return false;
+  if ((getScreenSlots()?.shell.window ?? null) === null) return false;
   if (!availability.canOffer) return false;
   if (gesture === "click") return false;
   openInDefaultOsBrowser(url);

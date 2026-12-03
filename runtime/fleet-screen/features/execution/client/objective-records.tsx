@@ -4,7 +4,8 @@ import * as React from "react";
 
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export interface ObjectiveBodyProps {
   readonly children: React.ReactNode;
@@ -30,58 +31,71 @@ export const OBJECTIVE_CATALOG_CHANGED_EVENT = "fleet:objective-catalog-changed"
 
 import type { ObjectiveAccessIntent, ObjectiveAccessResult, ObjectiveArchiveReceipt, ObjectiveArchiveRestoreResult, ObjectiveArchiveSnapshot, ObjectiveDescription, ObjectivePurgeConfirmation, ObjectivePurgeResult } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 
-async function archiveRequest<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await serverRequest(`/api/v1/objectives/records${path}`, {
+async function archiveRequest<T>(path: string, body?: unknown, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<T> {
+  const response = await requestServer(`/api/v1/objectives/records${path}`, {
     method: body === undefined ? "GET" : "POST",
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     signal,
-  });
+  }, targetStore ?? getActiveServer());
   const payload = await response.json();
   if (!response.ok) throw new ApiError(response.status, typeof payload?.error === "string" ? payload.error : "Objective archive request failed", payload);
   return payload as T;
 }
 
-export function archiveObjective(objectiveId: string, signal?: AbortSignal): Promise<ObjectiveArchiveReceipt> {
-  return archiveRequest(`/${encodeURIComponent(objectiveId)}/archive`, {}, signal);
+export function archiveObjective(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveArchiveReceipt> {
+  return archiveRequest(`/${encodeURIComponent(objectiveId)}/archive`, {}, signal, targetStore);
 }
-export async function accessObjective(objectiveId: string, intent: ObjectiveAccessIntent = "ensure-active", signal?: AbortSignal): Promise<ObjectiveAccessResult> {
-  const result = await archiveRequest<ObjectiveAccessResult>(`/${encodeURIComponent(objectiveId)}/access`, { intent }, signal);
+export async function accessObjective(
+  objectiveId: string,
+  intent: ObjectiveAccessIntent = "ensure-active",
+  signal?: AbortSignal,
+  targetStore?: ServerStore | null,
+): Promise<ObjectiveAccessResult> {
+  const result = await archiveRequest<ObjectiveAccessResult>(`/${encodeURIComponent(objectiveId)}/access`, { intent }, signal, targetStore);
   return { ...result, objectiveRecords: result.objectiveRecords.map(assertObjectiveRecord) };
 }
-export function restoreObjectiveCluster(objectiveId: string, signal?: AbortSignal): Promise<ObjectiveAccessResult> {
-  return accessObjective(objectiveId, "ensure-active", signal);
+export function restoreObjectiveCluster(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveAccessResult> {
+  return accessObjective(objectiveId, "ensure-active", signal, targetStore);
 }
-export async function undoObjectiveArchive(receipt: Pick<ObjectiveArchiveReceipt, "targetId" | "archiveId">, signal?: AbortSignal): Promise<ObjectiveAccessResult> {
-  const result = await archiveRequest<ObjectiveAccessResult>("/archive/undo", receipt, signal);
+export async function undoObjectiveArchive(
+  receipt: Pick<ObjectiveArchiveReceipt, "targetId" | "archiveId">,
+  signal?: AbortSignal,
+  targetStore?: ServerStore | null,
+): Promise<ObjectiveAccessResult> {
+  const result = await archiveRequest<ObjectiveAccessResult>("/archive/undo", receipt, signal, targetStore);
   return { ...result, objectiveRecords: result.objectiveRecords.map(assertObjectiveRecord) };
 }
-export async function describeObjective(objectiveId: string, signal?: AbortSignal): Promise<ObjectiveDescription | null> {
-  const result = await archiveRequest<ObjectiveDescription | null>(`/${encodeURIComponent(objectiveId)}/describe`, undefined, signal);
+export async function describeObjective(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveDescription | null> {
+  const result = await archiveRequest<ObjectiveDescription | null>(`/${encodeURIComponent(objectiveId)}/describe`, undefined, signal, targetStore);
   return result ? { ...result, objectiveRecord: assertObjectiveRecord(result.objectiveRecord) } : null;
 }
-export async function fetchObjectiveArchive(theaterId?: string, signal?: AbortSignal): Promise<ObjectiveArchiveSnapshot> {
-  const result = await archiveRequest<ObjectiveArchiveSnapshot>(`/archive${theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : ""}`, undefined, signal);
+export async function fetchObjectiveArchive(theaterId?: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveArchiveSnapshot> {
+  const result = await archiveRequest<ObjectiveArchiveSnapshot>(`/archive${theaterId ? `?theaterId=${encodeURIComponent(theaterId)}` : ""}`, undefined, signal, targetStore);
   return { ...result, entries: result.entries.map((entry) => ({ ...entry, objectiveRecord: assertObjectiveRecord(entry.objectiveRecord) })) };
 }
-export function previewObjectivePurge(objectiveId: string, signal?: AbortSignal): Promise<ObjectivePurgeConfirmation> {
-  return archiveRequest(`/archive/${encodeURIComponent(objectiveId)}/purge-preview`, undefined, signal);
+export function previewObjectivePurge(objectiveId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeConfirmation> {
+  return archiveRequest(`/archive/${encodeURIComponent(objectiveId)}/purge-preview`, undefined, signal, targetStore);
 }
-export function purgeArchivedObjectiveRecords(confirmation: ObjectivePurgeConfirmation, signal?: AbortSignal): Promise<ObjectivePurgeResult> {
-  return archiveRequest("/archive/purge", confirmation, signal);
+export function purgeArchivedObjectiveRecords(confirmation: ObjectivePurgeConfirmation, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeResult> {
+  return archiveRequest("/archive/purge", confirmation, signal, targetStore);
 }
-export function previewObjectiveBatch(objectiveIds: readonly string[], signal?: AbortSignal): Promise<ObjectivePurgeConfirmation> {
-  return archiveRequest("/archive/purge-preview", { objectiveIds }, signal);
+export function previewObjectiveBatch(objectiveIds: readonly string[], signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeConfirmation> {
+  return archiveRequest("/archive/purge-preview", { objectiveIds }, signal, targetStore);
 }
-export function undoObjectivePurge(purgeId: string, signal?: AbortSignal): Promise<ObjectivePurgeResult> {
-  return archiveRequest("/archive/purge-undo", { purgeId }, signal);
+export function undoObjectivePurge(purgeId: string, signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectivePurgeResult> {
+  return archiveRequest("/archive/purge-undo", { purgeId }, signal, targetStore);
 }
-export async function restoreArchivedObjectiveRecords(confirmation: ObjectivePurgeConfirmation, signal?: AbortSignal): Promise<ObjectiveArchiveRestoreResult> {
-  const result = await archiveRequest<ObjectiveArchiveRestoreResult>("/archive/restore", confirmation, signal);
+export async function restoreArchivedObjectiveRecords(
+  confirmation: ObjectivePurgeConfirmation,
+  signal?: AbortSignal,
+  targetStore?: ServerStore | null,
+): Promise<ObjectiveArchiveRestoreResult> {
+  const result = await archiveRequest<ObjectiveArchiveRestoreResult>("/archive/restore", confirmation, signal, targetStore);
   return { ...result, objectiveRecords: result.objectiveRecords.map(assertObjectiveRecord) };
 }
 
-export async function fetchObjectiveCatalog(signal?: AbortSignal): Promise<readonly ObjectiveCatalogPlugin[]> {
-  const response = await serverRequest("/api/v1/objectives/records/catalog", { signal });
+export async function fetchObjectiveCatalog(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly ObjectiveCatalogPlugin[]> {
+  const response = await requestServer("/api/v1/objectives/records/catalog", { signal }, targetStore ?? getActiveServer());
   if (!response.ok) throw new ApiError(response.status, `Objective catalog request failed: ${response.status}`);
   const payload = await response.json() as { readonly plugins?: unknown };
   return Array.isArray(payload.plugins) ? payload.plugins.map(readCatalogPlugin).filter((plugin): plugin is ObjectiveCatalogPlugin => plugin !== null) : [];

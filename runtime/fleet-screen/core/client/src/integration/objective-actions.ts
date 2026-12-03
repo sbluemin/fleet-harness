@@ -4,7 +4,7 @@ import { ApiError, archiveObjective } from "../../../../features/execution/clien
 import { type ObjectiveArchiveReceipt } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
 import type { ObjectiveRecord } from "./types.js";
-import { getTransitionalServer } from "../runtime/transitional/index.js";
+import { getActiveServer } from "../runtime/server-bucket.js";
 import { fetchObjectiveRecords } from "./api.js";
 import {
   getServerConsoleState,
@@ -25,7 +25,7 @@ export type ArchiveOutcome =
 // 다중 서버에서 같은 id가 겹치지 않도록 서버 id로 키를 가른다.
 const archivingObjectiveIds = new Set<string>();
 
-function archivingKey(objectiveId: string, serverId: string | null = getTransitionalServer()?.id ?? null): string {
+function archivingKey(objectiveId: string, serverId: string | null = getActiveServer()?.id ?? null): string {
   return `${serverId ?? "__unbound__"}:${objectiveId}`;
 }
 
@@ -40,7 +40,7 @@ export function isArchivingObjective(objectiveId: string): boolean {
 // 서버가 비파괴로 맡는다. 보관은 하위 Objective까지 함께 치우므로 receipt의 objectiveIds가 토스트의 개수다.
 // 이미 진행 중인 같은 요청은 null을 돌려준다(호출자는 아무것도 하지 않는다).
 export async function archiveObjectiveFromUi(objectiveId: string): Promise<ArchiveOutcome | null> {
-  const originStore = getTransitionalServer();
+  const originStore = getActiveServer();
   const key = archivingKey(objectiveId, originStore?.id ?? null);
   if (archivingObjectiveIds.has(key)) return null;
   archivingObjectiveIds.add(key);

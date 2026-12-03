@@ -3,13 +3,13 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeManagedConsoleControls,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
 import type { ManagedConsoleControls } from "../slots/index.js";
 
 /** 콘솔 SSE 채널을 손으로 흘린다 — 서버가 어느 화면에 무엇을 보내는지는 서버 테스트가 고정한다. */
@@ -66,7 +66,7 @@ beforeEach(() => {
     onRequest: (path, init) => fetchMock(path, init),
   });
   boundServer = createServerStore({ connection: conn, screenStorage: testStorage.storage });
-  unbindServer = bindTransitionalServer(boundServer);
+  unbindServer = bindActiveServerForTest(boundServer);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:frame-${++objectUrls}`, revokeObjectURL: () => undefined }));
 });

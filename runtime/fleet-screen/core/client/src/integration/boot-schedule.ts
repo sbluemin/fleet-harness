@@ -1,7 +1,7 @@
 import { fetchGroups, fetchObjectiveRecords } from "./api.js";
 import { getServerBootSnapshotsSlot, setServerBootSnapshotsSlot } from "../runtime/server-boot.js";
+import { getActiveServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalServer } from "../runtime/transitional/index.js";
 
 /**
  * 부팅 스냅숏 약속(Objective 목록·그룹).
@@ -30,7 +30,7 @@ export function afterBootLane(): Promise<void> {
 
 /** 서버 전환·언마운트·`incompatible` 재부팅 시 캐시된 부팅 스냅숏 약속을 비운다. */
 export function resetBootSnapshots(targetStore?: ServerStore | null): void {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const store = targetStore === undefined ? getActiveServer() : targetStore;
   if (store) {
     setServerBootSnapshotsSlot<BootSnapshots>(store, null);
     return;
@@ -40,7 +40,7 @@ export function resetBootSnapshots(targetStore?: ServerStore | null): void {
 
 /** 부팅 시 서버당 한 번. Objective 목록과 그룹을 해당 `ServerStore`로 직접 시작하고, 수화는 호출하는 쪽이 그 서버 버킷에 기록한다. */
 export function startBootSnapshots(targetStore?: ServerStore | null): BootSnapshots {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  const store = targetStore === undefined ? getActiveServer() : targetStore;
   if (store) {
     const existing = getServerBootSnapshotsSlot<BootSnapshots>(store);
     if (existing) return existing;

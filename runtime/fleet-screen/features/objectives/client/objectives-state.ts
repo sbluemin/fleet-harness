@@ -7,9 +7,9 @@ import { createServerBucket, getActiveServer } from "../../../core/client/src/ru
 import {
   isConnectionStoppedError,
   isConnectionSwitchedError,
+  isNoActiveConnectionError,
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
-import { isNoActiveConnectionError } from "../../../core/client/src/runtime/transitional/index.js";
 
 import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { accessObjective, describeObjective } from "../../execution/client/objective-records.js";
@@ -354,7 +354,7 @@ function describeMissingObjectiveRecords(targetStore?: ServerStore | null): void
       if (active.has(id) || bucket.described.has(id) || bucket.describing.has(id)) continue;
       const capturedGeneration = bucket.generation;
       bucket.describing.add(id);
-      void describeObjective(id)
+      void describeObjective(id, undefined, store)
         .then((description) => {
           if (capturedGeneration !== bucket.generation || resolveStore() !== store) return;
           if (description && bucket.removedOwners.has(description.objectiveRecord.commodoreId)) return;
@@ -1146,18 +1146,23 @@ export function focusObjective(objectiveId: string): void {
   }
   // 보관된 세션이다 — 여는 것 자체가 다시 쓰겠다는 뜻이므로 Core 가 그 Cluster 를 조용히 휴면으로 되돌린 뒤 연다.
   // 표시는 없다. 복원된 노드는 사건으로 일반 목록에 도착하므로, 도착을 기다렸다가 옮겨 간다.
-  void accessObjective(objectiveId, "open")
-    .then(() => new Promise<void>((resolve) => {
-      if (present()) { resolve(); return; }
-      const timer = setTimeout(() => { off(); resolve(); }, ACCESS_ARRIVAL_TIMEOUT_MS);
-      const off = host.consoleState.subscribe(() => {
-        if (!present()) return;
-        clearTimeout(timer);
-        off();
-        resolve();
+  const originStore = getActiveServer();
+  void accessObjective(objectiveId, "open", undefined, originStore)
+    .then(() => {
+      if (getActiveServer() !== originStore) return;
+      return new Promise<void>((resolve) => {
+        if (present()) { resolve(); return; }
+        const timer = setTimeout(() => { off(); resolve(); }, ACCESS_ARRIVAL_TIMEOUT_MS);
+        const off = host.consoleState.subscribe(() => {
+          if (getActiveServer() !== originStore || present()) {
+            clearTimeout(timer);
+            off();
+            resolve();
+          }
+        });
       });
-    }))
-    .then(() => { if (present()) host.objectiveRecords.focus(objectiveId, { snap: "full" }); })
+    })
+    .then(() => { if (getActiveServer() === originStore && present()) host.objectiveRecords.focus(objectiveId, { snap: "full" }); })
     .catch(() => { /* 복원하지 못하면 그 자리에 머문다 — 줄은 그대로 휴면으로 남는다 */ });
 }
 

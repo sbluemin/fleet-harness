@@ -59,6 +59,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/runtime/server-route.ts", category: "per-server", owner: "skeleton", retainKey: "core:route" },
   { path: "core/client/src/integration/console-version.ts", category: "per-server", owner: "skeleton", retainKey: "core:served-version" },
   { path: "core/client/src/integration/world-bridge.tsx", category: "per-server", owner: "skeleton", retainKey: "core:world-metrics" },
+  { path: "features/remote-access/client/remote-hosts.ts", category: "per-server", owner: "skeleton", retainKey: "remote-access:hosts" },
 
   // ── (가) 기능 서버 범위 — 이미 ServerStore.retain 분리 완료 ───────────────────────────
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
@@ -66,14 +67,17 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:list" },
   { path: "features/commodore/client/commodore-state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:state" },
   { path: "features/commodore/client/taskforce/state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforces" },
+  { path: "features/settings/client/execution-settings.ts", category: "per-server", owner: "feature-b", retainKey: "settings:execution" },
   { path: "features/settings/client/global-settings-store.ts", category: "per-server", owner: "feature-b", retainKey: "settings:global" },
   { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
+  { path: "features/ai-gateway/client/model-auth.ts", category: "per-server", owner: "feature-a", retainKey: "ai-gateway:model-auth" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/commander-ledger.ts", category: "per-server", owner: "feature-a", retainKey: "execution:commander-ledger" },
   { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:conversation-view" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
+  { path: "features/execution/client/agent/index.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:launch-attachment-origins" },
   { path: "features/execution/client/agent/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent" },
   { path: "features/execution/client/approval/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:approvals" },
   { path: "features/execution/client/objective-marks.ts", category: "per-server", owner: "feature-a", retainKey: "execution:marks" },
@@ -94,6 +98,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
 
   // ── (나) 기기 범위 · 창/크롬/런타임 컨테이너 — 서버 전환과 무관하게 단일 유지 ───────────
   { path: "core/client/src/runtime/layout-policy.ts", category: "device", owner: "skeleton", note: "slots.shell.layout 반응형 배치 정책" },
+  { path: "core/client/src/runtime/screen-runtime.ts", category: "device", owner: "skeleton", note: "mountScreen 소유 호스트 포트(ScreenSlots·ScreenStorage) 정식 접근자" },
   { path: "core/client/src/runtime/server-navigation.ts", category: "device", owner: "skeleton", note: "다중 서버 도착 이동·서버 추가 모달 일시 UI 상태" },
   { path: "core/client/src/runtime/server-store.ts", category: "device", owner: "skeleton", note: "ServerStoreRegistry (모든 서버 인스턴스의 컨테이너)" },
   { path: "core/client/src/integration/view-mode-store.ts", category: "device", owner: "skeleton", note: "wide/mobile 배치 모드" },

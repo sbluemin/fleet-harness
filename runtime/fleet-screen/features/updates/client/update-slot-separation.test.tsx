@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { observeConsoleVersion } from "../../../core/client/src/integration/console-version.js";
 import {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
   bindTestStorage,
   createFakeDeviceStorage,
   createFakeScreenSlots,
@@ -14,10 +16,6 @@ import {
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, serverStorageKey } from "../../../core/client/src/runtime/screen-storage.js";
 import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import {
-  bindTransitionalServer,
-  bindTransitionalSlots,
-} from "../../../core/client/src/runtime/transitional/index.js";
 import { UpdateCurtain } from "./update-curtain.js";
 import {
   getServerUpdateStore,
@@ -75,7 +73,7 @@ describe("per-server update progress retain() and UpdateSlot reload boundary (B1
     expect(getServerUpdateStore(serverA)).not.toBe(getServerUpdateStore(serverB));
 
     // Server A fails and is acknowledged -> writes only c:srv-alpha:fleet-console.update.seen
-    cleanups.push(bindTransitionalServer(serverA));
+    cleanups.push(bindActiveServerForTest(serverA));
     reportUpdateApplyFailure({
       state: "failed",
       phase: "failed",
@@ -123,10 +121,10 @@ describe("per-server update progress retain() and UpdateSlot reload boundary (B1
 
     // Bundled shell (slots.updates !== null): server completion must NOT reload document.
     const desktopSlots = createFakeScreenSlots({ withUpdates: true });
-    const unbindDesktopSlots = bindTransitionalSlots(desktopSlots.slots);
+    const unbindDesktopSlots = bindScreenSlotsForTest(desktopSlots.slots);
     cleanups.push(unbindDesktopSlots);
     const desktopServer = makeServer("srv-desktop", testStorage.storage, () => Response.json(completedPayload));
-    cleanups.push(bindTransitionalServer(desktopServer));
+    cleanups.push(bindActiveServerForTest(desktopServer));
 
     expect(shouldReloadOnServerVersionDrift(true)).toBe(false);
     expect(shouldReloadOnServerVersionDrift(false)).toBe(true);
@@ -140,9 +138,9 @@ describe("per-server update progress retain() and UpdateSlot reload boundary (B1
 
     // Web shell (slots.updates === null): server version drift reloads active tab.
     const webSlots = createFakeScreenSlots({ withUpdates: false });
-    cleanups.push(bindTransitionalSlots(webSlots.slots));
+    cleanups.push(bindScreenSlotsForTest(webSlots.slots));
     const webServer = makeServer("srv-web", testStorage.storage, () => Response.json(completedPayload));
-    cleanups.push(bindTransitionalServer(webServer));
+    cleanups.push(bindActiveServerForTest(webServer));
 
     getServerUpdateStore(webServer).beginUpdateWatch("99.0.0-drift");
     await vi.advanceTimersByTimeAsync(0);
@@ -154,7 +152,7 @@ describe("per-server update progress retain() and UpdateSlot reload boundary (B1
     cleanups.push(() => testStorage.unbind());
 
     const server = makeServer("srv-ui", testStorage.storage, () => Response.json({ state: "idle" }));
-    cleanups.push(bindTransitionalServer(server));
+    cleanups.push(bindActiveServerForTest(server));
 
     const seen: UpdateProgressSnapshot[] = [];
     function Harness() {

@@ -9,6 +9,8 @@ import {
   usePopupDismiss,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import { fetchObjectiveCatalog, OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../objective-records.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../../../ai-gateway/client/components/launch-provider-glyphs.js";
 
@@ -82,6 +84,9 @@ export function SessionCoordinateMenu({
   /** 문맥을 줄이는 길 — `/compact`를 보낸다. */
   readonly onCompact: () => void;
 }) {
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = React.useRef(activeServer);
+  activeServerRef.current = activeServer;
   const t = getT(language);
   // 모바일 표면에서는 같은 좌표·같은 적용 경로를 S-11b 모델 시트로 연다(데스크톱 포털 메뉴 대신).
   const mobile = useMobileSurface();
@@ -95,6 +100,12 @@ export function SessionCoordinateMenu({
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   const focusOnOpen = React.useRef(false);
   const seenRequest = React.useRef(openRequest?.seq ?? 0);
+
+  React.useEffect(() => {
+    setGroups(null);
+    setBusy(false);
+    setFailed(false);
+  }, [activeServer]);
 
   const coordinates = readAgentChatSessionCoordinates(payload);
   const current = readCurrentPair(payload);
@@ -124,9 +135,10 @@ export function SessionCoordinateMenu({
     if (!open) return;
     setFailed(false);
     const abort = new AbortController();
-    void fetchObjectiveCatalog(abort.signal)
+    const originStore = activeServer ?? getActiveServer();
+    void fetchObjectiveCatalog(abort.signal, originStore)
       .then((catalog) => {
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted || originStore !== getActiveServer()) return;
         const next: LaunchGroup[] = [];
         const seen = new Set<string>();
         for (const plugin of catalog) {
@@ -147,10 +159,10 @@ export function SessionCoordinateMenu({
         setGroups(next);
       })
       .catch(() => {
-        if (!abort.signal.aborted) setGroups([]);
+        if (!abort.signal.aborted && originStore === getActiveServer()) setGroups([]);
       });
     return () => abort.abort();
-  }, [open, catalogEpoch]);
+  }, [open, catalogEpoch, activeServer]);
 
   // 메뉴는 body 포털의 고정 위치다 — 패널은 확대 표면의 transform 조상 안에 있어 그 안의 fixed는 갇히고 잘린다.
   // 좌표는 패널 바닥에 앉으므로 아래 자리가 모자라면 위로 연다.
@@ -219,22 +231,24 @@ export function SessionCoordinateMenu({
 
   const apply = React.useCallback(async (next: AgentChatCoordinatePair) => {
     if (busy) return;
+    const originView = activeServer;
+    const originStore = activeServer ?? getActiveServer();
     setBusy(true);
     setFailed(false);
     try {
-      await changeAgentChatCoordinates(objectiveId, next);
+      await changeAgentChatCoordinates(objectiveId, next, undefined, originStore);
     } catch {
       // 거절이든 적용 실패든 세션은 지금 설정 그대로다. 창 초과는 행이 먼저 막으므로, 여기에는
       // 그 사이 문맥이 자란 경우만 온다.
-      setFailed(true);
+      if (activeServerRef.current === originView) setFailed(true);
     } finally {
-      setBusy(false);
+      if (activeServerRef.current === originView) setBusy(false);
     }
-  }, [busy, objectiveId]);
+  }, [busy, objectiveId, activeServer]);
 
   const cancelPending = React.useCallback(() => {
-    void cancelAgentChatCoordinates(objectiveId).catch(() => undefined);
-  }, [objectiveId]);
+    void cancelAgentChatCoordinates(objectiveId, undefined, activeServer ?? getActiveServer()).catch(() => undefined);
+  }, [objectiveId, activeServer]);
 
   const rows = (groups ?? []).flatMap((group) => group.rows);
   const targetRow = target ? rows.find((row) => row.launch.model === target.model) ?? null : null;

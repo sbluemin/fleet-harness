@@ -3,8 +3,8 @@ import { useSyncExternalStore } from "react";
 import type { ExpandedSurfaceCloseContext, ExpandedSurfaceOpenRequest } from "../../../../../features/workspace/shared/expanded-surface.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 import type { KeyValueStore } from "../../runtime/screen-storage.js";
+import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
-import { getTransitionalServer } from "../../runtime/transitional/index.js";
 
 /**
  * 확대 표면 스토어(`core:expanded-surface`, 서버별 `ServerStore.retain` 분리) — 열린 페인의 순서 있는 목록과 폭 가중치를 소유한다.
@@ -98,27 +98,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const unboundBucket: ExpandedSurfaceBucket = {
-  state: readWindowSession(),
-  instanceSeq: 0,
-  sessionStore: null,
-};
+const buckets = createServerBucket<ExpandedSurfaceBucket>({
+  key: EXPANDED_SURFACE_RETAIN_KEY,
+  create: (store) => (
+    store === null
+      ? {
+          state: readWindowSession(),
+          instanceSeq: 0,
+          sessionStore: null,
+        }
+      : {
+          state: parseSessionRaw(store.sessionStorage.get(SESSION_KEY)),
+          instanceSeq: 0,
+          sessionStore: store.sessionStorage,
+        }
+  ),
+  dispose: (bucket) => {
+    bucket.state = EMPTY;
+    bucket.instanceSeq = 0;
+  },
+});
 
 function getBucket(targetStore?: ServerStore | null): ExpandedSurfaceBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ExpandedSurfaceBucket>(
-    EXPANDED_SURFACE_RETAIN_KEY,
-    () => ({
-      state: parseSessionRaw(store.sessionStorage.get(SESSION_KEY)),
-      instanceSeq: 0,
-      sessionStore: store.sessionStorage,
-    }),
-    (bucket) => {
-      bucket.state = EMPTY;
-      bucket.instanceSeq = 0;
-    },
-  );
+  return buckets.current(targetStore);
 }
 
 type CloseNotifier = (ctx: ExpandedSurfaceCloseContext) => void;
@@ -405,8 +407,8 @@ export function resetExpandedSurfacesForTest(): void {
   const active = getBucket();
   active.state = EMPTY;
   active.instanceSeq = 0;
-  unboundBucket.state = EMPTY;
-  unboundBucket.instanceSeq = 0;
+  buckets.unbound.state = EMPTY;
+  buckets.unbound.instanceSeq = 0;
   releaseHost?.();
   host = null;
   listeners.clear();

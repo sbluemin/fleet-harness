@@ -1,6 +1,11 @@
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { ScreenSlots, ServerConnection, SlotValue } from "../../../../slots/index.js";
 import type { LayoutPolicyStore, ViewModeSnapshot } from "./layout-policy.js";
+import {
+  getOptionalScreenStorage,
+  getScreenSlots,
+  subscribeScreenRuntimeHost,
+} from "./screen-runtime.js";
 import type { ScreenStorage } from "./screen-storage.js";
 import type { ActiveServerAccess } from "./server-bucket.js";
 import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
@@ -41,12 +46,36 @@ export function useScreenSlots(): ScreenSlots {
   return useScreenRuntime().slots;
 }
 
+/**
+ * `ScreenRuntimeProvider` 안에서는 React Context의 `slots`를 직접 읽고,
+ * 컨텍스트 밖 단독 단위 시험에서는 정식 시험 폴백(`bindScreenSlotsForTest`)을 반응형으로 읽는다.
+ */
 export function useOptionalScreenSlots(): ScreenSlots | null {
-  return useContext(ScreenRuntimeContext)?.slots ?? null;
+  const runtime = useContext(ScreenRuntimeContext);
+  const fallback = useSyncExternalStore(
+    runtime !== null ? NOOP_SUBSCRIBE : subscribeScreenRuntimeHost,
+    getScreenSlots,
+    getScreenSlots,
+  );
+  return runtime !== null ? runtime.slots : fallback;
 }
 
 export function useScreenStorage(): ScreenStorage {
   return useScreenRuntime().storage;
+}
+
+/**
+ * `ScreenRuntimeProvider` 안에서는 React Context의 `storage`를 직접 읽고,
+ * 컨텍스트 밖 단독 단위 시험에서는 정식 시험 폴백(`bindScreenStorageForTest`·`bindTestStorage`)을 반응형으로 읽는다.
+ */
+export function useOptionalScreenStorage(): ScreenStorage | null {
+  const runtime = useContext(ScreenRuntimeContext);
+  const fallback = useSyncExternalStore(
+    runtime !== null ? NOOP_SUBSCRIBE : subscribeScreenRuntimeHost,
+    getOptionalScreenStorage,
+    getOptionalScreenStorage,
+  );
+  return runtime !== null ? runtime.storage : fallback;
 }
 
 export function useServerRegistry(): ServerStoreRegistry {

@@ -12,8 +12,8 @@ import { closeConversationSurface } from "../../../../features/workspace/client/
 import { OBJECTIVE_ARCHIVE_CHANGED_EVENT, OBJECTIVE_CLUSTER_CHANGED_EVENT, type ObjectiveArchiveSnapshot } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { fetchObjectiveArchive } from "../../../../features/execution/client/objective-records.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
+import { createServerBucket } from "../runtime/server-bucket.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
-import { getTransitionalServer } from "../runtime/transitional/index.js";
 import { createListenerSet } from "./listener-set.js";
 import { subscribeServerConsoleChannel } from "./objective-records-sse.js";
 
@@ -60,28 +60,26 @@ function createArchiveBucket(server: ServerStore | null): ArchiveBucket {
   };
 }
 
-const unboundBucket = createArchiveBucket(null);
+const buckets = createServerBucket<ArchiveBucket>({
+  key: OBJECTIVE_ARCHIVE_RETAIN_KEY,
+  create: (store) => createArchiveBucket(store),
+  dispose: (bucket) => {
+    bucket.cleanup?.();
+    bucket.cleanup = null;
+    bucket.installed = false;
+    bucket.inflight = null;
+    bucket.refetchAfterInflight = false;
+    bucket.state = INITIAL_ARCHIVE_STATE;
+  },
+});
 
 function getBucket(targetStore?: ServerStore | null): ArchiveBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ArchiveBucket>(
-    OBJECTIVE_ARCHIVE_RETAIN_KEY,
-    () => createArchiveBucket(store),
-    (bucket) => {
-      bucket.cleanup?.();
-      bucket.cleanup = null;
-      bucket.installed = false;
-      bucket.inflight = null;
-      bucket.refetchAfterInflight = false;
-      bucket.state = INITIAL_ARCHIVE_STATE;
-    },
-  );
+  return buckets.current(targetStore);
 }
 
 function setBucketState(bucket: ArchiveBucket, next: Partial<ArchiveState>): void {
   bucket.state = { ...bucket.state, ...next };
-  if (bucket.server === getTransitionalServer()) listeners.emit();
+  if (bucket.server === buckets.activeServer()) listeners.emit();
 }
 
 export const subscribeObjectiveArchive = listeners.subscribe;
@@ -206,12 +204,12 @@ export function ensureServerObjectiveArchiveInstalled(store: ServerStore): void 
  * 위임해 전환 너머 보관함 스냅숏을 유지하고, 미바인딩 테스트에서는 전달받은 채널 구독자에 직접 붙는다.
  */
 export function installObjectiveArchive(subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => () => void): () => void {
-  const store = getTransitionalServer();
+  const store = buckets.activeServer();
   if (store) {
     ensureServerObjectiveArchiveInstalled(store);
     return () => undefined;
   }
-  const bucket = unboundBucket;
+  const bucket = buckets.unbound;
   const onChanged = (payload: unknown) => {
     const changed = readArchiveChanged(payload);
     if (!changed) return;

@@ -46,7 +46,6 @@ import { publishBrowserPluginAttach } from "../../../browser/client/browser-engi
 import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
 import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
-import { getTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
 import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
@@ -235,7 +234,7 @@ function SideBarBrowserButton() {
   const surface = useBrowserSurface();
   const driving = useBrowserDriving();
   // 원격 조작 Desktop 도 네이티브 칸이 아니라 이 창의 셸을 연다.
-  const hasPageSlot = (getTransitionalSlots()?.pages ?? null) !== null;
+  const hasPageSlot = (useOptionalScreenSlots()?.pages ?? null) !== null;
   const viewer = engine?.surfaceMode === "viewer" || (engine === null && !hasPageSlot);
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const viewerShell = useBrowserViewerShell();

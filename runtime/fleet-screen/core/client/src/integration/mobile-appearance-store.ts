@@ -3,7 +3,7 @@ import type { ScreenSlots, ServerConnection } from "../../../../slots/index.js";
 import type { MobileScheme } from "../../../../features/settings/shared/mobile-scheme.js";
 import type { ScreenStorage } from "../runtime/screen-storage.js";
 import { resolveServerMark } from "../runtime/server-store.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../runtime/transitional/index.js";
+import { getScreenStorage, hasScreenStorage } from "../runtime/screen-runtime.js";
 import { createListenerSet } from "./listener-set.js";
 
 /*
@@ -80,7 +80,7 @@ function resolveScheme(colorMode: MobileColorMode, system: MobileScheme): Mobile
 }
 
 function storageDevice() {
-  return (boundStorage ?? getTransitionalStorage()).device;
+  return (boundStorage ?? getScreenStorage()).device;
 }
 
 function readStored<T>(key: string, guard: (value: unknown) => value is T, fallback: T): T {
@@ -224,7 +224,7 @@ export function bindMobileAppearanceSlots(
         prefs.systemScheme.subscribe(syncFromSources),
       );
     } else {
-      const dev = (storage ?? getTransitionalStorage()).device;
+      const dev = (storage ?? getScreenStorage()).device;
       unsubSlotCleanups.push(
         dev.subscribe(COLOR_MODE_KEY, syncFromSources),
         dev.subscribe(FONT_SCALE_KEY, syncFromSources),
@@ -253,7 +253,7 @@ export function bindMobileAppearanceSlots(
 export function installMobileAppearance(): void {
   if (installed || typeof window === "undefined") return;
   installed = true;
-  if (boundStorage !== null || boundSlots?.shell.preferences || hasTransitionalStorage()) {
+  if (boundStorage !== null || boundSlots?.shell.preferences || hasScreenStorage()) {
     syncFromSources();
   } else {
     applyToDocument(snapshot);
@@ -262,7 +262,7 @@ export function installMobileAppearance(): void {
     const query = window.matchMedia("(prefers-color-scheme: light)");
     query.addEventListener("change", () => {
       if (boundSlots?.shell.preferences || snapshot.colorMode !== "system") return;
-      if (boundStorage !== null || hasTransitionalStorage()) syncFromSources();
+      if (boundStorage !== null || hasScreenStorage()) syncFromSources();
     });
   }
 }

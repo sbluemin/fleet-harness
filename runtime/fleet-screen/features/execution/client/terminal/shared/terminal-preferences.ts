@@ -262,7 +262,7 @@ function sanitizeCustomFontFamilyName(name: string): string {
 import { useSyncExternalStore } from "react";
 
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { getOptionalScreenStorage } from "../../../../../core/client/src/runtime/screen-runtime.js";
 import type { ClientSettingsCapability } from "../../../../settings/shared/client-ports.js";
 
 
@@ -291,7 +291,7 @@ let loadedFromDevice: SubscribableKeyValueStore | null = readDeviceStorage();
 let state: TerminalPrefsState = initState(loadedFromDevice);
 
 function readDeviceStorage(): SubscribableKeyValueStore | null {
-  return hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  return getOptionalScreenStorage()?.device ?? null;
 }
 
 function hydrateDevicePrefsIfNeeded(): void {
