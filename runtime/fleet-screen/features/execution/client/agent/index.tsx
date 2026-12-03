@@ -145,17 +145,18 @@ export const agentExecution: ClientFeatureDescriptor = {
   settingsSections: [generalSettingsSection, agentSettingsSection],
   notificationKinds: [agentAttentionNotification, agentEndedNotification],
   closeObjective: async (objectiveId) => {
+    const originatingStore = getActiveServer();
     try {
-      await terminateAgentSession(objectiveId);
+      await terminateAgentSession(objectiveId, undefined, originatingStore);
     } finally {
-      disposeObjectiveViewState(objectiveId);
-      removeSession(objectiveId);
+      disposeObjectiveViewState(objectiveId, originatingStore);
+      removeSession(objectiveId, originatingStore);
     }
   },
   // 새 세션 멘션 전달. 실패 표현은 컴포저가 거절 코드로 소유하므로 여기서는 알림을 내지 않는다.
   messageableObjectiveTypes: ["agent"],
   messageObjective: async (objectiveId, text, attachmentIds) => {
-    await messageAgentSession(objectiveId, text, attachmentIds);
+    await messageAgentSession(objectiveId, text, attachmentIds, undefined, getActiveServer());
   },
   // 새 세션 이미지 첨부. 업로드 시작 시점의 서버를 잡아 전환 중에도 끊기지 않고, 버림도 시작 서버로만 간다.
   uploadLaunchAttachment: async (file) => {

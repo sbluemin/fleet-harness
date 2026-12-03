@@ -66,6 +66,7 @@ import { getGroupT } from "./group/group-chat-i18n.js";
 import { isGroupConversationRoot, subscribeGroupClusters } from "./group-timeline-store.js";
 import { getState as getConsoleState, subscribe as subscribeConsoleState } from "../../../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import { getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../core/client/src/runtime/scroll-memory.js";
 import type { ConversationSpeaker } from "../../../shared/conversation/types.js";
 import "@fleet-console/markdown/styles.css";
@@ -143,7 +144,7 @@ export function AgentChatView({
   // 답 단추(OpenUI)는 사람이 누를 때 이 Objective의 기존 메시지 API로 보낸다. 입력창 초안은 건드리지 않고, 원장은 읽기 전용이다.
   const objectiveId = context.objectiveId;
   const scrollKey = `agent-chat:${objectiveId}`;
-  const sendOpenUI = React.useCallback((text: string) => { void messageAgentSession(objectiveId, text).catch(() => {}); }, [objectiveId]);
+  const sendOpenUI = React.useCallback((text: string) => { void messageAgentSession(objectiveId, text, undefined, undefined, activeServer ?? getActiveServer()).catch(() => {}); }, [objectiveId, activeServer]);
   const draftOpenUI = React.useCallback((text: string) => { getComposerDraft(objectiveId, activeServer ?? undefined).setText(text); }, [objectiveId, activeServer]);
   const openUISend = objectiveCommander && !commanderLedger ? sendOpenUI : undefined;
   const openUIDraft = objectiveCommander && !commanderLedger ? draftOpenUI : undefined;
@@ -264,8 +265,8 @@ export function AgentChatView({
   const retryText = isHumanDispatch && lastDispatch.text.trim().length > 0 ? lastDispatch.text : null;
   const retry = React.useCallback(() => {
     if (retryText === null) return;
-    void messageAgentSession(context.objectiveId, retryText).catch(() => undefined);
-  }, [context.objectiveId, retryText]);
+    void messageAgentSession(context.objectiveId, retryText, undefined, undefined, activeServer ?? getActiveServer()).catch(() => undefined);
+  }, [context.objectiveId, retryText, activeServer]);
 
   // 델타가 흐르는 동안에도 바닥 추적이 이어지도록 draft 길이를 스크롤 신호에 합산한다.
   const scrollSignal = state.turns.reduce(
@@ -728,7 +729,7 @@ export function AgentChatView({
         language={language}
         openRequest={coordinateOpenRequest}
         formatTokens={formatTokens}
-        onCompact={() => { void messageAgentSession(context.objectiveId, "/compact").catch(() => undefined); }}
+        onCompact={() => { void messageAgentSession(context.objectiveId, "/compact", undefined, undefined, activeServer ?? getActiveServer()).catch(() => undefined); }}
       />
     );
   const ledgeNode = hasJobs ? (compact: boolean) => (
@@ -3454,6 +3455,7 @@ function useAgentChatJobDetail(
   const [result, setResult] = React.useState<{ readonly state: "idle" | "loading" | "ready"; readonly value: AgentChatJobDetail | null }>(
     { state: "idle", value: null },
   );
+  const activeServer = useOptionalActiveServerStore();
   React.useEffect(() => {
     if (!wanted) {
       setResult({ state: "idle", value: null });
@@ -3462,18 +3464,19 @@ function useAgentChatJobDetail(
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
+    const originStore = activeServer ?? getActiveServer();
     // 첫 응답까지만 loading이다. 되풀이하는 동안 loading으로 되돌리면 2초마다 발자국이 사라졌다
     // 다시 서고, 읽던 자리가 그때마다 날아간다.
     setResult((prev) => (prev.state === "idle" ? { state: "loading", value: null } : prev));
     const read = (): void => {
-      void readAgentChatJobDetail(objectiveId, job.id, controller.signal)
+      void readAgentChatJobDetail(objectiveId, job.id, controller.signal, originStore)
         .then((value) => {
-          if (!live) return;
+          if (!live || originStore !== getActiveServer()) return;
           // 도는 중의 null은 "없다"가 아니라 "아직"이다 — 이미 그린 발자국을 그것으로 지우지 않는다.
           setResult((prev) => (value === null && job.open && prev.value !== null ? prev : { state: "ready", value }));
         })
-        .catch(() => { if (live) setResult((prev) => (prev.state === "ready" ? prev : { state: "ready", value: null })); })
-        .finally(() => { if (live && job.open) timer = setTimeout(read, JOB_DETAIL_POLL_MS); });
+        .catch(() => { if (live && originStore === getActiveServer()) setResult((prev) => (prev.state === "ready" ? prev : { state: "ready", value: null })); })
+        .finally(() => { if (live && job.open && originStore === getActiveServer()) timer = setTimeout(read, JOB_DETAIL_POLL_MS); });
     };
     read();
     return () => {
@@ -3481,7 +3484,7 @@ function useAgentChatJobDetail(
       if (timer !== undefined) clearTimeout(timer);
       controller.abort();
     };
-  }, [objectiveId, job.id, wanted, job.open, job.ends]);
+  }, [objectiveId, job.id, wanted, job.open, job.ends, activeServer]);
   return result;
 }
 
@@ -3496,17 +3499,25 @@ function useAgentChatJobStop(
   objectiveId: string,
   job: AgentChatJob,
 ): { readonly state: "idle" | "stopping" | "failed"; readonly request: () => void } {
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = React.useRef(activeServer);
+  const jobIdRef = React.useRef(job.id);
+  activeServerRef.current = activeServer;
+  jobIdRef.current = job.id;
   const [state, setState] = React.useState<"idle" | "stopping" | "failed">("idle");
-  // 다른 잡으로 옮겨 가면 앞 잡의 실패 표시를 들고 가지 않는다.
+  // 다른 잡·서버로 옮겨 가면 앞 잡의 실패 표시를 들고 가지 않는다.
   React.useEffect(() => {
     setState("idle");
-  }, [job.id]);
+  }, [job.id, activeServer]);
   const request = React.useCallback(() => {
+    const originView = activeServer;
+    const originJobId = job.id;
+    const originStore = activeServer ?? getActiveServer();
     setState("stopping");
-    void stopAgentChatJob(objectiveId, job.id)
-      .then(() => setState("idle"))
-      .catch(() => setState("failed"));
-  }, [objectiveId, job.id]);
+    void stopAgentChatJob(objectiveId, originJobId, undefined, originStore)
+      .then(() => { if (activeServerRef.current === originView && jobIdRef.current === originJobId) setState("idle"); })
+      .catch(() => { if (activeServerRef.current === originView && jobIdRef.current === originJobId) setState("failed"); });
+  }, [objectiveId, job.id, activeServer]);
   return { state, request };
 }
 

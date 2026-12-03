@@ -19,7 +19,7 @@ import * as React from "react";
 import { useMenuButtonKeyboard } from "../../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { getState, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
-import { createServerBucket } from "../../../../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
@@ -206,7 +206,12 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const cliT = getCommodoreT(language);
   // 첨부·「+」 메뉴 문구는 사령관 입력창과 한 벌이다(SDK).
   const ct = composerT(language);
-  const cli = useCliStatusProbe(rootObjectiveId, Boolean(actions), cliFailure, fetchAgentCliStatus);
+  const cliScopeKey = activeServer ? `${activeServer.id}:${rootObjectiveId}` : rootObjectiveId;
+  const readCliStatus = React.useCallback(
+    () => fetchAgentCliStatus(undefined, activeServer ?? getActiveServer()),
+    [activeServer],
+  );
+  const cli = useCliStatusProbe(cliScopeKey, Boolean(actions), cliFailure, readCliStatus);
   const cliBlocked = Boolean(actions) && cliGateBlocks(cli.status);
   const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
   const { text, target, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
