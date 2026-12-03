@@ -38,6 +38,8 @@ interface ApprovalBucket {
   arrival: number;
   streamed: boolean;
   inFlight: boolean;
+  /** 첫 방문 전환에서 subscribeActive가 이미 초기 조회를 시작했는지 — 페인트 뒤 전환 재연결 신호의 중복 조회를 막는다. */
+  initialActivationFetch: boolean;
   fetchGeneration: number;
   readonly toastTimers: Set<ReturnType<typeof setTimeout>>;
 }
@@ -52,6 +54,7 @@ function createBucket(): ApprovalBucket {
     arrival: 0,
     streamed: false,
     inFlight: false,
+    initialActivationFetch: false,
     fetchGeneration: 0,
     toastTimers: new Set(),
   };
@@ -75,6 +78,7 @@ function disposeBucket(bucket: ApprovalBucket): void {
   bucket.arrival = 0;
   bucket.streamed = false;
   bucket.inFlight = false;
+  bucket.initialActivationFetch = false;
 }
 
 const approvalBucket = createServerBucket<ApprovalBucket>({
@@ -96,12 +100,12 @@ function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-function fetchApprovalsFor(targetStore: ServerStore | null, force = false): void {
-  if (targetStore !== null && !isServerBootAuthorized(targetStore)) return;
+function fetchApprovalsFor(targetStore: ServerStore | null, force = false): boolean {
+  if (targetStore !== null && !isServerBootAuthorized(targetStore)) return false;
   const bucket = getBucket(targetStore);
-  if (!force && (bucket.streamed || bucket.seen !== null || bucket.inFlight)) return;
+  if (!force && (bucket.streamed || bucket.seen !== null || bucket.inFlight)) return false;
   // 첫 방문 전환 직후 subscribeActive가 방금 시작한 초기 조회와 겹치지 않게 한다.
-  if (force && bucket.inFlight && bucket.seen === null && !bucket.streamed) return;
+  if (force && bucket.inFlight && bucket.seen === null && !bucket.streamed) return false;
   const capturedGeneration = ++bucket.fetchGeneration;
   bucket.inFlight = true;
   const request = requestServer(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, targetStore);
@@ -116,16 +120,23 @@ function fetchApprovalsFor(targetStore: ServerStore | null, force = false): void
     .finally(() => {
       if (capturedGeneration === bucket.fetchGeneration) bucket.inFlight = false;
     });
+  return true;
 }
 
 approvalBucket.subscribeActive((nextStore, reason, previousStore) => {
   if (reason === "initial") return;
   if (previousStore !== null && previousStore !== nextStore) {
     const prevBucket = approvalBucket.peek(previousStore);
-    if (prevBucket) clearTransientChrome(prevBucket);
+    if (prevBucket) {
+      prevBucket.initialActivationFetch = false;
+      clearTransientChrome(prevBucket);
+    }
   }
   if (installed && nextStore !== null) {
-    fetchApprovalsFor(nextStore);
+    const started = fetchApprovalsFor(nextStore);
+    if (started && nextStore.connection.status.get() === "open") {
+      getBucket(nextStore).initialActivationFetch = true;
+    }
   }
   emit();
 });
@@ -249,7 +260,13 @@ export function installApprovals(): () => void {
   });
   // 비활성·단절 중 전역 채널에서 놓친 승인 변경을 재연결 알림 한 길로 다시 맞춘다.
   const stopReconnect = subscribeConsoleReconnect(() => {
-    fetchApprovalsFor(getActiveServer(), true);
+    const store = getActiveServer();
+    const bucket = getBucket(store);
+    if (bucket.initialActivationFetch) {
+      bucket.initialActivationFetch = false;
+      return;
+    }
+    fetchApprovalsFor(store, true);
   });
   fetchApprovalsFor(getActiveServer());
   return () => {

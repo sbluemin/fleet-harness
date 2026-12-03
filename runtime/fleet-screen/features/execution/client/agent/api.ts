@@ -47,14 +47,38 @@ export async function fetchAgentState(signal?: AbortSignal, targetStore?: Server
 
 export type AgentCliStatus = "missing" | "signedout" | "ready";
 
+const inFlightCliStatusByServer = new WeakMap<ServerStore, Promise<AgentCliStatus>>();
+let inFlightCliStatusUnbound: Promise<AgentCliStatus> | null = null;
+
 /** 지휘관 채팅의 CLI 문 — 사령관 채팅과 같은 읽기 전용 판정. 판정 실패는 `ready`로 접어 막지 않는다. */
-export async function fetchAgentCliStatus(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<AgentCliStatus> {
-  const response = await requestServer("/api/v1/agent/cli-status", { signal }, targetStore ?? getActiveServer());
-  if (!response.ok) return "ready";
-  const payload = await response.json().catch(() => null) as { readonly status?: unknown } | null;
-  return payload?.status === "missing" || payload?.status === "signedout" || payload?.status === "ready"
-    ? payload.status
-    : "ready";
+export function fetchAgentCliStatus(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<AgentCliStatus> {
+  const store = targetStore ?? getActiveServer();
+  if (!signal) {
+    const existing = store ? inFlightCliStatusByServer.get(store) : inFlightCliStatusUnbound;
+    if (existing) return existing;
+  }
+  const run = (async (): Promise<AgentCliStatus> => {
+    const response = await requestServer("/api/v1/agent/cli-status", { signal }, store);
+    if (!response.ok) return "ready";
+    const payload = await response.json().catch(() => null) as { readonly status?: unknown } | null;
+    return payload?.status === "missing" || payload?.status === "signedout" || payload?.status === "ready"
+      ? payload.status
+      : "ready";
+  })();
+  if (!signal) {
+    // 모바일 본문 풀처럼 같은 서버의 여러 컴포저가 동시에 마운트돼도 서버 단위 CLI 판정은 한 비행에 합류한다.
+    const tracked = run.finally(() => {
+      if (store) {
+        if (inFlightCliStatusByServer.get(store) === tracked) inFlightCliStatusByServer.delete(store);
+      } else if (inFlightCliStatusUnbound === tracked) {
+        inFlightCliStatusUnbound = null;
+      }
+    });
+    if (store) inFlightCliStatusByServer.set(store, tracked);
+    else inFlightCliStatusUnbound = tracked;
+    return tracked;
+  }
+  return run;
 }
 
 export async function fetchSessions(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<readonly SessionInfo[]> {
