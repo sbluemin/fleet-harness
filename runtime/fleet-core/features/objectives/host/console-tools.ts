@@ -1,3 +1,4 @@
+import { BOARD_CONSULT_TOOL, BOARD_MANAGE_TOOL, BOARD_REVIEW_TOOL, BOARD_RUN_TOOL, BOARD_VIEW_TOOL } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import type { CommodoreAttachmentReader } from "../shared/commodore-board.js";
 export type { CommodoreAttachmentReader, CommodorePersonMessageReader } from "../shared/commodore-board.js";
 import { type ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
@@ -50,7 +51,7 @@ const context = z.string().max(MAX_REMARK).optional().describe("What you judged 
 const commanderModelInput = z.string().trim().min(1).max(128).optional().describe("Initial launch only; omit for routing, else from fleet-ai-gateway models. Ignored if session or person-set; use edit.");
 const commanderEffortInput = z.string().trim().min(1).max(32).optional().describe("Only with commanderModel, from its efforts; omitted uses its default.");
 /** edit 가 세션 없는 목표의 모델·강도를 거절할 때만 붙인다. 전사 읽기의 not_started 와 공유하지 않는다. */
-const NO_COMMANDER_SESSION_HINT = "No Commander session yet; use objective_run with action plan or commence for initial model selection.";
+const NO_COMMANDER_SESSION_HINT = `No Commander session yet; use ${BOARD_RUN_TOOL} with action plan or commence for initial model selection.`;
 const offsetPages = "Follow nextOffset with the same view until null; slices restart at 0 if the revision changes.";
 /** 조각 읽기의 위치 — 목표 구역(UTF-16 문자, 8000바이트 예산)과 증거(16000자) 모두 nextOffset 을 따라간다. */
 const sliceOffset = z.number().int().min(0).optional().describe(offsetPages);
@@ -59,7 +60,7 @@ const sliceOffset = z.number().int().min(0).optional().describe(offsetPages);
  * 이 기준 결정에 한정한다(목표에 다른 판단할 일이 없다는 뜻이 아니다).
  */
 const criteriaSettleHint = (advice: ReturnType<typeof criteriaSettleAdvice>, action: "criteria_approve" | "criteria_reject", bound: boolean): string => {
-  const run = bound ? "objective_run" : "console_objectives_detail";
+  const run = bound ? BOARD_RUN_TOOL : "console_objectives_detail";
   if (advice.next === "commence") return `This planned round awaits commencement. Call ${run} with action commence.`;
   if (advice.next === "steer") return `This criteria ${action === "criteria_reject" ? "rejection" : "decision"} did not wake the idle commander. Call ${run} with action steer to resume it.`;
   switch (advice.state) {
@@ -70,7 +71,7 @@ const criteriaSettleHint = (advice: ReturnType<typeof criteriaSettleAdvice>, act
     case "handoff": return "The objective awaits hand-off from the commander; this criteria decision suggests no resume call.";
     case "stopped": return "The objective is stopped. Resume it as its own decision, not as part of this criteria decision.";
     case "awaiting": return "The group is blocked on a permission or input prompt; this criteria decision does not clear it.";
-    case "unknown": return `Group activity cannot be observed. Call ${bound ? "objective_view" : "console_objectives_detail"} with action read before resuming.`;
+    case "unknown": return `Group activity cannot be observed. Call ${bound ? BOARD_VIEW_TOOL : "console_objectives_detail"} with action read before resuming.`;
     case "planning": return "The current plan has no lineup ready to commence; this criteria decision suggests no resume call.";
     case "done": return "The objective is done; a criteria decision does not reopen it.";
     case "removed": return "The objective was removed; a criteria decision does not restore it.";
@@ -199,11 +200,11 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
 }
 const sessionGroups = [
-  boardGroup("objective_view", "Browse and search your objectives, their evidence and session transcripts.", ["list", "groups", "search", "read", "evidence", "transcript"]),
-  boardGroup("objective_manage", "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
-  boardGroup("objective_run", "Create an objective or direct the Commander's work. hand_off: all-idle stalls only.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
-  boardGroup("objective_review", "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
-  boardGroup("objective_consult", "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Record settled decisions anytime with decision_update; omit decisionId to add, pass it to update.", ["consult_answer", "decision_update"]),
+  boardGroup(BOARD_VIEW_TOOL, "Browse and search your objectives, their evidence and session transcripts.", ["list", "groups", "search", "read", "evidence", "transcript"]),
+  boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
+  boardGroup(BOARD_RUN_TOOL, "Create an objective or direct the Commander's work. hand_off: all-idle stalls only.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
+  boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
+  boardGroup(BOARD_CONSULT_TOOL, "Consult replies grant no approval, delegate no work and change no requirements, permissions or holds. Record settled decisions anytime with decision_update; omit decisionId to add, pass it to update.", ["consult_answer", "decision_update"]),
 ];
 /** `console_` 표식의 행위 낱말 — 내부 action 이름을 보이지 않는다. 쓰기 action 이 늘면 타입이 여기 낱말을 요구한다. */
 type DetailWriteAction = { [K in keyof typeof detailTool.actions]: (typeof detailTool.actions)[K]["kind"] extends "write" ? K : never }[keyof typeof detailTool.actions];
@@ -240,7 +241,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     own_objective: "An Objective cannot act on an objective it commands or belongs to.",
     objective_working: "A session is working and the objective waits on nothing; judge it by its results on the board.",
     budget_exceeded: "Too many calls in 10 minutes; wait before calling again.",
-    followup_changed: `That candidate was revised; call ${bound ? "objective_view" : "console_objectives_detail"} with action read and use its current rev.`,
+    followup_changed: `That candidate was revised; call ${bound ? BOARD_VIEW_TOOL : "console_objectives_detail"} with action read and use its current rev.`,
     held_for_person: "You handed this to the person. It is theirs until they answer it or return it to you; either wakes you.",
     model_not_in_catalog: "The model is unavailable in the launch catalog; check fleet-ai-gateway models.",
     model_not_enabled: "That model is off in the person's AI Gateway settings; see fleet-ai-gateway models for enabled choices.",

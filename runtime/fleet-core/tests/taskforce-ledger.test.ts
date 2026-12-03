@@ -963,14 +963,29 @@ describe("taskforce runtime board actions", () => {
     vi.useFakeTimers();
     try {
       // `add` 의 id는 입력이 아니라 결과 본문에만 있다 — 실제 경로처럼 structuredContent 없이 content 텍스트로만 온다.
+      // 신(objective_run/manage/review/consult)·구(objectives/objective) 보드 도구 쓰기가 모두 TF 원장에 같은 모양으로 묶인다.
       const objectivesAddTool = {
         name: "objectives",
-        description: "fake board",
+        description: "fake legacy board",
         inputSchema: {},
         actionSchema: { actions: { add: { kind: "write" } } },
         execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: "o1", stored: { title: "온보딩 결제 단계 분리" } }) }], isError: false }),
       } as unknown as ConsoleMcpTool;
-      const h = runtimeHarness([objectivesAddTool]);
+      const runTool = {
+        name: "objective_run",
+        description: "fake objective_run",
+        inputSchema: {},
+        actionSchema: { actions: { add: { kind: "write" }, commence: { kind: "write" } } },
+        execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: "o2", stored: { title: "새 묶음 목표" } }) }], isError: false }),
+      } as unknown as ConsoleMcpTool;
+      const manageTool = {
+        name: "objective_manage",
+        description: "fake objective_manage",
+        inputSchema: {},
+        actionSchema: { actions: { edit: { kind: "write" } } },
+        execute: async () => ({ content: [{ type: "text", text: JSON.stringify({ ok: true, objectiveId: "o2", stored: { title: "새 묶음 목표" } }) }], isError: false }),
+      } as unknown as ConsoleMcpTool;
+      const h = runtimeHarness([objectivesAddTool, runTool, manageTool]);
       const { a } = h.ids;
       const { state: created } = h.taskforce.create({ name: "액션 TF", topic: "주제", members: [a, h.ids.b] });
       const taskforceId = created.id;
@@ -986,6 +1001,14 @@ describe("taskforce runtime board actions", () => {
       const writeResult = await tools.get("objectives")!.execute({ action: "add", title: "온보딩 결제 단계 분리" }, { cwd: h.theaterRoot, toolCallId: "w0" } as never);
       expect(writeResult).not.toMatchObject({ isError: true });
       sessionOf("Alpha").emit({ kind: "tool-end", id: "w0", isError: false });
+      sessionOf("Alpha").emit({ kind: "tool-start", id: "w1", name: "mcp__fleet-commodore__objective_run", input: { action: "add", title: "새 묶음 목표" } });
+      const runResult = await tools.get("objective_run")!.execute({ action: "add", title: "새 묶음 목표" }, { cwd: h.theaterRoot, toolCallId: "w1" } as never);
+      expect(runResult).not.toMatchObject({ isError: true });
+      sessionOf("Alpha").emit({ kind: "tool-end", id: "w1", isError: false });
+      sessionOf("Alpha").emit({ kind: "tool-start", id: "w2", name: "mcp__fleet-commodore__objective_manage", input: { action: "edit", objectiveId: "o2", title: "새 묶음 목표" } });
+      const manageResult = await tools.get("objective_manage")!.execute({ action: "edit", objectiveId: "o2", title: "새 묶음 목표" }, { cwd: h.theaterRoot, toolCallId: "w2" } as never);
+      expect(manageResult).not.toMatchObject({ isError: true });
+      sessionOf("Alpha").emit({ kind: "tool-end", id: "w2", isError: false });
       const postResult = await tools.get("taskforce")!.execute({ action: "post", taskforceId, text: "Alpha의 말", to: "none" }, { cwd: h.theaterRoot, toolCallId: "tf-1" } as never);
       expect(postResult).not.toMatchObject({ isError: true });
       sessionOf("Alpha").finish();
@@ -994,10 +1017,16 @@ describe("taskforce runtime board actions", () => {
       const postEntry = entries.find((entry) => entry.speaker.kind === "commodore" && entry.text === "Alpha의 말")!;
       const actionsEntry = entries.find((entry) => (entry.actions?.length ?? 0) > 0)!;
       expect(actionsEntry.replyTo).toBe(postEntry.seq);
-      expect(actionsEntry.actions).toEqual([{ kind: "add", objectiveId: "o1", title: "온보딩 결제 단계 분리" }]);
-      // 1:1 기록의 tool 줄에도 결과의 objectiveId가 남았다.
-      const toolEntry = h.store.transcriptRead(a).entries.find((entry) => entry.kind === "tool" && entry.name === "objectives");
-      expect(toolEntry).toMatchObject({ action: "add", objectiveId: "o1", title: "온보딩 결제 단계 분리", ok: true });
+      expect(actionsEntry.actions).toEqual([
+        { kind: "add", objectiveId: "o1", title: "온보딩 결제 단계 분리" },
+        { kind: "add", objectiveId: "o2", title: "새 묶음 목표" },
+        { kind: "edit", objectiveId: "o2", title: "새 묶음 목표" },
+      ]);
+      // 1:1 기록의 tool 줄에도 신·구 보드 도구 결과의 objectiveId가 남았다.
+      const toolEntries = h.store.transcriptRead(a).entries.filter((entry) => entry.kind === "tool");
+      expect(toolEntries.find((entry) => entry.name === "objectives")).toMatchObject({ action: "add", objectiveId: "o1", title: "온보딩 결제 단계 분리", ok: true });
+      expect(toolEntries.find((entry) => entry.name === "objective_run")).toMatchObject({ action: "add", objectiveId: "o2", title: "새 묶음 목표", ok: true });
+      expect(toolEntries.find((entry) => entry.name === "objective_manage")).toMatchObject({ action: "edit", objectiveId: "o2", title: "새 묶음 목표", ok: true });
       await h.supervisor.dispose();
     } finally { vi.useRealTimers(); }
   });

@@ -4,22 +4,32 @@
  */
 export const FLEET_COMMODORE_TOOL_GROUP = "fleet-commodore";
 
-/** 사령관 세션에 광고하는 보드 이름 하나. `console_` 접두 없이 역할로 부른다. */
-export const BOARD_TOOL = "objective";
+/** 사령관 세션에 광고하는 성격별 보드 도구 다섯 개. `console_` 접두 없이 역할로 부른다. */
+export const BOARD_VIEW_TOOL = "objective_view";
+export const BOARD_MANAGE_TOOL = "objective_manage";
+export const BOARD_RUN_TOOL = "objective_run";
+export const BOARD_REVIEW_TOOL = "objective_review";
+export const BOARD_CONSULT_TOOL = "objective_consult";
+export const BOARD_SESSION_TOOLS = [
+  BOARD_VIEW_TOOL,
+  BOARD_MANAGE_TOOL,
+  BOARD_RUN_TOOL,
+  BOARD_REVIEW_TOOL,
+  BOARD_CONSULT_TOOL,
+] as const;
+
 export const COMMODORES_TOOL = "commodores";
 
 /**
  * 저장된 기록에 남은 옛 이름. 화면·집계는 새 이름과 같이 알아본다.
- * `console_` 도구는 이 이름을 그대로 쓴다.
+ * 새 세션에 다시 광고하지 않는다. `console_` 도구는 이 이름을 그대로 쓴다.
  */
+export const LEGACY_BOARD_TOOL = "objective";
 export const LEGACY_BOARD_LIST_TOOL = "console_objectives";
 export const LEGACY_BOARD_DETAIL_TOOL = "console_objectives_detail";
 export const LEGACY_COMMODORES_TOOL = "console_commodores";
 
 const COMMODORE_TOOL_RENAMES: Readonly<Record<string, string>> = {
-  [LEGACY_BOARD_LIST_TOOL]: BOARD_TOOL,
-  [LEGACY_BOARD_DETAIL_TOOL]: BOARD_TOOL,
-  console_objective: BOARD_TOOL,
   [LEGACY_COMMODORES_TOOL]: COMMODORES_TOOL,
   console_memory: "memory",
   console_conversation: "conversation",
@@ -37,7 +47,11 @@ export function commodoreSessionToolName(name: string): string {
 
 /** 보드 쓰기로 세는 사령관 보드 도구. 연락·생성(`commodores`)은 세지 않는다. 옛 이름도 포함한다. */
 export const BOARD_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
-  BOARD_TOOL, "objectives", LEGACY_BOARD_LIST_TOOL, LEGACY_BOARD_DETAIL_TOOL,
+  ...BOARD_SESSION_TOOLS,
+  LEGACY_BOARD_TOOL,
+  "objectives",
+  LEGACY_BOARD_LIST_TOOL,
+  LEGACY_BOARD_DETAIL_TOOL,
 ]);
 
 export const COMMODORES_TOOL_NAMES: ReadonlySet<string> = new Set([COMMODORES_TOOL, LEGACY_COMMODORES_TOOL]);
