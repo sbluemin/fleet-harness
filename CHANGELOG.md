@@ -5,6 +5,21 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.326.0] - 2026-12-03
+
+### fleet-console
+
+#### Added
+- Refresh Antigravity usage limits on demand. Console keeps the last successful reading and shows how long ago it was updated.
+
+#### Changed
+- Change an active Commander's model from the Missions popup or through the Commodore. If a turn is running, it finishes on the current model and the next turn uses the new one.
+- Pair each Commander consultation question and reply into one compact collapsible ribbon in Commodore chat (collapsed by default, expanding on click or delivery failure) and remove autonomous wake divider pills from the main conversation stream while keeping wake records in the turn log.
+- Renamed the context popover sections to **MCP** and **Skills**, and grouped servers and skills by origin (Fleet built-in, Fleet plugins, Home, and per-Theater Projects) with clean display names.
+- Render Markdown formatting in The World center chat with a wider default layout, and let users drag-resize and save custom sizes for both the center chat window and the Commodore operations drawer.
+- Streamlined the Commodore Goals flyout with a flat layout, header sort control when multiple goals are active, inline completed-goal expansion without a nested scrollbar, and a docked footer link to Objectives.
+- The Commodore now uses five smaller board tools for browsing, managing, running, reviewing, and advising on objectives. Existing activity history remains readable.
+
 ## [1.325.0] - 2026-12-02
 
 ### fleet-console
