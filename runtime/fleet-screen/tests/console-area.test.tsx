@@ -32,7 +32,7 @@ import {
   usePopupLayerId,
   usePopupViewportFit,
 } from "@fleet-console/ui/popup-layer";
-import { useSelect } from "@fleet-console/ui/react";
+import { ConfirmDialog, useSelect } from "@fleet-console/ui/react";
 import { ConsoleHelpMenu } from "../core/client/src/chrome/components/command-band-system-cluster.js";
 import { CommissioningOverlay } from "../core/client/src/chrome/components/commissioning-overlay.js";
 import { DirectoryBrowserModal } from "../core/client/src/chrome/components/directory-browser-modal.js";
@@ -41,6 +41,7 @@ import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-
 import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
 import { MobileChoicePopup } from "../core/client/src/chrome/mobile/mobile-choice-popup.js";
 import { closeMobileChoice, openMobileChoice } from "../core/client/src/chrome/mobile/mobile-choice-store.js";
+import { markOpenedWithoutKeyboard } from "../core/client/src/chrome/mobile/mobile-input-modality.js";
 import { MobileMenu } from "../core/client/src/chrome/mobile/mobile-menu.js";
 import { MobileSheet } from "../core/client/src/chrome/mobile/mobile-sheet.js";
 import { MobileSheetHost } from "../core/client/src/chrome/mobile/mobile-sheet-host.js";
@@ -1666,5 +1667,204 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       expect(sheets[1]!.matches(".fc-popup-slot:has(> .mobile-sheet) ~ .fc-popup-slot > .mobile-sheet")).toBe(true);
     }
     host.dispose();
+  });
+
+  it("traps Tab/Shift+Tab inside MobileSheet without moving focus on touch open, yields to stacked top layers, and restores opener focus", () => {
+    vi.useFakeTimers();
+    cleanups.push(() => {
+      closeMobileChoice();
+      closeMobileSheets();
+      vi.useRealTimers();
+    });
+
+    const pressTab = (shiftKey = false): KeyboardEvent => {
+      const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      act(() => { document.dispatchEvent(event); });
+      return event;
+    };
+    const pressEscape = () => {
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+    };
+
+    function FocusTrapHarness() {
+      const [sheetOpen, setSheetOpen] = useState(false);
+      const [confirmOpen, setConfirmOpen] = useState(false);
+      const [secondSheetOpen, setSecondSheetOpen] = useState(false);
+      return (
+        <>
+          <button type="button" data-testid="bg-shell-btn">Background Shell</button>
+          <button type="button" data-testid="sheet-opener" onClick={() => setSheetOpen(true)}>Open Sheet</button>
+          {sheetOpen ? (
+            <MobileSheet
+              title="Settings Sheet"
+              onClose={() => setSheetOpen(false)}
+              focusInputOnTouch={false}
+              footer={<button type="button" data-testid="sheet-footer-confirm">Done</button>}
+            >
+              <input type="text" data-testid="sheet-input" aria-label="Filter" />
+              <button
+                type="button"
+                data-testid="sheet-open-choice"
+                onClick={() => openMobileChoice({
+                  title: "Theme",
+                  value: "dark",
+                  options: [{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }],
+                  onSelect: () => undefined,
+                })}
+              >
+                Choice
+              </button>
+              <button type="button" data-testid="sheet-open-confirm" onClick={() => setConfirmOpen(true)}>Confirm</button>
+              <button type="button" data-testid="sheet-open-second" onClick={() => setSecondSheetOpen(true)}>Second</button>
+              {confirmOpen ? (
+                <ConfirmDialog
+                  question="Delete item?"
+                  cancelLabel="Cancel"
+                  confirmLabel="Delete"
+                  onCancel={() => setConfirmOpen(false)}
+                  onConfirm={() => setConfirmOpen(false)}
+                />
+              ) : null}
+            </MobileSheet>
+          ) : null}
+          {secondSheetOpen ? (
+            <MobileSheet
+              title="Second Sheet"
+              onClose={() => setSecondSheetOpen(false)}
+              focusInputOnTouch={false}
+              footer={<button type="button" data-testid="second-sheet-done">Close Second</button>}
+            >
+              <button type="button" data-testid="second-sheet-action">Action</button>
+            </MobileSheet>
+          ) : null}
+          <MobileChoicePopup />
+        </>
+      );
+    }
+
+    const host = mountConsoleAreaHost(() => <FocusTrapHarness />);
+    const opener = host.shell.querySelector<HTMLButtonElement>('[data-testid="sheet-opener"]')!;
+    opener.focus();
+    expect(document.activeElement).toBe(opener);
+
+    // 1. Touch open (openedByKeyboard() === false, focusInputOnTouch={false}): focus stays on opener (no virtual keyboard).
+    markOpenedWithoutKeyboard();
+    act(() => { opener.click(); });
+    const sheet = host.popupRoot.querySelector<HTMLElement>(".mobile-sheet")!;
+    expect(sheet).not.toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    const closeBtn = sheet.querySelector<HTMLButtonElement>(".mobile-sheet-close")!;
+    const sheetInput = sheet.querySelector<HTMLInputElement>('[data-testid="sheet-input"]')!;
+    const footerConfirm = sheet.querySelector<HTMLButtonElement>('[data-testid="sheet-footer-confirm"]')!;
+
+    // 2. Tab / Shift+Tab cycling inside MobileSheet without escaping to .console-shell or body.
+    // External activeElement on Tab enters the sheet's first focusable.
+    expect(pressTab(false).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Shift+Tab on first focusable wraps to last focusable.
+    expect(pressTab(true).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(footerConfirm);
+
+    // Tab on last focusable wraps back to first focusable.
+    expect(pressTab(false).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Tab on an interior focusable does not get hijacked so native Tab advances inside the sheet.
+    sheetInput.focus();
+    expect(pressTab(false).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(sheetInput);
+
+    // 3a. Stacked MobileChoicePopup on top: lower MobileSheet yields and does NOT steal Tab.
+    markOpenedWithoutKeyboard();
+    act(() => { sheet.querySelector<HTMLButtonElement>('[data-testid="sheet-open-choice"]')!.click(); });
+    const choiceRadios = host.popupRoot.querySelectorAll<HTMLButtonElement>('.mobile-choice button[role="radio"]');
+    expect(choiceRadios).toHaveLength(2);
+    choiceRadios[0]!.focus();
+    expect(pressTab(false).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(choiceRadios[0]);
+    pressEscape();
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(host.popupRoot.querySelector(".mobile-choice")).toBeNull();
+
+    // 3b. Stacked ConfirmDialog on top: ConfirmDialog traps Tab inside itself while MobileSheet yields.
+    act(() => { sheet.querySelector<HTMLButtonElement>('[data-testid="sheet-open-confirm"]')!.click(); });
+    const confirmCard = host.popupRoot.querySelector<HTMLElement>(".fc-confirm")!;
+    expect(confirmCard).not.toBeNull();
+    const confirmButtons = confirmCard.querySelectorAll<HTMLButtonElement>("button");
+    expect(confirmButtons).toHaveLength(2);
+    confirmButtons[1]!.focus();
+    expect(pressTab(false).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(confirmButtons[0]);
+    expect(confirmCard.contains(document.activeElement)).toBe(true);
+    pressEscape();
+    expect(host.popupRoot.querySelector(".fc-confirm")).toBeNull();
+
+    // 3c. Stacked concurrent MobileSheet #2 on top of MobileSheet #1: ONLY top sheet traps Tab.
+    markOpenedWithoutKeyboard();
+    act(() => { sheet.querySelector<HTMLButtonElement>('[data-testid="sheet-open-second"]')!.click(); });
+    const allSheets = host.popupRoot.querySelectorAll<HTMLElement>(".mobile-sheet");
+    expect(allSheets).toHaveLength(2);
+    const topSheet = allSheets[1]!;
+    const topClose = topSheet.querySelector<HTMLButtonElement>(".mobile-sheet-close")!;
+    const topDone = topSheet.querySelector<HTMLButtonElement>('[data-testid="second-sheet-done"]')!;
+    topDone.focus();
+    expect(pressTab(false).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(topClose);
+    expect(topSheet.contains(document.activeElement)).toBe(true);
+    expect(sheet.contains(document.activeElement)).toBe(false);
+    pressEscape();
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(host.popupRoot.querySelectorAll(".mobile-sheet")).toHaveLength(1);
+
+    // 4. Closing the primary MobileSheet restores focus to the original opener.
+    footerConfirm.focus();
+    pressEscape();
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(host.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+
+    host.dispose();
+
+    // 3d. MobileSheetHost stack: top pushed sheet traps Tab; after popping, underlying sheet traps Tab.
+    const baseState = getConsoleState();
+    const hostApp = mountConsoleAreaHost(() => <MobileSheetHost state={baseState} />);
+    act(() => {
+      pushMobileSheet({
+        kind: "custom",
+        render: (close) => (
+          <MobileSheet title="Stack One" onClose={close} focusInputOnTouch={false} footer={<button type="button" data-testid="stack-one-end">End One</button>}>
+            <button type="button" data-testid="stack-one-mid">Mid One</button>
+          </MobileSheet>
+        ),
+      });
+      pushMobileSheet({
+        kind: "custom",
+        render: (close) => (
+          <MobileSheet title="Stack Two" onClose={close} focusInputOnTouch={false} footer={<button type="button" data-testid="stack-two-end">End Two</button>}>
+            <button type="button" data-testid="stack-two-mid">Mid Two</button>
+          </MobileSheet>
+        ),
+      });
+    });
+    const stackTwoClose = hostApp.popupRoot.querySelector<HTMLButtonElement>(".mobile-sheet-close")!;
+    const stackTwoEnd = hostApp.popupRoot.querySelector<HTMLButtonElement>('[data-testid="stack-two-end"]')!;
+    stackTwoEnd.focus();
+    expect(pressTab(false).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(stackTwoClose);
+
+    pressEscape();
+    act(() => { vi.advanceTimersByTime(220); });
+    const stackOneClose = hostApp.popupRoot.querySelector<HTMLButtonElement>(".mobile-sheet-close")!;
+    const stackOneEnd = hostApp.popupRoot.querySelector<HTMLButtonElement>('[data-testid="stack-one-end"]')!;
+    stackOneEnd.focus();
+    expect(pressTab(false).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(stackOneClose);
+
+    act(() => { closeMobileSheets(); });
+    hostApp.dispose();
   });
 });
