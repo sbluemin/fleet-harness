@@ -19,7 +19,7 @@ import { CoordinationGraph, MissionNodeIcon, graphMissionStates, setGraphOrienta
 import { actorDid, criterionApproval } from "./actors.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
-import { hasLaunchReason, LaunchControl, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useLaunchRows, type CommanderLaunchChoice, type MemberLaunchChoice } from "./launch-control.js";
 import { canOpenLedger, toggleLedger, useLedgerObjective, focusObjective, loadBoard, post, useObjectiveSummaries, objectivesApi, findAnyObjective, subscribeObjectiveOrFinished, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
@@ -269,8 +269,64 @@ function LedgerMark({ rootId, objectiveId, name, open, available, t, children }:
   return <button type="button" className="objectives-member-ledger" aria-pressed={open} aria-label={label} title={label} onClick={() => toggleLedger(rootId, objectiveId)}>{children}</button>;
 }
 
-/** 구성원 탭의 명단 — 머리(셈) 아래 첫 줄에 지휘관 실행 설정(lead)이 같은 줄 문법으로 서고, 이어서 구성원 줄이다. 탭이 접힘을 대신하므로 머리는 접지 않는다. */
-function MemberRoster({ objective, t, call, request, objectiveRecordState, rows, touchable, readOnly = false, compact = false, headless = false, lead }: { objective: Objective; t: T; call: DetailProps["call"]; request: DetailProps["request"]; objectiveRecordState: DetailProps["objectiveRecordState"]; rows: ReturnType<typeof useLaunchRows>; touchable: boolean; readOnly?: boolean; headless?: boolean; compact?: boolean; lead: ReactNode }) {
+const COMMANDER_SLOT_ID = "__commander__";
+
+type NextBubbleFailure = { readonly model?: string; readonly effort?: string; readonly code: string; readonly cause?: string; readonly dismiss: () => void };
+
+/** 모델 변경의 경과 말풍선 — 지휘관과 구성원이 같은 예약·실패·적용 표시를 공유한다. */
+function NextModelBubble({ role, reserved, failure, applied, touchable, rows, labels, t, onCancel }: {
+  readonly role: string;
+  readonly reserved: { readonly model: string; readonly effort?: string } | null;
+  readonly failure: NextBubbleFailure | null;
+  readonly applied: boolean;
+  readonly touchable: boolean;
+  readonly rows: ReturnType<typeof useLaunchRows>;
+  readonly labels: { readonly auto: string; readonly fallback: string };
+  readonly t: T;
+  readonly onCancel: () => void;
+}) {
+  if (reserved) {
+    const words = launchedWords(rows, reserved.model, reserved.effort, labels);
+    return (
+      <span className="objectives-member-bubble" role="status" title={`${t("objectives.members.next.whenTurn")} → ${words.title}`}>
+        <span className="objectives-member-bubble-when">{t("objectives.members.next.whenTurn")}</span>
+        <span className="objectives-member-bubble-arrow" aria-hidden="true">→</span>
+        <span className="objectives-member-bubble-to">{words.words.model}<span className="objectives-member-bubble-effort"> · {words.words.effort}</span></span>
+        {touchable ? <button type="button" className="objectives-glyph objectives-member-bubble-x" aria-label={t("objectives.members.next.cancel", { role })} title={t("objectives.members.next.cancel", { role })} onClick={onCancel}><CloseGlyph /></button> : null}
+      </span>
+    );
+  }
+  if (failure) {
+    // 자식이 던진 원문이 있으면 사유 문장 뒤에 그대로 붙인다 — 같은 코드 뒤의 서로 다른 원인을 사람이 읽는 자리다.
+    const sentence = `${t("objectives.members.next.failedBody", { model: launchedWords(rows, failure.model, failure.effort, labels).title, reason: launchReason(t, failure.code) })}${failure.cause ? `\n${failure.cause}` : ""}`;
+    return (
+      <span className="objectives-member-bubble is-failed" role="alert" title={sentence}>
+        <span className="objectives-member-bubble-when">{t("objectives.members.next.failed")}</span>
+        <span className="objectives-sr">{sentence}</span>
+        {touchable ? <button type="button" className="objectives-glyph objectives-member-bubble-x" aria-label={t("objectives.members.next.dismiss")} title={t("objectives.members.next.dismiss")} onClick={failure.dismiss}><CloseGlyph /></button> : null}
+      </span>
+    );
+  }
+  if (applied) {
+    return <span className="objectives-member-bubble is-applied" role="status"><span className="objectives-member-bubble-when">{t("objectives.members.next.applied")}</span></span>;
+  }
+  return null;
+}
+
+/** 바뀌지 않은 모델 전환의 사유 — 세션이 거절하며 남긴 원문을 자르지 않고 펼쳐 보인다. */
+function NextFailureDetails({ cause, summary, t }: { readonly cause: NonNullable<NonNullable<ObjectiveMember["next"]>["cause"]>; readonly summary?: string; readonly t: T }) {
+  const meta = [cause.errorClass, cause.code, cause.exitCode !== undefined ? `exit ${cause.exitCode}` : undefined, cause.signal].filter((value) => value !== undefined && value !== "").join(" · ");
+  return (
+    <details className="objectives-member-note is-error objectives-member-failure">
+      <summary>{summary ?? t("objectives.members.next.causeSummary")}</summary>
+      <pre>{cause.message}</pre>
+      {meta ? <p>{meta}</p> : null}
+    </details>
+  );
+}
+
+/** 구성원 탭의 명단 — 머리(셈) 아래 첫 줄에 지휘관 실행 설정이 같은 줄 문법으로 서고, 이어서 구성원 줄이다. 탭이 접힘을 대신하므로 머리는 접지 않는다. */
+function MemberRoster({ objective, t, call, request, objectiveRecordState, objectiveRecordOwnState, rows, touchable, readOnly = false, compact = false, headless = false }: { objective: Objective; t: T; call: DetailProps["call"]; request: DetailProps["request"]; objectiveRecordState: DetailProps["objectiveRecordState"]; objectiveRecordOwnState: DetailProps["objectiveRecordOwnState"]; rows: ReturnType<typeof useLaunchRows>; touchable: boolean; readOnly?: boolean; headless?: boolean; compact?: boolean }) {
   const ledger = useLedgerObjective(objective.id);
   const ledgerReady = canOpenLedger();
   // 빼면 맡던 임무는 지휘관 직접으로 돌아간다 — 달성 기준처럼 되돌리기 없이 바로.
@@ -278,6 +334,7 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
   // picked 는 모델 선택이 거절된 경우 — 그 실패는 칩의 말풍선으로 서고, 나머지는 행 아래 안내로 선다.
   const [fault, setFault] = useState<{ id: string; code: string; picked?: { readonly model?: string; readonly effort?: string } } | null>(null);
   const cancelNext = (member: ObjectiveMember) => void call("/member/next-cancel", { objectiveId: objective.id, memberId: member.id });
+  const cancelCommanderNext = () => void call("/commander/next-cancel", { objectiveId: objective.id });
   // 바뀐 순간의 확인 — 곧바로 적용된 응답이나 이번 턴 뒤 예약의 정산을 보면 그 칩에 잠깐 「바꿨습니다」 말풍선을 세운다. 서버에 남기지 않는 화면의 일시 상태다.
   const [applied, setApplied] = useState<ReadonlyMap<string, { readonly model?: string; readonly effort?: string }>>(new Map());
   const appliedTimers = useRef(new Map<string, number>());
@@ -293,18 +350,41 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
   // 턴 뒤 예약은 서버 방송으로 정산된다 — 직전 렌더에 그 예약이 있었고, 이제 실패 없이 사라져 실행값이 그 값이면 바뀐 순간이다.
   const pendingSeen = useRef(new Map<string, { readonly model: string; readonly effort?: string }>());
   useEffect(() => {
+    pendingSeen.current = new Map();
+    setFault(null);
+    setApplied(new Map());
+  }, [objective.id]);
+  useEffect(() => {
     const seen = new Map<string, { readonly model: string; readonly effort?: string }>();
+    const commanderNext = objective.commander.next ?? null;
+    const commanderBefore = pendingSeen.current.get(COMMANDER_SLOT_ID);
+    if (commanderBefore && !commanderNext && objective.commander.model === commanderBefore.model && (objective.commander.effort ?? "") === (commanderBefore.effort ?? "")) flashApplied(COMMANDER_SLOT_ID, commanderBefore);
+    if (commanderNext && !commanderNext.failed) seen.set(COMMANDER_SLOT_ID, { model: commanderNext.model, ...(commanderNext.effort ? { effort: commanderNext.effort } : {}) });
     for (const member of objective.members) {
       const before = pendingSeen.current.get(member.id);
       if (before && !member.next && member.model === before.model && (member.effort ?? "") === (before.effort ?? "")) flashApplied(member.id, before);
       if (member.next && !member.next.failed) seen.set(member.id, { model: member.next.model, ...(member.next.effort ? { effort: member.next.effort } : {}) });
     }
     pendingSeen.current = seen;
-  }, [objective.members]);
+  }, [objective.commander, objective.members]);
 
   useEffect(() => () => {
     for (const timer of appliedTimers.current.values()) window.clearTimeout(timer);
   }, []);
+
+  // 지휘관의 모델 — 휴면·유휴면 곧바로, 일하는 중이면 이번 턴 뒤 바뀐다. 예약 표시는 서버가 확인한 commander.next 만 따른다.
+  const pickCommander = (launch: CommanderLaunchChoice) => {
+    const picked = { model: launch.model, effort: launch.effort };
+    void request("/objective/patch", { objectiveId: objective.id, patch: { launch } }).then(
+      (payload) => {
+        setFault((current) => current?.id === COMMANDER_SLOT_ID ? null : current);
+        const echoed = (payload as { objective?: Objective } | null)?.objective?.commander;
+        if (echoed && !echoed.next && (echoed.model !== objective.commander.model || (echoed.effort ?? "") !== (objective.commander.effort ?? ""))) {
+          flashApplied(COMMANDER_SLOT_ID, { ...(echoed.model ? { model: echoed.model } : {}), ...(echoed.effort ? { effort: echoed.effort } : {}) });
+        }
+      },
+      (error: unknown) => setFault({ id: COMMANDER_SLOT_ID, code: error instanceof Error ? error.message : "unknown", picked }));
+  };
 
   // 띄운 구성원의 모델 — 휴면·유휴면 곧바로, 일하는 중이면 이번 턴 뒤 바뀐다. 바꾸지 못하면(문맥이 새 모델의 창보다 큼 등) 그 칩에 사유가 선다.
   const pickLaunched = (member: ObjectiveMember, launch: MemberLaunchChoice) => {
@@ -324,6 +404,27 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
     else if (event.key === "Escape") { event.currentTarget.value = original; event.currentTarget.blur(); }
   };
 
+  const commanderStateWord = (state: string, outcome?: string) => {
+    const isWorkingOrAwaiting = state === "running" || state === "awaiting";
+    if (outcome === "failed" && !isWorkingOrAwaiting) return t("objectives.members.failed");
+    if (state === "archived") return t("objectives.members.archived");
+    if (state === "ended") return t("objectives.members.dormant");
+    if (state === "running") return t("objectives.members.working");
+    if (state === "awaiting") return t("objectives.awaiting.word");
+    return t("objectives.members.idle");
+  };
+
+  const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
+  const commanderState = objectiveRecordOwnState(objective.id);
+  const commanderHasSession = objective.commander.started || objective.hasSession === true;
+  const commanderNext = commanderHasSession ? (objective.commander.next ?? null) : null;
+  const commanderReserved = commanderNext && !commanderNext.failed ? commanderNext : null;
+  const commanderApplied = commanderHasSession && applied.has(COMMANDER_SLOT_ID);
+  const commanderPicked = commanderHasSession && fault?.id === COMMANDER_SLOT_ID ? fault.picked ?? null : null;
+  const commanderFailure: NextBubbleFailure | null = commanderPicked && fault
+    ? { model: commanderPicked.model, effort: commanderPicked.effort, code: fault.code, dismiss: () => setFault(null) }
+    : commanderNext?.failed ? { model: commanderNext.model, effort: commanderNext.effort, code: commanderNext.failed, cause: commanderNext.cause?.message, dismiss: cancelCommanderNext } : null;
+
   const rosterRef = useRef<HTMLDivElement | null>(null);
   // 임무 팝업에서도 역할·설명을 직접 고친다. 읽기 전용 결과 보기만 편집을 막는다.
   const popupLine = compact && !readOnly;
@@ -331,7 +432,24 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
     {/* 머리는 임무 섹션과 같은 문법 — 글리프 · 「구성원」 · 수. 이름만 있는 빈 머리 띠는 컴팩트 자리에서 그리지 않는다. */}
     {headless ? null : <SectionHead label={`${t("objectives.members.title")} ${objective.members.length}`} />}
     <div id="objectives-sec-members">
-    {lead}
+    <div className="objectives-member-slot">
+      <div className={`objectives-member is-commander${ledger === objective.id ? " is-ledger" : ""}`} {...(readOnly ? { "data-toolbar-tip": "", "data-tip": t("objectives.commander.brief") } : {})}>
+        <LedgerMark rootId={objective.id} objectiveId={objective.id} name={t("objectives.commander.title")} open={ledger === objective.id} available={ledgerReady && commanderState !== "closed"} t={t}>
+          <CommanderMark objective={objective} objectiveRecordState={objectiveRecordState} size={28} />
+        </LedgerMark>
+        <div className="objectives-member-body">
+          <span className="objectives-member-name"><span className="objectives-member-role-fit">{t("objectives.commander.title")}</span></span>
+          {readOnly ? <span className="objectives-sr">{t("objectives.commander.brief")}</span> : <span className="objectives-member-brief">{t("objectives.commander.brief")}</span>}
+        </div>
+        <div className="objectives-member-meta">
+          {commanderHasSession ? <CommanderLaunchControl t={t} commander={objective.commander} state={commanderState} rows={rows} touchable={touchable} onPick={pickCommander} /> : null}
+          {commanderState !== "closed" ? <span className={`objectives-member-status is-${commanderState}${objective.commander.outcome === "failed" && commanderState !== "running" && commanderState !== "awaiting" ? " is-failed" : ""}`}>{commanderStateWord(commanderState, objective.commander.outcome)}</span> : null}
+        </div>
+        <NextModelBubble role={t("objectives.commander.title")} reserved={commanderReserved} failure={commanderFailure} applied={commanderApplied} touchable={touchable} rows={rows} labels={labels} t={t} onCancel={cancelCommanderNext} />
+      </div>
+      {commanderHasSession && commanderNext?.failed && commanderNext.cause ? <NextFailureDetails cause={commanderNext.cause} t={t} /> : null}
+      {fault?.id === COMMANDER_SLOT_ID && !commanderPicked ? <p className="objectives-member-note is-error" role="alert">{hasLaunchReason(fault.code) ? launchReason(t, fault.code) : t("objectives.toast.failed", { code: fault.code })}</p> : null}
+    </div>
     {objective.members.length === 0 && !readOnly ? <p className="objectives-members-empty">{t("objectives.members.empty")}</p> : null}
     {objective.members.map((member, index) => {
       const state = member.sessionName !== null ? objectiveRecordState(member.id) : "closed";
@@ -343,9 +461,8 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
       const appliedTo = launched ? applied.get(member.id) ?? null : null;
       // 바꾸지 못한 변경 — 방금 고른 값을 호스트가 거절했거나(닫으면 표시만 지운다), 이번 턴 뒤 예약이 적용되지 못했다(닫으면 예약 전 선택으로 돌아간다).
       const picked = launched && fault?.id === member.id ? fault.picked ?? null : null;
-      const failure = picked && fault ? { model: picked.model, effort: picked.effort, code: fault.code, dismiss: () => setFault(null) }
+      const failure: NextBubbleFailure | null = picked && fault ? { model: picked.model, effort: picked.effort, code: fault.code, dismiss: () => setFault(null) }
         : next?.failed ? { model: next.model, effort: next.effort, code: next.failed, cause: next.cause?.message, dismiss: () => cancelNext(member) } : null;
-      const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
       const { text: status, failed } = memberStatus(member, state, objective, t);
       return (
         <div key={member.id} className="objectives-member-slot">
@@ -375,23 +492,7 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
           </div>
           {/* 모델 변경의 경과는 칩 아래(설명 줄의 오른쪽 칸)에 서서 칩을 가리키는 한 줄 말풍선이다 — 행의 칸이라 다른 행이나 조작을 덮지
               않고 레일 밖으로 넘치지 않는다. 실패의 사유는 길어서 말풍선의 title(과 읽기 도구용 문장)로 싣고, 다른 모델은 칩에서 고른다. */}
-          {reserved ? ((words) => (
-            <span className="objectives-member-bubble" role="status" title={`${t("objectives.members.next.whenTurn")} → ${words.title}`}>
-              <span className="objectives-member-bubble-when">{t("objectives.members.next.whenTurn")}</span>
-              <span className="objectives-member-bubble-arrow" aria-hidden="true">→</span>
-              <span className="objectives-member-bubble-to">{words.words.model}<span className="objectives-member-bubble-effort"> · {words.words.effort}</span></span>
-              {touchable ? <button type="button" className="objectives-glyph objectives-member-bubble-x" aria-label={t("objectives.members.next.cancel", { role: member.role })} title={t("objectives.members.next.cancel", { role: member.role })} onClick={() => cancelNext(member)}><CloseGlyph /></button> : null}
-            </span>
-          ))(launchedWords(rows, reserved.model, reserved.effort, labels)) : failure ? ((sentence) => (
-            <span className="objectives-member-bubble is-failed" role="alert" title={sentence}>
-              <span className="objectives-member-bubble-when">{t("objectives.members.next.failed")}</span>
-              <span className="objectives-sr">{sentence}</span>
-              {touchable ? <button type="button" className="objectives-glyph objectives-member-bubble-x" aria-label={t("objectives.members.next.dismiss")} title={t("objectives.members.next.dismiss")} onClick={failure.dismiss}><CloseGlyph /></button> : null}
-            </span>
-          // 자식이 던진 원문이 있으면 사유 문장 뒤에 그대로 붙인다 — 같은 코드 뒤의 서로 다른 원인을 사람이 읽는 자리다.
-          ))(`${t("objectives.members.next.failedBody", { model: launchedWords(rows, failure.model, failure.effort, labels).title, reason: launchReason(t, failure.code) })}${"cause" in failure && failure.cause ? `\n${failure.cause}` : ""}`) : appliedTo ? (
-            <span className="objectives-member-bubble is-applied" role="status"><span className="objectives-member-bubble-when">{t("objectives.members.next.applied")}</span></span>
-          ) : null}
+          <NextModelBubble role={member.role} reserved={reserved} failure={failure} applied={appliedTo !== null} touchable={touchable} rows={rows} labels={labels} t={t} onCancel={() => cancelNext(member)} />
           {touchable ? <button type="button" className="objectives-glyph objectives-member-remove" title={t("objectives.members.remove")} aria-label={t("objectives.members.removeAria", { role: member.role })} onClick={() => remove(member)}><TrashGlyph /></button> : null}
         </div>
         {member.failure ? <details className="objectives-member-note is-error objectives-member-failure">
@@ -400,12 +501,7 @@ function MemberRoster({ objective, t, call, request, objectiveRecordState, rows,
           <pre>{[member.failure.error, member.failure.error_details, member.failure.last_assistant_message].filter((value) => value !== undefined).join("\n")}</pre>
         </details> : null}
         {/* 바뀌지 않은 모델 전환의 사유 — 세션이 거절하며 남긴 원문을 자르지 않고 펼쳐 보인다(말풍선 title 만으로는 마우스를 올려야 읽힌다). */}
-        {launched && member.next?.failed && member.next.cause ? <details className="objectives-member-note is-error objectives-member-failure">
-          <summary>{noteOf("switch")?.text}</summary>
-          <pre>{member.next.cause.message}</pre>
-          {member.next.cause.errorClass || member.next.cause.code || member.next.cause.exitCode !== undefined || member.next.cause.signal
-            ? <p>{[member.next.cause.errorClass, member.next.cause.code, member.next.cause.exitCode !== undefined ? `exit ${member.next.cause.exitCode}` : undefined, member.next.cause.signal].filter((value) => value !== undefined && value !== "").join(" · ")}</p> : null}
-        </details> : null}
+        {launched && member.next?.failed && member.next.cause ? <NextFailureDetails cause={member.next.cause} summary={noteOf("switch")?.text} t={t} /> : null}
         {member.noReportTool ? <p className="objectives-member-note is-warn" role="status">{noteOf("noReportTool")?.text}</p> : null}
         {fault?.id === member.id && !picked ? <p className="objectives-member-note is-error" role="alert">{hasLaunchReason(fault.code) ? launchReason(t, fault.code) : t("objectives.toast.failed", { code: fault.code })}</p> : null}
         </div>
@@ -1020,8 +1116,6 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
   }, [objective, quietNow]);
   const mode = commanderMode(objective.missions);
   const mergedFrom = criterionSources(objective);
-  // 수동 재개로 초기화된 유휴 세션도 잠근다. 구성원의 활동이 아니라 지휘관 자신의 상태로 판단한다.
-  const locked = objective.commander.started || ["idle", "running", "awaiting"].includes(objectiveRecordOwnState(objective.id));
   const editable = !objective.done && !busy && !readOnly;
   // 지휘관이 일하는 동안에도 받는 편집 — 임무 추가, 끝나지 않은 임무의 문구·삭제·선행·담당, 메모. 구성원이 떠 있어도 임무는 끝나기 전까지 사람의 것이다. 서버가 같은 기준으로 가른다.
   const touchable = !objective.done && !readOnly;
@@ -1136,38 +1230,9 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
       <div><ExtensionChip n={extension.n} t={t} /><time dateTime={new Date(extension.at).toISOString()}>{t("objectives.extend.started", { date: recordTime(extension.at, language, "") })}</time></div>
       <p className="objectives-extension-request"><b>{t("objectives.extend.request")}</b><LinkText text={extension.context} /></p>
     </div> : null;
-  // 지휘관·구성원의 상태 낱말 — 명단 줄과 「메시지」의 받는 이가 같은 말을 쓴다.
-  const memberStateWord = (state: string, outcome?: string) => {
-    const isWorkingOrAwaiting = state === "running" || state === "awaiting";
-    if (outcome === "failed" && !isWorkingOrAwaiting) return t("objectives.members.failed");
-    if (state === "archived") return t("objectives.members.archived");
-    if (state === "ended") return t("objectives.members.dormant");
-    if (state === "running") return t("objectives.members.working");
-    if (state === "awaiting") return t("objectives.awaiting.word");
-    return t("objectives.members.idle");
-  };
-  // 지휘관 실행 설정 — 구성원 탭 첫 줄, 구성원과 같은 줄 문법(몽글·이름·설명 | 모델·강도·상태). 보기는 채팅으로 고정이라 고르지 않는다.
-  const commanderState = objectiveRecordOwnState(objective.id);
-  const ledger = useLedgerObjective(objective.id);
-  const commanderRow = (
-    <div className={`objectives-member is-commander${ledger === objective.id ? " is-ledger" : ""}`} {...(readOnly ? { "data-toolbar-tip": "", "data-tip": t("objectives.commander.brief") } : {})}>
-      <LedgerMark rootId={objective.id} objectiveId={objective.id} name={t("objectives.commander.title")} open={ledger === objective.id} available={canOpenLedger() && commanderState !== "closed"} t={t}>
-        <CommanderMark objective={objective} objectiveRecordState={objectiveRecordState} size={28} />
-      </LedgerMark>
-      <div className="objectives-member-body">
-        <span className="objectives-member-name"><span className="objectives-member-role-fit">{t("objectives.commander.title")}</span></span>
-        {readOnly ? <span className="objectives-sr">{t("objectives.commander.brief")}</span> : <span className="objectives-member-brief">{t("objectives.commander.brief")}</span>}
-      </div>
-      <div className="objectives-member-meta">
-        {!objective.commander.started && !objective.hasSession ? null : <LaunchControl t={t} model={objective.commander.model} effort={objective.commander.effort} locked={locked || !editable}
-          onChange={(next) => void call("/objective/patch", { objectiveId: objective.id, patch: { launch: next } })} />}
-        {commanderState !== "closed" ? <span className={`objectives-member-status is-${commanderState}${objective.commander.outcome === "failed" && commanderState !== "running" && commanderState !== "awaiting" ? " is-failed" : ""}`}>{memberStateWord(commanderState, objective.commander.outcome)}</span> : null}
-      </div>
-    </div>
-  );
   const sCrew = (
       <div className="objectives-group objectives-crew-group">
-        <MemberRoster objective={objective} t={t} call={call} request={request} objectiveRecordState={objectiveRecordState} rows={launchRows} touchable={touchable} readOnly={readOnly} compact={compact} headless={line} lead={commanderRow} />
+        <MemberRoster objective={objective} t={t} call={call} request={request} objectiveRecordState={objectiveRecordState} objectiveRecordOwnState={objectiveRecordOwnState} rows={launchRows} touchable={touchable} readOnly={readOnly} compact={compact} headless={line} />
       </div>
   );
   const sOrigin = (<>

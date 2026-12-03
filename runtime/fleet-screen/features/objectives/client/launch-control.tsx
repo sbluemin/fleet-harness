@@ -321,3 +321,47 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
       onChange={(next) => { const model = next.model ?? picked?.model; if (model) onPatchLaunch({ mode: "model", model, effort: next.effort }); }} />
   );
 }
+
+/**
+ * 지휘관 트리거의 표시 — 사람·라우팅 선정 모두 현재 실행 중인 모델(commander.model·effort)을 그대로 보인다.
+ * 예약(commander.next)은 메뉴의 선택 표시와 행 아래 말풍선에서만 구분해 칩의 현재 모델과 섞이지 않게 한다.
+ */
+export function commanderLaunchDisplay(commander: Objective["commander"], t: Translate<ObjectiveMessageKey>, rows: readonly ObjectiveLaunchVariantRow[]): { readonly text: ReactNode; readonly title: string; readonly label: string } {
+  const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
+  const running = launchedWords(rows, commander.model, commander.effort, labels);
+  return { text: <LaunchedText model={running.model} words={running.words} />, title: running.title, label: `${running.words.model} · ${running.words.effort}` };
+}
+
+export type CommanderLaunchChoice = { readonly model: string; readonly effort?: string | undefined };
+
+interface CommanderLaunchControlProps {
+  readonly t: Translate<ObjectiveMessageKey>;
+  readonly commander: Objective["commander"];
+  /** 지휘관 세션의 자기 활동 — 세션이 없으면 "closed". */
+  readonly state: string;
+  readonly rows: readonly ObjectiveLaunchVariantRow[];
+  readonly touchable: boolean;
+  /** 지휘관 모델 선택 — 휴면·유휴면 곧바로, 일하는 중이면 이번 턴 뒤 바뀐다. */
+  readonly onPick: (choice: CommanderLaunchChoice) => void;
+}
+
+/**
+ * 지휘관의 기동 선택 — 데스크톱 명단(임무 팝업·상세)과 모바일 보드가 공유한다.
+ * 띄운 구성원과 같은 방식으로 칩은 현재 실행 모델을, 메뉴는 현재/예약 선택과 전환 시점 안내를 보인다.
+ */
+export function CommanderLaunchControl({ t, commander, state, rows, touchable, onPick }: CommanderLaunchControlProps) {
+  const display = commanderLaunchDisplay(commander, t, rows);
+  const next = commander.next ?? null;
+  const reserved = next && !next.failed ? next : null;
+  const triggerLabel = t("objectives.members.modelAria", { role: t("objectives.commander.title") });
+  const showHead = commander.started || state !== "closed";
+  const dormant = state === "ended" || state === "closed";
+  return (
+    <LaunchControl t={t} model={reserved ? reserved.model : commander.model} effort={reserved ? reserved.effort : commander.effort} locked={!touchable} startAtList triggerLabel={triggerLabel}
+      triggerText={display.text} triggerTitle={display.title}
+      {...(showHead ? {
+        head: <><b>{t(dormant ? "objectives.members.menuHead.last" : "objectives.members.menuHead.running", { model: display.label })}</b><span>{t(dormant ? "objectives.members.menuHead.dormant" : state === "idle" ? "objectives.members.menuHead.idle" : "objectives.members.menuHead.working")}</span></>,
+      } : {})}
+      onChange={(choice) => { const model = choice.model ?? reserved?.model ?? commander.model; if (model) onPick({ model, ...(choice.effort !== undefined ? { effort: choice.effort } : {}) }); }} />
+  );
+}

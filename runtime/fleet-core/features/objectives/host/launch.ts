@@ -85,8 +85,10 @@ export interface LaunchService {
   resumeObjectiveIntents(): Promise<void>;
   rename(objectiveId: string, title: string): Promise<Objective>;
   regroup(objectiveId: string, groupId: string | null): Promise<Objective>;
-  /** 지휘관의 모델·강도 — 미기동·휴면·유휴일 때만 고친다. 턴이 도는 동안은 거절한다. */
+  /** 지휘관의 모델·강도 — 미기동·휴면·유휴면 곧바로, 턴이 도는 동안은 구성원과 같은 예약 경로로 다음 턴에 바꾼다. */
   setPreset(objectiveId: string, preset: { readonly model?: string; readonly effort?: string }): Promise<Objective>;
+  /** 지휘관의 「이번 턴 뒤」 예약을 거둔다 — 세션은 실행값 그대로이고, 실패 표시도 같은 길로 닫는다. */
+  commanderNextCancel(objectiveId: string): Promise<Objective>;
   /** 개시 — 구성원을 모은 뒤 지휘관에게 첫 알림을 보낸다. 띄우지 못한 구성원은 failed 로 알리고 개시는 이어 간다. */
   startCommander(objectiveId: string, options?: LaunchOptions): Promise<{ readonly objective: Objective; readonly objectiveId: string; readonly failed: readonly { readonly id: string; readonly role: string; readonly error: string }[]; readonly notice?: string }>;
   /** 「이번 턴 뒤」 예약을 거둔다 — 세션은 실행값 그대로이고 예약 전 선택으로 돌아간다. 실패 표시도 같은 길로 닫는다. */
@@ -642,14 +644,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const observation = ctx.consoleControl?.observe(sessionId);
     return !!observation && observation.lifecycle !== "dormant" && WORKING.has(observation.activity);
   };
-  /** 지휘관 모델을 고칠 수 있다 — 아직 관측이 없거나 휴면이거나, 채팅이 유휴다. 턴이 도는 동안은 아니다. */
-  const commanderModelMutable = (objectiveId: string, record: { readonly [key: string]: unknown }): boolean => {
-    if (pending.has(objectiveId) || working(objectiveId)) return false;
-    const observation = control().observe(objectiveId);
-    if (!observation || observation.lifecycle === "dormant") return true;
-    if (observation.lifecycle !== "live") return false;
-    return observation.activity === "idle";
-  };
   const stoppable = (sessionId: string) => { const observation = ctx.consoleControl?.observe(sessionId); return !!observation && observation.lifecycle !== "dormant" && observation.activity !== "idle" && observation.activity !== "ended"; };
   // 완료·완료 해제의 순서만 지킨다. Cluster 구성·정지·복원은 Core가 소유한다.
   const objectiveRecordRequests = new Map<string, Promise<unknown>>();
@@ -854,10 +848,16 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     return members;
   });
 
-  /** 구성원 세션 좌표를 이 값으로 — 다음 기동이 읽는다. */
-  const patchMemberPreset = (sessionId: string, preset: MemberPreset) => {
+  /** 세션 좌표를 이 값으로 — 다음 기동이 읽는다. */
+  const patchSessionPreset = (sessionId: string, preset: MemberPreset) => {
     const node = ctx.objectiveRecords.get(sessionId);
     if (node) patchObjective(sessionId, { ...(withSessionPreset(node, preset)) });
+  };
+  const storedNextOf = (objectiveId: string, sessionId: string): MemberNext | null =>
+    sessionId === objectiveId ? store.storedCommanderNext(objectiveId) : (store.storedMember(objectiveId, sessionId)?.next ?? null);
+  const writeNextOf = (objectiveId: string, sessionId: string, next: MemberNext | null) => {
+    if (sessionId === objectiveId) store.commanderLaunchState(objectiveId, { next });
+    else store.memberLaunchState(objectiveId, sessionId, { next });
   };
 
   /** 떠 있는 채팅의 호스트 좌표 — 실행값과 턴 경계를 기다리는 예약. 포트가 없는 호스트·휴면이면 null. */
@@ -899,66 +899,68 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   };
 
   /**
-   * 개시한 구성원의 모델 선택 — 사람이 고른 순간 바뀐다. 휴면이면 세션 좌표를 고치는 것이 곧 적용이다(다음 깨움이 그 값으로 선다).
+   * 지휘관·구성원 세션의 모델 선택 — 휴면이면 세션 좌표를 고치는 것이 곧 적용이다(다음 깨움이 그 값으로 선다).
    * 떠 있는 채팅은 호스트에 맡긴다 — 유휴면 곧바로, 턴이 돌면 그 턴이 닫히는 경계에서 바뀌고 세션 좌표도 그때 호스트가 고친다.
    * 일하는 동안에는 세션 좌표를 미리 고치지 않는다 — 고치면 패널이 옛 프로세스를 새 모델로 말한다. 실행값과 같은 값을 고르면 예약을
    * 거두고, 선택을 비우면 예약만 거둔다. 바꾸지 못한 변경은 오류 코드로 던진다.
    */
-  const reserve = async (current: Objective, memberId: string, selection: MemberLaunch | null, before: { readonly launch?: MemberLaunch; readonly next?: MemberNext }) => {
-    const node = ctx.objectiveRecords.get(memberId);
+  const reserve = async (objectiveId: string, sessionId: string, selection: MemberLaunch | null, before: { readonly launch?: MemberLaunch; readonly next?: MemberNext } = {}) => {
+    const node = ctx.objectiveRecords.get(sessionId);
     if (!node) return;
+    const isCommander = sessionId === objectiveId;
     const running = presetOf(readObjectiveLaunch(node));
     const target = selection === null ? null : presetOf(selection);
-    const was = before.next ? before.next.was : before.launch;
+    const was = isCommander ? undefined : (before.next ? before.next.was : before.launch);
     if (target?.model) assertSwitchable(node);
     // 바뀌었다 — 이제 그것이 실행값이다. 실행값은 세션 좌표에만 있어 저장할 것이 없을 수 있다 — 행이 새
     // 실행값을 말하도록 합친 모양을 다시 방송한다.
-    const applied = () => { store.memberLaunchState(current.id, memberId, { next: null }); store.refresh(current.id); };
-    const host = hostCoordinates(memberId);
+    const applied = () => { unwatchTarget(sessionId); writeNextOf(objectiveId, sessionId, null); store.refresh(objectiveId); };
+    const host = hostCoordinates(sessionId);
     if (host) {
       const live = { model: host.model, ...(host.effort ? { effort: host.effort } : {}) };
       // 고른 값이 없으면(선택 비움) 지금 실행값을 다시 고른다 — 호스트는 그것을 예약을 거두는 것으로 받는다.
       let goal = target?.model ? { ...target, model: target.model } : live;
-      let result = await setCoordinates(memberId, goal);
+      let result = await setCoordinates(sessionId, goal);
       // 행만 고르면 메뉴가 지금 강도를 이어 싣는다 — 그 강도가 새 모델의 칩에 없으면 모델 기본으로 보낸다. 사람이 고른 칩은 언제나 그 모델의 것이다.
       if (!result.ok && result.error === "invalid_effort" && goal.effort) {
         goal = { model: goal.model };
-        result = await setCoordinates(memberId, goal);
-        if (result.ok && selection?.mode === "model") store.memberLaunchState(current.id, memberId, { launch: { mode: "model", model: goal.model } });
+        result = await setCoordinates(sessionId, goal);
+        if (result.ok && !isCommander && selection?.mode === "model") store.memberLaunchState(objectiveId, sessionId, { launch: { mode: "model", model: goal.model } });
       }
       if (result.ok) {
         if (result.applied === "scheduled") {
-          store.memberLaunchState(current.id, memberId, { next: { ...goal, from: live, ...(was ? { was } : {}), held: "host" } });
-          watch(current.id, memberId);
+          writeNextOf(objectiveId, sessionId, { ...goal, from: live, ...(was ? { was } : {}), held: "host" });
+          watch(objectiveId, sessionId);
         } else if (result.applied === "now") applied();
-        else store.memberLaunchState(current.id, memberId, { next: null });
+        else { unwatchTarget(sessionId); writeNextOf(objectiveId, sessionId, null); }
         return;
       }
       // 그새 잠들었거나 채팅이 아직 서지 않았다 — 지금 상태에 맞는 길로 바꾼다.
       // 그 밖의 거절은 턴 뒤 실패와 같은 자리(next.failed)에 사유와 원 예외를 남긴다 — 사람의 행과 사령관의 failedSwitches 가 같은 기록을 읽는다.
       // 자동으로 다시 시도하거나 다른 모델로 바꾸지 않는다.
       if (result.error !== "chat_not_active") {
-        store.memberLaunchState(current.id, memberId, { next: { ...goal, from: live, ...(was ? { was } : {}), failed: result.error, ...(result.error === "coordinates_apply_failed" && result.cause ? { cause: result.cause } : {}) } });
+        unwatchTarget(sessionId);
+        writeNextOf(objectiveId, sessionId, { ...goal, from: live, ...(was ? { was } : {}), failed: result.error, ...(result.error === "coordinates_apply_failed" && result.cause ? { cause: result.cause } : {}) });
         throw coordinatesError(result);
       }
     }
     // 자식이 없더라도 호스트 좌표 포트로만 바꾼다.
-    if (!target?.model || samePreset(target, running)) { store.memberLaunchState(current.id, memberId, { next: null }); return; }
+    if (!target?.model || samePreset(target, running)) { unwatchTarget(sessionId); writeNextOf(objectiveId, sessionId, null); return; }
     const goal = { ...target, model: target.model };
-    const observation = ctx.consoleControl?.observe(memberId);
-    if (observation?.lifecycle !== "live") { patchMemberPreset(memberId, goal); applied(); return; }
+    const observation = ctx.consoleControl?.observe(sessionId);
+    if (observation?.lifecycle !== "live") { patchSessionPreset(sessionId, goal); applied(); return; }
     // 일하는 중이다(running·awaiting·background, 또는 그새 턴이 시작됐다) — 이번 턴 뒤 예약으로 들고 감시자가 유휴를 기다린다.
-    store.memberLaunchState(current.id, memberId, { next: { ...goal, from: running, ...(was ? { was } : {}), held: "plugin" } });
-    watch(current.id, memberId);
+    writeNextOf(objectiveId, sessionId, { ...goal, from: running, ...(was ? { was } : {}), held: "plugin" });
+    watch(objectiveId, sessionId);
   };
 
-  /** 잠든 구성원의 턴 뒤 예약 — 잠든 지금이 그 뒤다. 세션 좌표를 고쳐 다음 깨움이 그 값으로 서게 하고 예약을 거둔다. */
-  const settleDormant = (objectiveId: string, memberId: string): boolean => {
-    const next = store.storedMember(objectiveId, memberId)?.next;
+  /** 잠든 지휘관·구성원의 턴 뒤 예약 — 잠든 지금이 그 뒤다. 세션 좌표를 고쳐 다음 깨움이 그 값으로 서게 하고 예약을 거둔다. */
+  const settleDormant = (objectiveId: string, sessionId: string): boolean => {
+    const next = storedNextOf(objectiveId, sessionId);
     if (!next || next.failed || !next.held) return false;
-    patchMemberPreset(memberId, goalOf(next));
-    store.memberLaunchState(objectiveId, memberId, { next: null });
-    watched.delete(memberId);
+    patchSessionPreset(sessionId, goalOf(next));
+    writeNextOf(objectiveId, sessionId, null);
+    watched.delete(sessionId);
     return true;
   };
 
@@ -975,18 +977,20 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (disposed || watchTimer || watched.size === 0) return;
     watchTimer = setTimeout(() => { watchTimer = null; void sweepWatched(); }, WATCH_MS);
   };
-  const watch = (objectiveId: string, memberId: string) => {
-    if (!watched.has(memberId)) watched.set(memberId, { objectiveId });
+  const watch = (objectiveId: string, sessionId: string) => {
+    if (!watched.has(sessionId)) watched.set(sessionId, { objectiveId });
     armWatch();
   };
-  /** 그 구성원(또는 그 목표의 모든 구성원)의 감시를 놓는다. */
-  const unwatch = (sessionId: string) => {
-    for (const [memberId, entry] of watched) if (memberId === sessionId || entry.objectiveId === sessionId) watched.delete(memberId);
+  /** 그 세션 하나의 감시만 놓는다 — 지휘관 예약 취소가 구성원 감시를 지우지 않게 분리한다. */
+  const unwatchTarget = (sessionId: string) => { watched.delete(sessionId); };
+  /** 그 세션(지휘관이면 목표의 모든 구성원까지)의 감시를 놓는다. */
+  const unwatchObjective = (sessionId: string) => {
+    for (const [targetId, entry] of watched) if (targetId === sessionId || entry.objectiveId === sessionId) watched.delete(targetId);
   };
   const sweepWatched = async () => {
-    for (const [memberId, entry] of [...watched]) {
+    for (const [sessionId, entry] of [...watched]) {
       if (disposed) return;
-      try { await orderedObjectiveRequest(entry.objectiveId, () => settleTurn(entry.objectiveId, memberId)); }
+      try { await orderedObjectiveRequest(entry.objectiveId, () => settleTurn(entry.objectiveId, sessionId)); }
       catch { /* 저장이 실패했다 — 다음 틱이 다시 읽는다 */ }
     }
     armWatch();
@@ -996,33 +1000,69 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
    * 맡긴다. 일하는 중이면 기다린다 — background 도 끝나기를 기다린다. 사람이 그새 재웠다 깨웠어도 세션 좌표는 그대로라
    * 새 프로세스도 옛 모델이다 — 같은 규칙으로 계속 기다리면 된다. 호스트가 든 예약이 사라졌으면 플러그인이 다시 든다.
    */
-  const settleTurn = async (objectiveId: string, memberId: string) => {
-    const next = store.storedMember(objectiveId, memberId)?.next;
-    const node = ctx.objectiveRecords.get(memberId);
-    if (!next || next.failed || !next.held || !node) { watched.delete(memberId); return; }
+  const settleTurn = async (objectiveId: string, sessionId: string) => {
+    const next = storedNextOf(objectiveId, sessionId);
+    const node = ctx.objectiveRecords.get(sessionId);
+    if (!next || next.failed || !next.held || !node) { watched.delete(sessionId); return; }
     const goal = goalOf(next);
-    const done = (patch: { readonly next: MemberNext | null }) => { store.memberLaunchState(objectiveId, memberId, patch); store.refresh(objectiveId); watched.delete(memberId); };
-    const failed = (code: string, cause?: MemberNext["cause"]) => done({ next: { ...next, failed: code, ...(cause ? { cause } : {}) } });
-    const host = hostCoordinates(memberId);
+    const done = (value: MemberNext | null) => { writeNextOf(objectiveId, sessionId, value); store.refresh(objectiveId); watched.delete(sessionId); };
+    const failed = (code: string, cause?: MemberNext["cause"]) => done({ ...next, failed: code, ...(cause ? { cause } : {}) });
+    const host = hostCoordinates(sessionId);
     if (next.held === "host" && host) {
       const outcome = heldNextOutcome(next, host);
-      if (outcome === "applied") done({ next: null });
+      if (outcome === "applied") done(null);
       // 경계에서 자식이 이 예약을 거절했으면 그 원 예외를 사유로 남긴다. 다른 까닭으로 사라진 예약은 지금처럼 not_applied 다.
       else if (outcome === "not_applied") { const reason = notAppliedFailure(next, host); failed(reason.failed, reason.cause); }
       return;
     }
-    const observation = ctx.consoleControl?.observe(memberId);
-    if (observation?.lifecycle === "dormant") { settleDormant(objectiveId, memberId); store.refresh(objectiveId); return; }
+    const observation = ctx.consoleControl?.observe(sessionId);
+    if (observation?.lifecycle === "dormant") { settleDormant(objectiveId, sessionId); store.refresh(objectiveId); return; }
     if (observation?.lifecycle !== "live") return;
     if (host) {
-      const result = await setCoordinates(memberId, goal);
+      const result = await setCoordinates(sessionId, goal);
       if (!result.ok) { if (result.error !== "chat_not_active") failed(result.error, result.error === "coordinates_apply_failed" ? result.cause : undefined); return; }
-      if (result.applied === "scheduled") store.memberLaunchState(objectiveId, memberId, { next: { ...next, from: { model: host.model, ...(host.effort ? { effort: host.effort } : {}) }, held: "host" } });
-      else done({ next: null });
+      if (result.applied === "scheduled") writeNextOf(objectiveId, sessionId, { ...next, from: { model: host.model, ...(host.effort ? { effort: host.effort } : {}) }, held: "host" });
+      else done(null);
       return;
     }
     // 호스트 좌표가 없는 살아 있는 세션에는 적용할 길이 없다.
     failed("chat_not_active");
+  };
+  const resumeTargetReservation = (objectiveId: string, sessionId: string) => {
+    const next = storedNextOf(objectiveId, sessionId);
+    if (!next || next.failed) return;
+    if (next.held) {
+      // Console과 함께 사라진 채팅 예약은 새 호스트 포트로 다시 적용한다. 실패한 예약은 재시도하지 않는다.
+      const host = hostCoordinates(sessionId);
+      if (next.held === "host" && !host?.pending && !host?.refused) {
+        writeNextOf(objectiveId, sessionId, { ...next, held: "plugin" });
+      }
+      watch(objectiveId, sessionId);
+      return;
+    }
+    // 「다음 재개」 시절의 옛 예약 — 세션 좌표는 이미 그 값이고, 떠 있던 프로세스는 Console 재시작과 함께 끝났다. 다음 깨움이 그 값으로 선다.
+    writeNextOf(objectiveId, sessionId, null);
+  };
+  const cancelNext = async (objectiveId: string, sessionId: string, next: MemberNext): Promise<Objective> => {
+    if (referenceNode(sessionId)) await accessObjective(sessionId);
+    editableObjective(objectiveId);
+    // 실패 표시와 플러그인이 든 예약은 세션 좌표를 고치지 않았다 — 기록만 거둔다. 호스트가 든 예약은 지금 실행값을 다시 골라 거둔다.
+    const host = !next.failed && next.held === "host" ? hostCoordinates(sessionId) : null;
+    if (host) {
+      // 그새 경계에서 이미 바뀌었다 — 거둘 예약이 없고, 바뀐 값이 그대로 실행값이다.
+      if (heldNextOutcome(next, host) === "applied") {
+        unwatchTarget(sessionId);
+        writeNextOf(objectiveId, sessionId, null);
+        store.refresh(objectiveId);
+        return objective(objectiveId);
+      }
+      const result = await setCoordinates(sessionId, { model: host.model, ...(host.effort ? { effort: host.effort } : {}) });
+      if (!result.ok && result.error !== "chat_not_active") throw coordinatesError(result);
+    }
+    unwatchTarget(sessionId);
+    return sessionId === objectiveId
+      ? store.commanderLaunchState(objectiveId, { next: null })
+      : store.memberLaunchState(objectiveId, sessionId, { next: null, launch: next.was ?? null });
   };
 
   // 후보 UUID 를 별도 이름 공간의 안정 UUID 로 바꾼다. 배치가 재시작되어도 같은 후보는 같은 목표다.
@@ -1712,6 +1752,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
             const latest = objective(current.id);
             if (!resumable(latest)) return;
             await accessObjective(latest.id);
+            await settleTurn(latest.id, latest.id);
             const fresh = ctx.consoleControl?.isNextOpenFresh?.(latest.id) === true;
             const lang = ctx.objectiveRecords.get(latest.id)?.objectiveLanguage === "ko" ? "ko" : "en";
             const memberMissionsNotice = fresh ? interruptedMemberMissionsNotice(latest, (id) => ctx.consoleControl?.isNextOpenFresh?.(id) ?? false, lang) : "";
@@ -1778,30 +1819,53 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (!node && store.pending(objectiveId)) throw new ObjectiveStoreError("not_started");
       // 보관이 만든 휴면 메타데이터는 세션이 있어도 아직 첫 기동 전이다. 모델을 고를 수 있다.
       if (!node) throw new ObjectiveStoreError("unknown_objective");
-      // 미기동·휴면·유휴만 모델을 고친다. 복원으로 그 제약을 우회하지 않는다.
-      if (!commanderModelMutable(objectiveId, node)) throw new ObjectiveStoreError("objective_busy");
+      // 기동·구상 요청이 진행 중일 때만 거절한다. 턴이 도는 동안에는 구성원과 같은 예약 경로로 다음 턴에 적용한다.
+      if (pending.has(objectiveId)) throw new ObjectiveStoreError("objective_busy");
       await accessObjective(objectiveId);
       editableObjective(objectiveId);
       const active = ctx.objectiveRecords.get(objectiveId);
       if (!active) throw new ObjectiveStoreError("unknown_objective");
-      if (!commanderModelMutable(objectiveId, active)) throw new ObjectiveStoreError("objective_busy");
+      if (pending.has(objectiveId)) throw new ObjectiveStoreError("objective_busy");
+      assertSwitchable(active);
       const session = readObjectiveLaunch(active);
-      const coordinates = { model: preset.model ?? session.model ?? "opus[1m]", effort: preset.effort ?? session.effort ?? null };
+      const host = hostCoordinates(objectiveId);
+      const model = canonicalModelId(preset.model ?? host?.model ?? session.model ?? COMMANDER_PRESET.model);
+      const effort = preset.effort === undefined ? (host?.effort ?? session.effort ?? undefined) : (preset.effort || undefined);
+      const goal: { readonly model: string; readonly effort?: string } = { model, ...(effort ? { effort } : {}) };
+      const observation = ctx.consoleControl?.observe(objectiveId);
+      // started 플래그보다 live 관측을 먼저 본다 — 첫 턴 capture 전(hasSession + started=false)에도 실제 턴이 돌 수 있다.
+      if (observation?.lifecycle === "live") {
+        if (!ctx.consoleControl?.setCoordinates) throw new ObjectiveStoreError("capability_unavailable");
+        await reserve(objectiveId, objectiveId, { mode: "model", ...goal });
+        return objective(objectiveId);
+      }
       if (!session.started) {
         const apply = ctx.consoleControl?.setUnstartedPreset;
         if (!apply) throw new ObjectiveStoreError("capability_unavailable");
-        const result = await apply(objectiveId, coordinates);
+        let target = goal;
+        let result = await apply(objectiveId, { model: target.model, effort: target.effort ?? null });
+        if (!result.ok && result.error === "invalid_effort" && target.effort) {
+          target = { model: target.model };
+          result = await apply(objectiveId, { model: target.model, effort: null });
+        }
         if (!result.ok) throw coordinatesError(result);
-      } else if (control().observe(objectiveId)?.lifecycle === "live") {
-        const apply = ctx.consoleControl?.setCoordinates;
-        if (!apply) throw new ObjectiveStoreError("capability_unavailable");
-        const result = await apply(objectiveId, coordinates);
-        if (!result.ok) throw coordinatesError(result);
-        // 유휴가 아니면 예약만 되고 지금 모델은 그대로다 — 성공으로 말하지 않는다.
-        if (result.applied === "scheduled") throw new ObjectiveStoreError("objective_busy");
-      } else patchObjective(objectiveId, { ...(withObjectiveLaunchPreset(active, preset)) });
+        unwatchTarget(objectiveId);
+        store.commanderLaunchState(objectiveId, { next: null });
+        store.refresh(objectiveId);
+        return objective(objectiveId);
+      }
+      patchSessionPreset(objectiveId, goal);
+      unwatchTarget(objectiveId);
+      store.commanderLaunchState(objectiveId, { next: null });
       store.refresh(objectiveId);
       return objective(objectiveId);
+    }),
+
+    commanderNextCancel: (objectiveId) => orderedObjectiveRequest(objectiveId, async () => {
+      editableObjective(objectiveId);
+      const next = store.storedCommanderNext(objectiveId);
+      if (!next) return objective(objectiveId);
+      return cancelNext(objectiveId, objectiveId, next);
     }),
 
     startCommander: (objectiveId, options) => claim(objectiveId, async () => {
@@ -1835,21 +1899,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const scope = sessionId === undefined ? store.all() : [store.find(sessionId) ?? store.findMember(sessionId)?.objective].filter((entry): entry is Objective => !!entry);
       for (const current of scope) {
         if (current.archived) continue;
-        for (const member of current.members) {
-          const next = store.storedMember(current.id, member.id)?.next;
-          if (!next || next.failed) continue;
-          if (next.held) {
-            // Console과 함께 사라진 채팅 예약은 새 호스트 포트로 다시 적용한다. 실패한 예약은 재시도하지 않는다.
-            const host = hostCoordinates(member.id);
-            if (next.held === "host" && !host?.pending && !host?.refused) {
-              store.memberLaunchState(current.id, member.id, { next: { ...next, held: "plugin" } });
-            }
-            watch(current.id, member.id);
-            continue;
-          }
-          // 「다음 재개」 시절의 옛 예약 — 세션 좌표는 이미 그 값이고, 떠 있던 프로세스는 Console 재시작과 함께 끝났다. 다음 깨움이 그 값으로 선다.
-          store.memberLaunchState(current.id, member.id, { next: null });
-        }
+        resumeTargetReservation(current.id, current.id);
+        for (const member of current.members) resumeTargetReservation(current.id, member.id);
       }
     },
 
@@ -1858,18 +1909,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const record = store.storedMember(objectiveId, memberId);
       if (!record) throw new ObjectiveStoreError("unknown_member");
       if (!record.next) return objective(objectiveId);
-      if (referenceNode(memberId)) await accessObjective(memberId);
-      editableObjective(objectiveId);
-      // 실패 표시와 플러그인이 든 예약은 세션 좌표를 고치지 않았다 — 기록만 거둔다. 호스트가 든 예약은 지금 실행값을 다시 골라 거둔다.
-      const host = !record.next.failed && record.next.held === "host" ? hostCoordinates(memberId) : null;
-      if (host) {
-        // 그새 경계에서 이미 바뀌었다 — 거둘 예약이 없고, 바뀐 값이 그대로 실행값이다.
-        if (heldNextOutcome(record.next, host) === "applied") { unwatch(memberId); store.memberLaunchState(objectiveId, memberId, { next: null }); store.refresh(objectiveId); return objective(objectiveId); }
-        const result = await setCoordinates(memberId, { model: host.model, ...(host.effort ? { effort: host.effort } : {}) });
-        if (!result.ok && result.error !== "chat_not_active") throw coordinatesError(result);
-      }
-      unwatch(memberId);
-      return store.memberLaunchState(objectiveId, memberId, { next: null, launch: record.next.was ?? null });
+      return cancelNext(objectiveId, memberId, record.next);
     }),
 
     requestPlan: (objectiveId, options) => claim(objectiveId, () => requestPlan(objectiveId, options), "plan"),
@@ -1906,7 +1946,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         // 호스트가 바꾸지 못한 선택은 남기지 않는다 — 고른 값과 실행값이 갈린 채 행이 서면 사람은 바뀐 줄 안다.
         // 저장값과 같은 정준 좌표로 세션을 바꾼다 — bare 별칭이 그대로 세션에 실리면 200k 좌표로 실행된다.
         const selection = patch.launch && patch.launch.mode === "model" ? { ...patch.launch, model: canonicalModelId(patch.launch.model) } : patch.launch;
-        try { await reserve(latest, memberId, selection, before); }
+        try { await reserve(latest.id, memberId, selection, before); }
         catch (error) { store.memberLaunchState(objectiveId, memberId, { launch: before.launch ?? null, launchBy: before.launchBy ?? "human" }); throw error; }
         next = objective(objectiveId);
       }
@@ -1923,7 +1963,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (!ctx.objectiveRecords.deleteChild(memberId)) throw new ObjectiveStoreError("child_delete_failed");
       }
       const result = store.memberRemove(objectiveId, memberId);
-      unwatch(memberId);
+      unwatchTarget(memberId);
       forgetOutcome(memberId);
       return { objective: result.objective, missionIds: result.missionIds };
     }),
@@ -2133,12 +2173,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
 
     objectiveRecordDeleted(sessionId) {
       // 부모의 sessions는 코어 삭제와 함께 원자적으로 사라진다. 그 구성원(또는 목표 전체)의 예약 감시만 놓는다.
-      unwatch(sessionId);
+      unwatchObjective(sessionId);
       forgetOutcome(sessionId);
     },
 
     objectiveRecordPurged(sessionId) {
-      unwatch(sessionId);
+      unwatchObjective(sessionId);
       forgetOutcome(sessionId);
       store.forget(sessionId);
     },
@@ -2164,11 +2204,14 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     objectiveRecordChanged(sessionId) {
       const current = store.find(sessionId) ?? store.findMember(sessionId)?.objective;
       if (!current) return;
-      // 경계에서 적용되지 못한 호스트 예약 줄은 감시가 끝났다 — 사람이 채팅에서 그 모델로 직접 바꿨으면 예약이 이뤄진 것이라 거둔다.
+      // 경계에서 적용됐거나, 실패 뒤 사람이 채팅에서 그 모델로 직접 바꿨으면 예약이 이뤄진 것이라 거둔다.
       // 실행값이 예약과 다르면 실패 표시를 그대로 둔다.
-      const next = store.storedMember(current.id, sessionId)?.next;
-      const host = next?.failed && next.held === "host" ? hostCoordinates(sessionId) : null;
-      if (host && heldNextOutcome(next!, host) === "applied") store.memberLaunchState(current.id, sessionId, { next: null });
+      const next = storedNextOf(current.id, sessionId);
+      const host = next?.held === "host" ? hostCoordinates(sessionId) : null;
+      if (host && heldNextOutcome(next!, host) === "applied") {
+        unwatchTarget(sessionId);
+        writeNextOf(current.id, sessionId, null);
+      }
       store.refresh(current.id);
       touchLive(sessionId);
     },

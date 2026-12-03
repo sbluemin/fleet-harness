@@ -66,6 +66,7 @@ import {
   OBJECTIVE_FILE,
   type MemberLaunch,
   type MemberNext,
+  type ObjectiveLaunchNext,
   notAppliedFailure,
   heldNextOutcome,
   type HostCoordinates,
@@ -295,6 +296,13 @@ export interface ObjectiveStore {
   memberLaunchState(objectiveId: string, memberId: string, patch: { readonly next?: MemberNext | null; readonly launch?: MemberLaunch | null; readonly launchBy?: "human" | "commander" }): Objective;
   /** 저장된 구성원 그대로 — 예약의 실행값·이전 선택처럼 화면 모양에 싣지 않는 값을 기동 경로가 읽는다. 없으면 null. */
   storedMember(objectiveId: string, memberId: string): StoredMember | null;
+  /**
+   * 지휘관의 이번 턴 뒤 예약(commanderNext)을 기록하거나 거둔다. 보드 편집이 아니라 기동 경로의 사실이라
+   * 편집 기록과 boardUpdatedAt을 쌓지 않는다. null은 지운다.
+   */
+  commanderLaunchState(objectiveId: string, patch: { readonly next?: MemberNext | null }): Objective;
+  /** 저장된 지휘관의 이번 턴 뒤 예약 그대로 — 없으면 null. */
+  storedCommanderNext(objectiveId: string): MemberNext | null;
   memberRemove(objectiveId: string, memberId: string): { readonly objective: Objective; readonly removed: StoredMember; readonly missionIds: readonly string[] };
   /** 간선 토글 — `from` 이 `to` 의 선행. 있으면 끊고 없으면 잇는다. */
   edgeToggle(objectiveId: string, from: string, to: string, why?: string, desired?: boolean): { readonly objective: Objective; readonly linked: boolean; readonly changed: boolean };
@@ -663,6 +671,7 @@ function compact(objective: StoredObjective): StoredObjective {
     ...(member.dispatchedAt !== undefined ? { dispatchedAt: member.dispatchedAt } : {}), ...(member.receivedAt !== undefined ? { receivedAt: member.receivedAt } : {}),
     ...(member.unreportedNoticeFor !== undefined ? { unreportedNoticeFor: member.unreportedNoticeFor } : {}) }));
   if (!objective.edited) delete out.edited;
+  if (!objective.commanderNext) delete out.commanderNext;
   if (!objective.done) delete out.done;
   if (!objective.handoff) delete out.handoff;
   if (!objective.decisionRequest) delete out.decisionRequest;
@@ -802,24 +811,29 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     if (!node && !pending) throw new ObjectiveStoreError("unknown_objective");
     const launch = node ? readObjectiveLaunch(node) : { sessionName: pending!.sessionName, model: pending!.model, effort: pending!.effort, started: false };
     const addedBy = typeof stored.addedBy === "string" ? { objectiveId: stored.addedBy, title: sessionRecord(stored.addedBy)?.title ?? null } : stored.addedBy ?? null;
+    const projectNext = (sessionId: string, raw: MemberNext | undefined, hasNode: boolean): ObjectiveLaunchNext | null => {
+      // 실행값은 세션 좌표 하나다 — 턴 뒤 예약은 그 좌표를 고치지 않고, 「다음 재개」 시절의 옛 기록(held 없음)은 이미 그 좌표가 됐다.
+      const saved = hasNode ? storedNext(raw) : null;
+      if (!saved) return null;
+      const legacy = !saved.failed && !saved.held;
+      // 호스트가 든 턴 뒤 예약은 호스트 좌표를 다시 읽어 아직·적용됨·적용되지 않음을 가른다(저장은 감시자가 한다). 호스트 좌표가 없으면
+      // 그새 잠들었거나 터미널로 바뀌었다 — 감시자가 지금 상태에 맞게 다시 걸 때까지 아직이다.
+      const host = !saved.failed && saved.held === "host" ? options.coordinates?.(sessionId) ?? null : null;
+      const held = host ? heldNextOutcome(saved, host) : null;
+      const applied = legacy || held === "applied";
+      const resolved = applied ? null : held === "not_applied" ? { ...saved, ...notAppliedFailure(saved, host!) } : saved;
+      return resolved ? { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}), failed: resolved.failed ?? null, ...(resolved.failed && resolved.cause ? { cause: resolved.cause } : {}) } : null;
+    };
     const members = (stored.members ?? []).map((member) => {
       const memberNode = node?.sessions?.find((child) => child.id === member.id);
       const preset = memberNode ? readObjectiveLaunch(memberNode) : null;
-      // 실행값은 세션 좌표 하나다 — 턴 뒤 예약은 그 좌표를 고치지 않고, 「다음 재개」 시절의 옛 기록(held 없음)은 이미 그 좌표가 됐다.
-      const stored = memberNode ? storedNext(member.next) : null;
-      const legacy = !!stored && !stored.failed && !stored.held;
-      // 호스트가 든 턴 뒤 예약은 호스트 좌표를 다시 읽어 아직·적용됨·적용되지 않음을 가른다(저장은 감시자가 한다). 호스트 좌표가 없으면
-      // 그새 잠들었거나 터미널로 바뀌었다 — 감시자가 지금 상태에 맞게 다시 걸 때까지 아직이다.
-      const host = stored && !stored.failed && stored.held === "host" ? options.coordinates?.(member.id) ?? null : null;
-      const held = host ? heldNextOutcome(stored!, host) : null;
-      const applied = legacy || held === "applied";
-      const next = applied ? null : held === "not_applied" ? { ...stored!, ...notAppliedFailure(stored!, host!) } : stored;
+      const next = projectNext(member.id, member.next, !!memberNode);
       const memberOutcome = options.observe ? deriveFailedOutcome(options.observe(member.id)) : undefined;
       return { id: member.id, role: member.role, by: member.by, ...(member.brief ? { brief: member.brief } : {}), ...(member.proposal ? { proposal: member.proposal } : {}),
         launch: canonicalStoredLaunch(member.launch) ?? null,
         sessionName: preset?.sessionName ?? null, ...(preset?.model ? { model: canonicalModelId(preset.model) } : {}), ...(preset?.effort ? { effort: preset.effort } : {}),
         switchesLive: options.liveSwitch === true,
-        next: next ? { model: next.model, ...(next.effort ? { effort: next.effort } : {}), failed: next.failed ?? null, ...(next.failed && next.cause ? { cause: next.cause } : {}) } : null,
+        next,
         ...(memberOutcome ? { outcome: memberOutcome } : {}),
         ...(storedFailure(member.failure) ? { failure: member.failure! } : {}),
         ...(storedUnreported(member.unreported) ? { unreported: member.unreported! } : {}),
@@ -830,6 +844,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     // 단계 기록이 생기기 전의 옛 레코드 — 개시 여부는 기동 흔적으로 읽는다. 에이전트 Objective 은 레코드가 있든 없든 모두 목표다.
     const legacy = recorded && !pending && typeof stored.enlisted !== "boolean";
     const commanderOutcome = options.observe ? deriveFailedOutcome(options.observe(stored.id)) : undefined;
+    const commanderNext = projectNext(stored.id, stored.commanderNext, node !== null);
     return {
       archived: options.objectiveRecords.describe?.(stored.id)?.location === "archived",
       hasSession: node !== null,
@@ -839,7 +854,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       groupId: node ? node.groupId ?? null : liveGroup(pending!.commodoreId, pending!.groupId),
       title: node?.title ?? pending!.title,
       createdAt: node?.ts.createdAt ?? pending!.createdAt,
-      commander: { sessionName: launch.sessionName, ...(launch.model ? { model: canonicalModelId(launch.model) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}) },
+      commander: { sessionName: launch.sessionName, ...(launch.model ? { model: canonicalModelId(launch.model) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}), ...(commanderNext ? { next: commanderNext } : {}) },
       note: stored.note,
       attachments: stored.attachments ?? [],
       results: stored.results ?? [],
@@ -1727,6 +1742,16 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const member = (locate(objectiveId).stored.members ?? []).find((candidate) => candidate.id === memberId);
         return member ? { ...member, launchBy: member.launchBy === "commander" ? "commander" : "human", ...(member.next ? { next: storedNext(member.next) ?? undefined } : {}) } : null;
       } catch { return null; }
+    },
+    commanderLaunchState: (objectiveId, patch) => update(objectiveId, (stored) => {
+      const next = canonicalStoredNext(patch.next !== undefined ? patch.next : stored.commanderNext) ?? undefined;
+      if (JSON.stringify(next ?? null) === JSON.stringify(stored.commanderNext ?? null)) return stored;
+      const { commanderNext: _commanderNext, ...rest } = stored;
+      return next ? { ...rest, commanderNext: next } : rest;
+    }, false),
+    storedCommanderNext(objectiveId) {
+      try { return storedNext(locate(objectiveId).stored.commanderNext); }
+      catch { return null; }
     },
     memberRemove(objectiveId, memberId) {
       const found = locate(objectiveId).stored;
