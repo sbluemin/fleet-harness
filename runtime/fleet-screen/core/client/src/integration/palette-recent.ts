@@ -7,8 +7,9 @@
  *   정렬만 바꾸므로 영속할 이유가 없고, 서버마다 독립적으로 유지한다.
  */
 
+import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalServer, getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getTransitionalStorage } from "../runtime/transitional/index.js";
 
 export const PALETTE_RECENT_RETAIN_KEY = "core:palette-recent";
 
@@ -19,16 +20,14 @@ interface PaletteRecentBucket {
   recentObjectiveIds: readonly string[];
 }
 
-const unboundBucket: PaletteRecentBucket = { recentObjectiveIds: [] };
+const buckets = createServerBucket<PaletteRecentBucket>({
+  key: PALETTE_RECENT_RETAIN_KEY,
+  create: () => ({ recentObjectiveIds: [] }),
+  dispose: (bucket) => { bucket.recentObjectiveIds = []; },
+});
 
 function getBucket(targetStore?: ServerStore | null): PaletteRecentBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<PaletteRecentBucket>(
-    PALETTE_RECENT_RETAIN_KEY,
-    () => ({ recentObjectiveIds: [] }),
-    (bucket) => { bucket.recentObjectiveIds = []; },
-  );
+  return buckets.current(targetStore);
 }
 
 export function noteObjectiveFocused(objectiveId: string, targetStore?: ServerStore | null): void {

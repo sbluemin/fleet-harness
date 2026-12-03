@@ -5,7 +5,7 @@ import type { Translate } from "@fleet-console/i18n";
 import { ApiError, checkConsoleUpdate } from "../../integration/api.js";
 import { setServerConsoleState, setState } from "../../integration/store.js";
 import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
-import { getTransitionalServer } from "../../runtime/transitional/index.js";
+import { getActiveServer } from "../../runtime/server-bucket.js";
 import { requestConsoleUpdate, useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
 import type { CoreMessageKey } from "../../i18n/index.js";
 
@@ -32,7 +32,7 @@ export interface UpdateApplyCopy {
  * 새 버전이 있으면 true: 행이 칩 행으로 바뀌므로 "최신" 표시는 필요 없다.
  */
 export async function refreshConsole(): Promise<boolean> {
-  const originStore = getTransitionalServer();
+  const originStore = getActiveServer();
   const status = await checkConsoleUpdate();
   const patch = { updateAvailable: status.updateAvailable, latestVersion: status.latestVersion, shellUpdateRequired: status.shellUpdateRequired };
   if (originStore) setServerConsoleState(originStore, patch);

@@ -1,5 +1,5 @@
+import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalServer } from "../runtime/transitional/index.js";
 
 /**
  * 이 문서가 어느 버전의 콘솔에서 서빙됐는가(`core:served-version`, 서버별 `ServerStore.retain` 분리).
@@ -14,18 +14,16 @@ interface ServedVersionBucket {
   version: string | null;
 }
 
-const unboundBucket: ServedVersionBucket = { version: null };
+const buckets = createServerBucket<ServedVersionBucket>({
+  key: SERVED_VERSION_RETAIN_KEY,
+  create: () => ({ version: null }),
+  dispose: (bucket) => {
+    bucket.version = null;
+  },
+});
 
 function getBucket(targetStore?: ServerStore | null): ServedVersionBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ServedVersionBucket>(
-    SERVED_VERSION_RETAIN_KEY,
-    () => ({ version: null }),
-    (bucket) => {
-      bucket.version = null;
-    },
-  );
+  return buckets.current(targetStore);
 }
 
 /** 서버가 보고한 버전. 처음 것은 기억하고, 같은 서버의 버전이 달라지면 새 번들을 받으라는 뜻으로 읽는다. */
@@ -47,6 +45,6 @@ export function observeConsoleVersion(
 
 /** 이 서버에서 관측된 버전과 다른가. 아직 모르면 false — 모르는 것을 낡았다고 하지 않는다. */
 export function hasConsoleVersionDrifted(version: string | null, targetStore?: ServerStore | null): boolean {
-  const servedVersion = getBucket(targetStore).version ?? unboundBucket.version;
+  const servedVersion = getBucket(targetStore).version ?? buckets.unbound.version;
   return servedVersion !== null && version !== null && version !== "" && version !== servedVersion;
 }

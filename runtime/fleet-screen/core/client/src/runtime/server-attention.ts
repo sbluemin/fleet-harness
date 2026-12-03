@@ -4,8 +4,8 @@ import { CONSOLE_ROSTER_PATH, isConsoleRosterSummary, type ConsoleRosterSummary 
 import { createListenerSet } from "../integration/listener-set.js";
 import { ensureServerSseConnected, subscribeServerConsoleChannel, subscribeServerConsoleReconnect } from "../integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "./server-boot.js";
+import { getActiveServer } from "./server-bucket.js";
 import { isConnectionStoppedError, type ServerStore } from "./server-store.js";
-import { getTransitionalServer } from "./transitional/index.js";
 
 /**
  * 서버별 주의 표시·경량 명부 스토어(`core:attention`, `design.md` 5.2·5.3절).
@@ -95,7 +95,7 @@ function snapshotsEqual(a: ServerAttentionSnapshot, b: ServerAttentionSnapshot):
 }
 
 function createServerAttentionController(store: ServerStore): ServerAttentionController {
-  let activeCheck: () => boolean = () => getTransitionalServer() === store;
+  let activeCheck: () => boolean = () => getActiveServer() === store;
 
   const publish = (patch: Partial<ServerAttentionSnapshot>): void => {
     const next: ServerAttentionSnapshot = { ...controller.snapshot, ...patch };
