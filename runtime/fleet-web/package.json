@@ -5,7 +5,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && node scripts/check-bundle-boot.mjs",
+    "check:bundle-boot": "node scripts/check-bundle-boot.mjs",
     "dev": "vite",
     "test": "vitest run",
     "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
