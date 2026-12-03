@@ -409,6 +409,12 @@ html[data-window-drag="true"] .context-rail-fly {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.context-rail-panel-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
 .context-rail-panel-close {
   flex: none;
   display: inline-grid;
@@ -438,6 +444,13 @@ html[data-window-drag="true"] .context-rail-fly {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-3);
+}
+.context-rail-panel-body.is-flush {
+  padding: var(--popover-pad);
+}
+.context-rail-panel-foot {
+  flex: none;
+  border-top: 1px solid var(--popover-divider);
 }
 
 /* 대화 머리 오른쪽 끝의 자리 — 창을 켜고 끄는 단추. 도구 캡슐 안에 서므로 캡슐이 자리를 센다. */

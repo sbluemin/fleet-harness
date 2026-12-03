@@ -75,6 +75,12 @@ export interface ContextRailExtraItem {
   /** 좌향 플라이아웃 카드 머리 제목·보조 문구. */
   readonly panelTitle: string;
   readonly panelSubtitle?: string;
+  /** 플라이아웃 머리 오른쪽(닫기 단추 왼쪽)에 놓는 보조 동작. */
+  readonly panelActions?: ReactNode;
+  /** 본문 아래에 구분선으로 고정하는 바닥 동작(스크롤 밖). */
+  readonly panelFooter?: (close: () => void) => ReactNode;
+  /** 단층 목록처럼 본문이 팝오버 패딩(--popover-pad)을 직접 쓸 때 참. */
+  readonly panelFlush?: boolean;
   /** 플라이아웃 닫기 핸들을 받아 본문을 그린다. */
   readonly render: (close: () => void) => ReactNode;
 }

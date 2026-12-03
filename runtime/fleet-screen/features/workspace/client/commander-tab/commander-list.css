@@ -32,6 +32,18 @@
 }
 
 .commander-tab-sort-button { padding: 0 4px; }
+.commander-tab-sort-button.is-header {
+  height: 24px;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-2xs);
+}
+.commander-tab-sort-button.is-header svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
 .commander-tab-direction { width: 26px; padding: 0; }
 /* 사이드바만 상·하단을 조인다. 채팅 레일·폰 시트의 .commander-tab 여백(10px 10px 16px)은 그대로다.
    높이 상한과 안쪽 스크롤은 없다 — 줄은 사이드바 목록(objective-records-side-bar-chips)이 스크롤한다. */
@@ -173,6 +185,17 @@
 /* 작업 탭 카드 — 행 펼침은 없다. 카드 안 행은 같은 배경 위에 hairline으로만 나뉜다. 카드 밖 시작 전·완료에는 적용하지 않는다. */
 .commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row { margin: 0; border: 0; border-radius: 0; }
 .commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row + .side-bar-cluster-row { border-top: 1px solid var(--hairline); }
+
+/* 플라이아웃 단층 목록 — 카드 행 문법(임무 게이지·호버 글리프)은 유지하고 이중 테두리·내부 배경만 벗긴다. */
+.commander-tab--card.commander-tab--flat .commander-tab-groups {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.commander-tab--card.commander-tab--flat .commander-tab-groups .commander-tab-list { gap: var(--popover-list-gap); }
+.commander-tab--card.commander-tab--flat .commander-tab-groups .commander-tab-list > .side-bar-cluster-row { border-radius: var(--popover-row-radius); }
+.commander-tab--card.commander-tab--flat .commander-tab-groups .commander-tab-list > .side-bar-cluster-row + .side-bar-cluster-row { border-top: 0; }
 
 /* 상태 줄은 줄바꿈하지 않고 상태 문구는 말줄임한다 — 게이지·분수는 기존 @container 규칙을 그대로 따른다. */
 .commander-tab--card .side-bar-cluster-row-line,

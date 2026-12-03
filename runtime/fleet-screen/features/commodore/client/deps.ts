@@ -70,8 +70,12 @@ export interface CommodoreTasksListProps {
   readonly commodoreId: string;
   readonly selectedId: string | null;
   readonly heading: ReactNode;
+  readonly showBar?: boolean;
+  readonly flat?: boolean;
   readonly onSelect?: ((selection: CommodoreTasksListSelection) => void) | undefined;
 }
 export interface CommodoreTasksList {
   readonly List: ComponentType<CommodoreTasksListProps>;
+  /** 플라이아웃 머리 등 목록 바깥에 놓는 정렬 단추. */
+  readonly SortButton?: ComponentType;
 }

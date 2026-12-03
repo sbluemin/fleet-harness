@@ -36,7 +36,7 @@ import "./commander-list.css";
  */
 export type CommanderGlyphOpen = (objectiveId: string, tab: CommanderRowGlyphTab, item: SideBarRowItem, opener: HTMLElement) => void;
 
-export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, sortNameOnly = false, card = false, showBar = true, heading, popups, onGlyphTab }: {
+export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, sortNameOnly = false, card = false, flat = false, showBar = true, heading, popups, onGlyphTab }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
@@ -45,6 +45,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly sortNameOnly?: boolean;
   /** 루틴 목록과 같은 테두리 카드 안에 행이 선다(작업 탭 목표 섹션). */
   readonly card?: boolean;
+  /** 카드 행 문법은 유지하되 외곽 테두리·배경만 벗겨 플라이아웃 표면 위에 단층으로 세운다. */
+  readonly flat?: boolean;
   /** 정렬 막대를 그린다. 사이드바는 사령관 머리의 호버 독이 같은 일을 하므로 끈다. */
   readonly showBar?: boolean;
   /** 목록 막대 앞에 서는 섹션 머리 — 개수와 함께 부른다. */
@@ -76,7 +78,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   });
 
   return (
-    <section className={["commander-tab", card ? "commander-tab--card" : ""].filter(Boolean).join(" ")} aria-label={t("commanderTab.aria")}>
+    <section className={["commander-tab", card ? "commander-tab--card" : "", card && flat ? "commander-tab--flat" : ""].filter(Boolean).join(" ")} aria-label={t("commanderTab.aria")}>
       {showBar ? <div className="commander-tab-bar">
         {heading ? <span className="commander-tab-heading">{heading}</span> : null}
         <SortMenu preference={preference} nameOnly={sortNameOnly} />
@@ -135,13 +137,14 @@ export function CommanderListOwner({ commodoreId, selected, onSelect }: { readon
  * `glyph` 메뉴는 호버로 열리고 접히는 독·스크롤하는 사이드바 목록 밖, 문서 최상위에 독의 오른쪽 아래를 닻으로 고정해 그린다 —
  * 독의 :hover·:focus-within·넘침·전환이 항목을 누르는 중에 판을 움직이지 못하게 한다.
  */
-export function SortMenu({ preference, nameOnly = false, glyph = false, onOpenChange, onChange = setSort }: { readonly preference: SortPreference; readonly nameOnly?: boolean; readonly glyph?: boolean; readonly onOpenChange?: (open: boolean) => void; readonly onChange?: (preference: SortPreference) => void }) {
+export function SortMenu({ preference, nameOnly = false, glyph = false, portal = false, iconLabel = false, onOpenChange, onChange = setSort }: { readonly preference: SortPreference; readonly nameOnly?: boolean; readonly glyph?: boolean; readonly portal?: boolean; readonly iconLabel?: boolean; readonly onOpenChange?: (open: boolean) => void; readonly onChange?: (preference: SortPreference) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const layerId = usePopupLayerId();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const usePortal = glyph || portal;
   usePopupViewportFit(menuRef, open);
   const current = SORTS.find((sort) => sort.key === preference.key) ?? SORTS[0]!;
   const sortLabel = t("commanderTab.sort.button", { label: t(current.label) });
@@ -157,8 +160,8 @@ export function SortMenu({ preference, nameOnly = false, glyph = false, onOpenCh
   };
   const [anchor, setAnchor] = useState<CSSProperties | null>(null);
   const toggle = () => {
-    if (glyph && !open) {
-      const box = (buttonRef.current?.closest(".commodore-dock") ?? buttonRef.current)?.getBoundingClientRect();
+    if (usePortal && !open) {
+      const box = (glyph ? (buttonRef.current?.closest(".commodore-dock") ?? buttonRef.current) : buttonRef.current)?.getBoundingClientRect();
       const win = getOwnerWindow(buttonRef.current) ?? window;
       if (box) {
         const area = getConsoleAreaRect(win);
@@ -172,13 +175,13 @@ export function SortMenu({ preference, nameOnly = false, glyph = false, onOpenCh
   // 문서에 고정된 판은 닻이 움직이면(창 크기·목록 스크롤) 따라가지 않고 닫는다.
   usePopupDismiss({
     open,
-    layerId: glyph ? layerId : undefined,
+    layerId: usePortal ? layerId : undefined,
     surfaceRef: menuRef,
     anchorRefs: [buttonRef],
     dismissOnOutsidePointer: true,
     dismissOnEscape: true,
-    dismissOnResize: glyph,
-    dismissOnScroll: glyph
+    dismissOnResize: usePortal,
+    dismissOnScroll: usePortal
       ? (event) => isDomNode(event.target) && event.target.contains(buttonRef.current)
       : false,
     outsidePolicy: "cascade",
@@ -221,15 +224,20 @@ export function SortMenu({ preference, nameOnly = false, glyph = false, onOpenCh
     fallback?.focus({ preventScroll: true });
   };
   const pick = (key: SortPreference["key"], direction: SortDirection) => { onChange({ ...preference, key, direction }); close(true); };
-  const place = (node: ReactNode) => (glyph ? <PopupPortal open={open} layerId={layerId} mode="modal">{node}</PopupPortal> : node);
+  const place = (node: ReactNode) => (usePortal ? <PopupPortal open={open} layerId={layerId} mode="modal">{node}</PopupPortal> : node);
+  const sortIcon = <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M3 11l2 2 2-2M11 13V3M9 5l2-2 2 2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+  const buttonClass = glyph ? "commodore-dock-button" : iconLabel ? "commander-tab-sort-button is-header" : "commander-tab-sort-button";
   return (
     <span className="commander-tab-sort">
-      <button ref={buttonRef} type="button" className={glyph ? "commodore-dock-button" : "commander-tab-sort-button"} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} aria-label={sortLabel} title={sortLabel} onClick={toggle}>
+      <button ref={buttonRef} type="button" className={buttonClass} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} aria-label={sortLabel} title={sortLabel} onClick={toggle}>
         {glyph
-          ? <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3v10M3 11l2 2 2-2M11 13V3M9 5l2-2 2 2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          : <span className="commander-tab-sort-label">{nameOnly ? t(current.label) : sortLabel}</span>}
+          ? sortIcon
+          : <>
+            {iconLabel ? sortIcon : null}
+            <span className="commander-tab-sort-label">{nameOnly ? t(current.label) : sortLabel}</span>
+          </>}
       </button>
-      {open ? place(<div ref={menuRef} id={menuId} data-context-rail-keep="" className="commander-tab-menu" role="menu" aria-label={t("commanderTab.sort.menu")} data-keep-objective-active={glyph ? "" : undefined} style={glyph ? anchor ?? undefined : undefined} onKeyDown={onMenuKeyDown}
+      {open ? place(<div ref={menuRef} id={menuId} data-context-rail-keep="" className="commander-tab-menu" role="menu" aria-label={t("commanderTab.sort.menu")} data-keep-objective-active={glyph ? "" : undefined} style={usePortal ? anchor ?? undefined : undefined} onKeyDown={onMenuKeyDown}
         // 항목을 누르는 순간 초점이 옮겨 가며 판·독이 다시 그려지지 않게 한다 — 초점은 단추에 남고 클릭만 항목으로 간다.
         onMouseDown={glyph ? (event) => event.preventDefault() : undefined}>
         {SORTS.map((sort) => {
