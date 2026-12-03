@@ -3,6 +3,8 @@ import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } f
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import { type ConversationParticipant, type ConversationPreview, type ConversationSpeaker, type GroupTimelineEntry, type GroupTimelineSnapshot, type ObjectiveClusterConversation } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
+import { isObjectiveBoardSettled, subscribeObjective } from "../../../../objectives/client/objectives-state.js";
+import type { ObjectiveRecord } from "../../../../../core/client/src/integration/types.js";
 import { getState, ownObjectiveRuntime, subscribe as subscribeConsole } from "../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
@@ -57,6 +59,37 @@ function subscribeGroupConversation(listener: () => void): () => void {
 export function useHasGroupConversation(objectiveId: string): boolean {
   const read = () => hasGroupConversation(objectiveId);
   return useSyncExternalStore(subscribeGroupConversation, read, read);
+}
+
+export type GroupConversationStatus = "group" | "single" | "unknown";
+
+/**
+ * 이 Objective의 본문이 그룹 대화인지(`"group"`), 1:1 대화인지(`"single"`), 아직 판정 전인지(`"unknown"`) 돌려준다.
+ * 첫 방문 서버에서 `/objectives/state` 첫 응답이 닿기 전에는 `"unknown"`으로 돌려,
+ * 판정 전 1:1 `AgentChatView` 소켓을 먼저 열었다가 그룹 대화로 바뀌며 소켓을 두 번 여는 경합을 막는다.
+ */
+export function groupConversationStatus(
+  objectiveRecord: Pick<ObjectiveRecord, "id" | "commodoreId" | "parentObjectiveId">,
+  hasNested = false,
+): GroupConversationStatus {
+  if (objectiveRecord.parentObjectiveId) return "single";
+  if (hasNested || hasGroupConversation(objectiveRecord.id)) return "group";
+  if (!isObjectiveBoardSettled(objectiveRecord.commodoreId)) return "unknown";
+  return "single";
+}
+
+function subscribeGroupConversationStatus(listener: () => void): () => void {
+  const disposeGroup = subscribeGroupConversation(listener);
+  const disposeObjectives = subscribeObjective(listener);
+  return () => { disposeGroup(); disposeObjectives(); };
+}
+
+export function useGroupConversationStatus(
+  objectiveRecord: Pick<ObjectiveRecord, "id" | "commodoreId" | "parentObjectiveId">,
+  hasNested = false,
+): GroupConversationStatus {
+  const read = () => groupConversationStatus(objectiveRecord, hasNested);
+  return useSyncExternalStore(subscribeGroupConversationStatus, read, read);
 }
 
 /**

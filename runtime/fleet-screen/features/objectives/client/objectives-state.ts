@@ -1,4 +1,5 @@
 import { commodoreIds, subscribeCommodore } from "./board-commodore.js";
+import { readCommodoreList, waitForInflightCommodoreListRefresh } from "../../commodore/client/commodore-list.js";
 import type { ObjectivesClientDeps } from "./deps.js";
 import { useSyncExternalStore } from "react";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
@@ -64,6 +65,7 @@ interface ObjectivesStateBucket {
   allObjectivesCachedRev: number;
   allObjectivesSnapshot: readonly Objective[];
   readonly removedOwners: Set<string>;
+  readonly prunedOwners: Set<string>;
   readonly removedOwnerObjectiveIds: Map<string, ReadonlySet<string>>;
   reveal: RevealTarget | null;
   // useSyncExternalStore 는 스냅샷의 참조가 같아야 멈춘다 — 호스트의 getObjectiveRecords 가 매번 새 배열을 줄 수 있으므로 여기서 한 번만 받아 둔다.
@@ -95,6 +97,7 @@ interface ObjectivesStateBucket {
   retryTimer: ReturnType<typeof setTimeout> | null;
   retryAt: number;
   generation: number;
+  reconnectGeneration: number;
   /**
    * 보관된 Objective 의 요약 — 완료한 목표의 지휘관·구성원은 Core 보관함으로 옮겨져 일반 목록에 없다. 세션 줄이 이름을
    * 잃지 않고 지금의 휴면처럼 서도록, 목표가 가리키는데 목록에 없는 id 만 부작용 없는 describe 로 한 번 읽어 둔다.
@@ -117,6 +120,8 @@ interface ObjectivesStateBucket {
   readonly finishedFailed: Set<string>;
   /** 읽는 사이 다시 낡은 Theater — 그 읽기가 끝나면 한 번 더 읽는다(읽는 중의 응답은 바뀌기 전 목록일 수 있다). */
   readonly finishedDirty: Set<string>;
+  readonly finishedStartedReconnectGen: Map<string, number>;
+  mobileFinishedRoster: string;
   finishedRevision: number;
   readonly objectiveRequests: Map<string, Promise<Objective>>;
   readonly views: Map<string, ObjectiveViewState>;
@@ -136,6 +141,7 @@ function createBucket(): ObjectivesStateBucket {
     allObjectivesCachedRev: -1,
     allObjectivesSnapshot: [],
     removedOwners: new Set(),
+    prunedOwners: new Set(),
     removedOwnerObjectiveIds: new Map(),
     reveal: null,
     objectiveRecordsSnapshot: [],
@@ -148,6 +154,7 @@ function createBucket(): ObjectivesStateBucket {
     retryTimer: null,
     retryAt: Number.POSITIVE_INFINITY,
     generation: 0,
+    reconnectGeneration: 0,
     described: new Map(),
     describing: new Set(),
     combinedSnapshot: [],
@@ -158,6 +165,8 @@ function createBucket(): ObjectivesStateBucket {
     finishedInflight: new Set(),
     finishedFailed: new Set(),
     finishedDirty: new Set(),
+    finishedStartedReconnectGen: new Map(),
+    mobileFinishedRoster: "",
     finishedRevision: 0,
     objectiveRequests: new Map(),
     views: new Map(),
@@ -177,12 +186,14 @@ function clearRetryTimer(bucket: ObjectivesStateBucket): void {
 
 function disposeBucket(bucket: ObjectivesStateBucket): void {
   bucket.generation += 1;
+  bucket.reconnectGeneration += 1;
   clearRetryTimer(bucket);
   bucket.boards.clear();
   bucket.boardsRevision += 1;
   bucket.allObjectivesCachedRev = -1;
   bucket.allObjectivesSnapshot = [];
   bucket.removedOwners.clear();
+  bucket.prunedOwners.clear();
   bucket.removedOwnerObjectiveIds.clear();
   bucket.reveal = null;
   bucket.objectiveRecordsSnapshot = [];
@@ -202,6 +213,8 @@ function disposeBucket(bucket: ObjectivesStateBucket): void {
   bucket.finishedInflight.clear();
   bucket.finishedFailed.clear();
   bucket.finishedDirty.clear();
+  bucket.finishedStartedReconnectGen.clear();
+  bucket.mobileFinishedRoster = "";
   bucket.finishedRevision += 1;
   bucket.objectiveRequests.clear();
   bucket.views.clear();
@@ -467,12 +480,83 @@ function setBoard(commodoreId: string, next: Partial<OwnerState>, targetStore?: 
   describeMissingObjectiveRecords(store);
 }
 
+/** 갱신된 사령관 목록에서 사라진 소유자의 보드·완료 목표를 해당 서버 버킷에서만 거둔다. */
+function pruneMissingOwnersInBucket(bucket: ObjectivesStateBucket, liveIds: ReadonlySet<string>): void {
+  for (const id of liveIds) bucket.prunedOwners.delete(id);
+  let boardsChanged = false;
+  let finishedChanged = false;
+  let viewsChanged = false;
+  for (const commodoreId of [...bucket.boards.keys()]) {
+    if (liveIds.has(commodoreId)) continue;
+    bucket.boards.delete(commodoreId);
+    bucket.inflight.delete(commodoreId);
+    bucket.prunedOwners.add(commodoreId);
+    boardsChanged = true;
+  }
+  for (const commodoreId of [...bucket.loadRetries.keys()]) {
+    if (!liveIds.has(commodoreId)) {
+      bucket.loadRetries.delete(commodoreId);
+      bucket.prunedOwners.add(commodoreId);
+    }
+  }
+  for (const commodoreId of [...bucket.refreshAfterReconnect]) {
+    if (!liveIds.has(commodoreId)) {
+      bucket.refreshAfterReconnect.delete(commodoreId);
+      bucket.prunedOwners.add(commodoreId);
+    }
+  }
+  for (const commodoreId of [...bucket.finishedByOwner.keys()]) {
+    if (liveIds.has(commodoreId)) continue;
+    bucket.finishedByOwner.delete(commodoreId);
+    bucket.finishedStartedReconnectGen.delete(commodoreId);
+    bucket.prunedOwners.add(commodoreId);
+    finishedChanged = true;
+  }
+  for (const commodoreId of [...bucket.finishedInflight]) {
+    if (!liveIds.has(commodoreId)) {
+      bucket.finishedInflight.delete(commodoreId);
+      bucket.finishedStartedReconnectGen.delete(commodoreId);
+      bucket.prunedOwners.add(commodoreId);
+    }
+  }
+  for (const commodoreId of [...bucket.finishedFailed]) {
+    if (!liveIds.has(commodoreId)) {
+      bucket.finishedFailed.delete(commodoreId);
+      bucket.prunedOwners.add(commodoreId);
+    }
+  }
+  for (const commodoreId of [...bucket.finishedDirty]) {
+    if (!liveIds.has(commodoreId)) {
+      bucket.finishedDirty.delete(commodoreId);
+      bucket.prunedOwners.add(commodoreId);
+    }
+  }
+  for (const commodoreId of [...bucket.views.keys()]) {
+    if (liveIds.has(commodoreId)) continue;
+    bucket.views.delete(commodoreId);
+    bucket.prunedOwners.add(commodoreId);
+    viewsChanged = true;
+  }
+  if (boardsChanged) {
+    bucket.boardsRevision += 1;
+    notify();
+  }
+  if (finishedChanged) {
+    bucket.finishedRevision += 1;
+    noteFinished();
+  }
+  if (viewsChanged) notifyViews();
+}
+
 /** 사령관 UUID 목록으로 보드를 읽고, 관측 기록(Objective 의 소유 사령관)은 보완한다. Theater 에서 주인을 찾지 않는다. */
-function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerStore | null): void {
+function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerStore | null, allowedOwners?: ReadonlySet<string>): void {
   const store = resolveStore(targetStore);
   if (!isStoreAllowedToRequest(store)) return;
   const bucket = getBucket(store);
-  const ids = [...new Set([...commodoreIds(), ...bucket.objectiveRecordsSnapshot.map((node) => node.commodoreId)])].filter(Boolean);
+  const listed = commodoreIds();
+  for (const id of listed) bucket.prunedOwners.delete(id);
+  const ids = [...new Set([...listed, ...bucket.objectiveRecordsSnapshot.map((node) => node.commodoreId)])]
+    .filter((id) => Boolean(id) && !bucket.prunedOwners.has(id) && (!allowedOwners || allowedOwners.has(id)));
   if (bucket.degraded) {
     if (Date.now() < bucket.degraded.until || bucket.inflight.size > 0) return;
     const probe = ids.find((id) => !bucket.boards.get(id)?.loaded || bucket.refreshAfterReconnect.has(id));
@@ -581,16 +665,46 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
    */
   const offReconnect = ctx.consoleEvents.onReconnect?.(() => {
     const activeStore = resolveStore();
+    if (!isStoreAllowedToRequest(activeStore)) return;
     const bucket = getBucket(activeStore);
-    bucket.objectiveRecordLocations.clear();
-    for (const [commodoreId, state] of bucket.boards) if (state.loaded && !bucket.loadRetries.get(commodoreId)?.permanent) bucket.refreshAfterReconnect.add(commodoreId);
-    loadRegisteredTheaters(ctx.api, activeStore);
-    // 이미 펼쳐 둔 끝난 목표 목록도 비활성·단절 중 변경을 놓치지 않게 함께 다시 읽는다.
-    for (const commodoreId of [...bucket.finishedByOwner.keys()]) {
-      if (bucket.removedOwners.has(commodoreId)) continue;
-      if (bucket.finishedInflight.has(commodoreId)) bucket.finishedDirty.add(commodoreId);
-      else loadFinishedObjectives(commodoreId, activeStore);
+    const capturedGeneration = bucket.generation;
+    const reconnectGen = ++bucket.reconnectGeneration;
+    const cachedBoardIds = new Set<string>();
+    for (const [commodoreId, state] of bucket.boards) {
+      if (state.loaded && !bucket.loadRetries.get(commodoreId)?.permanent) cachedBoardIds.add(commodoreId);
     }
+    const cachedFinishedIds = new Set<string>(bucket.finishedByOwner.keys());
+    // 비활성 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
+    void waitForInflightCommodoreListRefresh(activeStore).then((listRefreshed) => {
+      if (
+        installed !== ctx
+        || capturedGeneration !== bucket.generation
+        || reconnectGen !== bucket.reconnectGeneration
+        || resolveStore() !== activeStore
+        || !isStoreAllowedToRequest(activeStore)
+      ) return;
+      bucket.objectiveRecordLocations.clear();
+      let liveIds: ReadonlySet<string> | null = null;
+      if (listRefreshed) {
+        liveIds = new Set(readCommodoreList(activeStore).map((row) => row.commodoreId));
+        pruneMissingOwnersInBucket(bucket, liveIds);
+      }
+      for (const commodoreId of cachedBoardIds) {
+        if (liveIds && !liveIds.has(commodoreId)) continue;
+        if (bucket.boards.get(commodoreId)?.loaded && !bucket.loadRetries.get(commodoreId)?.permanent) {
+          bucket.refreshAfterReconnect.add(commodoreId);
+        }
+      }
+      loadRegisteredTheaters(ctx.api, activeStore, liveIds ?? undefined);
+      // 이미 펼쳐 둔 끝난 목표 목록도 비활성·단절 중 변경을 놓치지 않게 함께 다시 읽는다.
+      for (const commodoreId of cachedFinishedIds) {
+        if (liveIds && !liveIds.has(commodoreId)) continue;
+        if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || !bucket.finishedByOwner.has(commodoreId)) continue;
+        if (bucket.finishedStartedReconnectGen.get(commodoreId) === reconnectGen) continue;
+        if (bucket.finishedInflight.has(commodoreId)) bucket.finishedDirty.add(commodoreId);
+        else loadFinishedObjectives(commodoreId, activeStore);
+      }
+    });
   });
   // 활성 Theater 를 먼저 읽고, 그 요청이 끝난 뒤 등록된 나머지 Theater 와 최상위 에이전트 Objective 이 속한 Theater 를 읽는다.
   // 캡션 칩은 표면이 닫혀 있어도, 그리고 그 Theater 가 활성이 아니어도 서야 한다. loadBoard 는 멱등이다.
@@ -745,7 +859,7 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
   const originatingStore = resolveStore(targetStore);
   if (!isStoreAllowedToRequest(originatingStore)) return Promise.resolve();
   const bucket = getBucket(originatingStore);
-  if (bucket.removedOwners.has(commodoreId)) return Promise.resolve();
+  if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return Promise.resolve();
   const current = bucket.boards.get(commodoreId);
   if (current?.loaded && !force) return Promise.resolve();
   const pending = bucket.inflight.get(commodoreId);
@@ -754,7 +868,7 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
   const retry = bucket.loadRetries.get(commodoreId);
   if (retry && !force && Date.now() < retry.nextAt) return Promise.resolve();
   const fail = (permanent: boolean) => {
-    if (bucket.removedOwners.has(commodoreId)) return;
+    if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
     if (!permanent) noteTransient(bucket, originatingStore);
     // 확정 실패는 다시 물어도 같은 답이다 — 재연결 표시도 거둔다. 일시 실패는 게이트가 내려간 뒤 다시 묻도록 남긴다.
     else bucket.refreshAfterReconnect.delete(commodoreId);
@@ -769,12 +883,14 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
     const previous = bucket.loadRetries.get(commodoreId);
     const failures = (previous?.failures ?? 0) + 1;
     bucket.loadRetries.set(commodoreId, { permanent: false, failures, failedAt: now, nextAt: now + retryDelay(failures) });
+    // 첫 방문 판정 대기가 일시 실패 뒤 고착되지 않게 구독자에게 알린다.
+    notify();
   };
   const capturedGeneration = bucket.generation;
   const isCurrent = () => capturedGeneration === bucket.generation && resolveStore() === originatingStore;
   const task = post<{ objectives: Objective[]; groups: ObjectiveGroup[]; launch: { available: boolean } }>(api, "/state", { commodoreId })
     .then((state) => {
-      if (!isCurrent()) return;
+      if (!isCurrent() || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
       // 200 인데 모양이 다르면 확정 실패다 — 다시 물어도 같은 답이 온다.
       if (!Array.isArray(state?.objectives) || !Array.isArray(state.groups) || typeof state.launch !== "object" || state.launch === null) { fail(true); return; }
       bucket.loadRetries.delete(commodoreId);
@@ -833,21 +949,22 @@ export function loadFinishedObjectives(commodoreId: string, targetStore?: Server
   const originatingStore = resolveStore(targetStore);
   if (!api || !commodoreId || !isStoreAllowedToRequest(originatingStore)) return;
   const bucket = getBucket(originatingStore);
-  if (bucket.removedOwners.has(commodoreId) || bucket.finishedInflight.has(commodoreId)) return;
+  if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId) || bucket.finishedInflight.has(commodoreId)) return;
   bucket.finishedInflight.add(commodoreId);
+  bucket.finishedStartedReconnectGen.set(commodoreId, bucket.reconnectGeneration);
   bucket.finishedFailed.delete(commodoreId);
   noteFinished();
   const capturedGeneration = bucket.generation;
   const isCurrent = () => capturedGeneration === bucket.generation && resolveStore() === originatingStore;
   void post<{ objectives: Objective[] }>(api, "/finished", { commodoreId })
     .then((result) => {
-      if (!isCurrent() || bucket.removedOwners.has(commodoreId)) return;
+      if (!isCurrent() || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
       if (!Array.isArray(result?.objectives)) throw new Error("finished_unreadable");
       bucket.finishedByOwner.set(commodoreId, result.objectives);
       bucket.finishedRevision += 1;
     })
     .catch((error: unknown) => {
-      if (isCurrent() && !isConnectionSwitchOrStopError(error) && !bucket.removedOwners.has(commodoreId)) {
+      if (isCurrent() && !isConnectionSwitchOrStopError(error) && !bucket.removedOwners.has(commodoreId) && !bucket.prunedOwners.has(commodoreId)) {
         bucket.finishedFailed.add(commodoreId);
       }
     })
@@ -864,6 +981,20 @@ export function loadFinishedObjectives(commodoreId: string, targetStore?: Server
 /** 아직 읽지 않은 Theater 면 읽는다. */
 export function ensureFinishedObjectives(commodoreId: string | null, targetStore?: ServerStore | null): void {
   if (commodoreId && !getBucket(targetStore).finishedByOwner.has(commodoreId)) loadFinishedObjectives(commodoreId, targetStore);
+}
+
+/** 지금 화면이 가리키는 사령관의 살아 있는 명단이 바뀌었으면 폰 「보관한 완료 N」을 다시 읽는다. */
+export function followMobileFinishedObjectives(targetStore?: ServerStore | null): void {
+  const store = resolveStore(targetStore);
+  const commodoreId = viewedCommodoreId();
+  if (!commodoreId) return;
+  const bucket = getBucket(store);
+  const state = bucket.boards.get(commodoreId);
+  if (!state?.loaded) return;
+  const roster = `${commodoreId}|${state.objectives.map((objective) => objective.id).join(",")}`;
+  if (roster === bucket.mobileFinishedRoster) return;
+  bucket.mobileFinishedRoster = roster;
+  loadFinishedObjectives(commodoreId, store);
 }
 
 /** 그 Theater 의 끝난 목표를 지금 읽는 중이다. */
@@ -984,6 +1115,21 @@ export function forgetObjectiveOwner(commodoreId: string, targetStore?: ServerSt
 
 export function readBoard(commodoreId: string | null, targetStore?: ServerStore | null): OwnerState {
   return commodoreId ? getBucket(targetStore).boards.get(commodoreId) ?? EMPTY : EMPTY;
+}
+
+/**
+ * 이 소유자(`commodoreId`)의 보드 스냅숏을 판정할 수 있는가.
+ * objectives 기능이 설치되지 않았거나 소유자가 비었거나 제거·정리된 경우, 또는 보드를 이미 읽었거나
+ * 일시 실패·저하 상태면 `true`(확정), 첫 방문 직후 첫 `/objectives/state` 응답을 기다리는 동안에만 `false`(`unknown`)다.
+ */
+export function isObjectiveBoardSettled(commodoreId: string | null | undefined, targetStore?: ServerStore | null): boolean {
+  if (!commodoreId || installed === null) return true;
+  const store = resolveStore(targetStore);
+  const bucket = getBucket(store);
+  if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return true;
+  if (bucket.boards.get(commodoreId)?.loaded) return true;
+  if (bucket.loadRetries.has(commodoreId) || bucket.degraded !== null) return true;
+  return false;
 }
 
 export function useObjectiveBoard(commodoreId: string | null): OwnerState {

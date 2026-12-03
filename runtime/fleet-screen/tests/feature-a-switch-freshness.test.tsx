@@ -3,6 +3,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { CONSOLE_ROSTER_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
 import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
@@ -22,13 +23,16 @@ import { getModelAuthStoreState } from "../features/ai-gateway/client/model-auth
 import { loadModelRoster, readModelRoster, refreshModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
 import { openAiGatewaySettings } from "../features/ai-gateway/client/roster-fallback.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
+import { selectMobileCommodore } from "../features/commodore/client/commodore-list.js";
 import { getAgentState } from "../features/execution/client/agent/store.js";
 import { fetchAgentCliStatus } from "../features/execution/client/agent/api.js";
 import { approvalItems } from "../features/execution/client/approval/store.js";
 import { getStandaloneCliState, toggleStandaloneCli } from "../features/execution/client/standalone-cli/store.js";
+import { subscribeFinishedObjectives } from "../features/objectives/client/mobile.js";
 import {
   ensureFinishedObjectives,
   finishedObjectives,
+  finishedObjectivesLoaded,
   readAllObjectives,
   readBoard,
 } from "../features/objectives/client/objectives-state.js";
@@ -42,6 +46,7 @@ import { getWorkbenchKey, isWorkbenchEntryShown } from "../features/workspace/cl
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ALPHA_COMMODORE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const ALPHA_DELETED_COMMODORE_ID = "a9999999-9999-4999-8999-999999999999";
 const ALPHA_THEATER_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ALPHA_OBJECTIVE_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const ALPHA_OBJECTIVE_DEL_ID = "c1111111-1111-4111-8111-111111111111";
@@ -57,6 +62,7 @@ const BETA_OBJECTIVE_ID = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 interface MutableObjectiveSeed {
   id: string;
   title: string;
+  updatedAt?: number;
 }
 
 interface MutableGroupSeed {
@@ -108,7 +114,8 @@ interface MutableServerState {
   commanderSortKey: "activity" | "name";
   commanderFoldDone: boolean;
   workbenchEntryId: string | null;
-  interceptRequest?: ((reqPath: string) => Promise<Response> | null) | undefined;
+  exposeConsoleRoster?: boolean;
+  interceptRequest?: ((reqPath: string, body: string) => Promise<Response> | null) | undefined;
 }
 
 function makeObjectiveBoardItem(state: MutableServerState, seed: MutableObjectiveSeed) {
@@ -209,10 +216,10 @@ function makeMutableFakeServer(
 ): {
   readonly state: MutableServerState;
   readonly connection: FakeServerConnection;
-  readonly requests: Array<{ readonly method: string; readonly path: string }>;
+  readonly requests: Array<{ readonly method: string; readonly path: string; readonly body: string }>;
 } {
   const state = initial;
-  const requests: Array<{ readonly method: string; readonly path: string }> = [];
+  const requests: Array<{ readonly method: string; readonly path: string; readonly body: string }> = [];
 
   const connection = createFakeServerConnection({
     id: state.id,
@@ -226,8 +233,8 @@ function makeMutableFakeServer(
       }
       const method = (init?.method ?? "GET").toUpperCase();
       const body = typeof init?.body === "string" ? init.body : "";
-      requests.push({ method, path: reqPath });
-      const intercepted = state.interceptRequest?.(reqPath);
+      requests.push({ method, path: reqPath, body });
+      const intercepted = state.interceptRequest?.(reqPath, body);
       if (intercepted) return intercepted;
 
       if (reqPath === "/api/v1/settings/global") {
@@ -339,12 +346,17 @@ function makeMutableFakeServer(
         return new Response(JSON.stringify({ objective: makeObjectiveBoardItem(state, found) }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/finished") {
+        let parsed: { commodoreId?: string } = {};
+        try { parsed = JSON.parse(body) as { commodoreId?: string }; } catch { /* ignore */ }
+        const matched = parsed.commodoreId === undefined || parsed.commodoreId === state.commodoreId;
         return new Response(JSON.stringify({
-          objectives: state.finishedObjectives.map((seed) => ({
-            ...makeObjectiveBoardItem(state, seed),
-            archived: true,
-            done: { at: 100, summary: `Done ${seed.title}` },
-          })),
+          objectives: matched
+            ? state.finishedObjectives.map((seed) => ({
+              ...makeObjectiveBoardItem(state, seed),
+              archived: true,
+              done: { at: 100, summary: `Done ${seed.title}` },
+            }))
+            : [],
         }), { status: 200 });
       }
       if (reqPath === CONVERSATION_WORKBENCH_API_PATH) {
@@ -390,8 +402,27 @@ function makeMutableFakeServer(
             theaterId: state.theaterId,
             type: "agent",
             title: record.title,
-            ts: { createdAt: 1, updatedAt: 1 },
+            ts: { createdAt: 1, updatedAt: record.updatedAt ?? 1 },
           })),
+        }), { status: 200 });
+      }
+      if (reqPath === CONSOLE_ROSTER_PATH && state.exposeConsoleRoster) {
+        return new Response(JSON.stringify({
+          v: 1,
+          more: 0,
+          commodores: [{
+            id: state.commodoreId,
+            name: state.commodoreName,
+            look: null,
+            run: "quiet",
+            commanders: state.records.map((record) => ({
+              id: record.id,
+              title: record.title,
+              done: 0,
+              total: 1,
+              run: "working",
+            })),
+          }],
         }), { status: 200 });
       }
       if (reqPath.startsWith("/api/v1/objectives/records/") && reqPath.endsWith("/describe")) {
@@ -1415,6 +1446,309 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       "Alpha Finished v1",
       "Alpha Finished v2 Created Inactive",
     ]);
+  });
+
+  it("switch freshness — objectives:state waits for commodore/list on switch so deleted commodore fires 0 state/finished requests while surviving owner fires 1 each without pruning other server", async () => {
+    const { serverA, serverB, shell } = await mountTwoServers(
+      { extraCommodores: [{ id: ALPHA_DELETED_COMMODORE_ID, name: "Alpha Delete Me" }] },
+      { extraCommodores: [{ id: ALPHA_DELETED_COMMODORE_ID, name: "Beta Same-ID Surviving" }] },
+    );
+    // Hydrate both surviving and soon-to-be-deleted owners' boards and finished caches on Server A
+    expect(readBoard(ALPHA_COMMODORE_ID).loaded).toBe(true);
+    expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(true);
+    act(() => {
+      ensureFinishedObjectives(ALPHA_COMMODORE_ID);
+      ensureFinishedObjectives(ALPHA_DELETED_COMMODORE_ID);
+    });
+    await flushUi(300);
+    expect(finishedObjectivesLoaded(ALPHA_COMMODORE_ID)).toBe(true);
+    expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(true);
+
+    // Switch A -> B and hydrate the same UUID on Server B to prove per-server bucket isolation
+    clickServerChip(root, "Beta Server");
+    await flushUi(500);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(true);
+    act(() => { ensureFinishedObjectives(ALPHA_DELETED_COMMODORE_ID); });
+    await flushUi(300);
+    expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(true);
+
+    // While Server A is inactive: delete ALPHA_DELETED_COMMODORE_ID and mutate surviving finished objectives on A
+    serverA.state.extraCommodores = [];
+    serverA.state.finishedObjectives = [
+      { id: ALPHA_FINISHED_1_ID, title: "Alpha Finished v1" },
+      { id: ALPHA_FINISHED_2_ID, title: "Alpha Finished v2 After Delete" },
+    ];
+
+    // Hold POST /api/v1/commodore/list in flight on Server A to reproduce the real reconnect race
+    let releaseCommodoreList: (() => void) | null = null;
+    serverA.state.interceptRequest = (reqPath) => {
+      if (reqPath !== "/api/v1/commodore/list") return null;
+      return new Promise<Response>((resolve) => {
+        releaseCommodoreList = () => resolve(new Response(JSON.stringify({
+          commodores: [{
+            commodoreId: serverA.state.commodoreId,
+            alias: serverA.state.commodoreName,
+            theaters: [{
+              theaterId: serverA.state.theaterId,
+              name: `${serverA.state.commodoreName} Theater`,
+              status: "available",
+              path: `/tmp/${serverA.state.id}/${serverA.state.theaterId}`,
+            }],
+            run: { phase: "idle", totals: { actions: 0 } },
+            openAskCount: 0,
+          }],
+          order: [serverA.state.commodoreId],
+          layout: { sections: [], unsectioned: [serverA.state.commodoreId] },
+        }), { status: 200 }));
+      });
+    };
+
+    const countObjectivesReq = (path: string, commodoreId: string, start: number) =>
+      serverA.requests.slice(start).filter((req) => {
+        if (req.path !== path) return false;
+        try { return (JSON.parse(req.body) as { commodoreId?: string }).commodoreId === commodoreId; } catch { return false; }
+      }).length;
+
+    const switchStart = serverA.requests.length;
+    clickServerChip(root, "Alpha Server");
+    await flushUi(100);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    expect(releaseCommodoreList).not.toBeNull();
+    // While commodore/list is still in flight, neither deleted nor surviving objectives refresh fires prematurely
+    expect(countObjectivesReq("/api/v1/objectives/state", ALPHA_DELETED_COMMODORE_ID, switchStart)).toBe(0);
+    expect(countObjectivesReq("/api/v1/objectives/finished", ALPHA_DELETED_COMMODORE_ID, switchStart)).toBe(0);
+
+    // Release commodore/list: deleted owner must be pruned (0 state, 0 finished); surviving owner refreshes once each
+    serverA.state.interceptRequest = undefined;
+    act(() => { releaseCommodoreList?.(); });
+    await flushUi(500);
+
+    expect(countObjectivesReq("/api/v1/objectives/state", ALPHA_DELETED_COMMODORE_ID, switchStart)).toBe(0);
+    expect(countObjectivesReq("/api/v1/objectives/finished", ALPHA_DELETED_COMMODORE_ID, switchStart)).toBe(0);
+    expect(countObjectivesReq("/api/v1/objectives/state", ALPHA_COMMODORE_ID, switchStart)).toBe(1);
+    expect(countObjectivesReq("/api/v1/objectives/finished", ALPHA_COMMODORE_ID, switchStart)).toBe(1);
+    expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(false);
+    expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(false);
+    expect(finishedObjectives(ALPHA_COMMODORE_ID).map((o) => o.title)).toEqual([
+      "Alpha Finished v1",
+      "Alpha Finished v2 After Delete",
+    ]);
+
+    // Server B's bucket with the exact same commodore UUID must stay intact
+    const betaBeforeReturn = serverB.requests.length;
+    clickServerChip(root, "Beta Server");
+    await flushUi(500);
+    expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(true);
+    expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(true);
+    expect(serverB.requests.slice(betaBeforeReturn).filter((req) => {
+      if (req.path !== "/api/v1/objectives/state") return false;
+      try { return (JSON.parse(req.body) as { commodoreId?: string }).commodoreId === ALPHA_DELETED_COMMODORE_ID; } catch { return false; }
+    })).toHaveLength(1);
+  });
+
+  it("switch freshness (mobile) — deleted active mobile commodore fires 0 objectives/state and 0 objectives/finished on switch back", async () => {
+    const { serverA, bundle, shell } = await mountTwoServers(
+      { extraCommodores: [{ id: ALPHA_DELETED_COMMODORE_ID, name: "Alpha Mobile Delete Me" }] },
+      {},
+      {},
+      { layout: "compact" },
+    );
+    const selectServer = (id: string) => {
+      act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });
+    };
+    // Subscribe mobile archived-finished follower (as MobileArchivedFinished does) while viewing the soon-to-be-deleted commodore
+    const offMobileFinished = subscribeFinishedObjectives(() => {});
+    try {
+      act(() => {
+        selectMobileCommodore(ALPHA_DELETED_COMMODORE_ID);
+        ensureFinishedObjectives(ALPHA_COMMODORE_ID);
+      });
+      await flushUi(300);
+      expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(true);
+      expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(true);
+
+      // Switch A -> B on mobile, select Beta's commodore so global state would diverge if not per-server bucketed
+      selectServer("srv-b");
+      await flushUi(500);
+      expect(root.querySelector(".console-shell")).toBe(shell);
+      act(() => { selectMobileCommodore(BETA_COMMODORE_ID); });
+      await flushUi(200);
+
+      // Delete ALPHA_DELETED_COMMODORE_ID on Server A while inactive
+      serverA.state.extraCommodores = [];
+
+      const switchStart = serverA.requests.length;
+      selectServer("srv-a");
+      await flushUi(500);
+      expect(root.querySelector(".console-shell")).toBe(shell);
+
+      const countObjectivesReq = (path: string, commodoreId: string) =>
+        serverA.requests.slice(switchStart).filter((req) => {
+          if (req.path !== path) return false;
+          try { return (JSON.parse(req.body) as { commodoreId?: string }).commodoreId === commodoreId; } catch { return false; }
+        }).length;
+
+      expect(countObjectivesReq("/api/v1/objectives/state", ALPHA_DELETED_COMMODORE_ID)).toBe(0);
+      expect(countObjectivesReq("/api/v1/objectives/finished", ALPHA_DELETED_COMMODORE_ID)).toBe(0);
+      expect(countObjectivesReq("/api/v1/objectives/state", ALPHA_COMMODORE_ID)).toBe(1);
+      expect(countObjectivesReq("/api/v1/objectives/finished", ALPHA_COMMODORE_ID)).toBe(1);
+      expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(false);
+      expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(false);
+    } finally {
+      offMobileFinished();
+    }
+  });
+
+  it("first-visit switch (sw1) to a specific Objective opens 1 agent socket for the clicked Objective and 0 for other Objectives (holding objectives/state and commodore/list), and revisit stays intact", async () => {
+    const BETA_OBJECTIVE_2_ID = "f2222222-2222-4222-8222-222222222222";
+    const { serverB, bundle, shell } = await mountTwoServers(
+      {},
+      {
+        exposeConsoleRoster: true,
+        objectives: [
+          { id: BETA_OBJECTIVE_ID, title: "Beta Latest Objective", updatedAt: 200 },
+          { id: BETA_OBJECTIVE_2_ID, title: "Beta Clicked Target", updatedAt: 100 },
+        ],
+        records: [
+          { id: BETA_OBJECTIVE_ID, title: "Beta Latest Objective", updatedAt: 200 },
+          { id: BETA_OBJECTIVE_2_ID, title: "Beta Clicked Target", updatedAt: 100 },
+        ],
+        sessions: [
+          { sessionId: BETA_OBJECTIVE_ID, cwdLabel: "beta-latest", live: true },
+          { sessionId: BETA_OBJECTIVE_2_ID, cwdLabel: "beta-target", live: true },
+        ],
+      },
+    );
+    const selectServer = (id: string) => {
+      act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });
+    };
+
+    // Wait for inactive Server B's roster to render in the sidebar so we can click a specific Objective on first visit
+    await flushUi(200);
+    const betaSection = root.querySelector<HTMLElement>('[data-server-section="srv-b"]');
+    expect(betaSection).not.toBeNull();
+    const targetBtn = Array.from(betaSection!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.includes("Beta Clicked Target"),
+    );
+    expect(targetBtn, "Inactive Server B roster should render the specific Objective button").toBeDefined();
+
+    // Hold BOTH /api/v1/objectives/state and /api/v1/commodore/list in flight on first-visit Server B
+    let releaseObjectivesState: (() => void) | null = null;
+    let releaseCommodoreList: (() => void) | null = null;
+    serverB.state.interceptRequest = (reqPath) => {
+      if (reqPath === "/api/v1/objectives/state") {
+        return new Promise<Response>((resolve) => {
+          releaseObjectivesState = () => resolve(new Response(JSON.stringify({
+            objectives: serverB.state.objectives.map((seed) => makeObjectiveBoardItem(serverB.state, seed)),
+            groups: [],
+            launch: { available: true },
+          }), { status: 200 }));
+        });
+      }
+      if (reqPath === "/api/v1/commodore/list") {
+        return new Promise<Response>((resolve) => {
+          releaseCommodoreList = () => resolve(new Response(JSON.stringify({
+            commodores: [{
+              commodoreId: serverB.state.commodoreId,
+              alias: serverB.state.commodoreName,
+              theaters: [{
+                theaterId: serverB.state.theaterId,
+                name: `${serverB.state.commodoreName} Theater`,
+                status: "available",
+                path: `/tmp/${serverB.state.id}/${serverB.state.theaterId}`,
+              }],
+              run: { phase: "idle", totals: { actions: 0 } },
+              openAskCount: 0,
+            }],
+            order: [serverB.state.commodoreId],
+            layout: { sections: [], unsectioned: [serverB.state.commodoreId] },
+          }), { status: 200 }));
+        });
+      }
+      return null;
+    };
+
+    const countChatSockets = (objectiveId: string, from = 0) =>
+      serverB.connection.sockets.slice(from).filter(
+        (entry) => entry.kind === "chat" && entry.fields.objectiveId === objectiveId,
+      ).length;
+
+    const sw1SocketStart = serverB.connection.sockets.length;
+    act(() => { targetBtn!.click(); });
+    await flushUi(150);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    expect(releaseObjectivesState).not.toBeNull();
+    expect(releaseCommodoreList).not.toBeNull();
+
+    // While objectives/state is still unknown and commodore/list is still pending:
+    // 0 sockets for the clicked Objective (no premature AgentChatView) and 0 sockets for latest() Objective
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(0);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
+
+    // Release objectives/state first (commodore/list still in flight): group status settles -> exactly 1 socket for clicked Objective, 0 for other
+    act(() => { releaseObjectivesState?.(); });
+    await flushUi(200);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
+
+    // Release commodore/list so pendingJump consumes: still exactly 1 socket for clicked Objective and 0 for other
+    serverB.state.interceptRequest = undefined;
+    act(() => { releaseCommodoreList?.(); });
+    await flushUi(300);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
+    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
+
+    // Revisit switch B -> A -> B: board is already settled, clicked Objective stays active with 1 socket and 0 for other
+    selectServer("srv-a");
+    await flushUi(300);
+    const revisitSocketStart = serverB.connection.sockets.length;
+    selectServer("srv-b");
+    await flushUi(300);
+    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, revisitSocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, revisitSocketStart)).toBe(0);
+  });
+
+  it("first-visit switch (sw1) to a standalone 1:1 chat settles from unknown to single once objectives/state returns empty", async () => {
+    const BETA_SOLO_ID = "f3333333-3333-4333-8333-333333333333";
+    const { serverB, shell } = await mountTwoServers(
+      {},
+      {
+        // objectives board does NOT contain BETA_SOLO_ID -> confirmed standalone 1:1 chat
+        objectives: [],
+        records: [{ id: BETA_SOLO_ID, title: "Beta Solo Chat", updatedAt: 100 }],
+        sessions: [{ sessionId: BETA_SOLO_ID, cwdLabel: "beta-solo", live: true }],
+      },
+    );
+
+    let releaseObjectivesState: (() => void) | null = null;
+    serverB.state.interceptRequest = (reqPath) => {
+      if (reqPath !== "/api/v1/objectives/state") return null;
+      return new Promise<Response>((resolve) => {
+        releaseObjectivesState = () => resolve(new Response(JSON.stringify({
+          objectives: [],
+          groups: [],
+          launch: { available: true },
+        }), { status: 200 }));
+      });
+    };
+
+    const startSockets = serverB.connection.sockets.length;
+    clickServerChip(root, "Beta Server");
+    await flushUi(150);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    expect(releaseObjectivesState).not.toBeNull();
+    // Waiting while unknown: 0 sockets yet
+    expect(serverB.connection.sockets.slice(startSockets).filter((s) => s.kind === "chat")).toHaveLength(0);
+
+    // Once objectives/state settles empty, standalone 1:1 AgentChatView unblocks and opens its chat view
+    serverB.state.interceptRequest = undefined;
+    act(() => { releaseObjectivesState?.(); });
+    await flushUi(300);
+    expect(root.querySelector(".agent-chat")).not.toBeNull();
+    expect(serverB.connection.sockets.slice(startSockets).some((s) => s.kind === "chat" && s.fields.objectiveId === BETA_SOLO_ID)).toBe(true);
   });
 
   it("switch freshness — execution:agent already refreshes sessions and CLI state on switch (ratchet)", async () => {
