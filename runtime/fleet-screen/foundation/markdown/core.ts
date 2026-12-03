@@ -117,8 +117,67 @@ const decoratedSanitizeConfig = {
   FORBID_TAGS: ["style", ...FORBID_FORM_TAGS],
 };
 
+// 앱 출처의 중계(`/s/<id>/…`)·제어(`/_multi/…`) 경로. 에이전트·원격 서버 마크다운의 `href`/`src`/`srcset`가
+// 이 경로를 가리키면 다른 서버 GET 프로브나 중계 내비게이션 시도를 막기 위해 속성을 제거한다(계약 v0.49 §7 규칙 6 심층 방어).
+const RELAY_CONTROL_PATH_RE = /^\/(?:s|_multi)(?:\/|$)/i;
+
+function isBlockedAppRelayUrl(raw: string, includeBareRelative: boolean): boolean {
+  const trimmed = raw.replace(/[\u0000-\u001f\u007f]+/g, "").trim();
+  if (!trimmed) return false;
+  if (FILE_COORDINATE_HREF.test(trimmed) || WINDOWS_DRIVE_HREF.test(trimmed)) return false;
+
+  const slashNormalized = trimmed.replaceAll("\\", "/");
+  if (/^\/+(?:s|_multi)(?:[/?#]|$)/i.test(slashNormalized)) return true;
+
+  const hasRealAppOrigin = typeof window !== "undefined"
+    && typeof window.location?.href === "string"
+    && typeof window.location?.origin === "string"
+    && window.location.origin !== "null";
+  const baseOrigin = hasRealAppOrigin ? window.location.origin : "https://fleet-app.invalid";
+  const baseHref = hasRealAppOrigin ? window.location.href : `${baseOrigin}/`;
+
+  const hasExplicitOriginOrScheme = /^[a-z][a-z0-9+.-]*:/i.test(slashNormalized) || slashNormalized.startsWith("//");
+  const isRootOrDotRelative = slashNormalized.startsWith("/")
+    || slashNormalized === ".."
+    || slashNormalized.startsWith("../")
+    || slashNormalized.startsWith("./");
+
+  if (!hasExplicitOriginOrScheme && !isRootOrDotRelative && !includeBareRelative) {
+    return false;
+  }
+
+  const bases = hasExplicitOriginOrScheme
+    ? [baseHref]
+    : slashNormalized.startsWith("/") || slashNormalized === ".." || slashNormalized.startsWith("../")
+      ? [baseHref, `${baseOrigin}/`, `${baseOrigin}/console/`]
+      : [baseHref];
+  for (const base of bases) {
+    try {
+      const parsed = new URL(slashNormalized, base);
+      if (parsed.origin !== baseOrigin) continue;
+      if (RELAY_CONTROL_PATH_RE.test(parsed.pathname)) return true;
+      try {
+        if (RELAY_CONTROL_PATH_RE.test(decodeURIComponent(parsed.pathname))) return true;
+      } catch {
+        // 잘못된 퍼센트 인코딩은 그대로 둔다.
+      }
+    } catch {
+      // 유효한 URL이 아니면 중계 경로가 아니다.
+    }
+  }
+  return false;
+}
+
+function hasBlockedSrcsetCandidate(srcset: string, includeBareRelative: boolean): boolean {
+  for (const entry of srcset.split(",")) {
+    const candidate = entry.trim().split(/\s+/)[0] ?? "";
+    if (candidate && isBlockedAppRelayUrl(candidate, includeBareRelative)) return true;
+  }
+  return false;
+}
+
 function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean): string {
-  const enforceInteractiveControls = (node: Element): void => {
+  const enforceSanitizePolicy = (node: Element): void => {
     const tag = node.tagName.toLowerCase();
     if (tag === "input") {
       if (node.getAttribute("type")?.trim().toLowerCase() !== "checkbox" || node.closest("li") === null) {
@@ -138,14 +197,31 @@ function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean): string {
       const isCopyButton = node.classList.contains("copy-code")
         && node.getAttribute("type") === "button"
         && node.getAttribute("data-action") === "copy-code";
-      if (!isCopyButton) node.remove();
+      if (!isCopyButton) {
+        node.remove();
+        return;
+      }
+    }
+    const href = node.getAttribute("href");
+    if (href !== null && isBlockedAppRelayUrl(href, allowCopyButton)) {
+      node.removeAttribute("href");
+      node.removeAttribute("target");
+      node.removeAttribute("rel");
+    }
+    const src = node.getAttribute("src");
+    if (src !== null && isBlockedAppRelayUrl(src, allowCopyButton)) {
+      node.removeAttribute("src");
+    }
+    const srcset = node.getAttribute("srcset");
+    if (srcset !== null && hasBlockedSrcsetCandidate(srcset, allowCopyButton)) {
+      node.removeAttribute("srcset");
     }
   };
-  DOMPurify.addHook("afterSanitizeAttributes", enforceInteractiveControls);
+  DOMPurify.addHook("afterSanitizeAttributes", enforceSanitizePolicy);
   try {
     return DOMPurify.sanitize(html, allowCopyButton ? decoratedSanitizeConfig : rawSanitizeConfig);
   } finally {
-    DOMPurify.removeHook("afterSanitizeAttributes", enforceInteractiveControls);
+    DOMPurify.removeHook("afterSanitizeAttributes", enforceSanitizePolicy);
   }
 }
 

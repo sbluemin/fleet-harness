@@ -15,6 +15,7 @@ import { commodoreChatEntries } from "../features/commodore/client/commodore-cha
 import { ChatDispatchAttachments } from "../features/execution/client/agent/chat/chat-dispatch-attachments.js";
 import type { AgentChatAttachment } from "../features/execution/client/agent/chat/chat-events.js";
 import { removeObjectiveLocally, upsertObjectiveLocally } from "../features/objectives/client/objectives-state.js";
+import { safeExternalResultUrl } from "../features/objectives/client/result-content.js";
 import {
   openAttachmentWindow,
   openResultWindow,
@@ -211,5 +212,134 @@ describe("document media URL routing through serverMediaUrl", () => {
     });
     // Ensure EvidenceTextContent never double-prefixed a serverRequest path.
     expect(requestedPaths.every((path) => path.startsWith("/api/v1/"))).toBe(true);
+  });
+
+  it("validates PR and Artifact result.url to external http(s) only, rendering rejected relay/same-origin/script URLs as plain text", () => {
+    const appOrigin = window.location.origin;
+
+    // Pass cases: external http(s) URLs.
+    expect(safeExternalResultUrl("https://github.com/org/repo/pull/42")).toBe("https://github.com/org/repo/pull/42");
+    expect(safeExternalResultUrl("http://example.com/artifact/1")).toBe("http://example.com/artifact/1");
+
+    // Reject cases: relative relay/control paths, same-origin URLs, non-http(s) schemes, credentialed URLs.
+    for (const bad of [
+      "/s/srv-other/api/v1/status",
+      "/_multi/diagnostics",
+      "//example.com/s/foo",
+      `${appOrigin}/s/home/api/v1/status`,
+      `${appOrigin}/console/objectives`,
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "https://user:pass@github.com/org/repo/pull/1",
+      "",
+    ]) {
+      expect(safeExternalResultUrl(bad), `expected reject for ${bad}`).toBeNull();
+    }
+
+    bindPrefixedServer({ id: "srv-mobile", mediaUrl: (path) => `/s/srv-mobile${path}` });
+    const objective: Objective = {
+      id: "op-result-url-sec",
+      commodoreId: "comm-1",
+      title: "Result URL Defense",
+      brief: "",
+      status: "running",
+      createdAt: 1,
+      updatedAt: 2,
+      missions: [{ id: "m-1", title: "Check", status: "done", assignee: null, dependsOn: [], records: [], createdAt: 1, updatedAt: 2 }],
+      criteria: [],
+      members: [],
+      decisions: [],
+      attachments: [],
+      results: [
+        {
+          id: "pr-ok",
+          kind: "pr",
+          owner: "org",
+          repo: "repo",
+          number: 42,
+          url: "https://github.com/org/repo/pull/42",
+          label: "Safe PR",
+          sourceMissionId: "m-1",
+          observation: { state: "open", stale: false, checkedAt: 10 },
+        },
+        {
+          id: "pr-relay",
+          kind: "pr",
+          owner: "org",
+          repo: "repo",
+          number: 43,
+          url: "/s/home/api/v1/status",
+          label: "Relay PR",
+          sourceMissionId: "m-1",
+          observation: { state: "open", stale: false, checkedAt: 10 },
+        },
+        {
+          id: "pr-same-origin",
+          kind: "pr",
+          owner: "org",
+          repo: "repo",
+          number: 44,
+          url: `${appOrigin}/s/home/api/v1/status`,
+          label: "Same Origin PR",
+          sourceMissionId: "m-1",
+          observation: { state: "open", stale: false, checkedAt: 10 },
+        },
+        {
+          id: "art-ok",
+          kind: "artifact",
+          url: "https://claude.ai/public/artifacts/safe-id",
+          label: "Safe Artifact",
+          sourceMissionId: "m-1",
+        },
+        {
+          id: "art-bad-js",
+          kind: "artifact",
+          url: "javascript:alert(1)",
+          label: "Script Artifact",
+          sourceMissionId: "m-1",
+        },
+        {
+          id: "art-bad-relay",
+          kind: "artifact",
+          url: "/s/srv-other/api/v1/secret",
+          label: "Relay Artifact",
+          sourceMissionId: "m-1",
+        },
+      ],
+    } as unknown as Objective;
+
+    upsertObjectiveLocally(objective);
+    cleanups.push(() => removeObjectiveLocally(objective.id));
+
+    // Safe PR -> renders external <a href> with target="_blank".
+    act(() => {
+      openResultWindow(objective.id, "pr-ok");
+      root!.render(createElement(ResultWindowHost, { language: "en" }));
+    });
+    const okPrLink = document.body.querySelector<HTMLAnchorElement>(".objectives-rw-link-card a.objectives-result-title");
+    expect(okPrLink?.getAttribute("href")).toBe("https://github.com/org/repo/pull/42");
+    expect(okPrLink?.getAttribute("target")).toBe("_blank");
+
+    // Rejected PRs (relative /s/... and same-origin) -> plain text span, zero <a>.
+    for (const [id, label] of [["pr-relay", "Relay PR"], ["pr-same-origin", "Same Origin PR"]] as const) {
+      act(() => { openResultWindow(objective.id, id); });
+      const card = document.body.querySelector<HTMLElement>(".objectives-rw-link-card")!;
+      expect(card.querySelector("a")).toBeNull();
+      expect(card.querySelector("span.objectives-result-title")?.textContent).toContain(label);
+    }
+
+    // Safe Artifact -> renders external <a href> with target="_blank".
+    act(() => { openResultWindow(objective.id, "art-ok"); });
+    const okArtLink = document.body.querySelector<HTMLAnchorElement>(".objectives-rw-artifact a");
+    expect(okArtLink?.getAttribute("href")).toBe("https://claude.ai/public/artifacts/safe-id");
+    expect(okArtLink?.getAttribute("target")).toBe("_blank");
+
+    // Rejected Artifacts (javascript: and /s/...) -> plain text only, zero <a>.
+    for (const [id, rawUrl] of [["art-bad-js", "javascript:alert(1)"], ["art-bad-relay", "/s/srv-other/api/v1/secret"]] as const) {
+      act(() => { openResultWindow(objective.id, id); });
+      const artCard = document.body.querySelector<HTMLElement>(".objectives-rw-artifact")!;
+      expect(artCard.querySelector("a")).toBeNull();
+      expect(artCard.textContent).toContain(rawUrl);
+    }
   });
 });

@@ -351,6 +351,75 @@ it("strips raw HTML forms, buttons, inputs, and form attributes while preserving
   }
 });
 
+// 계약 v0.49 §7 규칙 6 심층 방어: 마크다운의 `href`/`src`/`srcset`가 앱 출처 중계(`/s/…`)·제어(`/_multi/…`) 경로를
+// 가리키면 속성을 제거하되, 외부 http(s) URL(경로가 `/s/`·`/_multi/`라도 외부 출처)과 정상 파일 링크·앵커는 유지한다.
+it("strips app-origin /s/ and /_multi/ relay/control paths from Markdown href/src/srcset while preserving external URLs and normal links", () => {
+  const openFile = vi.fn(async () => ({ ok: false as const, reason: "no_handler" as const }));
+  const ports = createChatFileLinkPorts("objective-theater", { openFile }, vi.fn());
+  const appOrigin = window.location.origin;
+
+  const blockedInputs = [
+    "[relay-a](/s/home/api/v1/status)",
+    "[relay-upper](/S/srv-b/api/v1/status)",
+    "[multi-a](/_multi/diagnostics)",
+    "[dot-escape](/console/../s/srv-b/api/v1/status)",
+    "[parent-escape](../s/srv-b/api/v1/status)",
+    "[encoded-s](/%73/home/api/v1/status)",
+    "[encoded-multi](/%5fmulti/diagnostics)",
+    `[same-origin-s](${appOrigin}/s/home/api/v1/status)`,
+    `[same-origin-multi](${appOrigin}/_multi/diagnostics)`,
+    '<a href="/s/home/api/v1/status" target="_blank" rel="noopener">raw-relay</a>',
+    '<a href="\\s\\home\\api\\v1\\status">backslash-relay</a>',
+    "![img-relay](/s/srv-b/api/v1/objectives/attachment/file?id=1)",
+    "![img-multi](/_multi/diagnostics)",
+    `<img alt="img-origin" src="${appOrigin}/s/home/api/v1/objectives/attachment/file?id=2">`,
+    '<img alt="img-srcset" srcset="/s/srv-b/api/v1/a 1x, https://example.com/ok.png 2x">',
+  ].join("\n\n");
+
+  const blockedContainer = document.createElement("div");
+  blockedContainer.innerHTML = renderMarkdown(blockedInputs, { resolveLink: ports.resolveLink, siteLinks: true }).html;
+  for (const anchor of blockedContainer.querySelectorAll("a")) {
+    expect(anchor.getAttribute("href"), `anchor ${anchor.textContent} must have href stripped`).toBeNull();
+    expect(anchor.getAttribute("target")).toBeNull();
+    expect(anchor.hasAttribute("data-md-link-kind")).toBe(false);
+  }
+  const blockedImgs = [...blockedContainer.querySelectorAll("img")];
+  expect(blockedImgs).toHaveLength(4);
+  for (const img of blockedImgs) {
+    expect(img.getAttribute("src"), `img ${img.getAttribute("alt")} must have src stripped`).toBeNull();
+    expect(img.getAttribute("srcset"), `img ${img.getAttribute("alt")} must have srcset stripped`).toBeNull();
+  }
+
+  // resolveLink 없이 루트(`/`) 기준에서 나가는 bare 상대 경로(`s/home/…`, `_multi/…`)도 2차 통과에서 차단한다.
+  history.replaceState({}, "", "/");
+  const bareContainer = document.createElement("div");
+  bareContainer.innerHTML = renderMarkdown('[bare-s](s/home/api/v1/status) ![bare-img](_multi/diagnostics)').html;
+  expect(bareContainer.querySelector("a")?.getAttribute("href")).toBeNull();
+  expect(bareContainer.querySelector("img")?.getAttribute("src")).toBeNull();
+
+  // 통과: 외부 출처의 `/s/`·`/_multi/` 링크·이미지, 앵커, 호스트 분류 파일 링크(`src/…`, `s/…`, `/Users/…`).
+  const allowedInputs = [
+    "[ext-s](https://example.com/s/docs)",
+    "[ext-multi](https://example.com/_multi/info)",
+    "![ext-img](https://example.com/s/photo.png)",
+    "[sec](#overview)",
+    "[repo-file](src/main.ts#L12C3)",
+    "[sub-file](s/main.ts)",
+    "[abs-file](/Users/alice/workspace/main.ts)",
+  ].join("\n\n");
+
+  const allowedContainer = document.createElement("div");
+  allowedContainer.innerHTML = renderMarkdown(allowedInputs, { resolveLink: ports.resolveLink, siteLinks: true }).html;
+  const byText = (label: string) => [...allowedContainer.querySelectorAll("a")].find((a) => a.textContent?.includes(label));
+  expect(byText("ext-s")?.getAttribute("href")).toBe("https://example.com/s/docs");
+  expect(byText("ext-multi")?.getAttribute("href")).toBe("https://example.com/_multi/info");
+  expect(byText("sec")?.getAttribute("href")).toBe("#overview");
+  expect(byText("repo-file")?.getAttribute("data-md-link-kind")).toBe("file");
+  expect(byText("sub-file")?.getAttribute("data-md-link-kind")).toBe("file");
+  expect(byText("abs-file")?.getAttribute("data-md-link-kind")).toBe("file");
+  expect(allowedContainer.querySelector("img")?.getAttribute("src")).toBe("https://example.com/s/photo.png");
+});
+
 // OpenUI — 사령관·지휘관 말풍선의 생성형 UI는 원문을 HTML로 해석하지 않는다. 화이트리스트 컴포넌트만 고정 태그로 그리고,
 // 틀린 요소만 빼고 나머지를 그리며, 그릴 것이 남지 않은 확정 블록은 원문 코드 없이 숨긴다. 답·열기 단추는 사람의 클릭으로만 전송·열기 포트에 닿는다.
 describe("openui hydrator containment", () => {
