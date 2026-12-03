@@ -101,6 +101,11 @@ export interface BridgeApiContractInfo {
 export interface BridgeConnectionRecord {
   /** 메인이 발급한 불투명 연결 id (1..64자, 콜론 금지). 출처·지문·자격 없음. */
   readonly id: string;
+  /**
+   * 집 Console 통합 사이드바(`unifiedSidebar`)와 공유하는 안정 기계 id(옛 셸 `consoleIdOf` 원값:
+   * 집 `"home"`, 원격 `knownHostId`, 관리 WSL `WslConsoleRecord.id`). 출처·호스트·지문 없음.
+   */
+  readonly machineId?: string;
   readonly kind: "home" | "remote";
   readonly label: string;
   /** 영속 저장된 closed 여부(공용 연결 `ClosedFlag.get`의 초기값). */

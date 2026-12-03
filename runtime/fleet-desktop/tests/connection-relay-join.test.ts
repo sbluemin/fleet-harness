@@ -38,6 +38,7 @@ import {
   forceAttachmentContentDisposition,
   type HomeRelayLifecycleEvent,
 } from "../src/connection-relay.js";
+import { toBridgeConnectionRecords } from "../src/own-screen-controller.js";
 import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
 import {
   DESKTOP_SHELL_CAPABILITIES,
@@ -212,9 +213,37 @@ describe("connection registry persistence, legacy known-hosts compatibility, and
     reg1.registerHome({ origin: "http://127.0.0.1:4173", label: "My Mac" });
     expect(reg1.homeId()).toBe(HOME_CONNECTION_ID);
     expect(reg1.listProjections()).toEqual([
-      { id: "home", kind: "home", label: "My Mac", closed: false, requiresJoin: false },
-      { id: "legacy-remote-uuid-1", kind: "remote", label: "Studio Box", closed: false, requiresJoin: true },
+      { id: "home", machineId: "home", kind: "home", label: "My Mac", closed: false, requiresJoin: false },
+      { id: "legacy-remote-uuid-1", machineId: "legacy-remote-uuid-1", kind: "remote", label: "Studio Box", closed: false, requiresJoin: true },
     ]);
+
+    // Managed WSL targets expose their raw WslConsoleRecord.id (`managedKey`) as `machineId`
+    // (matching canary 042ee2884 consoleIdOf), even when the opaque connection id carries a `wsl-` prefix or truncates.
+    const wslRecordId = "7f49db58-4a12-4b34-9c56-1234567890ab";
+    const longWslRecordId = "long-wsl-record-id-0123456789abcdef0123456789abcdef0123456789abcdef";
+    reg1.syncManagedTargets([
+      { managedKey: wslRecordId, label: "Ubuntu", origin: null },
+      { managedKey: longWslRecordId, label: "Debian", origin: null },
+    ]);
+    const withWsl = reg1.listProjections();
+    const wslProj = withWsl.find((p) => p.label === "Ubuntu");
+    const longWslProj = withWsl.find((p) => p.label === "Debian");
+    expect(wslProj).toEqual({
+      id: `wsl-${wslRecordId}`,
+      machineId: wslRecordId,
+      kind: "remote",
+      label: "Ubuntu",
+      closed: false,
+      requiresJoin: false,
+    });
+    expect(longWslProj?.id).not.toBe(longWslRecordId);
+    expect(longWslProj?.machineId).toBe(longWslRecordId);
+    const bridgeRecords = toBridgeConnectionRecords(withWsl);
+    expect(bridgeRecords.find((r) => r.id === HOME_CONNECTION_ID)?.machineId).toBe(HOME_CONNECTION_ID);
+    expect(bridgeRecords.find((r) => r.id === "legacy-remote-uuid-1")?.machineId).toBe("legacy-remote-uuid-1");
+    expect(bridgeRecords.find((r) => r.id === `wsl-${wslRecordId}`)?.machineId).toBe(wslRecordId);
+    expect(bridgeRecords.find((r) => r.id === longWslProj?.id)?.machineId).toBe(longWslRecordId);
+    reg1.syncManagedTargets([]);
 
     expect(reg1.markClosed("legacy-remote-uuid-1")).toBe(true);
     reg1.flush();

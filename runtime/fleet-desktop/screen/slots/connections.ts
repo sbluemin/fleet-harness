@@ -116,6 +116,7 @@ export function createConnectionSlot(
 
     const connection = createConnection(transportHandle.transport, {
       id: record.id,
+      ...(record.machineId !== undefined ? { machineId: record.machineId } : {}),
       kind: record.kind,
       label,
       detail,

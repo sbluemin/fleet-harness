@@ -170,6 +170,12 @@ export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unautho
 export interface ServerConnection {
   /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
   readonly id: string;
+  /**
+   * Optional durable machine identifier shared with the home Console's unified sidebar layout (`consoleId`:
+   * `"home"` for this computer, known-hosts record id for a remote Console, or managed-console registration id).
+   * Carries no origin, host, port, path, or fingerprint. When omitted, the screen falls back to `id`.
+   */
+  readonly machineId?: string;
   readonly kind: "home" | "remote";
   readonly label: SlotValue<string>;
   /**

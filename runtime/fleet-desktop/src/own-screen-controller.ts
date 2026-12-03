@@ -58,6 +58,7 @@ export function toBridgeConnectionRecords(
     const details = cachedDetails?.(entry.id);
     return {
       id: entry.id,
+      machineId: entry.machineId,
       kind: entry.kind,
       label: entry.label,
       status: entry.closed || details?.lifecycle === "stopped" ? "closed" : "connecting",
