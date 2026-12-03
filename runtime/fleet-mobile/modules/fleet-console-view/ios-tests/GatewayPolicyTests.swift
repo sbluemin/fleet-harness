@@ -141,7 +141,10 @@ final class GatewayPolicyTests: XCTestCase {
       Header(name: "Sec-Fetch-Mode", value: "cors"),
       Header(name: "Sec-Fetch-Mode", value: "navigate"),
     ])))
-    for dest in ["document", "iframe", "frame", "embed", "object", "IFrame"] {
+    for dest in [
+      "document", "iframe", "frame", "embed", "object", "IFrame",
+      "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest", "Worker",
+    ] {
       XCTAssertTrue(
         GatewayPolicy.isRefusedNavigationRequest(Headers([Header(name: "Sec-Fetch-Dest", value: dest)])),
         "Sec-Fetch-Dest: \(dest) must be refused"

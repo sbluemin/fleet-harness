@@ -148,11 +148,14 @@ final class AppGatewayTests: XCTestCase {
     let unknown = try client.http(method: "GET", path: "/s/unknown-id-1/api/v1/ping")
     XCTAssertEqual(unknown.status, 404)
     XCTAssertEqual(unknown.headers.first("X-Fleet-Gateway-Error"), "unknown_server")
+    XCTAssertEqual(unknown.headers.first("Content-Security-Policy"), "sandbox")
+    XCTAssertEqual(unknown.headers.first("X-Content-Type-Options"), "nosniff")
     XCTAssertEqual(unknown.bodyString, #"{"error":{"code":"unknown_server"}}"#)
 
     let unpaired = try client.http(method: "GET", path: "/s/\(recUnpaired.id)/api/v1/ping")
     XCTAssertEqual(unpaired.status, 401)
     XCTAssertEqual(unpaired.headers.first("X-Fleet-Gateway-Error"), "unpaired")
+    XCTAssertEqual(unpaired.headers.first("Content-Security-Policy"), "sandbox")
     XCTAssertEqual(unpaired.bodyString, #"{"error":{"code":"unpaired"}}"#)
 
     // (5) 정상 중계: Origin이 서버 출처로 변환되고, 앱 쿠키는 서버로 나가지 않는다.
@@ -205,6 +208,8 @@ final class AppGatewayTests: XCTestCase {
     let deadMs = Int((DispatchTime.now().uptimeNanoseconds - t1.uptimeNanoseconds) / 1_000_000)
     XCTAssertEqual(deadResp.status, 502)
     XCTAssertEqual(deadResp.headers.first("X-Fleet-Gateway-Error"), "unreachable")
+    XCTAssertEqual(deadResp.headers.first("Content-Security-Policy"), "sandbox")
+    XCTAssertEqual(deadResp.headers.first("X-Content-Type-Options"), "nosniff")
     XCTAssertLessThan(deadMs, 2_000)
 
     // (8) 기기 로그(FleetGateway) 형식 확인 및 민감 정보 무기록 확인
@@ -2691,11 +2696,20 @@ final class AppGatewayTests: XCTestCase {
       [Header(name: "Sec-Fetch-Dest", value: "frame")],
       [Header(name: "Sec-Fetch-Dest", value: "embed")],
       [Header(name: "Sec-Fetch-Dest", value: "object")],
+      [Header(name: "Sec-Fetch-Dest", value: "script")],
+      [Header(name: "Sec-Fetch-Dest", value: "worker")],
+      [Header(name: "Sec-Fetch-Dest", value: "sharedworker")],
+      [Header(name: "Sec-Fetch-Dest", value: "serviceworker")],
+      [Header(name: "Sec-Fetch-Dest", value: "style")],
+      [Header(name: "Sec-Fetch-Dest", value: "font")],
+      [Header(name: "Sec-Fetch-Dest", value: "manifest")],
     ]
     for headers in refusedHeaderCases {
       let relayGet = try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/ping", extraHeaders: headers)
       XCTAssertEqual(relayGet.status, 403, "relay GET must be refused for \(headers)")
       XCTAssertEqual(relayGet.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
+      XCTAssertEqual(relayGet.headers.first("Content-Security-Policy"), "sandbox")
+      XCTAssertEqual(relayGet.headers.first("X-Content-Type-Options"), "nosniff")
       XCTAssertEqual(relayGet.bodyString, #"{"error":{"code":"navigation_refused"}}"#)
 
       let relayPost = try client.http(
@@ -2724,15 +2738,25 @@ final class AppGatewayTests: XCTestCase {
       XCTAssertEqual(navResp.status, 403, "\(method) \(path) navigate must be refused")
       XCTAssertEqual(navResp.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
 
-      let iframeResp = try client.http(
-        method: method,
-        path: path,
-        extraHeaders: [Header(name: "Sec-Fetch-Dest", value: "iframe")]
-      )
-      XCTAssertEqual(iframeResp.status, 403, "\(method) \(path) iframe must be refused")
-      XCTAssertEqual(iframeResp.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
+      for dest in ["iframe", "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest"] {
+        let destResp = try client.http(
+          method: method,
+          path: path,
+          extraHeaders: [Header(name: "Sec-Fetch-Dest", value: dest)]
+        )
+        XCTAssertEqual(destResp.status, 403, "\(method) \(path) dest=\(dest) must be refused")
+        XCTAssertEqual(destResp.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
+      }
     }
     XCTAssertNotNil(store.find(id: rec.id), "거절된 DELETE /app/v1/servers 탐색이 대상을 지우면 안 된다")
+
+    // /console/ 정적 자산은 script·style·font·worker로도 정상 제공된다.
+    let consoleScript = try client.http(
+      method: "GET",
+      path: "/console/assets/app.js",
+      extraHeaders: [Header(name: "Sec-Fetch-Dest", value: "script")]
+    )
+    XCTAssertEqual(consoleScript.status, 200)
 
     // 4. 정상 흐름 비차단 확인: fetch(cors/empty), img(no-cors/image), EventSource(cors/empty), WebSocket(websocket/empty).
     let fetchResp = try client.http(
