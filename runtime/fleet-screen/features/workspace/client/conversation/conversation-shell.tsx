@@ -1,3 +1,4 @@
+import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
 
@@ -826,6 +827,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const standaloneCliOpen = useSyncExternalStore(subscribeStandaloneCli, isStandaloneCliLayerOpen, isStandaloneCliLayerOpen);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
+  const server = useManagedServer(activeServer);
   const hasCommodores = useCommodoreList().length > 0;
   useConversationSidebarCompact(stageElement, viewport, insets.right);
   const tools = (lead: ReactNode = null, trail: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} trail={trail} tail={tail} band={band} />;
@@ -885,7 +887,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
         // 빈 칸에도 같은 머리 줄 도구모음이 선다 — Theater 가 없으면 Theater 도구는 비활성이고 Console 도구(Shell·스킬)만 눌린다.
         <div className="conversation-column">
           <div className="conversation-pill-row">{tools(null)}</div>
-          <div className="conversation-empty">
+          {!server.canCreate ? <div className="conversation-empty">{t(server.statusLabel)}</div> : <div className="conversation-empty">
             <strong>{t(hasCommodores ? "conversation.empty.title" : "conversation.empty.noCommodoreTitle")}</strong>
             <span>{t(hasCommodores ? "conversation.empty.body" : "conversation.empty.noCommodoreBody")}</span>
             {!hasCommodores ? (
@@ -893,7 +895,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
                 {t("sidebar.commodore.createTitle")}
               </button>
             ) : null}
-          </div>
+          </div>}
         </div>
       )}
       </ConversationDockHost.Provider>

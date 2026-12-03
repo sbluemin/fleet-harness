@@ -304,6 +304,50 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     document.body.innerHTML = "";
   });
 
+  it("offers Start for a registered stopped WSL server, not restart or a first commodore", async () => {
+    const id = "wsl-ubuntu";
+    const fake = createMemoryDesktopBridge({ bootstrap: {
+      locale: "en", platform: "win32",
+      connections: { homeId: "home", preferredId: "home", all: [
+        { id: "home", kind: "home", label: "Home", closed: false },
+        { id, kind: "remote", requiresJoin: false, label: "Ubuntu", closed: false },
+      ] },
+    } });
+    const harness = createMultiServerFetchHarness({ [id]: { contractStatus: 503 } });
+    globalThis.fetch = harness.fetchMock as unknown as typeof globalThis.fetch;
+    const desktop = createDesktopScreenSlots(fake.bridge);
+    let screen!: ReturnType<typeof mountScreen>;
+    try {
+      await act(async () => { screen = mountScreen(rootEl, desktop.slots); });
+      await waitUntil(() => !!findServerSection(rootEl, "Ubuntu"));
+      await act(async () => {
+        await fake.bridge.shell.managedWslAdd({ distro: "Ubuntu" });
+        clickServerSwitch(rootEl, "Ubuntu");
+        await flush();
+      });
+      const section = findServerSection(rootEl, "Ubuntu")!;
+      const more = section.querySelector<HTMLButtonElement>("[aria-haspopup=menu]")!;
+      await act(async () => { more.click(); });
+      const items = () => [...document.querySelectorAll<HTMLButtonElement>(".side-server-menu [role=menuitem]")];
+      const actions = () => items().map(button => button.textContent?.trim());
+      expect.soft(section.querySelector(".side-console-status")?.textContent?.toLowerCase()).toBe("stopped");
+      expect.soft(section.querySelector(".side-bar-starter-primary")).toBeNull();
+      expect.soft(actions()).not.toContain("Restart");
+      expect.soft(actions()).not.toContain("Stop");
+      expect(actions()).toContain("Start");
+      await act(async () => { items().find(button => button.textContent === "Start")!.click(); });
+      expect(fake.calls).toContainEqual(expect.objectContaining({ action: "shell.managedRun", args: { target: id, action: "start" } }));
+      // Running management state, same unavailable transport: no longer stopped.
+      expect(section.querySelector(".side-console-status")?.textContent?.toLowerCase()).not.toBe("stopped");
+      await act(async () => { more.click(); });
+      expect(actions()).toEqual(expect.arrayContaining(["Restart", "Stop"]));
+      expect(actions()).not.toContain("Start");
+    } finally {
+      await act(async () => { screen?.unmount(); });
+      desktop.dispose();
+    }
+  });
+
   it("attaches 3 concurrent servers, switches without reloading the document, isolates incompatible server, and recovers via Check again", async () => {
     const records: BridgeConnectionRecord[] = [
       { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
