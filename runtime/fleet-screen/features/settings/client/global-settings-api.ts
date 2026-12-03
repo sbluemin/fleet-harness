@@ -3,14 +3,19 @@ import { resolveExperimentSettings } from "@fleet-console/protocol/features/sett
 import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { ApiError } from "../../../core/client/src/integration/api.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalStorage, hasTransitionalStorage, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import { normalizeUiFont } from "./ui-font.js";
 import { type ConsoleLanguagePreference, type CommanderFolds, type CommanderSortKey, type CommanderSortPreference, type GlobalSettingsMutationResult, type GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, REMOTE_PORT_MAX, REMOTE_PORT_MIN, isValidRemoteAccessAcknowledgment, isValidRemoteAccessId, isValidRemoteAccessPort, isValidRemoteAccessState, isValidRemoteFingerprint, isValidRemoteTimestamp, type RemoteAccessClass, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessLinkSummary, type RemoteAccessPairedDevice, type RemoteAccessStatus } from "../../remote-access/client/contracts.js";
 
-export async function fetchGlobalSettingsState(signal?: AbortSignal): Promise<GlobalSettingsState> {
-  const response = await serverRequest("/api/v1/settings/global", { signal });
+export async function fetchGlobalSettingsState(
+  signal?: AbortSignal,
+  targetServer?: ServerStore | null,
+): Promise<GlobalSettingsState> {
+  const originServer = targetServer ?? getActiveServer();
+  const response = await requestServer("/api/v1/settings/global", { signal }, originServer);
   await assertOk(response);
   const payload = await response.json() as Partial<GlobalSettingsState>;
   const initial = assertGlobalSettingsState(payload, response.status);
@@ -23,13 +28,13 @@ export async function fetchGlobalSettingsState(signal?: AbortSignal): Promise<Gl
     if (raw) terminal = JSON.parse(raw);
   } catch { /* 접근 불가·손상 값은 서버 값과 기본값으로 이관한다. */ }
   if (!migrateTerminalFont(terminal)) terminal = null;
-  const migrated = await serverRequest("/api/v1/settings/fonts/migration", {
+  const migrated = await requestServer("/api/v1/settings/fonts/migration", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ terminal }), signal,
-  });
+  }, originServer);
   // 모니터링 클라이언트는 읽을 수 있지만 쓸 수 없다. 이관이 권한 없는 읽기까지 가로막으면 안 된다.
   if (migrated.status === 401 || migrated.status === 403) return initial;
   await assertOk(migrated);
-  const confirmed = await serverRequest("/api/v1/settings/global", { signal });
+  const confirmed = await requestServer("/api/v1/settings/global", { signal }, originServer);
   await assertOk(confirmed);
   return assertGlobalSettingsState(await confirmed.json(), confirmed.status);
 }
@@ -39,19 +44,12 @@ export async function updateGlobalSettings(
   signal?: AbortSignal,
   targetServer?: ServerStore | null,
 ): Promise<GlobalSettingsMutationResult> {
-  const response = targetServer
-    ? await targetServer.request("/api/v1/settings/global", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-      signal,
-    })
-    : await serverRequest("/api/v1/settings/global", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-      signal,
-    });
+  const response = await requestServer("/api/v1/settings/global", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+    signal,
+  }, targetServer);
   await assertOk(response);
   const payload = await response.json() as { readonly state?: unknown };
   if (!payload || typeof payload !== "object" || !("state" in payload)) {
@@ -60,26 +58,26 @@ export async function updateGlobalSettings(
   return { state: assertGlobalSettingsState(payload.state, response.status) };
 }
 
-export async function fetchRemoteAccessStatus(signal?: AbortSignal): Promise<RemoteAccessStatus> {
-  const response = await serverRequest("/api/v1/access-links", { signal });
+export async function fetchRemoteAccessStatus(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<RemoteAccessStatus> {
+  const response = await requestServer("/api/v1/access-links", { signal }, targetServer);
   await assertOk(response);
   const payload = await response.json();
   if (!isRemoteAccessStatus(payload)) throw new ApiError(response.status, "Invalid remote access status response");
   return payload;
 }
 
-export async function revokeRemoteAccessLink(id: string, signal?: AbortSignal): Promise<void> {
-  await assertRevoked(await serverRequest(`/api/v1/access-links/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
+export async function revokeRemoteAccessLink(id: string, signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
+  await assertRevoked(await requestServer(`/api/v1/access-links/${encodeURIComponent(id)}`, { method: "DELETE", signal }, targetServer));
 }
 
 /** 지금 붙어 있는 접속만 끊는다. 그 기기는 여전히 페어링되어 있어 스스로 다시 붙을 수 있다. */
-export async function revokeRemoteAccessSession(handle: string, signal?: AbortSignal): Promise<void> {
-  await assertRevoked(await serverRequest(`/api/v1/access-sessions/${encodeURIComponent(handle)}`, { method: "DELETE", signal }));
+export async function revokeRemoteAccessSession(handle: string, signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
+  await assertRevoked(await requestServer(`/api/v1/access-sessions/${encodeURIComponent(handle)}`, { method: "DELETE", signal }, targetServer));
 }
 
 /** 페어링을 거둔다. 새 액세스 링크 없이는 다시 붙지 못한다. */
-export async function revokeRemoteAccessDevice(id: string, signal?: AbortSignal): Promise<void> {
-  await assertRevoked(await serverRequest(`/api/v1/paired-devices/${encodeURIComponent(id)}`, { method: "DELETE", signal }));
+export async function revokeRemoteAccessDevice(id: string, signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
+  await assertRevoked(await requestServer(`/api/v1/paired-devices/${encodeURIComponent(id)}`, { method: "DELETE", signal }, targetServer));
 }
 
 /**
@@ -91,8 +89,8 @@ async function assertRevoked(response: Response): Promise<void> {
   await assertOk(response);
 }
 
-export async function rotateRemoteIdentity(signal?: AbortSignal): Promise<void> {
-  await assertOk(await serverRequest("/api/v1/remote-identity/rotations", { method: "POST", signal }));
+export async function rotateRemoteIdentity(signal?: AbortSignal, targetServer?: ServerStore | null): Promise<void> {
+  await assertOk(await requestServer("/api/v1/remote-identity/rotations", { method: "POST", signal }, targetServer));
 }
 
 function isLinkSummary(value: unknown): value is RemoteAccessLinkSummary {
@@ -156,8 +154,12 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
-export async function createRemoteAccessLink(access: RemoteAccessClass, signal?: AbortSignal): Promise<RemoteAccessLink> {
-  const response = await serverRequest(`/api/v1/access-links?access=${access}`, { method: "POST", signal });
+export async function createRemoteAccessLink(
+  access: RemoteAccessClass,
+  signal?: AbortSignal,
+  targetServer?: ServerStore | null,
+): Promise<RemoteAccessLink> {
+  const response = await requestServer(`/api/v1/access-links?access=${access}`, { method: "POST", signal }, targetServer);
   await assertOk(response);
   const payload = await response.json();
   if (!isRemoteAccessLink(payload)) throw new ApiError(response.status, "Invalid remote access link response");

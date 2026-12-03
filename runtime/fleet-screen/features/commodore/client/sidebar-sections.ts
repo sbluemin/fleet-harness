@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import type { CommodoreSidebarCommand, CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { refreshCommodoreList, replaceCommodoreList, replaceCommodoreSidebarLayout, replaceSidebarOrder, useCommodoreSidebarLayout } from "./commodore-list.js";
 import { updateCommodoreSidebar } from "./theaters-api.js";
 
@@ -12,18 +13,21 @@ export function useCommodoreSidebarCommands() {
   const pending = useRef(false);
   const run = useCallback(async (command: CommodoreSidebarCommand) => {
     if (pending.current) return null;
+    const originServer = getActiveServer();
     pending.current = true; setBusy(true); setError(false);
     try {
-      const result = await updateCommodoreSidebar(command);
-      replaceCommodoreList(result.commodores);
-      replaceSidebarOrder(result.order);
-      if (result.sidebarLayout) replaceCommodoreSidebarLayout(result.sidebarLayout);
+      const result = await updateCommodoreSidebar(command, originServer);
+      replaceCommodoreList(result.commodores, originServer);
+      replaceSidebarOrder(result.order, originServer);
+      if (result.sidebarLayout) replaceCommodoreSidebarLayout(result.sidebarLayout, originServer);
       return result;
-    } catch { setError(true); return null; }
-    finally {
+    } catch {
+      if (originServer === null || getActiveServer() === originServer) setError(true);
+      return null;
+    } finally {
       pending.current = false; setBusy(false);
       // 변경과 겹친 SSE 조회가 오래된 응답을 돌려줘도 마지막 조회로 합류한다.
-      void refreshCommodoreList();
+      void refreshCommodoreList(originServer);
     }
   }, []);
   return { layout, error, busy, run };

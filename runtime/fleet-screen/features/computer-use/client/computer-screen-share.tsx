@@ -4,11 +4,9 @@ import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import {
-  getTransitionalSlots,
-  serverRequest,
-} from "../../../core/client/src/runtime/transitional/index.js";
+import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
   DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
@@ -129,10 +127,10 @@ function previewTargetUrl(path: string, targetId: string): string {
   return `${path}?${REMOTE_PREVIEW_TARGET_PARAM}=${encodeURIComponent(targetId)}`;
 }
 
-function uploadPreviewStill(targetId: string, jpeg: Blob, signal: AbortSignal) {
-  return serverRequest(previewTargetUrl(DESKTOP_REMOTE_PREVIEW_FRAME_PATH, targetId), {
+function uploadPreviewStill(targetId: string, jpeg: Blob, signal: AbortSignal, targetStore?: ServerStore | null) {
+  return requestServer(previewTargetUrl(DESKTOP_REMOTE_PREVIEW_FRAME_PATH, targetId), {
     method: "POST", headers: { "Content-Type": "image/jpeg" }, body: jpeg, signal,
-  });
+  }, targetStore);
 }
 /** 패널 안 허용 요청 — 서버가 붙잡아 둔 호출 하나(합쳐진 도구 이름·시한). 인자·내용은 없다. */
 export interface ObjectiveUseRequest {
@@ -349,9 +347,10 @@ export function ComputerScreenShareProvider({
     });
     // 최초 mount·서버 전환 직후는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
     // 이후 변화는 스트림이, 재연결은 서버가 다시 보내는 핸드셰이크 스냅샷이 채운다.
+    const originServer = activeServer;
     const initial = new AbortController();
     const initialRequest = createRequestSignal(3000, initial.signal);
-    void serverRequest("/api/v1/objective-use", { signal: initialRequest.signal })
+    void requestServer("/api/v1/objective-use", { signal: initialRequest.signal }, originServer)
       .then(async (response) => {
         if (!response.ok) throw new Error("objectiveRecord_use_unavailable");
         const body = await response.json();
@@ -360,9 +359,10 @@ export function ComputerScreenShareProvider({
       .catch(() => undefined)
       .finally(initialRequest.dispose);
     return () => { disposed = true; initial.abort(); unsubscribe(); setActivity(EMPTY_ACTIVITY); setObjectiveUseRequestIds([]); };
-  }, [resolvedConnectionId, serverCanFetch]);
+  }, [activeServer, resolvedConnectionId, serverCanFetch]);
   useEffect(() => {
     if (!serverCanFetch || !localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
+    const originServer = activeServer;
     let disposed = false;
     let currentId: string | null = null;
     let stream: MediaStream | null = null;
@@ -387,7 +387,7 @@ export function ComputerScreenShareProvider({
         if (!jpeg || disposed || stream !== owner || currentId !== targetId || viewers === 0) return;
         const uploadRequest = createRequestSignal(3000, controller.signal);
         try {
-          await uploadPreviewStill(targetId, jpeg, uploadRequest.signal);
+          await uploadPreviewStill(targetId, jpeg, uploadRequest.signal, originServer);
         } finally {
           uploadRequest.dispose();
         }
@@ -492,7 +492,7 @@ export function ComputerScreenShareProvider({
     releaseOfflineCapture();
     // mount가 핸드셰이크보다 늦으면 한 번만 보정한다. 재연결과 이후 변화는 SSE가 맡는다.
     const initialCapture = createRequestSignal(3000, controller.signal);
-    void serverRequest("/api/v1/desktop/computer-capture", { signal: initialCapture.signal })
+    void requestServer("/api/v1/desktop/computer-capture", { signal: initialCapture.signal }, originServer)
       .then(async (response) => {
         if (!response.ok) throw new Error("capture_target_unavailable");
         const body: unknown = await response.json();
@@ -501,7 +501,7 @@ export function ComputerScreenShareProvider({
       .catch(() => undefined)
       .finally(initialCapture.dispose);
     return () => { disposed = true; controller.abort(); unsubscribe(); unsubscribeViewers(); unsubscribeConnection(); stop(); setCapture(null); setRemoteViewers(0); };
-  }, [serverCanFetch, localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
+  }, [activeServer, serverCanFetch, localCaptureEnabled, resolvedManaged, resolvedConnectionId]);
   const stillId = capture?.target.offscreen ? capture.target.id : null;
   const visibleStill = stillId !== null && visibleStillCards.has(stillId);
   const hasRemoteViewers = remoteViewers > 0;
@@ -510,6 +510,7 @@ export function ComputerScreenShareProvider({
   stillDemand.current = { visibleStill, hasRemoteViewers };
   useEffect(() => {
     if (!stillId || !wantsStill) return;
+    const originServer = activeServer;
     const controller = new AbortController();
     let url: string | null = null;
     let fetching = false;
@@ -523,9 +524,9 @@ export function ComputerScreenShareProvider({
         let jpeg: Blob;
         const fetchRequest = createRequestSignal(5000, controller.signal);
         try {
-          const response = await serverRequest(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, stillId), {
+          const response = await requestServer(previewTargetUrl(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, stillId), {
             method: "POST", cache: "no-store", signal: fetchRequest.signal,
-          });
+          }, originServer);
           if (controller.signal.aborted) return;
           if (response.status !== 200) return;
           jpeg = await response.blob();
@@ -541,7 +542,7 @@ export function ComputerScreenShareProvider({
         if (stillDemand.current.hasRemoteViewers) {
           const uploadRequest = createRequestSignal(3000, controller.signal);
           try {
-            await uploadPreviewStill(stillId, jpeg, uploadRequest.signal);
+            await uploadPreviewStill(stillId, jpeg, uploadRequest.signal, originServer);
           } finally {
             uploadRequest.dispose();
           }
@@ -552,13 +553,14 @@ export function ComputerScreenShareProvider({
     void read();
     const timer = setInterval(() => void read(), REMOTE_PREVIEW_INTERVAL_MS);
     return () => { controller.abort(); clearInterval(timer); hide(); };
-  }, [stillId, wantsStill]);
+  }, [activeServer, stillId, wantsStill]);
   useEffect(() => {
     // 원격 full 화면 — 서버는 미리보기 상태를 원격 full 구독자에게만 보낸다. 로컬 화면에는 이 이벤트가 오지 않는다.
     if (!serverCanFetch) {
       setRemoteCapture(null);
       return undefined;
     }
+    const originServer = activeServer;
     let disposed = false;
     let target: CaptureTarget | null = null;
     let sending = false;
@@ -581,7 +583,7 @@ export function ComputerScreenShareProvider({
       while (!signal.aborted) {
         let response: Response;
         try {
-          response = await serverRequest(`${REMOTE_PREVIEW_FRAME_PATH}?${REMOTE_PREVIEW_AFTER_PARAM}=${afterSeq}`, { cache: "no-store", signal });
+          response = await requestServer(`${REMOTE_PREVIEW_FRAME_PATH}?${REMOTE_PREVIEW_AFTER_PARAM}=${afterSeq}`, { cache: "no-store", signal }, originServer);
         } catch {
           // 네트워크 지연·끊김 — 마지막 이미지는 그대로 두고 경과 시간으로 알린다.
           if (signal.aborted) return;
@@ -637,7 +639,7 @@ export function ComputerScreenShareProvider({
     // 원격 full이 아니면(로컬 화면 404, monitoring 403) 아무것도 하지 않는다.
     const initial = new AbortController();
     const initialRequest = createRequestSignal(3000, initial.signal);
-    void serverRequest(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: initialRequest.signal })
+    void requestServer(REMOTE_PREVIEW_STATE_PATH, { cache: "no-store", signal: initialRequest.signal }, originServer)
       .then(async (response) => {
         if (!response.ok) return;
         const body: unknown = await response.json();
@@ -654,7 +656,7 @@ export function ComputerScreenShareProvider({
     };
     const unsubscribeConnection = subscribeStore(releaseOffline);
     return () => { disposed = true; initial.abort(); reset(); unsubscribe(); unsubscribeConnection(); setRemoteCapture(null); };
-  }, [resolvedConnectionId, serverCanFetch]);
+  }, [activeServer, resolvedConnectionId, serverCanFetch]);
   const visibleCapture = stillId !== null && capture
     ? { ...capture, localStillUrl: visibleStill && localStill?.id === stillId ? localStill.url : null }
     : capture ?? remoteCapture;

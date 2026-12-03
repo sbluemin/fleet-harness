@@ -39,12 +39,11 @@ import {
 import { persistDisplayLanguage } from "./appearance-preferences.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
-import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import {
   getTransitionalSlots,
   getTransitionalStorage,
   hasTransitionalStorage,
-  serverRequest,
 } from "../../../core/client/src/runtime/transitional/index.js";
 import { ExperimentsSection } from "./experiments-section.js";
 import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSettingsField } from "./global-settings-store.js";
@@ -567,6 +566,7 @@ export function AvatarCard({
 
 export function TypographyCard({ state, saving }: { readonly state: GlobalSettingsState | null; readonly saving: boolean }) {
   const t = useT();
+  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
   const fonts = state?.fonts ?? DEFAULT_FONTS;
   const [installedFonts, setInstalledFonts] = useState<readonly (FontPickerInstalledFont & { readonly uiSuitable: boolean })[]>([]);
   const [fontsLoading, setFontsLoading] = useState(true);
@@ -576,10 +576,14 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   const [cjkFonts, setCjkFonts] = useState<readonly FontPickerInstalledFont[]>([]);
   const [scanning, setScanning] = useState(false);
   useEffect(() => {
+    const originServer = activeServer;
     const controller = new AbortController();
+    setInstalledFonts([]);
+    setFontsLoading(true);
+    setFontsError(null);
     void fetchSystemFonts({
       signal: controller.signal,
-      fetchImpl: (input, init) => serverRequest(String(input), init),
+      fetchImpl: (input, init) => requestServer(String(input), init, originServer),
     }).then((response) => {
       if (controller.signal.aborted) return;
       setInstalledFonts(response.fonts);
@@ -588,7 +592,7 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
       if (!controller.signal.aborted) setFontsError(error instanceof SystemFontsFetchError ? t("settings.typography.fontsLoadError") : String(error));
     }).finally(() => { if (!controller.signal.aborted) setFontsLoading(false); });
     return () => controller.abort();
-  }, [t]);
+  }, [activeServer, t]);
   const fontsSlot = getTransitionalSlots()?.fonts ?? null;
   const deviceFonts = useDeviceFonts();
   const deviceAvailability = useDeviceFontsAvailability(fontsSlot);

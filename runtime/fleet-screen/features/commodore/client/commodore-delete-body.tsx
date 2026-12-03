@@ -3,6 +3,8 @@ import type { CommodoreDeletePreview } from "@fleet-console/protocol/features/co
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { commodoreSectionLabel, readCommodoreList, refreshCommodoreList } from "./commodore-list.js";
 import { holdCommodoreDeletion, subscribeCommodoreLifecycle, type CommodoreDeletionNotice } from "./commodore-delete-events.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { deleteCommodore, previewCommodoreDeletion } from "./theaters-api.js";
 import { getT } from "./i18n/index.js";
 import { forgetCommodoreClient } from "./commodore-state.js";
@@ -59,10 +61,11 @@ export function CommodoreDeleteFlow({ commodoreId, language, mobile = false, onC
   const nameRef = useRef(name); nameRef.current = name;
   const normalize = (text: string) => text.trim().normalize("NFC");
   const matched = !!preview && !loading && !loadFailed && !composing && normalize(value) === normalize(preview.data.confirmationAlias);
-  const finish = useCallback((alreadyGone: boolean, warnings: readonly string[] = []) => {
+  const finish = useCallback((alreadyGone: boolean, warnings: readonly string[] = [], originServer?: ServerStore | null) => {
     if (finished.current || !mounted.current) return;
+    if (originServer !== undefined && originServer !== null && getActiveServer() !== originServer) return;
     finished.current = true;
-    if (!adapter) { forgetCommodoreClient(commodoreId); void refreshCommodoreList(); }
+    if (!adapter) { forgetCommodoreClient(commodoreId); void refreshCommodoreList(originServer); }
     completeRef.current({ commodoreId, focusId: initial.focusId,
       message: alreadyGone ? t("commodore.delete.alreadyGone") : t("commodore.delete.done", { name: nameRef.current }),
       ...(warnings.length ? { warning: t("commodore.delete.partial") } : {}),
@@ -71,15 +74,20 @@ export function CommodoreDeleteFlow({ commodoreId, language, mobile = false, onC
   const fetchPreview = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController(); request.current = controller;
+    const originServer = adapter ? null : getActiveServer();
     setLoading(true); setLoadFailed(false);
     try {
-      const data = await (adapter?.preview ?? previewCommodoreDeletion)({ commodoreId, language }, controller.signal);
+      const data = adapter
+        ? await adapter.preview({ commodoreId, language }, controller.signal)
+        : await previewCommodoreDeletion({ commodoreId, language }, controller.signal, originServer);
       if (controller.signal.aborted || !mounted.current) return;
+      if (originServer !== null && getActiveServer() !== originServer) return;
       setPreview({ data, language }); setBlocked(false);
     } catch (failure) {
       if (controller.signal.aborted || !mounted.current) return;
+      if (originServer !== null && getActiveServer() !== originServer) return;
       const code = failure instanceof Error ? failure.message : "";
-      if (code === "unknown_commodore") { finish(true); return; }
+      if (code === "unknown_commodore") { finish(true, [], originServer); return; }
       if (code === "commodore_deleting") { setBlocked(true); setError("inProgress"); }
       setLoadFailed(true);
     } finally { if (!controller.signal.aborted && mounted.current) setLoading(false); }
@@ -110,14 +118,19 @@ export function CommodoreDeleteFlow({ commodoreId, language, mobile = false, onC
   useLayoutEffect(() => { onBackHandler?.(back); });
   const submit = async () => {
     if (!matched || busyRef.current || blocked || !preview) return;
+    const originServer = adapter ? null : getActiveServer();
     busyRef.current = true; setBusy(true); setError(null);
     try {
-      const result = await (adapter?.remove ?? deleteCommodore)({ commodoreId, language: preview.language, confirm: true, alias: preview.data.confirmationAlias });
-      finish(false, result.warnings);
+      const result = adapter
+        ? await adapter.remove({ commodoreId, language: preview.language, confirm: true, alias: preview.data.confirmationAlias })
+        : await deleteCommodore({ commodoreId, language: preview.language, confirm: true, alias: preview.data.confirmationAlias }, originServer);
+      if (originServer !== null && getActiveServer() !== originServer) return;
+      finish(false, result.warnings, originServer);
     } catch (failure) {
       if (!mounted.current) return;
+      if (originServer !== null && getActiveServer() !== originServer) return;
       const code = failure instanceof Error ? failure.message : "";
-      if (gone.current || code === "unknown_commodore") { finish(true); return; }
+      if (gone.current || code === "unknown_commodore") { finish(true, [], originServer); return; }
       if (code === "commodore_deleting") { setBlocked(true); setError("inProgress"); }
       else if (code === "confirmation_mismatch") {
         setValue(""); setError("renamed"); await fetchPreview();

@@ -232,7 +232,7 @@ export async function loadGlobalSettings(signal?: AbortSignal): Promise<void> {
   const generation = ++bucket.loadGeneration;
   setBucketSnapshot(bucket, server, { loading: true });
   try {
-    const state = await fetchGlobalSettingsState(signal);
+    const state = await fetchGlobalSettingsState(signal, server);
     if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration) return;
     bucket.failedFields.clear();
     setBucketSnapshot(bucket, server, { loadStatus: "ready", state, error: null });
