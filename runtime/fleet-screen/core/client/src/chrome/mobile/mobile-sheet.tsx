@@ -1,4 +1,4 @@
-import { PopupPortal, usePopupDismiss, usePopupLayerId, type PopupDismissReason } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId, type PopupDismissReason } from "@fleet-console/ui/popup-layer";
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
 
 import { useT } from "../../i18n/index.js";
@@ -91,6 +91,17 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
       }
       finish();
     },
+  });
+
+  // `aria-modal="true"` 시트가 하드웨어 키보드 Tab을 시트 안에 가둔다.
+  // 첫 초점(터치 시 입력칸만, 키보드 시 첫 조작 요소)과 닫힘 시 opener 복귀는 위 효과가 그대로 소유한다(PR-0c).
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: panelRef,
+    autoFocus: false,
+    trapTab: true,
+    restoreFocus: false,
   });
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
