@@ -192,9 +192,6 @@ export function createShellSlot(
     },
     captureWindow: bootstrap.managed.canCaptureWindow
       ? async (target, windowId) => {
-        if (!bridge.shell.managedPrepareCapture || !bridge.shell.managedClearCapture) {
-          return { ok: false, reason: "unavailable" };
-        }
         let prepared:
           | { readonly ok: true; readonly expiresInMs: number }
           | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };

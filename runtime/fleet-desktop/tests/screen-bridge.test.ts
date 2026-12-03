@@ -160,6 +160,8 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.titleBarSetBackdropTransparent": () => ({ ok: true }),
     "shell.managedRun": () => ({ ok: true }),
     "shell.managedRequestPermission": () => ({ ok: true }),
+    "shell.managedPrepareCapture": () => ({ ok: false, reason: "unavailable" }),
+    "shell.managedClearCapture": () => ({ ok: true }),
     "shell.managedWslList": () => ({ distros: [] }),
     "shell.managedWslInspect": () => ({ ok: false, error: "failed" }),
     "shell.managedWslAdd": () => ({ ok: false, error: "failed" }),

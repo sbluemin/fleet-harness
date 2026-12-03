@@ -208,11 +208,11 @@ export interface DesktopBridgeClient {
     titleBarSetBackdropTransparent(input: { readonly transparent: boolean }): Promise<{ readonly ok: true }>;
     managedRun(input: { readonly target: string; readonly action: "start" | "restart" | "stop" }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedRequestPermission(input: { readonly target: string; readonly kind: "screen-recording" | "accessibility" }): Promise<{ readonly ok: boolean }>;
-    managedPrepareCapture?(input: { readonly target: string; readonly windowId: string }): Promise<
+    managedPrepareCapture(input: { readonly target: string; readonly windowId: string }): Promise<
       | { readonly ok: true; readonly expiresInMs: number }
       | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     >;
-    managedClearCapture?(): Promise<{ readonly ok: true }>;
+    managedClearCapture(): Promise<{ readonly ok: true }>;
     managedWslList(): Promise<{ readonly distros: readonly BridgeWslDistro[] }>;
     managedWslInspect(input: { readonly distro: string }): Promise<
       | { readonly ok: true; readonly inspection: BridgeWslInspection }
@@ -376,6 +376,8 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "titleBarSetBackdropTransparent",
     "managedRun",
     "managedRequestPermission",
+    "managedPrepareCapture",
+    "managedClearCapture",
     "managedWslList",
     "managedWslInspect",
     "managedWslAdd",
@@ -453,11 +455,6 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "install",
   ] as const satisfies readonly (keyof DesktopBridgeClient["updates"])[]),
 } as const);
-
-const OPTIONAL_SHELL_METHODS: readonly (keyof DesktopBridgeClient["shell"])[] = Object.freeze([
-  "managedPrepareCapture",
-  "managedClearCapture",
-]);
 
 const OPTIONAL_POPUPS_METHODS: readonly (keyof DesktopBridgeClient["popups"])[] = Object.freeze([
   "setInputRegions",
@@ -597,7 +594,7 @@ export function resolveDesktopBridge(
     "shell",
     getRawObject("shell"),
     PRELOAD_BRIDGE_METHODS.shell,
-    OPTIONAL_SHELL_METHODS,
+    [],
     missingMethods,
   );
   const connectionsResult = adaptPreloadDomain(

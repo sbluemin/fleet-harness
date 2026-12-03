@@ -222,6 +222,14 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedOpenLogsFolder", args });
           return { ok: true };
         },
+        async managedPrepareCapture(args) {
+          realCalls.push({ method: "managedPrepareCapture", args });
+          return { ok: false, reason: "unavailable" };
+        },
+        async managedClearCapture() {
+          realCalls.push({ method: "managedClearCapture", args: {} });
+          return { ok: true };
+        },
       },
       updates: {
         async check() {
