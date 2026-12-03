@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { act, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -1324,5 +1327,150 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     act(() => { dismissPopupsForStopOverlay(); });
     expect(helpHost.shell.querySelector(".command-band-system-menu")).toBeNull();
     helpHost.dispose();
+  });
+
+  it("isolates .console-area-popup-root in its own stacking context (below update/stop overlays, above shell overlays) while keeping portaled popup surfaces clickable", async () => {
+    const screenRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const readCss = (relPath: string): string =>
+      readFileSync(path.join(screenRoot, relPath), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const extractRuleProps = (css: string, selector: string): Map<string, string> => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(?:^|[}\\n])\\s*${escaped}\\s*\\{([^}]*)\\}`, "g");
+      const props = new Map<string, string>();
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(css)) !== null) {
+        for (const decl of match[1]!.split(";")) {
+          const colon = decl.indexOf(":");
+          if (colon < 0) continue;
+          const name = decl.slice(0, colon).trim();
+          const value = decl.slice(colon + 1).trim();
+          if (name && value) props.set(name, value);
+        }
+      }
+      return props;
+    };
+
+    const collectCssTokens = (...sheets: readonly string[]): Map<string, string> => {
+      const tokens = new Map<string, string>();
+      for (const sheet of sheets) {
+        for (const match of sheet.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;{}]+);/gi)) {
+          tokens.set(match[1]!.trim(), match[2]!.trim());
+        }
+      }
+      return tokens;
+    };
+
+    const resolveZIndex = (raw: string | undefined, tokens: ReadonlyMap<string, string>, label: string): number => {
+      expect(raw, `${label} must declare z-index in CSS`).toBeDefined();
+      const trimmed = raw!.trim();
+      const varMatch = /^var\(\s*(--[a-z0-9-]+)(?:\s*,\s*([^)]+))?\s*\)$/i.exec(trimmed);
+      if (varMatch) {
+        const tokenValue = tokens.get(varMatch[1]!);
+        if (tokenValue !== undefined) return resolveZIndex(tokenValue, tokens, `${label} (${varMatch[1]})`);
+        if (varMatch[2] !== undefined) return resolveZIndex(varMatch[2], tokens, `${label} fallback`);
+        throw new Error(`Unresolved CSS variable in ${label}: ${trimmed}`);
+      }
+      const parsed = Number(trimmed);
+      expect(Number.isInteger(parsed), `${label} z-index must resolve to an integer, got: ${trimmed}`).toBe(true);
+      return parsed;
+    };
+
+    const themeCss = readCss("core/client/src/styles/theme.css");
+    const layoutCss = readCss("core/client/src/styles/layout.css");
+    const mobileCss = readCss("core/client/src/styles/mobile.css");
+    const componentsCss = readCss("core/client/src/styles/components.css");
+    const resultWindowCss = readCss("features/objectives/client/result-window.css");
+    const objectivesMobileCss = readCss("features/objectives/client/mobile.css");
+    const dockCss = readCss("features/workspace/client/conversation/conversation-dock.css");
+    const tokens = collectCssTokens(themeCss, layoutCss);
+
+    const popupRootProps = extractRuleProps(layoutCss, ".console-area-popup-root");
+    expect(popupRootProps.get("position")).toBe("absolute");
+    expect(popupRootProps.get("pointer-events")).toBe("none");
+    const popupRootZ = resolveZIndex(popupRootProps.get("z-index"), tokens, ".console-area-popup-root");
+
+    // Layers that MUST remain strictly ABOVE .console-area-popup-root (update & stop curtains)
+    const mobileUpdateZ = resolveZIndex(extractRuleProps(mobileCss, ".mobile-update-screen").get("z-index"), tokens, ".mobile-update-screen");
+    const updateCurtainZ = resolveZIndex(extractRuleProps(layoutCss, ".update-curtain").get("z-index"), tokens, ".update-curtain");
+    const stopOverlayZ = resolveZIndex(extractRuleProps(layoutCss, ".screen-stop-overlay").get("z-index"), tokens, ".screen-stop-overlay");
+    expect(mobileUpdateZ).toBeGreaterThan(popupRootZ);
+    expect(updateCurtainZ).toBeGreaterThan(popupRootZ);
+    expect(stopOverlayZ).toBeGreaterThan(popupRootZ);
+
+    // Shell layers that MUST remain strictly BELOW .console-area-popup-root so portaled popups/sheets are never covered
+    const floatingWidgetZ = resolveZIndex(extractRuleProps(layoutCss, ".floating-widget-layer").get("z-index"), tokens, ".floating-widget-layer");
+    const resultWindowZ = resolveZIndex(extractRuleProps(resultWindowCss, ".objectives-result-window").get("z-index"), tokens, ".objectives-result-window");
+    const resultWindowMobileZ = resolveZIndex(extractRuleProps(resultWindowCss, ".objectives-result-window.is-mobile").get("z-index"), tokens, ".objectives-result-window.is-mobile");
+    const objectivesMobileSheetZ = resolveZIndex(extractRuleProps(objectivesMobileCss, ".objectives-m-sheet-layer").get("z-index"), tokens, ".objectives-m-sheet-layer");
+    const conversationDockMenuZ = resolveZIndex(extractRuleProps(dockCss, ".conversation-dock-menu").get("z-index"), tokens, ".conversation-dock-menu");
+    const sideSubmenuZ = resolveZIndex(extractRuleProps(componentsCss, ".command-band-system-menu.is-side-submenu").get("z-index"), tokens, ".command-band-system-menu.is-side-submenu");
+    expect(floatingWidgetZ).toBeLessThan(popupRootZ);
+    expect(resultWindowZ).toBeLessThan(popupRootZ);
+    expect(resultWindowMobileZ).toBeLessThan(popupRootZ);
+    expect(objectivesMobileSheetZ).toBeLessThan(popupRootZ);
+    expect(conversationDockMenuZ).toBeLessThan(popupRootZ);
+    expect(sideSubmenuZ).toBeLessThan(popupRootZ);
+
+    // Under a `pointer-events: none` .console-area-popup-root, portaled modal, interactive passive, and lightbox bodies remain clickable while passive tooltips stay pass-through
+    const styleEl = document.createElement("style");
+    styleEl.textContent = `.console-area-popup-root { position: ${popupRootProps.get("position")}; inset: 0; z-index: ${popupRootZ}; pointer-events: ${popupRootProps.get("pointer-events")}; }`;
+    document.head.appendChild(styleEl);
+    cleanups.push(() => styleEl.remove());
+
+    const onModalClick = vi.fn();
+    const onInteractivePassiveClick = vi.fn();
+    const mermaidSource = encodeMermaidSource("graph TD; A-->B");
+    const host = mountConsoleAreaHost(() => (
+      <>
+        <div className="diagram-block" data-mermaid-source={mermaidSource} data-diagram-state="pending" />
+        <PopupPortal open mode="modal" blocking>
+          <div className="test-modal-body">
+            <button type="button" data-testid="modal-btn" onClick={onModalClick}>Confirm</button>
+          </div>
+        </PopupPortal>
+        <PopupPortal open mode="passive" interactive>
+          <div className="test-passive-interactive-body">
+            <button type="button" data-testid="passive-btn" onClick={onInteractivePassiveClick}>Undo</button>
+          </div>
+        </PopupPortal>
+        <PopupPortal open mode="passive">
+          <span className="test-passive-tip" role="tooltip">Hint</span>
+        </PopupPortal>
+      </>
+    ));
+
+    expect(getComputedStyle(host.popupRoot).pointerEvents).toBe("none");
+
+    const modalBtn = host.popupRoot.querySelector<HTMLButtonElement>('[data-testid="modal-btn"]')!;
+    const passiveBtn = host.popupRoot.querySelector<HTMLButtonElement>('[data-testid="passive-btn"]')!;
+    const passiveTip = host.popupRoot.querySelector<HTMLElement>(".test-passive-tip")!;
+    expect(getComputedStyle(modalBtn).pointerEvents).toBe("auto");
+    expect(getComputedStyle(passiveBtn).pointerEvents).toBe("auto");
+    expect(getComputedStyle(passiveTip).pointerEvents).toBe("none");
+
+    act(() => { modalBtn.click(); });
+    act(() => { passiveBtn.click(); });
+    expect(onModalClick).toHaveBeenCalledTimes(1);
+    expect(onInteractivePassiveClick).toHaveBeenCalledTimes(1);
+
+    // Imperative mermaid diagram lightbox also overrides pointer-events to auto under .console-area-popup-root
+    installDiagramHydrator(host.shell);
+    cleanups.push(() => releaseDiagramHydrator(host.shell));
+    const diagramBlock = host.shell.querySelector<HTMLElement>(".diagram-block")!;
+    for (let i = 0; i < 20 && diagramBlock.dataset.diagramState !== "rendered"; i += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(diagramBlock.dataset.diagramState).toBe("rendered");
+    act(() => { diagramBlock.click(); });
+    const lightbox = host.popupRoot.querySelector<HTMLElement>(".diagram-lightbox")!;
+    expect(lightbox).not.toBeNull();
+    expect(getComputedStyle(lightbox).pointerEvents).toBe("auto");
+    const lbClose = lightbox.querySelector<HTMLButtonElement>(".diagram-lightbox__close")!;
+    expect(getComputedStyle(lbClose).pointerEvents).toBe("auto");
+    act(() => { lbClose.click(); });
+    expect(host.popupRoot.querySelector(".diagram-lightbox")).toBeNull();
+    releaseDiagramHydrator(host.shell);
+    host.dispose();
   });
 });
