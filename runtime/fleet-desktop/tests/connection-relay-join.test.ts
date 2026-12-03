@@ -3339,10 +3339,10 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
     }
   });
 
-  it("falls back on 400 without capabilities (even if 400 sets a cookie), treats 401 as non-error, and deduplicates backoff logs until closed", async () => {
+  it("falls back on 400 without capabilities (even if 400 sets a cookie), treats 401/403 as terminal per joinEpoch, and deduplicates backoff logs until closed", async () => {
     const HOME_ORIGIN = "http://127.0.0.1:4174";
     const APP_VERSION = "0.50.0-fallback";
-    type ServerMode = "legacy-no-caps" | "legacy-home-only" | "unauthorized-401" | "server-503";
+    type ServerMode = "legacy-no-caps" | "legacy-home-only" | "unauthorized-401" | "forbidden-403" | "accept-204" | "server-503";
     let mode: ServerMode = "legacy-no-caps";
     const receivedBodies: Record<string, unknown>[] = [];
     let sessionSeq = 0;
@@ -3395,6 +3395,16 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
           if (mode === "unauthorized-401") {
             res.writeHead(401, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: "SECRET_RAW_401_BODY" }));
+            return;
+          }
+          if (mode === "forbidden-403") {
+            res.writeHead(403, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "monitoring_read_only", detail: "SECRET_RAW_403_BODY" }));
+            return;
+          }
+          if (mode === "accept-204") {
+            res.writeHead(204);
+            res.end();
             return;
           }
           res.writeHead(503, { "Content-Type": "application/json" });
@@ -3488,6 +3498,27 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
       expect(receivedBodies).toHaveLength(1);
       expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(0);
+
+      // 3b) 403 (e.g. monitoring_read_only) is terminal for this joinEpoch: 0 retries, 1 log, no retry on homeOrigin change,
+      //     and publishes again once a subsequent join starts a new joinEpoch.
+      receivedBodies.length = 0;
+      logs.length = 0;
+      mode = "forbidden-403";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toHaveLength(1);
+      expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(0);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain("outcome=forbidden");
+      expect(logs[0]).not.toContain("SECRET_RAW_403_BODY");
+      publisher.onHomeOriginChanged("http://127.0.0.1:4190");
+      await publisher.whenIdle(connection.id);
+      expect(receivedBodies).toHaveLength(1);
+      expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(0);
+
+      // New join epoch retries publishing and succeeds when server accepts 204.
+      mode = "accept-204";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toHaveLength(2);
 
       // 4) 503 failure -> schedules 30s backoff, logs once; retry fails with 60s backoff and does NOT duplicate log.
       receivedBodies.length = 0;
