@@ -1,4 +1,4 @@
-import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, skillRowsOf } from "./context-breakdown.js";
+import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, contextDetailRowsOf } from "./context-breakdown.js";
 import type { ModelSpeedChoice } from "@fleet-console/ai-gateway";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
 import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimeHistoryEntry, type RuntimeId, type RuntimePermissionDecision, type RuntimeSession, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
@@ -125,6 +125,8 @@ export interface AgentChatSessionSeed {
    */
   readonly onCoordinatesApplied?: (coordinates: { readonly model: string; readonly effort: string | null }) => void;
   readonly cwd: string;
+  /** `true`이면 `cwd`가 Console 내부 목표 작업 폴더(`commodore/<id>/objectives`)라 컨텍스트 프로젝트 이름으로 쓰지 않는다. */
+  readonly ignoreCwdAsProject?: boolean;
   /**
    * 자식 세션의 표시 이름(`-n`). 터미널 런치가 CLI에 싣는 것과 같은 Objective의 세션 이름이며,
    * 다른 세션이 `SendMessage`로 이 세션을 부르는 주소다.
@@ -2376,7 +2378,19 @@ class AgentChatSession {
     this.lastContextTotal = total;
     const compactAt = usage.compactAtTokens ?? null;
     const memoryFiles = usage.memoryFiles ?? [];
-    const mcpTools = usage.mcpTools ?? [];
+    const detailRows = contextDetailRowsOf(
+      usage,
+      window ? window.unproject : undefined,
+      {
+        ...(this.fleetMcpServers?.length ? { fleetMcpServers: this.fleetMcpServers.map((server) => server.name) } : {}),
+        ...(this.claudeSession?.pluginDirs?.length ? { fleetPluginDirs: this.claudeSession.pluginDirs } : {}),
+        claudeHomeDir: this.seed.claudeConfigDir,
+        ...(this.seed.additionalDirectories?.length ? { theaterDirs: this.seed.additionalDirectories } : {}),
+        cwd: this.seed.cwd,
+        ...(this.seed.ignoreCwdAsProject ? { ignoreCwdAsProject: true } : {}),
+        readsUserClaudeHome: true,
+      },
+    );
     this.push({
       kind: "context",
       asOf,
@@ -2392,18 +2406,8 @@ class AgentChatSession {
       ...(memoryFiles.length > 0
         ? { memoryFiles: memoryFiles.map((file) => ({ name: file.path, tokens: window ? window.unproject(file.tokens) : file.tokens })) }
         : {}),
-      ...(mcpTools.length > 0
-        ? {
-            mcpTools: mcpTools.map((tool) => ({
-              name: tool.name,
-              ...(tool.server ? { server: tool.server } : {}),
-              tokens: window ? window.unproject(tool.tokens) : tool.tokens,
-            })),
-          }
-        : {}),
-      ...((usage.skills ?? []).length > 0
-        ? { skills: skillRowsOf(usage, window ? window.unproject : undefined) }
-        : {}),
+      ...(detailRows.mcpTools.length > 0 ? { mcpTools: detailRows.mcpTools } : {}),
+      ...(detailRows.skills.length > 0 ? { skills: detailRows.skills } : {}),
     });
   }
 

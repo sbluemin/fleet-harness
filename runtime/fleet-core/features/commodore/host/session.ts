@@ -346,6 +346,24 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     for (const [name, config] of Object.entries(home?.mcpServers ?? {})) servers[name] = config;
     const env = { ...home?.env, ...mergePluginEnv(selected), ...(options.coordinates.speed ? modelSpeedLaunchEnv(process.env, options.coordinates.speed) : {}) };
     const plugins = [...selected.map((plugin) => ({ path: plugin.path, skipMcp: true })), ...(home?.plugins ?? [])];
+    const fleetPluginMcpServers = selected.flatMap((plugin) => {
+      const prefix = `plugin:${plugin.name}:`;
+      return Object.keys(plugin.mcpServers).map((name) => ({
+        plugin: plugin.name,
+        server: name.startsWith(prefix) ? name.slice(prefix.length) : name,
+        name,
+      }));
+    });
+    const contextProvenance = {
+      fleetPlugins: selected.map((plugin) => plugin.name),
+      fleetPluginDirs: selected.map((plugin) => plugin.path),
+      fleetPluginMcpServers,
+      ...(home?.provenance.homeSkillsPlugin ? { homeSkillsPlugin: home.provenance.homeSkillsPlugin } : {}),
+      ...(home?.provenance.homePlugins.length ? { homePlugins: home.provenance.homePlugins } : {}),
+      ...(home?.provenance.homeMcpServers.length ? { homeMcpServers: home.provenance.homeMcpServers } : {}),
+      ...(home?.provenance.homePluginMcpServers.length ? { homePluginMcpServers: home.provenance.homePluginMcpServers } : {}),
+      ...(options.claudeHome ? { claudeHomeDir: options.claudeHome.configDir } : {}),
+    };
     const releaseHome = async () => { const staged = home; home = null; await staged?.release().catch(() => undefined); };
     let created: ConsoleResidentSession;
     try {
@@ -362,7 +380,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         settlement: "result",
         cwd: options.cwd,
         ...(options.coordinates.compactAt ? { compactAt: options.coordinates.compactAt } : {}),
-        workspace: { additionalDirectories: roots, ...(Object.keys(servers).length ? { mcpServers: servers } : {}), ...(Object.keys(env).length ? { env } : {}), ...(plugins.length ? { plugins } : {}) },
+        workspace: { additionalDirectories: roots, ...(Object.keys(servers).length ? { mcpServers: servers } : {}), ...(Object.keys(env).length ? { env } : {}), ...(plugins.length ? { plugins } : {}), contextProvenance },
         tools: {
           builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"],
           browser: { scopeId: `commodore:${options.commodoreId}` },

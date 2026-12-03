@@ -191,17 +191,57 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 }
 .context-rail-detail-head:hover .context-rail-name { color: var(--text-primary); }
 .context-rail-detail-head:focus-visible { border-radius: var(--radius-xs); box-shadow: var(--focus-face); outline: none; }
+.context-rail-origin-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 2px;
+}
+.context-rail-origin-section + .context-rail-origin-section {
+  margin-top: var(--space-1);
+}
+.context-rail-origin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 2px 0 1px 6px;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+.context-rail-origin-label {
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-rail-origin-sub {
+  flex: none;
+  font-family: var(--font-code);
+  color: var(--text-tertiary);
+}
 .context-rail-server { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 2px; padding-left: 8px; }
-.context-rail-server-glyph {
+.context-rail-origin-glyph {
   flex: none;
   display: grid;
   place-items: center;
   width: 16px;
   height: 16px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 4px;
+  color: var(--text-tertiary);
+}
+.context-rail-origin-glyph svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+.context-rail-origin-hint {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--wash-hover);
   font-size: var(--t-2xs);
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
+  white-space: nowrap;
 }
 
 .context-rail-foot { margin: 0; padding-top: var(--space-2); border-top: 1px solid var(--hairline); font-size: var(--t-2xs); color: var(--text-tertiary); }

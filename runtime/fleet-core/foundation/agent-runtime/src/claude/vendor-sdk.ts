@@ -239,12 +239,14 @@ function readVendorContextUsage(response: unknown): ClaudeGatewayContextUsage | 
         : [];
     }),
     skills: skills.flatMap((row: unknown) => {
-      const entry = row as { name?: unknown; source?: unknown; pluginName?: unknown; tokens?: unknown };
+      const entry = row as { name?: unknown; source?: unknown; pluginName?: unknown; pluginId?: unknown; path?: unknown; tokens?: unknown };
       return typeof entry?.name === "string" && entry.name.length > 0 && typeof entry.tokens === "number"
         ? [{
             name: entry.name,
             source: typeof entry.source === "string" ? entry.source : "",
             ...(typeof entry.pluginName === "string" && entry.pluginName.length > 0 ? { plugin: entry.pluginName } : {}),
+            ...(typeof entry.pluginId === "string" && entry.pluginId.length > 0 ? { pluginId: entry.pluginId } : {}),
+            ...(typeof entry.path === "string" && entry.path.length > 0 ? { path: entry.path } : {}),
             tokens: entry.tokens,
           }]
         : [];

@@ -106,7 +106,7 @@ export interface RuntimeContextUsage {
   /** Optional detail rows of the breakdown. */
   readonly memoryFiles?: readonly { readonly path: string; readonly tokens: number }[];
   readonly mcpTools?: readonly { readonly name: string; readonly server?: string; readonly tokens: number }[];
-  readonly skills?: readonly { readonly name: string; readonly tokens: number; readonly source?: string; readonly plugin?: string }[];
+  readonly skills?: readonly { readonly name: string; readonly tokens: number; readonly source?: string; readonly plugin?: string; readonly pluginId?: string; readonly path?: string }[];
 }
 /** A subagent the session can delegate to. */
 export interface RuntimeAgent {

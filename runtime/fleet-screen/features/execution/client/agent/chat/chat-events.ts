@@ -9,6 +9,12 @@
 import { normalizeComposerQuote, type ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { ConsoleActionInput } from "@fleet-console/protocol/features/execution/shared/control";
+import {
+  CONTEXT_ROW_ORIGIN_KINDS,
+  CONTEXT_ROW_ORIGINS,
+  type ContextRowOrigin,
+  type ContextRowOriginKind,
+} from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
 /** 쓰기 계열 도구가 남긴 파일 변경 — 서버가 도구 입력에서 접어 보낸다. */
 export interface AgentChatChange {
@@ -121,6 +127,12 @@ export interface AgentChatContextSlice {
   readonly source?: string;
   /** 플러그인 스킬의 플러그인 이름. */
   readonly plugin?: string;
+  /** 서버가 판별한 출처 축(원시 경로 미포함). */
+  readonly origin?: ContextRowOrigin;
+  /** 홈·프로젝트 출처 안의 세부 갈래. */
+  readonly originKind?: ContextRowOriginKind;
+  /** 사람이 읽는 묶음 표시명. */
+  readonly groupLabel?: string;
 }
 
 export type AgentChatStreamEvent =
@@ -665,7 +677,16 @@ function readChange(value: unknown): AgentChatChange | null {
 function readContextSlices(value: unknown): readonly AgentChatContextSlice[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((row: unknown) => {
-    const slice = row as { readonly name?: unknown; readonly tokens?: unknown; readonly server?: unknown; readonly source?: unknown; readonly plugin?: unknown };
+    const slice = row as {
+      readonly name?: unknown;
+      readonly tokens?: unknown;
+      readonly server?: unknown;
+      readonly source?: unknown;
+      readonly plugin?: unknown;
+      readonly origin?: unknown;
+      readonly originKind?: unknown;
+      readonly groupLabel?: unknown;
+    };
     return typeof slice?.name === "string" && slice.name.length > 0 && typeof slice.tokens === "number"
       ? [{
           name: slice.name,
@@ -673,6 +694,9 @@ function readContextSlices(value: unknown): readonly AgentChatContextSlice[] {
           ...(typeof slice.server === "string" && slice.server.length > 0 ? { server: slice.server } : {}),
           ...(typeof slice.source === "string" && slice.source.length > 0 ? { source: slice.source } : {}),
           ...(typeof slice.plugin === "string" && slice.plugin.length > 0 ? { plugin: slice.plugin } : {}),
+          ...(typeof slice.origin === "string" && CONTEXT_ROW_ORIGINS.has(slice.origin) ? { origin: slice.origin as ContextRowOrigin } : {}),
+          ...(typeof slice.originKind === "string" && CONTEXT_ROW_ORIGIN_KINDS.has(slice.originKind) ? { originKind: slice.originKind as ContextRowOriginKind } : {}),
+          ...(typeof slice.groupLabel === "string" && slice.groupLabel.length > 0 ? { groupLabel: slice.groupLabel } : {}),
         }]
       : [];
   });
