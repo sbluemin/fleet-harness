@@ -609,11 +609,13 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
   });
 
   // Restored after screen-web hand-overs 13-14 (per-server `core:sse` retention and
-  // transitional active-server resubscription):
+  // active-server resubscription; since hand-over 16 the server-bucket accessor replaces the
+  // removed transitional runtime):
   // - `/api/v1/objectives/events` is owned per-server via `ServerStore.retain("core:sse")` and
   //   stays open on departed servers across switches (1-stream-per-connection budget).
-  // - `/api/v1/agent/events` follows the active server via `subscribeTransitionalServer`, opens on
-  //   the target server on A -> B, and is open again on A after B -> A.
+  // - `/api/v1/agent/events` follows the active server via `subscribeActiveServer`
+  //   (`runtime/fleet-screen/core/client/src/runtime/server-bucket.ts`), opens on the target
+  //   server on A -> B, and is open again on A after B -> A.
   it("keeps fleet-screen's per-server /api/v1/objectives/events open across switches and reopens /api/v1/agent/events across A -> B -> A", async () => {
     const records: BridgeConnectionRecord[] = [
       { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
