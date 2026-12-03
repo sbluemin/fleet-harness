@@ -7,11 +7,11 @@ import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendRows } from "./spend-section.js";
 import type { QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { beginLogin, creditBalanceText, expiredMessageKey, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, meterSeverity, needsConsoleLogin, useLoginCodeField, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
+import { beginLogin, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedManualProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_MANUAL_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, meterSeverity, needsConsoleLogin, useLoginCodeField, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
 import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
-import type { LoginProvider, ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isManualQuotaProvider, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import "./mobile.css";
-import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
+import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
 import { QUOTA_USAGE_SECTION_ID } from "./section-id.js";
 import { summaryLines } from "./toolbar-summary.js";
 
@@ -29,7 +29,7 @@ function UsageBody() {
 function UsageList({ api }: { readonly api: ClientApiCapability }) {
   const locale: ConsoleLocale = document.documentElement.lang === "ko" ? "ko" : "en";
   const t = getT(locale, true);
-  const { data, now, requestError, connect, logout, saveBudget } = useQuotaData(api);
+  const { data, now, requestError, connect, logout, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData(api);
   const { providerOrder } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   if (requestError && data === null) return <p className="quota-m-note">{t(requestError)}</p>;
   if (data === null) return <p className="quota-m-note" role="status">{t("quota.loading.title")}</p>;
@@ -37,14 +37,20 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
     <div className="quota-m">
       {requestError ? <p className="quota-m-note" role="alert">{t(requestError)}</p> : null}
       {providerOrder.map((id) => {
-        const provider = data.providers[id] ?? UNREPORTED_PROVIDER;
+        const manual = isManualQuotaProvider(id);
+        const provider = providerDtoOf(data, id) ?? (manual ? UNQUERIED_MANUAL_PROVIDER : UNREPORTED_PROVIDER);
         const name = providerName(id, true);
-        const readable = provider.status === "ok" || provider.status === "stale";
+        const readable = hasReadableWindows(id, provider);
+        const unqueried = isUnqueriedManualProvider(id, provider);
         const login = needsConsoleLogin(id, provider.status);
         const windows = readable ? provider.windows ?? [] : [];
         return (
           <section className="quota-m-provider" key={id} data-provider={id}>
-            <h3 className="quota-m-head">{name}{provider.plan ? <small>{displayPlanName(id, provider.plan)}</small> : null}</h3>
+            <h3 className="quota-m-head">
+              {name}
+              {provider.plan ? <small>{displayPlanName(id, provider.plan)}</small> : null}
+              {manual && provider.fetchedAt !== undefined ? <small>{formatUpdatedAgo(provider.fetchedAt, now, t)}</small> : null}
+            </h3>
             <div className="quota-m-group">
               {needsConsoleLogin(id, provider.status) ? <LoginRows api={api} provider={id} expired={provider.status === "expired"} now={now} locale={locale} t={t} logout={logout} disconnect={() => connect("claude", false)} /> : null}
               {readable && isSpendProvider(id) && provider.spend !== undefined ? (
@@ -83,10 +89,40 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
                   </span>
                 </div>
               ) : null}
-              {!readable && !login ? (
+              {manual && antigravityRefreshing && !readable ? (
+                <div className="quota-m-row" role="status">
+                  <span className="quota-m-copy">{t("quota.antigravity.loading")}</span>
+                </div>
+              ) : unqueried ? (
+                <div className="quota-m-row">
+                  <span className="quota-m-copy">{t("quota.antigravity.unqueried")}</span>
+                </div>
+              ) : null}
+              {manual && readable && provider.status === "error" && provider.fetchedAt !== undefined ? (
+                <div className="quota-m-row">
+                  <span className="quota-m-copy">{t("quota.antigravity.errorCached", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
+                </div>
+              ) : manual && readable && provider.status === "stale" ? (
+                <div className="quota-m-row">
+                  <span className="quota-m-copy">{t("quota.stale", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
+                </div>
+              ) : !readable && !login && !unqueried && !(manual && antigravityRefreshing) ? (
                 <div className="quota-m-row">
                   <span className="quota-m-copy">{statusLine(id, provider.status, t)}</span>
                 </div>
+              ) : null}
+              {manual ? (
+                <button
+                  type="button"
+                  className="quota-m-row quota-m-action"
+                  disabled={antigravityRefreshing}
+                  aria-busy={antigravityRefreshing || undefined}
+                  onClick={refreshAntigravity}
+                >
+                  <span className="quota-m-copy">
+                    {t(antigravityRefreshing ? "quota.antigravity.refreshing" : "quota.refresh")}
+                  </span>
+                </button>
               ) : null}
             </div>
           </section>
@@ -248,9 +284,9 @@ function summary(locale: ConsoleLocale): string | null {
   if (data === null) return null;
   const t = getT(locale, true);
   for (const id of getQuotaToolbarSetting().providerOrder) {
-    const provider = data.providers[id];
-    if (provider === undefined || (provider.status !== "ok" && provider.status !== "stale")) continue;
-    const line = summaryLines(provider.windows ?? [])[0];
+    const provider = providerDtoOf(data, id);
+    if (!hasReadableWindows(id, provider)) continue;
+    const line = summaryLines(provider?.windows ?? [])[0];
     if (line !== undefined) return `${mobileWindowLabel(line, t)} ${t("quota.meter.used", { pct: line.usedPercent })}`;
   }
   return null;

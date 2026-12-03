@@ -22,9 +22,8 @@ import type { ComposerTopEntryContext } from "../../workspace/shared/surface-con
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isManualQuotaProvider, sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
-import type { LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import { blockMessage, formatSpendUsd, isSpendProvider, spendSeverity } from "./spend-section.js";
 import {
@@ -32,6 +31,9 @@ import {
   elapsed,
   elapsedMarkPercent,
   formatCountdown,
+  formatUpdatedAgo,
+  hasReadableWindows,
+  isUnqueriedManualProvider,
   meterSeverity,
   mostUrgentWindow,
   NO_SUBSCRIPTION_KEY,
@@ -41,18 +43,12 @@ import {
   riskNote,
   windowLabel,
 } from "./quota-panel.js";
-import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
+import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
 
 /** 컴포저 오른쪽 위의 사용량 요약. 평상시에는 공급자 글리프를 정밀 원형 링으로 감싸 공간을 줄이고,
  * 경고·위험 압박에 들어간 공급자만 캡슐 안에 2층 퍼센트를 상시 표출한다. 호버 시 공유 글라이딩 카드로
  * 전 창·리셋·지출을, 클릭 시 전체 사용 한도 팝업을 연다. */
-
-/**
- * 사용 한도를 읽지 않는 공급자. 아이콘은 다른 링과 같이 서되 수치 자리에 '?'를 두고, 겨누면 한 줄로 까닭을 말한다.
- * 한도 조회 경로가 없으므로 사용자 표시 설정·순서·팝오버와 엮지 않는다.
- */
-const UNSUPPORTED_QUOTA_PROVIDERS = [{ id: "antigravity", name: "Antigravity" }] as const;
 
 /** Claude의 세션 창(5시간) — 기간을 싣지 않은 세션 창을 짧은 쪽에 세우는 기준. */
 const SESSION_FALLBACK_MS = 5 * 3_600_000;
@@ -109,10 +105,10 @@ interface RingPresentation {
   readonly elevated: boolean;
 }
 
-function readableWindows(provider: ProviderDto | undefined): readonly QuotaWindow[] {
-  if (provider === undefined || (provider.status !== "ok" && provider.status !== "stale")) return [];
+function readableWindows(id: ProviderId, provider: ProviderDto | undefined): readonly QuotaWindow[] {
+  if (!hasReadableWindows(id, provider)) return [];
   // 집계 창은 형제 풀의 합이다 — 풀이 있으면 그 풀들이 공급자를 대변한다.
-  const windows = provider.windows ?? [];
+  const windows = provider?.windows ?? [];
   const pools = windows.filter((window) => window.isAggregate !== true);
   return pools.length > 0 ? pools : windows;
 }
@@ -126,8 +122,9 @@ export function toolbarReadings(
   return sanitizeProviderOrder(order)
     .filter((id) => shown.includes(id))
     .map((id) => {
-      const lines = summaryLines(readableWindows(data?.providers[id]));
-      const spendPercent = lines.length === 0 ? data?.providers[id]?.spend?.usedPercent : undefined;
+      const provider = providerDtoOf(data, id);
+      const lines = summaryLines(readableWindows(id, provider));
+      const spendPercent = lines.length === 0 ? provider?.spend?.usedPercent : undefined;
       return { id, lines, ...(spendPercent !== undefined ? { spendPercent } : {}) };
     });
 }
@@ -181,11 +178,11 @@ function ringPresentationOf(
   reading: QuotaToolbarReading,
   data: QuotaSummaryDto | null,
 ): RingPresentation {
-  const provider = data?.providers[reading.id];
+  const provider = providerDtoOf(data, reading.id);
   const loading = data === null;
   const status = provider?.status;
-  const readable = !loading && (status === "ok" || status === "stale");
-  const windows = readable ? readableWindows(provider) : [];
+  const readable = !loading && hasReadableWindows(reading.id, provider);
+  const windows = readable ? readableWindows(reading.id, provider) : [];
   const primary = mostUrgentWindow(windows);
 
   const percent = primary !== null
@@ -203,7 +200,7 @@ function ringPresentationOf(
     windows,
     loading,
     disconnected: !loading && !readable,
-    stale: !loading && status === "stale",
+    stale: !loading && readable && status !== "ok",
     exhausted: readable && percent !== null && percent >= 100,
     percent,
     severity,
@@ -227,6 +224,9 @@ function readingAriaLabel(
 ): string {
   const name = providerName(reading.id, mobile);
   if (data === null) return `${name} · ${t("quota.toolbar.empty")}`;
+  if (isUnqueriedManualProvider(reading.id, providerDtoOf(data, reading.id))) {
+    return `${name} · ${t("quota.toolbar.antigravity.unqueried")}`;
+  }
   const windowsText = reading.lines.length === 0
     ? (reading.spendPercent !== undefined
       ? t("quota.gemini.budget.used", { pct: Math.round(reading.spendPercent) })
@@ -294,9 +294,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
 
   const popoverId = useId();
   const hoverCardId = useId();
-  const unsupportedTipId = useId();
-  /** 한도를 읽지 않는 공급자의 칸을 겨눈 동안의 앵커. 그 칸의 설명 카드는 사용량 카드와 따로 뜬다. */
-  const [unsupportedTip, setUnsupportedTip] = useState<{ readonly id: LaunchProviderGlyphId; readonly name: string; readonly anchor: HTMLElement } | null>(null);
 
   const clearHoverTimers = useCallback(() => {
     if (showTimerRef.current !== null) {
@@ -543,46 +540,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
               </button>
             );
           })}
-          {UNSUPPORTED_QUOTA_PROVIDERS.map(({ id, name }) => {
-            const note = t("quota.toolbar.unsupported", { provider: name });
-            return (
-              <span
-                key={id}
-                className="quota-toolbar-summary__ring quota-toolbar-summary__ring--unsupported"
-                data-provider={id}
-                role="img"
-                aria-label={note}
-                aria-describedby={unsupportedTip?.id === id ? unsupportedTipId : undefined}
-                tabIndex={0}
-                onPointerEnter={(event) => {
-                  if (event.pointerType === "touch") return;
-                  hideHover(true);
-                  setUnsupportedTip({ id, name, anchor: event.currentTarget });
-                }}
-                onPointerLeave={() => setUnsupportedTip(null)}
-                onFocus={(event) => {
-                  if (!event.currentTarget.matches(":focus-visible")) return;
-                  hideHover(true);
-                  setUnsupportedTip({ id, name, anchor: event.currentTarget });
-                }}
-                onBlur={() => setUnsupportedTip(null)}
-              >
-                <span className="quota-toolbar-summary__dial" aria-hidden="true">
-                  <svg className="quota-toolbar-summary__svg" viewBox="0 0 24 24">
-                    <circle className="quota-toolbar-summary__track quota-toolbar-summary__track--dotted" cx="12" cy="12" r={RING_RADIUS} strokeWidth="1.6" />
-                  </svg>
-                  <span className={`quota-toolbar-summary__glyph quota-provider__mark quota-provider__mark--${id}`}>
-                    {providerGlyph(id)}
-                  </span>
-                </span>
-                <span className="quota-toolbar-summary__pill-slot" aria-hidden="true">
-                  <span className="quota-toolbar-summary__pill-lines">
-                    <span className="quota-toolbar-summary__pct quota-toolbar-summary__pct--normal">?</span>
-                  </span>
-                </span>
-              </span>
-            );
-          })}
           {inCapsule ? (
             <button
               type="button"
@@ -611,15 +568,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           t={t}
         />
       ) : null}
-      {!open && unsupportedTip !== null ? (
-        <UnsupportedQuotaTip
-          id={unsupportedTipId}
-          anchor={unsupportedTip.anchor}
-          providerId={unsupportedTip.id}
-          name={unsupportedTip.name}
-          note={t("quota.hover.unsupported")}
-        />
-      ) : null}
       {open ? (
         <QuotaPopover
           id={popoverId}
@@ -640,68 +588,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
         />
       ) : null}
     </>
-  );
-}
-
-/** 한도를 읽지 않는 공급자의 설명 카드 — 사용량 카드와 같은 면·자리 규칙으로, 머리 줄과 한 줄 설명만 싣는다. */
-function UnsupportedQuotaTip({ id, anchor, providerId, name, note }: {
-  readonly id: string;
-  readonly anchor: HTMLElement;
-  readonly providerId: LaunchProviderGlyphId;
-  readonly name: string;
-  readonly note: string;
-}) {
-  const cardRef = useRef<HTMLDivElement | null>(null);
-  const [entered, setEntered] = useState(false);
-  const [placement, setPlacement] = useState<"above" | "below">("above");
-
-  useLayoutEffect(() => {
-    const element = cardRef.current;
-    const win = getOwnerWindow(element) ?? getOwnerWindow(anchor);
-    if (element === null || !win || !anchor.isConnected) return;
-    const area = getConsoleAreaRect(win);
-    const origin = getFixedOrigin(element);
-    const rect = anchor.getBoundingClientRect();
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const center = rect.left + rect.width / 2;
-    const winLeft = Math.max(area.left + VIEWPORT_MARGIN, Math.min(center - width / 2, area.right - width - VIEWPORT_MARGIN));
-    const aboveTop = rect.top - HOVER_GAP - height;
-    const below = aboveTop < area.top + VIEWPORT_MARGIN;
-    const winTop = below ? Math.min(rect.bottom + HOVER_GAP, area.bottom - height - VIEWPORT_MARGIN) : aboveTop;
-    const arrowX = Math.max(HOVER_ARROW_INSET, Math.min(center - winLeft, width - HOVER_ARROW_INSET));
-    element.style.setProperty("--quota-hover-x", `${Math.round(winLeft - origin.x)}px`);
-    element.style.setProperty("--quota-hover-y", `${Math.round(winTop - origin.y)}px`);
-    element.style.setProperty("--quota-hover-arrow-x", `${Math.round(arrowX)}px`);
-    setPlacement(below ? "below" : "above");
-  }, [anchor]);
-
-  // 첫 등장은 (0,0)에서 날아오지 않도록 위치를 잡은 다음 프레임에 떠오른다.
-  useEffect(() => {
-    const win = getOwnerWindow(anchor);
-    if (!win) { setEntered(true); return undefined; }
-    const frame = win.requestAnimationFrame(() => setEntered(true));
-    return () => win.cancelAnimationFrame(frame);
-  }, [anchor]);
-
-  return (
-    <PopupPortal open mode="passive">
-      <div
-        ref={cardRef}
-        id={id}
-        role="tooltip"
-        data-placement={placement}
-        className={`quota-hover-card${entered ? " is-visible" : ""}`}
-      >
-        <div className="quota-hover-card__head">
-          <span className={`quota-hover-card__mark quota-provider__mark quota-provider__mark--${providerId}`}>
-            {providerGlyph(providerId)}
-          </span>
-          <strong className="quota-hover-card__name">{name}</strong>
-        </div>
-        <p className="quota-hover-card__status">{note}</p>
-      </div>
-    </PopupPortal>
   );
 }
 
@@ -733,10 +619,17 @@ function QuotaHoverCard({
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [entered, setEntered] = useState(false);
   const [placement, setPlacement] = useState<"above" | "below">("above");
-  const now = Date.now();
+  const [now, setNow] = useState(Date.now());
   const ring = ringPresentationOf(reading, data);
   const provider = ring.provider;
   const name = providerName(reading.id, mobile);
+  const manual = isManualQuotaProvider(reading.id);
+
+  useEffect(() => {
+    setNow(Date.now());
+    const ticker = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(ticker);
+  }, [reading.id, provider?.fetchedAt]);
 
   useLayoutEffect(() => {
     const element = cardRef.current;
@@ -775,6 +668,7 @@ function QuotaHoverCard({
 
   const statusNote = (): string => {
     if (ring.loading) return t("quota.hover.loading");
+    if (isUnqueriedManualProvider(reading.id, provider)) return t("quota.hover.antigravity.unqueried");
     switch (provider?.status) {
       case "expired": return t("quota.hover.expired");
       case "no_subscription": return t(NO_SUBSCRIPTION_KEY[reading.id]);
@@ -889,9 +783,17 @@ function QuotaHoverCard({
             </p>
           ) : null}
 
-          {ring.stale ? (
+          {manual && provider?.status === "error" && provider.fetchedAt !== undefined ? (
+            <p className="quota-hover-card__notice quota-hover-card__notice--error">
+              {t("quota.hover.antigravity.errorCached", { t: elapsed(provider.fetchedAt, now) })}
+            </p>
+          ) : ring.stale ? (
             <p className="quota-hover-card__notice quota-hover-card__notice--stale">
               {t("quota.hover.stale", { t: elapsed(provider?.fetchedAt, now) })}
+            </p>
+          ) : manual && provider?.fetchedAt !== undefined ? (
+            <p className="quota-hover-card__status">
+              {formatUpdatedAgo(provider.fetchedAt, now, t)}
             </p>
           ) : null}
         </div>

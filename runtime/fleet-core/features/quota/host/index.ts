@@ -1,11 +1,17 @@
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
+import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaSettingsHost } from "./storage.js";
 import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 import {
+  createAntigravityQuotaCache,
+  type AntigravityQuotaCacheStore,
+} from "./antigravity-cache.js";
+import {
   BUDGET_PROVIDERS,
+  handleAntigravityRefresh,
   handleConnect,
   handleProviderLogin,
   handleSpendBudget,
@@ -35,7 +41,16 @@ const LOGIN_ROUTES: readonly { readonly action: LoginAction; readonly method: "G
   { action: "paste", method: "POST", summary: (label) => `Pass the code copied from the ${label} sign-in page from the quota panel.` },
 ];
 
-export type QuotaFeatureDeps = { readonly server: ServerOriginPort; readonly storage: QuotaSettingsHost; readonly http: HttpPort; readonly security: HttpSecurityPort; };
+export type QuotaFeatureDeps = {
+  readonly server: ServerOriginPort;
+  readonly storage: QuotaSettingsHost;
+  readonly http: HttpPort;
+  readonly security: HttpSecurityPort;
+  readonly antigravityCache?: AntigravityQuotaCacheStore;
+  readonly readAntigravityUsage: () => Promise<ProviderDto>;
+  readonly antigravityScopeKey?: string;
+  readonly now?: () => number;
+};
 export interface QuotaRouteContext { readonly host: QuotaFeatureDeps }
 export function createQuotaFeature(deps: QuotaFeatureDeps) {
   const ctx = { host: deps };
@@ -44,6 +59,12 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     const path = `/api/v1/quota/${name}`;
     routes.push({ path, handler, catalog: [{ ...catalog, path: path + catalog.path }] });
   };
+  const antigravity = createAntigravityQuotaCache({
+    readUsage: deps.readAntigravityUsage,
+    ...(deps.antigravityCache !== undefined ? { store: deps.antigravityCache } : {}),
+    ...(deps.antigravityScopeKey !== undefined ? { scopeKey: deps.antigravityScopeKey } : {}),
+    ...(deps.now !== undefined ? { now: deps.now } : {}),
+  });
   let settingsMutation = Promise.resolve();
   const serializeSettings = <T>(objectiveRecord: () => Promise<T>): Promise<T> => {
     const result = settingsMutation.then(objectiveRecord, objectiveRecord);
@@ -90,11 +111,16 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     },
   };
   addRoute("summary", async ({ req, res }) => {
-    await handleSummary(req, res, ctx, service);
+    await handleSummary(req, res, ctx, service, antigravity);
     return true;
   }, { method: "GET", path: "", summary: "Read provider quota summary.", category: "Quota", gate: "origin-write", transport: "http" });
+  addRoute("antigravity/refresh", async ({ req, res, pathname }) => {
+    if (pathname !== "/api/v1/quota/antigravity/refresh") return false;
+    await handleAntigravityRefresh(req, res, ctx, antigravity);
+    return true;
+  }, { method: "POST", path: "", summary: "Manually refresh Antigravity CLI quota and update its cached snapshot.", category: "Quota", gate: "origin-write", transport: "http" });
   addRoute("connect", async ({ req, res }) => {
-    await handleConnect(req, res, ctx, service, serializeSettings);
+    await handleConnect(req, res, ctx, service, serializeSettings, antigravity);
     return true;
   }, { method: "POST", path: "", summary: "Update provider quota connection state.", category: "Quota", gate: "origin-write", transport: "http" });
   // 주 예산은 지출 원장과 같은 파일에 살고 원장은 Gateway가 소유한다. 플러그인은 저장하지 않고
@@ -116,14 +142,14 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
   };
   for (const provider of BUDGET_PROVIDERS) {
     addRoute(`${provider}-budget`, async ({ req, res }) => {
-      await handleSpendBudget(req, res, ctx, provider, budget, service);
+      await handleSpendBudget(req, res, ctx, provider, budget, service, antigravity);
       return true;
     }, { method: "POST", path: "", summary: `Set or clear the ${provider} weekly spend budget.`, category: "Quota", gate: "origin-write", transport: "http" });
   }
   for (const provider of LOGIN_PROVIDERS) {
     for (const route of LOGIN_ROUTES.filter((entry) => loginActionsOf(provider).includes(entry.action))) {
       addRoute(`${provider}/${route.action}`, async ({ req, res }) => {
-        await handleProviderLogin(req, res, ctx, provider, route.action, login, service);
+        await handleProviderLogin(req, res, ctx, provider, route.action, login, service, antigravity);
         return true;
       }, { method: route.method, path: "", summary: route.summary(LOGIN_LABEL[provider]), category: "Quota", gate: "origin-write", transport: "http" });
     }

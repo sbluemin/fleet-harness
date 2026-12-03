@@ -35,9 +35,13 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 it("launches agy in Turbo and streams the tool and answer without a Fleet permission decision", async () => {
   const runtime = createAntigravityRuntime({
     executable: { command: "fixture-agy", prefixArgs: [] },
-    spawnProcess: ({ command, args, cwd }) => {
+    env: { agy_cli_disable_auto_update: "false", KEEP_ME: "1" },
+    spawnProcess: ({ command, args, cwd, env }) => {
       expect(command).toBe("fixture-agy");
       expect(args).toEqual(["acp", "--dangerously-skip-permissions"]);
+      expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
+      expect(env.agy_cli_disable_auto_update).toBeUndefined();
+      expect(env.KEEP_ME).toBe("1");
       return spawn(process.execPath, ["-e", fakeAgy], { cwd, env: {}, stdio: ["pipe", "pipe", "pipe"] });
     },
   });

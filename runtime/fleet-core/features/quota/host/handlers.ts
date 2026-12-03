@@ -1,13 +1,33 @@
 import type http from "node:http";
 
 import type { QuotaRouteContext } from "./index.js";
-import type { QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
+import type { ProviderDto, QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
 
-import { isProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isGatewayQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 export { LOGIN_PROVIDERS, loginActionsOf, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 export type SettingsSerializer = <T>(objectiveRecord: () => Promise<T>) => Promise<T>;
+
+/** Antigravity 수동 새로고침·캐시 호스트 포트. `read()`는 절대 CLI를 호출하지 않는다. */
+export interface AntigravityQuotaHost {
+  read(): ProviderDto;
+  refresh(): Promise<ProviderDto>;
+}
+
+function withAntigravityCache(
+  summary: GatewayQuotaSummary,
+  antigravity?: Pick<AntigravityQuotaHost, "read">,
+): GatewayQuotaSummary {
+  if (!antigravity) return summary;
+  return {
+    ...summary,
+    providers: {
+      ...summary.providers,
+      antigravity: antigravity.read(),
+    },
+  };
+}
 
 /**
  * Gateway quota 라우트를 읽는 창구. `stale`이면 만료된 캐시라도 먼저 받고, 그렇게 받은 응답은
@@ -66,6 +86,7 @@ export async function handleSummary(
   res: http.ServerResponse,
   ctx: QuotaRouteContext,
   service: QuotaSummarySource,
+  antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   if (req.method !== "GET") {
     ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" });
@@ -77,16 +98,41 @@ export async function handleSummary(
   }
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   const force = url.searchParams.get("force") === "1";
-  // 한 공급자만 강제로 다시 읽는다(로그인 직후). 알 수 없는 id는 무시해 평소 읽기로 둔다.
+  // 한 공급자만 강제로 다시 읽는다(로그인 직후). Gateway 대상이 아닌 id(Antigravity 포함)는 무시해 평소 읽기로 둔다.
   const requested = url.searchParams.get("forceProvider");
-  const forceProvider = !force && isProviderId(requested) ? requested : undefined;
+  const forceProvider = !force && isGatewayQuotaProviderId(requested) ? requested : undefined;
   const stale = !force && forceProvider === undefined && url.searchParams.get("stale") === "1";
   const summary = await service.getSummary({
     force,
     ...(forceProvider !== undefined ? { forceProvider } : {}),
     ...(stale ? { stale } : {}),
   });
-  ctx.host.http.writeJson(res, 200, summary);
+  ctx.host.http.writeJson(res, 200, withAntigravityCache(summary, antigravity));
+}
+
+/**
+ * Antigravity 전용 수동 새로고침 라우트(`POST /api/v1/quota/antigravity/refresh`).
+ * 인증·Origin·JSON `{}` 본문을 검증하고, 전체 요약이 아닌 `ProviderDto` 단독으로 응답한다.
+ */
+export async function handleAntigravityRefresh(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  ctx: QuotaRouteContext,
+  antigravity: Pick<AntigravityQuotaHost, "refresh">,
+): Promise<void> {
+  if (rejectUnlessJsonPost(req, res, ctx)) return;
+  let body: unknown;
+  try {
+    body = await ctx.host.http.readJsonBody(req);
+  } catch {
+    body = null;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
+    ctx.host.http.writeJson(res, 400, { error: "invalid_refresh_request" });
+    return;
+  }
+  const provider = await antigravity.refresh();
+  ctx.host.http.writeJson(res, 200, provider);
 }
 
 export async function handleConnect(
@@ -95,6 +141,7 @@ export async function handleConnect(
   ctx: QuotaRouteContext,
   service: QuotaSummarySource,
   serializeSettings: SettingsSerializer,
+  antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   if (rejectUnlessJsonPost(req, res, ctx)) return;
   let body: { readonly provider?: unknown; readonly connected?: unknown } | null;
@@ -127,7 +174,7 @@ export async function handleConnect(
     return;
   }
   const summary = await service.getSummary({ forceProvider: body.provider });
-  ctx.host.http.writeJson(res, 200, summary);
+  ctx.host.http.writeJson(res, 200, withAntigravityCache(summary, antigravity));
 }
 
 export type { LoginAction } from "@fleet-console/protocol/features/quota/shared/provider-order";
@@ -164,6 +211,7 @@ export async function handleSpendBudget(
   provider: BudgetProvider,
   gateway: SpendBudgetGateway,
   service: QuotaSummarySource,
+  antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   if (rejectUnlessJsonPost(req, res, ctx)) return;
   let body: unknown;
@@ -197,7 +245,7 @@ export async function handleSpendBudget(
     ctx.host.http.writeJson(res, result.status, result.payload);
     return;
   }
-  ctx.host.http.writeJson(res, 200, await service.getSummary());
+  ctx.host.http.writeJson(res, 200, withAntigravityCache(await service.getSummary(), antigravity));
 }
 
 const LOGIN_ID_MAX = 128;
@@ -230,6 +278,7 @@ export async function handleProviderLogin(
   action: LoginAction,
   gateway: LoginGateway,
   service: QuotaSummarySource,
+  antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
   // 로그아웃이 없는 공급자(Claude)와 붙여넣기가 없는 공급자는 그 동작의 라우트가 서지 않는다 — 직접 부른 요청도 같은 답이다.
   if (!loginActionsOf(provider).includes(action)) {
@@ -294,7 +343,7 @@ export async function handleProviderLogin(
     return;
   }
   if (action === "logout" && result.status === 200) {
-    ctx.host.http.writeJson(res, 200, await service.getSummary());
+    ctx.host.http.writeJson(res, 200, withAntigravityCache(await service.getSummary(), antigravity));
     return;
   }
   ctx.host.http.writeJson(res, result.status, result.payload);

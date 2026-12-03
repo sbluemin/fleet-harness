@@ -329,6 +329,14 @@
   letter-spacing: 0.08em;
 }
 
+.quota-provider__when {
+  flex: none;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+}
+
 .quota-disconnect {
   padding: 2px 4px;
   border: 0;
@@ -342,6 +350,11 @@
 .quota-disconnect:hover,
 .quota-disconnect:focus-visible {
   color: var(--brass-ink);
+}
+
+.quota-disconnect:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* 심각도는 이 채널 하나로만 흐른다 — 채움과 예측 빗금이 각자 색을 집으면
@@ -1041,17 +1054,6 @@
     opacity var(--duration-fast) var(--ease-glide);
 }
 
-/* 한도를 읽지 않는 공급자 — 수치 자리에 '?'가 늘 선다. 누를 것이 없으니 손가락 커서도 탄성도 없다. */
-.quota-toolbar-summary__ring--unsupported {
-  padding: 0 5px 0 1px;
-  cursor: default;
-}
-
-.quota-toolbar-summary__ring--unsupported:active {
-  transform: none;
-}
-
-.quota-toolbar-summary__ring--unsupported .quota-toolbar-summary__pill-slot,
 .quota-toolbar-summary__ring--elevated .quota-toolbar-summary__pill-slot {
   grid-template-columns: 1fr;
   margin-left: 3.5px;

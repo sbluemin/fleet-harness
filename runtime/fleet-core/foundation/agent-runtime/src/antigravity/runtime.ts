@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { RuntimeError, type RuntimeCapabilities, type RuntimeOpenRequest, type RuntimePort, type RuntimeSession } from "../canonical/index.js";
 import type { AgyExecutable } from "./locate.js";
-import { startAgyProcess, type AgyProcess, type AgyProcessSpawner } from "./process.js";
+import { startAgyProcess, withAgyAutoUpdateDisabled, type AgyProcess, type AgyProcessSpawner } from "./process.js";
 import { AgySession, asFailure, invalid } from "./session.js";
 
 export interface AntigravityRuntimeOptions {
@@ -51,7 +51,8 @@ export function createAntigravityRuntime(options: AntigravityRuntimeOptions): Ru
             ...(options.geminiDir ? ["--gemini-dir", options.geminiDir] : []),
             ...(options.mainAgent ? ["--agent", options.mainAgent, "--process-per-session"] : [])],
           cwd: request.cwd,
-          env: options.env ?? process.env,
+          // Suppress agy's detached background auto-updater while Fleet runs headless ACP sessions.
+          env: withAgyAutoUpdateDisabled(options.env ?? process.env),
         });
       } catch {
         throw new RuntimeError("failed", "The installed agy could not be started.");

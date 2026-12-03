@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { withAgyAutoUpdateDisabled } from "@fleet-console/agent-runtime/antigravity";
 import type { RuntimeMcpEndpoint } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin, ClaudeGatewayServedMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
@@ -269,7 +270,9 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
 function runAgy(deps: AntigravityInputDeps, args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Promise<{ readonly ok: boolean; readonly output: string; readonly reason: string }> {
   return new Promise((resolve) => {
     if (deps.signal?.aborted) { resolve({ ok: false, output: "", reason: "session closing" }); return; }
-    const child: ChildProcess = execFile(deps.agy.bin, [...args], withHidden({ env, cwd, encoding: "utf-8" as const, maxBuffer: 1 << 20 }));
+    // 변환 보조 실행에서도 agy 자동 업데이트 백그라운드 스폰을 차단한다.
+    const childEnv = withAgyAutoUpdateDisabled(env);
+    const child: ChildProcess = execFile(deps.agy.bin, [...args], withHidden({ env: childEnv, cwd, encoding: "utf-8" as const, maxBuffer: 1 << 20 }));
     let output = "";
     let ended: string | null = null;
     const end = (reason: string) => { if (ended) return; ended = reason; child.kill("SIGTERM"); };

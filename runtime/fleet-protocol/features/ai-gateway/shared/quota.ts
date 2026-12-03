@@ -184,6 +184,8 @@ export interface QuotaSummaryDto {
      * 구독 `claude`와 별도 항목이다.
      */
     readonly anthropic: ProviderDto;
+    /** 수동 새로고침으로만 갱신되는 Antigravity CLI 사용량. Gateway 자동 조회·라우팅 대상이 아니다. */
+    readonly antigravity?: ProviderDto;
     readonly claude: ProviderDto;
     readonly codex: ProviderDto;
     /** Gemini Developer API 키 — 플릿이 응답 토큰으로 센 이번 주 지출을 싣는다. */

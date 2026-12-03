@@ -1,0 +1,356 @@
+import crypto from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+
+import { createDurableJsonStore } from "@fleet-console/infra";
+import type {
+  ProviderDto,
+  ProviderStatus,
+  QuotaScope,
+  QuotaWindow,
+  WindowId,
+} from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+
+export const ANTIGRAVITY_CACHE_FILE_NAME = "antigravity-quota-cache.json";
+/** Gateway `MAX_WINDOWS`(8)와 맞춘 공통 버킷 상한. 초과 응답은 자르지 않고 오류로 거절한다. */
+export const ANTIGRAVITY_MAX_WINDOWS = 8;
+
+/**
+ * CLI 조회기(`antigravity-usage.ts`)와 캐시 호스트가 공유하는 고정 오류 코드 화이트리스트.
+ * 목록 밖의 임의 CLI 문자열은 정규식으로 거르지 않고 고정 오류 코드(`antigravity_refresh_failed`)로 매핑한다.
+ */
+export const ANTIGRAVITY_ERROR_CODES = [
+  "antigravity_unavailable",
+  "antigravity_unsupported_version",
+  "antigravity_login_required",
+  "antigravity_model_turn_latched",
+  "antigravity_wsl_stopped",
+  "antigravity_timeout",
+  "antigravity_invalid_response",
+  "antigravity_refresh_failed",
+] as const;
+
+export type AntigravityErrorCode = (typeof ANTIGRAVITY_ERROR_CODES)[number];
+
+/** 초기 미조회 상태 — `fetchedAt`과 `windows`가 없다. */
+export const INITIAL_ANTIGRAVITY_QUOTA: ProviderDto = Object.freeze({ status: "ok" });
+
+export interface AntigravityLastGood extends ProviderDto {
+  readonly status: "ok";
+  readonly windows: readonly QuotaWindow[];
+  readonly fetchedAt: number;
+}
+
+export interface AntigravityQuotaCacheStore {
+  read(scopeKey: string): AntigravityLastGood | undefined;
+  write(scopeKey: string, value: AntigravityLastGood): void | Promise<void>;
+}
+
+export interface AntigravityQuotaCache {
+  /** 순수 캐시 읽기. CLI를 절대 호출하지 않는다. */
+  read(): ProviderDto;
+  /** 명시적 수동 새로고침. 동시 호출은 single-flight로 한 번만 실행한다. */
+  refresh(): Promise<ProviderDto>;
+  /** 직렬화된 디스크 쓰기 큐가 비기를 기다린다. */
+  flushWrites(): Promise<void>;
+}
+
+export interface AntigravityCacheScopeDeps {
+  readonly platform?: NodeJS.Platform;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly homeDir?: string;
+}
+
+export interface AntigravityQuotaCacheDeps {
+  readonly readUsage: () => Promise<ProviderDto>;
+  readonly store?: AntigravityQuotaCacheStore;
+  readonly scopeKey?: string;
+  readonly now?: () => number;
+}
+
+const MAX_SCOPES = 8;
+const WINDOW_IDS: readonly WindowId[] = ["session", "weekly", "model", "cycle"];
+const NON_OK_STATUSES: readonly Exclude<ProviderStatus, "ok">[] = [
+  "not_connected",
+  "signed_out",
+  "expired",
+  "no_subscription",
+  "stale",
+  "error",
+];
+const ALLOWED_ERROR_CODES: ReadonlySet<string> = new Set(ANTIGRAVITY_ERROR_CODES);
+const SCOPE_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SCOPE_KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const LABEL_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._/+()-]{0,47}$/u;
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
+function isValidScopeKey(value: unknown): value is string {
+  return typeof value === "string" && SCOPE_KEY_PATTERN.test(value) && !FORBIDDEN_KEYS.has(value);
+}
+
+/**
+ * 토큰·자격 파일을 읽지 않고 실행 환경 좌표만 해시해 캐시 분리 키를 만든다.
+ * 원문 경로·사용자명·환경 변수 값은 파일과 DTO에 남기지 않는다.
+ */
+export function resolveAntigravityCacheScopeKey(deps: AntigravityCacheScopeDeps = {}): string {
+  const platform = deps.platform ?? process.platform;
+  const env = deps.env ?? process.env;
+  const homeDir = deps.homeDir ?? os.homedir();
+  const fingerprint = JSON.stringify([
+    platform,
+    env.WSL_DISTRO_NAME ?? "",
+    homeDir,
+    env.XDG_CONFIG_HOME ?? "",
+    env.APPDATA ?? "",
+    env.LOCALAPPDATA ?? "",
+    env.AGY_BIN ?? "",
+  ]);
+  return crypto.createHash("sha256").update(fingerprint).digest("hex");
+}
+
+function safeTime(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function isQuotaScope(value: unknown): value is QuotaScope {
+  if (typeof value !== "string") return false;
+  if (value === "auto") return true;
+  if (value.startsWith("model:")) return SCOPE_SLUG_PATTERN.test(value.slice("model:".length));
+  if (value.startsWith("pool:")) return SCOPE_SLUG_PATTERN.test(value.slice("pool:".length));
+  return false;
+}
+
+function sanitizeLabel(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!LABEL_PATTERN.test(trimmed)) return undefined;
+  if (/^bearer\s/i.test(trimmed) || trimmed.includes("//")) return undefined;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) return undefined;
+  if (/^[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]*$/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function sanitizeAntigravityErrorCode(value: unknown): AntigravityErrorCode | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && ALLOWED_ERROR_CODES.has(value)
+    ? value as AntigravityErrorCode
+    : "antigravity_refresh_failed";
+}
+
+/** CLI가 생산하는 쿼터 창 필드(`id`, `usedPercent`, `scope?`, `label?`, `resetsAt?`)만 엄격하게 검증한다. */
+function sanitizeWindow(value: unknown): QuotaWindow | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (!WINDOW_IDS.includes(record.id as WindowId)) return undefined;
+  if (typeof record.usedPercent !== "number" || !Number.isFinite(record.usedPercent) || record.usedPercent < 0 || record.usedPercent > 100) {
+    return undefined;
+  }
+  let scope: QuotaScope | undefined;
+  if (record.scope !== undefined) {
+    if (!isQuotaScope(record.scope)) return undefined;
+    scope = record.scope;
+  }
+  let label: string | undefined;
+  if (record.label !== undefined) {
+    label = sanitizeLabel(record.label);
+    if (label === undefined) return undefined;
+  }
+  let resetsAt: number | undefined;
+  if (record.resetsAt !== undefined) {
+    resetsAt = safeTime(record.resetsAt);
+    if (resetsAt === undefined) return undefined;
+  }
+  return {
+    id: record.id as WindowId,
+    usedPercent: record.usedPercent,
+    ...(scope !== undefined ? { scope } : {}),
+    ...(label !== undefined ? { label } : {}),
+    ...(resetsAt !== undefined ? { resetsAt } : {}),
+  };
+}
+
+/**
+ * 전체 창 목록을 부분 절단·필터링 없이 검증한다.
+ * 빈 배열, 버킷 상한(`ANTIGRAVITY_MAX_WINDOWS`) 초과, 단 하나의 잘못된 창이라도 있으면 전체를 거절한다.
+ */
+function sanitizeLastGood(value: unknown, fallbackFetchedAt?: number): AntigravityLastGood | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.status !== "ok" || !Array.isArray(record.windows)) return undefined;
+  if (record.windows.length === 0 || record.windows.length > ANTIGRAVITY_MAX_WINDOWS) return undefined;
+  const fetchedAt = record.fetchedAt === undefined ? safeTime(fallbackFetchedAt) : safeTime(record.fetchedAt);
+  if (fetchedAt === undefined) return undefined;
+  const windows: QuotaWindow[] = [];
+  for (const entry of record.windows) {
+    const window = sanitizeWindow(entry);
+    if (window === undefined) return undefined;
+    windows.push(window);
+  }
+  return { status: "ok", windows, fetchedAt };
+}
+
+interface AntigravityCacheDocument {
+  readonly version: 1;
+  readonly scopes: Readonly<Record<string, AntigravityLastGood>>;
+}
+
+function pruneScopes(scopes: Readonly<Record<string, AntigravityLastGood>>): Record<string, AntigravityLastGood> {
+  const entries = Object.entries(scopes)
+    .filter(([key]) => isValidScopeKey(key))
+    .sort((left, right) => right[1].fetchedAt - left[1].fetchedAt)
+    .slice(0, MAX_SCOPES);
+  const result: Record<string, AntigravityLastGood> = {};
+  for (const [key, value] of entries) result[key] = value;
+  return result;
+}
+
+function sanitizeDocument(value: unknown): AntigravityCacheDocument {
+  const empty: AntigravityCacheDocument = { version: 1, scopes: {} };
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return empty;
+  const root = value as Record<string, unknown>;
+  if (root.version !== 1 || typeof root.scopes !== "object" || root.scopes === null || Array.isArray(root.scopes)) {
+    return empty;
+  }
+  const scopes: Record<string, AntigravityLastGood> = {};
+  const raw = root.scopes as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (!isValidScopeKey(key)) continue;
+    const entry = sanitizeLastGood(raw[key]);
+    if (entry) scopes[key] = entry;
+  }
+  return { version: 1, scopes: pruneScopes(scopes) };
+}
+
+/**
+ * Antigravity 마지막 성공 쿼터 전용 영속 저장소.
+ * `quota.json`(연결 동의 설정)과 파일을 분리하고, 디렉터리 락 + 원자적 쓰기로 기록한다.
+ */
+export function createAntigravityQuotaCacheStore(deps: { readonly dataDir: string }): AntigravityQuotaCacheStore {
+  const filePath = path.join(deps.dataDir, ANTIGRAVITY_CACHE_FILE_NAME);
+  const store = createDurableJsonStore<AntigravityCacheDocument>({
+    filePath,
+    lockDir: `${filePath}.lock`,
+    lockOwnerFileName: "owner.json",
+    sanitize: sanitizeDocument,
+    sensitivity: "sensitive",
+    tempCleanupPrefix: `${ANTIGRAVITY_CACHE_FILE_NAME}.`,
+  });
+  return {
+    read(scopeKey) {
+      if (!isValidScopeKey(scopeKey)) return undefined;
+      const doc = store.load();
+      return Object.prototype.hasOwnProperty.call(doc.scopes, scopeKey) ? doc.scopes[scopeKey] : undefined;
+    },
+    write(scopeKey, value) {
+      if (!isValidScopeKey(scopeKey)) return;
+      const sanitized = sanitizeLastGood(value);
+      if (!sanitized) return;
+      store.update((current) => ({
+        version: 1,
+        scopes: pruneScopes({
+          ...current.scopes,
+          [scopeKey]: sanitized,
+        }),
+      }));
+    },
+  };
+}
+
+function failureDto(
+  lastSuccess: AntigravityLastGood | null,
+  status: Exclude<ProviderStatus, "ok">,
+  message?: AntigravityErrorCode,
+): ProviderDto {
+  return lastSuccess !== null
+    ? { ...lastSuccess, status, ...(message !== undefined ? { message } : {}) }
+    : { status, ...(message !== undefined ? { message } : {}) };
+}
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException && error.name === "AbortError")
+    || (error instanceof Error && error.name === "AbortError");
+}
+
+function sanitizeNonOkResult(raw: unknown, lastSuccess: AntigravityLastGood | null): ProviderDto {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return failureDto(lastSuccess, "error", "antigravity_invalid_response");
+  }
+  const record = raw as Record<string, unknown>;
+  const status = NON_OK_STATUSES.includes(record.status as Exclude<ProviderStatus, "ok">)
+    ? record.status as Exclude<ProviderStatus, "ok">
+    : "error";
+  const message = sanitizeAntigravityErrorCode(record.message);
+  return failureDto(lastSuccess, status, message);
+}
+
+export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): AntigravityQuotaCache {
+  const now = deps.now ?? Date.now;
+  const scopeKey = deps.scopeKey !== undefined && isValidScopeKey(deps.scopeKey)
+    ? deps.scopeKey
+    : resolveAntigravityCacheScopeKey();
+
+  let lastSuccess: AntigravityLastGood | null = null;
+  if (deps.store) {
+    try {
+      const restored = deps.store.read(scopeKey);
+      if (restored) lastSuccess = sanitizeLastGood(restored) ?? null;
+    } catch {
+      // 손상되었거나 읽을 수 없는 캐시 파일은 빈 상태로 시작한다.
+      lastSuccess = null;
+    }
+  }
+
+  let current: ProviderDto = lastSuccess ?? INITIAL_ANTIGRAVITY_QUOTA;
+  let inFlight: Promise<ProviderDto> | null = null;
+  let writeChain: Promise<void> = Promise.resolve();
+
+  const persistLastGood = (value: AntigravityLastGood): Promise<void> => {
+    const store = deps.store;
+    if (!store) return Promise.resolve();
+    const next = writeChain.then(async () => {
+      await store.write(scopeKey, value);
+    }).catch(() => {
+      // 디스크 쓰기가 거절되어도 메모리의 최신 성공값과 응답은 유지한다.
+    });
+    writeChain = next;
+    return next;
+  };
+
+  return {
+    read(): ProviderDto {
+      return current;
+    },
+    refresh(): Promise<ProviderDto> {
+      if (inFlight !== null) return inFlight;
+      const task = (async (): Promise<ProviderDto> => {
+        try {
+          const raw: unknown = await deps.readUsage();
+          if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).status === "ok") {
+            const success = sanitizeLastGood(raw, now());
+            if (success) {
+              lastSuccess = success;
+              current = success;
+              await persistLastGood(success);
+              return current;
+            }
+            current = failureDto(lastSuccess, "error", "antigravity_invalid_response");
+            return current;
+          }
+          current = sanitizeNonOkResult(raw, lastSuccess);
+          return current;
+        } catch (error: unknown) {
+          const code: AntigravityErrorCode = isAbortError(error) ? "antigravity_timeout" : "antigravity_refresh_failed";
+          current = failureDto(lastSuccess, "error", code);
+          return current;
+        }
+      })().finally(() => {
+        if (inFlight === task) inFlight = null;
+      });
+      inFlight = task;
+      return task;
+    },
+    flushWrites(): Promise<void> {
+      return writeChain;
+    },
+  };
+}
