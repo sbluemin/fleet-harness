@@ -181,7 +181,7 @@ export function AddHostDialog({ onClose, openerRef }: {
           <h2 className="add-host-title">{t("chrome.hosts.addTitle")}</h2>
           <button type="button" className="add-host-close" onClick={onClose} aria-label={t("common.close")}>×</button>
         </div>
-        <p className="add-host-lede">{t("chrome.hosts.addLede")}</p>
+        <p className="add-host-lede">{t(manage !== null ? "screen.addDialog.lede" : "chrome.hosts.addLede")}</p>
 
         <form
           className="add-host-field"

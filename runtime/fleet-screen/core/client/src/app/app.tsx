@@ -628,11 +628,11 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           내보내면 사용자는 더 무서운 쪽을 믿는다 — 커튼이 떠 있는 동안 배너는 침묵한다. */}
       {/* 모바일은 자동 재연결이 메우는 짧은 끊김을 말하지 않는다(`MOBILE_QUIET_MS`) — 사람이 탭하면 바로 말한다. */}
       {linkDown && mobileLayout ? (
-        mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}><ReconnectButton /></MobileConnectionBand> : null
+        mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen ? null : <ReconnectButton />}</MobileConnectionBand> : null
       ) : linkDown ? (
         <div className="console-link-banner" role="status" aria-live="polite">
           <span>{t(state.connection === "offline" ? "chrome.link.offline" : "chrome.link.reconnecting")}. {t("chrome.link.bannerDetail", { time: connectionLostTime })}</span>
-          <ReconnectButton />
+          {stopOverlayOpen ? null : <ReconnectButton />}
         </div>
       ) : null}
       <UpdateCurtain />

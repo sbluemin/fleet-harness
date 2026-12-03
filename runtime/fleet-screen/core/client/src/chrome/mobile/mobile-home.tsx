@@ -192,6 +192,16 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   useMobileHomeScrollRestore(scrollRef);
 
   const visibleAttention = attentionRows.slice(0, HOME_ATTENTION_LIMIT);
+  const otherBadgeCount = hasMultiServer
+    ? (otherAttention.urgentCount > 0 ? otherAttention.urgentCount : otherAttention.unreadCount)
+    : 0;
+  const otherBadgeUrgent = hasMultiServer && otherAttention.urgentCount > 0;
+  const otherBadgeAria = otherBadgeCount > 0
+    ? t(otherBadgeUrgent ? "screen.servers.otherServerBadge" : "screen.servers.otherServerUnread", { count: String(otherBadgeCount) })
+    : null;
+  const consoleSwitchAria = otherBadgeAria
+    ? `${t("mobile.home.consoleSwitchAria", { name: consoleName })} · ${otherBadgeAria}`
+    : t("mobile.home.consoleSwitchAria", { name: consoleName });
 
   return (
     <section ref={listRef} className="mobile-conv-list mobile-home">
@@ -202,28 +212,25 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
           data-press="r1"
           className="mobile-home-console"
           data-mobile-console-switcher=""
-          aria-label={t("mobile.home.consoleSwitchAria", { name: consoleName })}
+          aria-label={consoleSwitchAria}
           onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}
         >
           <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={28} />
           <span className="mobile-home-console-name">{consoleName}</span>
           <span className="mobile-home-console-dot" data-state={consoleDotState} aria-hidden="true" />
-          {hasMultiServer && otherAttention.urgentCount > 0 ? (
-            <span
-              className="mobile-home-console-badge is-urgent"
-              aria-label={t("screen.servers.otherServerBadge", { count: String(otherAttention.urgentCount) })}
-            >
-              {otherAttention.urgentCount}
+          {otherBadgeCount > 0 && otherBadgeAria ? (
+            <span className="mobile-home-console-switch-meta">
+              <span
+                className={`mobile-home-console-badge${otherBadgeUrgent ? " is-urgent" : ""}`}
+                aria-label={otherBadgeAria}
+              >
+                {otherBadgeCount}
+              </span>
+              <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
             </span>
-          ) : hasMultiServer && otherAttention.unreadCount > 0 ? (
-            <span
-              className="mobile-home-console-badge"
-              aria-label={t("screen.servers.attentionUnread", { count: String(otherAttention.unreadCount) })}
-            >
-              {otherAttention.unreadCount}
-            </span>
-          ) : null}
-          <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
+          ) : (
+            <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
+          )}
         </button>
         <span className="mobile-conv-gap" />
         <button
