@@ -87,7 +87,6 @@ an input to Gateway routing.
 
 Runtime state is read through direct owners:
 
-- Rendered hook assets: `runtime/fleet-core/foundation/agent-runtime/assets/hooks/`, generated into the embedded ESM manifest `EMBEDDED_AGENT_CLI_HOOK_ASSETS` in `runtime/fleet-core/foundation/agent-runtime/src/fleet/agent-cli/assets.generated.ts` via `scripts/generate-fleet-admiral-assets.mjs`, and wired by `src/agent-cli/plugin/fleet.ts`. The version stamp needs no asset — `src/agent-cli/plugin/fleet.ts` writes its response into `hooks/hooks.json`.
 - Routing inputs: the assignment route reads exposure, effort exposure, provider priority, and the quota allowance at call time (`runtime/fleet-core/features/ai-gateway/host/start.ts`), never from a session-start snapshot, so enabling or disabling a model takes effect from the next dispatch.
 - Executor/session/model state: `@fleet-console/agent-runtime`
 - MCP registry/server state: `@fleet-console/agent-runtime`
