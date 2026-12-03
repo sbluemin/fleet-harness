@@ -13,7 +13,7 @@ import { isConnectionStoppedError, type ServerStore } from "./server-store.js";
  * 예산 규칙:
  * - 미개봉·정지 서버(`closed`·`unauthorized`·`incompatible`·`connecting`)에서는 요청·SSE 열기 0건.
  * - `open` 서버에서만 `core:sse` 1스트림(`RequestGate.scheduleEventOpen` 경유) + `GET /api/v1/console-roster` 1건
- *   (`RequestGate.scheduleRequest` 뒤 부류, single-flight, SSE 이벤트 시 500ms 디바운스, 숨김 탭 보류).
+ *   (`RequestGate.scheduleRequest` 뒤 부류, single-flight, SSE 이벤트 시 앞쪽 즉시 1회 + 500ms 뒤쪽 쓰로틀, 숨김 탭 보류).
  * - 구버전 서버(`404`)는 `rosterStatus = "unsupported"`로 고정해 재시도하지 않고 SSE 승인·읽지 않음만 유지한다.
  */
 
@@ -58,6 +58,7 @@ interface ServerAttentionController {
   rosterInFlight: Promise<void> | null;
   rosterPendingAfterFlight: boolean;
   rosterDebounceTimer: ReturnType<typeof setTimeout> | null;
+  lastRosterTriggerAt: number;
   deferredUntilVisible: boolean;
   cleanups: Array<() => void>;
   start(isActive?: () => boolean): () => void;
@@ -118,11 +119,17 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
       controller.deferredUntilVisible = true;
       return;
     }
+    const elapsed = Date.now() - controller.lastRosterTriggerAt;
+    if (controller.rosterInFlight === null && controller.rosterDebounceTimer === null && elapsed >= ROSTER_DEBOUNCE_MS) {
+      controller.refreshRoster();
+      return;
+    }
     if (controller.rosterDebounceTimer !== null) return;
+    const waitMs = Math.max(0, ROSTER_DEBOUNCE_MS - elapsed);
     controller.rosterDebounceTimer = setTimeout(() => {
       controller.rosterDebounceTimer = null;
       controller.refreshRoster();
-    }, ROSTER_DEBOUNCE_MS);
+    }, waitMs);
   };
 
   const attachLiveTransport = (): void => {
@@ -226,6 +233,7 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     rosterInFlight: null,
     rosterPendingAfterFlight: false,
     rosterDebounceTimer: null,
+    lastRosterTriggerAt: 0,
     deferredUntilVisible: false,
     cleanups: [offStatus],
 
@@ -255,10 +263,12 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
     refreshRoster(): void {
       if (controller.snapshot.rosterStatus === "unsupported") return;
       if (!isServerBootAuthorized(store)) return;
+      clearDebounce();
       if (controller.rosterInFlight) {
         controller.rosterPendingAfterFlight = true;
         return;
       }
+      controller.lastRosterTriggerAt = Date.now();
       const flight = store.request(CONSOLE_ROSTER_PATH)
         .then(async (response) => {
           if (response.status === 404) {
@@ -298,6 +308,7 @@ function createServerAttentionController(store: ServerStore): ServerAttentionCon
 
     dispose(): void {
       clearDebounce();
+      controller.lastRosterTriggerAt = 0;
       for (const cleanup of controller.cleanups) {
         try { cleanup(); } catch { /* ignore */ }
       }
