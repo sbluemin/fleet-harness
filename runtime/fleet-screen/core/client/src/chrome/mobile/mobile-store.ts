@@ -6,8 +6,8 @@ import type { MobileBarAction, MobileBarMenuItem } from "../../../../../features
 import type { ConversationPillTakeover } from "../../../../../features/workspace/shared/conversation-pill.js";
 import { getViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { createListenerSet } from "../../integration/listener-set.js";
+import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
-import { getTransitionalServer } from "../../runtime/transitional/index.js";
 
 /**
  * 모바일 셸의 클라이언트 상태(`core:mobile-nav`, 서버별 `ServerStore.retain` 분리).
@@ -86,27 +86,26 @@ function createMobileNavBucket(fromUrl: boolean): MobileNavBucket {
 }
 
 let consumedInitialUrl = false;
-const unboundBucket: MobileNavBucket = createMobileNavBucket(true);
+const buckets = createServerBucket<MobileNavBucket>({
+  key: MOBILE_NAV_RETAIN_KEY,
+  create: (store) => {
+    if (store === null) return createMobileNavBucket(true);
+    const useUrl = !consumedInitialUrl;
+    consumedInitialUrl = true;
+    return createMobileNavBucket(useUrl);
+  },
+  dispose: (bucket) => {
+    bucket.destination = { kind: "home" };
+    bucket.mobileListTheater = null;
+    bucket.returnDestination = null;
+    bucket.pendingConversationTab = null;
+    bucket.activeTool = null;
+    bucket.objectiveRecordMenus.clear();
+  },
+});
 
 function getBucket(targetStore?: ServerStore | null): MobileNavBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<MobileNavBucket>(
-    MOBILE_NAV_RETAIN_KEY,
-    () => {
-      const useUrl = !consumedInitialUrl;
-      consumedInitialUrl = true;
-      return createMobileNavBucket(useUrl);
-    },
-    (bucket) => {
-      bucket.destination = { kind: "home" };
-      bucket.mobileListTheater = null;
-      bucket.returnDestination = null;
-      bucket.pendingConversationTab = null;
-      bucket.activeTool = null;
-      bucket.objectiveRecordMenus.clear();
-    },
-  );
+  return buckets.current(targetStore);
 }
 
 /** 활성 서버 전환 시 일시 하단 시트 스택을 닫고 새 서버의 모바일 목적지·필터를 구독자에게 반영한다. */

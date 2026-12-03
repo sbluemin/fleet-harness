@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { useOptionalActiveServerStore, useOptionalScreenRuntime } from "./screen-context.js";
-import type { ServerStore, ServerStoreRegistry } from "./server-store.js";
+import { NoActiveConnectionError, type ServerStore, type ServerStoreRegistry } from "./server-store.js";
 
 /**
  * 정식 활성 서버 접근자·서버별 버킷 헬퍼(`core/client/src/runtime/server-bucket.ts`).
@@ -309,6 +309,21 @@ export function notifyTransitionalTestFallbackServer(
 /** 모듈 그림자 변수 없이 현재 활성 서버를 직접 읽는다. */
 export function getActiveServer(): ServerStore | null {
   return boundController !== null ? boundController.active() : testFallbackServer;
+}
+
+/**
+ * 시작 시점의 명시적 서버(`targetStore`) 또는 현재 활성 서버로 계약 경로 HTTP 요청을 보낸다.
+ * 전환 초기화 구간(`suspendForSwitch`) 등 활성 서버가 없으면 `NoActiveConnectionError`로 즉시 차단한다.
+ * 요청 시작 시 대상 서버를 고정하므로 전환 시 세대 중단 없이 시작 서버로 완료된다.
+ */
+export function requestServer(
+  path: string,
+  init?: RequestInit,
+  targetStore?: ServerStore | null,
+): Promise<Response> {
+  const store = targetStore ?? getActiveServer();
+  if (!store) return Promise.reject(new NoActiveConnectionError());
+  return store.request(path, init);
 }
 
 /**
