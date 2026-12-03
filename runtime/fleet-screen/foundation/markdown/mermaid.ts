@@ -106,8 +106,28 @@ const FOCUSABLE_SELECTOR = [
 const EVENT_HANDLER_PATTERN = /^on/i;
 const SVG_SANITIZE_CONFIG = {
   USE_PROFILES: { svg: true, svgFilters: false },
-  FORBID_TAGS: ["foreignObject", "script"],
-  FORBID_ATTR: ["href", "xlink:href"],
+  FORBID_TAGS: [
+    "foreignObject",
+    "script",
+    "form",
+    "button",
+    "input",
+    "textarea",
+    "select",
+    "option",
+    "optgroup",
+    "datalist",
+    "output",
+  ],
+  FORBID_ATTR: [
+    "href",
+    "xlink:href",
+    "formaction",
+    "form",
+    "action",
+    "formmethod",
+    "formtarget",
+  ],
 };
 const INTERACTION_HANDLER_FLAG = "diagramInteractionBound";
 const OKLCH_PATTERN = /^oklch\s*\(\s*([^)]+)\s*\)$/i;
