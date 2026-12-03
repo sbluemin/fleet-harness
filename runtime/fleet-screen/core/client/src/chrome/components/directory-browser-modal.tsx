@@ -1,6 +1,12 @@
+import {
+  PopupPortal,
+  usePopupDismiss,
+  usePopupFocus,
+  usePopupLayerId,
+  type PopupDismissReason,
+} from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { FailureNotice } from "../../../../../features/execution/client/components/failure-notice.js";
 
@@ -27,6 +33,7 @@ const LIST_ID = "directory-browser-sectors";
 
 export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders = listTheaterFolders }: DirectoryBrowserModalProps) {
   const t = useT();
+  const layerId = usePopupLayerId();
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const activeServerKeyRef = useRef(activeServerKey);
   activeServerKeyRef.current = activeServerKey;
@@ -48,6 +55,7 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
     setJumpPath("");
     setHighlight(0);
   }
+  const cardRef = useRef<HTMLElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -110,6 +118,32 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
     node?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, listing?.path]);
 
+  const handleDismiss = useCallback((reason: PopupDismissReason) => {
+    // 필터가 차 있으면 첫 Esc는 필터만 비우고, 비어 있거나 바깥 클릭·강제 닫기(dismissAllLayers)면 모달을 닫는다.
+    if (reason === "escape" && query !== "") {
+      setQuery("");
+      return;
+    }
+    onCancel();
+  }, [onCancel, query]);
+
+  usePopupDismiss({
+    open,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    onDismiss: handleDismiss,
+  });
+
+  usePopupFocus({
+    open,
+    layerId,
+    containerRef: cardRef,
+    initialFocusRef: filterRef,
+    trapTab: true,
+    restoreFocus: true,
+  });
+
   if (!open) return null;
 
   const enterSector = (entry: { readonly path: string; readonly accessible: boolean }) => {
@@ -130,11 +164,6 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     switch (event.key) {
-      case "Escape":
-        // 필터가 차 있으면 먼저 비우고, 비어 있으면 모달을 닫는다.
-        if (query !== "") setQuery("");
-        else onCancel();
-        return;
       case "ArrowDown":
         event.preventDefault();
         setHighlight((value) => Math.min(value + 1, Math.max(filtered.length - 1, 0)));
@@ -161,16 +190,18 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
     }
   };
 
-  return createPortal(
-    <div className="directory-browser-overlay" role="presentation">
-      <button type="button" className="directory-browser-scrim" aria-label={t("common.close")} onClick={onCancel} />
-      <section
-        className="directory-browser-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("chrome.directoryBrowser.dialogAria")}
-        onKeyDown={handleKeyDown}
-      >
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="directory-browser-overlay" role="presentation">
+        <div className="directory-browser-scrim" role="presentation" aria-hidden="true" />
+        <section
+          ref={cardRef}
+          className="directory-browser-card"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("chrome.directoryBrowser.dialogAria")}
+          onKeyDown={handleKeyDown}
+        >
         <header className="directory-browser-header">
           <span className="directory-browser-sigil" aria-hidden="true"><TheaterSigil /></span>
           <div className="directory-browser-heading">
@@ -354,8 +385,8 @@ export function DirectoryBrowserModal({ open, onCancel, onConfirm, listFolders =
           </div>
         </footer>
       </section>
-    </div>,
-    document.body,
+      </div>
+    </PopupPortal>
   );
 }
 

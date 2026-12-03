@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useRef } from "react";
+import { act, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -14,15 +14,26 @@ import {
 import {
   PopupPortal,
   usePopupDismiss,
+  usePopupLayerId,
   usePopupViewportFit,
 } from "@fleet-console/ui/popup-layer";
 import { useSelect } from "@fleet-console/ui/react";
-import { createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
+import { DirectoryBrowserModal } from "../core/client/src/chrome/components/directory-browser-modal.js";
+import { KeyboardShortcutsDialog } from "../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
+import { dismissPopupsForStopOverlay } from "../core/client/src/integration/modal-open-marker.js";
+import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
+import {
+  bindScreenSlotsForTest,
+  bindScreenStorageForTest,
+  createFakeScreenSlots,
+  createFakeServerConnection,
+} from "../core/client/src/runtime/fake-slots.js";
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
-import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
+import { AddHostDialog } from "../features/remote-access/client/add-host-dialog.js";
+import { PairDeviceDialog } from "../features/remote-access/client/pair-device-dialog.js";
 import {
   getSideBarState,
   setSideBarWidth,
@@ -313,5 +324,378 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     document.documentElement.style.setProperty("--titlebar-leading-width", "92px");
     await Promise.resolve();
     expect(getSideBarState().compactWidth).toBe(92);
+  });
+
+  it("renders KeyboardShortcutsDialog, DirectoryBrowserModal, AddHostDialog, and PairDeviceDialog inside console-area-popup-root with LIFO Escape, scrim dismiss, focus trap, and dismissAllLayers", async () => {
+    const prevScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = () => undefined;
+    cleanups.push(() => { Element.prototype.scrollIntoView = prevScrollIntoView; });
+
+    const fireEscape = () => {
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+    };
+    const fireTab = (shiftKey = false) => {
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+      });
+    };
+    const firePointerDown = (target: EventTarget) => {
+      act(() => {
+        target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+      });
+    };
+
+    const mountConsoleAreaHost = (renderBody: () => ReactNode) => {
+      const screenRoot = document.createElement("div");
+      document.body.appendChild(screenRoot);
+
+      const area = document.createElement("div");
+      area.className = "console-area";
+      const shell = document.createElement("div");
+      shell.className = "console-shell";
+      const popupRoot = document.createElement("div");
+      popupRoot.className = "console-area-popup-root";
+      area.append(shell, popupRoot);
+      screenRoot.appendChild(area);
+
+      const unbindArea = bindConsoleAreaElement(area);
+      const unbindPopupRoot = bindConsoleAreaPopupRoot(popupRoot);
+
+      const conn = createFakeServerConnection({
+        id: "srv-modal-popup",
+        kind: "home",
+        status: "open",
+        onRequest: () => Response.json({ links: [], devices: [] }),
+      });
+      const fake = createFakeScreenSlots({ connections: [conn], home: conn, popupRoot: document.body });
+      const storage = createScreenStorage({ backend: fake.storage, coalesceMs: 0 });
+      const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
+      const layout = createLayoutPolicyStore(fake.slots.shell.layout);
+      const unbindSlots = bindScreenSlotsForTest(fake.slots);
+      const unbindStorage = bindScreenStorageForTest(storage);
+
+      const reactRoot: Root = createRoot(shell);
+      let disposed = false;
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        act(() => { reactRoot.unmount(); });
+        unbindStorage();
+        unbindSlots();
+        layout.dispose();
+        servers.disposeAll();
+        storage.dispose();
+        unbindPopupRoot();
+        unbindArea();
+        screenRoot.remove();
+      };
+      cleanups.push(dispose);
+
+      act(() => {
+        reactRoot.render(
+          <ScreenRuntimeProvider value={{ slots: fake.slots, storage, servers, layout }}>
+            <ScreenPopupLayerProvider screenRoot={screenRoot}>
+              {renderBody()}
+            </ScreenPopupLayerProvider>
+          </ScreenRuntimeProvider>,
+        );
+      });
+
+      return { area, shell, popupRoot, fake, dispose };
+    };
+
+    function OuterModal({ open, onClose, children }: { readonly open: boolean; readonly onClose: () => void; readonly children?: ReactNode }) {
+      const layerId = usePopupLayerId();
+      const surfaceRef = useRef<HTMLDivElement>(null);
+      usePopupDismiss({ open, layerId, surfaceRef, outsidePolicy: "topmost", onDismiss: onClose });
+      if (!open) return null;
+      return (
+        <PopupPortal open layerId={layerId} mode="modal" blocking>
+          <div className="test-outer-scrim">
+            <div ref={surfaceRef} className="test-outer-modal" role="dialog" aria-modal="true">
+              {children}
+            </div>
+          </div>
+        </PopupPortal>
+      );
+    }
+
+    function ChildMenu({ open, onClose }: { readonly open: boolean; readonly onClose: () => void }) {
+      const layerId = usePopupLayerId();
+      const menuRef = useRef<HTMLDivElement>(null);
+      usePopupDismiss({ open, layerId, surfaceRef: menuRef, outsidePolicy: "topmost", onDismiss: onClose });
+      if (!open) return null;
+      return (
+        <PopupPortal open layerId={layerId} mode="modal">
+          <div ref={menuRef} className="test-child-menu" role="menu">
+            <button type="button" role="menuitem">Action</button>
+          </div>
+        </PopupPortal>
+      );
+    }
+
+    // 1. KeyboardShortcutsDialog: inside console-area-popup-root, 1-Esc, stacked LIFO Esc, Tab trap, scrim, dismissAllLayers
+    let openShortcuts!: (childOpen?: boolean) => void;
+    function ShortcutsHarness() {
+      const openerRef = useRef<HTMLButtonElement>(null);
+      const [open, setOpen] = useState(false);
+      const [childOpen, setChildOpen] = useState(false);
+      openShortcuts = (withChild = false) => {
+        openerRef.current?.focus();
+        setOpen(true);
+        setChildOpen(withChild);
+      };
+      return (
+        <>
+          <button ref={openerRef} type="button" data-testid="shortcuts-opener">Open Shortcuts</button>
+          {open ? <KeyboardShortcutsDialog onClose={() => setOpen(false)} /> : null}
+          <ChildMenu open={childOpen} onClose={() => setChildOpen(false)} />
+        </>
+      );
+    }
+    const shortcutsHost = mountConsoleAreaHost(() => <ShortcutsHarness />);
+    act(() => { openShortcuts(false); });
+    const shortcutsDialog = shortcutsHost.popupRoot.querySelector<HTMLElement>(".keyboard-shortcuts-dialog");
+    expect(shortcutsDialog).not.toBeNull();
+    expect(shortcutsHost.area.contains(shortcutsDialog!)).toBe(true);
+    expect(shortcutsHost.shell.contains(shortcutsDialog!)).toBe(false);
+    expect(shortcutsHost.fake.popups.getHoldCount()).toBe(0);
+    // Tab traps focus inside KeyboardShortcutsDialog
+    fireTab(false);
+    expect(shortcutsDialog!.contains(document.activeElement)).toBe(true);
+    // Open one -> Escape once closes & restores focus to opener
+    fireEscape();
+    expect(shortcutsHost.popupRoot.querySelector(".keyboard-shortcuts-dialog")).toBeNull();
+    expect(document.activeElement).toBe(shortcutsHost.shell.querySelector('[data-testid="shortcuts-opener"]'));
+    // Open two stacked -> Escape twice closes topmost first (LIFO)
+    act(() => { openShortcuts(true); });
+    expect(shortcutsHost.popupRoot.querySelector(".keyboard-shortcuts-dialog")).not.toBeNull();
+    expect(shortcutsHost.popupRoot.querySelector(".test-child-menu")).not.toBeNull();
+    fireEscape();
+    expect(shortcutsHost.popupRoot.querySelector(".test-child-menu")).toBeNull();
+    expect(shortcutsHost.popupRoot.querySelector(".keyboard-shortcuts-dialog")).not.toBeNull();
+    fireEscape();
+    expect(shortcutsHost.popupRoot.querySelector(".keyboard-shortcuts-dialog")).toBeNull();
+    // Scrim click closes & dismissAllLayers closes
+    act(() => { openShortcuts(false); });
+    firePointerDown(shortcutsHost.popupRoot.querySelector(".keyboard-shortcuts-scrim")!);
+    expect(shortcutsHost.popupRoot.querySelector(".keyboard-shortcuts-dialog")).toBeNull();
+    act(() => { openShortcuts(false); });
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(shortcutsHost.popupRoot.querySelector(".keyboard-shortcuts-dialog")).toBeNull();
+    shortcutsHost.dispose();
+
+    // 2. DirectoryBrowserModal: inside console-area-popup-root, filter-first Esc, stacked LIFO Esc, Tab trap, scrim, dismissAllLayers
+    let openDirBrowser!: (childOpen?: boolean) => void;
+    const listFoldersMock = vi.fn(async () => ({
+      path: "/Users/test",
+      parentPath: "/Users",
+      roots: ["/"],
+      entries: [{ name: "alpha", path: "/Users/test/alpha", kind: "dir" as const, accessible: true }],
+    }));
+    function DirBrowserHarness() {
+      const openerRef = useRef<HTMLButtonElement>(null);
+      const [open, setOpen] = useState(false);
+      const [childOpen, setChildOpen] = useState(false);
+      openDirBrowser = (withChild = false) => {
+        openerRef.current?.focus();
+        setOpen(true);
+        setChildOpen(withChild);
+      };
+      return (
+        <>
+          <button ref={openerRef} type="button" data-testid="dir-opener">Browse</button>
+          <DirectoryBrowserModal
+            open={open}
+            onCancel={() => setOpen(false)}
+            onConfirm={() => setOpen(false)}
+            listFolders={listFoldersMock}
+          />
+          <ChildMenu open={childOpen} onClose={() => setChildOpen(false)} />
+        </>
+      );
+    }
+    const dirHost = mountConsoleAreaHost(() => <DirBrowserHarness />);
+    await act(async () => {
+      openDirBrowser(false);
+      await Promise.resolve();
+    });
+    const dirCard = dirHost.popupRoot.querySelector<HTMLElement>(".directory-browser-card");
+    expect(dirCard).not.toBeNull();
+    expect(dirHost.area.contains(dirCard!)).toBe(true);
+    expect(dirHost.shell.contains(dirCard!)).toBe(false);
+    expect(dirHost.fake.popups.getHoldCount()).toBe(0);
+    // Tab traps focus inside DirectoryBrowserModal
+    fireTab(false);
+    expect(dirCard!.contains(document.activeElement)).toBe(true);
+    // Open one -> Escape once closes (empty filter)
+    fireEscape();
+    expect(dirHost.popupRoot.querySelector(".directory-browser-card")).toBeNull();
+    expect(document.activeElement).toBe(dirHost.shell.querySelector('[data-testid="dir-opener"]'));
+    // Stacked menu above DirectoryBrowserModal + non-empty filter: Esc #1 menu, Esc #2 filter, Esc #3 modal
+    await act(async () => {
+      openDirBrowser(true);
+      await Promise.resolve();
+    });
+    const filterInput = dirHost.popupRoot.querySelector<HTMLInputElement>(".directory-browser-filter-input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filterInput, "alp");
+      filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    fireEscape();
+    expect(dirHost.popupRoot.querySelector(".test-child-menu")).toBeNull();
+    expect(dirHost.popupRoot.querySelector(".directory-browser-card")).not.toBeNull();
+    expect(filterInput.value).toBe("alp");
+    fireEscape();
+    expect(filterInput.value).toBe("");
+    expect(dirHost.popupRoot.querySelector(".directory-browser-card")).not.toBeNull();
+    fireEscape();
+    expect(dirHost.popupRoot.querySelector(".directory-browser-card")).toBeNull();
+    // dismissAllLayers closes even when filter has text; scrim pointerdown closes
+    await act(async () => {
+      openDirBrowser(false);
+      await Promise.resolve();
+    });
+    const filterInput2 = dirHost.popupRoot.querySelector<HTMLInputElement>(".directory-browser-filter-input")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filterInput2, "stay");
+      filterInput2.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(dirHost.popupRoot.querySelector(".directory-browser-card")).toBeNull();
+    await act(async () => {
+      openDirBrowser(false);
+      await Promise.resolve();
+    });
+    firePointerDown(dirHost.popupRoot.querySelector(".directory-browser-scrim")!);
+    expect(dirHost.popupRoot.querySelector(".directory-browser-card")).toBeNull();
+    dirHost.dispose();
+
+    // 3. AddHostDialog: inside console-area-popup-root, 1-Esc + focus restore after inert unlock, stacked over outer Settings-like modal (LIFO Esc & scrim), Tab trap, dismissAllLayers
+    let openAddHost!: (withOuter?: boolean) => void;
+    function AddHostHarness() {
+      const openerRef = useRef<HTMLButtonElement>(null);
+      const [outerOpen, setOuterOpen] = useState(false);
+      const [addOpen, setAddOpen] = useState(false);
+      openAddHost = (withOuter = false) => {
+        openerRef.current?.focus();
+        setOuterOpen(withOuter);
+        setAddOpen(true);
+      };
+      return (
+        <>
+          <button ref={openerRef} type="button" data-testid="add-host-opener">Add Console</button>
+          {outerOpen ? (
+            <OuterModal open={outerOpen} onClose={() => setOuterOpen(false)}>
+              {addOpen ? <AddHostDialog openerRef={openerRef} onClose={() => setAddOpen(false)} /> : null}
+            </OuterModal>
+          ) : (
+            addOpen ? <AddHostDialog openerRef={openerRef} onClose={() => setAddOpen(false)} /> : null
+          )}
+        </>
+      );
+    }
+    const addHost = mountConsoleAreaHost(() => <AddHostHarness />);
+    act(() => { openAddHost(false); });
+    const addCard = addHost.popupRoot.querySelector<HTMLElement>(".add-host-card");
+    expect(addCard).not.toBeNull();
+    expect(addHost.area.contains(addCard!)).toBe(true);
+    expect(addHost.shell.contains(addCard!)).toBe(false);
+    expect(addHost.fake.popups.getHoldCount()).toBe(0);
+    expect(addHost.shell.inert).toBe(true);
+    // Tab traps inside AddHostDialog even if focus falls outside
+    (document.body as HTMLElement).focus();
+    fireTab(false);
+    expect(addCard!.contains(document.activeElement)).toBe(true);
+    // Open one -> Esc once closes, unlocks inert BEFORE restoring focus to opener
+    fireEscape();
+    expect(addHost.popupRoot.querySelector(".add-host-card")).toBeNull();
+    expect(addHost.shell.inert).toBe(false);
+    expect(document.activeElement).toBe(addHost.shell.querySelector('[data-testid="add-host-opener"]'));
+    // Stacked (Settings modal -> AddHostDialog): Esc #1 closes only AddHostDialog, Esc #2 closes outer modal
+    act(() => { openAddHost(true); });
+    expect(addHost.popupRoot.querySelector(".test-outer-modal")).not.toBeNull();
+    expect(addHost.popupRoot.querySelector(".add-host-card")).not.toBeNull();
+    fireEscape();
+    expect(addHost.popupRoot.querySelector(".add-host-card")).toBeNull();
+    expect(addHost.popupRoot.querySelector(".test-outer-modal")).not.toBeNull();
+    fireEscape();
+    expect(addHost.popupRoot.querySelector(".test-outer-modal")).toBeNull();
+    // Stacked scrim click closes only AddHostDialog, leaving outer modal open; dismissAllLayers closes both
+    act(() => { openAddHost(true); });
+    firePointerDown(addHost.popupRoot.querySelector(".add-host-scrim")!);
+    expect(addHost.popupRoot.querySelector(".add-host-card")).toBeNull();
+    expect(addHost.popupRoot.querySelector(".test-outer-modal")).not.toBeNull();
+    act(() => { openAddHost(true); });
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(addHost.popupRoot.querySelector(".add-host-card")).toBeNull();
+    expect(addHost.popupRoot.querySelector(".test-outer-modal")).toBeNull();
+    addHost.dispose();
+
+    // 4. PairDeviceDialog: inside console-area-popup-root, 1-Esc + focus restore, stacked over outer modal (LIFO Esc & scrim), Tab trap, dismissAllLayers
+    let openPair!: (withOuter?: boolean) => void;
+    const sampleLink = {
+      id: "link-1",
+      link: "https://example.invalid/join#token",
+      fingerprint: "fp-test-1234",
+      access: "full" as const,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 10 * 60_000,
+    };
+    function PairHarness() {
+      const openerRef = useRef<HTMLButtonElement>(null);
+      const [outerOpen, setOuterOpen] = useState(false);
+      const [pairOpen, setPairOpen] = useState(false);
+      openPair = (withOuter = false) => {
+        openerRef.current?.focus();
+        setOuterOpen(withOuter);
+        setPairOpen(true);
+      };
+      return (
+        <>
+          <button ref={openerRef} type="button" data-testid="pair-opener">Pair Device</button>
+          {outerOpen ? (
+            <OuterModal open={outerOpen} onClose={() => setOuterOpen(false)}>
+              {pairOpen ? <PairDeviceDialog link={sampleLink} openerRef={openerRef} onClose={() => setPairOpen(false)} /> : null}
+            </OuterModal>
+          ) : (
+            pairOpen ? <PairDeviceDialog link={sampleLink} openerRef={openerRef} onClose={() => setPairOpen(false)} /> : null
+          )}
+        </>
+      );
+    }
+    const pairHost = mountConsoleAreaHost(() => <PairHarness />);
+    act(() => { openPair(false); });
+    const pairCard = pairHost.popupRoot.querySelector<HTMLElement>(".pair-card");
+    expect(pairCard).not.toBeNull();
+    expect(pairHost.area.contains(pairCard!)).toBe(true);
+    expect(pairHost.shell.contains(pairCard!)).toBe(false);
+    expect(pairHost.fake.popups.getHoldCount()).toBe(0);
+    fireTab(false);
+    expect(pairCard!.contains(document.activeElement)).toBe(true);
+    // Open one -> Esc once closes and restores focus to opener
+    fireEscape();
+    expect(pairHost.popupRoot.querySelector(".pair-card")).toBeNull();
+    expect(pairHost.shell.inert).toBe(false);
+    expect(document.activeElement).toBe(pairHost.shell.querySelector('[data-testid="pair-opener"]'));
+    // Stacked (Settings modal -> PairDeviceDialog): Esc #1 closes PairDeviceDialog, Esc #2 closes outer modal
+    act(() => { openPair(true); });
+    fireEscape();
+    expect(pairHost.popupRoot.querySelector(".pair-card")).toBeNull();
+    expect(pairHost.popupRoot.querySelector(".test-outer-modal")).not.toBeNull();
+    fireEscape();
+    expect(pairHost.popupRoot.querySelector(".test-outer-modal")).toBeNull();
+    // Scrim click closes only PairDeviceDialog; dismissAllLayers closes both
+    act(() => { openPair(true); });
+    firePointerDown(pairHost.popupRoot.querySelector(".pair-scrim")!);
+    expect(pairHost.popupRoot.querySelector(".pair-card")).toBeNull();
+    expect(pairHost.popupRoot.querySelector(".test-outer-modal")).not.toBeNull();
+    act(() => { openPair(true); });
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(pairHost.popupRoot.querySelector(".pair-card")).toBeNull();
+    expect(pairHost.popupRoot.querySelector(".test-outer-modal")).toBeNull();
+    pairHost.dispose();
   });
 });

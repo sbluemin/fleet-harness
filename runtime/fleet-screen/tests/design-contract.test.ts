@@ -2290,9 +2290,9 @@ describe("Console core design contract", () => {
     expect(dialog).toContain("addRemoteHost");
 
     // 포털이 아니면 팝업이 자기 자신을 inert로 만든다.
-    expect(dialog).toContain("createPortal");
+    expect(dialog).toContain("<PopupPortal");
     expect(dialog).toContain('aria-modal="true"');
-    expect(dialog).toContain("shell.inert = true");
+    expect(dialog).toContain("consoleShell.inert = true");
   });
 
   it("keeps the v4 navigation, Theater, map, CLI, and rail visual producers", () => {
