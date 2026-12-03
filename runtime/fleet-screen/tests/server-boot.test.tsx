@@ -1219,8 +1219,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const tKo = getT("ko");
     const tEn = getT("en");
 
-    // 1) Canary keys remain verbatim in both ko and en (1-console parity)
-    expect(tKo("mobile.sheet.console.title")).toBe("Console");
+    // 1) Canary keys remain verbatim in both ko and en (1-console parity),
+    //    except ko mobile.sheet.console.title unified to "콘솔" alongside "콘솔 추가" in the same sheet
+    expect(tKo("mobile.sheet.console.title")).toBe("콘솔");
     expect(tEn("mobile.sheet.console.title")).toBe("Console");
     expect(tKo("settings.remote.tab.connect")).toBe("다른 Console에 접속");
     expect(tEn("settings.remote.tab.connect")).toBe("Connect to other consoles");
