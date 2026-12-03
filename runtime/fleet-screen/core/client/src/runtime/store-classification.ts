@@ -67,6 +67,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:list" },
   { path: "features/commodore/client/commodore-state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:state" },
   { path: "features/commodore/client/taskforce/state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforces" },
+  { path: "features/settings/client/execution-settings.ts", category: "per-server", owner: "feature-b", retainKey: "settings:execution" },
   { path: "features/settings/client/global-settings-store.ts", category: "per-server", owner: "feature-b", retainKey: "settings:global" },
   { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
