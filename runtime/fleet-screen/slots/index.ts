@@ -55,6 +55,8 @@ export interface ServerConnection {
   /**
    * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
    * saves downloads. A relay answers a download only as an attachment (section 7, relay rule 6).
+   * Desktop's app scheme tells a download apart by the `download=1` query of the path (a shared file opened with
+   * "download" today), so the screen keeps that query on every download path it passes here.
    */
   mediaUrl(path: string): string;
   /**

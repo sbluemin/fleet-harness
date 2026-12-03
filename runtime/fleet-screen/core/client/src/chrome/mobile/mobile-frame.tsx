@@ -74,12 +74,15 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   useEffect(() => { if (path === "/settings") setMobileDestination({ kind: "home" }); }, [path]);
   // 프로필 시트의 행으로 연 설정 상세(`/settings`)를 어떤 뒤로(브라우저·제스처·‹·브리지)로 떠나든 그 시트로 돌아온다 — 행이 시트의 history 항목을
   // 상세로 바꿔 쓰므로(S-51, 항목이 늘지 않는다) 브라우저 뒤로는 시트 없는 홈에 닿는다. ‹·브리지는 이미 시트를 열었으면 다시 열지 않는다.
+  // 서버 전환 1차 커밋(`activeServerKey` 변경)에는 이전 서버의 `/settings`(`mobileProfileReturn`)가 아직 남아 있으므로
+  // 서버가 바뀐 커밋에서는 `profileDetail`을 새 서버에 넘기지 않아 2차 커밋(`/objectives`)의 유령 프로필 시트 복귀를 막는다.
   const routeRef = useRef({ serverKey: activeServerKey, path, profileDetail: false });
   const profileDetail = path === "/settings" && (location.state as { readonly mobileProfileReturn?: true } | null)?.mobileProfileReturn === true;
   useEffect(() => {
     const previous = routeRef.current;
-    routeRef.current = { serverKey: activeServerKey, path, profileDetail };
-    if (previous.serverKey === activeServerKey && previous.profileDetail && path === "/objectives" && getMobileSheetStack().length === 0) {
+    const serverChanged = previous.serverKey !== activeServerKey;
+    routeRef.current = { serverKey: activeServerKey, path, profileDetail: serverChanged ? false : profileDetail };
+    if (!serverChanged && previous.profileDetail && path === "/objectives" && getMobileSheetStack().length === 0) {
       pushMobileSheet({ kind: "profile" });
     }
   }, [activeServerKey, path, profileDetail]);
