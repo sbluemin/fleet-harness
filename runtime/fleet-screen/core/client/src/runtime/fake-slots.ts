@@ -28,8 +28,12 @@ import type {
 } from "../../../../slots/index.js";
 import type { ServerIdentityTone } from "./server-store.js";
 import { assertValidAppearanceColors } from "./appearance-color.js";
+import { bindScreenSlotsForTest, bindScreenStorageForTest } from "./screen-runtime.js";
 import { createScreenStorage, type ScreenStorage } from "./screen-storage.js";
+import { bindActiveServerForTest } from "./server-bucket.js";
 import { bindTransitionalStorage } from "./transitional/index.js";
+
+export { bindActiveServerForTest, bindScreenSlotsForTest, bindScreenStorageForTest };
 
 export interface FakeSlotValue<T> extends SlotValue<T> {
   set(next: T): void;
@@ -864,7 +868,8 @@ export function bindTestStorage(options?: {
     backend,
     ...(options?.coalesceMs !== undefined ? { coalesceMs: options.coalesceMs } : {}),
   });
-  const release = bindTransitionalStorage(storage);
+  const releaseFormal = bindScreenStorageForTest(storage);
+  const releaseTransitional = bindTransitionalStorage(storage);
   let unbound = false;
   return {
     storage,
@@ -872,7 +877,8 @@ export function bindTestStorage(options?: {
     unbind(): void {
       if (unbound) return;
       unbound = true;
-      release();
+      releaseFormal();
+      releaseTransitional();
       storage.dispose();
     },
   };
