@@ -236,6 +236,14 @@ export interface SettledTurn {
   readonly revision: number;
 }
 
+/** 이번 턴 뒤에 바뀔 값 — 지휘관과 구성원이 같은 모양을 쓴다. 실패했으면 failed 에 사유 코드이고 실행값은 그대로다. */
+export interface ObjectiveLaunchNext {
+  readonly model: string;
+  readonly effort?: string;
+  readonly failed: string | null;
+  readonly cause?: ConsoleCoordinatesFailureCause;
+}
+
 export interface ObjectiveMember extends Omit<StoredMember, "launch" | "launchBy" | "next" | "settledTurn" | "deliveredAt" | "dispatchedAt" | "receivedAt" | "unreportedNoticeFor"> {
   /** 고른 모델·강도. null 은 라우팅 — 소집이 Gateway에 묻고, 고른 값은 launch에 남기지 않는다. */
   readonly launch: MemberLaunch | null;
@@ -250,7 +258,7 @@ export interface ObjectiveMember extends Omit<StoredMember, "launch" | "launchBy
    */
   readonly switchesLive: boolean;
   /** 이번 턴 뒤에 바뀔 값 — 실패했으면 failed 에 사유 코드이고 실행값은 그대로다. */
-  readonly next: { readonly model: string; readonly effort?: string; readonly failed: string | null; readonly cause?: ConsoleCoordinatesFailureCause } | null;
+  readonly next: ObjectiveLaunchNext | null;
   /** 공개 세션 관측의 실패 결말. */
   readonly outcome?: "failed";
   readonly failure?: ObjectiveMemberFailure;
@@ -696,6 +704,8 @@ export interface StoredObjective {
   readonly criteria?: readonly StoredCriterion[];
   readonly criteriaProposals?: readonly ObjectiveCriterionProposal[];
   readonly members?: readonly StoredMember[];
+  /** 지휘관의 「이번 턴 뒤」 예약 — 구성원의 next 와 같은 구조다. */
+  readonly commanderNext?: MemberNext;
   readonly followups?: readonly StoredFollowup[];
   readonly followupBatches?: readonly StoredFollowupBatch[];
   readonly followupHistory?: FollowupHistory;
@@ -838,7 +848,7 @@ export interface Objective {
   readonly title: string;
   readonly createdAt: number;
   /** 지휘관 세션 — 이름·모델·강도·한 번이라도 깨었는지는 지휘관 Objective 에서 읽는다. */
-  readonly commander: { readonly sessionName: string | null; readonly model?: string; readonly effort?: string; readonly started: boolean; readonly outcome?: "failed" };
+  readonly commander: { readonly sessionName: string | null; readonly model?: string; readonly effort?: string; readonly started: boolean; readonly outcome?: "failed"; readonly next?: ObjectiveLaunchNext | null };
   readonly note: string;
   readonly attachments: readonly ObjectiveAttachment[];
   readonly results: readonly ObjectiveResult[];

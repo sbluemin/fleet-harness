@@ -11,7 +11,7 @@ import { FOLLOWUPS_AT_REVIEW_HINT, criteriaSettleAdvice, followupsJudgeable, inb
 import { ATTACHMENT_TYPES, MAX_ATTACHMENTS, type BriefAttachmentInput } from "./attachments.js";
 import { createModelCatalog } from "./catalog.js";
 import { createObjectiveActions } from "./actions.js";
-import { createLaunchService, PERSON_COMMANDER_NOTICE, type LaunchService } from "./launch.js";
+import { createLaunchService, type LaunchService } from "./launch.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { CONSULT_ANSWER_DESCRIPTION, CONSULT_ANSWER_OMIT, CONSULT_ANSWER_SOURCE, decisionsChangedForConsult } from "../shared/consultations.js";
 import { COMMODORE_TIDY_PREFIX, MAX_PERSON_HOLD_REASON, MAX_REMOVAL_REASON, MAX_COMMODORE_WHY, MAX_DECISION_ANSWER, MAX_DECISION_LABEL, MAX_DECISION_QUESTION, MAX_CONSULTATION_TEXT, PERSON_HOLD_TARGETS, type Objective, type ObjectiveReviewer } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -48,7 +48,7 @@ const reason = z.string().trim().min(1).max(MAX_REMOVAL_REASON).optional();
 export const MAX_REMARK = 600;
 const remark = z.string().trim().min(1).max(MAX_REMARK).describe("What you judged and why.");
 const context = z.string().max(MAX_REMARK).optional().describe("What you judged and why.");
-const commanderModelInput = z.string().trim().min(1).max(128).optional().describe("Omit by default; routing chooses. Else from fleet-ai-gateway models. Ignored if a session or person-set model exists.");
+const commanderModelInput = z.string().trim().min(1).max(128).optional().describe("Initial launch only; omit for routing, else from fleet-ai-gateway models. Ignored if session or person-set; use edit.");
 const commanderEffortInput = z.string().trim().min(1).max(32).optional().describe("Only with commanderModel, from its efforts; omitted uses its default.");
 /** edit 가 세션 없는 목표의 모델·강도를 거절할 때만 붙인다. 전사 읽기의 not_started 와 공유하지 않는다. */
 const NO_COMMANDER_SESSION_HINT = "No Commander session yet; use plan or commence for initial model selection.";
@@ -185,7 +185,7 @@ const detailTool = defineConsoleTool({
  * 사령관 세션의 목록·편집 — 화면 둘을 나누지 않고 view·edit 입력으로 받는다. `console_` 정의는 위의 둘을 그대로 둔다.
  * list의 view를 생략하면 기본 목록이고, archivedBefore는 archived 보드에서만 받는다. edit은 title·brief·dueDate·
  * commanderModel·commanderEffort 중 적어도 하나가 있어야 하고, attachmentIds는 brief와 함께만 받는다. dueDate null은 기한을 지운다.
- * 지휘관 모델은 세션이 있는 휴면·유휴일 때만 후보로 확인한 뒤 고친다. 세션이 없으면 plan·commence 가 고른다.
+ * 지휘관 모델은 세션이 있으면 후보로 확인한 뒤 고친다(휴면·유휴는 즉시, 실행 중은 다음 턴 예약; 사람 지정 모델도 변경 가능). 세션이 없으면 plan·commence 가 고른다.
  */
 const sessionListInput = z.object({
   groupId: ids.optional(),
@@ -200,7 +200,7 @@ const sessionEditInput = z.object({
   brief: z.string().max(20_000).optional().describe("Replaces the brief; existing images stay."),
   dueDate: dueDate.optional(),
   attachmentIds: attachmentIds.optional().describe("Image IDs from the person (1:1 or TaskForce) or this turn's mail; requires brief. Save before plan/steer."),
-  commanderModel: z.string().trim().min(1).max(128).optional().describe("From fleet-ai-gateway models. Dormant or idle Commander session only."),
+  commanderModel: z.string().trim().min(1).max(128).optional().describe("From fleet-ai-gateway models. Applies now if dormant/idle, next turn if running; can change person-set models."),
   commanderEffort: z.string().trim().min(1).max(32).optional().describe("From the new or current model's efforts. Omitted keeps current; unsupported effort is refused."),
 }).strict();
 const { list: _retiredList, inbox: _retiredInbox, fleet: _retiredFleet, history: _retiredHistory, archived: _retiredArchived, ...sessionListBase } = listActions;
@@ -712,14 +712,11 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       if ((commanderModel !== undefined || commanderEffort !== undefined) && store.pending(current.id) && !ctx.objectiveRecords.get(current.id)) {
         throw new ObjectiveStoreError("not_started", undefined, { hint: NO_COMMANDER_SESSION_HINT });
       }
-      // 기한은 바쁠 때 patch가 거절한다 — 브리핑을 먼저 쓰고 뒤집지 않게 여기서 같은 거절로 막는다.
+      // 기한은 바쁠 때 patch가 거절한다 — 브리핑·모델을 먼저 쓰고 뒤집지 않게 여기서 같은 거절로 막는다.
       if (dueDate !== undefined && launch.busy(current.id)) return refuse("objective_busy");
-      const commodoreId = bound?.commodoreId ?? ownerOfCaller(caller);
-      // 사람이 사령관 설정에 지휘관 모델을 정했으면 세션이 있는 목표의 모델·effort도 무시하고 알린다.
-      const personChose = caller?.kind === "commodore" && !!(commodoreId && ctx.commodoreCommander?.(commodoreId));
-      const overridden = personChose && (commanderModel !== undefined || commanderEffort !== undefined);
-      // 쓰기 전에 후보로 확인한다. 사람이 설정에 명시한 모델이 아니라, 이 목표에 새로 고른 모델이다.
-      const commanderPreset = !personChose && (commanderModel !== undefined || commanderEffort !== undefined)
+      const resolvedAttachments = attachmentIds ? briefAttachments(attachmentIds) : undefined;
+      // 쓰기 전에 후보로 확인한다. 사람이 설정에 명시한 지휘관 모델도 목표별로 변경할 수 있다.
+      const commanderPreset = commanderModel !== undefined || commanderEffort !== undefined
         ? await checkedCommanderEdit(current.id, commanderModel, commanderEffort, context.signal)
         : undefined;
       const actions = createObjectiveActions(ctx, store, launch, actor);
@@ -733,8 +730,8 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       if (boardChanged) {
         result = brief !== undefined
           ? await (async () => {
-            const first = attachmentIds
-              ? await actions.editBrief({ ...ref, brief, attachments: briefAttachments(attachmentIds) })
+            const first = resolvedAttachments
+              ? await actions.editBrief({ ...ref, brief, attachments: resolvedAttachments })
               : await actions.patch({ ...ref, patch: { note: brief } });
             if (Object.keys(patch).length === 0) return first;
             return actions.patch({ ...ref, patch });
@@ -743,25 +740,32 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       }
       const { objective: updated, ...details } = result;
       const kept = store.find(updated.id);
-      const stored = !kept ? undefined : {
+      const commanderNext = kept?.commander.next;
+      const scheduled = commanderPreset && commanderNext && !commanderNext.failed
+        ? { commanderModel: commanderNext.model, ...(commanderNext.effort ? { commanderEffort: commanderNext.effort } : {}) }
+        : undefined;
+      const storedFields = !kept ? undefined : {
         ...(title !== undefined ? { title: kept.title } : {}),
         ...(brief !== undefined ? { brief: storedText(kept.note), ...(attachmentIds ? { attachments: kept.attachments } : {}) } : {}),
         ...(dueDate !== undefined ? { dueDate: kept.dueDate } : {}),
-        ...(commanderPreset ? { commanderModel: kept.commander.model, ...(kept.commander.effort ? { commanderEffort: kept.commander.effort } : {}) } : {}),
+        ...(commanderPreset && !scheduled ? { commanderModel: kept.commander.model, ...(kept.commander.effort ? { commanderEffort: kept.commander.effort } : {}) } : {}),
       };
-      return text({ ok: true, objectiveId: updated.id, ...details, ...(overridden ? { notice: PERSON_COMMANDER_NOTICE } : {}), ...(stored ? { stored } : {}) });
+      const stored = storedFields && Object.keys(storedFields).length > 0 ? storedFields : undefined;
+      return text({ ok: true, objectiveId: updated.id, ...details, ...(stored ? { stored } : {}), ...(scheduled ? { scheduled } : {}) });
     } catch (error) {
       if (error instanceof ObjectiveStoreError) return refuse(error.code, { ...(HINTS[error.code] ? { hint: HINTS[error.code] } : {}), ...error.details });
       return refuse("objectives_failed");
     }
   }
 
-  /** 편집이 고른 지휘관 — 지금 모델에 강도를 얹을 수 있고, 후보와 실행 카탈로그로 확인한다. */
+  /** 편집이 고른 지휘관 — 지금(또는 예약된) 모델에 강도를 얹을 수 있고, 후보와 실행 카탈로그로 확인한다. */
   async function checkedCommanderEdit(objectiveId: string, model: string | undefined, effort: string | undefined, signal: AbortSignal | undefined) {
     const pendingCommander = store.pending(objectiveId);
     const commander = store.find(objectiveId)?.commander;
-    const currentModel = pendingCommander?.model ?? commander?.model;
-    const currentEffort = pendingCommander?.effort ?? commander?.effort;
+    const commanderNext = commander?.next;
+    const activeNext = commanderNext && !commanderNext.failed ? commanderNext : undefined;
+    const currentModel = pendingCommander?.model ?? activeNext?.model ?? commander?.model;
+    const currentEffort = pendingCommander?.effort ?? (activeNext ? activeNext.effort : commander?.effort);
     if (model === undefined && !currentModel) throw new ObjectiveStoreError("commander_model_required", undefined, { hint: "No current model; provide commanderModel." });
     const nextEffort = effort ?? currentEffort;
     const checked = await modelCatalog.checkCommander({ model: model ?? currentModel!, ...(nextEffort ? { effort: nextEffort } : {}) }, signal);

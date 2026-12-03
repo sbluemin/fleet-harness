@@ -413,7 +413,7 @@ describe("Objectives contract", () => {
     await h.objectiveRecordsHost.archive("completion-recovery");
     const preset = await h.route("objective/patch", { objectiveId: "completion-recovery", patch: { launch: { model: "sonnet" } } });
     expect(preset.status).toBe(200);
-    expect(h.objectiveRecords.get("completion-recovery")?.session).toMatchObject({ model: "sonnet", sessionName: "existing-session" });
+    expect(h.objectiveRecords.get("completion-recovery")?.session).toMatchObject({ model: "sonnet[1m]", sessionName: "existing-session" });
     await h.objectiveRecordsHost.archive("completion-recovery");
     const renamed = await h.route("objective/patch", { objectiveId: "completion-recovery", patch: { title: "Edited after closing", groupId: "g-edit" } });
     expect(renamed.status).toBe(200);
@@ -840,6 +840,143 @@ describe("Objectives contract", () => {
     expect(store.storedMember(objective.id, reviewer.id)?.next).toBeUndefined();
   });
 
+  it("switches a Commander's model now or after its turn, supports person-set models while preserving member protection, and settles cancel, failure and restart truthfully", async () => {
+    const h = harness(() => "http://console.invalid", { commodoreCommander: () => ({ model: "opus[1m]", effort: "high", speed: "fast" }) });
+    const { ctx, store, events, launch, call, route, objectiveRecords, activity, hostChat, hostFault, restart } = h;
+    vi.stubGlobal("fetch", async (url: string) => {
+      const target = String(url);
+      if (target.endsWith("/api/v1/objectives/records/catalog")) {
+        return Response.json({ plugins: [{ id: "terminal", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
+          { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
+          { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
+        ] }] }] }] });
+      }
+      if (target.endsWith("/api/v1/ai-gateway/enabled-models")) {
+        return Response.json({ models: [
+          { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
+          { model: "sonnet[1m]", fast: false, efforts: ["low", "high"], summary: "Sonnet" },
+        ] });
+      }
+      return new Response("", { status: 404 });
+    });
+    const objective = await launch.create({ commodoreId: "c1", theaterId: "t1", title: "Commander switch", groupId: null, note: "brief" });
+    const worker = store.memberAdd(objective.id, { role: "worker", launch: SONNET }, "human").members[0]!;
+    store.missionAdd(objective.id, { text: "work", member: worker.id });
+    await launch.startCommander(objective.id);
+
+    const session = () => objectiveRecords.get(objective.id)!.session as { model?: string; effort?: string };
+    const commander = () => store.find(objective.id)!.commander;
+    // 사람이 지정한 지휘관 모델로 시작했으며 첫 턴 capture 전(started=false)이라도 live 관측이 우선한다.
+    expect(commander()).toMatchObject({ model: "opus[1m]", effort: "high", started: false });
+    expect(commander().next).toBeUndefined();
+
+    // 구성원의 사람 선택 보호는 그대로 유지된다.
+    expect((await call("set_member_launch", { objectiveId: objective.id, member: worker.id, mode: "model", model: "opus[1m]", effort: "high" }, objective.id)).structuredContent).toMatchObject({ error: "member_launch_person_chosen" });
+
+    vi.useFakeTimers();
+    try {
+      // 첫 턴이 도는 중(started=false, live running) — setUnstartedPreset이 아니라 setCoordinates의 scheduled 경로로 예약한다.
+      const unstartedSpy = vi.spyOn(ctx.consoleControl!, "setUnstartedPreset");
+      hostChat.set(objective.id, { model: "opus[1m]", effort: "high", pending: null });
+      activity.set(objective.id, "running");
+      try {
+        const scheduled = await launch.setPreset(objective.id, { model: "sonnet", effort: "low" });
+        expect(unstartedSpy).not.toHaveBeenCalled();
+        expect(scheduled.commander).toMatchObject({ model: "opus[1m]", effort: "high", started: false, next: { model: "sonnet[1m]", effort: "low", failed: null } });
+        expect(session()).toMatchObject({ model: "opus[1m]", effort: "high" });
+        expect(hostChat.get(objective.id)?.pending).toEqual({ model: "sonnet[1m]", effort: "low" });
+      } finally { unstartedSpy.mockRestore(); }
+
+      // 구성원 예약과 동시에 돌 때 지휘관 예약 취소(POST /commander/next-cancel)는 구성원 감시를 지우지 않는다.
+      hostChat.set(worker.id, { model: "sonnet[1m]", effort: null, pending: null });
+      activity.set(worker.id, "running");
+      await route("member/patch", { objectiveId: objective.id, memberId: worker.id, patch: { launch: { mode: "model", model: "opus[1m]", effort: "high" } } });
+      expect(store.find(objective.id)!.members.find((entry) => entry.id === worker.id)?.next).toEqual({ model: "opus[1m]", effort: "high", failed: null });
+      const cancelled = await route("commander/next-cancel", { objectiveId: objective.id });
+      expect(cancelled.status).toBe(200);
+      expect(commander().next).toBeUndefined();
+      expect(hostChat.get(objective.id)?.pending).toBeNull();
+      // 구성원 턴이 닫히면 구성원 감시는 여전히 정상 정산한다.
+      Object.assign(hostChat.get(worker.id)!, { model: "opus[1m]", effort: "high", pending: null });
+      Object.assign(objectiveRecords.get(objective.id)!.sessions!.find((child) => child.id === worker.id)!.session as object, { model: "opus[1m]", effort: "high" });
+      activity.set(worker.id, "idle");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(store.storedMember(objective.id, worker.id)?.next).toBeUndefined();
+
+      // 실행 중 예약 뒤 턴 경계에서 적용되면 실행 모델이 바뀌고 예약 표시·저장 기록이 해제된다.
+      await launch.setPreset(objective.id, { model: "sonnet", effort: "low" });
+      expect(commander().next).toEqual({ model: "sonnet[1m]", effort: "low", failed: null });
+      Object.assign(hostChat.get(objective.id)!, { model: "sonnet[1m]", effort: "low", pending: null });
+      Object.assign(session(), { model: "sonnet[1m]", effort: "low" });
+      activity.set(objective.id, "idle");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(commander()).toMatchObject({ model: "sonnet[1m]", effort: "low" });
+      expect(commander().next).toBeUndefined();
+      expect(store.storedCommanderNext(objective.id)).toBeNull();
+
+      // 이미 경계에서 적용된 뒤 늦게 도착한 취소는 바뀐 모델을 되돌리지 않는다.
+      activity.set(objective.id, "running");
+      await launch.setPreset(objective.id, { model: "opus[1m]", effort: "high" });
+      Object.assign(hostChat.get(objective.id)!, { model: "opus[1m]", effort: "high", pending: null });
+      Object.assign(session(), { model: "opus[1m]", effort: "high" });
+      await route("commander/next-cancel", { objectiveId: objective.id });
+      expect(commander()).toMatchObject({ model: "opus[1m]", effort: "high" });
+      expect(commander().next).toBeUndefined();
+
+      // 실행 중 현재 모델·강도로 다시 고르면 호스트 예약을 거두고 next를 지운다.
+      await launch.setPreset(objective.id, { model: "sonnet[1m]", effort: "low" });
+      expect(commander().next).toEqual({ model: "sonnet[1m]", effort: "low", failed: null });
+      await launch.setPreset(objective.id, { model: "opus[1m]", effort: "high" });
+      expect(hostChat.get(objective.id)?.pending).toBeNull();
+      expect(commander().next).toBeUndefined();
+
+      // 경계 실패(사유 없음 → coordinates_not_applied, 자식 거절 → coordinates_apply_failed + cause)를 진실하게 드러내고 닫을 수 있다.
+      await launch.setPreset(objective.id, { model: "sonnet[1m]", effort: "low" });
+      hostChat.get(objective.id)!.pending = null;
+      expect(commander()).toMatchObject({ model: "opus[1m]", effort: "high", next: { model: "sonnet[1m]", effort: "low", failed: "coordinates_not_applied" } });
+      const boundaryCause = { message: `Provider refused "sonnet[1m]"`, name: "Error", code: "seat_limit" };
+      Object.assign(hostChat.get(objective.id)!, { refused: { model: "sonnet[1m]", effort: "low", cause: boundaryCause } });
+      expect(commander().next).toEqual({ model: "sonnet[1m]", effort: "low", failed: "coordinates_apply_failed", cause: boundaryCause });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(store.storedCommanderNext(objective.id)).toMatchObject({ model: "sonnet[1m]", effort: "low", failed: "coordinates_apply_failed", cause: boundaryCause });
+      delete (hostChat.get(objective.id) as { refused?: unknown }).refused;
+      await route("commander/next-cancel", { objectiveId: objective.id });
+      expect(commander().next).toBeUndefined();
+      expect(store.storedCommanderNext(objective.id)).toBeNull();
+
+      // 즉시 거절도 실행 모델을 유지하고 실패 사유를 기록한다.
+      const immediateCause = { message: "Session rejected model change", name: "Error" };
+      hostFault.coordinates = { ok: false, error: "coordinates_apply_failed", cause: immediateCause };
+      await expect(launch.setPreset(objective.id, { model: "sonnet[1m]", effort: "low" })).rejects.toThrow("coordinates_apply_failed");
+      expect(commander()).toMatchObject({ model: "opus[1m]", effort: "high", next: { model: "sonnet[1m]", effort: "low", failed: "coordinates_apply_failed", cause: immediateCause } });
+      await route("commander/next-cancel", { objectiveId: objective.id });
+
+      // 재시작 뒤 남아 있던 지휘관 예약은 resumeReservations가 감시를 다시 걸어 유휴가 되면 적용한다.
+      await launch.setPreset(objective.id, { model: "sonnet[1m]", effort: "low" });
+      hostChat.get(objective.id)!.pending = null;
+      activity.set(objective.id, "idle");
+      const reloaded = restart();
+      try {
+        reloaded.launch.resumeReservations();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(reloaded.store.find(objective.id)!.commander).toMatchObject({ model: "sonnet[1m]", effort: "low" });
+        expect(reloaded.store.find(objective.id)!.commander.next).toBeUndefined();
+        expect(reloaded.store.storedCommanderNext(objective.id)).toBeNull();
+      } finally { reloaded.launch.dispose(); }
+    } finally { vi.useRealTimers(); }
+
+    // 유휴 상태에서는 즉시 반영되며 새 모델이 지원하지 않는 이어받은 강도는 모델 기본으로 내린다.
+    activity.set(objective.id, "idle");
+    const immediate = await launch.setPreset(objective.id, { model: "opus[1m]", effort: "high" });
+    expect(immediate.commander).toMatchObject({ model: "opus[1m]", effort: "high" });
+    expect(immediate.commander.next).toBeUndefined();
+    expect(events.filter((event) => event.objectiveId === objective.id).at(-1)?.objective?.commander).toMatchObject({ model: "opus[1m]", effort: "high" });
+    const fallback = await launch.setPreset(objective.id, { model: "fable", effort: "low" });
+    expect(fallback.commander).toMatchObject({ model: "fable[1m]" });
+    expect(fallback.commander.effort).toBeUndefined();
+    expect(fallback.commander.next).toBeUndefined();
+  });
+
   it("creates a pending objective and launches its Commander once on demand", async () => {
     let enabled = false;
     const h = harness(() => null, { commodoreAutoMemoryEnabled: () => enabled });
@@ -901,13 +1038,15 @@ describe("Objectives contract", () => {
       expect.objectContaining({ sessionName: `${head}-member-1`, dormant: undefined, text: undefined }),
       expect.objectContaining({ sessionName: `${head}-member-2`, dormant: undefined, text: undefined }),
     ]);
-    // 첫 세션이 잡힌 뒤에도 유휴면 모델을 고친다. 턴이 도는 동안은 거절한다. 지휘관은 채팅으로 떴다.
+    // 첫 세션이 잡힌 뒤에도 턴이 도는 동안은 다음 턴으로 예약하고, 유휴면 곧바로 모델을 고친다. 지휘관은 채팅으로 떴다.
     const node = objectiveRecords.get(objective.id)!;
     node.session = { ...(node.session as object), id: "captured-session", capturedAt: "2026-09-25T00:00:00Z", source: "hook" };
     activity.set(objective.id, "running");
-    await expect(launch.setPreset(objective.id, { model: "sonnet" })).rejects.toThrow("objective_busy");
+    expect((await launch.setPreset(objective.id, { model: "sonnet" })).commander).toMatchObject({ model: "opus[1m]", effort: "high", next: { model: "sonnet[1m]", effort: "high", failed: null } });
     activity.set(objective.id, "idle");
-    expect((await launch.setPreset(objective.id, { model: "sonnet" })).commander).toMatchObject({ model: "sonnet[1m]" });
+    const switchedCommander = (await launch.setPreset(objective.id, { model: "sonnet" })).commander;
+    expect(switchedCommander).toMatchObject({ model: "sonnet[1m]" });
+    expect(switchedCommander.next).toBeUndefined();
     // 위임할 때마다 새 Objective 을 만들지 않는다 — 같은 구성원의 임무는 같은 Objective 이다.
     expect(store.find(objective.id)!.missions.map((mission) => mission.objectiveId)).toEqual([research, build, build]);
     const vectorIds = {
@@ -2132,7 +2271,10 @@ describe("Objectives contract", () => {
     expect(objectiveRecords.get(id)!.session).toMatchObject({ model: "opus[1m]" });
     surfaces.delete(id);
     activity.set(id, "running");
-    expect((await again({ action: "edit", objectiveId: id, commanderModel: "sonnet[1m]", commanderEffort: "high" })).structuredContent.error).toBe("objective_busy");
+    const queued = await again({ action: "edit", objectiveId: id, commanderModel: "sonnet[1m]", commanderEffort: "low" });
+    expect(queued.structuredContent).toMatchObject({ ok: true, scheduled: { commanderModel: "sonnet[1m]", commanderEffort: "low" } });
+    expect(queued.structuredContent).not.toHaveProperty("stored");
+    expect(objectiveRecords.get(id)!.session).toMatchObject({ model: "opus[1m]" });
     // 보관이 세션만 만든 미시작 목표는 모델이 없으면 구상이 정하고, 이미 있으면 그대로 둔다.
     activity.set(id, "idle");
     const shelved = await again({ action: "add", theaterId: "t1", title: "Shelved" });
@@ -2156,8 +2298,20 @@ describe("Objectives contract", () => {
     expect((await again({ action: "plan", objectiveId: personId, commanderModel: "not-a-model", commanderEffort: "low" })).structuredContent).toMatchObject({ ok: true, notice: "Supplied model/effort ignored; using person's Commander setting." });
     expect(objectiveRecords.get(personId)!.session).toMatchObject({ model: "opus[1m]", effort: "high", modelSpeed: { model: "opus[1m]", speed: "fast" } });
     const editPerson = await again({ action: "edit", objectiveId: personId, commanderModel: "sonnet[1m]" });
-    expect(editPerson.structuredContent).toMatchObject({ ok: true, notice: expect.stringContaining("person's Commander setting") });
-    expect(objectiveRecords.get(personId)!.session).toMatchObject({ model: "opus[1m]" });
+    expect(editPerson.structuredContent).toMatchObject({ ok: true, stored: { commanderModel: "sonnet[1m]", commanderEffort: "high" } });
+    expect(editPerson.structuredContent).not.toHaveProperty("notice");
+    expect(editPerson.structuredContent).not.toHaveProperty("scheduled");
+    expect(objectiveRecords.get(personId)!.session).toMatchObject({ model: "sonnet[1m]" });
+    // 같은 진행 중 편집이어도 기한 변경은 거절하고 모델·제목을 부분 적용하지 않는다.
+    activity.set(personId, "running");
+    const pick = { action: "edit", objectiveId: personId, commanderModel: "sonnet[1m]", commanderEffort: "low", title: "Busy renamed" };
+    expect((await again({ ...pick, dueDate: "2026-12-31" })).structuredContent.error).toBe("objective_busy");
+    expect(reloaded.find(personId)).toMatchObject({ title: "Person chose" });
+    expect(reloaded.find(personId)?.commander.next).toBeFalsy();
+    const compound = await again(pick);
+    expect(compound.structuredContent.stored).toEqual({ title: "Busy renamed" });
+    expect(compound.structuredContent.scheduled).toEqual({ commanderModel: "sonnet[1m]", commanderEffort: "low" });
+    activity.set(personId, "idle");
     // 사람 설정도 넘긴 모델도 없으면 사령관 세션의 모델·강도로 라우팅을 묻고, 받은 모델로 띄운다.
     configured = null;
     routingStatus = 200;

@@ -209,7 +209,7 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
   const sessions = (objective: Objective) => {
     const commander = observe(objective.id);
     return {
-      commander: { ...commander, state: store.pending(objective.id) ? "not_started" : commander.state, model: objective.commander.model, effort: objective.commander.effort },
+      commander: { ...commander, state: store.pending(objective.id) ? "not_started" : commander.state, model: objective.commander.model, effort: objective.commander.effort, ...(objective.commander.next ? { next: objective.commander.next } : {}) },
       members: objective.members.map((member) => ({ ...observe(member.id), role: member.role, model: member.model, effort: member.effort, next: member.next,
         ...(member.failure ? { failure: member.failure } : {}), ...(member.unreported ? { unreported: member.unreported } : {}),
         ...(member.failure || member.unreported ? {
