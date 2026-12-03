@@ -1,6 +1,7 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
-import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto, ProviderStatus, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
@@ -16,6 +17,11 @@ import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/
 
 const POLL_MS = 60_000;
 
+export interface AntigravityRefreshState {
+  readonly inFlight: boolean;
+  readonly transportError: boolean;
+}
+
 export interface QuotaSummarySnapshot {
   readonly data: QuotaSummaryDto | null;
   /** 마지막으로 읽은 시각(ms). 0이면 아직 읽지 않았다. */
@@ -24,7 +30,20 @@ export interface QuotaSummarySnapshot {
 
 type SummaryResponse = QuotaSummaryDto & { readonly revalidating?: boolean };
 
+const VALID_PROVIDER_STATUSES: ReadonlySet<string> = new Set<ProviderStatus>([
+  "ok",
+  "not_connected",
+  "signed_out",
+  "expired",
+  "no_subscription",
+  "stale",
+  "error",
+]);
+
+const IDLE_ANTIGRAVITY: AntigravityRefreshState = { inFlight: false, transportError: false };
+
 let snapshot: QuotaSummarySnapshot = { data: null, checkedAt: 0 };
+let antigravityState: AntigravityRefreshState = IDLE_ANTIGRAVITY;
 const listeners = new Set<() => void>();
 let api: ClientApiCapability | null = null;
 let panelHolds = 0;
@@ -32,20 +51,111 @@ let summaryHolds = 0;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let inFlight = false;
 let switchGeneration = 0;
+let antigravitySeq = 0;
+let antigravityLatest: { readonly seq: number; readonly dto: ProviderDto } | null = null;
 
 function emit(next: QuotaSummarySnapshot): void {
   snapshot = next;
   for (const listener of listeners) listener();
 }
 
+function emitAntigravity(next: AntigravityRefreshState): void {
+  antigravityState = next;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * `QuotaSummaryDto.providers`에 `antigravity?: ProviderDto`가 합성되기 전/후 및
+ * 구버전 서버 응답을 모두 안전하게 읽는다.
+ */
+export function providerDtoOf(
+  data: QuotaSummaryDto | null | undefined,
+  id: ProviderId,
+): ProviderDto | undefined {
+  if (data === null || data === undefined) return undefined;
+  return (data.providers as Partial<Record<ProviderId, ProviderDto>>)[id];
+}
+
+export function withAntigravityDto(data: QuotaSummaryDto, dto: ProviderDto): QuotaSummaryDto {
+  return {
+    ...data,
+    providers: {
+      ...data.providers,
+      antigravity: dto,
+    },
+  } as QuotaSummaryDto;
+}
+
+function isValidProviderDto(value: unknown): value is ProviderDto {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const status = (value as { readonly status?: unknown }).status;
+  return typeof status === "string" && VALID_PROVIDER_STATUSES.has(status);
+}
+
+/**
+ * 수동 새로고침 실패(오류 DTO 또는 HTTP/네트워크 실패) 시에도 직전에 성공해 둔
+ * `windows`·`fetchedAt` 등 캐시 표시 값을 보존한다.
+ */
+export function mergeAntigravityDto(
+  previous: ProviderDto | undefined,
+  incoming: ProviderDto | undefined,
+): ProviderDto {
+  const hasPreviousCache = previous !== undefined && (previous.windows !== undefined || previous.fetchedAt !== undefined);
+  if (incoming === undefined) {
+    return hasPreviousCache ? { ...previous, status: "error" } : { status: "error" };
+  }
+  if (
+    incoming.status !== "ok"
+    && incoming.windows === undefined
+    && incoming.fetchedAt === undefined
+    && hasPreviousCache
+  ) {
+    return {
+      ...previous,
+      status: incoming.status,
+      ...(incoming.message !== undefined ? { message: incoming.message } : {}),
+    };
+  }
+  return incoming;
+}
+
+export function getAntigravityRevision(): number {
+  return antigravitySeq;
+}
+
+/**
+ * 수동 새로고침이 끝난 뒤 늦게 도착한 `GET quota/summary`가 최신 Antigravity 값을
+ * 덮어쓰지 않도록 조정한다. 구버전 서버가 `antigravity` 필드를 생략한 경우도 보존한다.
+ */
+export function reconcileSummaryWithAntigravity(
+  incoming: QuotaSummaryDto,
+  startedAtRevision: number,
+): QuotaSummaryDto {
+  if (antigravityLatest === null) return incoming;
+  if (startedAtRevision < antigravityLatest.seq) {
+    return withAntigravityDto(incoming, antigravityLatest.dto);
+  }
+  if (providerDtoOf(incoming, "antigravity") === undefined) {
+    return withAntigravityDto(incoming, antigravityLatest.dto);
+  }
+  antigravityLatest = null;
+  return incoming;
+}
+
 registerConnectionSwitchReset("quota:summary", () => {
   switchGeneration += 1;
   inFlight = false;
+  antigravityLatest = null;
+  antigravityState = IDLE_ANTIGRAVITY;
   emit({ data: null, checkedAt: 0 });
 });
 
 export function getQuotaSummarySnapshot(): QuotaSummarySnapshot {
   return snapshot;
+}
+
+export function getAntigravityRefreshState(): AntigravityRefreshState {
+  return antigravityState;
 }
 
 export function subscribeQuotaSummary(listener: () => void): () => void {
@@ -130,12 +240,55 @@ function syncPolling(): void {
   }
 }
 
+/**
+ * Antigravity 전용 수동 새로고침.
+ * 오직 사용자가 Antigravity 새로고침 버튼을 눌렀을 때만 호출하며,
+ * 자동 폴링·초기 표시·전체 새로고침(`summary?force=1`)에서는 절대 부르지 않는다.
+ */
+export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability): Promise<void> {
+  const capability = explicitApi ?? api;
+  const originStore = getActiveServer();
+  if (capability === null || antigravityState.inFlight) return;
+  if (originStore !== null && !isServerBootAuthorized(originStore)) return;
+  const capturedGeneration = switchGeneration;
+  emitAntigravity({ inFlight: true, transportError: false });
+  try {
+    const response = await capability.fetch("quota/antigravity/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
+    if (!response.ok) throw new Error("antigravity_refresh_failed");
+    const raw = await response.json() as unknown;
+    if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
+    if (!isValidProviderDto(raw)) throw new Error("antigravity_invalid_dto");
+    const previous = providerDtoOf(snapshot.data, "antigravity");
+    const nextDto = mergeAntigravityDto(previous, raw);
+    antigravitySeq += 1;
+    antigravityLatest = { seq: antigravitySeq, dto: nextDto };
+    const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, nextDto) : snapshot.data;
+    antigravityState = { inFlight: false, transportError: false };
+    emit({ ...snapshot, data: nextData });
+  } catch {
+    if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
+    const previous = providerDtoOf(snapshot.data, "antigravity");
+    const fallbackDto = mergeAntigravityDto(previous, undefined);
+    antigravitySeq += 1;
+    antigravityLatest = { seq: antigravitySeq, dto: fallbackDto };
+    const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, fallbackDto) : snapshot.data;
+    antigravityState = { inFlight: false, transportError: true };
+    emit({ ...snapshot, data: nextData });
+  }
+}
+
 async function readSummary(): Promise<void> {
   const capability = api;
   const originStore = getActiveServer();
   if (capability === null || inFlight || panelHolds > 0) return;
   if (originStore !== null && !isServerBootAuthorized(originStore)) return;
   const capturedGeneration = switchGeneration;
+  const startedAtRevision = antigravitySeq;
   inFlight = true;
   let revalidating = false;
   try {
@@ -146,7 +299,8 @@ async function readSummary(): Promise<void> {
     // 그사이 패널이 열렸거나 서버가 바뀌었으면 늦게 온 답을 버린다.
     if (panelHolds > 0 || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     revalidating = result.revalidating === true;
-    emit({ ...snapshot, data: result, checkedAt: revalidating ? snapshot.checkedAt : Date.now() });
+    const reconciled = reconcileSummaryWithAntigravity(result, startedAtRevision);
+    emit({ ...snapshot, data: reconciled, checkedAt: revalidating ? snapshot.checkedAt : Date.now() });
   } catch {
     // 요약은 곁눈의 신호다 — 실패는 다음 주기가 다시 묻는다. 오류 안내는 패널의 몫이다.
   } finally {

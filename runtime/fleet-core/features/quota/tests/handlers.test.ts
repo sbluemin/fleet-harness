@@ -70,6 +70,12 @@ describe("quota route handlers", () => {
     expect(json).not.toMatch(/accessToken|access_token|account_id|Users|\\\\Users/);
   });
 
+  it("ignores manual-only providers on forceProvider in summary requests", async () => {
+    const test = harness("GET", "/api/v1/quota/summary?forceProvider=antigravity");
+    await handleSummary(test.req, test.res, test.ctx, test.service);
+    expect(test.service.getSummary).toHaveBeenCalledWith({ force: false });
+  });
+
   it("guards the settings-writing connect route with method, auth, and media-type gates", async () => {
     const request = { provider: "claude", connected: true };
     const wrongMethod = harness("GET", "/api/v1/quota/connect", request);
@@ -141,6 +147,7 @@ describe("provider order", () => {
       "xai",
       "muse-code",
       "opencode",
+      "antigravity",
     ]);
     expect(sanitizeProviderOrder(undefined)).toEqual([...PROVIDER_ORDER_DEFAULT]);
     expect(sanitizeProviderOrder({ providerOrder: ["codex"] })).toEqual([...PROVIDER_ORDER_DEFAULT]);
@@ -155,8 +162,9 @@ describe("provider order", () => {
       "xai",
       "muse-code",
       "opencode",
+      "antigravity",
     ]);
     expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "claude", -1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
-    expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "gemini", 1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
+    expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "antigravity", 1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
   });
 });

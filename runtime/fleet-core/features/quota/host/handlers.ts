@@ -3,7 +3,7 @@ import type http from "node:http";
 import type { QuotaRouteContext } from "./index.js";
 import type { QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
 
-import { isProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isGatewayQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 export { LOGIN_PROVIDERS, loginActionsOf, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
@@ -79,7 +79,7 @@ export async function handleSummary(
   const force = url.searchParams.get("force") === "1";
   // 한 공급자만 강제로 다시 읽는다(로그인 직후). 알 수 없는 id는 무시해 평소 읽기로 둔다.
   const requested = url.searchParams.get("forceProvider");
-  const forceProvider = !force && isProviderId(requested) ? requested : undefined;
+  const forceProvider = !force && isGatewayQuotaProviderId(requested) ? requested : undefined;
   const stale = !force && forceProvider === undefined && url.searchParams.get("stale") === "1";
   const summary = await service.getSummary({
     force,

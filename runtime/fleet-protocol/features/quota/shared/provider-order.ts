@@ -1,5 +1,21 @@
-export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini"] as const;
+export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"] as const;
 export type ProviderId = (typeof PROVIDER_ORDER_DEFAULT)[number];
+
+/**
+ * 수동 새로고침 전용 공급자 — `quota/summary?force=1`이나 `forceProvider`로
+ * Gateway 강제 조회 경로에 태우지 않고, 전용 POST 라우트로만 갱신한다.
+ */
+export const MANUAL_QUOTA_PROVIDERS = ["antigravity"] as const satisfies readonly ProviderId[];
+export type ManualQuotaProviderId = (typeof MANUAL_QUOTA_PROVIDERS)[number];
+export type GatewayQuotaProviderId = Exclude<ProviderId, ManualQuotaProviderId>;
+
+export function isManualQuotaProvider(value: unknown): value is ManualQuotaProviderId {
+  return (MANUAL_QUOTA_PROVIDERS as readonly unknown[]).includes(value);
+}
+
+export function isGatewayQuotaProviderId(value: unknown): value is GatewayQuotaProviderId {
+  return isProviderId(value) && !isManualQuotaProvider(value);
+}
 
 /**
  * Console이 로그인 카드를 세우는 공급자 — 키가 없거나 만료되면 한도 대신 로그인 카드가 선다.
