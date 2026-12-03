@@ -1,4 +1,4 @@
-import { PopupPortal } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
@@ -1106,6 +1106,7 @@ function DecisionHistory({ objective, t }: { readonly objective: Objective; read
 
 interface SheetControl {
   readonly close: () => void;
+  readonly dismissImmediate: () => void;
   readonly closing: boolean;
   readonly drag: number;
   readonly handle: {
@@ -1121,16 +1122,27 @@ function useBottomSheet(onClose: () => void): SheetControl {
   const [closing, setClosing] = useState(false);
   const [drag, setDrag] = useState(0);
   const dragStart = useRef<{ readonly y: number; readonly moved: boolean } | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => () => {
+    if (closeTimerRef.current !== null) clearTimeout(closeTimerRef.current);
+  }, []);
   const close = useCallback(() => {
     if (closing) return;
     setClosing(true);
-    setTimeout(onClose, SHEET_CLOSE_MS);
-  }, [closing, onClose]);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); close(); } };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      onCloseRef.current();
+    }, SHEET_CLOSE_MS);
+  }, [closing]);
+  const dismissImmediate = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    onCloseRef.current();
+  }, []);
   // 손잡이에서 끌어내리기 — 6 넘게 움직이면 따라오고, 110 넘게 끌고 놓으면 닫는다.
   const onPointerUp = () => {
     const moved = dragStart.current?.moved === true;
@@ -1140,6 +1152,7 @@ function useBottomSheet(onClose: () => void): SheetControl {
   };
   return {
     close,
+    dismissImmediate,
     closing,
     drag,
     handle: {
@@ -1163,10 +1176,22 @@ function useBottomSheet(onClose: () => void): SheetControl {
  * 키보드·보조기기로 연 사람의 포커스가 배경에 남지 않게. 입력칸에 직접 포커스를 주는 시트(메시지)는 넘기지 않는다.
  */
 function BottomSheet({ sheet, t, title, busy, focusOnOpen, children, foot }: { readonly sheet: SheetControl; readonly t: T; readonly title: string; readonly busy?: boolean; readonly focusOnOpen?: boolean; readonly children: ReactNode; readonly foot: ReactNode }) {
+  const layerId = usePopupLayerId();
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focusOnOpen) dialogRef.current?.focus({ preventScroll: true }); }, [focusOnOpen]);
+  usePopupDismiss({
+    open: !sheet.closing,
+    layerId,
+    surfaceRef: dialogRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      if (reason === "escape") sheet.close();
+      else sheet.dismissImmediate();
+    },
+  });
   return (
-    <PopupPortal open mode="modal" blocking>
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div className={`objectives-m-sheet-layer${sheet.closing ? " is-closing" : ""}`}>
         <div className="objectives-m-scrim" onClick={sheet.close} />
         <div ref={dialogRef} tabIndex={focusOnOpen ? -1 : undefined} className={`objectives-m-sheet${sheet.drag > 0 ? " is-dragging" : ""}`} role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} style={sheet.drag > 0 ? { transform: `translateY(${sheet.drag}px)` } : undefined}>

@@ -1,5 +1,6 @@
 import { openObjectivePopup } from "./objectives-panel.js";
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import type { GroupBoardAction, GroupBoardActions, GroupBoardPanelContext, GroupBoardRunResult } from "../../execution/shared/conversation/types.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
@@ -349,14 +350,6 @@ function BoardPanel({ objectiveId, ctx }: { readonly objectiveId: string; readon
   return null;
 }
 
-/** Esc 는 칸만 닫는다 — 입력창이나 상세를 닫는 창 처리기로 올라가지 않는다. */
-const onPanelKey = (close: () => void) => (event: ReactKeyboardEvent<HTMLElement>) => {
-  if (event.key !== "Escape" || event.defaultPrevented) return;
-  event.preventDefault();
-  event.stopPropagation();
-  close();
-};
-
 /** 후속 후보 — 고르면 새 목표로 만들고 같은 자리에서 완료한다. 선택은 완료를 누르기 전까지 이 탭의 초안이다. */
 function FollowupPanel({ objective, t, settle }: { readonly objective: Objective; readonly t: T; readonly settle: GroupBoardPanelContext["settle"] }) {
   const objectiveId = objective.id;
@@ -375,6 +368,13 @@ function FollowupPanel({ objective, t, settle }: { readonly objective: Objective
   const close = () => setFollowupOpen(objectiveId, false);
   // 다른 곳(사이드바 검토 글리프·보드)에서 고르러 왔으면 칸이 선 뒤 첫 체크상자로 초점을 준다 — 이 칸의 DOM 만 본다.
   const rootRef = useRef<HTMLDivElement | null>(null);
+  usePopupDismiss({
+    open: true,
+    surfaceRef: rootRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => close(),
+  });
   useEffect(() => {
     if (takeFollowupFocus(objectiveId)) rootRef.current?.querySelector<HTMLElement>("[data-followup-sel]")?.focus();
   }, [objectiveId]);
@@ -402,7 +402,7 @@ function FollowupPanel({ objective, t, settle }: { readonly objective: Objective
     void request("/followup/discard", { objectiveId, candidateId }).catch((failure: unknown) => setError(t("objectives.band.failedAction", { reason: reasonText(t, codeOf(failure)) })));
   };
   return (
-    <div ref={rootRef} className="objectives-composer-panel" role="dialog" aria-label={t("objectives.followup.pick")} onKeyDown={onPanelKey(close)}>
+    <div ref={rootRef} className="objectives-composer-panel" role="dialog" aria-label={t("objectives.followup.pick")}>
       <div className="objectives-composer-panel-head">
         <span>{t("objectives.followup.pick")} · <span aria-live="polite">{t("objectives.followup.count", { k: picked, n: candidates.length })}</span></span>
         <button type="button" className="objectives-glyph" aria-label={t("objectives.panel.close")} title={t("objectives.panel.close")} onClick={close}><CloseGlyph /></button>

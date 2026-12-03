@@ -199,36 +199,49 @@ export function CommandBoardStage() {
   const filterSearchRef = useRef<HTMLInputElement | null>(null);
   const doneMenuAnchorRef = useRef<HTMLDivElement | null>(null);
   const modalLayerRef = useRef<HTMLDivElement | null>(null);
+  const inspectorModalRef = useRef<HTMLDivElement | null>(null);
   const moveInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpenedCardTriggerRef = useRef<HTMLElement | null>(null);
 
-  // 서버 전환·멈춤 오버레이의 `dismissAllLayers`로 지휘판 안의 뜬 층(필터 팝오버·완료 메뉴·모달·이동 확인)이 일괄 닫히게 등록한다.
+  // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
   usePopupDismiss({
     open: filterOpen,
     surfaceRef: filterAnchorRef,
     dismissOnOutsidePointer: false,
-    dismissOnEscape: false,
+    dismissOnEscape: true,
     onDismiss: () => setFilterOpen(false),
   });
   usePopupDismiss({
     open: doneMenuOpen,
     surfaceRef: doneMenuAnchorRef,
     dismissOnOutsidePointer: false,
-    dismissOnEscape: false,
+    dismissOnEscape: true,
     onDismiss: () => setDoneMenuOpen(false),
+  });
+  usePopupDismiss({
+    open: selectedCardId !== null,
+    surfaceRef: inspectorModalRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      setSelectedCardId(null);
+      if (reason === "escape" && lastOpenedCardTriggerRef.current?.isConnected) {
+        lastOpenedCardTriggerRef.current.focus();
+      }
+    },
   });
   usePopupDismiss({
     open: modal !== null,
     surfaceRef: modalLayerRef,
     dismissOnOutsidePointer: false,
-    dismissOnEscape: false,
+    dismissOnEscape: true,
     onDismiss: () => setModal(null),
   });
   usePopupDismiss({
     open: pendingMove !== null,
     surfaceRef: modalLayerRef,
     dismissOnOutsidePointer: false,
-    dismissOnEscape: false,
+    dismissOnEscape: true,
     onDismiss: () => setPendingMove(null),
   });
 
@@ -264,27 +277,12 @@ export function CommandBoardStage() {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [doneMenuOpen, filterOpen]);
 
-  // 전역 키보드: Escape 계층별 닫기 + `/` 검색 열기
+  // 전역 키보드: 팝업 층이 모두 닫힌 뒤의 인라인 빠른 추가·검색 Esc + `/` 검색 열기
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.key === "Escape") {
-        if (modal !== null) {
-          event.stopPropagation();
-          setModal(null);
-        } else if (pendingMove !== null) {
-          event.stopPropagation();
-          setPendingMove(null);
-        } else if (filterOpen || doneMenuOpen) {
-          event.stopPropagation();
-          setFilterOpen(false);
-          setDoneMenuOpen(false);
-        } else if (selectedCardId !== null) {
-          event.stopPropagation();
-          setSelectedCardId(null);
-          if (lastOpenedCardTriggerRef.current?.isConnected) {
-            lastOpenedCardTriggerRef.current.focus();
-          }
-        } else if (quickAddOpen) {
+        if (quickAddOpen) {
           event.stopPropagation();
           setQuickAddOpen(false);
         } else if (searchOpen || searchQuery) {
@@ -298,15 +296,15 @@ export function CommandBoardStage() {
       if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const active = document.activeElement;
         if (active instanceof HTMLElement && (active.matches("input, textarea, select") || active.isContentEditable)) return;
-        if (modal !== null || pendingMove !== null) return;
+        if (modal !== null || pendingMove !== null || selectedCardId !== null) return;
         event.preventDefault();
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
       }
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [doneMenuOpen, filterOpen, modal, pendingMove, quickAddOpen, searchOpen, searchQuery, selectedCardId]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modal, pendingMove, quickAddOpen, searchOpen, searchQuery, selectedCardId]);
 
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
     const q = searchQuery.trim().toLowerCase();
@@ -1107,6 +1105,7 @@ export function CommandBoardStage() {
           {/* 카드 상세 · 사령관 지시 중앙 모달 팝업 */}
           {selectedCard && selectedCommodore ? (
             <div
+              ref={inspectorModalRef}
               className="command-board-scrim"
               role="dialog"
               aria-modal="true"
@@ -1192,8 +1191,17 @@ export function MobileCommandBoard({
   const [activeTab, setActiveTab] = useState<CommandBoardColumnId>("fresh");
   const [selectedCommodore, setSelectedCommodore] = useState<string | null>(initialCommodoreId);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
   const [dispatchingIds, setDispatchingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
+
+  usePopupDismiss({
+    open: selectedCardId !== null,
+    surfaceRef: mobileInspectorRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => setSelectedCardId(null),
+  });
 
   const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
   const visible = useMemo(
@@ -1272,6 +1280,7 @@ export function MobileCommandBoard({
 
       {activeCard && activeCardCommodore ? (
         <div
+          ref={mobileInspectorRef}
           className="command-board-scrim"
           role="dialog"
           aria-modal="true"
@@ -1518,7 +1527,7 @@ function InlineQuickAddComposer({
     open: pickerOpen,
     surfaceRef: pickerRef,
     dismissOnOutsidePointer: false,
-    dismissOnEscape: false,
+    dismissOnEscape: true,
     onDismiss: () => setPickerOpen(false),
   });
 
