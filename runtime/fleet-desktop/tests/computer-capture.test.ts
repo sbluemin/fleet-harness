@@ -34,8 +34,8 @@ it("enforces one-shot capture reservations, mainFrame/app-origin/video-only scop
   const origin = "http://127.0.0.1:4679";
   let currentOrigin: string | null = origin;
   let nowMs = 1_000;
-  const mainFrame = {} as WebFrameMain;
-  const subFrame = {} as WebFrameMain;
+  const mainFrame = { url: `${DESKTOP_APP_ORIGIN}/index.html` } as WebFrameMain;
+  const subFrame = { url: `${DESKTOP_APP_ORIGIN}/index.html` } as WebFrameMain;
   let handler: ((request: DisplayMediaRequestHandlerHandlerRequest, callback: (streams: Streams) => void) => void) | null = null;
   const contents = {
     mainFrame,
@@ -111,10 +111,16 @@ it("enforces one-shot capture reservations, mainFrame/app-origin/video-only scop
   );
   expect(await request()).toEqual({});
 
-  // 5. Rejects non-app origin, subframe, and audio requests (consuming the reservation).
+  // 5. Rejects non-app origin, non-app-document mainFrame (/s/ relay & detached), subframe, and audio requests (consuming the reservation).
   await capture.prepare({ target: "home", windowId: "selection-1" });
   expect(await request({ securityOrigin: "https://remote.example" })).toEqual({});
   expect(capture.isReservationActive()).toBe(false);
+
+  await capture.prepare({ target: "home", windowId: "selection-1" });
+  (mainFrame as { url: string }).url = `${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`;
+  expect(await request()).toEqual({});
+  expect(capture.isReservationActive()).toBe(false);
+  (mainFrame as { url: string }).url = `${DESKTOP_APP_ORIGIN}/index.html`;
 
   await capture.prepare({ target: "home", windowId: "selection-1" });
   expect(await request({ frame: subFrame })).toEqual({});

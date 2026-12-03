@@ -19,7 +19,7 @@ import {
   type BridgePopupSlotRect,
   type PopupLayerSlotId,
 } from "../bridge/index.js";
-import { DESKTOP_APP_ORIGIN, isAllowedDesktopScreenUrl } from "./app-scheme.js";
+import { DESKTOP_APP_ORIGIN, isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 
 /**
  * `--own-screen` 주 창과 떼어낸 브라우저 창을 위한 팝업 층 뷰 풀 (`E-chrome-split`, `view-pool`).
@@ -370,16 +370,38 @@ export function createPopupLayerPool<TView = WebContentsView>(
   ): void => {
     const contents = record.handle.webContents;
     let initialLoadCommitted = false;
+    let initialWillNavigateAllowed = false;
+    let initialWillFrameNavigateAllowed = false;
     // 탐색·리다이렉트·webview 부착·중첩 window.open은 모두 차단한다.
     // 단, window.open 직후 빈 초기 문서에서 허용된 칸 URL(popup.html?slot=<id>)로 1회 이동하는 것만 통과시킨다.
+    // Electron은 같은 초기 주 프레임 항해에서 will-frame-navigate와 will-navigate를 모두 낼 수 있으므로
+    // 각 훅당 1회씩 허용하고, did-navigate·did-finish-load 이후에는 완전히 잠근다.
     contents.on("will-navigate", (event: { preventDefault(): void }, navUrl?: string) => {
       const currentUrl = contents.getURL ? contents.getURL() : "";
       const isInitialBlank = currentUrl === "" || currentUrl === "about:blank";
-      if (!initialLoadCommitted && isInitialBlank && navUrl === expectedSlotUrl) {
-        initialLoadCommitted = true;
+      if (!initialLoadCommitted && !initialWillNavigateAllowed && isInitialBlank && navUrl === expectedSlotUrl) {
+        initialWillNavigateAllowed = true;
         return;
       }
       event.preventDefault();
+    });
+    contents.on("will-frame-navigate", (details: { preventDefault(): void; readonly url?: string; readonly isMainFrame?: boolean }) => {
+      const currentUrl = contents.getURL ? contents.getURL() : "";
+      const isInitialBlank = currentUrl === "" || currentUrl === "about:blank";
+      if (
+        !initialLoadCommitted
+        && !initialWillFrameNavigateAllowed
+        && isInitialBlank
+        && details.isMainFrame === true
+        && details.url === expectedSlotUrl
+      ) {
+        initialWillFrameNavigateAllowed = true;
+        return;
+      }
+      details.preventDefault();
+    });
+    contents.on("did-navigate", () => {
+      initialLoadCommitted = true;
     });
     contents.on("did-finish-load", () => {
       initialLoadCommitted = true;
@@ -450,9 +472,11 @@ export function createPopupLayerPool<TView = WebContentsView>(
     handleWindowOpen(details): WindowOpenHandlerResponse | null {
       if (disposed || deps.openerContents.isDestroyed()) return null;
 
-      // 1. 여는 쪽 주 프레임이 앱 스킴(`fleet-desktop://app`) 문서인지 확인한다.
+      // 1. 여는 쪽 주 프레임이 앱 문서 경로(`main` 또는 `detached`)인지 확인한다.
+      const isAllowedOpenerUrl = (url: string): boolean =>
+        isAllowedDesktopDocumentUrl(url, "main") || isAllowedDesktopDocumentUrl(url, "detached");
       const mainFrame = deps.openerContents.mainFrame;
-      if (!mainFrame || !isAllowedDesktopScreenUrl(mainFrame.url)) {
+      if (!mainFrame || !isAllowedOpenerUrl(mainFrame.url)) {
         deps.log?.(`popup-layer-pool denied window.open: invalid opener mainFrame (windowId=${deps.windowId})`);
         return null;
       }
@@ -497,7 +521,7 @@ export function createPopupLayerPool<TView = WebContentsView>(
             disposed
             || deps.openerContents.isDestroyed()
             || !currentMainFrame
-            || !isAllowedDesktopScreenUrl(currentMainFrame.url)
+            || !isAllowedOpenerUrl(currentMainFrame.url)
             || guest.opener !== currentMainFrame
             || (slots.has(slotId) && !slots.get(slotId)!.handle.webContents.isDestroyed())
           ) {

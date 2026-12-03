@@ -11,7 +11,7 @@ import {
 } from "@fleet-console/protocol/desktop";
 
 import type { BridgeManagedPrepareCaptureInput, BridgeManagedPrepareCaptureResult } from "../bridge/index.js";
-import { isDesktopAppOrigin } from "./app-scheme.js";
+import { isAllowedDesktopDocumentUrl, isDesktopAppOrigin } from "./app-scheme.js";
 
 type WindowVerification = "matches" | "mismatch" | "unknown";
 export interface WindowVerifier {
@@ -297,7 +297,9 @@ export function createOwnScreenComputerCapture(deps: OwnScreenComputerCaptureDep
         !requestSignal.aborted
         && frame !== null
         && request.frame === frame
-        && frame === contents.mainFrame;
+        && frame === contents.mainFrame
+        && typeof frame.url === "string"
+        && isAllowedDesktopDocumentUrl(frame.url, "main");
 
       if (
         !sameFrame()

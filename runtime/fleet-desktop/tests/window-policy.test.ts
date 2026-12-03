@@ -60,17 +60,55 @@ describe("secure window policy", () => {
       onPermissionDenied: (permission, phase) => denied.push([permission, phase]),
     });
 
-    // 1. will-navigate permits only fleet-desktop://app URLs.
+    // 1. will-navigate, will-frame-navigate (incl. subframes), and will-redirect permit only app document paths.
     const navigate = (url: string) => {
       const preventDefault = vi.fn();
       (listeners.get("will-navigate") as (event: { preventDefault(): void }, target: string) => void)({ preventDefault }, url);
       return preventDefault;
     };
+    const frameNavigate = (url: string, isMainFrame = true) => {
+      const preventDefault = vi.fn();
+      (listeners.get("will-frame-navigate") as (details: { preventDefault(): void; url: string; isMainFrame: boolean }) => void)({
+        preventDefault,
+        url,
+        isMainFrame,
+      });
+      return preventDefault;
+    };
+    const redirect = (url: string, isMainFrame = true) => {
+      const preventDefault = vi.fn();
+      (listeners.get("will-redirect") as (event: { preventDefault(): void }, target: string, isInPlace: boolean, main: boolean) => void)(
+        { preventDefault },
+        url,
+        false,
+        isMainFrame,
+      );
+      return preventDefault;
+    };
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/`)).not.toHaveBeenCalled();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/index.html`)).not.toHaveBeenCalled();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/objectives/123`)).not.toHaveBeenCalled();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/settings`)).not.toHaveBeenCalled();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).not.toHaveBeenCalled();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).not.toHaveBeenCalled();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/assets/index.js`)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/unknown`)).toHaveBeenCalledOnce();
     expect(navigate("http://127.0.0.1:4310/console/")).toHaveBeenCalledOnce();
     expect(navigate("https://evil.example/")).toHaveBeenCalledOnce();
     expect(navigate("file:///etc/passwd")).toHaveBeenCalledOnce();
+
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/index.html`, true)).not.toHaveBeenCalled();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/index.html`, false)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/html`, true)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/html`, false)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/chrome-frames/conn-1/s1?tabId=t1&ticket=x`, true)).toHaveBeenCalledOnce();
+
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/objectives`, true)).not.toHaveBeenCalled();
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/html`, true)).toHaveBeenCalledOnce();
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/objectives`, false)).toHaveBeenCalledOnce();
+    expect(redirect("https://evil.example/", true)).toHaveBeenCalledOnce();
 
     // 2. window.open denies everything except explicitly approved popup pool slots.
     const openHandler = contents.setWindowOpenHandler.mock.calls[0]![0] as (details: HandlerDetails) => WindowOpenHandlerResponse;

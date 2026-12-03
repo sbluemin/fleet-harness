@@ -184,7 +184,7 @@ function emptyErrorResponse(status: number, text: string): Response {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
-      "Content-Security-Policy": "default-src 'none'",
+      "Content-Security-Policy": "sandbox; default-src 'none'",
     },
   });
 }
@@ -495,7 +495,7 @@ export function createRemoteFrameHub(deps: RemoteFrameHubDeps = {}): RemoteFrame
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
           "Referrer-Policy": "no-referrer",
-          "Content-Security-Policy": "default-src 'none'",
+          "Content-Security-Policy": "sandbox; default-src 'none'",
           [CHROME_FRAME_TAB_HEADER]: parsed.tabId,
         },
       });

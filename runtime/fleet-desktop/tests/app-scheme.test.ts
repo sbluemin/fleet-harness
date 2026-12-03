@@ -88,7 +88,13 @@ describe("fleet-desktop://app scheme & static handler", () => {
     expect(htmlRes.headers.get("x-content-type-options")).toBe("nosniff");
     expect(htmlRes.headers.get("referrer-policy")).toBe("no-referrer");
     expect(htmlRes.headers.get("content-security-policy")).toBe(DESKTOP_APP_CSP);
-    expect(DESKTOP_APP_CSP).toContain("font-src 'self' data:");
+    expect(DESKTOP_APP_CSP).toContain(`script-src ${DESKTOP_APP_ORIGIN}/assets/ ${DESKTOP_APP_ORIGIN}/theme-boot.js`);
+    expect(DESKTOP_APP_CSP).toContain(`worker-src ${DESKTOP_APP_ORIGIN}/assets/ blob:`);
+    expect(DESKTOP_APP_CSP).toContain(`style-src ${DESKTOP_APP_ORIGIN}/assets/ ${DESKTOP_APP_ORIGIN}/popup.css 'unsafe-inline'`);
+    expect(DESKTOP_APP_CSP).toContain(`font-src ${DESKTOP_APP_ORIGIN}/assets/ data:`);
+    expect(DESKTOP_APP_CSP).toContain("frame-src 'none'");
+    expect(DESKTOP_APP_CSP).toContain("object-src 'none'");
+    expect(DESKTOP_APP_CSP).toContain("form-action 'none'");
     expect(DESKTOP_APP_CSP).toContain("base-uri 'none'");
     expect(DESKTOP_APP_CSP).toContain(`connect-src 'self' ${PUBLIC_READ_ADDRESSES.join(" ")}`);
     expect(DESKTOP_APP_CSP).not.toMatch(/\bws:|wss:|img\.shields\.io/u);
@@ -334,6 +340,19 @@ describe("screen session request gate and public-read allowlist", () => {
 
     // App origin and Chromium built-in local DevTools assets pass; arbitrary devtools:// is blocked
     expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/index.html`, "GET")).toBe(true);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/index.html`, "GET", { resourceType: "mainFrame" })).toBe(true);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/status`, "GET", { resourceType: "xhr" })).toBe(true);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/pic.png`, "GET", { resourceType: "image" })).toBe(true);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/clip.mp4`, "GET", { resourceType: "media" })).toBe(true);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil.html`, "GET", { resourceType: "mainFrame" })).toBe(false);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil.html`, "GET", { resourceType: "subFrame" })).toBe(false);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil.js`, "GET", { resourceType: "script" })).toBe(false);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil.css`, "GET", { resourceType: "stylesheet" })).toBe(false);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil.swf`, "GET", { resourceType: "object" })).toBe(false);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`, "GET", { resourceType: "mainFrame" })).toBe(false);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`, "GET", { resourceType: "script" })).toBe(false);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`, "GET", { resourceType: "xhr" })).toBe(true);
+    expect(isAllowedScreenRequestUrl(`${DESKTOP_APP_ORIGIN}/index.html`, "GET", { resourceType: "subFrame" })).toBe(false);
     expect(gate.beforeRequest(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/contract`, "POST")).toBe(true);
     expect(gate.beforeRequest("devtools://devtools/bundled/devtools_app.html", "GET")).toBe(true);
     expect(gate.beforeRequest("devtools://theme/colors.css", "GET")).toBe(true);
@@ -424,14 +443,27 @@ describe("own-screen window policy", () => {
       isCaptureReservationActive: () => captureReserved,
     });
 
-    // Navigation confined to fleet-desktop://app
+    // Navigation confined to allowed fleet-desktop://app document paths (never /s/ or /chrome-frames/)
     const navPrevent = (url: string): boolean => {
       let prevented = false;
       navListeners[0]!({ preventDefault: () => { prevented = true; } }, url);
       return prevented;
     };
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/`)).toBe(true);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/index.html`)).toBe(true);
     expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/objectives`)).toBe(true);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/settings`)).toBe(true);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).toBe(true);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).toBe(true);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toBe(false);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/%73/home/api/v1/evil`)).toBe(false);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/objectives/../s/home/api/v1/evil`)).toBe(false);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`)).toBe(false);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/popup.html`)).toBe(false);
+    expect(isAllowedDesktopScreenUrl(`${DESKTOP_APP_ORIGIN}/assets/app.js`)).toBe(false);
     expect(navPrevent(`${DESKTOP_APP_ORIGIN}/objectives`)).toBe(false);
+    expect(navPrevent(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toBe(true);
+    expect(navPrevent(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`)).toBe(true);
     expect(navPrevent("http://127.0.0.1:4173/console/")).toBe(true);
     expect(navPrevent("https://example.com/")).toBe(true);
 

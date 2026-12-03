@@ -400,7 +400,12 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
     expect(primaryView.sanitizedPrefs.webviewTag).toBe(false);
     expect(primaryView.sanitizedPrefs.backgroundThrottling).toBe(false);
 
-    // Initial Chromium load from blank to the exact slot URL is allowed once; every other navigation is blocked
+    // Initial Chromium load from blank to the exact slot URL emits both will-frame-navigate and will-navigate;
+    // both are allowed once for that initial load, and every subsequent or non-slot navigation is blocked.
+    const initialFrameNavEv = { preventDefault: vi.fn(), url: primarySlotUrl, isMainFrame: true };
+    primaryView.webContents.emit("will-frame-navigate", initialFrameNavEv);
+    expect(initialFrameNavEv.preventDefault).not.toHaveBeenCalled();
+
     const initialNavEv = { preventDefault: vi.fn() };
     primaryView.webContents.emit("will-navigate", initialNavEv, primarySlotUrl);
     expect(initialNavEv.preventDefault).not.toHaveBeenCalled();
@@ -414,6 +419,14 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
     const navEv = { preventDefault: vi.fn() };
     primaryView.webContents.emit("will-navigate", navEv, `${DESKTOP_APP_ORIGIN}/index.html`);
     expect(navEv.preventDefault).toHaveBeenCalledOnce();
+
+    const frameNavRelayEv = { preventDefault: vi.fn(), url: `${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`, isMainFrame: true };
+    primaryView.webContents.emit("will-frame-navigate", frameNavRelayEv);
+    expect(frameNavRelayEv.preventDefault).toHaveBeenCalledOnce();
+
+    const frameNavSubEv = { preventDefault: vi.fn(), url: primarySlotUrl, isMainFrame: false };
+    primaryView.webContents.emit("will-frame-navigate", frameNavSubEv);
+    expect(frameNavSubEv.preventDefault).toHaveBeenCalledOnce();
 
     const redirectEv = { preventDefault: vi.fn() };
     primaryView.webContents.emit("will-redirect", redirectEv, "https://evil.example/");
