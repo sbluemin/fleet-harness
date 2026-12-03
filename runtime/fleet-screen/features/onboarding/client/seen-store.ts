@@ -1,5 +1,5 @@
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField } from "../../settings/client/global-settings-store.js";
 
 /**
@@ -89,11 +89,11 @@ function waitRetryDelay(ms: number, generation: number): Promise<boolean> {
 export function rememberSeen(keys: readonly string[]): void {
   if (keys.length === 0) return;
   const generation = switchGeneration;
-  const targetServerId = getTransitionalServer()?.id ?? null;
+  const targetServerId = getActiveServer()?.id ?? null;
   void (async () => {
     for (let attempt = 0; attempt < 40; attempt += 1) {
       if (generation !== switchGeneration) return;
-      if (targetServerId !== null && getTransitionalServer()?.id !== targetServerId) return;
+      if (targetServerId !== null && getActiveServer()?.id !== targetServerId) return;
       const base = getGlobalSettingsStoreState().state?.seenFeatureTours ?? [];
       const next = appendSeenAll(base, keys);
       if (next === base) return;
