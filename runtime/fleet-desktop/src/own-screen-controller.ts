@@ -841,8 +841,8 @@ export interface OwnScreenStartNavigationResetTargets {
 export function createOwnScreenStartNavigationHandler(
   targets: OwnScreenStartNavigationResetTargets,
 ): (_event: unknown, _url: string, isInPlace: boolean, isMainFrame: boolean) => void {
-  return (_event, _url, _isInPlace, isMainFrame) => {
-    if (isMainFrame) {
+  return (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
       targets.clearComputerCapture();
       targets.markDocumentNotReady();
       targets.cancelAllRelays();
