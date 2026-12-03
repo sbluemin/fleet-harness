@@ -1,4 +1,8 @@
 import type { ClientSettingsCapability } from "../../settings/shared/client-ports.js";
+import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionStoppedError, isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 import {
@@ -64,12 +68,13 @@ registerConnectionSwitchReset("quota:toolbar-setting", () => {
   emit();
 });
 
-export function connectQuotaToolbarSetting(next: ClientSettingsCapability): () => void {
-  capability = next;
+function loadQuotaToolbarSetting(next: ClientSettingsCapability): void {
   const capturedGeneration = switchGeneration;
+  const originStore = getActiveServer();
+  if (originStore !== null && !isServerBootAuthorized(originStore)) return;
   // 첫 읽기를 쓰기 줄의 맨 앞에 세운다 — 쓰기가 읽어 온 문서 위에 얹히고, 늦은 읽기가 새 값을 덮지 않는다.
-  writeChain = next.read().then((value) => {
-    if (capability !== next || capturedGeneration !== switchGeneration) return;
+  const run = writeChain.then(() => next.read()).then((value) => {
+    if (capability !== next || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     document_ = value ?? {};
     persisted = {
       toolbarProviders: storedToolbarProviders(value?.toolbarProviders),
@@ -79,15 +84,27 @@ export function connectQuotaToolbarSetting(next: ClientSettingsCapability): () =
     if (pendingWrites > 0) return;
     setting = persisted;
     emit();
-  }).catch(() => {
+  }).catch((error: unknown) => {
     // 읽지 못해도 요약은 선다 — 기본(전부)으로 그리고, 다음 쓰기가 문서를 만든다.
-    if (capability !== next || capturedGeneration !== switchGeneration || setting.loaded) return;
+    if (capability !== next || capturedGeneration !== switchGeneration || originStore !== getActiveServer() || setting.loaded) return;
+    if (isConnectionSwitchedError(error) || isConnectionStoppedError(error) || isNoActiveConnectionError(error)) return;
     persisted = { ...persisted, loaded: true };
     if (pendingWrites > 0) return;
     setting = persisted;
     emit();
   });
+  writeChain = run.catch(() => undefined);
+}
+
+export function connectQuotaToolbarSetting(next: ClientSettingsCapability): () => void {
+  capability = next;
+  loadQuotaToolbarSetting(next);
+  // 전환 reset이 loaded를 비우므로 재연결 알림으로 새 서버 문서를 다시 읽는다.
+  const offReconnect = subscribeConsoleReconnect(() => {
+    if (capability === next) loadQuotaToolbarSetting(next);
+  });
   return () => {
+    offReconnect();
     if (capability === next) capability = null;
   };
 }

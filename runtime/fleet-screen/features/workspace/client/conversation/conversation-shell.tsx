@@ -48,7 +48,7 @@ import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
 import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
 import { useOptionalScreenSlots } from "../../../../core/client/src/runtime/screen-context.js";
-import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
+import { openAddServerModal, usePendingServerJump, type PendingServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
@@ -636,11 +636,23 @@ interface ConversationStageProps {
  * 가운데 칸의 대상 — 활성 Objective. 활성이 풀려도(크롬을 눌러도) 방금 보던 대화는 남긴다. 처음 열었을 때처럼 본 것이 없으면
  * 그 작전구역에서 가장 최근에 움직인 대화를 보인다 — 빈 칸보다 이어서 볼 대화가 먼저다.
  */
-function useStageSubject(state: ConsoleState): ObjectiveRecord | null {
+function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | null): ObjectiveRecord | null {
+  const activeServerId = useOptionalActiveServerStore()?.id ?? null;
+  const prevServerIdRef = useRef<string | null>(activeServerId);
   const lastRef = useRef<string | null>(null);
+  if (prevServerIdRef.current !== activeServerId) {
+    prevServerIdRef.current = activeServerId;
+    lastRef.current = null;
+  }
   const empty = useConversationStageEmpty();
   if (empty) { lastRef.current = null; return null; }
   const objectiveRecordOf = (id: string | null) => id === null ? null : state.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id) ?? null;
+  if (pendingJump !== null) {
+    // 서버 간 점프 대상이 정해져 있으면 기본 선택(active·lastRef·latest) 마운트를 건너뛰어 다른 Objective 소켓이 먼저 열리지 않게 한다.
+    const jumpTarget = pendingJump.commanderId !== null ? objectiveRecordOf(pendingJump.commanderId) : null;
+    lastRef.current = jumpTarget?.id ?? null;
+    return jumpTarget;
+  }
   const active = objectiveRecordOf(state.activeObjectiveId);
   const latest = () => state.objectiveRecords
     .reduce<ObjectiveRecord | null>((best, objectiveRecord) => (best === null || objectiveRecord.ts.updatedAt > best.ts.updatedAt ? objectiveRecord : best), null);
@@ -652,7 +664,9 @@ function useStageSubject(state: ConsoleState): ObjectiveRecord | null {
 export function ConversationStage({ state, insets, language, objectiveRecordKinds, onClose, toolContext }: ConversationStageProps) {
   const t = useT();
   const standaloneCliShortcut = useStandaloneCliShortcutLabel();
-  const subject = useStageSubject(state);
+  const activeServer = useOptionalActiveServerStore();
+  const pendingJump = usePendingServerJump(activeServer?.id ?? null);
+  const subject = useStageSubject(state, pendingJump);
   // 플러그인 대화(사령관 등)가 가운데 칸을 가지면 Objective 대신 선다.
   const surface = useConversationSurface();
   const { conversationSurfaces } = useFeatureRegistry();
@@ -863,6 +877,10 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           browserSurfaceOpen={browserOpen}
           tools={tools}
         />
+      ) : pendingJump !== null ? (
+        <div className="conversation-column">
+          <div className="conversation-pill-row">{tools(null)}</div>
+        </div>
       ) : (
         // 빈 칸에도 같은 머리 줄 도구모음이 선다 — Theater 가 없으면 Theater 도구는 비활성이고 Console 도구(Shell·스킬)만 눌린다.
         <div className="conversation-column">

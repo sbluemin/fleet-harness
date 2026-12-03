@@ -2,8 +2,10 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { isMonitoringReadOnlyError } from "../../../core/client/src/runtime/server-store.js";
+import { isMonitoringReadOnlyError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 /**
@@ -17,16 +19,29 @@ import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/
 const BOOK_EVENT = "fleet-console:avatars";
 const RELOAD_AFTER_MS = 60_000;
 
+interface LoadingAvatarMeta {
+  readonly generation: number;
+  readonly originStore: ServerStore | null;
+  readonly startedOpen: boolean;
+}
+
 let book: AvatarBook | null = null;
 let loadedAt = 0;
 let loading: Promise<void> | null = null;
+let loadingMeta: LoadingAvatarMeta | null = null;
+let reloadAfterLoading = false;
 /** 쓰기가 거절된 접속(읽기 전용 원격 등)은 이번 페이지 수명 동안 배정을 다시 시도하지 않는다. */
 let claimsRefused = false;
 let writeChain: Promise<unknown> = Promise.resolve();
 const pendingClaims = new Set<string>();
+/** 서버 `canWrite`가 거절한 키(삭제 진행·종료 사령관 등) — 같은 서버 연결에서 배정 PUT을 되풀이하지 않는다. */
+const refusedClaimKeys = new Set<string>();
 const listeners = new Set<() => void>();
+let stopReconnect: (() => void) | null = null;
 let documentBound = false;
 let switchGeneration = 0;
+let pendingSwitchReconnect = false;
+let loadedOpenInSwitch = false;
 
 function publish(next: AvatarBook, announce: boolean): void {
   book = next;
@@ -37,11 +52,23 @@ function publish(next: AvatarBook, announce: boolean): void {
 
 registerConnectionSwitchReset("workspace:avatar-book", () => {
   switchGeneration += 1;
+  pendingSwitchReconnect = true;
+  loadedOpenInSwitch = false;
+  const capturedGeneration = switchGeneration;
+  queueMicrotask(() => {
+    // unmount 뒤 정리 초기화처럼 활성 서버 없이 끝난 경우는 전환 재연결 합류를 남기지 않는다.
+    if (capturedGeneration === switchGeneration && getActiveServer() === null) {
+      pendingSwitchReconnect = false;
+    }
+  });
   book = null;
   loadedAt = 0;
   loading = null;
+  loadingMeta = null;
+  reloadAfterLoading = false;
   claimsRefused = false;
   pendingClaims.clear();
+  refusedClaimKeys.clear();
   writeChain = Promise.resolve();
   for (const listener of listeners) listener();
 });
@@ -72,22 +99,39 @@ async function readBook(response: Response): Promise<AvatarBook | null> {
 
 function load(force = false): Promise<void> {
   bindDocument();
-  if (loading) return loading;
+  const originStore = getActiveServer();
+  if (originStore !== null && !isServerBootAuthorized(originStore)) return Promise.resolve();
+  if (loading) {
+    // 연결 복귀·전환 중 재조회 신호가 진행 중인 옛 요청과 겹치면 끝난 뒤 한 번 더 읽는다.
+    if (force) reloadAfterLoading = true;
+    return loading;
+  }
   if (book && !force) return Promise.resolve();
   const capturedGeneration = switchGeneration;
-  const originStore = getActiveServer();
+  const startedOpen = originStore === null || originStore.connection.status.get() === "open";
   let task: Promise<void> | null = null;
   task = (async () => {
     try {
       const next = await readBook(await requestServer(AVATARS_API_PATH, { headers: { Accept: "application/json" } }, originStore));
-      if (next && capturedGeneration === switchGeneration && originStore === getActiveServer()) publish(next, true);
+      if (next && capturedGeneration === switchGeneration && originStore === getActiveServer()) {
+        if (startedOpen && pendingSwitchReconnect) loadedOpenInSwitch = true;
+        publish(next, true);
+      }
     } catch {
       // 읽지 못하면 키에서 정한 베이스로 그린다 — 다음 표시 때 다시 읽는다.
     } finally {
-      if (loading === task) loading = null;
+      if (loading === task) {
+        loading = null;
+        loadingMeta = null;
+        if (reloadAfterLoading && capturedGeneration === switchGeneration && originStore === getActiveServer()) {
+          reloadAfterLoading = false;
+          void load(true);
+        }
+      }
     }
   })();
   loading = task;
+  loadingMeta = { generation: capturedGeneration, originStore, startedOpen };
   return task;
 }
 
@@ -97,9 +141,33 @@ export async function refreshAvatarBook(): Promise<void> {
   await load(true);
 }
 
+function handleConsoleReconnect(): void {
+  const coalescingSwitch = pendingSwitchReconnect;
+  pendingSwitchReconnect = false;
+  const skipLoaded = coalescingSwitch && loadedOpenInSwitch;
+  loadedOpenInSwitch = false;
+  if (listeners.size === 0 || skipLoaded) return;
+  const activeStore = getActiveServer();
+  // 페인트 전 리마운트가 같은 전환 세대에서 이미 연 요청에는 합류만 하고 중복 재조회를 예약하지 않는다.
+  if (coalescingSwitch && loading && loadingMeta && loadingMeta.generation === switchGeneration && loadingMeta.originStore === activeStore && loadingMeta.startedOpen) {
+    return;
+  }
+  void load(true);
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  // 전환 reset이 book을 비우므로 언마운트되지 않는 소비자를 위해 재연결 알림에서 다시 읽는다.
+  if (stopReconnect === null) {
+    stopReconnect = subscribeConsoleReconnect(handleConsoleReconnect);
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && stopReconnect !== null) {
+      stopReconnect();
+      stopReconnect = null;
+    }
+  };
 }
 
 const getBook = () => book;
@@ -165,9 +233,12 @@ async function write(body: unknown): Promise<AvatarBook | null> {
  */
 export function claimMongleLooks(groups: readonly (readonly string[])[]): Promise<void> {
   if (claimsRefused) return Promise.resolve();
+  const capturedGeneration = switchGeneration;
+  const originStore = getActiveServer();
   return enqueue(async () => {
+    if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     await load();
-    if (!book || claimsRefused) return;
+    if (!book || claimsRefused || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     const entries: { key: string; base: number }[] = [];
     for (const group of groups) {
       const taken = new Set<number>();
@@ -176,7 +247,7 @@ export function claimMongleLooks(groups: readonly (readonly string[])[]): Promis
         if (stored) taken.add(stored.base);
       }
       for (const key of group) {
-        if (book[key] || pendingClaims.has(key) || entries.length >= MAX_AVATAR_CLAIMS) continue;
+        if (book[key] || pendingClaims.has(key) || refusedClaimKeys.has(key) || entries.length >= MAX_AVATAR_CLAIMS) continue;
         const base = pickMongleBase(taken);
         taken.add(base);
         entries.push({ key, base });
@@ -185,7 +256,12 @@ export function claimMongleLooks(groups: readonly (readonly string[])[]): Promis
     if (entries.length === 0) return;
     for (const entry of entries) pendingClaims.add(entry.key);
     try {
-      await write({ mode: "claim", entries });
+      const next = await write({ mode: "claim", entries });
+      if (next && capturedGeneration === switchGeneration && originStore === getActiveServer()) {
+        for (const entry of entries) {
+          if (!next[entry.key]) refusedClaimKeys.add(entry.key);
+        }
+      }
     } catch {
       // 저장하지 못하면 키에서 정한 베이스로 그린다 — 다음 표시 때 다시 뽑는다.
     } finally {

@@ -102,8 +102,8 @@ export { commodoreBoard as objectivesCommodoreBoard } from "./board-commodore.js
 
 export function createObjectivesClient(commodore: CommodoreClientHost) {
   const install = (ctx: ObjectivesClientDeps): (() => void) => {
-      const dispose = installObjectiveState(ctx);
       const disposeCommodore = installCommodoreHost(commodore);
+      const dispose = installObjectiveState(ctx, commodore);
       // 시작 전 목표의 시작 화면도 같은 능력으로 가운데 칸에 선다.
       const disposeFresh = connectFreshConversation(ctx.conversation);
       // 지휘관·구성원 메뉴는 Console 모델 로스터를 구독한다.

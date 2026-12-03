@@ -5,6 +5,7 @@ import { getActiveServer } from "../runtime/server-bucket.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
 import { fetchGroups, fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
+import { markBootSnapshotsHydrated } from "./boot-schedule.js";
 import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
 import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
 import { refreshObjectiveArchive } from "./objective-archive.js";
@@ -44,6 +45,14 @@ type ReconnectListener = () => void;
 const globalChannelListeners = new Map<string, Set<ChannelListener>>();
 const globalReconnectListeners = new Set<ReconnectListener>();
 const liveControllers = new Set<ServerSseController>();
+/** 정지·미개봉 서버로 전환한 뒤, 그 서버가 처음 open에 닿을 때 전역 재연결 알림을 1회 울리기 위한 보류 집합. */
+const pendingActivationGlobalRefresh = new WeakSet<ServerStore>();
+
+/** 전환 직후 첫 페인트를 막지 않도록 전역 재연결 알림을 다음 페인트 뒤로 미루는 단일 예약 상태. */
+let switchGlobalNotifyGeneration = 0;
+let pendingSwitchGlobalNotifyStore: ServerStore | null = null;
+let pendingSwitchGlobalNotifyRaf: number | null = null;
+let pendingSwitchGlobalNotifyTimer: ReturnType<typeof setTimeout> | null = null;
 
 interface ServerSseController {
   readonly store: ServerStore;
@@ -66,7 +75,7 @@ interface ServerSseController {
   reconnectNow(): void;
   refreshObserverStatus(): void;
   attachChannel(channel: string): void;
-  flushPendingActivationRefresh(): void;
+  flushPendingActivationRefresh(options?: { readonly deferGlobal?: boolean }): boolean;
   disconnect(): void;
   dispose(): void;
 }
@@ -268,23 +277,42 @@ function createServerSseController(store: ServerStore): ServerSseController {
         if (streamState === "open") {
           clearPendingDropTimer(controller);
           setConnState("live");
-          if (isActive()) {
-            controller.refreshObserverStatus();
-            void refreshObjectiveArchive(store);
-          }
+          let notifiedGlobal = false;
+          let flushedActivation = false;
           if (controller.needsReconnectNotify) {
             controller.needsReconnectNotify = false;
             const skipSnapshot = skipFirstReconnectSnapshot;
             skipFirstReconnectSnapshot = false;
             if (isActive()) {
+              controller.needsSnapshotRefreshOnActivate = false;
+              pendingActivationGlobalRefresh.delete(store);
+              // 활성 재연결이 먼저 울렸으면 같은 서버로 예약된 지연 전환 알림을 취소해 중복 호출을 막는다.
+              if (pendingSwitchGlobalNotifyStore === store) cancelPendingSwitchGlobalReconnect();
               if (!skipSnapshot) refreshSnapshotsAfterReconnect(controller, generation);
               notifyReconnected(controller, true);
+              notifiedGlobal = true;
             } else {
               // 비활성 서버가 백그라운드에서 재연결되면 무거운 전체 스냅숏은 활성 승격 시점으로 미루고
               // 서버별 리스너(주의 표시 등)만 먼저 깨운다.
               if (!skipSnapshot) controller.needsSnapshotRefreshOnActivate = true;
               notifyReconnected(controller, false);
             }
+          }
+          // 정지·연결 중 서버로 전환한 뒤 처음 open에 닿으면 지연 스냅숏·보관함·전역 알림을 한 길로 합친다.
+          const hadPendingActivation = isActive() && store.connection.status.get() === "open"
+            ? pendingActivationGlobalRefresh.delete(store)
+            : false;
+          if (!notifiedGlobal && isActive() && store.connection.status.get() === "open"
+            && (hadPendingActivation || controller.needsSnapshotRefreshOnActivate)) {
+            flushedActivation = controller.flushPendingActivationRefresh({ deferGlobal: false });
+            if (!flushedActivation && hadPendingActivation) {
+              if (pendingSwitchGlobalNotifyStore === store) cancelPendingSwitchGlobalReconnect();
+              notifyGlobalReconnected();
+            }
+          }
+          if (isActive() && !flushedActivation) {
+            controller.refreshObserverStatus();
+            void refreshObjectiveArchive(store);
           }
           controller.hasOpenedOnce = true;
           return;
@@ -315,6 +343,11 @@ function createServerSseController(store: ServerStore): ServerSseController {
         }
         if (next === "connecting") {
           scheduleDropState("connecting");
+          return;
+        }
+        if (next === "open" && stream.state.get() === "open"
+          && (controller.needsReconnectNotify || controller.needsSnapshotRefreshOnActivate || pendingActivationGlobalRefresh.has(store))) {
+          handleStreamState();
         }
       });
       handleStreamState();
@@ -372,13 +405,24 @@ function createServerSseController(store: ServerStore): ServerSseController {
         });
     },
 
-    flushPendingActivationRefresh(): void {
-      if (!controller.needsSnapshotRefreshOnActivate) return;
-      if (!isServerBootAuthorized(store)) return;
+    flushPendingActivationRefresh(options?: { readonly deferGlobal?: boolean }): boolean {
+      if (!controller.needsSnapshotRefreshOnActivate) return false;
+      const streamPending = controller.activeStream !== null && controller.activeStream.state.get() !== "open";
+      if (store.connection.status.get() !== "open" || streamPending) return false;
       controller.needsSnapshotRefreshOnActivate = false;
+      pendingActivationGlobalRefresh.delete(store);
       refreshSnapshotsAfterReconnect(controller, controller.connectionGeneration);
       controller.refreshObserverStatus();
-      notifyReconnected(controller, true);
+      // 비활성 중 백그라운드 재연결은 handleStreamState가 isActive() 가드로 보관함을 건너뛰므로 복귀 시 맞춘다.
+      void refreshObjectiveArchive(store);
+      // 서버별 리스너는 백그라운드 재연결 때 이미 실행됐으므로 전역 리스너만 1회 울린다.
+      if (options?.deferGlobal === true) {
+        scheduleSwitchGlobalReconnected(store);
+      } else {
+        if (pendingSwitchGlobalNotifyStore === store) cancelPendingSwitchGlobalReconnect();
+        notifyGlobalReconnected();
+      }
+      return true;
     },
 
     disconnect(): void {
@@ -387,6 +431,8 @@ function createServerSseController(store: ServerStore): ServerSseController {
       controller.hasOpenedOnce = false;
       controller.needsReconnectNotify = false;
       controller.needsSnapshotRefreshOnActivate = false;
+      pendingActivationGlobalRefresh.delete(store);
+      if (pendingSwitchGlobalNotifyStore === store) cancelPendingSwitchGlobalReconnect();
       controller.statusRefreshInFlight = null;
       controller.statusRefreshPending = false;
     },
@@ -433,6 +479,7 @@ function refreshSnapshotsAfterReconnect(controller: ServerSseController, generat
   void Promise.all([fetchObjectiveRecords(null, undefined, originStore), fetchGroups(null, undefined, originStore).catch(() => null)])
     .then(([objectiveRecords, groups]) => {
       if (generation !== controller.connectionGeneration) return;
+      markBootSnapshotsHydrated(originStore);
       if (groups) hydrateServerGroups(originStore, groups);
       hydrateServerObjectiveRecords(originStore, objectiveRecords);
     })
@@ -441,8 +488,81 @@ function refreshSnapshotsAfterReconnect(controller: ServerSseController, generat
     });
 }
 
+function notifyGlobalReconnected(onlyListeners?: ReadonlySet<ReconnectListener>): void {
+  reconcileDesktopTitleBarOverlay();
+  for (const listener of [...globalReconnectListeners]) {
+    if (onlyListeners && !onlyListeners.has(listener)) continue;
+    try {
+      listener();
+    } catch (error) {
+      console.error("Console reconnect listener failed", error);
+    }
+  }
+}
+
+/** 대기 중인 전환 뒤 전역 재연결 알림을 즉시 취소한다(연속 전환·언마운트·테스트 정리). */
+export function cancelPendingSwitchGlobalReconnect(): void {
+  switchGlobalNotifyGeneration += 1;
+  pendingSwitchGlobalNotifyStore = null;
+  if (pendingSwitchGlobalNotifyRaf !== null) {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(pendingSwitchGlobalNotifyRaf);
+    pendingSwitchGlobalNotifyRaf = null;
+  }
+  if (pendingSwitchGlobalNotifyTimer !== null) {
+    clearTimeout(pendingSwitchGlobalNotifyTimer);
+    pendingSwitchGlobalNotifyTimer = null;
+  }
+}
+
+/**
+ * 전환 커밋과 같은 틱에서 다수 재조회 요청이 첫 페인트를 늦추지 않도록,
+ * 다음 애니메이션 프레임이 칠해진 뒤(`rAF → setTimeout 0`) 전역 재연결 알림을 1회 울린다.
+ */
+function scheduleSwitchGlobalReconnected(targetStore: ServerStore): void {
+  cancelPendingSwitchGlobalReconnect();
+  const generation = switchGlobalNotifyGeneration;
+  pendingSwitchGlobalNotifyStore = targetStore;
+  // 전환 시점에 이미 등록돼 있던 구독자만 깨운다.
+  // 첫 방문 전환의 렌더·부팅 훅 도중 새로 구독하며 초기 읽기를 끝낸 서버별 스토어를 페인트 뒤 다시 부르지 않기 위함이다.
+  const listenersAtSwitch = new Set(globalReconnectListeners);
+
+  const fire = (): void => {
+    pendingSwitchGlobalNotifyRaf = null;
+    pendingSwitchGlobalNotifyTimer = null;
+    if (generation !== switchGlobalNotifyGeneration || pendingSwitchGlobalNotifyStore !== targetStore) return;
+    pendingSwitchGlobalNotifyStore = null;
+    if (getActiveServer() !== targetStore) return;
+    const controller = targetStore.getRetained<ServerSseController>(CONSOLE_SSE_RETAIN_KEY);
+    const streamPending = controller?.activeStream !== null && controller?.activeStream !== undefined
+      && controller.activeStream.state.get() !== "open";
+    if (targetStore.connection.status.get() !== "open" || streamPending) {
+      // 페인트 대기 중 잠시 연결이 내려갔으면 다음 open 복귀 때 1회 울리도록 보류로 넘긴다.
+      pendingActivationGlobalRefresh.add(targetStore);
+      return;
+    }
+    notifyGlobalReconnected(listenersAtSwitch);
+  };
+
+  // 숨김 탭·비DOM 환경에서는 rAF가 실행되지 않으므로 매크로태스크로 바로 넘긴다.
+  const canUseRaf = typeof requestAnimationFrame === "function"
+    && (typeof document === "undefined" || document.visibilityState !== "hidden");
+  if (canUseRaf) {
+    let rafCompleted = false;
+    const rafId = requestAnimationFrame(() => {
+      rafCompleted = true;
+      pendingSwitchGlobalNotifyRaf = null;
+      if (generation !== switchGlobalNotifyGeneration) return;
+      pendingSwitchGlobalNotifyTimer = setTimeout(fire, 0);
+    });
+    if (!rafCompleted && generation === switchGlobalNotifyGeneration) {
+      pendingSwitchGlobalNotifyRaf = rafId;
+    }
+    return;
+  }
+  pendingSwitchGlobalNotifyTimer = setTimeout(fire, 0);
+}
+
 function notifyReconnected(controller: ServerSseController, includeGlobal: boolean): void {
-  if (includeGlobal) reconcileDesktopTitleBarOverlay();
   for (const listener of [...controller.serverReconnectListeners]) {
     try {
       listener();
@@ -451,13 +571,7 @@ function notifyReconnected(controller: ServerSseController, includeGlobal: boole
     }
   }
   if (!includeGlobal) return;
-  for (const listener of [...globalReconnectListeners]) {
-    try {
-      listener();
-    } catch (error) {
-      console.error("Console reconnect listener failed", error);
-    }
-  }
+  notifyGlobalReconnected();
 }
 
 function getOrCreateController(store: ServerStore): ServerSseController {
@@ -521,11 +635,34 @@ export function ensureServerSseConnected(store: ServerStore): void {
   getOrCreateController(store).connect({ reuseExisting: true });
 }
 
-/** 활성 서버 전환 직후 백그라운드에서 재연결을 겪은 서버의 지연 스냅숏 갱신을 반영한다. */
-export function notifySseActiveServerChanged(store: ServerStore | null): void {
+/**
+ * 활성 서버 전환 커밋 직후 호출한다(반드시 `(다)` reset과 버킷 전환 알림 뒤).
+ * - 먼저 이전 전환의 미발송 알림을 세대로 취소해 빠른 연속 전환에서 앞 알림이 새 서버에 울리지 않게 막는다.
+ * - 백그라운드 재연결을 겪은 서버는 지연 스냅숏을 반영하고 전역 재연결 알림을 첫 페인트 뒤 1회 예약한다.
+ * - 비활성 동안 스트림이 살아 있던 서버로 전환(`switched: true`)한 경우, 비활성 중 전역 채널로
+ *   받지 못한 변경을 재연결과 같은 한 길(`notifyGlobalReconnected`)로 첫 페인트 뒤 1회 다시 읽게 알린다.
+ * - 아직 `open`이 아닌 서버로 전환하면 요청을 보내지 않고, 이후 처음 `open`에 닿을 때 1회만 울린다.
+ */
+export function notifySseActiveServerChanged(
+  store: ServerStore | null,
+  options?: { readonly switched?: boolean },
+): void {
+  cancelPendingSwitchGlobalReconnect();
   if (!store) return;
   const existing = store.getRetained<ServerSseController>(CONSOLE_SSE_RETAIN_KEY);
-  existing?.flushPendingActivationRefresh();
+  if (existing?.flushPendingActivationRefresh({ deferGlobal: true })) return;
+  if (options?.switched !== true) return;
+  const status = store.connection.status.get();
+  const streamPending = existing?.activeStream !== null && existing?.activeStream !== undefined
+    && existing.activeStream.state.get() !== "open";
+  if (status !== "open" || streamPending) {
+    if (!existing?.needsReconnectNotify) {
+      pendingActivationGlobalRefresh.add(store);
+    }
+    return;
+  }
+  pendingActivationGlobalRefresh.delete(store);
+  scheduleSwitchGlobalReconnected(store);
 }
 
 /** 명시적 연결 해제(언마운트·테스트). 활성 서버 전환에서는 부르지 않고 `ServerStore.dispose()`가 정리한다. */
@@ -537,6 +674,7 @@ export function disconnectObjectiveRecordsSse(targetStore?: ServerStore | null):
 
 /** 테스트 전용 — 모듈 전역 구독과 열린 스트림을 비운다. */
 export function resetConsoleChannelsForTest(): void {
+  cancelPendingSwitchGlobalReconnect();
   for (const controller of [...liveControllers]) controller.disconnect();
   globalChannelListeners.clear();
   globalReconnectListeners.clear();

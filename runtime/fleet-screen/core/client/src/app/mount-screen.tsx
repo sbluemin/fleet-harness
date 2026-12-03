@@ -46,7 +46,7 @@ import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { closeArchiveSheet, ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
-import { ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
+import { cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
 import {
   closeFeatureCardsReplay,
   closeFleetAtAGlance,
@@ -1052,10 +1052,10 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     notifyExpandedSurfacesActiveServerChanged();
     notifyMobileStoreActiveServerChanged();
     notifyConversationSurfaceActiveServerChanged();
-    notifySseActiveServerChanged(next);
     if (next) markServerAttentionRead(next);
-    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 정식 활성 서버 구독자(장수 SSE 등)를 깨운다.
+    // 모든 스토어 초기화와 버킷 전환이 끝난 뒤 정식 활성 서버 구독자와 단일 재연결 신호를 깨운다.
     activeServerController.notifySwitch();
+    notifySseActiveServerChanged(next, { switched: hadPrevious });
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
 
@@ -1079,6 +1079,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     unmount(): void {
       if (unmounted) return;
       unmounted = true;
+      cancelPendingSwitchGlobalReconnect();
       closeAddServerModal();
       clearPendingServerJump();
       reactRoot.unmount();

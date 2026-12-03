@@ -23,7 +23,7 @@ import { clearSelection, discardedFollowups, followupHoldRoute, isFollowupSelect
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { Retrospective } from "./retrospective.js";
 import { detailTabOf, type DetailTab } from "./objectives-panel.js";
-import { viewedCommodoreId, loadObjective, ensureFinishedObjectives, findAnyObjective, finishedObjectives, focusObjective, loadFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
+import { loadObjective, ensureFinishedObjectives, findAnyObjective, finishedObjectives, focusObjective, followMobileFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
 import "./mobile.css";
 
 /**
@@ -203,26 +203,11 @@ export function decisionAttentionItems(commodoreId: string | null, locale: Conso
 
 // ── 지휘관 목록의 「보관한 완료 N」 ──
 
-/** 「보관한 완료 N」의 원천은 objectives-state 의 끝난 목표 저장소다 — 살아 있는 목록의 명단이 바뀔 때(사람이 보관해 빠졌거나 복원돼 돌아왔다)와 사령관을 바꿀 때 다시 읽는다. */
-let finishedRoster = "";
-
-/** 지금 화면이 가리키는 사령관의 살아 있는 명단이 바뀌었으면 「보관한 완료 N」을 다시 읽는다. */
-function followFinished(): void {
-  const commodoreId = viewedCommodoreId();
-  if (!commodoreId) return;
-  const state = readBoard(commodoreId);
-  if (!state.loaded) return;
-  const roster = `${commodoreId}|${state.objectives.map((objective) => objective.id).join(",")}`;
-  if (roster === finishedRoster) return;
-  finishedRoster = roster;
-  loadFinishedObjectives(commodoreId);
-}
-
 /** 「보관한 완료 N」 행의 갱신 신호 — 목표 상태가 바뀌면 명단을 살피고, 보관된 목표를 다시 읽으면 알린다. */
 export function subscribeFinishedObjectives(listener: () => void): () => void {
   const offFinished = subscribeFinishedObjectivesStore(listener);
-  const off = subscribeObjective(() => { followFinished(); listener(); });
-  followFinished();
+  const off = subscribeObjective(() => { followMobileFinishedObjectives(); listener(); });
+  followMobileFinishedObjectives();
   return () => { offFinished(); off(); };
 }
 

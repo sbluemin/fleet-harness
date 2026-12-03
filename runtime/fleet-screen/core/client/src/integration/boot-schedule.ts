@@ -12,6 +12,9 @@ import type { ServerStore } from "../runtime/server-store.js";
 export interface BootSnapshots {
   readonly objectiveRecords: ReturnType<typeof fetchObjectiveRecords>;
   readonly groups: Promise<Awaited<ReturnType<typeof fetchGroups>> | null>;
+  /** 최초 부팅 스냅숏 1회 수화 여부 — 복귀 전환 때 t=0 스냅숏이 최신 SSE 상태를 덮지 않게 막는다. */
+  objectiveRecordsHydrated: boolean;
+  groupsHydrated: boolean;
 }
 
 let unboundSnapshots: BootSnapshots | null = null;
@@ -38,23 +41,48 @@ export function resetBootSnapshots(targetStore?: ServerStore | null): void {
   unboundSnapshots = null;
 }
 
+/** 재연결 스냅숏처럼 더 최신의 전체 수화가 끝난 경우, 아직 대기 중인 t=0 부팅 스냅숏 적용을 막는다. */
+export function markBootSnapshotsHydrated(targetStore?: ServerStore | null): void {
+  const store = targetStore === undefined ? getActiveServer() : targetStore;
+  const existing = store ? getServerBootSnapshotsSlot<BootSnapshots>(store) : unboundSnapshots;
+  if (!existing) return;
+  existing.objectiveRecordsHydrated = true;
+  existing.groupsHydrated = true;
+}
+
 /** 부팅 시 서버당 한 번. Objective 목록과 그룹을 해당 `ServerStore`로 직접 시작하고, 수화는 호출하는 쪽이 그 서버 버킷에 기록한다. */
 export function startBootSnapshots(targetStore?: ServerStore | null): BootSnapshots {
   const store = targetStore === undefined ? getActiveServer() : targetStore;
   if (store) {
     const existing = getServerBootSnapshotsSlot<BootSnapshots>(store);
     if (existing) return existing;
+    const objectiveRecords = fetchObjectiveRecords(null, undefined, store);
     const created: BootSnapshots = {
-      objectiveRecords: fetchObjectiveRecords(null, undefined, store),
+      objectiveRecords,
       groups: fetchGroups(null, undefined, store).catch(() => null),
+      objectiveRecordsHydrated: false,
+      groupsHydrated: false,
     };
     setServerBootSnapshotsSlot(store, created);
+    // 첫 부팅 조회가 실패하면 실패한 약속을 영구 보관하지 않고 비워 다음 복귀·재시도에서 다시 읽게 한다.
+    void objectiveRecords.catch(() => {
+      if (getServerBootSnapshotsSlot<BootSnapshots>(store) === created) {
+        setServerBootSnapshotsSlot<BootSnapshots>(store, null);
+      }
+    });
     return created;
   }
   if (unboundSnapshots) return unboundSnapshots;
-  unboundSnapshots = {
-    objectiveRecords: fetchObjectiveRecords(null),
+  const objectiveRecords = fetchObjectiveRecords(null);
+  const created: BootSnapshots = {
+    objectiveRecords,
     groups: fetchGroups(null).catch(() => null),
+    objectiveRecordsHydrated: false,
+    groupsHydrated: false,
   };
-  return unboundSnapshots;
+  unboundSnapshots = created;
+  void objectiveRecords.catch(() => {
+    if (unboundSnapshots === created) unboundSnapshots = null;
+  });
+  return created;
 }
