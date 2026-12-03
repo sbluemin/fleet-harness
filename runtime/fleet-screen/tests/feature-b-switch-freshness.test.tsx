@@ -298,9 +298,8 @@ function makeMutableServer(initial: MutableServerState): {
               windows: [{
                 id: "five_hour",
                 label: "5h",
-                utilization: state.quotaClaudeUtilization,
-                resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
-                windowSeconds: 18_000,
+                usedPercent: state.quotaClaudeUtilization,
+                resetsAt: Date.now() + 3_600_000,
               }],
             },
             codex: idleProvider,
