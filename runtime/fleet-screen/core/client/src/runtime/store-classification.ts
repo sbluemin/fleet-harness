@@ -71,6 +71,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/settings/client/global-settings-store.ts", category: "per-server", owner: "feature-b", retainKey: "settings:global" },
   { path: "features/the-world/client/world-store.ts", category: "per-server", owner: "feature-b", retainKey: "the-world:state" },
   { path: "features/updates/client/update-progress-store.ts", category: "per-server", owner: "feature-b", retainKey: "updates" },
+  { path: "features/ai-gateway/client/model-auth.ts", category: "per-server", owner: "feature-a", retainKey: "ai-gateway:model-auth" },
   { path: "features/execution/client/agent/chat/composer-inbox.ts", category: "per-server", owner: "feature-a", retainKey: "execution:composer-inbox" },
   { path: "features/execution/client/agent/chat/group/commander-ledger.ts", category: "per-server", owner: "feature-a", retainKey: "execution:commander-ledger" },
   { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:conversation-view" },
