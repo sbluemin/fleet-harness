@@ -19,7 +19,7 @@ describe("shell network cookies", () => {
       isRemote: () => true,
     });
 
-    await network.fetch("https://127.0.0.1:4310/api/v1/console-roster");
+    await network.fetch("https://127.0.0.1:4310/api/v1/contract");
 
     expect(copied).toEqual(["fleet_console_pairing_4310"]);
   });

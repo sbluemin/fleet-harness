@@ -181,9 +181,14 @@ function fullExeBody() {
     'const child = spawn("/bin/sh", ["-c", "cd " + JSON.stringify(latest) + " && exec -a " + JSON.stringify(nodeBin + " " + latest + "/dist/cli.mjs serve") + " /bin/sh -c " + JSON.stringify("while true; do date +%s >> " + loopLog + "; sleep 1; done")], { detached: true, stdio: "ignore", cwd: latest });\\n' +
     'child.on("error", () => {});\\n' +
     'child.unref();\\n' +
+    'const targetUrl = ' + JSON.stringify(env.MOCK_CDP_TARGET_URL || 'fleet-desktop://app/objectives') + ';\\n' +
     'const server = http.createServer((req, res) => {\\n' +
     '  if (req.url === "/json/version") { res.writeHead(200, {"content-type": "application/json"}); res.end(JSON.stringify({ Browser: "Fleet Console Test/0.0.0-test", "Protocol-Version": "1.3" })); }\\n' +
-    '  else if (req.url === "/json/list") { res.writeHead(200, {"content-type": "application/json"}); res.end(JSON.stringify([{ id: "MOCKPAGE1", type: "page", url: "http://127.0.0.1:1/console/objectives" }])); }\\n' +
+    '  else if (req.url === "/json/list") { res.writeHead(200, {"content-type": "application/json"}); res.end(JSON.stringify([\\n' +
+    '    { id: "POPUP1", type: "page", url: "fleet-desktop://app/popup.html?slot=primary" },\\n' +
+    '    { id: "DETACHED1", type: "page", url: "fleet-desktop://app/browser-window.html" },\\n' +
+    '    { id: "MOCKPAGE1", type: "page", url: targetUrl }\\n' +
+    '  ])); }\\n' +
     '  else { res.writeHead(404); res.end(); }\\n' +
     '});\\n' +
     'server.listen(port, "127.0.0.1");\\n' +
@@ -357,7 +362,8 @@ main().then(() => {}, () => process.exit(1));
     assert.equal(ready.appBundleVersion, '0.0.0-test');
     assert.equal(ready.stagedConsoleVersion, '9.9.9-test');
     assert.ok(ready.browser.includes('Fleet Console Test'));
-    assert.equal(ready.consoleTarget.urlPath, '/console/objectives');
+    assert.equal(ready.consoleTarget.id, 'MOCKPAGE1');
+    assert.equal(ready.consoleTarget.urlPath, '/objectives');
     assert.ok(!('worktree' in ready), 'READY must not carry the worktree path');
     assert.ok(fs.existsSync(ctx.remoteDir), 'owned remote dir exists while held');
     const { stdout, stderr } = proc.output();
@@ -377,6 +383,21 @@ main().then(() => {}, () => process.exit(1));
     const last = JSON.parse(summaries.at(-1).slice('remote-reclaim: '.length));
     assert.equal(last.appGone, true);
     assert.equal(last.dirGone, true);
+  });
+
+  test('legacy 0.49.x /console/objectives target still reaches READY and reclaims cleanly', async (t) => {
+    const ctx = await arrange(t, {
+      app: 'full',
+      extraEnv: { MOCK_FORWARD: '1', MOCK_CDP_TARGET_URL: 'http://127.0.0.1:1/console/objectives' },
+    });
+    const proc = launch(ctx.args, ctx.env);
+    const ready = await proc.waitReady();
+    assert.equal(ready.consoleTarget.id, 'MOCKPAGE1');
+    assert.equal(ready.consoleTarget.urlPath, '/console/objectives');
+    proc.child.kill('SIGTERM');
+    const { code } = await proc.done;
+    assert.equal(code, 0);
+    assert.ok(!fs.existsSync(ctx.remoteDir), 'owned remote dir reclaimed');
   });
 
   test('losing the watchdog connection after READY is a failure even after reclaim', async (t) => {

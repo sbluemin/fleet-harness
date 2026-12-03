@@ -88,8 +88,6 @@ export function assertShellOnlyAsarEntries(entryPaths, readUtf8) {
   const required = [
     "dist/assets/entry/index.html",
     "dist/assets/entry/entry.css",
-    "dist/assets/entry/switch.html",
-    "dist/assets/entry/switch.css",
     "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2",
     "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2",
     "dist/build/node-runtime.json",

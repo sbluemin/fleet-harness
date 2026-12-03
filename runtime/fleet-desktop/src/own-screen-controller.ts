@@ -67,8 +67,8 @@ export function toBridgeConnectionRecords(
 const WINDOWS_CAPTION_BUTTONS_WIDTH_DIP = 138;
 const DEFAULT_SIGNAL_READY_TIMEOUT_MS = 3_000;
 
-export function isOwnScreenMode(argv: readonly string[] = process.argv): boolean {
-  return argv.includes("--own-screen");
+export function isOwnScreenMode(_argv: readonly string[] = process.argv): boolean {
+  return true;
 }
 
 export function computeTitleBarCutouts(params: {
