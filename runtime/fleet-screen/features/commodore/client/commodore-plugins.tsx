@@ -7,11 +7,8 @@ import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import {
-  getTransitionalServer,
-  getTransitionalSlots,
-  serverMediaUrl,
-} from "../../../core/client/src/runtime/transitional/index.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -225,7 +222,8 @@ function initialsOf(name: string): string {
 }
 
 function resolvePluginMediaUrl(path: string): string {
-  return getTransitionalServer() ? serverMediaUrl(path) : path;
+  const server = getActiveServer();
+  return server ? server.mediaUrl(path) : path;
 }
 
 function openExternalAuthUrl(url: string): void {
@@ -689,7 +687,7 @@ function prepareExternalWindow(): (url: string | null) => void {
 
 /** Console 을 이 컴퓨터의 loopback(또는 네이티브 앱의 home 서버)으로 열었는가 — 아니면 인증 콜백이 브라우저 쪽 기기로 돌아오지 못한다. */
 const onConsoleComputer = (): boolean => {
-  const server = getTransitionalServer();
+  const server = getActiveServer();
   if (server?.kind === "remote") return false;
   const slots = getTransitionalSlots();
   if (slots?.shell.appVersion !== null && slots !== null && server?.kind === "home") return true;

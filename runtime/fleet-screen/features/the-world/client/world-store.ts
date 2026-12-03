@@ -4,8 +4,9 @@ import { isIdentityTone, type IdentityTone } from "@fleet-console/protocol/featu
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import type {
   WorldActorEmote,
   WorldActorPanelMode,
@@ -103,7 +104,7 @@ function readDeviceStorage(): KeyValueStore | null {
 }
 
 function readServerStorage(server?: ServerStore | null): KeyValueStore | null {
-  const resolved = server === undefined ? getTransitionalServer() : server;
+  const resolved = server === undefined ? getActiveServer() : server;
   return resolved?.storage ?? null;
 }
 
@@ -1075,7 +1076,7 @@ function ensureConsoleSwitchWatcher(): void {
   consoleWatcherInstalled = true;
   try {
     subscribeConsoleStore(() => {
-      const active = getTransitionalServer();
+      const active = getActiveServer();
       if (active !== lastNotifiedServer) {
         notifyWorldStoreActiveServerChanged();
       }
@@ -1087,7 +1088,7 @@ function ensureConsoleSwitchWatcher(): void {
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: WorldBucket; readonly server: ServerStore | null } {
   ensureConsoleSwitchWatcher();
-  const server = target === undefined ? getTransitionalServer() : target;
+  const server = target === undefined ? getActiveServer() : target;
   if (!server) {
     if (!unboundBucket) unboundBucket = createWorldBucket(null);
     syncDevicePrefsIntoBucket(unboundBucket);
@@ -1104,7 +1105,7 @@ function resolveBucket(target?: ServerStore | null): { readonly bucket: WorldBuc
 
 function emitBucket(bucket: WorldBucket, server: ServerStore | null): void {
   if (bucket.disposed) return;
-  const isActive = server === getTransitionalServer();
+  const isActive = server === getActiveServer();
   if (isActive) lastNotifiedServer = server;
   const notified = new Set<() => void>();
   for (const listener of [...bucket.listeners]) {
@@ -1120,7 +1121,7 @@ function emitBucket(bucket: WorldBucket, server: ServerStore | null): void {
 
 /** 활성 서버 전환 시 더 월드 구독자를 깨워 새 서버의 보존 상태와 현재 기기 선호를 즉시 읽게 한다. */
 export function notifyWorldStoreActiveServerChanged(): void {
-  lastNotifiedServer = getTransitionalServer();
+  lastNotifiedServer = getActiveServer();
   resolveBucket();
   for (const listener of [...activeListeners]) listener();
 }
@@ -1199,7 +1200,7 @@ export function useWorldActive(): boolean {
 export function useWorldServerKey(): string {
   const contextServer = useOptionalActiveServerStore();
   const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
-  const getSnapshot = useCallback(() => (contextServer ?? getTransitionalServer())?.id ?? "", [contextServer]);
+  const getSnapshot = useCallback(() => (contextServer ?? getActiveServer())?.id ?? "", [contextServer]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 

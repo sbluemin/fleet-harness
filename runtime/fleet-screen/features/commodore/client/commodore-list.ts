@@ -6,8 +6,8 @@ import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { fetchCommodores } from "./theaters-api.js";
 import { wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { COMMODORE_SIDEBAR_CHANNEL, EMPTY_SIDEBAR_LAYOUT, type CommodoreSidebarLayout } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
@@ -81,7 +81,11 @@ function disposeCommodoreListBucket(bucket: CommodoreListBucket): void {
 }
 
 const activeListeners = new Set<() => void>();
-const unboundBucket = createCommodoreListBucket(null);
+const buckets = createServerBucket<CommodoreListBucket>({
+  key: COMMODORE_LIST_RETAIN_KEY,
+  create: createCommodoreListBucket,
+  dispose: disposeCommodoreListBucket,
+});
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
 
@@ -90,7 +94,7 @@ function ensureConsoleSwitchWatcher(): void {
   consoleWatcherInstalled = true;
   try {
     subscribeConsoleStore(() => {
-      const active = getTransitionalServer();
+      const active = getActiveServer();
       if (active !== lastNotifiedServer) {
         notifyCommodoreListActiveServerChanged();
       }
@@ -102,19 +106,12 @@ function ensureConsoleSwitchWatcher(): void {
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: CommodoreListBucket; readonly server: ServerStore | null } {
   ensureConsoleSwitchWatcher();
-  const server = target === undefined ? getTransitionalServer() : target;
-  if (!server) return { bucket: unboundBucket, server: null };
-  const bucket = server.retain(
-    COMMODORE_LIST_RETAIN_KEY,
-    () => createCommodoreListBucket(server),
-    disposeCommodoreListBucket,
-  );
-  return { bucket, server };
+  return buckets.resolve(target);
 }
 
 function emitBucket(bucket: CommodoreListBucket, server: ServerStore | null): void {
   if (bucket.disposed) return;
-  const isActive = server === getTransitionalServer();
+  const isActive = server === getActiveServer();
   if (isActive) lastNotifiedServer = server;
   const notified = new Set<() => void>();
   for (const listener of [...bucket.listeners]) {
@@ -130,7 +127,7 @@ function emitBucket(bucket: CommodoreListBucket, server: ServerStore | null): vo
 
 /** 활성 서버 전환 시 사령관 목록 구독자를 깨워 새 서버의 보존 목록을 즉시 읽게 한다. */
 export function notifyCommodoreListActiveServerChanged(): void {
-  lastNotifiedServer = getTransitionalServer();
+  lastNotifiedServer = getActiveServer();
   for (const listener of [...activeListeners]) listener();
 }
 
@@ -265,11 +262,11 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
   const run = async (): Promise<void> => {
     do {
       bucket.refreshAgain = false;
-      if (bucket.disposed || (server !== null && getTransitionalServer() !== server)) return;
+      if (bucket.disposed || (server !== null && getActiveServer() !== server)) return;
       let switchedAway = false;
       try {
         const result = await fetchCommodores();
-        if (bucket.disposed || (server !== null && getTransitionalServer() !== server)) return;
+        if (bucket.disposed || (server !== null && getActiveServer() !== server)) return;
         bucket.commodores = result.commodores.filter((row) => !wasCommodoreRemoved(row.commodoreId));
         bucket.sidebarLayout = result.sidebarLayout ?? EMPTY_SIDEBAR_LAYOUT;
         bucket.sidebarOrder = result.order ?? [];
