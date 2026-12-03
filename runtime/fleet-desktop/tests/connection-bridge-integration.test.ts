@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -42,6 +43,7 @@ import { createChromeBridgeHandlers } from "../src/browser-chrome-bridge/handler
 import { createOwnScreenChromeController } from "../src/own-screen-chrome-controller.js";
 import {
   createOwnScreenController,
+  createOwnScreenStartNavigationHandler,
   toBridgeConnectionRecords,
   type OwnScreenWindowLike,
 } from "../src/own-screen-controller.js";
@@ -1426,5 +1428,36 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     ]) {
       expect(joinedLogs).not.toContain(logForbidden);
     }
+  });
+});
+
+describe("own-screen did-start-navigation cleanup", () => {
+  it("keeps own-screen relays and sockets alive on same-document navigation and tears them down on full document navigation", () => {
+    const clearComputerCapture = vi.fn();
+    const markDocumentNotReady = vi.fn();
+    const cancelAllRelays = vi.fn();
+    const closeSenderSockets = vi.fn();
+    const contents = new EventEmitter();
+    contents.on("did-start-navigation", createOwnScreenStartNavigationHandler({
+      clearComputerCapture,
+      markDocumentNotReady,
+      cancelAllRelays,
+      closeSenderSockets,
+    }));
+
+    // (a) Same-document SPA navigation (history.pushState / replaceState): relays and sockets stay alive.
+    contents.emit("did-start-navigation", {}, `${DESKTOP_APP_ORIGIN}/objectives`, true, true);
+    contents.emit("did-start-navigation", {}, `${DESKTOP_APP_ORIGIN}/sub.html`, false, false);
+    expect(cancelAllRelays).toHaveBeenCalledTimes(0);
+    expect(closeSenderSockets).toHaveBeenCalledTimes(0);
+    expect(markDocumentNotReady).toHaveBeenCalledTimes(0);
+    expect(clearComputerCapture).toHaveBeenCalledTimes(0);
+
+    // (b) Full main-frame document navigation (reload / new document): all four resets still fire.
+    contents.emit("did-start-navigation", {}, `${DESKTOP_APP_ORIGIN}/index.html`, false, true);
+    expect(cancelAllRelays).toHaveBeenCalledTimes(1);
+    expect(closeSenderSockets).toHaveBeenCalledTimes(1);
+    expect(markDocumentNotReady).toHaveBeenCalledTimes(1);
+    expect(clearComputerCapture).toHaveBeenCalledTimes(1);
   });
 });

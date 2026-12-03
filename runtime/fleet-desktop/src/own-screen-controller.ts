@@ -830,3 +830,23 @@ function isValidHexAppearance(input: BridgeAppearanceInput): boolean {
 function normalizeHexBackground(color: string): string | null {
   return isSrgbHexColor(color) ? color : null;
 }
+
+export interface OwnScreenStartNavigationResetTargets {
+  readonly clearComputerCapture: () => void;
+  readonly markDocumentNotReady: () => void;
+  readonly cancelAllRelays: () => void;
+  readonly closeSenderSockets: () => void;
+}
+
+export function createOwnScreenStartNavigationHandler(
+  targets: OwnScreenStartNavigationResetTargets,
+): (_event: unknown, _url: string, isInPlace: boolean, isMainFrame: boolean) => void {
+  return (_event, _url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) {
+      targets.clearComputerCapture();
+      targets.markDocumentNotReady();
+      targets.cancelAllRelays();
+      targets.closeSenderSockets();
+    }
+  };
+}

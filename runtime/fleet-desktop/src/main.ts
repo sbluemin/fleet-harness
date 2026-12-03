@@ -80,7 +80,7 @@ import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-sh
 import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
 import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
-import { createOwnScreenController, toBridgeAppUpdateState, toBridgeConnectionRecords } from "./own-screen-controller.js";
+import { createOwnScreenController, createOwnScreenStartNavigationHandler, toBridgeAppUpdateState, toBridgeConnectionRecords } from "./own-screen-controller.js";
 import {
   createOwnScreenChromeController,
   createOwnScreenManagedConsoleFetcher,
@@ -1746,14 +1746,12 @@ async function boot(): Promise<void> {
           })
           : null;
         unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
-        createdWindow.consoleContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
-          if (isMainFrame) {
-            ownScreenComputerCapture.clear();
-            ownScreenExternalAdd.markDocumentNotReady();
-            ownScreenRelay.cancelAll();
-            ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
-          }
-        });
+        createdWindow.consoleContents.on("did-start-navigation", createOwnScreenStartNavigationHandler({
+          clearComputerCapture: () => { ownScreenComputerCapture.clear(); },
+          markDocumentNotReady: () => { ownScreenExternalAdd.markDocumentNotReady(); },
+          cancelAllRelays: () => { ownScreenRelay.cancelAll(); },
+          closeSenderSockets: () => { ownScreenSocketRelay.closeForSender(createdWindow.consoleContents); },
+        }));
         createdWindow.consoleContents.on("render-process-gone", () => {
           ownScreenComputerCapture.clear();
           ownScreenExternalAdd.markDocumentNotReady();
