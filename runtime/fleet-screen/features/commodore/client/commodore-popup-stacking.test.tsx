@@ -4,9 +4,8 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
-import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
+import { bindActiveServerForTest, bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer, bindTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 
 vi.mock("../../workspace/client/sidebar/unified-sidebar.js", () => ({
   useUnifiedSidebar: () => ({
@@ -64,7 +63,7 @@ function setupHost(withProvider: boolean) {
   cleanups.push(() => testStorage.unbind());
 
   const fake = createFakeScreenSlots();
-  cleanups.push(bindTransitionalSlots(fake.slots));
+  cleanups.push(bindScreenSlotsForTest(fake.slots));
 
   popupHost = document.createElement("div");
   document.body.append(popupHost);
@@ -316,7 +315,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
       });
       const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
       cleanups.push(() => server.dispose());
-      cleanups.push(bindTransitionalServer(server));
+      cleanups.push(bindActiveServerForTest(server));
 
       cleanups.push(installFakeCommodoreDeps((path, init) => conn.request(path, init)));
 
@@ -430,7 +429,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
       });
       const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
       cleanups.push(() => server.dispose());
-      cleanups.push(bindTransitionalServer(server));
+      cleanups.push(bindActiveServerForTest(server));
 
       cleanups.push(installFakeCommodoreDeps((path, init) => conn.request(path, init)));
 

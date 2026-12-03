@@ -33,13 +33,170 @@ const PROBE_TIMEOUT_MS = 3_000;
 const CONSOLE_START_TIMEOUT_MS = 25_000;
 const CONSOLE_STOP_TIMEOUT_MS = 12_000;
 
-const CONSOLE_SECURITY_HEADERS = Object.freeze({
-  "Content-Security-Policy":
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://img.shields.io; font-src 'self' data:; connect-src 'self' ws: wss: https://api.github.com/repos/sbluemin/fleet-harness; object-src 'none'; base-uri 'none'",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-store",
-});
+const RELAY_RULE6_REFUSED_DESTINATIONS = new Set([
+  "document",
+  "iframe",
+  "frame",
+  "embed",
+  "object",
+  "script",
+  "worker",
+  "sharedworker",
+  "serviceworker",
+  "style",
+  "font",
+  "manifest",
+]);
+
+function parseHeaderTokens(raw) {
+  if (raw === undefined) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list
+    .flatMap((entry) => String(entry).split(","))
+    .map((token) => token.trim().toLowerCase())
+    .filter((token) => token.length > 0);
+}
+
+/**
+ * 계약 v0.50 §7 규칙 6 다운로드 예외: 응답 `Content-Disposition`을 반드시 `attachment`로 강제하고
+ * 상류가 보낸 `filename`·`filename*` 매개변수만 안전하게 유지한다.
+ */
+export function forceAttachmentContentDisposition(raw) {
+  const value = Array.isArray(raw)
+    ? raw.find((item) => typeof item === "string" && item.trim().length > 0)
+    : raw;
+  if (typeof value !== "string") return "attachment";
+  if (/[\r\n\u0000]/u.test(value)) return "attachment";
+  const semiIdx = value.indexOf(";");
+  if (semiIdx === -1) return "attachment";
+  const rawParams = value.slice(semiIdx + 1);
+  const params = [];
+  let current = "";
+  let inQuotes = false;
+  let escaped = false;
+  for (let i = 0; i < rawParams.length; i += 1) {
+    const ch = rawParams[i];
+    if (inQuotes) {
+      current += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === "\"") {
+        inQuotes = false;
+      }
+      continue;
+    }
+    if (ch === "\"") {
+      inQuotes = true;
+      current += ch;
+    } else if (ch === ";") {
+      params.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (inQuotes) return "attachment";
+  if (current.trim().length > 0) params.push(current.trim());
+
+  const kept = [];
+  for (const param of params) {
+    const eqIdx = param.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const name = param.slice(0, eqIdx).trim().toLowerCase();
+    const val = param.slice(eqIdx + 1).trim();
+    if ((name === "filename" || name === "filename*") && val.length > 0) {
+      kept.push(`${name}=${val}`);
+    }
+  }
+  return kept.length > 0 ? `attachment; ${kept.join("; ")}` : "attachment";
+}
+
+/**
+ * 계약 v0.50 §7 규칙 6("중계된 응답은 앱으로 동작하지 않는다") 요청 종류 검사.
+ * - 브라우저가 탐색(`Sec-Fetch-Mode: navigate`) 또는 문서·프레임·내장 객체·실행/스타일/폰트 자산
+ *   (`Sec-Fetch-Dest`)으로 표기한 `/s/<id>/…`·`/_multi/…` 요청을 상류에 닿기 전에 거절한다.
+ * - 좁은 예외: 중계 경로(`/s/<id>/…`, `allowNavigateDownload: true`)의 `GET`이면서
+ *   `Sec-Fetch-Mode: navigate`·`Sec-Fetch-Dest: empty`(`<a download>`)인 요청만 통과시키고
+ *   응답에 `Content-Disposition: attachment`(상류 filename 유지)·`sandbox`·`nosniff`를 강제한다.
+ * - Fetch 메타데이터가 없는 요청은 통과시키고 문서 CSP와 중계 `sandbox`+`nosniff`로 막는다.
+ */
+export function inspectRelayRule6Request(headers, options = {}) {
+  const method = typeof options?.method === "string" ? options.method.trim().toUpperCase() : "";
+  const allowNavigateDownload = options?.allowNavigateDownload === true;
+  const modes = parseHeaderTokens(headers?.["sec-fetch-mode"]);
+  const dests = parseHeaderTokens(headers?.["sec-fetch-dest"]);
+  const secFetchMode = modes.length > 0 ? modes.join(", ") : null;
+  const secFetchDest = dests.length > 0 ? dests.join(", ") : null;
+  if (modes.includes("navigate")) {
+    if (
+      allowNavigateDownload
+      && method === "GET"
+      && modes.length === 1
+      && dests.length === 1
+      && dests[0] === "empty"
+    ) {
+      return {
+        refused: false,
+        reason: null,
+        forcedAttachment: true,
+        secFetchMode,
+        secFetchDest,
+      };
+    }
+    return {
+      refused: true,
+      reason: "sec_fetch_mode_navigate",
+      forcedAttachment: false,
+      secFetchMode,
+      secFetchDest,
+    };
+  }
+  if (dests.some((dest) => RELAY_RULE6_REFUSED_DESTINATIONS.has(dest))) {
+    return {
+      refused: true,
+      reason: "sec_fetch_dest_forbidden",
+      forcedAttachment: false,
+      secFetchMode,
+      secFetchDest,
+    };
+  }
+  return {
+    refused: false,
+    reason: null,
+    forcedAttachment: false,
+    secFetchMode,
+    secFetchDest,
+  };
+}
+
+/**
+ * 계약 v0.49 §7 규칙 6 앱 문서 CSP: script/worker/style/font 출처를 정적 경로(`/console/`)로만
+ * 한정해 중계 경로(`/s/<id>/…`)를 배제하고, frame/object/form/base 변경을 차단한다.
+ */
+function buildConsoleSecurityHeaders(appOrigin) {
+  const staticPrefix = appOrigin ? `${appOrigin}/console/` : "'self'";
+  return {
+    "Content-Security-Policy": [
+      "default-src 'self'",
+      `script-src ${staticPrefix}`,
+      `worker-src ${staticPrefix} blob:`,
+      `style-src ${staticPrefix} 'unsafe-inline'`,
+      `font-src ${staticPrefix} data:`,
+      "img-src 'self' data: blob:",
+      "connect-src 'self' ws: wss: https://api.github.com/repos/sbluemin/fleet-harness",
+      "object-src 'none'",
+      "frame-src 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+      "base-uri 'none'",
+    ].join("; "),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+  };
+}
 
 const MIME_BY_EXT = Object.freeze({
   ".css": "text/css; charset=utf-8",
@@ -87,6 +244,13 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   "te",
   "trailer",
   "upgrade",
+]);
+
+/** 규칙 6: 상류가 `sandbox` CSP나 `nosniff`를 완화·중복하지 못하도록 제거하는 응답 헤더. */
+const STRIPPED_RELAY_RESPONSE_HEADERS = new Set([
+  "content-security-policy",
+  "content-security-policy-report-only",
+  "x-content-type-options",
 ]);
 
 const STRIPPED_PROVIDER_ENV_KEYS = [
@@ -401,15 +565,23 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
   });
 }
 
-function writeJson(res, status, body) {
+function writeJson(res, status, body, options = {}) {
   if (res.writableEnded || res.destroyed) return;
   const payload = Buffer.from(JSON.stringify(body), "utf8");
-  res.writeHead(status, {
+  /** @type {Record<string, string>} */
+  const headers = {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": String(payload.byteLength),
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
-  });
+  };
+  if (options.sandbox === true) {
+    headers["Content-Security-Policy"] = "sandbox";
+  }
+  if (options.attachment === true) {
+    headers["Content-Disposition"] = "attachment";
+  }
+  res.writeHead(status, headers);
   res.end(payload);
 }
 
@@ -612,12 +784,12 @@ function buildStaticFilePath(distDir, subPath) {
   return resolved;
 }
 
-function sendStaticFile(res, filePath) {
+function sendStaticFile(res, filePath, appOrigin) {
   const ext = path.extname(filePath).toLowerCase();
   const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
   const body = readFileSync(filePath);
   res.writeHead(200, {
-    ...CONSOLE_SECURITY_HEADERS,
+    ...buildConsoleSecurityHeaders(appOrigin),
     "Content-Type": mime,
     "Content-Length": String(body.byteLength),
   });
@@ -646,13 +818,41 @@ export function createMultiRelayServer(options = {}) {
 
   /** @type {Array<{ seq: number; at: string; kind: "http" | "ws"; method: string; pathname: string; refererPath: string | null }>} */
   const rootBypass404s = [];
-  /** @type {Array<{ seq: number; at: string; serverId: string; kind: "http" | "sse" | "ws"; method: string; pathname: string; status: number }>} */
+  /** @type {Array<{ seq: number; at: string; method: string; pathname: string; reason: string; secFetchMode: string | null; secFetchDest: string | null }>} */
+  const rule6Refusals = [];
+  /** @type {Array<{ seq: number; at: string; serverId: string; kind: "http" | "sse" | "ws"; method: string; pathname: string; status: number; secFetchMode: string | null; secFetchDest: string | null; forcedAttachment: boolean }>} */
   const recentRequests = [];
   /** @type {Map<string, { http: number; sse: number; ws: number; errors: number }>} */
   const countsByServer = new Map();
 
   const activeSockets = new Set();
   const activeUpstreamReqs = new Set();
+
+  function writeRelayJson(res, status, body, options = {}) {
+    writeJson(res, status, body, { sandbox: true, attachment: options.attachment === true });
+  }
+
+  function recordRule6Refusal(method, rawUrl, check) {
+    requestSeq += 1;
+    const pathname = sanitizePathname(rawUrl);
+    rule6Refusals.push({
+      seq: requestSeq,
+      at: new Date().toISOString(),
+      method,
+      pathname,
+      reason: check.reason ?? "forbidden",
+      secFetchMode: check.secFetchMode,
+      secFetchDest: check.secFetchDest,
+    });
+    if (rule6Refusals.length > MAX_BYPASS_ENTRIES) {
+      rule6Refusals.splice(0, rule6Refusals.length - MAX_BYPASS_ENTRIES);
+    }
+    if (!quiet) {
+      process.stderr.write(
+        `[dev-multi] RELAY_RULE6_REFUSED ${method} ${pathname} reason=${check.reason} mode=${check.secFetchMode ?? "-"} dest=${check.secFetchDest ?? "-"}\n`,
+      );
+    }
+  }
 
   function ensureServerCounters(serverId) {
     let entry = countsByServer.get(serverId);
@@ -686,7 +886,7 @@ export function createMultiRelayServer(options = {}) {
     }
   }
 
-  function recordServerRequest(serverId, kind, method, rawSubPath, status) {
+  function recordServerRequest(serverId, kind, method, rawSubPath, status, fetchMeta = null) {
     requestSeq += 1;
     const pathname = sanitizePathname(rawSubPath);
     const counters = ensureServerCounters(serverId);
@@ -702,6 +902,9 @@ export function createMultiRelayServer(options = {}) {
       method,
       pathname,
       status,
+      secFetchMode: fetchMeta?.secFetchMode ?? null,
+      secFetchDest: fetchMeta?.secFetchDest ?? null,
+      forcedAttachment: fetchMeta?.forcedAttachment === true,
     });
     if (recentRequests.length > MAX_RECENT_REQUESTS) {
       recentRequests.splice(0, recentRequests.length - MAX_RECENT_REQUESTS);
@@ -768,15 +971,16 @@ export function createMultiRelayServer(options = {}) {
     return { serverId, subPathname, subPathWithQuery: `${subPathname}${search}` };
   }
 
-  function proxyHttpToServer(entry, subPathname, subPathWithQuery, clientReq, clientRes) {
+  function proxyHttpToServer(entry, subPathname, subPathWithQuery, clientReq, clientRes, fetchMeta = null) {
+    const forceAttachment = fetchMeta?.forcedAttachment === true;
     if (entry.simulatedMode === "closed") {
-      recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 401);
-      writeJson(clientRes, 401, { error: "unauthorized", reason: "reclaimed" });
+      recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 401, fetchMeta);
+      writeRelayJson(clientRes, 401, { error: "unauthorized", reason: "reclaimed" }, { attachment: forceAttachment });
       return;
     }
     if (entry.simulatedMode === "unauthorized") {
-      recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 401);
-      writeJson(clientRes, 401, { error: "unauthorized" });
+      recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 401, fetchMeta);
+      writeRelayJson(clientRes, 401, { error: "unauthorized" }, { attachment: forceAttachment });
       return;
     }
 
@@ -809,14 +1013,33 @@ export function createMultiRelayServer(options = {}) {
         const contentType = String(upstreamRes.headers["content-type"] ?? "").toLowerCase();
         const isSse = contentType.includes("text/event-stream");
         const status = upstreamRes.statusCode ?? 502;
-        recordServerRequest(entry.id, isSse ? "sse" : "http", clientReq.method ?? "GET", subPathname, status);
+        if (forceAttachment && status >= 300 && status < 400) {
+          upstreamRes.resume();
+          recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 403, fetchMeta);
+          writeRelayJson(clientRes, 403, { error: "relay_rule6_redirect_refused" }, { attachment: true });
+          return;
+        }
+        recordServerRequest(entry.id, isSse ? "sse" : "http", clientReq.method ?? "GET", subPathname, status, fetchMeta);
 
         /** @type {Record<string, string | string[]>} */
         const responseHeaders = {};
         for (const [key, value] of Object.entries(upstreamRes.headers)) {
           if (value === undefined) continue;
-          if (HOP_BY_HOP_RESPONSE_HEADERS.has(key.toLowerCase())) continue;
+          const lower = key.toLowerCase();
+          if (HOP_BY_HOP_RESPONSE_HEADERS.has(lower)) continue;
+          if (STRIPPED_RELAY_RESPONSE_HEADERS.has(lower)) continue;
+          if (forceAttachment && lower === "content-disposition") continue;
           responseHeaders[key] = value;
+        }
+        // 계약 v0.50 §7 규칙 6: WebSocket 업그레이드 외의 모든 중계 응답에 상류가 완화할 수 없는
+        // `Content-Security-Policy: sandbox`와 `X-Content-Type-Options: nosniff`를 강제하고,
+        // 다운로드 예외(`GET` + `navigate` + `empty`)는 `Content-Disposition: attachment`(상류 filename 유지)도 강제한다.
+        responseHeaders["content-security-policy"] = "sandbox";
+        responseHeaders["x-content-type-options"] = "nosniff";
+        if (forceAttachment) {
+          responseHeaders["content-disposition"] = forceAttachmentContentDisposition(
+            upstreamRes.headers["content-disposition"],
+          );
         }
         if (isSse) {
           clientRes.socket?.setTimeout(0);
@@ -842,9 +1065,9 @@ export function createMultiRelayServer(options = {}) {
     upstreamReq.on("error", () => {
       activeUpstreamReqs.delete(upstreamReq);
       if (clientAborted) return;
-      recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 502);
+      recordServerRequest(entry.id, "http", clientReq.method ?? "GET", subPathname, 502, fetchMeta);
       if (!clientRes.headersSent) {
-        writeJson(clientRes, 502, { error: "upstream_unreachable" });
+        writeRelayJson(clientRes, 502, { error: "upstream_unreachable" }, { attachment: forceAttachment });
       } else if (!clientRes.writableEnded) {
         clientRes.end();
       }
@@ -864,7 +1087,7 @@ export function createMultiRelayServer(options = {}) {
   async function handleControlApi(pathname, req, res) {
     const method = req.method ?? "GET";
     if (pathname === `${CONTROL_PREFIX}/servers` && method === "GET") {
-      writeJson(res, 200, {
+      writeRelayJson(res, 200, {
         preferred: preferredId,
         servers: Array.from(servers.values(), toPublicDescriptor),
       });
@@ -876,33 +1099,33 @@ export function createMultiRelayServer(options = {}) {
       try {
         body = await readJsonBody(req);
       } catch {
-        writeJson(res, 400, { ok: false, reason: "pairing_target_invalid" });
+        writeRelayJson(res, 400, { ok: false, reason: "pairing_target_invalid" });
         return;
       }
       const rawInput = typeof body?.accessLink === "string" ? body.accessLink : "";
       const cmd = parseHarnessAddCommand(rawInput);
       if (!cmd) {
-        writeJson(res, 400, { ok: false, reason: "pairing_target_invalid" });
+        writeRelayJson(res, 400, { ok: false, reason: "pairing_target_invalid" });
         return;
       }
 
       if (cmd.action === "reauth") {
         const existing = servers.get(cmd.id);
         if (!existing) {
-          writeJson(res, 404, { ok: false, reason: "unreachable" });
+          writeRelayJson(res, 404, { ok: false, reason: "unreachable" });
           return;
         }
         if (existing.kind === "home") {
-          writeJson(res, 409, { ok: false, reason: "remote_host_is_self" });
+          writeRelayJson(res, 409, { ok: false, reason: "remote_host_is_self" });
           return;
         }
         existing.simulatedMode = null;
-        writeJson(res, 200, { ok: true, id: existing.id, server: toPublicDescriptor(existing) });
+        writeRelayJson(res, 200, { ok: true, id: existing.id, server: toPublicDescriptor(existing) });
         return;
       }
 
       if (!onSpawnServer) {
-        writeJson(res, 503, { ok: false, reason: "unreachable" });
+        writeRelayJson(res, 503, { ok: false, reason: "unreachable" });
         return;
       }
 
@@ -920,12 +1143,12 @@ export function createMultiRelayServer(options = {}) {
       try {
         spawned = await onSpawnServer({ id: newId, label: customLabel ?? `Server ${newId}` });
       } catch {
-        writeJson(res, 502, { ok: false, reason: "unreachable" });
+        writeRelayJson(res, 502, { ok: false, reason: "unreachable" });
         return;
       }
       const target = spawned?.target ?? parseLoopbackTargetUrl(spawned?.url);
       if (!target) {
-        writeJson(res, 502, { ok: false, reason: "unreachable" });
+        writeRelayJson(res, 502, { ok: false, reason: "unreachable" });
         return;
       }
       const created = registerServerEntry({
@@ -935,7 +1158,7 @@ export function createMultiRelayServer(options = {}) {
         labelFixed: customLabel !== null,
         target,
       });
-      writeJson(res, 200, { ok: true, id: created.id, server: toPublicDescriptor(created) });
+      writeRelayJson(res, 200, { ok: true, id: created.id, server: toPublicDescriptor(created) });
       return;
     }
 
@@ -944,11 +1167,13 @@ export function createMultiRelayServer(options = {}) {
       for (const [id, counters] of countsByServer.entries()) {
         requestCountsByServer[id] = { ...counters };
       }
-      writeJson(res, 200, {
+      writeRelayJson(res, 200, {
         startedAt,
         serverIds: Array.from(servers.keys()),
         rootBypass404Count: rootBypass404s.length,
         rootBypass404s: [...rootBypass404s],
+        rule6RefusalCount: rule6Refusals.length,
+        rule6Refusals: [...rule6Refusals],
         requestCountsByServer,
         recentRequests: [...recentRequests],
       });
@@ -957,6 +1182,7 @@ export function createMultiRelayServer(options = {}) {
 
     if (pathname === `${CONTROL_PREFIX}/diagnostics/reset` && method === "POST") {
       rootBypass404s.length = 0;
+      rule6Refusals.length = 0;
       recentRequests.length = 0;
       for (const counters of countsByServer.values()) {
         counters.http = 0;
@@ -964,7 +1190,7 @@ export function createMultiRelayServer(options = {}) {
         counters.ws = 0;
         counters.errors = 0;
       }
-      writeJson(res, 200, { ok: true });
+      writeRelayJson(res, 200, { ok: true });
       return;
     }
 
@@ -974,13 +1200,13 @@ export function createMultiRelayServer(options = {}) {
       try {
         targetId = decodeURIComponent(serverActionMatch[1] ?? "");
       } catch {
-        writeJson(res, 400, { error: "invalid_server_id" });
+        writeRelayJson(res, 400, { error: "invalid_server_id" });
         return;
       }
       const subAction = serverActionMatch[2] ?? null;
       const entry = servers.get(targetId);
       if (!entry) {
-        writeJson(res, 404, { error: "server_not_found" });
+        writeRelayJson(res, 404, { error: "server_not_found" });
         return;
       }
 
@@ -989,23 +1215,23 @@ export function createMultiRelayServer(options = {}) {
         try {
           body = await readJsonBody(req);
         } catch {
-          writeJson(res, 400, { error: "invalid_json" });
+          writeRelayJson(res, 400, { error: "invalid_json" });
           return;
         }
         const nextLabel = typeof body?.label === "string" ? body.label.trim().slice(0, 64) : "";
         if (!nextLabel) {
-          writeJson(res, 400, { error: "invalid_label" });
+          writeRelayJson(res, 400, { error: "invalid_label" });
           return;
         }
         entry.label = nextLabel;
         entry.labelFixed = true;
-        writeJson(res, 200, { ok: true, server: toPublicDescriptor(entry) });
+        writeRelayJson(res, 200, { ok: true, server: toPublicDescriptor(entry) });
         return;
       }
 
       if (subAction === null && method === "DELETE") {
         if (entry.kind === "home") {
-          writeJson(res, 400, { error: "cannot_forget_home" });
+          writeRelayJson(res, 400, { error: "cannot_forget_home" });
           return;
         }
         entry.cookieJar.clear();
@@ -1014,7 +1240,7 @@ export function createMultiRelayServer(options = {}) {
         if (onForgetServer) {
           await Promise.resolve(onForgetServer(entry.id)).catch(() => undefined);
         }
-        writeJson(res, 200, { ok: true });
+        writeRelayJson(res, 200, { ok: true });
         return;
       }
 
@@ -1027,23 +1253,23 @@ export function createMultiRelayServer(options = {}) {
         }
         const cause = typeof body?.cause === "string" ? body.cause : "open";
         if (entry.simulatedMode === "unauthorized") {
-          writeJson(res, 200, { kind: "pairing-needed" });
+          writeRelayJson(res, 200, { kind: "pairing-needed" });
           return;
         }
         if (entry.simulatedMode === "closed") {
           if (cause === "reopen") {
             entry.simulatedMode = null;
           } else {
-            writeJson(res, 200, { kind: "ended", reason: "reclaimed" });
+            writeRelayJson(res, 200, { kind: "ended", reason: "reclaimed" });
             return;
           }
         }
         const probe = await probeLoopbackUpstream(entry.target);
         if (!probe.reachable) {
-          writeJson(res, 200, { kind: "unreachable", retryAfterMs: null });
+          writeRelayJson(res, 200, { kind: "unreachable", retryAfterMs: null });
           return;
         }
-        writeJson(res, 200, { kind: "joined", access: "full" });
+        writeRelayJson(res, 200, { kind: "joined", access: "full" });
         return;
       }
 
@@ -1052,24 +1278,24 @@ export function createMultiRelayServer(options = {}) {
         try {
           body = await readJsonBody(req);
         } catch {
-          writeJson(res, 400, { error: "invalid_json" });
+          writeRelayJson(res, 400, { error: "invalid_json" });
           return;
         }
         const mode = body?.mode;
         if (mode !== null && mode !== "closed" && mode !== "unauthorized") {
-          writeJson(res, 400, { error: "invalid_mode" });
+          writeRelayJson(res, 400, { error: "invalid_mode" });
           return;
         }
         entry.simulatedMode = mode;
-        writeJson(res, 200, { ok: true, id: entry.id, mode });
+        writeRelayJson(res, 200, { ok: true, id: entry.id, mode });
         return;
       }
     }
 
-    writeJson(res, 404, { error: "not_found" });
+    writeRelayJson(res, 404, { error: "not_found" });
   }
 
-  function handleStaticConsole(pathname, res) {
+  function handleStaticConsole(pathname, res, appOrigin) {
     if (pathname === "/" || pathname === "/console") {
       res.writeHead(302, { Location: "/console/", "Cache-Control": "no-store" });
       res.end();
@@ -1091,7 +1317,7 @@ export function createMultiRelayServer(options = {}) {
     if (subPath.length > 0) {
       const candidate = buildStaticFilePath(distDir, subPath);
       if (candidate && existsSync(candidate) && statSync(candidate).isFile()) {
-        sendStaticFile(res, candidate);
+        sendStaticFile(res, candidate, appOrigin);
         return;
       }
       if (subPath.startsWith("assets/") || path.posix.extname(subPath).length > 0) {
@@ -1099,7 +1325,7 @@ export function createMultiRelayServer(options = {}) {
         return;
       }
     }
-    sendStaticFile(res, indexPath);
+    sendStaticFile(res, indexPath, appOrigin);
   }
 
   const server = http.createServer((req, res) => {
@@ -1108,33 +1334,64 @@ export function createMultiRelayServer(options = {}) {
 
     if (pathname === "/api/v1" || pathname.startsWith("/api/v1/")) {
       recordRootBypass("http", req.method ?? "GET", rawUrl, req.headers.referer);
-      writeJson(res, 404, { error: "root_api_bypass_forbidden", pathname });
+      writeRelayJson(res, 404, { error: "root_api_bypass_forbidden", pathname });
       return;
     }
 
     if (pathname === CONTROL_PREFIX || pathname.startsWith(`${CONTROL_PREFIX}/`)) {
+      const rule6 = inspectRelayRule6Request(req.headers, {
+        method: req.method,
+        allowNavigateDownload: false,
+      });
+      if (rule6.refused) {
+        recordRule6Refusal(req.method ?? "GET", rawUrl, rule6);
+        writeRelayJson(res, 403, {
+          error: "relay_rule6_refused",
+          reason: rule6.reason,
+          secFetchMode: rule6.secFetchMode,
+          secFetchDest: rule6.secFetchDest,
+        });
+        return;
+      }
       void handleControlApi(pathname, req, res).catch(() => {
-        if (!res.headersSent) writeJson(res, 500, { error: "internal_error" });
+        if (!res.headersSent) writeRelayJson(res, 500, { error: "internal_error" });
       });
       return;
     }
 
-    if (pathname.startsWith("/s/")) {
+    if (pathname === "/s" || pathname.startsWith("/s/")) {
+      const rule6 = inspectRelayRule6Request(req.headers, {
+        method: req.method,
+        allowNavigateDownload: true,
+      });
+      if (rule6.refused) {
+        recordRule6Refusal(req.method ?? "GET", rawUrl, rule6);
+        writeRelayJson(res, 403, {
+          error: "relay_rule6_refused",
+          reason: rule6.reason,
+          secFetchMode: rule6.secFetchMode,
+          secFetchDest: rule6.secFetchDest,
+        });
+        return;
+      }
       const route = parseRelayRoute(rawUrl);
       if (!route || !isSafeContractSubpath(route.subPathname)) {
-        writeJson(res, 404, { error: "invalid_relay_path" });
+        writeRelayJson(res, 404, { error: "invalid_relay_path" }, { attachment: rule6.forcedAttachment });
         return;
       }
       const entry = servers.get(route.serverId);
       if (!entry) {
-        writeJson(res, 404, { error: "unknown_server_id" });
+        writeRelayJson(res, 404, { error: "unknown_server_id" }, { attachment: rule6.forcedAttachment });
         return;
       }
-      proxyHttpToServer(entry, route.subPathname, route.subPathWithQuery, req, res);
+      proxyHttpToServer(entry, route.subPathname, route.subPathWithQuery, req, res, rule6);
       return;
     }
 
-    handleStaticConsole(pathname, res);
+    const address = server.address();
+    const listeningPort = typeof address === "object" && address !== null ? address.port : port;
+    const appOrigin = `http://127.0.0.1:${listeningPort}`;
+    handleStaticConsole(pathname, res, appOrigin);
   });
 
   server.on("connection", (socket) => {

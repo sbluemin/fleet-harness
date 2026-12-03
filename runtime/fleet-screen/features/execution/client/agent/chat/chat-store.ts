@@ -2,16 +2,14 @@ import * as React from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
-import { subscribeActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
+import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import {
   isConnectionSwitchedError,
+  isNoActiveConnectionError,
   isSocketOpenError,
+  NoActiveConnectionError,
   type ServerStore,
 } from "../../../../../core/client/src/runtime/server-store.js";
-import {
-  isNoActiveConnectionError,
-  serverSocket,
-} from "../../../../../core/client/src/runtime/transitional/index.js";
 
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay } from "../../reconnect-delay.js";
 import { initialAgentChatLogState, readChatJournalEvent, reduceAgentChatLog, type AgentChatLogState } from "./chat-events.js";
@@ -41,7 +39,7 @@ const TERMINAL_CHAT_ERROR_CODES = new Set(["chat_transcript_missing", "session_i
 /**
  * Objective 하나의 채팅 소켓.
  *
- * 연결 객체(`serverSocket("chat", { objectiveId })`, 계약 7.2)로 소켓을 연다 — 화면은 티켓이나 주소를 만들지 않는다.
+ * 연결 객체(`ServerStore.socket("chat", { objectiveId })`, 계약 7.2)로 소켓을 연다 — 화면은 티켓이나 주소를 만들지 않는다.
  * `live`가 false면 소켓을 열지 않는다. 본문 풀이 주차·숨김 본문을 살려 두므로,
  * 그때도 구독하면 화면 밖 패널마다 소켓을 하나씩 점유한다. 덱 타일은 본문이
  * 그려지므로 live로 남긴다.
@@ -137,14 +135,14 @@ interface ChatSocketSessionOptions {
   readonly objectiveId: string;
   readonly onConnection: (connection: AgentChatConnection) => void;
   readonly onEvent: (raw: string) => void;
-  /** 명시적 서버 스토어(지정 시 과도기 창구 대신 이 서버의 소켓과 재개방 대기를 직접 사용). */
+  /** 명시적 서버 스토어(지정 시 이 서버의 소켓과 재개방 대기를 직접 사용; 생략 시 생성 시점의 `getActiveServer()`로 고정). */
   readonly serverStore?: ServerStore | null;
-  /** 선택적 소켓 열기 주입(기본: `serverStore.socket` 또는 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  /** 선택적 소켓 열기 주입(기본: `serverStore.socket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
   readonly openSocket?: ChatSocketOpener;
 }
 
-function waitForServerReopen(server: ServerStore | null, signal: AbortSignal): Promise<void> {
-  if (signal.aborted || server?.isOpen()) return Promise.resolve();
+function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || server.isOpen()) return Promise.resolve();
   return new Promise<void>((resolve) => {
     let settled = false;
     const finish = () => {
@@ -154,23 +152,22 @@ function waitForServerReopen(server: ServerStore | null, signal: AbortSignal): P
       signal.removeEventListener("abort", finish);
       resolve();
     };
-    const unsub = server
-      ? server.subscribeStatus((status) => {
-          if (status === "open") finish();
-        })
-      : subscribeActiveServer((next, reason) => {
-          if (reason === "reopened" && next?.isOpen()) finish();
-        }, { immediate: false });
+    const unsub = server.subscribeStatus((status) => {
+      if (status === "open") finish();
+    });
     signal.addEventListener("abort", finish, { once: true });
-    if (server?.isOpen()) finish();
+    if (server.isOpen()) finish();
   });
 }
 
 export function createChatSocketSession(options: ChatSocketSessionOptions): ChatSocketSession {
   const abort = new AbortController();
-  const serverStore = options.serverStore ?? null;
+  const serverStore = options.serverStore ?? getActiveServer();
   const openSocket: ChatSocketOpener = options.openSocket
-    ?? (serverStore ? (kind, fields) => serverStore.socket(kind, fields) : serverSocket);
+    ?? ((kind, fields) => {
+      if (!serverStore) return Promise.reject(new NoActiveConnectionError());
+      return serverStore.socket(kind, fields);
+    });
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   let socket: SocketLike | null = null;
   let commandSeq = 0;
@@ -271,12 +268,10 @@ export function createChatSocketSession(options: ChatSocketSessionOptions): Chat
             options.onEvent(JSON.stringify({ seq: 0, event: { kind: "error", code: error.code } }));
             return;
           }
-          if (error.kind === "unavailable" && !options.openSocket) {
-            if (serverStore ? !serverStore.isOpen() : (error.code === "closed" || error.code === "unauthorized" || error.code === "incompatible")) {
-              await waitForServerReopen(serverStore, abort.signal);
-              waitedForReopen = true;
-              reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
-            }
+          if (error.kind === "unavailable" && !options.openSocket && serverStore && !serverStore.isOpen()) {
+            await waitForServerReopen(serverStore, abort.signal);
+            waitedForReopen = true;
+            reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
           }
         }
       }

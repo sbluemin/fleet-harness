@@ -7,8 +7,8 @@ import { PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { serverMediaUrl, serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { openAttachmentWindow } from "./result-window.js";
 import { attachmentFileUrl } from "./file-urls.js";
@@ -27,12 +27,7 @@ type T = Translate<ObjectiveMessageKey>;
 
 function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string, serverStore: ServerStore | null): string {
   const path = attachmentFileUrl(objectiveId, attachmentId);
-  if (serverStore) return serverStore.mediaUrl(path);
-  try {
-    return serverMediaUrl(path);
-  } catch {
-    return path;
-  }
+  return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
 }
 
 /** 클립보드·끌어놓기에서 이미지 파일만 고른다. */
@@ -62,11 +57,12 @@ export function useAttachmentUpload(objective: Objective, t: T) {
   }, [activeServer, objective.id]);
 
   const upload = useCallback(async (files: readonly File[]) => {
-    const originatingServer = activeServer;
+    const originatingViewServer = activeServer;
+    const originatingServer = activeServer ?? getActiveServer();
     const targetObjectiveId = objective.id;
     const isStillViewingOrigin = () =>
       mountedRef.current
-      && activeServerRef.current === originatingServer
+      && activeServerRef.current === originatingViewServer
       && objectiveIdRef.current === targetObjectiveId;
     if (isStillViewingOrigin()) setError(null);
     let room = MAX_COUNT - (objective.attachments?.length ?? 0);
@@ -79,15 +75,13 @@ export function useAttachmentUpload(objective: Objective, t: T) {
       try {
         const path = `/api/v1/objectives/attachment/add?objectiveId=${encodeURIComponent(targetObjectiveId)}&name=${encodeURIComponent(file.name)}`;
         const init: RequestInit = { method: "POST", headers: { "Content-Type": file.type }, body: file };
-        const response = originatingServer
-          ? await originatingServer.request(path, init)
-          : await serverRequest(path, init);
+        const response = await requestServer(path, init, originatingServer);
         if (!response.ok && isStillViewingOrigin()) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
           setError(code === "attachment_type" ? t("objectives.att.errType", { name: file.name }) : code === "attachment_too_large" ? t("objectives.att.errSize", { name: file.name }) : code === "too_many_attachments" ? t("objectives.att.errCount") : t("objectives.att.errFailed", { name: file.name, code }));
         }
       } catch (error) {
-        if (isConnectionSwitchedError(error)) break;
+        if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) break;
         if (isStillViewingOrigin()) setError(t("objectives.att.errFailed", { name: file.name, code: "network" }));
       }
       finally { if (isStillViewingOrigin()) setSending((value) => Math.max(0, value - 1)); }

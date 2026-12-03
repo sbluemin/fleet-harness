@@ -1,7 +1,8 @@
 import { isConversationStageEmpty, resumeConversationStage } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { remapReleaseNoteKey, firstReleaseNoteKey, releaseNoteKeyExists } from "../../../../features/updates/client/release-state.js";
+import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalServer, getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getScreenStorage } from "../runtime/screen-runtime.js";
 import { rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
 import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import type { ClientNotification } from "../../../../features/execution/shared/notifications.js";
@@ -178,19 +179,17 @@ let sharedState: SharedChromeState = {
   notificationPreferences: DEFAULT_NOTIFICATION_PREFERENCES,
 };
 
-const unboundBucket = createServerConsoleBucket(null);
+const buckets = createServerBucket<ServerConsoleBucket>({
+  key: CONSOLE_STATE_RETAIN_KEY,
+  create: (store) => createServerConsoleBucket(store),
+  dispose: (bucket) => {
+    resetBucketServerState(bucket);
+    bucket.listeners.clear();
+  },
+});
 
 function getBucket(targetStore?: ServerStore | null): ServerConsoleBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ServerConsoleBucket>(
-    CONSOLE_STATE_RETAIN_KEY,
-    () => createServerConsoleBucket(store),
-    (bucket) => {
-      resetBucketServerState(bucket);
-      bucket.listeners.clear();
-    },
-  );
+  return buckets.current(targetStore);
 }
 
 function readBucketSnapshot(bucket: ServerConsoleBucket): ConsoleState {
@@ -205,7 +204,7 @@ function readBucketSnapshot(bucket: ServerConsoleBucket): ConsoleState {
 
 function emitBucket(bucket: ServerConsoleBucket): void {
   bucket.listeners.emit();
-  if (bucket.server === getTransitionalServer()) {
+  if (bucket.server === buckets.activeServer()) {
     activeListeners.emit();
   }
 }
@@ -243,7 +242,7 @@ function applyPatchToBucket(bucket: ServerConsoleBucket, patch: Partial<ConsoleS
     emitBucket(bucket);
   } else if (sharedChanged) {
     activeListeners.emit();
-    if (bucket.server !== getTransitionalServer()) bucket.listeners.emit();
+    if (bucket.server !== buckets.activeServer()) bucket.listeners.emit();
   } else {
     // setState 호출 호환: 기존 구현과 동일하게 구독자에게 알린다.
     emitBucket(bucket);
@@ -459,7 +458,7 @@ export function setActiveTheme(theme: ThemeId): void {
 
 function applyObserverStatusInBucket(bucket: ServerConsoleBucket, status: ObserverStatus): void {
   // 서버가 이 문서와 다른 버전이 됐다면 화면은 옛 번들이다 — 상태를 옛 화면에 그리는 대신 새로 받는다.
-  if (bucket.server === getTransitionalServer() && observeConsoleVersion(status.version, undefined, bucket.server)) return;
+  if (bucket.server === buckets.activeServer() && observeConsoleVersion(status.version, undefined, bucket.server)) return;
   applyPatchToBucket(bucket, {
     consoleName: status.name,
     channel: status.channel,
@@ -508,7 +507,7 @@ function applyThemeToDocument(theme: ThemeId): void {
   if (typeof document !== "undefined") {
     document.documentElement.setAttribute("data-theme", theme);
   }
-  const dev = getTransitionalStorage().device;
+  const dev = getScreenStorage().device;
   dev.set(THEME_HINT_STORAGE_KEY, theme);
   dev.set(RETIRED_LAST_DARK_THEME_STORAGE_KEY, null);
 }
@@ -520,7 +519,7 @@ function readThemeId(value: string | null | undefined): ThemeId | null {
 }
 
 export function readStoredThemeHint(): ThemeId | null {
-  return readThemeId(getTransitionalStorage().device.get(THEME_HINT_STORAGE_KEY));
+  return readThemeId(getScreenStorage().device.get(THEME_HINT_STORAGE_KEY));
 }
 
 export function readServerInjectedTheme(): ThemeId | null {
@@ -549,7 +548,7 @@ export function resetConsoleStoreForConnectionSwitch(): void {
 
 function hydrateObjectiveRecordsInBucket(bucket: ServerConsoleBucket, objectiveRecords: readonly ObjectiveRecord[]): void {
   applyPatchToBucket(bucket, { objectiveRecords, objectiveRecordsHydrated: true });
-  if (bucket.server === getTransitionalServer()) {
+  if (bucket.server === buckets.activeServer()) {
     migrateLegacyObjectiveOrders(bucket, objectiveRecords);
   }
 }
@@ -567,7 +566,7 @@ function hydrateInitialObjectiveRecordsInBucket(bucket: ServerConsoleBucket, obj
   const initialIds = new Set(objectiveRecords.map((objectiveRecord) => objectiveRecord.id));
   const launchedBeforeInitialHydration = bucket.serverState.objectiveRecords.filter((objectiveRecord) => !initialIds.has(objectiveRecord.id));
   applyPatchToBucket(bucket, { objectiveRecords: [...objectiveRecords, ...launchedBeforeInitialHydration], objectiveRecordsHydrated: true });
-  if (bucket.server === getTransitionalServer()) {
+  if (bucket.server === buckets.activeServer()) {
     migrateLegacyObjectiveOrders(bucket, objectiveRecords);
   }
 }
@@ -600,7 +599,7 @@ function migrateLegacyObjectiveOrders(bucket: ServerConsoleBucket, objectiveReco
     bucket.migratingOrderTheaters.add(theaterId);
     void putObjectiveOrder(theaterId, retained, bucket.server).then((changed) => {
       for (const objectiveRecord of changed) applyObjectiveUpdateInBucket(bucket, objectiveRecord);
-      if (bucket.server === getTransitionalServer()) clearLegacyObjectiveOrder(theaterId);
+      if (bucket.server === buckets.activeServer()) clearLegacyObjectiveOrder(theaterId);
     }).catch(() => {
       // 이관 실패 시 로컬 원본을 보존하고 다음 수화에서 다시 시도한다.
     }).finally(() => bucket.migratingOrderTheaters.delete(theaterId));
@@ -1133,7 +1132,7 @@ export async function migrateStoredCommissioningSeen(): Promise<boolean> {
     "seenFeatureTours",
     [...settings.state.seenFeatureTours, COMMISSIONING_SEEN_KEY],
   );
-  if (saved && (bucket.server === null || getTransitionalServer() === bucket.server)) removeStoredCommissioningSeen();
+  if (saved && (bucket.server === null || buckets.activeServer() === bucket.server)) removeStoredCommissioningSeen();
   return saved;
 }
 
@@ -1192,7 +1191,7 @@ function mapNotificationKind(kind: string): NotificationKind {
 
 function readStoredNotificationPreferences(): NotificationPreferences {
   try {
-    const stored = getTransitionalStorage().device.get(NOTIFICATION_PREFERENCES_STORAGE_KEY);
+    const stored = getScreenStorage().device.get(NOTIFICATION_PREFERENCES_STORAGE_KEY);
     if (!stored) return DEFAULT_NOTIFICATION_PREFERENCES;
     const parsed: unknown = JSON.parse(stored);
     if (!isNotificationPreferencesBlob(parsed)) return DEFAULT_NOTIFICATION_PREFERENCES;
@@ -1207,11 +1206,11 @@ function readStoredNotificationPreferences(): NotificationPreferences {
 }
 
 export function readStoredCommissioningSeen(): boolean {
-  return getTransitionalStorage().device.get(COMMISSIONING_SEEN_STORAGE_KEY) === "1";
+  return getScreenStorage().device.get(COMMISSIONING_SEEN_STORAGE_KEY) === "1";
 }
 
 function removeStoredCommissioningSeen(): void {
-  getTransitionalStorage().device.set(COMMISSIONING_SEEN_STORAGE_KEY, null);
+  getScreenStorage().device.set(COMMISSIONING_SEEN_STORAGE_KEY, null);
 }
 
 function isNotificationPreferencesBlob(value: unknown): value is {

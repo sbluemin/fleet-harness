@@ -2,7 +2,7 @@ import type { Translate } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
-import { getTransitionalStorage, hasTransitionalStorage } from "../../../../core/client/src/runtime/transitional/index.js";
+import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type { WorldActorSpec, WorldChatChannel, WorldChatFeedEntry } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -154,7 +154,7 @@ function loadPrefs(): StoredChatPrefs {
     expanded: false,
   };
   try {
-    const raw = hasTransitionalStorage() ? getTransitionalStorage().device.get(PREFS_STORAGE_KEY) : null;
+    const raw = getOptionalScreenStorage()?.device.get(PREFS_STORAGE_KEY) ?? null;
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<StoredChatPrefs>;
     const baseFilters = createDefaultFilters();
@@ -1590,9 +1590,7 @@ export const WorldChatLog = memo(function WorldChatLog({
 
   useEffect(() => {
     try {
-      if (hasTransitionalStorage()) {
-        getTransitionalStorage().device.set(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-      }
+      getOptionalScreenStorage()?.device.set(PREFS_STORAGE_KEY, JSON.stringify(prefs));
     } catch {
       // 저장 공간이 막혀 있어도 세션 내 동작은 유지한다.
     }

@@ -12,10 +12,9 @@ import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gatewa
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
-import { createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { bindActiveServerForTest, createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
 import { installCommodoreState, readCommodoreCliStatus } from "../features/commodore/client/commodore-state.js";
 import {
   beginClaudeLogin, cancelLogin, disposeLogins, getLoginStates, openExternal, submitLoginCode,
@@ -72,7 +71,7 @@ function installOnPage(fixture: Fixture): void {
   });
   const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
   const store = createServerStore({ connection: conn, screenStorage: storage });
-  const unbind = bindTransitionalServer(store);
+  const unbind = bindActiveServerForTest(store);
   unbindServer = () => {
     unbind();
     store.dispose();

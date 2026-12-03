@@ -436,7 +436,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           if (originServer) hydrateServerObjectiveRecords(originServer, records);
           else hydrateObjectiveRecords(records);
         })]))
-      : restoreDeletion(entry.deletion.deletionId)
+      : restoreDeletion(entry.deletion.deletionId, undefined, originServer)
         .then(() => Promise.allSettled([
           fetchObjectiveRecords(null, undefined, originServer).then((records) => {
             if (originServer) hydrateServerObjectiveRecords(originServer, records);

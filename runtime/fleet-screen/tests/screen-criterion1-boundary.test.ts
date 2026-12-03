@@ -94,6 +94,7 @@ const NATIVE_BRIDGE_PROPS = new Set([
 const DOM_URL_JSX_ATTRS = new Set(["src", "href", "srcSet", "poster"]);
 const DOM_URL_PROP_NAMES = new Set(["src", "href", "srcset", "srcSet", "poster"]);
 const SAFE_SERVER_CALL_NAMES = new Set([
+  "requestServer",
   "serverMediaUrl",
   "serverRequest",
   "serverEvents",
@@ -761,7 +762,7 @@ describe("fleet-screen Criterion 1 boundary (direct network, platform detection,
     }
     expect(source).toContain('method: "GET"');
     expect(source).toContain('credentials: "omit"');
-    expect(source).not.toMatch(/\b(?:serverRequest|serverSocket|serverEvents|new WebSocket|new EventSource)\b/);
+    expect(source).not.toMatch(/\b(?:requestServer|serverRequest|serverSocket|serverEvents|new WebSocket|new EventSource)\b/);
   });
 
   it("forbids platform sniffing and desktop/mobile shell markers outside keyboard-convention.ts and the shrinking remaining list", () => {
@@ -799,5 +800,64 @@ describe("fleet-screen Criterion 1 boundary (direct network, platform detection,
       remainingAllow: REMAINING_DOCUMENT_API_URL_FILES,
       findingsByFile: scan.directApiUrlByFile,
     });
+  });
+
+  it("forbids any import of the deleted runtime/transitional module across fleet-screen", () => {
+    expect(
+      existsSync(path.join(SCREEN_ROOT, "core/client/src/runtime/transitional")),
+      "삭제된 core/client/src/runtime/transitional 폴더가 다시 생기면 안 된다",
+    ).toBe(false);
+
+    const walkAllCode = (dir: string, relPrefix = "", acc: string[] = []): string[] => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === "dist" || entry.name === "node_modules" || entry.name === "coverage" || entry.name === ".turbo") continue;
+          walkAllCode(full, rel, acc);
+          continue;
+        }
+        if (entry.isFile() && CODE_FILE_RE.test(entry.name) && !/\.d\.[cm]?ts$/.test(entry.name)) {
+          acc.push(rel);
+        }
+      }
+      return acc;
+    };
+
+    const TRANSITIONAL_SPEC_RE = /(?:^|\/)transitional(?:\/|$)/;
+    const violations: string[] = [];
+    for (const relPath of walkAllCode(SCREEN_ROOT).sort()) {
+      const source = readFileSync(path.join(SCREEN_ROOT, relPath), "utf8");
+      if (!source.includes("transitional")) continue;
+      const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath));
+      const checkSpec = (spec: string, pos: number): void => {
+        if (TRANSITIONAL_SPEC_RE.test(spec)) {
+          violations.push(`  - ${relPath}:L${lineOf(sf, pos)} (${spec})`);
+        }
+      };
+      const visit = (node: ts.Node): void => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+          checkSpec(node.moduleSpecifier.text, node.moduleSpecifier.getStart(sf));
+        } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+          checkSpec(node.moduleSpecifier.text, node.moduleSpecifier.getStart(sf));
+        } else if (ts.isCallExpression(node)) {
+          const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+          const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
+          if ((isDynamicImport || isRequire) && node.arguments.length >= 1) {
+            const first = node.arguments[0]!;
+            if (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) {
+              checkSpec(first.text, first.getStart(sf));
+            }
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    expect(
+      violations,
+      `삭제된 runtime/transitional 임포트가 발견됨:\n${violations.join("\n")}`,
+    ).toEqual([]);
   });
 });

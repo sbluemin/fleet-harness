@@ -2,14 +2,12 @@ import * as React from "react";
 import { assertObjectiveRecord, ApiError } from "../../../../features/execution/client/objective-records.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import {
-  getTransitionalStorage,
-  serverRequest,
-} from "../runtime/transitional/index.js";
+import { getScreenStorage } from "../runtime/screen-runtime.js";
 import {
   getBoundActiveServerAccess,
   type ActiveServerAccess,
 } from "../runtime/server-bucket.js";
+import { NoActiveConnectionError } from "../runtime/server-store.js";
 import type { ServerEventStream } from "../../../../slots/index.js";
 import type { ConsoleClientCapabilities } from "./client-capabilities.js";
 
@@ -19,10 +17,15 @@ export function createClientCapabilities(
   servers: ActiveServerAccess = getBoundActiveServerAccess(),
 ): ConsoleClientCapabilities {
   const disposables = new Set<() => void>();
+  const requestOnActive = (path: string, init?: RequestInit): Promise<Response> => {
+    const store = servers.active();
+    if (!store) return Promise.reject(new NoActiveConnectionError());
+    return store.request(path, init);
+  };
   return {
     servers,
     api: {
-      fetch: (path, init) => serverRequest(resolveApiPath(path), init).then(assertSafeResponse),
+      fetch: (path, init) => requestOnActive(resolveApiPath(path), init).then(assertSafeResponse),
       subscribe: (path, onMessage) => {
         const resolvedPath = resolveApiPath(path);
         let disposed = false;
@@ -93,7 +96,7 @@ export function createClientCapabilities(
     chat: { Transcript: () => null, Conversation: () => null, DecisionCard: () => null, Ledger: () => null },
     terminal: {
       requestTicket: async (path, objectiveId, signal) => {
-        const response = await serverRequest(resolveApiPath(path), {
+        const response = await requestOnActive(resolveApiPath(path), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ objectiveId }),
@@ -156,7 +159,7 @@ export function createClientCapabilities(
       create: async (input) => {
         // 부르는 쪽이 자기 문맥의 사령관을 싣는다 — Theater 에서 주인을 찾지 않는다.
         if (!input.commodoreId) throw new Error("commodore_required");
-        const response = await serverRequest("/api/v1/objectives/records", {
+        const response = await requestOnActive("/api/v1/objectives/records", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
@@ -166,7 +169,7 @@ export function createClientCapabilities(
         return assertObjectiveRecord(payload.objectiveRecord);
       },
       rename: async (objectiveId, title) => {
-        const response = await serverRequest(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
+        const response = await requestOnActive(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title }),
@@ -176,7 +179,7 @@ export function createClientCapabilities(
         return assertObjectiveRecord(payload.objectiveRecord);
       },
       remove: async (objectiveId) => {
-        const response = await serverRequest(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE" });
+        const response = await requestOnActive(`/api/v1/objectives/records/${encodeURIComponent(objectiveId)}`, { method: "DELETE" });
         if (!response.ok) throw new ApiError(response.status, `Objective remove failed: ${response.status}`);
       },
       focus: () => undefined,
@@ -187,7 +190,7 @@ export function createClientCapabilities(
     },
     settings: {
       read: async () => {
-        const response = await serverRequest(resolveExecutionSettingsPath());
+        const response = await requestOnActive(resolveExecutionSettingsPath());
         if (!response.ok) throw new ApiError(response.status, `Plugin settings read failed: ${response.status}`);
         const payload = await response.json() as { readonly value?: unknown };
         const value = payload.value;
@@ -195,7 +198,7 @@ export function createClientCapabilities(
         return null;
       },
       write: async (value) => {
-        const response = await serverRequest(resolveExecutionSettingsPath(), {
+        const response = await requestOnActive(resolveExecutionSettingsPath(), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(value),
@@ -234,7 +237,7 @@ function resolveExecutionSettingsPath(): string { return "/api/v1/settings/execu
 
 function readPreference<T>(key: string, fallback: T): T {
   try {
-    const stored = getTransitionalStorage().device.get(`fleet-plugin.${key}`);
+    const stored = getScreenStorage().device.get(`fleet-plugin.${key}`);
     return stored === null ? fallback : JSON.parse(stored) as T;
   } catch {
     return fallback;
@@ -244,7 +247,7 @@ function readPreference<T>(key: string, fallback: T): T {
 
 function writePreference<T>(key: string, value: T): void {
   try {
-    getTransitionalStorage().device.set(`fleet-plugin.${key}`, JSON.stringify(value));
+    getScreenStorage().device.set(`fleet-plugin.${key}`, JSON.stringify(value));
   } catch {
     // 환경설정 영속화는 best-effort다.
   }

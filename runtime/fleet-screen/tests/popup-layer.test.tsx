@@ -24,12 +24,11 @@ import {
   installModalOpenMarker,
 } from "../core/client/src/integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
-import { createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
+import { bindScreenStorageForTest, createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
-import { bindTransitionalStorage } from "../core/client/src/runtime/transitional/index.js";
 import { connectQuotaSummaryApi } from "../features/quota/client/summary-store.js";
 import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
 import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
@@ -1367,7 +1366,7 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
         };
       }
       const fake = createFakeScreenSlots();
-      cleanups.push(bindTransitionalStorage(createScreenStorage({ backend: fake.storage })));
+      cleanups.push(bindScreenStorageForTest(createScreenStorage({ backend: fake.storage })));
     }
 
     it("enforces LIFO Escape, containment, and focus restore for real SectionMenu -> CommodoreSectionMoveMenu & DatePicker", () => {

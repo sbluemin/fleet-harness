@@ -52,7 +52,10 @@ export interface ServerConnection {
    * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
    */
   socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
-  /** An address the document may open directly: <img>, downloads. */
+  /**
+   * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
+   * saves downloads. A relay answers a download only as an attachment (section 7, relay rule 6).
+   */
   mediaUrl(path: string): string;
   /**
    * From `closed`: attach again. From `incompatible`: check the contract once more (section 5). Called only from a

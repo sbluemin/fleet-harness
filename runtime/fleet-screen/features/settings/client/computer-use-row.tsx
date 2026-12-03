@@ -1,22 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { COMPUTER_USE_PERMISSION_REQUEST_PATH, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { SettingsRow, SettingsToggle } from "./preferences-context.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT } from "../../../core/client/src/i18n/index.js";
-import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 type ReadStatus = ComputerUseSettingsStatus | "pending" | "remote" | "failed";
 
-function useComputerUseStatus(enabled: boolean) {
+function useComputerUseStatus(enabled: boolean, activeServer: ServerStore | null) {
   const [status, setStatus] = useState<ReadStatus>("pending");
   const [refreshKey, setRefreshKey] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
+    const originServer = activeServer;
     let timer: ReturnType<typeof setTimeout>;
+    setStatus("pending");
     const refresh = async () => {
       try {
-        const response = await serverRequest("/api/v1/computer-use", { signal: controller.signal });
+        const response = await requestServer("/api/v1/computer-use", { signal: controller.signal }, originServer);
         const next: ReadStatus = response.ok ? await response.json() as ComputerUseSettingsStatus : response.status === 404 ? "remote" : "failed";
         if (!controller.signal.aborted) setStatus(next);
       } catch { if (!controller.signal.aborted) setStatus("failed"); }
@@ -24,7 +28,7 @@ function useComputerUseStatus(enabled: boolean) {
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [enabled, refreshKey]);
+  }, [activeServer, enabled, refreshKey]);
   return { status, retry: () => setRefreshKey((key) => key + 1) };
 }
 
@@ -55,9 +59,19 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   readonly mobile?: boolean;
 }) {
   const t = useT();
-  const { status, retry } = useComputerUseStatus(enabled);
+  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
+  const { status, retry } = useComputerUseStatus(enabled, activeServer);
   const [requesting, setRequesting] = useState(false);
   const [requestFailed, setRequestFailed] = useState(false);
+  const serverEpochRef = useRef(0);
+  useEffect(() => {
+    serverEpochRef.current += 1;
+    setRequesting(false);
+    setRequestFailed(false);
+    return () => {
+      serverEpochRef.current += 1;
+    };
+  }, [activeServer]);
   const key = noticeFor(status);
   const windows = typeof status === "object" && status.os === "win32";
   const helpKey = windows ? "settings.computerUse.helpWindows" : "settings.computerUse.help";
@@ -66,13 +80,15 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
   const permissionMissing = key === "permissionsBoth" || key === "permissionAccessibility" || key === "permissionScreenRecording";
   // 빠진 권한을 macOS 요청 창으로 묻는다. 최근에 이미 물었다면 서버가 대신 시스템 설정을 연다.
   const requestPermissions = async () => {
+    const originServer = activeServer;
+    const epoch = serverEpochRef.current;
     setRequesting(true);
     setRequestFailed(false);
     try {
-      const response = await serverRequest(COMPUTER_USE_PERMISSION_REQUEST_PATH, { method: "POST" });
-      setRequestFailed(!response.ok);
-    } catch { setRequestFailed(true); }
-    finally { setRequesting(false); }
+      const response = await requestServer(COMPUTER_USE_PERMISSION_REQUEST_PATH, { method: "POST" }, originServer);
+      if (serverEpochRef.current === epoch) setRequestFailed(!response.ok);
+    } catch { if (serverEpochRef.current === epoch) setRequestFailed(true); }
+    finally { if (serverEpochRef.current === epoch) setRequesting(false); }
   };
   const title = t("settings.computerUse.title");
   const checked = key !== "unsupported" && key !== "unmanaged" && enabled;

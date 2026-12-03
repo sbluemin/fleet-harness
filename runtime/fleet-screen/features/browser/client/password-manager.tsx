@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { SettingsGroup, SettingsItem, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { getT } from "./i18n.js";
@@ -30,7 +31,10 @@ const MASK = "••••••••";
  */
 export function PasswordManagerCard() {
   const t = getT(useConsoleLocale());
-  const serverId = (useOptionalActiveServerStore() ?? getActiveServer())?.id ?? null;
+  const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
+  const activeServerRef = useRef<ServerStore | null>(activeServer);
+  activeServerRef.current = activeServer;
+  const serverEpochRef = useRef(0);
   const [vault, setVault] = useState<PasswordVaultView | null>(null);
   const [query, setQuery] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -42,15 +46,23 @@ export function PasswordManagerCard() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (serverId === null) return;
+    const epoch = ++serverEpochRef.current;
+    setVault(null);
+    setLoadError(null);
+    setActionError(null);
+    setBusy(false);
+    setDetailOrigin(null);
+    setAdding(false);
+    setCopiedId(null);
+    if (activeServer === null) return undefined;
     let current = true;
     const refresh = () => {
-      void loadPasswordVault().then((next) => {
-        if (!current) return;
+      void loadPasswordVault(activeServer).then((next) => {
+        if (!current || serverEpochRef.current !== epoch) return;
         setVault(next);
         setLoadError(null);
       }).catch((error: unknown) => {
-        if (!current) return;
+        if (!current || serverEpochRef.current !== epoch) return;
         setLoadError(messageFor(t, error));
       });
     };
@@ -58,21 +70,28 @@ export function PasswordManagerCard() {
     window.addEventListener("focus", refresh);
     return () => {
       current = false;
+      serverEpochRef.current += 1;
       window.removeEventListener("focus", refresh);
       setRevealed(new Map());
     };
-  }, [serverId, t]);
+  }, [activeServer, t]);
 
   const forget = () => { setRevealed(new Map()); setCopiedId(null); };
   const closeDetail = () => { setDetailOrigin(null); forget(); setActionError(null); };
-  const run = async (action: () => Promise<void>): Promise<boolean> => {
+  const run = async (action: (originServer: ServerStore | null, isCurrent: () => boolean) => Promise<void>): Promise<boolean> => {
+    const originServer = activeServerRef.current;
+    const epoch = serverEpochRef.current;
+    const isCurrent = () => serverEpochRef.current === epoch && activeServerRef.current === originServer;
     setBusy(true);
     setActionError(null);
-    try { await action(); return true; }
-    catch (error) { setActionError(messageFor(t, error)); return false; }
-    finally { setBusy(false); }
+    try { await action(originServer, isCurrent); return isCurrent(); }
+    catch (error) { if (isCurrent()) setActionError(messageFor(t, error)); return false; }
+    finally { if (isCurrent()) setBusy(false); }
   };
-  const reload = async () => setVault(await loadPasswordVault());
+  const reload = async (originServer: ServerStore | null, isCurrent: () => boolean) => {
+    const next = await loadPasswordVault(originServer);
+    if (isCurrent()) setVault(next);
+  };
   const sites = vault ? sitesForQuery(vault.entries, query) : [];
   const accounts = detailOrigin ? (vault?.entries.filter((entry) => entry.origin === detailOrigin) ?? []) : [];
   const alert = actionError ?? loadError;
@@ -85,7 +104,7 @@ export function PasswordManagerCard() {
             checked={vault?.offerToSave === true}
             disabled={vault === null || busy}
             ariaLabel={t("terminal.browser.passwords.offer")}
-            onChange={(enabled) => { void run(async () => { const offerToSave = await savePasswordOffer(enabled); setVault((current) => current ? { ...current, offerToSave } : current); }); }}
+            onChange={(enabled) => { void run(async (originServer, isCurrent) => { const offerToSave = await savePasswordOffer(enabled, originServer); if (isCurrent()) setVault((current) => current ? { ...current, offerToSave } : current); }); }}
           />
         </SettingsItem>
       </SettingsGroup>
@@ -123,7 +142,7 @@ export function PasswordManagerCard() {
             {vault.neverSaveOrigins.map((origin) => (
               <li key={origin} className="settings-password-never">
                 <span>{passwordSiteLabel(origin)}</span>
-                <button type="button" className="settings-device-fonts-button" disabled={busy} aria-label={`${t("terminal.browser.passwords.remove")} ${origin}`} onClick={() => { void run(async () => { const neverSaveOrigins = await removeNeverSaveOrigin(origin); setVault((current) => current ? { ...current, neverSaveOrigins } : current); }); }}>{t("terminal.browser.passwords.remove")}</button>
+                <button type="button" className="settings-device-fonts-button" disabled={busy} aria-label={`${t("terminal.browser.passwords.remove")} ${origin}`} onClick={() => { void run(async (originServer, isCurrent) => { const neverSaveOrigins = await removeNeverSaveOrigin(origin, originServer); if (isCurrent()) setVault((current) => current ? { ...current, neverSaveOrigins } : current); }); }}>{t("terminal.browser.passwords.remove")}</button>
               </li>
             ))}
           </ul>
@@ -148,13 +167,14 @@ export function PasswordManagerCard() {
                 copied={copiedId === account.id}
                 busy={busy}
                 done={accounts.length === 1 ? <button type="button" className="settings-password-done" onClick={closeDetail}>{t("terminal.browser.passwords.done")}</button> : null}
-                onShow={() => { void run(async () => { const password = await revealSavedPassword(account.id); setRevealed((current) => new Map(current).set(account.id, password)); }); }}
+                onShow={() => { void run(async (originServer, isCurrent) => { const password = await revealSavedPassword(account.id, originServer); if (isCurrent()) setRevealed((current) => new Map(current).set(account.id, password)); }); }}
                 onHide={() => setRevealed((current) => { const next = new Map(current); next.delete(account.id); return next; })}
-                onCopy={() => { void run(async () => { await copySavedPassword(account.id); setCopiedId(account.id); }); }}
-                onSave={(username, password) => run(async () => { await updateSavedPassword({ id: account.id, username, ...(password ? { password } : {}) }); setRevealed((current) => { const next = new Map(current); next.delete(account.id); return next; }); await reload(); })}
-                onDelete={() => { void run(async () => {
-                  await deleteSavedPassword(account.id);
-                  const next = await loadPasswordVault();
+                onCopy={() => { void run(async (originServer, isCurrent) => { await copySavedPassword(account.id, originServer); if (isCurrent()) setCopiedId(account.id); }); }}
+                onSave={(username, password) => run(async (originServer, isCurrent) => { await updateSavedPassword({ id: account.id, username, ...(password ? { password } : {}) }, originServer); if (!isCurrent()) return; setRevealed((current) => { const next = new Map(current); next.delete(account.id); return next; }); await reload(originServer, isCurrent); })}
+                onDelete={() => { void run(async (originServer, isCurrent) => {
+                  await deleteSavedPassword(account.id, originServer);
+                  const next = await loadPasswordVault(originServer);
+                  if (!isCurrent()) return;
                   setVault(next);
                   setRevealed((current) => { const cleared = new Map(current); cleared.delete(account.id); return cleared; });
                   if (!next.entries.some((entry) => entry.origin === detailOrigin)) closeDetail();
@@ -174,7 +194,7 @@ export function PasswordManagerCard() {
         <PasswordDialog title={t("terminal.browser.passwords.addTitle")} onClose={() => { setActionError(null); setAdding(false); }}>
           <h2>{t("terminal.browser.passwords.addTitle")}</h2>
           {actionError ? <p className="settings-password-error" role="alert">{actionError}</p> : null}
-          <AddForm busy={busy} onCancel={() => { setActionError(null); setAdding(false); }} onSubmit={(origin, username, password) => { void run(async () => { await saveSavedPassword({ origin, username, password }); setAdding(false); await reload(); }); }} />
+          <AddForm busy={busy} onCancel={() => { setActionError(null); setAdding(false); }} onSubmit={(origin, username, password) => { void run(async (originServer, isCurrent) => { await saveSavedPassword({ origin, username, password }, originServer); if (!isCurrent()) return; setAdding(false); await reload(originServer, isCurrent); }); }} />
         </PasswordDialog>
       ) : null}
     </>

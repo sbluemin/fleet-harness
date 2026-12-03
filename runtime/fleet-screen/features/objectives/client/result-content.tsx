@@ -5,8 +5,9 @@ import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
-import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
-import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionSwitchedError, isNoActiveConnectionError } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 
@@ -90,12 +91,40 @@ export function sharedFolderPreviewable(entry: SharedFolderEntry): boolean {
   return entry.kind !== "file" && sharedFolderGroupId(entry) !== "other";
 }
 
+/**
+ * 서버가 내려 준 외부 결과 링크(PR·Artifact `result.url`)를 열기 전에 검증한다.
+ * 절대 `http:`/`https:`만 허용하고, 상대 경로·자격 포함 URL·현재 앱 출처(`window.location.origin`)와
+ * 같은 주소는 거부해 손상된 원격 서버가 `/s/<id>/…`·`/_multi/…`를 앱 권한으로 열지 못하게 한다.
+ */
+export function safeExternalResultUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
+    return null;
+  }
+  const appOrigin = typeof window !== "undefined" && typeof window.location?.origin === "string" && window.location.origin !== "null"
+    ? window.location.origin
+    : null;
+  if (appOrigin !== null && parsed.origin === appOrigin) {
+    return null;
+  }
+  return parsed.href;
+}
+
 export function PrRow({ result, t, language, now, missionTag, onView }: { readonly result: PrResult; readonly t: T; readonly language: ConsoleLocale; readonly now: number; readonly missionTag: string; readonly onView?: (opener: HTMLButtonElement) => void }) {
   const observation = result.observation;
   const ago = (time: number) => relative(time, now, language);
   const repository = `${result.owner}/${result.repo}`;
   // 제목 — 지휘관이 붙인 label, 없으면 GitHub 에서 확인한 PR 제목(조회 실패 때도 이전 제목이 남는다), 둘 다 없으면 저장소.
   const title = result.label ?? observation.title;
+  const safeUrl = safeExternalResultUrl(result.url);
   const word = (state: PrState) => t(STATE_KEYS[state]);
   // 조회 실패가 주 상태다 — 오래됨 표시는 성공한 관측에만 붙는다. 시각에 올리면 절대 시각이 뜬다.
   const stale = observation.stale && observation.state !== "error" && observation.state !== "unchecked";
@@ -116,16 +145,19 @@ export function PrRow({ result, t, language, now, missionTag, onView }: { readon
   } else {
     lines = <span className="objectives-result-sub" title={absolute(observation.checkedAt, language)}>{t("objectives.results.pr.checked", { ago: ago(observation.checkedAt) })}{stale ? <span className="objectives-result-stale"> · {t("objectives.results.pr.stale")}</span> : null}</span>;
   }
+  const interactive = Boolean(onView || safeUrl);
   return (
     // 장부 행은 결과물 창으로, 창 안의 카드는 PR로 간다. 링크·텍스트 선택은 가로채지 않는다.
-    <div className="objectives-result-row is-button" onClick={(event) => {
+    <div className={interactive ? "objectives-result-row is-button" : "objectives-result-row"} onClick={(event) => {
       if (event.target instanceof Element && event.target.closest("a") || window.getSelection()?.toString()) return;
       if (onView) event.currentTarget.querySelector<HTMLButtonElement>("button.objectives-result-open")?.click();
-      else event.currentTarget.querySelector<HTMLAnchorElement>("a.objectives-result-title")?.click();
+      else if (safeUrl) event.currentTarget.querySelector<HTMLAnchorElement>("a.objectives-result-title")?.click();
     }}>
       <span className="objectives-row-ic"><PrGlyph /></span>
       <span className="objectives-result-body">
-        <a className="objectives-result-title" href={result.url} target="_blank" rel="noreferrer noopener"><span className="objectives-result-num">#{result.number}</span>{title ?? repository}</a>
+        {safeUrl
+          ? <a className="objectives-result-title" href={safeUrl} target="_blank" rel="noreferrer noopener"><span className="objectives-result-num">#{result.number}</span>{title ?? repository}</a>
+          : <span className="objectives-result-title"><span className="objectives-result-num">#{result.number}</span>{title ?? repository}</span>}
         {/* 제목 자리에 저장소가 섰으면 보조 줄에서 다시 말하지 않는다. */}
         {title ? <span className="objectives-result-sub"><span className="is-mono">{repository}</span>{missionTag}</span>
           : missionTag ? <span className="objectives-result-sub">{missionTag.replace(/^ · /, "")}</span> : null}
@@ -173,23 +205,33 @@ function fencedJson(text: string): string {
 
 /** `plain` 은 확장자와 무관하게 글자 그대로만 보인다. 서식 보기는 출처와 무관하게 같은 무력화 규칙을 거친다. */
 export function EvidenceTextContent({ t, src, name, plain = false }: { readonly t: T; readonly src: string; readonly name: string; readonly plain?: boolean }) {
+  const activeServer = useOptionalActiveServerStore();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [loaded, setLoaded] = useState<{ readonly text: string } | { readonly error: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
+    const originStore = activeServer ?? getActiveServer();
     setLoaded(null);
-    serverRequest(src, { signal: controller.signal })
+    requestServer(src, { signal: controller.signal }, originStore)
       .then(async (response) => {
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
         if (!response.ok) {
           const code = ((await response.json().catch(() => null)) as { error?: string } | null)?.error ?? `http_${response.status}`;
+          if (controller.signal.aborted || originStore !== getActiveServer()) return;
           setLoaded({ error: code });
           return;
         }
-        setLoaded({ text: await response.text() });
+        const text = await response.text();
+        if (controller.signal.aborted || originStore !== getActiveServer()) return;
+        setLoaded({ text });
       })
-      .catch((error: unknown) => { if (!controller.signal.aborted && !isConnectionSwitchedError(error)) setLoaded({ error: "network" }); });
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted && originStore === getActiveServer() && !isConnectionSwitchedError(error) && !isNoActiveConnectionError(error)) {
+          setLoaded({ error: "network" });
+        }
+      });
     return () => controller.abort();
-  }, [src]);
+  }, [src, activeServer]);
   const mode = plain ? "plain" : textMode(name);
   const html = useMemo(() => {
     if (!loaded || !("text" in loaded) || mode === "plain") return "";

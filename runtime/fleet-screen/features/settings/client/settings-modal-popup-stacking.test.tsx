@@ -8,16 +8,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider, PopupPortal } from "@fleet-console/ui/popup-layer";
 import type { PopupLayerSlot } from "../../../slots/index.js";
 import {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
   createFakeSlotValue,
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import {
-  bindTransitionalServer,
-  bindTransitionalSlots,
-} from "../../../core/client/src/runtime/transitional/index.js";
 import { hydrateGlobalSettings } from "./global-settings-store.js";
 import { closeSettingsModal, openSettingsModal } from "./settings-door.js";
 import { SettingsModalHost } from "./settings-modal.js";
@@ -150,10 +148,10 @@ describe("settings modal Select popup stacking inside PopupLayerProvider", () =>
       });
       const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
       cleanups.push(() => server.dispose());
-      cleanups.push(bindTransitionalServer(server));
+      cleanups.push(bindActiveServerForTest(server));
 
       const fake = createFakeScreenSlots();
-      cleanups.push(bindTransitionalSlots(fake.slots));
+      cleanups.push(bindScreenSlotsForTest(fake.slots));
 
       popupHost = document.createElement("div");
       document.body.append(popupHost);

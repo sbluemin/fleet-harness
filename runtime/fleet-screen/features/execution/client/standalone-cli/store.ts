@@ -1,7 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionSwitchedError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
+import { createServerBucket, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 
 /**
  * 독립 CLI(Claude Code) 패널과 선택 팔레트의 화면 상태. Console 하나에 1슬롯이다.
@@ -192,7 +191,7 @@ function parseServerSlot(raw: unknown): { readonly live: boolean; readonly insta
 
 async function fetchServerSlots(targetStore: ServerStore | null): Promise<{ readonly live: boolean; readonly installed: boolean; readonly placement: StandaloneCliPlacement | null } | null> {
   try {
-    const response = targetStore ? await targetStore.request(STATE_PATH) : await serverRequest(STATE_PATH);
+    const response = await requestServer(STATE_PATH, undefined, targetStore);
     if (!response.ok) return null;
     const payload = await response.json() as { readonly slots?: Readonly<Record<string, unknown>> };
     if (!payload.slots || typeof payload.slots !== "object") return null;
@@ -346,23 +345,17 @@ export async function selectStandaloneCli(
 export async function stopStandaloneCli(cli: StandaloneCliKind, targetStore?: ServerStore | null): Promise<void> {
   const { server: resolvedStore, bucket } = standaloneCliBucket.resolve(targetStore);
   try {
-    const response = resolvedStore
-      ? await resolvedStore.request(STOP_PATH, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cli }),
-        })
-      : await serverRequest(STOP_PATH, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cli }),
-        });
+    const response = await requestServer(STOP_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cli }),
+    }, resolvedStore);
     if (!response.ok) {
       await refreshServerState(resolvedStore);
       return;
     }
   } catch (error) {
-    if (isConnectionSwitchedError(error)) return;
+    if (isConnectionSwitchedError(error) || isNoActiveConnectionError(error)) return;
     await refreshServerState(resolvedStore);
     return;
   }

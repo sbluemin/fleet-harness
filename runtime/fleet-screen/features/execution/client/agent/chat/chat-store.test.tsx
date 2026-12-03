@@ -4,6 +4,7 @@ import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   createFakeSocket,
@@ -13,7 +14,6 @@ import {
   type FakeSocketLike,
 } from "../../../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore, type ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { createSocketOpenError } from "../../../../../connection/index.js";
 
 import { connectTerminalSettings } from "../../terminal/shared/terminal-preferences.js";
@@ -104,7 +104,7 @@ beforeEach(() => {
     screenStorage: testStorage.storage,
     onMonitoringReadOnly: (info) => { monitoringNotices.push(info); },
   });
-  unbindServer = bindTransitionalServer(fakeServer);
+  unbindServer = bindActiveServerForTest(fakeServer);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const body = init?.body ? JSON.parse(String(init.body)) : null;

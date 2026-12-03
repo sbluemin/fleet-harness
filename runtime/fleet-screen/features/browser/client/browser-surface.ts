@@ -4,9 +4,10 @@ import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@flee
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import {
   BROWSER_DEFAULT_SURFACE_ID,
@@ -225,7 +226,7 @@ const surfaceBuckets = createServerBucket<ServerBrowserSurfaceStore | null>({
 });
 
 function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T, fallback: T): T {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = useOptionalScreenSlots()?.pages ?? null;
   const store = surfaceBuckets.useActive();
 
   const subscribeMeta = React.useCallback(
@@ -253,7 +254,7 @@ const selectClosedTabs = (store: ServerBrowserSurfaceStore): number | null => st
 
 /** 지금 열려 있는 표면(`PageSlot.presentation` 투영). `pages === null`이거나 닫혀 있으면 null. */
 export function useBrowserSurface(): DesktopBrowserSurface | null {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = useOptionalScreenSlots()?.pages ?? null;
   const activeStore = surfaceBuckets.useActive();
   const store = pages !== null ? activeStore : null;
 
@@ -285,7 +286,7 @@ export function useBrowserClosedTabs(): number | null {
 
 /** 열려 있는 독립 창을 앞으로 부른다. 표면이 없거나 칸이면 아무것도 하지 않고 false. */
 export function focusBrowserWindow(): boolean {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return false;
   if (pages.presentation(surface).get() !== "detached") return false;
@@ -295,7 +296,7 @@ export function focusBrowserWindow(): boolean {
 
 /** 지구본·링크는 기본 셸 칸을 연다(`detached` 창이면 포커스). `pages === null`이면 열지 않는다. */
 export function openBrowserPane(): void {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return;
   const presentation = pages.presentation(surface).get();
@@ -308,7 +309,7 @@ export function openBrowserPane(): void {
 }
 
 export function closeBrowserSurface(): void {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return;
   if (pages.presentation(surface).get() === "detached") {
@@ -319,7 +320,7 @@ export function closeBrowserSurface(): void {
 }
 
 export function toggleBrowserPane(): void {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return;
   if (pages.presentation(surface).get() === "none" && isBrowserColumnOpen(surface)) {
@@ -339,7 +340,7 @@ export function toggleBrowserPane(): void {
 export function selectBrowserSpaceForCommodore(commodoreId: string): void {
   if (!COMMODORE_UUID.test(commodoreId)) return;
   selectBrowserSpaceForSurface(
-    getTransitionalSlots()?.pages ?? null,
+    getScreenSlots()?.pages ?? null,
     resolveActiveBrowserPageSurface(),
     commodoreBrowserSpaceId(commodoreId),
   );

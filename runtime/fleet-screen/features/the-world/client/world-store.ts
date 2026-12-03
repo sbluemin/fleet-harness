@@ -3,10 +3,10 @@ import { useCallback, useSyncExternalStore } from "react";
 import { isIdentityTone, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import type {
   WorldActorEmote,
   WorldActorPanelMode,
@@ -100,7 +100,7 @@ const PINNED_DESTINATIONS_STORAGE_KEY = "fleet.theWorld.pinnedDestinations.v1";
 const OPERATION_FLAG_STORAGE_KEY = "fleet.theWorld.operationFlag.v1";
 
 function readDeviceStorage(): KeyValueStore | null {
-  return hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  return getOptionalScreenStorage()?.device ?? null;
 }
 
 function readServerStorage(server?: ServerStore | null): KeyValueStore | null {
@@ -922,7 +922,7 @@ function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
 }
 
 function ensureDevicePrefsHydrated(): DeviceWorldPrefs {
-  const currentStorage = hasTransitionalStorage() ? getTransitionalStorage() : null;
+  const currentStorage = getOptionalScreenStorage();
   if (hydratedDeviceStorage !== currentStorage) {
     hydratedDeviceStorage = currentStorage;
     devicePrefs = readDeviceWorldPrefs(currentStorage?.device ?? null);

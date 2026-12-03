@@ -1,4 +1,4 @@
-import { getTransitionalSlots } from "../runtime/transitional/index.js";
+import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { getState, subscribe } from "./store.js";
 
 export interface AnnounceReadyOptions {
@@ -14,7 +14,7 @@ export interface AnnounceReadyOptions {
 export function announceDesktopReady(options: AnnounceReadyOptions = {}): () => void {
   const signal = options.signalReady !== undefined
     ? options.signalReady
-    : (getTransitionalSlots()?.shell.signalReady ?? null);
+    : (getScreenSlots()?.shell.signalReady ?? null);
   if (!signal) return () => undefined;
 
   let announced = false;

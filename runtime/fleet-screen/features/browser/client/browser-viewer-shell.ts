@@ -1,4 +1,4 @@
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { toggleBrowserPane } from "./browser-surface.js";
 
 /**
@@ -8,7 +8,7 @@ import { toggleBrowserPane } from "./browser-surface.js";
  * `browser-surface.ts`의 `toggleBrowserPane()`(`PageSlot` 단일 경계)으로 위임한다.
  */
 export function useBrowserViewerShell(): boolean {
-  return getTransitionalSlots()?.pages != null;
+  return useOptionalScreenSlots()?.pages != null;
 }
 
 /** 활성 서버의 Fleet Browser 표면을 열거나 닫는다(독립 창이면 앞으로 부른다). */

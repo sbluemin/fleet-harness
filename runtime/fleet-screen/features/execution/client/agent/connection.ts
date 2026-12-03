@@ -6,8 +6,7 @@ import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability
 
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
-import { isConnectionStoppedError, isConnectionSwitchedError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { isNoActiveConnectionError } from "../../../../core/client/src/runtime/transitional/index.js";
+import { isConnectionStoppedError, isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay } from "../reconnect-delay.js";
 import { currentTerminalLocale, getT } from "./i18n/index.js";
 import { fetchAgentState, fetchSessions } from "./api.js";
@@ -278,8 +277,8 @@ export function applyRuntime(
 
 async function resyncSnapshots(signal: AbortSignal, options: AgentConnectionOptions, targetStore: ServerStore): Promise<void> {
   const [agentClis, sessions] = await Promise.all([
-    fetchAgentState(signal),
-    fetchSessions(signal),
+    fetchAgentState(signal, targetStore),
+    fetchSessions(signal, targetStore),
   ]);
   hydrateAgentClis(agentClis, targetStore);
   hydrateSessions(sessions, targetStore);

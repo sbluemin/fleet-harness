@@ -53,6 +53,24 @@ export interface MultiRelayServer {
   close(): Promise<void>;
 }
 
+export interface RelayRule6CheckOptions {
+  readonly method?: string;
+  readonly allowNavigateDownload?: boolean;
+}
+
+export interface RelayRule6CheckResult {
+  readonly refused: boolean;
+  readonly reason: "sec_fetch_mode_navigate" | "sec_fetch_dest_forbidden" | null;
+  readonly forcedAttachment: boolean;
+  readonly secFetchMode: string | null;
+  readonly secFetchDest: string | null;
+}
+
+export function forceAttachmentContentDisposition(raw: string | readonly string[] | undefined): string;
+export function inspectRelayRule6Request(
+  headers: Readonly<Record<string, string | readonly string[] | undefined>>,
+  options?: RelayRule6CheckOptions,
+): RelayRule6CheckResult;
 export function sanitizePathname(rawUrl: string): string;
 export function assertIsolatedRunDir(dirPath: string, options?: IsolatedGuardOptions): string;
 export function parseLoopbackTargetUrl(rawUrl: string): LoopbackTarget | null;

@@ -15,6 +15,8 @@ import { closeArchiveSheet, openRestoredObjective, refreshObjectiveArchive, useO
 import { fetchObjectiveRecords } from "../../../../core/client/src/integration/api.js";
 import { getState, hydrateObjectiveRecords } from "../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { useArchiveSections } from "./archive-entry.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useMongleLook } from "../avatar-events.js";
@@ -197,6 +199,7 @@ export function ArchiveSheet({ deps }: { readonly deps: ArchiveSheetDeps }) {
 
 /** 무장·고르기는 시트 전체가 공유하며, 복원·삭제 보류는 줄의 자리를 유지한다. */
 function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
+  const activeServer = useOptionalActiveServerStore();
   const t = useT();
   const locale = useConsoleLocale();
   const state = useConsoleState();
@@ -352,18 +355,23 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
   };
   const restore = async (ids: readonly string[]) => {
     if (busyRef.current) return;
+    const originStore = activeServer ?? getActiveServer();
     busyRef.current = true; setBusy(true); setArmed(null); setNotice(null);
     const before = entries.filter((entry) => ids.includes(entry.objectiveRecord.id));
     const index = clusters.findIndex((cluster) => cluster.rootId === ids[0]);
     try {
-      const result = ids.length === 1 ? await restoreObjectiveCluster(ids[0]!) : await restoreArchivedObjectiveRecords(await previewObjectiveBatch(ids));
+      const result = ids.length === 1
+        ? await restoreObjectiveCluster(ids[0]!, undefined, originStore)
+        : await restoreArchivedObjectiveRecords(await previewObjectiveBatch(ids, undefined, originStore), undefined, originStore);
+      if (originStore !== getActiveServer()) return;
       hydrateObjectiveRecords([...getState().objectiveRecords.filter((node) => !ids.includes(node.id)), ...result.objectiveRecords]);
       setRestored((previous) => [...previous, ...before]);
       clearSelection();
       focusRequest.current = { id: ids[0]!, index, kind: "next" };
-      await fetchObjectiveRecords(null).then(hydrateObjectiveRecords).catch(() => {});
-      await refreshObjectiveArchive();
+      await fetchObjectiveRecords(null).then((records) => { if (originStore === getActiveServer()) hydrateObjectiveRecords(records); }).catch(() => {});
+      if (originStore === getActiveServer()) await refreshObjectiveArchive();
     } catch (error) {
+      if (originStore !== getActiveServer()) return;
       setNotice(error instanceof ApiError && error.message === "restore_parent_missing" ? "archive.notice.restoreParentMissing" : "archive.notice.restoreFailed");
       void refreshObjectiveArchive();
     } finally { busyRef.current = false; setBusy(false); }
@@ -377,13 +385,18 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
   };
   const undo = async (batch: ObjectivePendingPurge, id: string) => {
     if (busyRef.current) return;
+    const originStore = activeServer ?? getActiveServer();
     busyRef.current = true; setBusy(true); setArmed(null);
     try {
-      await undoObjectivePurge(batch.purgeId);
+      await undoObjectivePurge(batch.purgeId, undefined, originStore);
+      if (originStore !== getActiveServer()) return;
       setReceipts((previous) => previous.filter((entry) => entry.batch.purgeId !== batch.purgeId));
       focusRequest.current = { id, index: clusters.findIndex((cluster) => cluster.rootId === id), kind: "restore" };
       await refreshObjectiveArchive();
-    } catch { setNotice("archive.notice.undoFailed"); void refreshObjectiveArchive(); }
+    } catch {
+      if (originStore !== getActiveServer()) return;
+      setNotice("archive.notice.undoFailed"); void refreshObjectiveArchive();
+    }
     finally { busyRef.current = false; setBusy(false); }
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -464,7 +477,9 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
                         {isRestored ? <><span>{t("archive.restored")}</span><span aria-hidden="true">·</span><button type="button" className="archive-sheet-open" onClick={() => open(cluster.rootId)}>{t("archive.open")}</button></> : pending ?
                           <><span>{t("archive.pending", { seconds: Math.max(0, Math.ceil((pending.purgeAt - clock) / 1000)) })}</span><button type="button" className="archive-sheet-undo" aria-disabled={busy || undefined} onClick={() => { void undo(pending, cluster.rootId); }}>{t("archive.undo")}{pending.objectiveIds.length > 1 ? ` (${pending.objectiveIds.length})` : ""}</button></> :
                           <><button type="button" className="archive-sheet-restore" aria-disabled={busy || undefined} onClick={() => { void restore([cluster.rootId]); }}>{t("archive.restore")}</button>
-                            <ArchivePurgeButton targetId={cluster.rootId} title={node.title} currentRevision={archive.revision} preview={previewObjectivePurge} purge={purgeArchivedObjectiveRecords}
+                            <ArchivePurgeButton targetId={cluster.rootId} title={node.title} currentRevision={archive.revision}
+                              preview={(id) => previewObjectivePurge(id, undefined, activeServer ?? getActiveServer())}
+                              purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
                               armed={armed === cluster.rootId} onArm={() => setArmed(cluster.rootId)} onDisarm={() => setArmed(null)} disabled={busy}
                               onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { void purged(cluster.rootId, result); }} /></>}
                       </div>
@@ -486,7 +501,9 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
         {selectedIds.length > 0 ? <footer className="archive-sheet-selection">
           <span className="archive-sheet-selection-summary">{[t("archive.selected", { count: selectedIds.length }), ...selectedOwners.map((owner) => `${owner.label} ${owner.count}`)].join(" · ")}</span>
           <button type="button" className="archive-sheet-restore" aria-disabled={busy || undefined} onClick={() => { void restore(selectedIds); }}>{t("archive.restoreAll")}</button>
-          <ArchivePurgeButton targetId="batch" title={t("archive.selected", { count: selectedIds.length })} currentRevision={archive.revision} preview={() => previewObjectiveBatch(selectedIds)} purge={purgeArchivedObjectiveRecords}
+          <ArchivePurgeButton targetId="batch" title={t("archive.selected", { count: selectedIds.length })} currentRevision={archive.revision}
+            preview={() => previewObjectiveBatch(selectedIds, undefined, activeServer ?? getActiveServer())}
+            purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
             armed={armed === "batch"} onArm={() => setArmed("batch")} onDisarm={() => setArmed(null)} armedLabel={t("archive.purgeBatchArmed", { count: selectedIds.length })} disabled={busy}
             onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { void purged(selectedIds[0]!, result); }} />
           <button type="button" className="archive-sheet-deselect" onClick={clearSelection}>{t("archive.deselect")}</button>
@@ -545,16 +562,22 @@ export function ArchivePurgeButton({ targetId, title, currentRevision, preview, 
       setLocalArmed(true); onArm?.(); return;
     }
     disarm(); busyRef.current = true; setBusy(true); onStart();
+    const originStore = getActiveServer();
     let notice: CoreMessageKey | null = null;
     let result: unknown;
     try {
       const confirmation = await preview(targetId);
+      if (originStore !== getActiveServer()) {
+        busyRef.current = false; setBusy(false);
+        return;
+      }
       if ((revisionRef.current >= 0 && revisionRef.current !== confirmation.revision) || armRevision.current !== confirmation.revision) notice = "archive.notice.purgeStale";
       else result = await purge(confirmation);
     } catch (error) {
       notice = error instanceof ApiError && error.message === "archive_revision_conflict" ? "archive.notice.purgeStale" : "archive.notice.purgeFailed";
     }
     busyRef.current = false; setBusy(false);
+    if (originStore !== getActiveServer()) return;
     if (notice) onRefused(notice); else onPurged(result);
   };
   return <button type="button" className={`archive-sheet-purge${isArmed ? " is-armed" : ""}`} onClick={() => { void run(); }}

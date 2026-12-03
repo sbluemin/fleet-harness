@@ -126,14 +126,26 @@ async function addTheaterWithToast(path: string, t: ReturnType<typeof useT>, pre
 function RenameSheet({ state, objectiveId }: { readonly state: ConsoleState; readonly objectiveId: string }) {
   const t = useT();
   const capabilities = useHostCapabilities();
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = useRef(activeServer);
+  activeServerRef.current = activeServer;
   const objectiveRecord = state.objectiveRecords.find((item) => item.id === objectiveId);
   const [value, setValue] = useState(objectiveRecord?.title ?? "");
   const [saving, setSaving] = useState(false);
   const trimmed = value.trim();
   const save = () => {
     if (trimmed === "" || saving) return;
+    const originServer = activeServerRef.current;
     setSaving(true);
-    void capabilities.objectiveRecords.rename(objectiveId, trimmed).then(() => { closeMobileSheets(); showMobileToast(t("mobile.toast.renamed")); }).catch(() => setSaving(false));
+    void capabilities.objectiveRecords.rename(objectiveId, trimmed)
+      .then(() => {
+        if (activeServerRef.current !== originServer) return;
+        closeMobileSheets();
+        showMobileToast(t("mobile.toast.renamed"));
+      })
+      .catch(() => {
+        if (activeServerRef.current === originServer) setSaving(false);
+      });
   };
   return (
     <MobileSheet

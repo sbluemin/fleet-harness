@@ -7,8 +7,8 @@ import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -226,13 +226,61 @@ function resolvePluginMediaUrl(path: string): string {
   return server ? server.mediaUrl(path) : path;
 }
 
-function openExternalAuthUrl(url: string): void {
-  const openExternal = getTransitionalSlots()?.shell.openExternal;
-  if (openExternal) {
-    openExternal(url);
-    return;
+const LOOPBACK_AUTH_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function isLoopbackAuthHost(hostname: string): boolean {
+  return LOOPBACK_AUTH_HOSTS.has(hostname.toLowerCase());
+}
+
+/**
+ * MCP OAuth `authUrl` 심층 방어 검증(계약 v0.49 §7 중계 규칙 6).
+ * - 기준 URL 없는 `new URL()`로 파싱해 상대 경로(`/s/...`, `//...`)·`javascript:`/`data:`/`blob:`/`file:`·자격 포함 주소를 거절한다.
+ * - `https:`는 허용하고, `http:`는 로컬 개발 루프백(`localhost`·`127.0.0.1`·`[::1]`)만 허용한다.
+ * - 앱 자신의 출처(`appOrigin`, 루프백 동일 포트 별칭 포함)는 중계·앱 내비게이션 우회를 막기 위해 거절한다.
+ */
+export function safePluginAuthUrl(
+  value: unknown,
+  appOrigin: string | null = typeof window !== "undefined" ? window.location.origin : null,
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
   }
-  window.open(url, "_blank", "noopener,noreferrer");
+  if (parsed.username || parsed.password) return null;
+  const protocolAllowed = parsed.protocol === "https:"
+    || (parsed.protocol === "http:" && isLoopbackAuthHost(parsed.hostname));
+  if (!protocolAllowed) return null;
+  if (appOrigin && appOrigin !== "null") {
+    if (parsed.origin === appOrigin) return null;
+    try {
+      const appUrl = new URL(appOrigin);
+      const parsedPort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+      const appPort = appUrl.port || (appUrl.protocol === "https:" ? "443" : "80");
+      if (isLoopbackAuthHost(parsed.hostname) && isLoopbackAuthHost(appUrl.hostname) && parsedPort === appPort) {
+        return null;
+      }
+    } catch {
+      // 커스텀 스킴 등 비표준 출처는 위 parsed.origin === appOrigin 비교로 충분하다.
+    }
+  }
+  return parsed.href;
+}
+
+function openExternalAuthUrl(url: string): boolean {
+  const safe = safePluginAuthUrl(url);
+  if (safe === null) return false;
+  const openExternal = getScreenSlots()?.shell.openExternal;
+  if (openExternal) {
+    openExternal(safe);
+    return true;
+  }
+  window.open(safe, "_blank", "noopener,noreferrer");
+  return true;
 }
 
 /**
@@ -673,15 +721,19 @@ function serverNeedsAttention(server: ServerAuth): boolean {
  * 브라우저는 응답을 기다린 뒤의 `window.open`을 팝업으로 막는다 — 누른 순간 빈 탭을 먼저 열어 두고 주소가 오면 그리로 보낸다.
  * Desktop·Mobile 셸은 http(s) 가 아닌 창을 거절하므로(null) 받은 주소를 외부 열기 헬퍼로 넘긴다(셸이 기본 브라우저로 연다).
  */
-function prepareExternalWindow(): (url: string | null) => void {
+function prepareExternalWindow(): (url: string | null) => boolean {
   let placeholder: Window | null = null;
   try { placeholder = window.open("", "_blank"); } catch { placeholder = null; }
   return (url) => {
-    if (!url) { placeholder?.close(); return; }
-    if (placeholder && !placeholder.closed) {
-      try { placeholder.opener = null; placeholder.location.href = url; return; } catch { placeholder.close(); }
+    const safe = safePluginAuthUrl(url);
+    if (safe === null) {
+      placeholder?.close();
+      return false;
     }
-    openExternalAuthUrl(url);
+    if (placeholder && !placeholder.closed) {
+      try { placeholder.opener = null; placeholder.location.href = safe; return true; } catch { placeholder.close(); }
+    }
+    return openExternalAuthUrl(safe);
   };
 }
 
@@ -689,7 +741,7 @@ function prepareExternalWindow(): (url: string | null) => void {
 const onConsoleComputer = (): boolean => {
   const server = getActiveServer();
   if (server?.kind === "remote") return false;
-  const slots = getTransitionalSlots();
+  const slots = getScreenSlots();
   if (slots?.shell.appVersion !== null && slots !== null && server?.kind === "home") return true;
   return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
 };
@@ -715,19 +767,41 @@ function usePluginAuthController(t: T, scope: string | null, installedKey: strin
   };
   const startAuth = (pluginId: string, server: string) => {
     if (busyPlugin) return;
-    const shellSlot = getTransitionalSlots()?.shell ?? null;
+    const shellSlot = getScreenSlots()?.shell ?? null;
     // 네이티브 모바일 앱(compact + appVersion)에서는 빈 탭 선점 없이 단추를 세우고,
     // 네이티브 데스크톱(wide + appVersion)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
     const compactNative = shellSlot !== null && shellSlot.appVersion !== null && shellSlot.layout === "compact";
     const open = compactNative
       ? null
       : shellSlot !== null && shellSlot.appVersion !== null
-        ? (url: string | null) => { if (url) shellSlot.openExternal(url); }
+        ? (url: string | null): boolean => {
+          const safe = safePluginAuthUrl(url);
+          if (safe === null) return false;
+          shellSlot.openExternal(safe);
+          return true;
+        }
         : prepareExternalWindow();
     setBusyPlugin(pluginId); setFailure(null); setReady(null);
     const apply = auth.track();
     void postCommodorePlugins<{ readonly authUrl?: string; readonly view: CommodorePluginAuthView }>("/commodore/plugins/auth/action", { ...scopeBody, pluginId, server, action: "start" })
-      .then(({ authUrl, view: next }) => { apply(next); if (open) open(authUrl ?? null); else if (authUrl) setReady({ pluginId, server, url: authUrl }); }, (error) => { open?.(null); setFailure(errorWord(t, codeOf(error))); })
+      .then(({ authUrl, view: next }) => {
+        apply(next);
+        if (authUrl === undefined) {
+          open?.(null);
+          return;
+        }
+        const safe = safePluginAuthUrl(authUrl);
+        if (safe === null) {
+          open?.(null);
+          setFailure(t("commodore.plugins.auth.invalidUrl"));
+          return;
+        }
+        if (open) {
+          if (!open(safe)) setFailure(t("commodore.plugins.auth.invalidUrl"));
+        } else {
+          setReady({ pluginId, server, url: safe });
+        }
+      }, (error) => { open?.(null); setFailure(errorWord(t, codeOf(error))); })
       .finally(() => setBusyPlugin(null));
   };
   const authAction = (pluginId: string, server: string, action: "cancel" | "clear") => run(pluginId, async () => {
@@ -772,13 +846,21 @@ function usePluginAuthController(t: T, scope: string | null, installedKey: strin
             );
           }
           if (server.state === "pending") {
+            const safeReopenUrl = safePluginAuthUrl(server.authUrl);
             return (
               <Fragment key={server.server}>
                 <span className="commodore-plugins-state is-syncing" role="status"><span className="commodore-market-spin" aria-hidden="true" />{t("commodore.plugins.auth.pending")}</span>
                 {readyHit?.server === server.server ? (
-                  <button type="button" className="commodore-plugins-text is-go" onClick={() => { openExternalAuthUrl(readyHit.url); setReady(null); }}>{t("commodore.plugins.auth.openBrowser")}</button>
-                ) : server.authUrl ? (
-                  <button type="button" className="commodore-plugins-text" onClick={() => { openExternalAuthUrl(server.authUrl!); }}>{t("commodore.plugins.auth.reopen")}</button>
+                  <button type="button" className="commodore-plugins-text is-go" onClick={() => {
+                    if (!openExternalAuthUrl(readyHit.url)) setFailure(t("commodore.plugins.auth.invalidUrl"));
+                    setReady(null);
+                  }}>{t("commodore.plugins.auth.openBrowser")}</button>
+                ) : safeReopenUrl ? (
+                  <button type="button" className="commodore-plugins-text" onClick={() => {
+                    if (!openExternalAuthUrl(safeReopenUrl)) setFailure(t("commodore.plugins.auth.invalidUrl"));
+                  }}>{t("commodore.plugins.auth.reopen")}</button>
+                ) : server.authUrl && failure === null ? (
+                  <span className="commodore-plugins-state is-failed" role="alert">{t("commodore.plugins.auth.invalidUrl")}</span>
                 ) : null}
                 {server.local && !onConsoleComputer() ? (
                   <button type="button" className="commodore-plugins-text" onClick={() => setForm({ pluginId, kind: "callback", server: server.server })}>{t("commodore.plugins.auth.paste")}</button>

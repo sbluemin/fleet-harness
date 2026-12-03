@@ -3,7 +3,7 @@ import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import * as React from "react";
 
 import { Toast } from "../../../core/client/src/chrome/components/toast.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { getState, subscribe } from "../../../core/client/src/integration/store.js";
 import { publishBrowserEngine, readBrowserEngineBody, useBrowserPluginAttach, watchBrowserEngine, type BrowserExecutionHost } from "./browser-engine.js";
@@ -35,7 +35,7 @@ export function BrowserSessionHost({ language, services }: {
   readonly language: ConsoleLocale | undefined;
   readonly services: BrowserClientServices;
 }) {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = useOptionalScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   useBrowserShortcutsSync(pages !== null);
   useBrowserAvailabilityWatch();

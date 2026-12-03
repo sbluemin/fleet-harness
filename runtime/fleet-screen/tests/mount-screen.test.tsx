@@ -132,10 +132,10 @@ import {
   createFakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import {
-  getTransitionalServer,
-  getTransitionalStorage,
-  isTransitionalStorageNotBoundError,
-} from "../core/client/src/runtime/transitional/index.js";
+  getScreenStorage,
+  isScreenStorageNotBoundError,
+} from "../core/client/src/runtime/screen-runtime.js";
+import { getActiveServer } from "../core/client/src/runtime/server-bucket.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -352,8 +352,8 @@ describe("mountScreen thin vertical slice", () => {
   it("hydrates locale, sidebar widths, rail active panel, and notification preferences strictly from shell.storage with zero pre-mount or localStorage reads", async () => {
     // Before mountScreen, unbound transitional storage throws rather than falling back to localStorage.
     let thrown: unknown = null;
-    try { getTransitionalStorage(); } catch (error) { thrown = error; }
-    expect(isTransitionalStorageNotBoundError(thrown)).toBe(true);
+    try { getScreenStorage(); } catch (error) { thrown = error; }
+    expect(isScreenStorageNotBoundError(thrown)).toBe(true);
 
     const localGetSpy = vi.fn(() => { throw new Error("localStorage.getItem must not be called when shell.storage is bound"); });
     const localSetSpy = vi.fn(() => { throw new Error("localStorage.setItem must not be called when shell.storage is bound"); });
@@ -673,7 +673,7 @@ describe("mountScreen thin vertical slice", () => {
     // Mount-local monitoring_read_only notice (no window CustomEvent needed)
     const dispatchSpy = vi.spyOn(window, "dispatchEvent");
     await act(async () => {
-      await getTransitionalServer()!.request("/api/v1/write-test", { method: "POST" }).catch(() => undefined);
+      await getActiveServer()!.request("/api/v1/write-test", { method: "POST" }).catch(() => undefined);
     });
     expect(root.querySelector(".screen-readonly-notice")?.textContent).toContain("read-only (monitoring)");
     expect(dispatchSpy.mock.calls.some(([ev]) => ev.type === "fleet-screen:monitoring-readonly")).toBe(false);
@@ -1352,7 +1352,7 @@ describe("mountScreen thin vertical slice", () => {
     const baselineMounts = appMock.mounts;
     const baselineUnmounts = appMock.unmounts;
     expect(baselineMounts - baselineUnmounts).toBe(1);
-    const storeA = getTransitionalServer()!;
+    const storeA = getActiveServer()!;
     expect(storeA.id).toBe("srv-m1c-a");
 
     // Retain a human-authored draft on Server A (text + attachments + quotes)

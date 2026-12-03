@@ -1,13 +1,12 @@
 import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
+import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import {
   isConnectionSwitchedError,
+  isNoActiveConnectionError,
   isSocketOpenError,
+  NoActiveConnectionError,
   type ServerStore,
 } from "../../../../../core/client/src/runtime/server-store.js";
-import {
-  isNoActiveConnectionError,
-  serverSocket,
-} from "../../../../../core/client/src/runtime/transitional/index.js";
 
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay } from "../../reconnect-delay.js";
 
@@ -34,7 +33,7 @@ export interface TerminalConnectionOptions {
   readonly terminal: TerminalLike;
   /**
    * 계약 7.2 터미널 소켓 열기 필드(`cli?`, `commodoreId?`, `theaterId?`).
-   * 티켓 발급·자격·소켓 주소는 연결 객체(`serverSocket`)가 소유한다.
+   * 티켓 발급·자격·소켓 주소는 연결 객체(`ServerStore.socket`)가 소유한다.
    */
   readonly ticketFields?: Readonly<Record<string, string>>;
   /** 콘솔 테마 극성 — ticket 요청에 실려 spawn env COLORFGBG 힌트가 된다(최초 spawn 시점 고정). */
@@ -70,9 +69,9 @@ export interface TerminalConnectionOptions {
    * 소켓 핸들러를 꽂는다 — `OpenedSocket`이 핸들러 등록 전 프레임을 버퍼링하므로 재생 바이트가 정리보다 먼저 쓰이지 않는다.
    */
   readonly onAttach?: (info: TerminalAttachInfo) => void | Promise<void>;
-  /** 명시적 서버 스토어(지정 시 과도기 창구 대신 이 서버의 소켓과 재개방 대기를 직접 사용). */
+  /** 명시적 서버 스토어(지정 시 이 서버의 소켓과 재개방 대기를 직접 사용; 생략 시 생성 시점의 `getActiveServer()`로 고정). */
   readonly serverStore?: ServerStore | null;
-  /** 선택적 소켓 열기 주입(기본: `serverStore.socket` 또는 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  /** 선택적 소켓 열기 주입(기본: `serverStore.socket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
   readonly openSocket?: TerminalSocketOpener;
 }
 
@@ -173,9 +172,12 @@ function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<
 export function createTerminalConnection(options: TerminalConnectionOptions): TerminalConnection {
   const abort = new AbortController();
   const encoder = new TextEncoder();
-  const serverStore = options.serverStore ?? null;
+  const serverStore = options.serverStore ?? getActiveServer();
   const openSocket: TerminalSocketOpener = options.openSocket
-    ?? (serverStore ? (kind, fields) => serverStore.socket(kind, fields) : serverSocket);
+    ?? ((kind, fields) => {
+      if (!serverStore) return Promise.reject(new NoActiveConnectionError());
+      return serverStore.socket(kind, fields);
+    });
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   let socket: SocketLike | null = null;
   let inputSubscriptions: Array<{ readonly dispose: () => void }> = [];

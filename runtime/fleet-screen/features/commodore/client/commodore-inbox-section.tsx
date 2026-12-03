@@ -76,9 +76,9 @@ import {
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
 type T = Translate<CommodoreMessageKey>;
@@ -1063,7 +1063,7 @@ const DESCRIPTION_BOX_HEIGHT_KEY = "fleet-console.commodore.directiveBoxHeight";
 
 function readDescriptionBoxHeight(): number | null {
   try {
-    const raw = hasTransitionalStorage() ? getTransitionalStorage().device.get(DESCRIPTION_BOX_HEIGHT_KEY) : null;
+    const raw = getOptionalScreenStorage()?.device.get(DESCRIPTION_BOX_HEIGHT_KEY) ?? null;
     if (raw === null) return null;
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== "number" || !Number.isFinite(parsed)) return null;
@@ -1077,9 +1077,7 @@ function saveDescriptionBoxHeight(height: number): void {
   if (!Number.isFinite(height)) return;
   const rounded = Math.min(DESCRIPTION_BOX_MAX_HEIGHT, Math.max(DESCRIPTION_BOX_MIN_HEIGHT, Math.round(height)));
   try {
-    if (hasTransitionalStorage()) {
-      getTransitionalStorage().device.set(DESCRIPTION_BOX_HEIGHT_KEY, JSON.stringify(rounded));
-    }
+    getOptionalScreenStorage()?.device.set(DESCRIPTION_BOX_HEIGHT_KEY, JSON.stringify(rounded));
   } catch { /* ignore */ }
 }
 

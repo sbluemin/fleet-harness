@@ -17,6 +17,20 @@ import {
   createFakeScreenSlots,
   createFakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
+import {
+  useOptionalScreenSlots,
+  useOptionalScreenStorage,
+} from "../core/client/src/runtime/screen-context.js";
+import {
+  ScreenStorageNotBoundError,
+  bindScreenRuntimeHost,
+  bindScreenSlotsForTest,
+  bindScreenStorageForTest,
+  getScreenSlots,
+  getScreenStorage,
+  hasScreenStorage,
+  isScreenStorageNotBoundError,
+} from "../core/client/src/runtime/screen-runtime.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import {
   getServerBootState,
@@ -28,20 +42,14 @@ import {
   runServerBootHooks,
 } from "../core/client/src/runtime/server-boot.js";
 import {
+  bindActiveServerForTest,
   createServerBucket,
   getActiveServer,
+  requestServer,
   subscribeActiveServer,
 } from "../core/client/src/runtime/server-bucket.js";
-import { ConnectionSwitchedError, createServerStore } from "../core/client/src/runtime/server-store.js";
+import { createServerStore, isNoActiveConnectionError } from "../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
-import {
-  bindTransitionalServer,
-  getTransitionalServer,
-  isNoActiveConnectionError,
-  serverEvents,
-  serverRequest,
-  subscribeTransitionalServer,
-} from "../core/client/src/runtime/transitional/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -299,20 +307,19 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     }
   });
 
-  it("routes late boot HTTP responses strictly to the originating server's bucket and blocks late transitional serverRequest body reads even without AbortSignal.any", async () => {
+  it("routes late boot HTTP responses and originating-server requests strictly to Alpha without touching Beta", async () => {
     vi.useFakeTimers();
 
     let resolveAlphaRecords!: (response: Response) => void;
     let resolveAlphaGroups!: (response: Response) => void;
-    let resolveAlphaDeferredBody!: (text: string) => void;
-    let inFlightForwardedSignal: AbortSignal | undefined;
+    let resolveAlphaOriginating!: (response: Response) => void;
 
     const connA = createFakeServerConnection({
       id: "srv-late-a",
       kind: "home",
       label: "Late Alpha",
       status: "open",
-      onRequest: (reqPath, init) => {
+      onRequest: (reqPath) => {
         if (reqPath === "/api/v1/settings/global") {
           return new Response(JSON.stringify({
             consolePortMode: "dynamic",
@@ -328,21 +335,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath.startsWith("/api/v1/objectives/records") && !reqPath.includes("/archive")) {
           return new Promise<Response>((resolve) => { resolveAlphaRecords = resolve; });
         }
-        if (reqPath === "/api/v1/in-flight-header-test") {
-          inFlightForwardedSignal = init?.signal ?? undefined;
-          return new Promise<Response>((_, reject) => {
-            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-          });
-        }
-        if (reqPath === "/api/v1/deferred-body-test") {
-          const fakeResp = new Response("{}", { status: 200 });
-          vi.spyOn(fakeResp, "json").mockImplementation(
-            () => new Promise<unknown>((resolve) => { resolveAlphaDeferredBody = (text) => resolve(JSON.parse(text)); }),
-          );
-          return fakeResp;
-        }
-        if (reqPath === "/api/v1/buffered-body-test") {
-          return new Response(JSON.stringify({ leaked: "alpha-buffered" }), { status: 200 });
+        if (reqPath === "/api/v1/originating-in-flight-test") {
+          return new Promise<Response>((resolve) => { resolveAlphaOriginating = resolve; });
         }
         return new Response(JSON.stringify({ commodores: [], order: [], notes: [], entries: [], total: 0, revision: 0, state: "idle", version: "1.324.0", name: "Late Alpha", workspaces: 0, channel: "local", updateAvailable: false, port: 3000, portMode: "dynamic", requestedPort: null, effectivePort: 3000, portHonored: true }), { status: 200 });
       },
@@ -380,11 +374,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    const prevAnyDescriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
-    const restoreAbortSignalAny = () => {
-      if (prevAnyDescriptor) Object.defineProperty(AbortSignal, "any", prevAnyDescriptor);
-      else delete (AbortSignal as unknown as { any?: unknown }).any;
-    };
     const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
     const prevRangeRect = Range.prototype.getBoundingClientRect;
     Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
@@ -412,52 +401,27 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     try {
       act(() => { activeHandle = mountScreen(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      const storeA = getTransitionalServer()!;
+      const storeA = getActiveServer()!;
       expect(storeA.id).toBe("srv-late-a");
       expect(resolveAlphaRecords).toBeTypeOf("function");
       expect(resolveAlphaGroups).toBeTypeOf("function");
 
-      // Force mergeSignal fallback path (iOS < 17.4 WebView without AbortSignal.any) while launching transitional requests
-      Object.defineProperty(AbortSignal, "any", { configurable: true, writable: true, value: undefined });
-      const callerAbort1 = new AbortController();
-      const callerAbort2 = new AbortController();
-      const callerAbort3 = new AbortController();
-      const inFlightOutcome = serverRequest("/api/v1/in-flight-header-test", { signal: callerAbort3.signal }).then(
-        (response) => ({ ok: true as const, response }),
-        (error: unknown) => ({ ok: false as const, error }),
-      );
-      const transitionalResp = await serverRequest("/api/v1/deferred-body-test", { signal: callerAbort1.signal });
-      const bufferedResp = await serverRequest("/api/v1/buffered-body-test", { signal: callerAbort2.signal });
-      restoreAbortSignalAny();
+      const originatingPromise = requestServer("/api/v1/originating-in-flight-test", undefined, storeA);
+      expect(resolveAlphaOriginating).toBeTypeOf("function");
 
-      expect(inFlightForwardedSignal).toBeDefined();
-      expect(inFlightForwardedSignal!.aborted).toBe(false);
-
-      const transitionalBodyOutcome = transitionalResp.json().then(
-        (value) => ({ ok: true as const, value }),
-        (error: unknown) => ({ ok: false as const, error }),
-      );
-
-      // Switch Alpha -> Beta via M2 formal Wide sidebar BEFORE Alpha's boot snapshots and deferred body resolve
+      // Switch Alpha -> Beta via M2 formal Wide sidebar BEFORE Alpha's boot snapshots and originating request resolve
       const betaBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-late-b"]');
       expect(betaBtn).not.toBeNull();
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      const storeB = getTransitionalServer()!;
+      const storeB = getActiveServer()!;
       expect(storeB.id).toBe("srv-late-b");
 
-      // 1) In-flight request (before headers) IS aborted on switch even without AbortSignal.any
-      expect(inFlightForwardedSignal!.aborted).toBe(true);
-      const inFlightResult = await inFlightOutcome;
-      expect(inFlightResult.ok).toBe(false);
-      if (!inFlightResult.ok) expect(inFlightResult.error).toBeInstanceOf(ConnectionSwitchedError);
-      // 2) Pre-buffered IPC/fallback Response.json() rejects with ConnectionSwitchedError after switch
-      await expect(bufferedResp.json()).rejects.toBeInstanceOf(ConnectionSwitchedError);
-      // 3) Secondary transitional serverEvents stream (/api/v1/agent/events) closed on switch while core:sse stayed open
+      // 1) core:sse stayed open on departed Alpha while /api/v1/agent/events switched away to Beta
       expect(connA.openStreams.has("/api/v1/agent/events")).toBe(false);
       expect(connA.openStreams.has("/api/v1/objectives/events")).toBe(true);
 
-      // Now complete Alpha's late boot responses and deferred body read
+      // 2) Now complete Alpha's late boot responses and originating-server request
       resolveAlphaRecords(new Response(JSON.stringify({
         objectiveRecords: [{
           id: "late-alpha-obj",
@@ -478,11 +442,11 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
           createdAt: 1,
         }],
       }), { status: 200 }));
-      resolveAlphaDeferredBody('{"from":"alpha"}');
+      resolveAlphaOriginating(new Response(JSON.stringify({ from: "alpha" }), { status: 200 }));
 
       await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 
-      // 4) Alpha's late boot responses landed strictly in Alpha's bucket; Beta's bucket and active state are untouched
+      // 3) Alpha's late boot responses landed strictly in Alpha's bucket; Beta's bucket and active state are untouched
       expect(getServerConsoleState(storeA).objectiveRecords.map((r) => r.id)).toEqual(["late-alpha-obj"]);
       expect(getServerConsoleState(storeA).groups.map((g) => g.id)).toEqual(["late-alpha-grp"]);
       expect(getServerConsoleState(storeB).objectiveRecords).toEqual([]);
@@ -490,21 +454,19 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(getState().objectiveRecords).toEqual([]);
       expect(getState().groups).toEqual([]);
 
-      // 5) Deferred body read from Alpha rejects with ConnectionSwitchedError so (다) feature stores cannot be refilled
-      const bodyOutcome = await transitionalBodyOutcome;
-      expect(bodyOutcome.ok).toBe(false);
-      if (!bodyOutcome.ok) expect(bodyOutcome.error).toBeInstanceOf(ConnectionSwitchedError);
+      // 4) Originating-server request completes cleanly for Alpha while new requestServer() routes to active Beta
+      expect(await (await originatingPromise).json()).toEqual({ from: "alpha" });
+      const betaRes = await requestServer("/api/v1/status");
+      expect((await betaRes.json()).name).toBe("Clean Beta");
     } finally {
       if (activeHandle) {
         const handle = activeHandle;
         activeHandle = null;
         act(() => { handle.unmount(); });
       }
-      restoreAbortSignalAny();
       if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
-      bindTransitionalServer(null)();
     }
   });
 
@@ -658,7 +620,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();
-      expect(getTransitionalServer()?.id).toBe("srv-ov-b");
+      expect(getActiveServer()?.id).toBe("srv-ov-b");
     } finally {
       if (activeHandle) {
         const handle = activeHandle;
@@ -722,12 +684,12 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     });
     const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
     const store = createServerStore({ connection: conn, screenStorage: storage });
-    const unbind = bindTransitionalServer(store);
+    const unbind = bindActiveServerForTest(store);
     const longLivedCaller = new AbortController();
 
     try {
       for (let i = 0; i < 50; i += 1) {
-        const res = await serverRequest(`/api/v1/ping?n=${i}`, { signal: longLivedCaller.signal });
+        const res = await requestServer(`/api/v1/ping?n=${i}`, { signal: longLivedCaller.signal });
         // Half read body, half inspect status and discard body — neither may leak abort listeners
         if (i % 2 === 0) await res.json();
       }
@@ -825,10 +787,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     // and send 0 requests to Server B!
     const resetErrors: unknown[] = [];
     const unregisterResetProbe = registerConnectionSwitchReset("test:reset-probe-no-leak", () => {
-      void serverRequest("/api/v1/objectives/records/obj-alpha-secret/describe").catch((err) => {
+      void requestServer("/api/v1/objectives/records/obj-alpha-secret/describe").catch((err) => {
         resetErrors.push(err);
       });
-      void serverRequest("/api/v1/agent/attachments/att-alpha-secret", { method: "DELETE" }).catch((err) => {
+      void requestServer("/api/v1/agent/attachments/att-alpha-secret", { method: "DELETE" }).catch((err) => {
         resetErrors.push(err);
       });
     });
@@ -896,7 +858,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(window.location.search).toBe("");
 
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-      expect(getTransitionalServer()?.id).toBe("srv-route-b");
+      expect(getActiveServer()?.id).toBe("srv-route-b");
       // <App /> stays mounted (0 remounts)
       expect(root.querySelector(".console-shell")).toBe(initialShell);
 
@@ -966,7 +928,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     }
   });
 
-  it("notifies subscribeTransitionalServer on A -> B -> closed C -> reopened C -> A so long-lived streams (api.subscribe / agent events pattern) reopen cleanly with 0 opens on closed servers", () => {
+  it("notifies subscribeActiveServer on A -> B -> closed C -> reopened C -> A so long-lived streams (api.subscribe / agent events pattern) reopen cleanly with 0 opens on closed servers", () => {
     const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
     const connA = createFakeServerConnection({ id: "srv-sub-a", kind: "home", label: "Sub A", status: "open" });
     const connB = createFakeServerConnection({ id: "srv-sub-b", kind: "remote", label: "Sub B", status: "open" });
@@ -978,10 +940,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const events: string[] = [];
     const received: string[] = [];
 
-    bindTransitionalServer(storeA);
-    const offSub = subscribeTransitionalServer((store, reason) => {
+    bindActiveServerForTest(storeA);
+    const offSub = subscribeActiveServer((store, reason) => {
       events.push(`${store?.id ?? "null"}:${reason}`);
-    });
+    }, { immediate: false });
     const caps = createClientCapabilities();
     const stopApiSub = caps.api.subscribe("/agent/events", (msg) => {
       received.push(String(msg.data));
@@ -993,14 +955,14 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     expect(received).toEqual(["a-1"]);
 
     // Switch A -> B: A's stream closes, B's stream opens
-    bindTransitionalServer(storeB);
+    bindActiveServerForTest(storeB);
     expect(connA.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(connB.openStreams.has("/api/v1/agent/events")).toBe(true);
     connB.emitEvent("/api/v1/agent/events", "message", "b-1");
     expect(received).toEqual(["a-1", "b-1"]);
 
     // Switch B -> closed C: B's stream closes, C opens 0 streams
-    bindTransitionalServer(storeC);
+    bindActiveServerForTest(storeC);
     expect(connB.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(connC.openStreams.size).toBe(0);
 
@@ -1016,20 +978,20 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     expect(events).toEqual(["srv-sub-b:switch", "srv-sub-c:switch", "srv-sub-c:reopened"]);
 
     // Return C -> A: C closes, A REOPENS /api/v1/agent/events and delivers live frames!
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     expect(connC.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(connA.openStreams.has("/api/v1/agent/events")).toBe(true);
     connA.emitEvent("/api/v1/agent/events", "message", "a-2");
     expect(received).toEqual(["a-1", "b-1", "c-1", "a-2"]);
 
-    // Direct serverEvents on active A also works and cleans up on unsubscribe
-    const direct = serverEvents("/api/v1/custom/events");
+    // Direct storeA.events on active A also works and cleans up on close
+    const direct = storeA.events("/api/v1/custom/events");
     expect(connA.openStreams.has("/api/v1/custom/events")).toBe(true);
     direct.close();
     stopApiSub();
     offSub();
     expect(connA.openStreams.size).toBe(0);
-    bindTransitionalServer(null)();
+    bindActiveServerForTest(null);
     storeA.dispose();
     storeB.dispose();
     storeC.dispose();
@@ -1219,8 +1181,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     const tKo = getT("ko");
     const tEn = getT("en");
 
-    // 1) Canary keys remain verbatim in both ko and en (1-console parity)
-    expect(tKo("mobile.sheet.console.title")).toBe("Console");
+    // 1) Canary keys remain verbatim in both ko and en (1-console parity),
+    //    except ko mobile.sheet.console.title unified to "콘솔" alongside "콘솔 추가" in the same sheet
+    expect(tKo("mobile.sheet.console.title")).toBe("콘솔");
     expect(tEn("mobile.sheet.console.title")).toBe("Console");
     expect(tKo("settings.remote.tab.connect")).toBe("다른 Console에 접속");
     expect(tEn("settings.remote.tab.connect")).toBe("Connect to other consoles");
@@ -1321,6 +1284,105 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
+  });
+
+  it("manages mount-owned ScreenSlots/ScreenStorage lifecycles (nested mounts, out-of-order unmount, standalone test fallbacks, and ScreenStorageNotBoundError)", () => {
+    expect(getScreenSlots()).toBeNull();
+    expect(hasScreenStorage()).toBe(false);
+    expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
+    try {
+      getScreenStorage();
+    } catch (error) {
+      expect(isScreenStorageNotBoundError(error)).toBe(true);
+    }
+
+    const slotsA = createFakeScreenSlots({ connections: [], layout: "wide" }).slots;
+    const slotsB = createFakeScreenSlots({ connections: [], layout: "compact" }).slots;
+    const slotsTest = createFakeScreenSlots({ connections: [], layout: "auto" }).slots;
+    const storageA = createScreenStorage({ backend: createFakeDeviceStorage({ host: "a" }) });
+    const storageB = createScreenStorage({ backend: createFakeDeviceStorage({ host: "b" }) });
+    const storageTest = createScreenStorage({ backend: createFakeDeviceStorage({ host: "test" }) });
+
+    // Standalone React hook reactivity outside ScreenRuntimeProvider
+    let observedLayout: string | null = null;
+    let observedHost: string | null = null;
+    function Probe() {
+      const s = useOptionalScreenSlots();
+      const st = useOptionalScreenStorage();
+      observedLayout = s?.shell.layout ?? null;
+      observedHost = st?.device.get("host") ?? null;
+      return null;
+    }
+
+    const probeRoot = createRoot(root);
+    try {
+      act(() => { probeRoot.render(<Probe />); });
+      expect(observedLayout).toBeNull();
+      expect(observedHost).toBeNull();
+
+      // 1) Standalone test fallback binds and notifies React hooks
+      let unbindTestSlots!: () => void;
+      let unbindTestStorage!: () => void;
+      act(() => {
+        unbindTestSlots = bindScreenSlotsForTest(slotsTest);
+        unbindTestStorage = bindScreenStorageForTest(storageTest);
+      });
+      expect(getScreenSlots()).toBe(slotsTest);
+      expect(getScreenStorage()).toBe(storageTest);
+      expect(hasScreenStorage()).toBe(true);
+      expect(observedLayout).toBe("auto");
+      expect(observedHost).toBe("test");
+
+      // 2) Mounted host takes priority over standalone test fallbacks
+      let unbindHostA!: () => void;
+      act(() => {
+        unbindHostA = bindScreenRuntimeHost({ slots: slotsA, storage: storageA });
+      });
+      expect(getScreenSlots()).toBe(slotsA);
+      expect(getScreenStorage()).toBe(storageA);
+      expect(observedLayout).toBe("wide");
+      expect(observedHost).toBe("a");
+
+      // 3) Nested mount B overrides A; out-of-order release of A does NOT clobber active B
+      let unbindHostB!: () => void;
+      act(() => {
+        unbindHostB = bindScreenRuntimeHost({ slots: slotsB, storage: storageB });
+      });
+      expect(getScreenSlots()).toBe(slotsB);
+      expect(getScreenStorage()).toBe(storageB);
+      expect(observedLayout).toBe("compact");
+      expect(observedHost).toBe("b");
+
+      act(() => { unbindHostA(); });
+      expect(getScreenSlots()).toBe(slotsB);
+      expect(getScreenStorage()).toBe(storageB);
+
+      // Releasing B restores previous (A); then releasing A restores null -> standalone test fallbacks
+      act(() => { unbindHostB(); });
+      expect(getScreenSlots()).toBe(slotsA);
+      expect(getScreenStorage()).toBe(storageA);
+      act(() => { unbindHostA(); });
+      expect(getScreenSlots()).toBe(slotsTest);
+      expect(getScreenStorage()).toBe(storageTest);
+      expect(observedLayout).toBe("auto");
+      expect(observedHost).toBe("test");
+
+      // 4) Releasing standalone test fallbacks restores unbound state
+      act(() => {
+        unbindTestSlots();
+        unbindTestStorage();
+      });
+      expect(getScreenSlots()).toBeNull();
+      expect(hasScreenStorage()).toBe(false);
+      expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
+      expect(observedLayout).toBeNull();
+      expect(observedHost).toBeNull();
+    } finally {
+      act(() => { probeRoot.unmount(); });
+      storageA.dispose();
+      storageB.dispose();
+      storageTest.dispose();
     }
   });
 });

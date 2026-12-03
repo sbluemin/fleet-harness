@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
@@ -104,6 +105,7 @@ function openRoutingPoolInChat(): void {
 }
 
 export function AiGatewayCompactCard(): React.ReactElement {
+  const activeServer = useOptionalActiveServerStore();
   const mobile = useMobileSettingsHost() !== null;
   const t = getT(useTerminalLocale(), mobile);
   const settings = useSystemPromptSettingsStore();
@@ -113,9 +115,9 @@ export function AiGatewayCompactCard(): React.ReactElement {
   React.useEffect(() => {
     const controller = new AbortController();
     void loadSystemPromptSettings(controller.signal);
-    void loadModelAuth(controller.signal);
+    void loadModelAuth(controller.signal, activeServer);
     return () => controller.abort();
-  }, []);
+  }, [activeServer]);
 
   if (!state) {
     return (
@@ -256,23 +258,27 @@ function ApiKeyLoginControl({ credential, name, busy }: {
   readonly name: string;
   readonly busy: boolean;
 }): React.ReactElement {
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = React.useRef(activeServer);
+  activeServerRef.current = activeServer;
   const mobile = useMobileSettingsHost() !== null;
   const t = getT(useTerminalLocale(), mobile);
   const [apiKey, setApiKey] = React.useState("");
-  const afterChange = (ok: boolean): void => {
-    if (!ok) return;
+  const afterChange = (originServer: typeof activeServer) => (ok: boolean): void => {
+    if (!ok || activeServerRef.current !== originServer) return;
     setApiKey("");
     // 카탈로그 공급자의 로그인 상태는 설정 상태가 나른다. 키가 바뀌면 다시 읽는다.
     void loadSystemPromptSettings();
   };
   return credential.signedIn ? (
-    <button type="button" className="ai-gateway-signout" disabled={busy} onClick={() => void signOutModel(credential.provider).then(afterChange)}>
+    <button type="button" className="ai-gateway-signout" disabled={busy} onClick={() => { const origin = activeServer; void signOutModel(credential.provider, origin).then(afterChange(origin)); }}>
       {busy ? t("terminal.auth.working") : t("terminal.auth.signOut")}
     </button>
   ) : (
     <form className="ai-gateway-key-form" onSubmit={(event) => {
       event.preventDefault();
-      void signInModel(credential.provider, apiKey).then(afterChange);
+      const origin = activeServer;
+      void signInModel(credential.provider, apiKey, origin).then(afterChange(origin));
     }}>
       <input type="password" className="ai-gateway-key-input" placeholder={t("terminal.auth.apiKey")} value={apiKey} autoComplete="off" spellCheck={false} disabled={busy} aria-label={t("terminal.auth.apiKeyAria", { name })} onChange={(event) => setApiKey(event.target.value)} />
       <button type="submit" className="ai-gateway-add-button" disabled={busy || apiKey.trim().length === 0}>{busy ? t("terminal.auth.verifying") : t("terminal.auth.signIn")}</button>

@@ -2,8 +2,9 @@ import { useSyncExternalStore } from "react";
 import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 import { createListenerSet } from "../../integration/listener-set.js";
 import type { KeyValueStore, ScreenStorage } from "../../runtime/screen-storage.js";
+import { getScreenStorage, hasScreenStorage } from "../../runtime/screen-runtime.js";
+import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
-import { getTransitionalServer, getTransitionalStorage, hasTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /* 레일은 다중 고정(pin) 스택에서 단일 독점 슬롯으로 회귀했다 — 카드에는 패널이 하나만 상주한다.
    서버별 상태(`core:rail`)는 `ServerStore.retain`과 `serverStore.storage`(`c:<id>:...`)에 분리 보관한다. */
@@ -51,35 +52,28 @@ const LEGACY_PREFS_CHROME_EXPANDED = "fleet-console.rail.chromeExpanded";
 const listeners = createListenerSet();
 const personListeners = new Set<(open: boolean) => void>();
 
-const unboundBucket: RailBucket = {
-  state: INITIAL_RAIL_STATE,
-  hydratedStorage: null,
-  hydrated: false,
-};
+const buckets = createServerBucket<RailBucket>({
+  key: RAIL_STORE_RETAIN_KEY,
+  create: () => ({ state: INITIAL_RAIL_STATE, hydratedStorage: null, hydrated: false }),
+  dispose: (entry) => {
+    entry.state = INITIAL_RAIL_STATE;
+    entry.hydratedStorage = null;
+    entry.hydrated = false;
+  },
+});
 
 function getBucket(targetStore?: ServerStore | null): { readonly bucket: RailBucket; readonly server: ServerStore | null } {
-  const server = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!server) return { bucket: unboundBucket, server: null };
-  const bucket = server.retain<RailBucket>(
-    RAIL_STORE_RETAIN_KEY,
-    () => ({ state: INITIAL_RAIL_STATE, hydratedStorage: null, hydrated: false }),
-    (entry) => {
-      entry.state = INITIAL_RAIL_STATE;
-      entry.hydratedStorage = null;
-      entry.hydrated = false;
-    },
-  );
-  return { bucket, server };
+  return buckets.resolve(targetStore);
 }
 
 function railPanelScope(server: ServerStore | null): KeyValueStore {
-  return server?.storage ?? getTransitionalStorage().device;
+  return server?.storage ?? getScreenStorage().device;
 }
 
 function ensureRailStoreHydrated(emitIfChanged: boolean, targetStore?: ServerStore | null): RailBucket {
   const { bucket, server } = getBucket(targetStore);
-  if (!server && !hasTransitionalStorage()) return bucket;
-  const currentStorage = hasTransitionalStorage() ? getTransitionalStorage() : null;
+  if (!server && !hasScreenStorage()) return bucket;
+  const currentStorage = hasScreenStorage() ? getScreenStorage() : null;
   if (server ? bucket.hydrated : (bucket.hydrated && bucket.hydratedStorage === currentStorage)) {
     return bucket;
   }
@@ -110,9 +104,9 @@ export function notifyRailStoreActiveServerChanged(): void {
 
 /** `mountScreen.unmount()` 시 수화 표식을 지워 다음 마운트가 새 저장소에서 다시 읽게 한다. */
 export function resetRailStoreHydration(): void {
-  unboundBucket.hydrated = false;
-  unboundBucket.hydratedStorage = null;
-  unboundBucket.state = { ...unboundBucket.state, activePanelId: null };
+  buckets.unbound.hydrated = false;
+  buckets.unbound.hydratedStorage = null;
+  buckets.unbound.state = { ...buckets.unbound.state, activePanelId: null };
 }
 
 export const subscribeRailStore = listeners.subscribe;
@@ -336,13 +330,13 @@ function normalizeStoredPanelId(stored: string): string | null {
 }
 
 function saveStoredActivePanelId(id: string | null, server: ServerStore | null): void {
-  if (!server && !hasTransitionalStorage()) return;
+  if (!server && !hasScreenStorage()) return;
   railPanelScope(server).set(PREFS_ACTIVE_PANEL, id);
 }
 
 function setBucketState(bucket: RailBucket, server: ServerStore | null, next: RailStore): void {
   bucket.state = next;
-  if (getTransitionalServer() === server) listeners.emit();
+  if (buckets.activeServer() === server) listeners.emit();
 }
 
 export function reportExpandedMinWidth(px: number): void {

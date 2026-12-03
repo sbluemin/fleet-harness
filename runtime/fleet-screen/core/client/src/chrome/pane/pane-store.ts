@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 
 import type { PaneCloseContext, PaneMount, PaneOpenRequest, PaneRole } from "../../../../../features/workspace/shared/pane.js";
 import { createListenerSet } from "../../integration/listener-set.js";
+import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
-import { getTransitionalServer } from "../../runtime/transitional/index.js";
 
 /**
  * 표면에 서 있는 페인 인스턴스들(`core:pane`, 서버별 `ServerStore.retain` 분리).
@@ -40,19 +40,17 @@ interface PaneStoreBucket {
 
 const EMPTY_PANE_STATE: PaneStoreState = { rail: [], focusedPaneId: null };
 const listeners = createListenerSet();
-const unboundBucket: PaneStoreBucket = { state: EMPTY_PANE_STATE, instanceSeq: 0 };
+const buckets = createServerBucket<PaneStoreBucket>({
+  key: PANE_STORE_RETAIN_KEY,
+  create: () => ({ state: EMPTY_PANE_STATE, instanceSeq: 0 }),
+  dispose: (bucket) => {
+    bucket.state = EMPTY_PANE_STATE;
+    bucket.instanceSeq = 0;
+  },
+});
 
 function getBucket(targetStore?: ServerStore | null): PaneStoreBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<PaneStoreBucket>(
-    PANE_STORE_RETAIN_KEY,
-    () => ({ state: EMPTY_PANE_STATE, instanceSeq: 0 }),
-    (bucket) => {
-      bucket.state = EMPTY_PANE_STATE;
-      bucket.instanceSeq = 0;
-    },
-  );
+  return buckets.current(targetStore);
 }
 
 function emit(bucket: PaneStoreBucket, next: PaneStoreState): void {
@@ -220,6 +218,6 @@ export function __resetPaneStoreForTests(): void {
   const active = getBucket();
   active.state = EMPTY_PANE_STATE;
   active.instanceSeq = 0;
-  unboundBucket.state = EMPTY_PANE_STATE;
-  unboundBucket.instanceSeq = 0;
+  buckets.unbound.state = EMPTY_PANE_STATE;
+  buckets.unbound.instanceSeq = 0;
 }

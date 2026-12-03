@@ -68,6 +68,8 @@ vi.mock("../features/the-world/client/engine/world-runtime.js", () => ({
 import { getShortcutOverrides } from "../core/client/src/integration/shortcut-bindings.js";
 import { getState as getConsoleState, notifyConsoleStoreActiveServerChanged } from "../core/client/src/integration/store.js";
 import {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -75,9 +77,9 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
+import { requestServer } from "../core/client/src/runtime/server-bucket.js";
 import { createServerStore, createServerStoreRegistry, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
-import { bindTransitionalServer, bindTransitionalSlots, serverRequest } from "../core/client/src/runtime/transitional/index.js";
 import {
   getBrowserEngineSnapshot,
   publishBrowserPluginAttach,
@@ -248,7 +250,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       cleanups.pop()!();
     }
     act(() => {
-      bindTransitionalServer(null)();
+      bindActiveServerForTest(null);
       resetUnmigratedStoresForConnectionSwitch();
     });
     vi.useRealTimers();
@@ -290,7 +292,7 @@ describe("feature-b (다) store multi-server isolation", () => {
   }
 
   function switchTo(store: ServerStore): void {
-    bindTransitionalServer(store);
+    bindActiveServerForTest(store);
     resetUnmigratedStoresForConnectionSwitch();
     notifyConsoleStoreActiveServerChanged();
   }
@@ -324,7 +326,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     const attachProbe = mountProbe(() => useBrowserPluginAttach());
 
     // Load A + publish A's pluginAttach handle
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     const attachA = vi.fn();
     act(() => {
       publishBrowserPluginAttach(attachA);
@@ -385,7 +387,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       return new Response(null, { status: 404 });
     });
 
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     const probe = mountProbe(() => useSuggestionSettings());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(probe.current().settings).toEqual({ enabled: true, prompted: true });
@@ -441,7 +443,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     });
 
     const api = {
-      fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
+      fetch: (path: string, init?: RequestInit) => requestServer(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
       subscribe: () => () => undefined,
       resync: () => undefined,
     };
@@ -460,7 +462,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     } as unknown as CommodoreClientDeps);
     cleanups.push(uninstallState);
 
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     const uninstallGlobal = installGlobalPlugins(noopEvents);
     cleanups.push(uninstallGlobal);
 
@@ -520,7 +522,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       return new Response(null, { status: 404 });
     });
 
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     hydrateGlobalSettings(makeGlobalSettings({ seenFeatureTours: [] }));
     testStorage!.storage.flush();
     expect(vi.getTimerCount()).toBe(0);
@@ -556,7 +558,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       edit: useCommodoreMapEditRequest("comm-shared"),
     }));
 
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     act(() => {
       setCommodoreMapMode("comm-shared", "map");
       setCommodoreMapSelection("comm-shared", "intel");
@@ -622,7 +624,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     };
 
     // Populate draft text + inbox attachment on Server A
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     renderComposer();
     await act(async () => {
       fillCommodoreComposerDraft("theater-shared", "Alpha unsent draft");
@@ -634,7 +636,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(host.innerHTML).toContain("alpha.png");
 
     // Switch A -> B: B sees clean empty draft and zero A attachments
-    bindTransitionalServer(storeB);
+    bindActiveServerForTest(storeB);
     renderComposer();
     expect(host.querySelector<HTMLElement>('[role="textbox"]')?.textContent).toBe("");
     expect(host.innerHTML).not.toContain("alpha.png");
@@ -650,7 +652,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(host.innerHTML).toContain("beta.png");
 
     // Switch B -> A: Server A's original draft and attachment are preserved verbatim
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     renderComposer();
     expect(host.querySelector<HTMLElement>('[role="textbox"]')?.textContent).toBe("Alpha unsent draft");
     expect(host.innerHTML).toContain("alpha.png");
@@ -694,7 +696,7 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     // Hydrate Server A and verify document fonts, shortcuts, and theme apply immediately
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
       hydrateGlobalSettings(settingsA);
     });
     expect(probe.current().loadStatus).toBe("ready");
@@ -783,7 +785,7 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     // Populate Server A
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
       replaceCommodoreList([makeCommodore("comm-a1", "Alpha One"), makeCommodore("comm-a2", "Alpha Two")]);
       replaceSidebarOrder(["comm-a2", "comm-a1"]);
       setZoneCommodore("comm-a2");
@@ -884,7 +886,7 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     const makeDeps = (): CommodoreClientDeps => ({
       api: {
-        fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1/${path.replace(/^\/+/, "")}`, init),
+        fetch: (path: string, init?: RequestInit) => requestServer(path.startsWith("/api/v1") ? path : `/api/v1/${path.replace(/^\/+/, "")}`, init),
         subscribe: () => () => undefined,
         resync: () => undefined,
       },
@@ -906,7 +908,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     }));
 
     // Mount & load Server A's taskforce list and ledger
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     let uninstallA = installTaskforces(makeDeps());
     await vi.waitFor(() => expect(probe.current().list.map((row) => row.id)).toEqual(["tf-alpha"]));
     await act(async () => { await loadTaskforce("tf-alpha"); });
@@ -965,7 +967,7 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     // Populate ALL 13 server keys + ALL 8 device keys on Server A and start diving transition
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
       setVillageBiome("comm-a", "sakura");
       setVillageLandmark("comm-a", "fountain");
       setVillageEmblem("comm-a", "crown");
@@ -1127,7 +1129,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     const connA = createFakeServerConnection({ id: "srv-a", kind: "home", status: "open", onRequest: () => new Response(null, { status: 404 }) });
     const connB = createFakeServerConnection({ id: "srv-b", kind: "remote", status: "open", onRequest: () => new Response(null, { status: 404 }) });
     const fake = createFakeScreenSlots({ connections: [connA, connB] });
-    cleanups.push(bindTransitionalSlots(fake.slots));
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
 
     const popupHost = document.createElement("div");
     document.body.append(popupHost);
@@ -1144,7 +1146,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     const selectServer = (id: "srv-a" | "srv-b") => {
       servers.select(id);
       const active = servers.getActive();
-      bindTransitionalServer(active);
+      bindActiveServerForTest(active);
       resetUnmigratedStoresForConnectionSwitch();
       notifyConsoleStoreActiveServerChanged();
     };
@@ -1406,7 +1408,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     } as unknown as ConsoleCommodoreSummary);
 
     // Mount once on Server A (matching M1-다 where App stays mounted across A <-> B switches!)
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     hydrateGlobalSettings(makeGlobalSettings({
       experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true },
     }));
@@ -1415,7 +1417,7 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     const uninstallState = installCommodoreState({
       api: {
-        fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
+        fetch: (path: string, init?: RequestInit) => requestServer(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
         subscribe: () => () => undefined,
         resync: () => undefined,
       },
@@ -1498,23 +1500,23 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().alphaBadgeCount).toBe(0);
     expect(probe.current().betaBadgeCount).toBe(0);
 
-    // Late Alpha write settles after switch (aborted by transitional server switch): never touches Beta
+    // Late Alpha write settles after switch (pinned to originating Alpha bucket): never touches Beta
     deferredAlphaWrite.resolve(Response.json(makeCommodoreView("comm-alpha", "Alpha Admiral Updated", [
       { id: "ask-alpha-1", settled: false, text: "Alpha question waiting" },
     ])));
     await act(async () => { await writePromiseA; });
-    expect(writeErrorA).toBeTruthy();
+    expect(writeErrorA).toBeNull();
     expect(probe.current().alpha.view).toBeNull();
     expect(probe.current().alphaBadgeCount).toBe(0);
     expect(probe.current().beta.view?.state.alias).toBe("Beta Admiral");
 
-    // Switch B -> A: Alpha's retained view, transcript, memory, and (1) ask badge return immediately; Beta disappears
+    // Switch B -> A: Alpha's retained view (now carrying the completed Alpha write), transcript, memory, and (1) ask badge return immediately; Beta disappears
     const alphaCountBeforeReturn = alphaStateRequestIds.length;
     act(() => {
       switchTo(storeA);
     });
     expect(alphaStateRequestIds.length).toBe(alphaCountBeforeReturn);
-    expect(probe.current().alpha.view?.state.alias).toBe("Alpha Admiral");
+    expect(probe.current().alpha.view?.state.alias).toBe("Alpha Admiral Updated");
     expect(probe.current().alphaAsks).toHaveLength(1);
     expect(probe.current().alphaHostAsks).toHaveLength(1);
     expect(probe.current().alphaBadgeCount).toBe(1);
@@ -1534,7 +1536,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     // comm-alpha was #1 in LRU, so after 8 newer transcripts its entries were evicted while its view & ask badge remain intact!
     expect(readCommodore("comm-alpha").transcriptLoaded).toBe(false);
     expect(readCommodore("comm-alpha").entries).toEqual([]);
-    expect(readCommodore("comm-alpha").view?.state.alias).toBe("Alpha Admiral");
+    expect(readCommodore("comm-alpha").view?.state.alias).toBe("Alpha Admiral Updated");
     expect(openAsks("comm-alpha")).toHaveLength(1);
 
     // Server B's retained commodore view is unaffected by A's LRU activity, and disposing A clears A's bucket
@@ -1568,7 +1570,7 @@ describe("feature-b (다) store multi-server isolation", () => {
       return new Response(null, { status: 404 });
     });
 
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
 
     let latest!: {
       readonly alpha: { readonly computer: boolean; readonly browser: boolean };
@@ -1673,7 +1675,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     const storeB = createServerStore({ connection: connB, screenStorage: testStorage!.storage });
     cleanups.push(() => { storeA.dispose(); storeB.dispose(); });
 
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     const stopWatch = watchBrowserEngine();
     cleanups.push(stopWatch);
 

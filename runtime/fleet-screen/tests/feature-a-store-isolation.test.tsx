@@ -10,9 +10,12 @@ import type { ObjectiveRecord } from "../core/client/src/integration/types.js";
 import type { ClientConsoleStateCapability } from "../features/workspace/shared/console-state.js";
 
 import {
+  bindActiveServerForTest,
+  bindScreenStorageForTest,
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
+  notifyActiveServerSwitchForTest,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
@@ -24,11 +27,6 @@ import {
   resetUnmigratedStoresForConnectionSwitch,
 } from "../core/client/src/runtime/store-classification.js";
 import { setState as setConsoleState } from "../core/client/src/integration/store.js";
-import {
-  bindTransitionalServer,
-  bindTransitionalStorage,
-  notifyTransitionalServerListeners,
-} from "../core/client/src/runtime/transitional/index.js";
 
 // A-owned stores — importing registers every remaining (다) switch reset handler.
 import { loadModelRoster, readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
@@ -224,7 +222,7 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     });
     const serverB = createMockServer("srv-b");
 
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
 
     // 1. Populate execution stores on Server A
     const draftA = getComposerDraft("obj-shared");
@@ -320,7 +318,7 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
 
     // ── Switch Server A -> Server B ──
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
 
     // Late in-flight Server A model-roster response resolves AFTER switch -> must NOT leak into Server B!
@@ -400,7 +398,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const serverB = createMockServer("srv-b");
 
     // ── Server A: populate all 4 Batch 1 retained stores ──
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
 
     expect(openConversationSurface("commodore", { commodoreId: "comm-alpha" })).toBe(true);
     const draftA = getComposerDraft("obj-shared");
@@ -425,7 +423,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // ── Switch Server A -> Server B: 0 Server A leak ──
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
     notifyConversationSurfaceActiveServerChanged();
     currentRecords = [{ id: "obj-beta-only" } as ObjectiveRecord];
@@ -447,7 +445,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // ── Switch Server B -> Server A: Server A state returns intact, zero Server B leak ──
     unbindServer();
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
     resetUnmigratedStoresForConnectionSwitch();
     notifyConversationSurfaceActiveServerChanged();
     currentRecords = [{ id: "obj-shared" } as ObjectiveRecord];
@@ -467,7 +465,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // ── Verify Server B still retains its own state on A -> B ──
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     notifyConversationSurfaceActiveServerChanged();
     expect(getConversationSurface()).toMatchObject({
       surfaceId: "commodore",
@@ -517,7 +515,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     const serverA = servers.get("srv-a")!;
     const serverB = servers.get("srv-b")!;
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
 
     const makeSnapshot = (prefix: string, loading: boolean, count: number): ConversationLogSnapshot => ({
       rootObjectiveId: null,
@@ -596,7 +594,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // 2. Switch Server A -> Server B (unmounts Alpha GroupConversation; Server B shows no Alpha surface)
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     act(() => {
       servers.select("srv-b");
       resetUnmigratedStoresForConnectionSwitch();
@@ -607,7 +605,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // 3. Switch Server B -> Server A: surface returns immediately; GroupConversation mounts loading=[] then entries arrive
     unbindServer();
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
     act(() => {
       servers.select("srv-a");
       resetUnmigratedStoresForConnectionSwitch();
@@ -652,7 +650,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       return new Response(JSON.stringify({}), { status: 200 });
     });
 
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
     const draftA = getComposerDraft("obj-alpha");
     draftA.addFile(new File(["png"], "alpha.png", { type: "image/png" }));
     await vi.waitFor(() => expect(draftA.read().attachments[0]?.id).toBe("att-alpha-1"));
@@ -669,7 +667,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // Switch A -> B: zero HTTP requests during switch reset, zero synchronous conversation-slots listener fire!
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
 
     expect(getConversationSubject()).toBeNull();
@@ -691,7 +689,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const connB = createFakeServerConnection({ id: "srv-b", kind: "remote", status: "open" });
     const fake = createFakeScreenSlots({ connections: [connA, connB] });
     const storage = createScreenStorage({ backend: fake.storage });
-    const unbindStorage = bindTransitionalStorage(storage);
+    const unbindStorage = bindScreenStorageForTest(storage);
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
     const layout = createLayoutPolicyStore(fake.slots.shell.layout);
     const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers, layout };
@@ -705,7 +703,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     const serverA = servers.get("srv-a")!;
     const serverB = servers.get("srv-b")!;
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
 
     const record = (id: string) => ({
       id,
@@ -751,31 +749,31 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // Switch A -> B following mountScreen order: unbind(null) -> reset -> bind(B) -> hydrate B -> notify("switch")
     unbindServer();
-    unbindServer = bindTransitionalServer(null, { deferNotify: true });
+    unbindServer = bindActiveServerForTest(null, { deferNotify: true });
     act(() => {
       servers.select("srv-b");
       resetUnmigratedStoresForConnectionSwitch();
     });
-    unbindServer = bindTransitionalServer(serverB, { deferNotify: true });
+    unbindServer = bindActiveServerForTest(serverB, { deferNotify: true });
     setConsoleState({ objectiveRecords: [record("root-shared")] });
     hydrateSessions([liveSession("root-shared") as never]);
     act(() => {
-      notifyTransitionalServerListeners("switch");
+      notifyActiveServerSwitchForTest("switch");
     });
     await vi.waitFor(() => expect(connB.sockets).toHaveLength(1));
 
     // Switch B -> A: mounted Probe re-demands "root-shared" and reopens socket on A!
     unbindServer();
-    unbindServer = bindTransitionalServer(null, { deferNotify: true });
+    unbindServer = bindActiveServerForTest(null, { deferNotify: true });
     act(() => {
       servers.select("srv-a");
       resetUnmigratedStoresForConnectionSwitch();
     });
-    unbindServer = bindTransitionalServer(serverA, { deferNotify: true });
+    unbindServer = bindActiveServerForTest(serverA, { deferNotify: true });
     setConsoleState({ objectiveRecords: [record("root-shared")] });
     hydrateSessions([liveSession("root-shared") as never]);
     act(() => {
-      notifyTransitionalServerListeners("switch");
+      notifyActiveServerSwitchForTest("switch");
     });
     await vi.waitFor(() => expect(connA.sockets).toHaveLength(2));
   });
@@ -784,7 +782,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     const serverA = createMockServer("srv-a");
     const serverB = createMockServer("srv-b");
 
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
     hydrateSessions([{
       sessionId: "sess-shared",
       terminalSessionId: "sess-shared",
@@ -798,7 +796,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // Switch A -> B: zero Server A sessions/steps visible on Server B
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
     expect(getAgentState().sessions).toEqual({});
     expect(getAgentState().activeTerminalSessionId).toBeNull();
@@ -818,7 +816,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // Switch B -> A: Server A's sessions, steps, and activeTerminalSessionId are intact!
     unbindServer();
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
     resetUnmigratedStoresForConnectionSwitch();
     expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("alpha-repo");
     expect(getAgentState().activeTerminalSessionId).toBe("sess-shared");
@@ -826,7 +824,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // Switch A -> B: Server B's own state is intact too!
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("beta-repo");
     expect(getAgentState().activeTerminalSessionId).toBe("sess-beta-term");
     expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "write_file" });
@@ -860,7 +858,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       return new Response(JSON.stringify({}), { status: 200 });
     });
 
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
     const disposeApprovals = installApprovals();
     cleanups.push(disposeApprovals);
     await vi.waitFor(() => expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]));
@@ -885,7 +883,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // ── Switch A -> B: zero Server A leak; Server B hydrates its own approvals ──
     unbindServer();
-    unbindServer = bindTransitionalServer(serverB);
+    unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
 
     expect(approvalOpen()).toBe(false);
@@ -899,7 +897,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     // ── Switch B -> A: Server A state preserved intact, transient popovers closed ──
     unbindServer();
-    unbindServer = bindTransitionalServer(serverA);
+    unbindServer = bindActiveServerForTest(serverA);
     resetUnmigratedStoresForConnectionSwitch();
 
     expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]);
@@ -952,7 +950,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
     try {
       // 1. Seed Server A under identical commodoreId + objectiveId ("comm-same" / "obj-same")
-      unbindServer = bindTransitionalServer(serverA);
+      unbindServer = bindActiveServerForTest(serverA);
       upsertObjectiveLocally(makeObjective("Alpha Shared Objective"));
       patchOwnerView("comm-same", () => ({ detailTab: "missions" }));
       revealObjective({ objectiveId: "obj-same" });
@@ -968,7 +966,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
       // 2. Switch A -> B: zero leak from Server A, then populate Server B with the SAME IDs
       unbindServer();
-      unbindServer = bindTransitionalServer(serverB);
+      unbindServer = bindActiveServerForTest(serverB);
       resetUnmigratedStoresForConnectionSwitch();
 
       expect(findAnyObjective("obj-same")).toBeNull();
@@ -990,7 +988,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
       // 3. Switch B -> A: Server A's exact state under identical IDs is preserved with zero bleed from B
       unbindServer();
-      unbindServer = bindTransitionalServer(serverA);
+      unbindServer = bindActiveServerForTest(serverA);
       resetUnmigratedStoresForConnectionSwitch();
 
       expect(findAnyObjective("obj-same")?.title).toBe("Alpha Shared Objective");
@@ -1003,7 +1001,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
       // 4. Switch A -> B again: Server B's state under identical IDs is still intact
       unbindServer();
-      unbindServer = bindTransitionalServer(serverB);
+      unbindServer = bindActiveServerForTest(serverB);
       resetUnmigratedStoresForConnectionSwitch();
 
       expect(findAnyObjective("obj-same")?.title).toBe("Beta Shared Objective");
@@ -1034,7 +1032,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
 
       apiRequests.length = 0;
       unbindServer();
-      unbindServer = bindTransitionalServer(serverClosed);
+      unbindServer = bindActiveServerForTest(serverClosed);
       resetUnmigratedStoresForConnectionSwitch();
       for (const listener of [...consoleListeners]) listener();
       await Promise.resolve();
@@ -1154,7 +1152,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     }
 
     try {
-      unbindServer = bindTransitionalServer(serverA);
+      unbindServer = bindActiveServerForTest(serverA);
       act(() => {
         root.render(
           <ScreenRuntimeProvider value={runtimeValue}>
@@ -1190,7 +1188,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       // 2. Switch A -> B while all uploads are STILL in flight
       act(() => {
         unbindServer?.();
-        unbindServer = bindTransitionalServer(serverB);
+        unbindServer = bindActiveServerForTest(serverB);
         registry.select("srv-b");
         resetUnmigratedStoresForConnectionSwitch();
       });
@@ -1228,7 +1226,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       // 4. Switch B -> A: Server A's drafts contain the completed chips with server IDs intact
       act(() => {
         unbindServer?.();
-        unbindServer = bindTransitionalServer(serverA);
+        unbindServer = bindActiveServerForTest(serverA);
         registry.select("srv-a");
         resetUnmigratedStoresForConnectionSwitch();
       });

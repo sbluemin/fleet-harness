@@ -27,6 +27,7 @@ import { fetchAgentCliStatus, readAgentChatCatalog } from "../api.js";
 import { CommodoreCliGate, cliGateBlocks, useCliStatusProbe } from "../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../commodore/client/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { claimComposerKeyboardFocus } from "./composer-keyboard-focus.js";
 import { drainComposerInbox, subscribeComposerInbox } from "./composer-inbox.js";
@@ -209,7 +210,13 @@ export function AgentChatComposer({
   const t = getT(language);
   const cliT = getCommodoreT(language);
   const ct = composerT(language);
-  const cli = useCliStatusProbe(context.objectiveId, !disabled, cliFailure, fetchAgentCliStatus);
+  const activeServer = useOptionalActiveServerStore();
+  const cliScopeKey = activeServer ? `${activeServer.id}:${context.objectiveId}` : context.objectiveId;
+  const readCliStatus = React.useCallback(
+    () => fetchAgentCliStatus(undefined, activeServer ?? getActiveServer()),
+    [activeServer],
+  );
+  const cli = useCliStatusProbe(cliScopeKey, !disabled, cliFailure, readCliStatus);
   const cliBlocked = !disabled && cliGateBlocks(cli.status);
   /* 채팅 폭 — 대화 컬럼과 입력창이 함께 따르는 하나의 값이고, 이 글리프가 그 유일한 문이다
      (설정에도 같은 값을 고르는 Select가 선다). 글리프가 현재 값을 그리고, 누르면 다음 단으로
@@ -219,7 +226,6 @@ export function AgentChatComposer({
   useConversationDockHeight(composerRef);
   const widthChoices = useDistinctChatWidths(composerRef);
   const widthCollapsed = widthChoices.length < 2;
-  const activeServer = useOptionalActiveServerStore();
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const draftState = getComposerDraft(context.objectiveId, activeServer ?? undefined);
   const { text: draft, attachments, attachmentNotice, quotes, sending, sentEpoch, failed } = React.useSyncExternalStore(draftState.subscribe, draftState.read, draftState.read);
@@ -327,6 +333,12 @@ export function AgentChatComposer({
   const rawQuery = rawToken === null ? null : `${rawToken.kind}:${rawToken.query}`;
   React.useEffect(() => { setDeckDismissed(false); }, [rawQuery]);
 
+  React.useEffect(() => {
+    setCatalog(null);
+    setCatalogTried(false);
+    fetchedEpoch.current = null;
+  }, [activeServer]);
+
   // 덱이 처음 열릴 때 한 번만 읽는다. 이 요청이 자식을 여는 쪽이므로(결정: 첫 `/`에 세션을 연다)
   // 사용자가 묻지 않았는데 미리 부르지 않는다.
   React.useEffect(() => {
@@ -336,21 +348,22 @@ export function AgentChatComposer({
     // 캐시를 버리는 것만으로는 여기까지 오지 않는다.
     if (catalog !== null && fetchedEpoch.current === catalogEpoch) return;
     const abort = new AbortController();
+    const originStore = activeServer ?? getActiveServer();
     // 판본은 **받아 낸 사본에만** 붙인다. 요청 전에 적으면, 그 요청이 빈손으로 돌아왔을 때
     // (404·409는 이 API의 정상 응답이다) 옛 사본이 새 판본의 것으로 둔갑해 다시 물어볼 길이 없다.
     const requestedEpoch = catalogEpoch;
-    void readAgentChatCatalog(context.objectiveId, abort.signal)
+    void readAgentChatCatalog(context.objectiveId, abort.signal, originStore)
       .then((value) => {
-        if (!value || abort.signal.aborted) return;
+        if (!value || abort.signal.aborted || originStore !== getActiveServer()) return;
         setCatalog(value);
         fetchedEpoch.current = requestedEpoch;
       })
       .catch(() => {})
       .finally(() => {
-        if (!abort.signal.aborted) setCatalogTried(true);
+        if (!abort.signal.aborted && originStore === getActiveServer()) setCatalogTried(true);
       });
     return () => abort.abort();
-  }, [context.objectiveId, deckOpen, catalog, catalogEpoch]);
+  }, [context.objectiveId, deckOpen, catalog, catalogEpoch, activeServer]);
 
   const deckId = `agent-chat-deck-${context.objectiveId}`;
   const deckOptionId = React.useCallback((index: number) => `${deckId}-opt-${index}`, [deckId]);

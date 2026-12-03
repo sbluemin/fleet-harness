@@ -2,7 +2,7 @@ import { getT as getBrowserT } from "./i18n.js";
 import { useBrowserEngine } from "./browser-engine.js";
 import { useBrowserClosedTabs, useBrowserDriving, useBrowserTabCount, useBrowserSurface, openBrowserPane } from "./browser-surface.js";
 import { useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 
 /**
@@ -20,7 +20,7 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
   const tabs = useBrowserTabCount();
   const closedTabs = useBrowserClosedTabs();
   const agentUsing = useObjectiveUse(objectiveId).browser;
-  const hasNativePages = getTransitionalSlots()?.pages != null;
+  const hasNativePages = useOptionalScreenSlots()?.pages != null;
   const viewer = !hasNativePages || engine?.surfaceMode === "viewer";
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const engineMissing = !streamedShell && engine !== null && !engine.available;

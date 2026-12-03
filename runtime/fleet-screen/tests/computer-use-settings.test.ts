@@ -3,12 +3,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
 import { MobileSettingsHostContext } from "../features/settings/client/mobile-host.js";
 import { ComputerUseRow } from "../features/settings/client/computer-use-row.js";
 import type { ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
@@ -24,7 +24,7 @@ async function mount(status: ComputerUseSettingsStatus | "remote", mobile = fals
   const fetch = vi.fn(async (path: string, _init?: RequestInit) => status === "remote" ? new Response(JSON.stringify({ error: "not_found" }), { status: 404 }) : new Response(JSON.stringify(path.endsWith("permission-request") ? { requested: ["accessibility"] } : status)));
   const conn = createFakeServerConnection({ id: "srv-cu-settings", kind: "home", status: "open", onRequest: (path, init) => fetch(path, init) });
   const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
-  const unbindServer = bindTransitionalServer(server);
+  const unbindServer = bindActiveServerForTest(server);
   mounted.push(() => { unbindServer(); server.dispose(); });
   const node = document.createElement("div");
   document.body.append(node);
