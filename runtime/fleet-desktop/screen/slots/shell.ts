@@ -1,0 +1,282 @@
+import {
+  computeStorageBytes,
+  MAX_STORAGE_KEY_LENGTH,
+  utf8ByteLength,
+  type BridgeInsets,
+  type BridgeTitleBarCutouts,
+  type BridgeWindowState,
+  type DesktopBridgeClient,
+} from "../bridge-client.js";
+import type {
+  DeviceStorage,
+  ManagedConsoleControls,
+  ShellSlot,
+  TitleBar,
+  WindowControls,
+} from "./contract.js";
+import { createSlotValue } from "./slot-value.js";
+
+/** Contract v0.30 `shell.routeBase` value for Desktop (`fleet-desktop://app/`). */
+export const DESKTOP_ROUTE_BASE = "";
+
+/** Retired keys cleaned up from device storage once on startup (parity with fleet-web/public/theme-boot.js). */
+export const RETIRED_STORAGE_KEYS: readonly string[] = [
+  "fleet-console.glass.window-opacity",
+  "fleet-console.glass.bar-opacity",
+  "fleet-console.glass.side-bar-opacity",
+  "fleet-console.glass.rail-opacity",
+  "fleet-console.glass.legacy-migrated",
+  "fleet-console.glass-hint",
+  "fleet-console.objectiveRecords.side-glass-alpha",
+  "fleet-console.objectiveRecords.side-glass-blur",
+  "fleet-console.rail.overlayAlpha",
+  "fleet-console.last-dark-theme",
+];
+
+export interface ShellSlotOptions {
+  readonly getDisplayMedia?: (constraints: DisplayMediaStreamOptions) => Promise<MediaStream>;
+  readonly onOpenAddManaged?: () => void;
+  readonly onOpenManagedDetails?: (target: string) => void;
+  readonly onSetLocale?: (locale: string) => void;
+}
+
+function insetsEqual(a: BridgeInsets, b: BridgeInsets): boolean {
+  return a.top === b.top && a.right === b.right && a.bottom === b.bottom && a.left === b.left;
+}
+
+function windowStateEqual(a: BridgeWindowState, b: BridgeWindowState): boolean {
+  return a.fullscreen === b.fullscreen && a.maximized === b.maximized && a.focused === b.focused;
+}
+
+function boxEqual(
+  a: { readonly width: number; readonly height: number } | null,
+  b: { readonly width: number; readonly height: number } | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.width === b.width && a.height === b.height;
+}
+
+function cutoutsEqual(a: BridgeTitleBarCutouts, b: BridgeTitleBarCutouts): boolean {
+  return a.bandHeight === b.bandHeight && boxEqual(a.leading, b.leading) && boxEqual(a.trailing, b.trailing);
+}
+
+function stringListEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export function createShellSlot(
+  bridge: DesktopBridgeClient,
+  options: ShellSlotOptions = {},
+): {
+  readonly slot: ShellSlot;
+  readonly retireLegacyKeys: () => void;
+  readonly dispose: () => void;
+} {
+  const { bootstrap } = bridge;
+
+  // Synchronous device storage backed by bootstrap snapshot + write-through to main.
+  const store = new Map<string, string>(Object.entries(bootstrap.storage.entries));
+  const maxBytes = bootstrap.storage.maxBytes;
+  let totalBytes = computeStorageBytes(store);
+
+  const storage: DeviceStorage = {
+    get(key: string): string | null {
+      return store.get(key) ?? null;
+    },
+    set(key: string, value: string | null): void {
+      if (typeof key !== "string" || key.length === 0 || key.length > MAX_STORAGE_KEY_LENGTH) {
+        throw new RangeError(`Invalid storage key length: ${String(key).length}`);
+      }
+      const existing = store.get(key);
+      const existingBytes = existing !== undefined ? utf8ByteLength(key) + utf8ByteLength(existing) : 0;
+
+      if (value === null) {
+        if (existing === undefined) return;
+        store.delete(key);
+        totalBytes -= existingBytes;
+        void bridge.shell.storageSet({ entries: [{ key, value: null }] });
+        return;
+      }
+
+      const nextEntryBytes = utf8ByteLength(key) + utf8ByteLength(value);
+      const nextTotalBytes = totalBytes - existingBytes + nextEntryBytes;
+      if (nextTotalBytes > maxBytes) {
+        throw new DOMException(
+          `Device storage quota exceeded (${nextTotalBytes} > ${maxBytes} bytes)`,
+          "QuotaExceededError",
+        );
+      }
+      if (existing === value) return;
+      store.set(key, value);
+      totalBytes = nextTotalBytes;
+      void bridge.shell.storageSet({ entries: [{ key, value }] });
+    },
+  };
+
+  const unsubStoragePrefix = bridge.on.storagePrefixRemoved(({ prefix }) => {
+    for (const [key, value] of [...store.entries()]) {
+      if (key.startsWith(prefix)) {
+        store.delete(key);
+        totalBytes -= utf8ByteLength(key) + utf8ByteLength(value);
+      }
+    }
+  });
+
+  const insets = createSlotValue<BridgeInsets>(bootstrap.window.insets, insetsEqual);
+  const unsubInsets = bridge.on.insetsChanged((next) => insets.set(next));
+
+  const windowState = createSlotValue<BridgeWindowState>(bootstrap.window.state, windowStateEqual);
+  const unsubWindowState = bridge.on.windowStateChanged((next) => windowState.set(next));
+
+  const cutouts = createSlotValue<BridgeTitleBarCutouts>(bootstrap.window.titleBar.cutouts, cutoutsEqual);
+  const unsubCutouts = bridge.on.titleBarCutoutsChanged((next) => cutouts.set(next));
+
+  const titleBar: TitleBar | null = bootstrap.window.titleBar.supported
+    ? {
+      setBand(height) {
+        void bridge.shell.titleBarSetBand({ height });
+      },
+      cutouts,
+      setBackdropTransparent: bootstrap.window.titleBar.supportsBackdropTransparent
+        ? (transparent) => {
+          void bridge.shell.titleBarSetBackdropTransparent({ transparent });
+        }
+        : null,
+    }
+    : null;
+
+  const windowControls: WindowControls = {
+    state: windowState,
+    minimize() {
+      void bridge.shell.windowMinimize();
+    },
+    toggleMaximize() {
+      void bridge.shell.windowToggleMaximize();
+    },
+    close() {
+      void bridge.shell.windowClose();
+    },
+    titleBar,
+  };
+
+  const managedTargets = createSlotValue<readonly string[]>(bootstrap.managed.targets, stringListEqual);
+  const unsubManagedTargets = bridge.on.managedTargetsChanged(({ targets }) => managedTargets.set(targets));
+
+  const getDisplayMedia = options.getDisplayMedia
+    ?? (typeof navigator !== "undefined" && navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === "function"
+      ? (constraints: DisplayMediaStreamOptions) => navigator.mediaDevices.getDisplayMedia(constraints)
+      : null);
+
+  const managed: ManagedConsoleControls = {
+    targets: managedTargets,
+    run(target, action) {
+      return bridge.shell.managedRun({ target, action });
+    },
+    requestPermission: bootstrap.managed.canRequestPermission
+      ? async (target, kind) => {
+        await bridge.shell.managedRequestPermission({ target, kind });
+      }
+      : null,
+    openAddManaged: bootstrap.managed.canAddManaged
+      ? () => {
+        options.onOpenAddManaged?.();
+      }
+      : null,
+    openDetails: (target) => {
+      options.onOpenManagedDetails?.(target);
+    },
+    captureWindow: bootstrap.managed.canCaptureWindow
+      ? async (target, windowId) => {
+        let prepared:
+          | { readonly ok: true; readonly expiresInMs: number }
+          | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };
+        try {
+          prepared = await bridge.shell.managedPrepareCapture({ target, windowId });
+        } catch {
+          return { ok: false, reason: "unavailable" };
+        }
+        if (!prepared.ok) {
+          return { ok: false, reason: prepared.reason };
+        }
+        if (!getDisplayMedia) {
+          void bridge.shell.managedClearCapture().catch(() => {});
+          return { ok: false, reason: "unavailable" };
+        }
+        try {
+          const stream = await getDisplayMedia({ video: true, audio: false });
+          return { ok: true, stream };
+        } catch (err) {
+          void bridge.shell.managedClearCapture().catch(() => {});
+          const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
+          return {
+            ok: false,
+            reason: name === "NotAllowedError" ? "screen-recording-permission" : "unavailable",
+          };
+        }
+      }
+      : null,
+  };
+
+  let readySignaled = false;
+  const signalReady = (): void => {
+    if (readySignaled) return;
+    readySignaled = true;
+    void bridge.shell.signalReady();
+  };
+
+  const retireLegacyKeys = (): void => {
+    const removals: Array<{ readonly key: string; readonly value: null }> = [];
+    for (const key of RETIRED_STORAGE_KEYS) {
+      const existing = store.get(key);
+      if (existing !== undefined) {
+        store.delete(key);
+        totalBytes -= utf8ByteLength(key) + utf8ByteLength(existing);
+        removals.push({ key, value: null });
+      }
+    }
+    if (removals.length > 0) {
+      void bridge.shell.storageSet({ entries: removals });
+    }
+  };
+
+  const slot: ShellSlot = {
+    appVersion: bootstrap.appVersion,
+    layout: "wide",
+    routeBase: DESKTOP_ROUTE_BASE,
+    signalReady,
+    setLocale(locale) {
+      options.onSetLocale?.(locale);
+      void bridge.shell.setLocale({ locale });
+    },
+    insets,
+    setAppearance(appearance) {
+      void bridge.shell.setAppearance(appearance);
+    },
+    systemBars: null,
+    preferences: null,
+    storage,
+    openExternal(url) {
+      void bridge.shell.openExternal({ url });
+    },
+    window: windowControls,
+    back: null,
+    managed,
+  };
+
+  return {
+    slot,
+    retireLegacyKeys,
+    dispose() {
+      unsubStoragePrefix();
+      unsubInsets();
+      unsubWindowState();
+      unsubCutouts();
+      unsubManagedTargets();
+    },
+  };
+}

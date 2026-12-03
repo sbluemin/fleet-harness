@@ -1,0 +1,369 @@
+// Slot definitions: what the shared screen asks its runtime to provide.
+// The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
+import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
+
+export interface ScreenSlots {
+  readonly connections: ConnectionSlot;
+  readonly shell: ShellSlot;
+  readonly popups: PopupLayerSlot;
+  readonly pages: PageSlot | null;
+  readonly fonts: FontSlot;
+  readonly updates: UpdateSlot | null;
+}
+
+export interface ScreenHandle { unmount(): void }
+/** Signature of the assembly function `fleet-screen` exports as `mountScreen`. */
+export type MountScreen = (root: HTMLElement, slots: ScreenSlots) => ScreenHandle;
+
+/** A value the runtime owns and the screen reads. */
+export interface SlotValue<T> {
+  get(): T;
+  subscribe(listener: () => void): () => void;
+}
+
+export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
+
+export interface ServerConnection {
+  /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
+  readonly id: string;
+  readonly kind: "home" | "remote";
+  readonly label: SlotValue<string>;
+  /**
+   * A second line of display text for the server's row. The runtime never puts the server's origin, host, port, address or
+   * certificate fingerprint in it. The screen never parses it, sends it, or uses it in a storage key. Null when there is none.
+   */
+  readonly detail: SlotValue<string | null>;
+  /**
+   * The mark the runtime already draws for this server: one or two letters on one of the eight identity tones. Display only.
+   * Null where the runtime has none; the screen then makes a mark from `label` and `id`.
+   */
+  readonly mark: SlotValue<{ readonly letters: string; readonly tone: "crimson" | "amber" | "moss" | "teal" | "cerulean" | "indigo" | "plum" | "rose" } | null>;
+  readonly status: SlotValue<ConnectionStatus>;
+  /** Null until the contract answer has been read. */
+  readonly contract: SlotValue<ApiContractInfo | null>;
+  /** What this attachment may do. `full` for the home server. Null until the runtime knows. */
+  readonly access: SlotValue<"full" | "monitoring" | null>;
+  /** `path` is a contract path, "/api/v1/...". */
+  request(path: string, init?: RequestInit): Promise<Response>;
+  /** Server-sent events. Reconnection belongs to the connection, across `closed`, `unauthorized` and `incompatible` as well. */
+  events(path: string): ServerEventStream;
+  /**
+   * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
+   * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.
+   */
+  socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
+  /**
+   * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
+   * saves downloads. A relay answers a download only as an attachment (section 7, relay rule 6).
+   * Desktop's app scheme tells a download apart by the `download=1` query of the path (a shared file opened with
+   * "download" today), so the screen keeps that query on every download path it passes here.
+   */
+  mediaUrl(path: string): string;
+  /**
+   * From `closed`: attach again. From `incompatible`: check the contract once more (section 5). Called only from a
+   * person's action; a no-op in any other status. `status` goes through `connecting`. Every runtime implements it.
+   */
+  reopen(): void;
+}
+
+export interface ServerEventStream {
+  on(event: string, listener: (data: string) => void): () => void;
+  readonly state: SlotValue<"connecting" | "open" | "closed">;
+  close(): void;
+}
+
+export interface OpenedSocket {
+  readonly socket: SocketLike;
+  /** The ticket's success answer without `ticket` and `ttlMs`. */
+  readonly grant: Readonly<Record<string, string | number>>;
+}
+
+/** What `ServerConnection.socket` rejects with. */
+export interface SocketOpenError extends Error {
+  /**
+   * `refused`: the server refused the ticket; `code` is its error code. `unreachable`: the server was not reached, answered
+   * 503, refused the upgrade, or the relay is at its limit (`code` "busy"). `unavailable`: the connection is `closed`,
+   * `unauthorized` or `incompatible`, so nothing was asked; `code` is that status.
+   */
+  readonly kind: "refused" | "unreachable" | "unavailable";
+  readonly code: string | null;
+}
+
+/**
+ * Frames and a close that arrive after `socket()` resolved but before `onmessage` and `onclose` are set are kept and
+ * delivered in order once they are. Binary frames arrive as `ArrayBuffer`.
+ */
+export interface SocketLike {
+  send(data: string | ArrayBufferLike | ArrayBufferView): void;
+  close(code?: number, reason?: string): void;
+  onmessage: ((event: { readonly data: string | ArrayBuffer }) => void) | null;
+  onclose: ((event: { readonly code: number; readonly reason: string }) => void) | null;
+  onerror: (() => void) | null;
+  readonly readyState: 0 | 1 | 2 | 3;
+}
+
+export interface ConnectionSlot {
+  /** Every server this runtime is attached to. The list changes; a connection object for one server does not. */
+  readonly all: SlotValue<readonly ServerConnection[]>;
+  /** The server on this device, or the one the browser got its document from. Null when there is none (Mobile). */
+  readonly home: ServerConnection | null;
+  /** Adding, pairing and forgetting servers. Null where the runtime has one fixed server (web). */
+  readonly manage: ServerManagement | null;
+  /**
+   * The connection the runtime suggests showing first when the screen has no stored choice of its own
+   * (after a reinstall, the server last shown). Read once at mount. Null when the runtime has no suggestion.
+   */
+  readonly preferred: string | null;
+}
+
+/** What an addition of a server came to: one started with `ServerManagement.add`, or one the runtime started itself. */
+export type ServerAddResult =
+  /** The server is in `connections.all` under `id` (an existing `id` when the link was for a server already there). */
+  | { readonly ok: true; readonly id: string }
+  | {
+      readonly ok: false;
+      /**
+       * One of: `pairing_target_invalid` (the link cannot be read), `pin_mismatch` (the certificate does not match the link's
+       * fingerprint; nothing was sent), `unreachable` (not reached, or an answer outside the contract), `remote_link_rejected`
+       * (join 401: the link expired or was used), `host_mismatch` (join 403), `paired_device_limit` (join 409),
+       * `too_many_attempts` (join 429), `busy` (join 503), `remote_link_cookie_failed` (the server's cookie breaks the policy),
+       * `remote_target_persist_failed` (the device could not store the server), `remote_host_is_self` (the link is for the
+       * server this device already holds as its home), `approval_canceled` (the person cancelled the runtime's own confirmation,
+       * such as the fingerprint check; the screen shows no failure for it). A runtime may also pass a code the server
+       * gave. The screen treats the value as a code only: it shows its own sentence for the codes above and a general one for any
+       * other value, and never shows the value itself.
+       */
+      readonly reason: string;
+      /** The server's `Retry-After` in milliseconds, when it sent one (`too_many_attempts`, `busy`). */
+      readonly retryAfterMs?: number;
+    };
+
+export interface ServerManagement {
+  /** Starts pairing from an access link or QR payload. Fingerprint confirmation is the runtime's own UI. */
+  add(accessLink: string): Promise<ServerAddResult>;
+  /**
+   * Results of additions the runtime started itself, outside the screen: an access link the operating system handed to the app
+   * (`fleet://join…`). The listener is called once per result, in the order they ended, so the same failure twice is reported
+   * twice. A success is reported after `connections.all` holds its `id`. A result that ended before any listener was attached is
+   * kept, the latest one only, and delivered to the next listener attached. Carries no link, token, origin or fingerprint.
+   * Returns unsubscribe. Null where the runtime never starts an addition itself.
+   */
+  readonly onExternalAdd: ((listener: (result: ServerAddResult) => void) => () => void) | null;
+  forget(id: string): Promise<void>;
+  /** Change the label the person sees. The connection's `label` value follows. */
+  rename(id: string, label: string): Promise<void>;
+  /** Capture an access link with the device camera. Resolves null when the person cancels. Null where the runtime has no camera flow. */
+  readonly scanAccessLink: (() => Promise<string | null>) | null;
+}
+
+export interface ShellSlot {
+  /** Version of the app carrying this screen, for the help menu. Null in a browser tab. */
+  readonly appVersion: string | null;
+  /** Which arrangement the screen uses: "compact" (phone), "wide" (workspace), or "auto" (follows the viewport width). Fixed for the life of the screen. */
+  readonly layout: "auto" | "compact" | "wide";
+  /**
+   * Path prefix under which this runtime serves the screen document: "/console" on the web and on Mobile, "" on Desktop, where
+   * the document sits at the root of the app origin. Either "" or a string that starts with "/" and does not end with "/". Constant
+   * for one mount. The screen uses this value, and nothing else, as its router base and for every history write.
+   */
+  readonly routeBase: string;
+  /** The screen calls this once, after its first meaningful frame has painted. Null when the runtime does not wait for it. */
+  readonly signalReady: (() => void) | null;
+  /**
+   * The language the screen is showing, as a BCP 47 tag ("en", "ko"). The screen calls it at mount and whenever it changes, so
+   * that what the runtime draws itself (fingerprint confirmation, QR capture, permission prompts, native menus) uses the same
+   * language. The runtime remembers the last value for what it draws before a mount. Every runtime implements it; web does nothing.
+   */
+  setLocale(locale: string): void;
+  /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
+  readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
+  /**
+   * Tell the shell which colours the screen is showing, so native surfaces can match. `surfaces` carries the colours behind
+   * the tokens `SystemBars` names. Every colour (`background`, `foreground`, each `surfaces.*`) is sRGB hex, `#rrggbb` or
+   * `#rrggbbaa`: the screen computes it and passes it in that form, and the test double refuses anything else. A runtime that
+   * still receives a value in another form keeps its last valid value for that colour and applies the rest of the call.
+   */
+  setAppearance(appearance: {
+    readonly scheme: "light" | "dark";
+    readonly background: string;
+    readonly foreground: string;
+    readonly surfaces?: { readonly bg: string; readonly bgDeep: string; readonly surface: string; readonly scrim: string };
+  }): void;
+  /** System bars the screen draws behind. Null where there are none. */
+  readonly systemBars: SystemBars | null;
+  /** Preferences the runtime keeps for the device. Null where the screen keeps them itself in browser storage. */
+  readonly preferences: DevicePreferences | null;
+  /** Device-level key-value storage that outlives a change of document origin. Null where browser storage already does. */
+  readonly storage: DeviceStorage | null;
+  /** Open a link outside the screen. */
+  openExternal(url: string): void;
+  /** Window commands. Null where there is no window to command. */
+  readonly window: WindowControls | null;
+  /** Hardware or gesture "back". Null where the platform has none. */
+  readonly back: BackNavigation | null;
+  /** Start, restart and stop of a Console this runtime manages. Null elsewhere. */
+  readonly managed: ManagedConsoleControls | null;
+}
+
+export interface WindowControls {
+  readonly state: SlotValue<{ readonly fullscreen: boolean; readonly maximized: boolean; readonly focused: boolean }>;
+  minimize(): void;
+  toggleMaximize(): void;
+  close(): void;
+  /** Non-null when the window has no native title bar and the screen draws the top strip under the native window buttons. */
+  readonly titleBar: TitleBar | null;
+}
+
+export interface TitleBar {
+  /** The height of the top strip as the screen designs it, in CSS pixels. The runtime lines the native window buttons up with it. */
+  setBand(height: number): void;
+  /**
+   * Space the native window buttons take from the top strip, in CSS pixels of the screen document (already divided by zoom).
+   * `bandHeight` is the height the runtime applied from the last `setBand`. `leading` and `trailing` are boxes measured from the
+   * top-left and top-right corner, outer margin included; null when that corner is free (the other platform's side, fullscreen).
+   * Changes on zoom and fullscreen.
+   */
+  readonly cutouts: SlotValue<{
+    readonly bandHeight: number;
+    readonly leading: { readonly width: number; readonly height: number } | null;
+    readonly trailing: { readonly width: number; readonly height: number } | null;
+  }>;
+  /** Make the backdrop behind the native buttons transparent while a full-bleed surface reaches that corner. Null where the buttons have no backdrop. */
+  readonly setBackdropTransparent: ((transparent: boolean) => void) | null;
+}
+
+export interface SystemBars {
+  /** Which screen surface sits behind each bar now. The runtime paints the bar with that token's colour from the last `setAppearance`. */
+  setSurfaces(surfaces: { readonly top: "bg" | "bg-deep" | "scrim"; readonly bottom: "bg" | "bg-deep" | "surface" | "scrim" }): void;
+  /** Draw the screen under the system bars. `insets` then reports the bar sizes. */
+  setEdgeToEdge(enabled: boolean): void;
+}
+
+export interface DevicePreferences {
+  readonly colorMode: SlotValue<"system" | "dark" | "light">;
+  setColorMode(mode: "system" | "dark" | "light"): void;
+  readonly textSize: SlotValue<"small" | "default" | "large">;
+  setTextSize(size: "small" | "default" | "large"): void;
+  /** The operating system's colour scheme as the runtime resolved it: what "system" means now. */
+  readonly systemScheme: SlotValue<"dark" | "light">;
+}
+
+export interface DeviceStorage {
+  /** Synchronous: the runtime has loaded the stored values before it mounts the screen. */
+  get(key: string): string | null;
+  /**
+   * Null removes the key. Written through to the device; the next `get` sees it at once. A runtime may cap the store;
+   * a `set` over the cap throws, as `localStorage` does on quota, and is never dropped silently.
+   */
+  set(key: string, value: string | null): void;
+}
+
+export interface BackNavigation {
+  /** The handler returns true when it consumed the event. Later registrations run first. */
+  register(handler: () => boolean): () => void;
+}
+
+export interface ManagedConsoleControls {
+  /** Connection ids this runtime manages (home, registered WSL). */
+  readonly targets: SlotValue<readonly string[]>;
+  run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;
+  /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
+  readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
+  /** Open the runtime's own flow for adding a managed server. Null where there is none. */
+  readonly openAddManaged: (() => void) | null;
+  /** Open the runtime's own details view of a managed server. Null where there is none. */
+  readonly openDetails: ((target: string) => void) | null;
+  /** Capture one window of this device for a managed server. `windowId` is the window's name as that server's API gives it. Null where the runtime cannot capture. */
+  readonly captureWindow:
+    | ((target: string, windowId: string) => Promise<{ readonly ok: true; readonly stream: MediaStream } | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }>)
+    | null;
+}
+
+export interface PopupLayerSlot {
+  /** Portal target for popups. Null until the layer is ready; the screen renders no popup while it is null. */
+  readonly root: SlotValue<HTMLElement | null>;
+  /** Keep the layer shown and receiving input. Counted; call the returned function to release. */
+  hold(): () => void;
+  /**
+   * Keep the layer shown for a popup that must not take over input: a toast, a tooltip, a floating button. Counted apart
+   * from `hold`; call the returned function to release.
+   */
+  show(): () => void;
+}
+
+/** One Fleet Browser surface of one server. */
+export interface PageSurface {
+  /** `ServerConnection.id` of the server the surface belongs to. */
+  readonly connectionId: string;
+  /** The surface's identifier within that server, as the server's API names it. It does not name a space: one surface holds that server's spaces, and `selectSpace` picks among them. */
+  readonly surfaceId: string;
+}
+
+export interface PageSlot {
+  /**
+   * Put the surface where `host` is. The screen lays `host` out with ordinary CSS and keeps it mounted
+   * while the surface should show. Returns detach.
+   */
+  attach(surface: PageSurface, host: HTMLElement): () => void;
+  /** Size of the page area the runtime applied inside the host, in CSS pixels. Null while nothing is attached. */
+  readonly viewport: SlotValue<{ readonly width: number; readonly height: number } | null>;
+  /**
+   * Choose which space of a surface is shown, whether or not the surface is attached. A detached browser window follows it,
+   * and so does the next open of a closed column. `spaceId` is the space's identifier as that server's API names it.
+   */
+  selectSpace(surface: PageSurface, spaceId: string): void;
+  /** Where the surface is shown now: in a host the screen attached, in a detached window the runtime owns, or nowhere. */
+  presentation(surface: PageSurface): SlotValue<"attached" | "detached" | "none">;
+  /** Bring the surface's detached window to the front. Does nothing unless the surface is detached. */
+  focusWindow(surface: PageSurface): void;
+  /** Close the surface's detached window, with the same result as the person pressing that window's own close button. Does nothing unless the surface is detached. */
+  closeWindow(surface: PageSurface): void;
+  /**
+   * The runtime asks the screen to show or hide a surface's host. It is a request: the screen answers with `attach` or by
+   * calling the detach function. Returns unsubscribe.
+   */
+  onHostRequest(listener: (request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void): () => void;
+  /**
+   * An image made in the runtime's chrome (a screenshot, an annotation) for the screen to attach to what the person is
+   * writing. PNG. It goes only to the screen on this device. The listener returns true when the screen took it. Returns unsubscribe.
+   */
+  onAttachment(listener: (attachment: { readonly surface: PageSurface; readonly kind: "screenshot" | "annotation"; readonly image: Blob }) => boolean): () => void;
+  /**
+   * Key chords the screen handles globally. While a native page view has focus the runtime takes these keys from the page
+   * and delivers them to the screen document as ordinary keyboard events. Replaces the previous list.
+   */
+  setForwardedShortcuts(chords: readonly string[]): void;
+}
+
+export interface FontSlot {
+  /**
+   * Whether `listDeviceFonts()` can be called, known before calling it.
+   * "granted": it answers without asking, so the screen calls it by itself.
+   * "prompt": calling it asks the person, so the screen calls it only from a click.
+   * "denied": the person declined; the screen shows how to undo that and draws no button.
+   * "unavailable": this runtime cannot list fonts; the screen shows nothing.
+   */
+  readonly deviceFonts: SlotValue<"granted" | "prompt" | "denied" | "unavailable">;
+  /** Font families installed on this device. Resolves null when the runtime cannot list them or the person declined. May ask for permission. */
+  listDeviceFonts(): Promise<readonly { readonly family: string; readonly monospace: boolean }[] | null>;
+  /** Families the entry bundles and has already made loadable. */
+  readonly bundled: readonly string[];
+  /** Font scale the operating system asks for (accessibility setting), 1 = default. The person's own text-size choice is `shell.preferences.textSize`. */
+  readonly scale: SlotValue<number>;
+}
+
+export type AppUpdateState =
+  | { readonly phase: "idle" }
+  | { readonly phase: "available"; readonly version: string }
+  | { readonly phase: "downloading"; readonly version: string; readonly progress: number | null }
+  | { readonly phase: "ready"; readonly version: string }
+  | { readonly phase: "failed"; readonly reason: string };
+
+export interface UpdateSlot {
+  readonly state: SlotValue<AppUpdateState>;
+  check(): Promise<void>;
+  /** Null where the store or OS downloads by itself. */
+  readonly download: (() => Promise<void>) | null;
+  /** Install the downloaded update, or open the store page. */
+  install(): Promise<void>;
+}

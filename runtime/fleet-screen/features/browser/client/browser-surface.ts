@@ -1,0 +1,387 @@
+import * as React from "react";
+import type { DesktopBrowserSurface } from "@fleet-console/protocol/desktop/browser-surface";
+import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop/browser-chrome";
+import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
+
+import type { PageSlot, PageSurface } from "../../../slots/index.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import {
+  BROWSER_DEFAULT_SURFACE_ID,
+  createBrowserPageSurface,
+  selectBrowserSpaceForSurface,
+  triggerBrowserSurfaceAction,
+  usePagePresentation,
+  type PagePresentationState,
+} from "./browser-page-slot.js";
+
+/**
+ * 플릿 브라우저 표면(메인 창 오른쪽 칸 또는 독립 창)의 화면 쪽 손잡이(계약 6.4).
+ *
+ * - 표면 표시(`attached` · `detached` · `none`), 창 포커스, 스페이스 선택은 `slots.pages`(`PageSlot`) 단일 경계를 탄다.
+ * - 에이전트 구동 여부(`driving`)와 열린 탭 수(`tabCount`)는 서버의 `browser:state` 채널과 `GET .../state`로 서버별로 유지한다.
+ * - `slots.pages === null`(웹·모바일)이면 표면은 항상 `null`이고 네이티브 열기·포커스 동작은 실행되지 않는다.
+ */
+
+const endpoint = `/api/v1/browser/objectives/${encodeURIComponent(BROWSER_GLOBAL_ID)}`;
+const BROWSER_STATE_EVENT = "browser:state";
+const BROWSER_SURFACE_RETAIN_KEY = "browser-surface";
+const COMMODORE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NOOP_UNSUBSCRIBE = () => undefined;
+
+// ---------- 활성 서버의 PageSurface 식별 및 칸 열림 상태(서버별 `PageSurface` 키) ----------
+
+const columnOpenBySurface = new Map<string, boolean>();
+const columnOpenListeners = new Set<() => void>();
+
+function pageSurfaceKey(surface: PageSurface): string {
+  return `${surface.connectionId}\0${surface.surfaceId}`;
+}
+
+/**
+ * 현재 활성 서버의 기본 Fleet Browser 표면(`{ connectionId, surfaceId }`)을 한 곳에서 정한다.
+ * 여러 서버가 붙을 때도 표면 식별은 `PageSurface.connectionId`로 구분한다.
+ */
+export function resolveActiveBrowserPageSurface(): PageSurface | null {
+  const server = getActiveServer();
+  if (server === null) return null;
+  return createBrowserPageSurface(server.id, BROWSER_DEFAULT_SURFACE_ID);
+}
+
+export function isBrowserColumnOpen(surface: PageSurface | null): boolean {
+  if (surface === null) return false;
+  return columnOpenBySurface.get(pageSurfaceKey(surface)) === true;
+}
+
+export function setBrowserColumnOpen(surface: PageSurface | null, open: boolean): void {
+  if (surface === null) return;
+  const key = pageSurfaceKey(surface);
+  const previous = columnOpenBySurface.get(key) === true;
+  if (previous === open) return;
+  if (open) columnOpenBySurface.set(key, true);
+  else columnOpenBySurface.delete(key);
+  for (const listener of columnOpenListeners) listener();
+}
+
+export function useBrowserColumnOpen(surface: PageSurface | null): boolean {
+  const connectionId = surface?.connectionId ?? null;
+  const surfaceId = surface?.surfaceId ?? null;
+  const subscribeColumn = React.useCallback(
+    (listener: () => void) => {
+      if (connectionId === null || surfaceId === null) return NOOP_UNSUBSCRIBE;
+      columnOpenListeners.add(listener);
+      return () => { columnOpenListeners.delete(listener); };
+    },
+    [connectionId, surfaceId],
+  );
+  const getSnapshot = React.useCallback(
+    () => (connectionId === null || surfaceId === null ? false : columnOpenBySurface.get(`${connectionId}\0${surfaceId}`) === true),
+    [connectionId, surfaceId],
+  );
+  return React.useSyncExternalStore(subscribeColumn, getSnapshot, () => false);
+}
+
+export function resetBrowserSurfaceStateForTests(): void {
+  if (columnOpenBySurface.size === 0) return;
+  columnOpenBySurface.clear();
+  for (const listener of columnOpenListeners) listener();
+}
+
+// ---------- 서버별 메타 상태(`driving` · `tabCount` · `closedTabs`) ----------
+
+interface ServerBrowserSurfaceStore {
+  readonly surface: PageSurface;
+  readonly paneSurface: DesktopBrowserSurface;
+  readonly windowSurface: DesktopBrowserSurface;
+  driving: boolean;
+  tabCount: number;
+  closedTabs: number | null;
+  readonly listeners: Set<() => void>;
+  ensureStarted(): void;
+  syncPresentationSubscription(pages: PageSlot | null): void;
+  dispose(): void;
+}
+
+function readMeta(frame: { readonly driving?: unknown; readonly tabs?: unknown }): { driving: boolean; tabCount: number } {
+  return { driving: frame.driving === true, tabCount: Array.isArray(frame.tabs) ? frame.tabs.length : 0 };
+}
+
+function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurfaceStore {
+  const surface = createBrowserPageSurface(server.id, BROWSER_DEFAULT_SURFACE_ID);
+  const paneSurface: DesktopBrowserSurface = { id: surface.surfaceId, browserId: BROWSER_GLOBAL_ID, mode: "pane" };
+  const windowSurface: DesktopBrowserSurface = { id: surface.surfaceId, browserId: BROWSER_GLOBAL_ID, mode: "window" };
+  const listeners = new Set<() => void>();
+
+  let driving = false;
+  let tabCount = 0;
+  let closedTabs: number | null = null;
+  let hasMetaFrame = false;
+  let started = false;
+  let disposed = false;
+  let fetchGeneration = 0;
+  let unsubscribeSse: (() => void) | null = null;
+  let unsubscribeReconnect: (() => void) | null = null;
+  let subscribedPages: PageSlot | null = null;
+  let unsubscribePresentation: (() => void) | null = null;
+  let lastPresentation: PagePresentationState = "none";
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const applyMeta = (next: { readonly driving: boolean; readonly tabCount: number }) => {
+    hasMetaFrame = true;
+    if (next.driving === driving && next.tabCount === tabCount) return;
+    driving = next.driving;
+    tabCount = next.tabCount;
+    notify();
+  };
+
+  const applyPresentation = (next: PagePresentationState) => {
+    const previous = lastPresentation;
+    if (previous === next) return;
+    lastPresentation = next;
+    let changed = false;
+    if (next !== "none") {
+      if (closedTabs !== null) {
+        closedTabs = null;
+        changed = true;
+      }
+    } else if (previous !== "none") {
+      if (closedTabs !== tabCount) {
+        closedTabs = tabCount;
+        changed = true;
+      }
+    }
+    if (changed) notify();
+  };
+
+  const receive = (payload: unknown) => {
+    if (disposed || getActiveServer()?.id !== server.id) return;
+    const frame = payload as { browserId?: unknown; driving?: unknown; tabs?: unknown } | null;
+    if (!frame || frame.browserId !== BROWSER_GLOBAL_ID) return;
+    fetchGeneration += 1;
+    applyMeta(readMeta(frame));
+  };
+
+  const refreshState = (initialOnly: boolean) => {
+    if (disposed || server.connection.status.get() !== "open") return;
+    const generation = ++fetchGeneration;
+    void server.request(`${endpoint}/state`).then(async (response) => {
+      if (disposed || generation !== fetchGeneration || !response.ok) return;
+      if (initialOnly && hasMetaFrame) return;
+      const body = await response.json() as { driving?: unknown; tabs?: unknown };
+      if (disposed || generation !== fetchGeneration) return;
+      applyMeta(readMeta(body));
+    }).catch(() => undefined);
+  };
+
+  const store: ServerBrowserSurfaceStore = {
+    surface,
+    paneSurface,
+    windowSurface,
+    get driving() { return driving; },
+    set driving(value: boolean) { driving = value; },
+    get tabCount() { return tabCount; },
+    set tabCount(value: number) { tabCount = value; },
+    get closedTabs() { return closedTabs; },
+    set closedTabs(value: number | null) { closedTabs = value; },
+    listeners,
+    ensureStarted() {
+      if (started || disposed) return;
+      started = true;
+      unsubscribeSse = subscribeConsoleChannel(BROWSER_STATE_EVENT, receive);
+      // 비활성 중 놓친 브라우저 상태를 재연결·전환 단일 신호로 다시 읽는다.
+      unsubscribeReconnect = subscribeConsoleReconnect(() => {
+        if (disposed || getActiveServer()?.id !== server.id) return;
+        refreshState(false);
+      });
+      refreshState(true);
+    },
+    syncPresentationSubscription(pages: PageSlot | null) {
+      if (disposed || pages === subscribedPages) return;
+      unsubscribePresentation?.();
+      unsubscribePresentation = null;
+      subscribedPages = pages;
+      if (pages === null) {
+        lastPresentation = "none";
+        return;
+      }
+      const presentationValue = pages.presentation(surface);
+      lastPresentation = presentationValue.get();
+      if (lastPresentation !== "none" && closedTabs !== null) {
+        closedTabs = null;
+        notify();
+      }
+      unsubscribePresentation = presentationValue.subscribe(() => {
+        applyPresentation(presentationValue.get());
+      });
+    },
+    dispose() {
+      disposed = true;
+      fetchGeneration += 1;
+      unsubscribeSse?.();
+      unsubscribeSse = null;
+      unsubscribeReconnect?.();
+      unsubscribeReconnect = null;
+      unsubscribePresentation?.();
+      unsubscribePresentation = null;
+      subscribedPages = null;
+      listeners.clear();
+      setBrowserColumnOpen(surface, false);
+    },
+  };
+
+  return store;
+}
+
+const surfaceBuckets = createServerBucket<ServerBrowserSurfaceStore | null>({
+  key: BROWSER_SURFACE_RETAIN_KEY,
+  create: (server) => (server ? createServerBrowserSurfaceStore(server) : null),
+  dispose: (instance) => instance?.dispose(),
+});
+
+function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T, fallback: T): T {
+  const pages = useOptionalScreenSlots()?.pages ?? null;
+  const store = surfaceBuckets.useActive();
+
+  const subscribeMeta = React.useCallback(
+    (listener: () => void) => {
+      if (store === null) return NOOP_UNSUBSCRIBE;
+      store.ensureStarted();
+      store.syncPresentationSubscription(pages);
+      store.listeners.add(listener);
+      return () => { store.listeners.delete(listener); };
+    },
+    [store, pages],
+  );
+
+  const getSnapshot = React.useCallback(
+    () => (store === null ? fallback : select(store)),
+    [store, select, fallback],
+  );
+
+  return React.useSyncExternalStore(subscribeMeta, getSnapshot, () => fallback);
+}
+
+const selectDriving = (store: ServerBrowserSurfaceStore): boolean => store.driving;
+const selectTabCount = (store: ServerBrowserSurfaceStore): number => store.tabCount;
+const selectClosedTabs = (store: ServerBrowserSurfaceStore): number | null => store.closedTabs;
+
+/** 지금 열려 있는 표면(`PageSlot.presentation` 투영). `pages === null`이거나 닫혀 있으면 null. */
+export function useBrowserSurface(): DesktopBrowserSurface | null {
+  const pages = useOptionalScreenSlots()?.pages ?? null;
+  const activeStore = surfaceBuckets.useActive();
+  const store = pages !== null ? activeStore : null;
+
+  React.useEffect(() => {
+    store?.syncPresentationSubscription(pages);
+  }, [store, pages]);
+
+  const presentation = usePagePresentation(pages, store?.surface ?? null);
+  if (pages === null || store === null) return null;
+  if (presentation === "attached") return store.paneSurface;
+  if (presentation === "detached") return store.windowSurface;
+  return null;
+}
+
+/** 에이전트가 이 Console 의 브라우저를 쓰고 있는가 — 사이드바 버튼의 aurora 신호. */
+export function useBrowserDriving(): boolean {
+  return useServerBrowserMeta(selectDriving, false);
+}
+
+/** 지금 열린 탭 수. 닫힌 뒤에도 마지막 수를 남긴다 — 「다시 열기」 줄이 그 수를 말한다. */
+export function useBrowserTabCount(): number {
+  return useServerBrowserMeta(selectTabCount, 0);
+}
+
+/** 브라우저가 닫혔고 그때 탭이 남아 있었으면 그 수, 아니면 null. 한 번의 닫힘에 한 줄만 서게 한다. */
+export function useBrowserClosedTabs(): number | null {
+  return useServerBrowserMeta(selectClosedTabs, null);
+}
+
+/** 열려 있는 독립 창을 앞으로 부른다. 표면이 없거나 칸이면 아무것도 하지 않고 false. */
+export function focusBrowserWindow(): boolean {
+  const pages = getScreenSlots()?.pages ?? null;
+  const surface = resolveActiveBrowserPageSurface();
+  if (pages === null || surface === null) return false;
+  if (pages.presentation(surface).get() !== "detached") return false;
+  pages.focusWindow(surface);
+  return true;
+}
+
+/** 지구본·링크는 기본 셸 칸을 연다(`detached` 창이면 포커스). `pages === null`이면 열지 않는다. */
+export function openBrowserPane(): void {
+  const pages = getScreenSlots()?.pages ?? null;
+  const surface = resolveActiveBrowserPageSurface();
+  if (pages === null || surface === null) return;
+  const presentation = pages.presentation(surface).get();
+  if (presentation === "detached") {
+    pages.focusWindow(surface);
+    return;
+  }
+  if (presentation === "attached") return;
+  setBrowserColumnOpen(surface, true);
+}
+
+export function closeBrowserSurface(): void {
+  const pages = getScreenSlots()?.pages ?? null;
+  const surface = resolveActiveBrowserPageSurface();
+  if (pages === null || surface === null) return;
+  if (pages.presentation(surface).get() === "detached") {
+    pages.closeWindow(surface);
+    return;
+  }
+  setBrowserColumnOpen(surface, false);
+}
+
+export function toggleBrowserPane(): void {
+  const pages = getScreenSlots()?.pages ?? null;
+  const surface = resolveActiveBrowserPageSurface();
+  if (pages === null || surface === null) return;
+  if (pages.presentation(surface).get() === "none" && isBrowserColumnOpen(surface)) {
+    setBrowserColumnOpen(surface, false);
+    return;
+  }
+  triggerBrowserSurfaceAction(pages, surface, {
+    openColumn: () => setBrowserColumnOpen(surface, true),
+    closeColumn: () => setBrowserColumnOpen(surface, false),
+  });
+}
+
+/**
+ * 좌측 사이드바에서 사령관·지휘관을 골랐을 때 플릿 브라우저를 그 사령관 스페이스로 옮긴다.
+ * 열려 있거나 독립 창이거나 닫혀 있어도 `PageSlot.selectSpace`로 전달한다(닫혀 있으면 다음 열 때 그 스페이스로 연다).
+ */
+export function selectBrowserSpaceForCommodore(commodoreId: string): void {
+  if (!COMMODORE_UUID.test(commodoreId)) return;
+  selectBrowserSpaceForSurface(
+    getScreenSlots()?.pages ?? null,
+    resolveActiveBrowserPageSurface(),
+    commodoreBrowserSpaceId(commodoreId),
+  );
+}
+
+/**
+ * CLI·채팅에서 고른 주소를 브라우저로 연다. 표면을 열고, 링크는 디폴트 스페이스의 새 탭에서 —
+ * 사람이 거기서 보던 빈 탭만 그 자리에서 쓴다(사람이 보던 페이지를 링크 하나가 밀어내지 않게).
+ */
+export async function openBrowserLink(url: string): Promise<void> {
+  openBrowserPane();
+  const server = getActiveServer();
+  if (server === null) return;
+  try {
+    const stateResponse = await server.request(`${endpoint}/state`);
+    const state = stateResponse.ok ? await stateResponse.json() as { activeTabId?: string | null; tabs?: { id: string; url: string; spaceId: string }[] } : null;
+    const active = state?.tabs?.find((tab) => tab.id === state.activeTabId) ?? null;
+    const intoActive = active === null || (active.url === "about:blank" && active.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID);
+    await server.request(`${endpoint}/${intoActive ? "navigate" : "tabs"}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(intoActive ? { url } : { action: "create", url }),
+    });
+  } catch { /* 열리지 않은 링크는 다음 시도에서 다시 연다 */ }
+}

@@ -18,6 +18,14 @@ class FleetMobileModule : Module() {
     View(FleetConsoleView::class) {
       Events("onFleetEvent")
 
+      AsyncFunction("getAppearance") { view: FleetConsoleView ->
+        view.getAppearance()
+      }
+
+      AsyncFunction("setNavigationBarStyle") { view: FleetConsoleView, dark: Boolean ->
+        view.setNavigationBarStyle(dark)
+      }
+
       AsyncFunction("retry") { view: FleetConsoleView ->
         view.retry()
       }
@@ -26,40 +34,16 @@ class FleetMobileModule : Module() {
         view.resume()
       }
 
-      AsyncFunction("dismissLinkError") { view: FleetConsoleView ->
-        view.dismissLinkError()
-      }
-
-      AsyncFunction("submitAccessLink") { view: FleetConsoleView, link: String ->
-        view.submitAccessLink(link)
-      }
-
-      AsyncFunction("connectTo") { view: FleetConsoleView, origin: String ->
-        view.connectTo(origin)
-      }
-
-      AsyncFunction("removeTarget") { view: FleetConsoleView, origin: String ->
-        view.removeTarget(origin)
-      }
-
-      AsyncFunction("renameTarget") { view: FleetConsoleView, origin: String, label: String, promise: Promise ->
-        view.renameTarget(origin, label, promise)
-      }
-
-      AsyncFunction("listTargets") { view: FleetConsoleView ->
-        view.listTargets()
-      }
-
       AsyncFunction("navigateBack") { view: FleetConsoleView, promise: Promise ->
         view.navigateBack(promise)
       }
 
-      AsyncFunction("getAppearance") { view: FleetConsoleView ->
-        view.getAppearance()
+      AsyncFunction("completeScan") { view: FleetConsoleView, requestId: String, accessLink: String? ->
+        view.completeScan(requestId, accessLink)
       }
 
-      AsyncFunction("setNavigationBarStyle") { view: FleetConsoleView, dark: Boolean ->
-        view.setNavigationBarStyle(dark)
+      AsyncFunction("getLocale") { view: FleetConsoleView ->
+        view.getLocale()
       }
     }
   }

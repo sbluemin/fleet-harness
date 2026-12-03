@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REAPER_DRAIN_MAX_MS, consoleLockInstanceState, createConsoleHealthClient, currentConsoleBootSession, isPidAlive, observeConsoleInstance, readProcessStartTime, reproveConsoleInstance, runStopLadder, type ConsoleLockFilePayload } from "@fleet-console/lifecycle";
 import { DESKTOP_PROTOCOL_VERSION } from "@fleet-console/protocol/desktop";
-import { CONSOLE_STOP_DEADLINE_MS, ESCALATION_MARGIN_MS, LOCK_AUTHOR_REPLACED_MARGIN_MS, PROCESS_TABLE_TIMEOUT_MS, describeReplacedLockAuthor } from "@fleet-console/protocol/lifecycle";
+import { CONSOLE_STOP_DEADLINE_MS, CONSOLE_STOP_REQUEST_PATH, CONSOLE_STOP_REQUEST_REVISION, ESCALATION_MARGIN_MS, LOCK_AUTHOR_REPLACED_MARGIN_MS, PROCESS_TABLE_TIMEOUT_MS, describeReplacedLockAuthor } from "@fleet-console/protocol/lifecycle";
 
 import { createDesktopEnvironment } from "../src/environment.js";
 import { SidecarSupervisor, type SidecarClock, type SidecarRuntime } from "../src/sidecar-supervisor.js";
@@ -44,6 +44,10 @@ async function exitedPid(): Promise<number> {
   return child.pid!;
 }
 
+function removeDir(dir: string): void {
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+}
+
 describe("sidecar supervisor", () => {
   const children: ChildProcess[] = [];
   let lockDir = "";
@@ -52,7 +56,6 @@ describe("sidecar supervisor", () => {
     lockFile = path.join(lockDir, "console.lock");
   });
   afterEach(async () => {
-    fs.rmSync(lockDir, { recursive: true, force: true });
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     await Promise.all(children.splice(0).map(async (child) => {
@@ -61,6 +64,7 @@ describe("sidecar supervisor", () => {
       child.kill("SIGKILL");
       await exited;
     }));
+    removeDir(lockDir);
   });
 
   it("waits for a starting matching desktop owner and adopts it only when healthy", async () => {
@@ -169,16 +173,20 @@ describe("sidecar supervisor", () => {
       await expect(instance.startOrAdopt()).rejects.toThrow("console_lock_process_unverified");
       expect(fs.existsSync(reusedLock)).toBe(true);
       expect(sigterms).toBe(0);
-      // 증명된 Console이 SIGTERM 뒤 lock을 남긴 채 죽고 그 pid가 재할당된 경쟁. 재할당된 프로세스는 증명 뒤에 시작하므로 증명 때
-      // 잡은 시작 시각과 다르고(실제 시작 시각보다 60s 이른 값으로 흉내 낸다. ps는 실제로 읽는다), 새 health도 그 pid를 대지
-      // 않는다. 재증명이 실패하므로 사다리는 SIGKILL로 승격하지 않는다.
+      // 증명된 Console이 정지 요청 뒤 lock을 남긴 채 죽고 그 pid가 재할당된 경쟁. 재할당된 프로세스는 증명 뒤에 시작하므로
+      // 증명 때 잡은 시작 시각과 다르고(실제 시작 시각보다 60s 이른 값으로 흉내 낸다. OS 프로세스 표를 실제로 읽는다),
+      // 새 health도 그 pid를 대지 않는다. 재증명이 실패하므로 사다리는 SIGKILL로 승격하지 않는다.
+      // Windows에서 process.kill(pid, "SIGTERM")은 포착 불가능한 TerminateProcess이므로, 실제 Windows 정지 경로와
+      // 동일하게 `request: "delivered"`(초기 SIGTERM 없음)로 재증명·비승격을 검증한다.
       const reused = JSON.parse(lockContents) as ConsoleLockFilePayload;
       const actualStart = await readProcessStartTime(bystander.pid!);
       expect(actualStart).not.toBeNull();
       answer = "other-pid";
       const clock = fastClock();
+      const isWin32 = process.platform === "win32";
+      const signalsSent: NodeJS.Signals[] = [];
       const ended = await runStopLadder({
-        request: "signal",
+        request: isWin32 ? "delivered" : "signal",
         isAlive: () => isPidAlive(bystander.pid!),
         isReleased: () => consoleLockInstanceState(reusedLock, { pid: reused.pid, token: reused.token }) === "released",
         reprove: () => reproveConsoleInstance({
@@ -187,12 +195,17 @@ describe("sidecar supervisor", () => {
           provenStart: actualStart! - 60_000,
           observe: (lock) => observeConsoleInstance({ lock, trusted: true, isHeld: () => consoleLockInstanceState(reusedLock, lock) !== "released", probe: (target, options) => createConsoleHealthClient().probe(target, options) }),
         }),
-        signal: (signal) => process.kill(bystander.pid!, signal),
+        signal: (signal) => { signalsSent.push(signal); process.kill(bystander.pid!, signal); },
         now: clock.now,
         sleep: clock.sleep,
       });
       expect(ended).toBe("unproven");
-      await vi.waitFor(() => expect(sigterms).toBe(1));
+      if (isWin32) {
+        expect(signalsSent).toEqual([]);
+      } else {
+        expect(signalsSent).toEqual(["SIGTERM"]);
+        await vi.waitFor(() => expect(sigterms).toBe(1));
+      }
       expect(bystanderSignal).toBeNull();
       expect(fs.readFileSync(reusedLock, "utf8")).toBe(lockContents);
       // lock 주소가 연결을 거절해도 pid가 살아 있으면 종료 정리 중인 Console일 수 있다 — 그동안 새 Console을 띄우지 않고
@@ -204,7 +217,7 @@ describe("sidecar supervisor", () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(fs.readFileSync(reusedLock, "utf8")).toBe(lockContents);
       expect(resolveRuntime).not.toHaveBeenCalled();
-      expect(sigterms).toBe(1);
+      expect(sigterms).toBe(isWin32 ? 0 : 1);
       expect(bystanderSignal).toBeNull();
       expect(() => process.kill(bystander.pid!, 0)).not.toThrow();
       bystander.kill("SIGKILL");
@@ -215,7 +228,7 @@ describe("sidecar supervisor", () => {
       expect(fs.readFileSync(reusedLock, "utf8")).toBe(lockContents);
     } finally {
       impostor.close();
-      fs.rmSync(dir, { recursive: true, force: true });
+      removeDir(dir);
     }
   }, 15_000);
 
@@ -285,16 +298,26 @@ describe("sidecar supervisor", () => {
     const cliPath = path.join(dir, "console", "dist", "cli.mjs");
     fs.mkdirSync(path.dirname(cliPath), { recursive: true });
     // 기존 정지 계약에 lock 해제 뒤 SDK 자식 수거로 잔존하는 경계를 더한다. pid 생존만으로 승격하면 후자가 죽는다.
+    // POSIX는 SIGTERM 경로를, Windows는 stopRequest 광고와 POST /api/v1/lifecycle/stop(→ delivered) 경로를 실제로 검증한다.
+    const isWin32 = process.platform === "win32";
     fs.writeFileSync(cliPath, `
       import fs from "node:fs"; import http from "node:http";
       let answered = false;
-      process.on("SIGTERM", () => {
-        if (process.env.LOCK_STATE === "released") fs.unlinkSync(process.env.LOCK_FILE);
-      });
+      const onStop = () => {
+        if (process.env.LOCK_STATE === "released") {
+          try { fs.unlinkSync(process.env.LOCK_FILE); } catch {}
+        }
+      };
+      process.on("SIGTERM", onStop);
       const server = http.createServer((request, response) => {
+        if (request.method === "POST" && request.url === ${JSON.stringify(CONSOLE_STOP_REQUEST_PATH)} && request.headers.authorization === "Bearer secret") {
+          onStop();
+          response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ accepted: true, pid: process.pid }));
+          return;
+        }
         if (answered) return;
         answered = true;
-        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, pid: process.pid }));
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, pid: process.pid, stopRequest: ${CONSOLE_STOP_REQUEST_REVISION} }));
       });
       server.listen(0, "127.0.0.1", () => { const port = server.address().port; fs.writeFileSync(process.env.LOCK_FILE, JSON.stringify({ pid: process.pid, host: "127.0.0.1", port, endpoint: "http://127.0.0.1:" + port + "/", startedAt: Date.now(), token: "secret", version: "1.23.0", owner: { kind: "desktop", id: "owner-1", protocolVersion: 1 } }), { mode: 0o600 }); });
     `);
@@ -306,22 +329,29 @@ describe("sidecar supervisor", () => {
       sidecarPid = (JSON.parse(fs.readFileSync(ownLock, "utf8")) as { pid: number }).pid;
       const kill = vi.spyOn(process, "kill");
       await expect(instance.stop()).resolves.toBeUndefined();
-      expect(kill.mock.calls.filter(([, signal]) => signal === "SIGTERM")).toEqual([[sidecarPid, "SIGTERM"]]);
+      const expectedInitialSignals = isWin32 ? [] : [[sidecarPid, "SIGTERM"]];
+      expect(kill.mock.calls.filter(([, signal]) => signal === "SIGTERM")).toEqual(expectedInitialSignals);
       if (lockState === "held") {
         expect(kill).toHaveBeenCalledWith(sidecarPid, "SIGKILL");
         expect(() => process.kill(sidecarPid!, 0)).toThrow();
         expect(fs.existsSync(ownLock)).toBe(true);
       } else {
-        // 정리 예산을 넘겨 살아도 lock을 놓았으면 신호 없이 반환하며, 재차 Quit해도 SIGTERM을 보내지 않는다.
+        // 정리 예산을 넘겨 살아도 lock을 놓았으면 신호 없이 반환하며, 재차 Quit해도 추가 신호를 보내지 않는다.
         await new Promise((resolve) => setTimeout(resolve, 300));
         await instance.stop();
         expect(() => process.kill(sidecarPid!, 0)).not.toThrow();
         expect(fs.existsSync(ownLock)).toBe(false);
-        expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([[sidecarPid, "SIGTERM"]]);
+        expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual(expectedInitialSignals);
       }
     } finally {
-      if (sidecarPid) try { process.kill(sidecarPid, "SIGKILL"); } catch { /* 이미 종료됨 */ }
-      fs.rmSync(dir, { recursive: true, force: true });
+      if (sidecarPid) {
+        try { process.kill(sidecarPid, "SIGKILL"); } catch { /* 이미 종료됨 */ }
+        const deadline = Date.now() + 3_000;
+        while (isPidAlive(sidecarPid) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
+      removeDir(dir);
     }
   }, 15_000);
 });
@@ -332,7 +362,7 @@ const requireFromTest = createRequire(import.meta.url);
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(testsDir, "../../..");
 // Test fixtures of the Console half, shared as files: the agent stand-in runs as CLAUDE_BIN and the ratchet list is read.
-const consoleFixtures = path.resolve(testsDir, "../../fleet-console/tests/fixtures");
+const consoleFixtures = path.resolve(testsDir, "../../fleet-core/tests/fixtures");
 const FAKE_AGENT = path.join(consoleFixtures, "lifecycle-fake-agent.mjs");
 const LIFECYCLE_KNOWN_DEFECTS = JSON.parse(fs.readFileSync(path.join(consoleFixtures, "lifecycle-known-defects.json"), "utf8")) as ReadonlyArray<{ readonly case: string; readonly followup: string; readonly releasedBy: string }>;
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];

@@ -37,69 +37,12 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.322
         version: 0.3.322(@anthropic-ai/sdk@0.112.1(zod@4.4.1))(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
-      '@clack/prompts':
-        specifier: 1.4.0
-        version: 1.4.0
-      '@fleet-console/agent-runtime':
-        specifier: workspace:*
-        version: link:foundation/agent-runtime
-      '@fleet-console/ai-gateway':
-        specifier: workspace:*
-        version: link:features/ai-gateway/runtime
-      '@fleet-console/approval':
-        specifier: workspace:*
-        version: link:foundation/approval
-      '@fleet-console/font-picker':
-        specifier: workspace:*
-        version: link:foundation/font-picker
-      '@fleet-console/i18n':
-        specifier: workspace:*
-        version: link:foundation/i18n
-      '@fleet-console/infra':
-        specifier: workspace:*
-        version: link:foundation/infra
-      '@fleet-console/lifecycle':
-        specifier: workspace:*
-        version: link:foundation/lifecycle
-      '@fleet-console/link':
-        specifier: workspace:*
-        version: link:foundation/link
-      '@fleet-console/markdown':
-        specifier: workspace:*
-        version: link:foundation/markdown
-      '@fleet-console/process':
-        specifier: workspace:*
-        version: link:foundation/process
-      '@fleet-console/ui':
-        specifier: workspace:*
-        version: link:foundation/ui
-      '@fleet-console/updates':
-        specifier: workspace:*
-        version: link:features/updates
       '@modelcontextprotocol/sdk':
         specifier: 1.30.0
         version: 1.30.0(zod@4.4.1)
       '@vscode/ripgrep':
         specifier: 1.18.0
         version: 1.18.0
-      '@xterm/addon-fit':
-        specifier: 0.12.0-beta.299
-        version: 0.12.0-beta.299(@xterm/xterm@6.1.0-beta.302)
-      '@xterm/addon-search':
-        specifier: 0.17.0-beta.299
-        version: 0.17.0-beta.299(@xterm/xterm@6.1.0-beta.302)
-      '@xterm/addon-unicode11':
-        specifier: 0.10.0-beta.299
-        version: 0.10.0-beta.299(@xterm/xterm@6.1.0-beta.302)
-      '@xterm/addon-web-links':
-        specifier: 0.13.0-beta.301
-        version: 0.13.0-beta.301(@xterm/xterm@6.1.0-beta.302)
-      '@xterm/addon-webgl':
-        specifier: 0.20.0-beta.298
-        version: 0.20.0-beta.298(@xterm/xterm@6.1.0-beta.302)
-      '@xterm/xterm':
-        specifier: 6.1.0-beta.302
-        version: 6.1.0-beta.302
       fflate:
         specifier: 0.8.2
         version: 0.8.2
@@ -112,30 +55,76 @@ importers:
       node-pty:
         specifier: ^1.0.0
         version: 1.1.0
-      pretendard:
-        specifier: ^1.3.9
-        version: 1.3.9
-      qrcode-generator:
-        specifier: 2.0.4
-        version: 2.0.4
-      react:
-        specifier: ^19.0.0
-        version: 19.2.7
-      react-dom:
-        specifier: ^19.0.0
-        version: 19.2.7(react@19.2.7)
-      react-router-dom:
-        specifier: ^7.17.0
-        version: 7.17.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       selfsigned:
         specifier: ^5.5.0
         version: 5.5.0
       tar:
         specifier: 7.5.22
         version: 7.5.22
-      three:
-        specifier: 0.187.0
-        version: 0.187.0
+      tldts:
+        specifier: 7.0.30
+        version: 7.0.30
+      ws:
+        specifier: ^8.18.0
+        version: 8.21.0
+    devDependencies:
+      '@fleet-console/core':
+        specifier: workspace:*
+        version: link:../fleet-core
+      '@fleet-console/web':
+        specifier: workspace:*
+        version: link:../fleet-web
+
+  runtime/fleet-core:
+    dependencies:
+      '@anthropic-ai/claude-agent-sdk':
+        specifier: 0.3.322
+        version: 0.3.322(@anthropic-ai/sdk@0.112.1(zod@4.4.1))(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
+      '@clack/prompts':
+        specifier: 1.4.0
+        version: 1.4.0
+      '@fleet-console/agent-runtime':
+        specifier: workspace:*
+        version: link:foundation/agent-runtime
+      '@fleet-console/ai-gateway':
+        specifier: workspace:*
+        version: link:features/ai-gateway/runtime
+      '@fleet-console/approval':
+        specifier: workspace:*
+        version: link:foundation/approval
+      '@fleet-console/infra':
+        specifier: workspace:*
+        version: link:foundation/infra
+      '@fleet-console/process':
+        specifier: workspace:*
+        version: link:foundation/process
+      '@fleet-console/updates':
+        specifier: workspace:*
+        version: link:features/updates
+      '@modelcontextprotocol/sdk':
+        specifier: 1.30.0
+        version: 1.30.0(zod@4.4.1)
+      '@vscode/ripgrep':
+        specifier: 1.18.0
+        version: 1.18.0
+      fflate:
+        specifier: 0.8.2
+        version: 0.8.2
+      font-list:
+        specifier: ^2.1.0
+        version: 2.1.0
+      koffi:
+        specifier: 3.3.2
+        version: 3.3.2
+      node-pty:
+        specifier: ^1.0.0
+        version: 1.1.0
+      selfsigned:
+        specifier: ^5.5.0
+        version: 5.5.0
+      tar:
+        specifier: 7.5.22
+        version: 7.5.22
       tldts:
         specifier: 7.0.30
         version: 7.0.30
@@ -149,63 +138,24 @@ importers:
         specifier: ^4.4.1
         version: 4.4.1
     devDependencies:
+      '@fleet-console/lifecycle':
+        specifier: workspace:*
+        version: link:../fleet-protocol/foundation/lifecycle
+      '@fleet-console/openui':
+        specifier: workspace:*
+        version: link:../fleet-openui
       '@fleet-console/protocol':
         specifier: workspace:*
-        version: link:protocol
-      '@fontsource-variable/cascadia-code':
-        specifier: ^5.2.2
-        version: 5.2.2
-      '@fontsource-variable/fira-code':
-        specifier: ^5.2.7
-        version: 5.2.7
-      '@fontsource-variable/jetbrains-mono':
-        specifier: ^5.2.8
-        version: 5.2.8
-      '@fontsource-variable/manrope':
-        specifier: ^5.2.8
-        version: 5.2.8
-      '@fontsource-variable/source-code-pro':
-        specifier: ^5.2.7
-        version: 5.2.7
-      '@fontsource/nanum-gothic-coding':
-        specifier: ^5.3.0
-        version: 5.3.0
-      '@openuidev/lang-core':
-        specifier: 1.0.1
-        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
-      '@openuidev/react-lang':
-        specifier: 1.0.1
-        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(zod@4.4.1)
+        version: link:../fleet-protocol
       '@types/node':
         specifier: ^24.10.0
         version: 24.12.2
-      '@types/react':
-        specifier: ^19.0.0
-        version: 19.2.17
-      '@types/react-dom':
-        specifier: ^19.0.0
-        version: 19.2.3(@types/react@19.2.17)
-      '@types/three':
-        specifier: 0.187.0
-        version: 0.187.0
       '@types/ws':
         specifier: ^8.5.12
         version: 8.18.1
-      '@vitejs/plugin-react':
-        specifier: ^5.0.0
-        version: 5.2.0(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
-      dompurify:
-        specifier: ^3.2.7
-        version: 3.4.2
-      highlight.js:
-        specifier: ^11.11.1
-        version: 11.11.1
       marked:
         specifier: ^16.4.1
         version: 16.4.2
-      mermaid:
-        specifier: ^11.12.1
-        version: 11.14.0
       tsup:
         specifier: ^8.5.0
         version: 8.5.1(jiti@2.7.0)(postcss@8.5.26)(tsx@4.21.0)(typescript@6.0.3)(yaml@2.8.3)
@@ -215,14 +165,11 @@ importers:
       typescript:
         specifier: ^6.0.2
         version: 6.0.3
-      vite:
-        specifier: ^7.2.7
-        version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
       vitest:
         specifier: ^4.0.13
-        version: 4.1.5(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
+        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
 
-  runtime/fleet-console/features/ai-gateway/runtime:
+  runtime/fleet-core/features/ai-gateway/runtime:
     dependencies:
       '@fleet-console/agent-runtime':
         specifier: workspace:*
@@ -230,6 +177,9 @@ importers:
       '@fleet-console/infra':
         specifier: workspace:*
         version: link:../../../foundation/infra
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../../../../fleet-protocol
       zod:
         specifier: ^4.3.6
         version: 4.4.1
@@ -247,9 +197,22 @@ importers:
         specifier: ^4.0.13
         version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
 
-  runtime/fleet-console/features/updates: {}
+  runtime/fleet-core/features/updates:
+    dependencies:
+      '@fleet-console/infra':
+        specifier: workspace:*
+        version: link:../../foundation/infra
+      '@fleet-console/lifecycle':
+        specifier: workspace:*
+        version: link:../../../fleet-protocol/foundation/lifecycle
+      '@fleet-console/process':
+        specifier: workspace:*
+        version: link:../../foundation/process
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../../../fleet-protocol
 
-  runtime/fleet-console/foundation/agent-runtime:
+  runtime/fleet-core/foundation/agent-runtime:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.322
@@ -280,7 +243,11 @@ importers:
         specifier: ^4.3.6
         version: 4.4.1
 
-  runtime/fleet-console/foundation/approval:
+  runtime/fleet-core/foundation/approval:
+    dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../../../fleet-protocol
     devDependencies:
       '@types/node':
         specifier: ^24.10.0
@@ -289,7 +256,359 @@ importers:
         specifier: ^6.0.2
         version: 6.0.3
 
-  runtime/fleet-console/foundation/font-picker:
+  runtime/fleet-core/foundation/infra:
+    dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../../../fleet-protocol
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
+      tsup:
+        specifier: ^8.5.0
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.26)(tsx@4.21.0)(typescript@6.0.3)(yaml@2.8.3)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+      vitest:
+        specifier: ^4.0.13
+        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
+
+  runtime/fleet-core/foundation/process:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
+      tsup:
+        specifier: ^8.5.0
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.26)(tsx@4.21.0)(typescript@6.0.3)(yaml@2.8.3)
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+      vitest:
+        specifier: ^4.0.13
+        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
+
+  runtime/fleet-desktop:
+    devDependencies:
+      '@dotobokuri/fleet-console':
+        specifier: workspace:*
+        version: link:../fleet-console
+      '@electron/asar':
+        specifier: 3.4.1
+        version: 3.4.1
+      '@electron/fuses':
+        specifier: 2.1.3
+        version: 2.1.3
+      '@fleet-console/lifecycle':
+        specifier: workspace:*
+        version: link:../fleet-protocol/foundation/lifecycle
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../fleet-protocol
+      '@fleet-console/screen':
+        specifier: workspace:*
+        version: link:../fleet-screen
+      '@fleet-console/ui':
+        specifier: workspace:*
+        version: link:../fleet-screen/foundation/ui
+      '@fontsource-variable/cascadia-code':
+        specifier: ^5.2.2
+        version: 5.2.2
+      '@fontsource-variable/fira-code':
+        specifier: ^5.2.7
+        version: 5.2.7
+      '@fontsource-variable/jetbrains-mono':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource-variable/manrope':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource-variable/source-code-pro':
+        specifier: ^5.2.7
+        version: 5.2.7
+      '@fontsource/nanum-gothic-coding':
+        specifier: ^5.3.0
+        version: 5.3.0
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.2.3(@types/react@19.2.17)
+      '@types/ws':
+        specifier: ^8.5.12
+        version: 8.18.1
+      '@vitejs/plugin-react':
+        specifier: ^5.0.0
+        version: 5.2.0(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
+      electron:
+        specifier: 43.1.0
+        version: 43.1.0
+      electron-builder:
+        specifier: 26.15.3
+        version: 26.15.3(electron-builder-squirrel-windows@26.15.3)
+      electron-updater:
+        specifier: 6.6.2
+        version: 6.6.2
+      jsdom:
+        specifier: ^29.1.1
+        version: 29.1.1(@noble/hashes@2.2.0)
+      pretendard:
+        specifier: ^1.3.9
+        version: 1.3.9
+      react:
+        specifier: 19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: 19.2.7
+        version: 19.2.7(react@19.2.7)
+      tldts:
+        specifier: 7.0.30
+        version: 7.0.30
+      tsup:
+        specifier: 8.5.1
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.26)(tsx@4.21.0)(typescript@6.0.2)(yaml@2.8.3)
+      typescript:
+        specifier: 6.0.2
+        version: 6.0.2
+      vite:
+        specifier: ^7.2.7
+        version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
+      vitest:
+        specifier: 4.1.10
+        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
+      ws:
+        specifier: ^8.18.0
+        version: 8.21.0
+
+  runtime/fleet-mobile:
+    dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../fleet-protocol
+      '@fleet-console/screen':
+        specifier: workspace:*
+        version: link:../fleet-screen
+      expo:
+        specifier: 57.0.11
+        version: 57.0.11(@babel/core@7.29.7)(@expo/dom-webview@57.0.1)(react-dom@19.2.7(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)(typescript@6.0.3)
+      expo-build-properties:
+        specifier: 57.0.9
+        version: 57.0.9(expo@57.0.11)
+      expo-camera:
+        specifier: ~57.0.3
+        version: 57.0.3(@types/emscripten@1.41.5)(expo@57.0.11)(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
+      expo-modules-core:
+        specifier: 57.0.10
+        version: 57.0.10(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
+      react:
+        specifier: 19.2.8
+        version: 19.2.8
+      react-native:
+        specifier: 0.86.2
+        version: 0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8)
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.17
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^7.2.7
+        version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
+      vitest:
+        specifier: 4.0.18
+        version: 4.0.18(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
+
+  runtime/fleet-openui:
+    dependencies:
+      '@openuidev/lang-core':
+        specifier: 1.0.1
+        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
+      marked:
+        specifier: ^16.4.1
+        version: 16.4.2
+      zod:
+        specifier: ^4.4.1
+        version: 4.4.1
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
+  runtime/fleet-protocol:
+    dependencies:
+      '@fleet-console/i18n':
+        specifier: workspace:*
+        version: link:foundation/i18n
+      '@fleet-console/link':
+        specifier: workspace:*
+        version: link:foundation/link
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
+  runtime/fleet-protocol/foundation/i18n:
+    devDependencies:
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
+  runtime/fleet-protocol/foundation/lifecycle:
+    dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../..
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
+  runtime/fleet-protocol/foundation/link:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+
+  runtime/fleet-screen:
+    dependencies:
+      '@fleet-console/font-picker':
+        specifier: workspace:*
+        version: link:foundation/font-picker
+      '@fleet-console/i18n':
+        specifier: workspace:*
+        version: link:../fleet-protocol/foundation/i18n
+      '@fleet-console/link':
+        specifier: workspace:*
+        version: link:../fleet-protocol/foundation/link
+      '@fleet-console/markdown':
+        specifier: workspace:*
+        version: link:foundation/markdown
+      '@fleet-console/openui':
+        specifier: workspace:*
+        version: link:../fleet-openui
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../fleet-protocol
+      '@fleet-console/ui':
+        specifier: workspace:*
+        version: link:foundation/ui
+      '@fontsource-variable/cascadia-code':
+        specifier: ^5.2.2
+        version: 5.2.2
+      '@fontsource-variable/fira-code':
+        specifier: ^5.2.7
+        version: 5.2.7
+      '@fontsource-variable/jetbrains-mono':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource-variable/manrope':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource-variable/source-code-pro':
+        specifier: ^5.2.7
+        version: 5.2.7
+      '@fontsource/nanum-gothic-coding':
+        specifier: ^5.3.0
+        version: 5.3.0
+      '@openuidev/lang-core':
+        specifier: 1.0.1
+        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
+      '@openuidev/react-lang':
+        specifier: 1.0.1
+        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(zod@4.4.1)
+      '@xterm/addon-fit':
+        specifier: 0.12.0-beta.299
+        version: 0.12.0-beta.299(@xterm/xterm@6.1.0-beta.302)
+      '@xterm/addon-search':
+        specifier: 0.17.0-beta.299
+        version: 0.17.0-beta.299(@xterm/xterm@6.1.0-beta.302)
+      '@xterm/addon-unicode11':
+        specifier: 0.10.0-beta.299
+        version: 0.10.0-beta.299(@xterm/xterm@6.1.0-beta.302)
+      '@xterm/addon-web-links':
+        specifier: 0.13.0-beta.301
+        version: 0.13.0-beta.301(@xterm/xterm@6.1.0-beta.302)
+      '@xterm/addon-webgl':
+        specifier: 0.20.0-beta.298
+        version: 0.20.0-beta.298(@xterm/xterm@6.1.0-beta.302)
+      '@xterm/xterm':
+        specifier: 6.1.0-beta.302
+        version: 6.1.0-beta.302
+      dompurify:
+        specifier: ^3.2.7
+        version: 3.4.2
+      highlight.js:
+        specifier: ^11.11.1
+        version: 11.11.1
+      marked:
+        specifier: ^16.4.1
+        version: 16.4.2
+      mermaid:
+        specifier: ^11.12.1
+        version: 11.14.0
+      pretendard:
+        specifier: ^1.3.9
+        version: 1.3.9
+      qrcode-generator:
+        specifier: 2.0.4
+        version: 2.0.4
+      react:
+        specifier: 19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: 19.2.7
+        version: 19.2.7(react@19.2.7)
+      react-router-dom:
+        specifier: ^7.17.0
+        version: 7.17.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      three:
+        specifier: 0.187.0
+        version: 0.187.0
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.0
+        version: 24.12.2
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.2.3(@types/react@19.2.17)
+      '@types/three':
+        specifier: 0.187.0
+        version: 0.187.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.3
+      vite:
+        specifier: ^7.2.7
+        version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
+      vitest:
+        specifier: ^4.0.13
+        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
+
+  runtime/fleet-screen/foundation/font-picker:
+    dependencies:
+      '@fleet-console/protocol':
+        specifier: workspace:*
+        version: link:../../../fleet-protocol
     devDependencies:
       '@types/node':
         specifier: ^24.10.0
@@ -310,57 +629,14 @@ importers:
         specifier: ^6.0.2
         version: 6.0.3
 
-  runtime/fleet-console/foundation/i18n:
-    devDependencies:
-      typescript:
-        specifier: ^6.0.2
-        version: 6.0.3
-
-  runtime/fleet-console/foundation/infra:
-    devDependencies:
-      '@types/node':
-        specifier: ^24.10.0
-        version: 24.12.2
-      tsup:
-        specifier: ^8.5.0
-        version: 8.5.1(jiti@2.7.0)(postcss@8.5.26)(tsx@4.21.0)(typescript@6.0.3)(yaml@2.8.3)
-      typescript:
-        specifier: ^6.0.2
-        version: 6.0.3
-      vitest:
-        specifier: ^4.0.13
-        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
-
-  runtime/fleet-console/foundation/lifecycle:
+  runtime/fleet-screen/foundation/markdown:
     dependencies:
-      '@fleet-console/protocol':
+      '@fleet-console/openui':
         specifier: workspace:*
-        version: link:../../protocol
-    devDependencies:
-      '@types/node':
-        specifier: ^24.10.0
-        version: 24.12.2
-      typescript:
-        specifier: ^6.0.2
-        version: 6.0.3
-
-  runtime/fleet-console/foundation/link:
-    devDependencies:
-      '@types/node':
-        specifier: ^24.10.0
-        version: 24.12.2
-      typescript:
-        specifier: ^6.0.2
-        version: 6.0.3
-
-  runtime/fleet-console/foundation/markdown:
-    dependencies:
+        version: link:../../../fleet-openui
       '@fleet-console/ui':
         specifier: workspace:*
         version: link:../ui
-      '@openuidev/lang-core':
-        specifier: 1.0.1
-        version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(zod@4.4.1)
       '@openuidev/react-lang':
         specifier: 1.0.1
         version: 1.0.1(@modelcontextprotocol/sdk@1.30.0(zod@4.4.1))(react-dom@19.2.7(react@19.2.8))(react@19.2.8)(zod@4.4.1)
@@ -399,22 +675,7 @@ importers:
         specifier: ^6.0.2
         version: 6.0.3
 
-  runtime/fleet-console/foundation/process:
-    devDependencies:
-      '@types/node':
-        specifier: ^24.10.0
-        version: 24.12.2
-      tsup:
-        specifier: ^8.5.0
-        version: 8.5.1(jiti@2.7.0)(postcss@8.5.26)(tsx@4.21.0)(typescript@6.0.3)(yaml@2.8.3)
-      typescript:
-        specifier: ^6.0.2
-        version: 6.0.3
-      vitest:
-        specifier: ^4.0.13
-        version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
-
-  runtime/fleet-console/foundation/ui:
+  runtime/fleet-screen/foundation/ui:
     dependencies:
       react:
         specifier: ^19.0.0
@@ -433,108 +694,39 @@ importers:
         specifier: ^6.0.2
         version: 6.0.3
 
-  runtime/fleet-console/protocol:
+  runtime/fleet-web:
+    dependencies:
+      '@fleet-console/screen':
+        specifier: workspace:*
+        version: link:../fleet-screen
+      react:
+        specifier: 19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: 19.2.7
+        version: 19.2.7(react@19.2.7)
     devDependencies:
       '@types/node':
         specifier: ^24.10.0
         version: 24.12.2
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.2.3(@types/react@19.2.17)
+      '@vitejs/plugin-react':
+        specifier: ^5.0.0
+        version: 5.2.0(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
       typescript:
         specifier: ^6.0.2
         version: 6.0.3
-
-  runtime/fleet-desktop:
-    devDependencies:
-      '@dotobokuri/fleet-console':
-        specifier: workspace:*
-        version: link:../fleet-console
-      '@electron/asar':
-        specifier: 3.4.1
-        version: 3.4.1
-      '@electron/fuses':
-        specifier: 2.1.3
-        version: 2.1.3
-      '@fleet-console/lifecycle':
-        specifier: workspace:*
-        version: link:../fleet-console/foundation/lifecycle
-      '@fleet-console/process':
-        specifier: workspace:*
-        version: link:../fleet-console/foundation/process
-      '@fleet-console/protocol':
-        specifier: workspace:*
-        version: link:../fleet-console/protocol
-      '@fontsource-variable/cascadia-code':
-        specifier: ^5.2.2
-        version: 5.2.2
-      '@fontsource-variable/fira-code':
-        specifier: ^5.2.7
-        version: 5.2.7
-      '@fontsource-variable/jetbrains-mono':
-        specifier: ^5.2.8
-        version: 5.2.8
-      '@fontsource-variable/manrope':
-        specifier: ^5.2.8
-        version: 5.2.8
-      '@fontsource-variable/source-code-pro':
-        specifier: ^5.2.7
-        version: 5.2.7
-      '@fontsource/nanum-gothic-coding':
-        specifier: ^5.3.0
-        version: 5.3.0
-      electron:
-        specifier: 43.1.0
-        version: 43.1.0
-      electron-builder:
-        specifier: 26.15.3
-        version: 26.15.3(electron-builder-squirrel-windows@26.15.3)
-      electron-updater:
-        specifier: 6.6.2
-        version: 6.6.2
-      pretendard:
-        specifier: ^1.3.9
-        version: 1.3.9
-      tldts:
-        specifier: 7.0.30
-        version: 7.0.30
-      tsup:
-        specifier: 8.5.1
-        version: 8.5.1(jiti@2.7.0)(postcss@8.5.26)(tsx@4.21.0)(typescript@6.0.2)(yaml@2.8.3)
-      typescript:
-        specifier: 6.0.2
-        version: 6.0.2
+      vite:
+        specifier: ^7.2.7
+        version: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
       vitest:
         specifier: 4.1.10
         version: 4.1.10(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
-
-  runtime/fleet-mobile:
-    dependencies:
-      expo:
-        specifier: 57.0.11
-        version: 57.0.11(@babel/core@7.29.7)(@expo/dom-webview@57.0.1)(react-dom@19.2.7(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)(typescript@6.0.3)
-      expo-build-properties:
-        specifier: 57.0.9
-        version: 57.0.9(expo@57.0.11)
-      expo-camera:
-        specifier: ~57.0.3
-        version: 57.0.3(@types/emscripten@1.41.5)(expo@57.0.11)(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
-      expo-modules-core:
-        specifier: 57.0.10
-        version: 57.0.10(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)
-      react:
-        specifier: 19.2.8
-        version: 19.2.8
-      react-native:
-        specifier: 0.86.2
-        version: 0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8)
-    devDependencies:
-      '@types/react':
-        specifier: ^19.2.7
-        version: 19.2.17
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-      vitest:
-        specifier: 4.0.18
-        version: 4.0.18(@types/node@24.12.2)(jiti@2.7.0)(jsdom@29.1.1(@noble/hashes@2.2.0))(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
 
 packages:
 
@@ -2221,9 +2413,6 @@ packages:
   '@vitest/expect@4.1.10':
     resolution: {integrity: sha512-YsCn+qAk1GWjQOWFEsEcL2gNQ0zmVmQu3T03qP6UyjhtmdtwtbuI+DASn/7iQB3HGTXkdBwGddzxPlmiql5vlA==}
 
-  '@vitest/expect@4.1.5':
-    resolution: {integrity: sha512-PWBaRY5JoKuRnHlUHfpV/KohFylaDZTupcXN1H9vYryNLOnitSw60Mw9IAE2r67NbwwzBw/Cc/8q9BK3kIX8Kw==}
-
   '@vitest/mocker@4.0.18':
     resolution: {integrity: sha512-HhVd0MDnzzsgevnOWCBj5Otnzobjy5wLBe4EdeeFGv8luMsGcYqDuFRMcttKWZA5vVO8RFjexVovXvAM4JoJDQ==}
     peerDependencies:
@@ -2246,25 +2435,11 @@ packages:
       vite:
         optional: true
 
-  '@vitest/mocker@4.1.5':
-    resolution: {integrity: sha512-/x2EmFC4mT4NNzqvC3fmesuV97w5FC903KPmey4gsnJiMQ3Be1IlDKVaDaG8iqaLFHqJ2FVEkxZk5VmeLjIItw==}
-    peerDependencies:
-      msw: ^2.4.9
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
-    peerDependenciesMeta:
-      msw:
-        optional: true
-      vite:
-        optional: true
-
   '@vitest/pretty-format@4.0.18':
     resolution: {integrity: sha512-P24GK3GulZWC5tz87ux0m8OADrQIUVDPIjjj65vBXYG17ZeU3qD7r+MNZ1RNv4l8CGU2vtTRqixrOi9fYk/yKw==}
 
   '@vitest/pretty-format@4.1.10':
     resolution: {integrity: sha512-W1HsjSH4MXQ9YfmmhLAoIYf1HRfekQCGngeIgcei6MP5QQGWUe0gkopdZQaVCFO+JDJMrAJGwa5pRpNpvy4P8Q==}
-
-  '@vitest/pretty-format@4.1.5':
-    resolution: {integrity: sha512-7I3q6l5qr03dVfMX2wCo9FxwSJbPdwKjy2uu/YPpU3wfHvIL4QHwVRp57OfGrDFeUJ8/8QdfBKIV12FTtLn00g==}
 
   '@vitest/runner@4.0.18':
     resolution: {integrity: sha512-rpk9y12PGa22Jg6g5M3UVVnTS7+zycIGk9ZNGN+m6tZHKQb7jrP7/77WfZy13Y/EUDd52NDsLRQhYKtv7XfPQw==}
@@ -2272,17 +2447,11 @@ packages:
   '@vitest/runner@4.1.10':
     resolution: {integrity: sha512-IKI6kpIH+LmpROplyLwBBaCfMgOZOMsygVa6BARD6ahA04VRuJSa6OaVG7kRvSEMD870Vd91rSSw0eegtWyLGg==}
 
-  '@vitest/runner@4.1.5':
-    resolution: {integrity: sha512-2D+o7Pr82IEO46YPpoA/YU0neeyr6FTerQb5Ro7BUnBuv6NQtT/kmVnczngiMEBhzgqz2UZYl5gArejsyERDSQ==}
-
   '@vitest/snapshot@4.0.18':
     resolution: {integrity: sha512-PCiV0rcl7jKQjbgYqjtakly6T1uwv/5BQ9SwBLekVg/EaYeQFPiXcgrC2Y7vDMA8dM1SUEAEV82kgSQIlXNMvA==}
 
   '@vitest/snapshot@4.1.10':
     resolution: {integrity: sha512-xRkfOT1qpTAi/Ti4Y1LtfRc3kEuqxGw59eN2jN9pRWMtS/XDevekhcFSqvQqjUNGksfjMJu3Y+oJ+4Ypn2OaJw==}
-
-  '@vitest/snapshot@4.1.5':
-    resolution: {integrity: sha512-zypXEt4KH/XgKGPUz4eC2AvErYx0My5hfL8oDb1HzGFpEk1P62bxSohdyOmvz+d9UJwanI68MKwr2EquOaOgMQ==}
 
   '@vitest/spy@4.0.18':
     resolution: {integrity: sha512-cbQt3PTSD7P2OARdVW3qWER5EGq7PHlvE+QfzSC0lbwO+xnt7+XH06ZzFjFRgzUX//JmpxrCu92VdwvEPlWSNw==}
@@ -2290,17 +2459,11 @@ packages:
   '@vitest/spy@4.1.10':
     resolution: {integrity: sha512-PLf/Ugvoq5wO/b4rwYCR1h2PSIdXz7wnkQFMiUpLdtM7l6pqVFcQIBEHyT1+l+cj7mNwAfZHzqXqDyjvOuwbDw==}
 
-  '@vitest/spy@4.1.5':
-    resolution: {integrity: sha512-2lNOsh6+R2Idnf1TCZqSwYlKN2E/iDlD8sgU59kYVl+OMDmvldO1VDk39smRfpUNwYpNRVn3w4YfuC7KfbBnkQ==}
-
   '@vitest/utils@4.0.18':
     resolution: {integrity: sha512-msMRKLMVLWygpK3u2Hybgi4MNjcYJvwTb0Ru09+fOyCXIgT5raYP041DRRdiJiI3k/2U6SEbAETB3YtBrUkCFA==}
 
   '@vitest/utils@4.1.10':
     resolution: {integrity: sha512-fy9am/HWxbaGt/Sawrp90vt6Y6jQwf1RX77cz3uwoJwJVMli/e1IEwRPnMNJ7vKfPTwo0diXifkpPvwH9v7nGA==}
-
-  '@vitest/utils@4.1.5':
-    resolution: {integrity: sha512-76wdkrmfXfqGjueGgnb45ITPyUi1ycZ4IHgC2bhPDUfWHklY/q3MdLOAB+TF1e6xfl8NxNY0ZYaPCFNWSsw3Ug==}
 
   '@vscode/ripgrep-darwin-arm64@1.18.0':
     resolution: {integrity: sha512-r3ktHSvbFycQNF6sl7sNDPocpsI7J+mEzh1IaZFkY0spm3k2Z9t8hPAeOK7+p0l6p6/swkQC14XWX01low+94Q==}
@@ -4344,11 +4507,6 @@ packages:
   mz@2.7.0:
     resolution: {integrity: sha512-z81GNO7nnYMEhrGh9LeymoE4+Yr0Wn5McHIZMK5cfQCl+NDX08sCZgUc9/6MHni9IWuFLm1Z3HTCXu2z9fN62Q==}
 
-  nanoid@3.3.11:
-    resolution: {integrity: sha512-N8SpfPUnUp1bK+PMYW8qSWdl9U+wwNWI4QKxOYDy9JAro3WMX7p2OeVRF9v+347pnakNevPmiHhNmZ2HbFA76w==}
-    engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
-    hasBin: true
-
   nanoid@3.3.18:
     resolution: {integrity: sha512-DTg4MJbGMWkfi6VZFdNt2/caMbQy4Ou+Op/hJQvGEWcnVfoA1QA+xzRKAzw9jD6+GVOOeYr/mIcuDSdug6F6+w==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
@@ -4583,10 +4741,6 @@ packages:
         optional: true
       yaml:
         optional: true
-
-  postcss@8.5.12:
-    resolution: {integrity: sha512-W62t/Se6rA0Az3DfCL0AqJwXuKwBeYg6nOaIgzP+xZ7N5BFCI7DYi1qs6ygUYT6rvfi6t9k65UMLJC+PHZpDAA==}
-    engines: {node: ^10 || ^12 || >=14}
 
   postcss@8.5.26:
     resolution: {integrity: sha512-u82N74LFzG8ca+dD8puPnplTXoGH4fTPpVGuIbt36G3qvNlkvfD0lEAZSxaly3KX8TS/L1A1gsCEmvKmBcVbkQ==}
@@ -5470,47 +5624,6 @@ packages:
       jsdom:
         optional: true
 
-  vitest@4.1.5:
-    resolution: {integrity: sha512-9Xx1v3/ih3m9hN+SbfkUyy0JAs72ap3r7joc87XL6jwF0jGg6mFBvQ1SrwaX+h8BlkX6Hz9shdd1uo6AF+ZGpg==}
-    engines: {node: ^20.0.0 || ^22.0.0 || >=24.0.0}
-    hasBin: true
-    peerDependencies:
-      '@edge-runtime/vm': '*'
-      '@opentelemetry/api': ^1.9.0
-      '@types/node': ^20.0.0 || ^22.0.0 || >=24.0.0
-      '@vitest/browser-playwright': 4.1.5
-      '@vitest/browser-preview': 4.1.5
-      '@vitest/browser-webdriverio': 4.1.5
-      '@vitest/coverage-istanbul': 4.1.5
-      '@vitest/coverage-v8': 4.1.5
-      '@vitest/ui': 4.1.5
-      happy-dom: '*'
-      jsdom: '*'
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
-    peerDependenciesMeta:
-      '@edge-runtime/vm':
-        optional: true
-      '@opentelemetry/api':
-        optional: true
-      '@types/node':
-        optional: true
-      '@vitest/browser-playwright':
-        optional: true
-      '@vitest/browser-preview':
-        optional: true
-      '@vitest/browser-webdriverio':
-        optional: true
-      '@vitest/coverage-istanbul':
-        optional: true
-      '@vitest/coverage-v8':
-        optional: true
-      '@vitest/ui':
-        optional: true
-      happy-dom:
-        optional: true
-      jsdom:
-        optional: true
-
   vlq@1.0.1:
     resolution: {integrity: sha512-gQpnTgkubC6hQgdIcRdYGDSDc+SaujOdyesZQMv6JlfQee/9Mp0Qhnys6WxDWvQnL5WZdT7o2Ul187aSt0Rq+w==}
 
@@ -5756,7 +5869,6 @@ snapshots:
       '@csstools/css-color-parser': 4.1.0(@csstools/css-parser-algorithms@4.0.0(@csstools/css-tokenizer@4.0.0))(@csstools/css-tokenizer@4.0.0)
       '@csstools/css-parser-algorithms': 4.0.0(@csstools/css-tokenizer@4.0.0)
       '@csstools/css-tokenizer': 4.0.0
-    optional: true
 
   '@asamuzakjp/dom-selector@7.1.1':
     dependencies:
@@ -5765,13 +5877,10 @@ snapshots:
       bidi-js: 1.0.3
       css-tree: 3.2.1
       is-potential-custom-element-name: 1.0.1
-    optional: true
 
-  '@asamuzakjp/generational-cache@1.0.1':
-    optional: true
+  '@asamuzakjp/generational-cache@1.0.1': {}
 
-  '@asamuzakjp/nwsapi@2.3.9':
-    optional: true
+  '@asamuzakjp/nwsapi@2.3.9': {}
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -6242,7 +6351,6 @@ snapshots:
   '@bramus/specificity@2.4.2':
     dependencies:
       css-tree: 3.2.1
-    optional: true
 
   '@cacheable/memory@2.2.0':
     dependencies:
@@ -6283,14 +6391,12 @@ snapshots:
       fast-wrap-ansi: 0.2.2
       sisteransi: 1.0.5
 
-  '@csstools/color-helpers@6.0.2':
-    optional: true
+  '@csstools/color-helpers@6.0.2': {}
 
   '@csstools/css-calc@3.2.0(@csstools/css-parser-algorithms@4.0.0(@csstools/css-tokenizer@4.0.0))(@csstools/css-tokenizer@4.0.0)':
     dependencies:
       '@csstools/css-parser-algorithms': 4.0.0(@csstools/css-tokenizer@4.0.0)
       '@csstools/css-tokenizer': 4.0.0
-    optional: true
 
   '@csstools/css-color-parser@4.1.0(@csstools/css-parser-algorithms@4.0.0(@csstools/css-tokenizer@4.0.0))(@csstools/css-tokenizer@4.0.0)':
     dependencies:
@@ -6298,20 +6404,16 @@ snapshots:
       '@csstools/css-calc': 3.2.0(@csstools/css-parser-algorithms@4.0.0(@csstools/css-tokenizer@4.0.0))(@csstools/css-tokenizer@4.0.0)
       '@csstools/css-parser-algorithms': 4.0.0(@csstools/css-tokenizer@4.0.0)
       '@csstools/css-tokenizer': 4.0.0
-    optional: true
 
   '@csstools/css-parser-algorithms@4.0.0(@csstools/css-tokenizer@4.0.0)':
     dependencies:
       '@csstools/css-tokenizer': 4.0.0
-    optional: true
 
   '@csstools/css-syntax-patches-for-csstree@1.1.3(css-tree@3.2.1)':
     optionalDependencies:
       css-tree: 3.2.1
-    optional: true
 
-  '@csstools/css-tokenizer@4.0.0':
-    optional: true
+  '@csstools/css-tokenizer@4.0.0': {}
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 
@@ -6522,7 +6624,6 @@ snapshots:
   '@exodus/bytes@1.15.0(@noble/hashes@2.2.0)':
     optionalDependencies:
       '@noble/hashes': 2.2.0
-    optional: true
 
   '@expo/cli@57.0.13(@expo/dom-webview@57.0.1)(expo-constants@57.0.9(expo@57.0.11)(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8)))(expo-font@57.0.1(expo@57.0.11)(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8))(expo@57.0.11)(react-dom@19.2.7(react@19.2.8))(react-native@0.86.2(@babel/core@7.29.7)(@types/react@19.2.17)(react@19.2.8))(react@19.2.8)(typescript@6.0.3)':
     dependencies:
@@ -7709,15 +7810,6 @@ snapshots:
       chai: 6.2.2
       tinyrainbow: 3.1.0
 
-  '@vitest/expect@4.1.5':
-    dependencies:
-      '@standard-schema/spec': 1.1.0
-      '@types/chai': 5.2.3
-      '@vitest/spy': 4.1.5
-      '@vitest/utils': 4.1.5
-      chai: 6.2.2
-      tinyrainbow: 3.1.0
-
   '@vitest/mocker@4.0.18(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))':
     dependencies:
       '@vitest/spy': 4.0.18
@@ -7734,23 +7826,11 @@ snapshots:
     optionalDependencies:
       vite: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
 
-  '@vitest/mocker@4.1.5(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))':
-    dependencies:
-      '@vitest/spy': 4.1.5
-      estree-walker: 3.0.3
-      magic-string: 0.30.21
-    optionalDependencies:
-      vite: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
-
   '@vitest/pretty-format@4.0.18':
     dependencies:
       tinyrainbow: 3.1.0
 
   '@vitest/pretty-format@4.1.10':
-    dependencies:
-      tinyrainbow: 3.1.0
-
-  '@vitest/pretty-format@4.1.5':
     dependencies:
       tinyrainbow: 3.1.0
 
@@ -7762,11 +7842,6 @@ snapshots:
   '@vitest/runner@4.1.10':
     dependencies:
       '@vitest/utils': 4.1.10
-      pathe: 2.0.3
-
-  '@vitest/runner@4.1.5':
-    dependencies:
-      '@vitest/utils': 4.1.5
       pathe: 2.0.3
 
   '@vitest/snapshot@4.0.18':
@@ -7782,18 +7857,9 @@ snapshots:
       magic-string: 0.30.21
       pathe: 2.0.3
 
-  '@vitest/snapshot@4.1.5':
-    dependencies:
-      '@vitest/pretty-format': 4.1.5
-      '@vitest/utils': 4.1.5
-      magic-string: 0.30.21
-      pathe: 2.0.3
-
   '@vitest/spy@4.0.18': {}
 
   '@vitest/spy@4.1.10': {}
-
-  '@vitest/spy@4.1.5': {}
 
   '@vitest/utils@4.0.18':
     dependencies:
@@ -7803,12 +7869,6 @@ snapshots:
   '@vitest/utils@4.1.10':
     dependencies:
       '@vitest/pretty-format': 4.1.10
-      convert-source-map: 2.0.0
-      tinyrainbow: 3.1.0
-
-  '@vitest/utils@4.1.5':
-    dependencies:
-      '@vitest/pretty-format': 4.1.5
       convert-source-map: 2.0.0
       tinyrainbow: 3.1.0
 
@@ -8140,7 +8200,6 @@ snapshots:
   bidi-js@1.0.3:
     dependencies:
       require-from-string: 2.0.2
-    optional: true
 
   big-integer@1.6.52: {}
 
@@ -8483,7 +8542,6 @@ snapshots:
     dependencies:
       mdn-data: 2.27.1
       source-map-js: 1.2.1
-    optional: true
 
   csstype@3.2.3: {}
 
@@ -8677,7 +8735,6 @@ snapshots:
       whatwg-url: 16.0.1(@noble/hashes@2.2.0)
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   dayjs@1.11.20: {}
 
@@ -8693,8 +8750,7 @@ snapshots:
     dependencies:
       ms: 2.1.3
 
-  decimal.js@10.6.0:
-    optional: true
+  decimal.js@10.6.0: {}
 
   decompress-response@6.0.0:
     dependencies:
@@ -8868,8 +8924,7 @@ snapshots:
     dependencies:
       once: 1.4.0
 
-  entities@8.0.0:
-    optional: true
+  entities@8.0.0: {}
 
   env-paths@2.2.1: {}
 
@@ -9503,7 +9558,6 @@ snapshots:
       '@exodus/bytes': 1.15.0(@noble/hashes@2.2.0)
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   http-cache-semantics@4.2.0: {}
 
@@ -9587,8 +9641,7 @@ snapshots:
 
   is-number@7.0.0: {}
 
-  is-potential-custom-element-name@1.0.1:
-    optional: true
+  is-potential-custom-element-name@1.0.1: {}
 
   is-promise@4.0.0: {}
 
@@ -9682,7 +9735,6 @@ snapshots:
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   jsesc@3.1.0: {}
 
@@ -9906,8 +9958,7 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  mdn-data@2.27.1:
-    optional: true
+  mdn-data@2.27.1: {}
 
   media-typer@1.1.0: {}
 
@@ -10193,8 +10244,6 @@ snapshots:
       object-assign: 4.1.1
       thenify-all: 1.6.0
 
-  nanoid@3.3.11: {}
-
   nanoid@3.3.18: {}
 
   natural-compare@1.4.0: {}
@@ -10328,7 +10377,6 @@ snapshots:
   parse5@8.0.1:
     dependencies:
       entities: 8.0.0
-    optional: true
 
   parseurl@1.3.3: {}
 
@@ -10401,12 +10449,6 @@ snapshots:
       postcss: 8.5.26
       tsx: 4.21.0
       yaml: 2.8.3
-
-  postcss@8.5.12:
-    dependencies:
-      nanoid: 3.3.11
-      picocolors: 1.1.1
-      source-map-js: 1.2.1
 
   postcss@8.5.26:
     dependencies:
@@ -10748,7 +10790,6 @@ snapshots:
   saxes@6.0.0:
     dependencies:
       xmlchars: 2.2.0
-    optional: true
 
   scheduler@0.27.0: {}
 
@@ -10981,8 +11022,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  symbol-tree@3.2.4:
-    optional: true
+  symbol-tree@3.2.4: {}
 
   tagged-tag@1.0.0: {}
 
@@ -11072,12 +11112,10 @@ snapshots:
   tough-cookie@6.0.1:
     dependencies:
       tldts: 7.0.30
-    optional: true
 
   tr46@6.0.0:
     dependencies:
       punycode: 2.3.1
-    optional: true
 
   tree-kill@1.2.2: {}
 
@@ -11199,8 +11237,7 @@ snapshots:
 
   undici@6.27.0: {}
 
-  undici@7.25.0:
-    optional: true
+  undici@7.25.0: {}
 
   unicode-canonical-property-names-ecmascript@2.0.1: {}
 
@@ -11262,7 +11299,7 @@ snapshots:
       esbuild: 0.27.7
       fdir: 6.5.0(picomatch@4.0.4)
       picomatch: 4.0.4
-      postcss: 8.5.12
+      postcss: 8.5.26
       rollup: 4.60.2
       tinyglobby: 0.2.16
     optionalDependencies:
@@ -11340,34 +11377,6 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
-  vitest@4.1.5(@types/node@24.12.2)(jsdom@29.1.1(@noble/hashes@2.2.0))(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)):
-    dependencies:
-      '@vitest/expect': 4.1.5
-      '@vitest/mocker': 4.1.5(vite@7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3))
-      '@vitest/pretty-format': 4.1.5
-      '@vitest/runner': 4.1.5
-      '@vitest/snapshot': 4.1.5
-      '@vitest/spy': 4.1.5
-      '@vitest/utils': 4.1.5
-      es-module-lexer: 2.1.0
-      expect-type: 1.3.0
-      magic-string: 0.30.21
-      obug: 2.1.1
-      pathe: 2.0.3
-      picomatch: 4.0.4
-      std-env: 4.1.0
-      tinybench: 2.9.0
-      tinyexec: 1.1.2
-      tinyglobby: 0.2.16
-      tinyrainbow: 3.1.0
-      vite: 7.3.2(@types/node@24.12.2)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.49.2)(tsx@4.21.0)(yaml@2.8.3)
-      why-is-node-running: 2.3.0
-    optionalDependencies:
-      '@types/node': 24.12.2
-      jsdom: 29.1.1(@noble/hashes@2.2.0)
-    transitivePeerDependencies:
-      - msw
-
   vlq@1.0.1: {}
 
   vscode-jsonrpc@8.2.0: {}
@@ -11390,7 +11399,6 @@ snapshots:
   w3c-xmlserializer@5.0.0:
     dependencies:
       xml-name-validator: 5.0.0
-    optional: true
 
   walker@1.0.8:
     dependencies:
@@ -11408,13 +11416,11 @@ snapshots:
       asn1js: 3.0.10
       tslib: 2.8.1
 
-  webidl-conversions@8.0.1:
-    optional: true
+  webidl-conversions@8.0.1: {}
 
   whatwg-fetch@3.6.20: {}
 
-  whatwg-mimetype@5.0.0:
-    optional: true
+  whatwg-mimetype@5.0.0: {}
 
   whatwg-url-minimum@0.1.2: {}
 
@@ -11425,7 +11431,6 @@ snapshots:
       webidl-conversions: 8.0.1
     transitivePeerDependencies:
       - '@noble/hashes'
-    optional: true
 
   which@2.0.2:
     dependencies:
@@ -11463,8 +11468,7 @@ snapshots:
       simple-plist: 1.3.1
       uuid: 7.0.3
 
-  xml-name-validator@5.0.0:
-    optional: true
+  xml-name-validator@5.0.0: {}
 
   xml2js@0.6.0:
     dependencies:
@@ -11475,8 +11479,7 @@ snapshots:
 
   xmlbuilder@15.1.1: {}
 
-  xmlchars@2.2.0:
-    optional: true
+  xmlchars@2.2.0: {}
 
   y18n@5.0.8: {}
 

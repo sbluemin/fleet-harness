@@ -11,6 +11,7 @@ import {
   assertOwnedRemoteDir,
   checkAppPlist,
   checkIdentityDocument,
+  isConsoleCdpTarget,
   isOrphanTarget,
   isShellCommand,
   orphanMarkers,
@@ -21,6 +22,7 @@ import {
   scanOwnedProcesses,
   shQuote,
 } from './launch-remote-desktop.mjs';
+import { isConsoleChildUrl, pagePath, readSource } from './resize-owned-window.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, 'launch-remote-desktop.mjs');
@@ -289,5 +291,33 @@ describe('orphan discovery after reparenting (executable prefixes only)', () => 
     });
     assert.deepEqual(gone.tree, []);
     assert.deepEqual(gone.orphans, [102]);
+  });
+});
+
+describe('dual-shell Console target matching (bundled screen + legacy 0.49.x)', () => {
+  test('isConsoleCdpTarget matches bundled fleet-desktop://app screens and legacy /console/, skipping popup and detached browser views', () => {
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'fleet-desktop://app/objectives' }), true);
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'fleet-desktop://app/index.html' }), true);
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'http://127.0.0.1:49162/console/objectives' }), true);
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'fleet-desktop://app/popup.html?slot=primary' }), false);
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'fleet-desktop://app/popup.html?slot=guard' }), false);
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'fleet-desktop://app/browser-window.html' }), false);
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'file:///app/dist/assets/entry/index.html' }), false);
+    assert.equal(isConsoleCdpTarget({ type: 'page', url: 'file:///app/dist/assets/browser-chrome/bar.html' }), false);
+    assert.equal(isConsoleCdpTarget({ type: 'background_page', url: 'fleet-desktop://app/objectives' }), false);
+  });
+
+  test('resize-owned-window identifies both bundled screen and legacy /console/ views and accepts /browser-window.html or legacy bar.html for --page', () => {
+    assert.equal(isConsoleChildUrl('fleet-desktop://app/objectives'), true);
+    assert.equal(isConsoleChildUrl('fleet-desktop://app/index.html'), true);
+    assert.equal(isConsoleChildUrl('http://127.0.0.1:49162/console/objectives'), true);
+    assert.equal(isConsoleChildUrl('fleet-desktop://app/popup.html?slot=primary'), false);
+    assert.equal(isConsoleChildUrl('fleet-desktop://app/browser-window.html'), false);
+    assert.equal(isConsoleChildUrl('file:///app/dist/assets/browser-chrome/bar.html'), false);
+    assert.equal(pagePath('/browser-window.html'), '/browser-window.html');
+    assert.equal(pagePath('/Users/dev/wt/runtime/fleet-desktop/dist/assets/browser-chrome/bar.html'), '/Users/dev/wt/runtime/fleet-desktop/dist/assets/browser-chrome/bar.html');
+    assert.match(readSource('/browser-window.html'), /\/browser-window\.html/);
+    assert.match(readSource(), /fleet-desktop:/);
+    assert.match(readSource(), /\/console\//);
   });
 });

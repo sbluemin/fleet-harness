@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DESKTOP_CONSOLE_SOURCE_ENV, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV } from "@fleet-console/protocol/desktop";
 import { CONSOLE_RELEASE_TAG_OVERRIDE_ENV } from "@fleet-console/protocol/release";
 
+import { prependPathEntries, withNodeSystemCa } from "../src/child-env.js";
 import { createDesktopEnvironment, createHydratedDesktopEnvironment, desktopExecutableSearchPaths, migrateLegacyBrowserProfileRoot, readInteractiveLoginShellPath, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, sanitizeEnvironment } from "../src/environment.js";
 
 const TEMP_DIRS: string[] = [];
@@ -190,5 +191,23 @@ describe("desktop environment", () => {
     const resourceRoot = path.join(worktree, "runtime", "fleet-console");
     const environment = createDesktopEnvironment(path.join(worktree, "user-data"), "1.23.0", resourceRoot, false, {});
     expect(environment.serviceEnv.NODE_USE_SYSTEM_CA).toBe("1");
+  });
+
+  it("preserves explicit NODE_USE_SYSTEM_CA values case-insensitively and deduplicates prepended PATH entries", () => {
+    expect(withNodeSystemCa({})).toEqual({ NODE_USE_SYSTEM_CA: "1" });
+    expect(withNodeSystemCa({ NODE_USE_SYSTEM_CA: "0" })).toEqual({ NODE_USE_SYSTEM_CA: "0" });
+    expect(withNodeSystemCa({ node_use_system_ca: "0" })).toEqual({ node_use_system_ca: "0" });
+
+    expect(
+      prependPathEntries({ PATH: "/usr/bin:/opt/bin" }, ["/opt/bin", "/usr/local/bin", ""], { platform: "darwin" }).PATH,
+    ).toBe("/opt/bin:/usr/local/bin:/usr/bin");
+
+    const winEnv = prependPathEntries(
+      { Path: "C:\\Windows\\System32;C:\\Tools", PATH: "C:\\IgnoredDup" },
+      ["c:\\tools", "C:\\Fleet\\bin"],
+      { platform: "win32" },
+    );
+    expect(winEnv.Path).toBe("c:\\tools;C:\\Fleet\\bin;C:\\Windows\\System32");
+    expect("PATH" in winEnv).toBe(false);
   });
 });

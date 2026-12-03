@@ -1,0 +1,139 @@
+/* 링크를 누르면 서는 카드 — 「어디서 열까」 한 물음. CLI·채팅·Shell·Objective 밖 Console이 같은 카드를 쓴다.
+   포털이라 본문 밖에 그려지므로 자기 층을 갖는다: 패널 안 국소 스태킹 위, 전면 오버레이 사다리 아래. */
+.link-open-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.link-open-card {
+  position: fixed;
+  z-index: 1;
+  display: grid;
+  gap: var(--popover-list-gap);
+  min-width: var(--popover-min-width);
+  max-width: min(360px, calc(100 * var(--console-vw) - 32px));
+  padding: var(--popover-pad);
+  /* 공통 팝업 표면(theme.css --popover-*) */
+  border: 0;
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  animation: fleet-pop var(--duration-fast) var(--ease-spring) both;
+  width: var(--popover-width);
+  --focus-face: inset 0 0 0 100vmax var(--wash-hover);
+}
+
+/* 주소는 데이터다 — 글자는 mono, 호스트가 먼저 읽히고 경로는 한 티어 물러난다. */
+.link-open-url {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1) 9px 5px;
+  color: var(--text-tertiary);
+  font-family: var(--font-code);
+  font-size: var(--font-code-size);
+  line-height: 1.35;
+}
+
+.link-open-url strong {
+  flex: 0 0 auto;
+  max-width: 60%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-open-url span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-open-choice {
+  display: grid;
+  grid-template-columns: var(--popover-icon) minmax(0, 1fr);
+  gap: var(--popover-row-gap);
+  align-items: center;
+  width: 100%;
+  padding: 6px var(--popover-row-inline);
+  border: 0;
+  border-radius: var(--popover-row-radius);
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+  min-height: var(--popover-row);
+  font-size: var(--popover-font-size);
+  line-height: var(--popover-line-height);
+  letter-spacing: 0;
+}
+
+.link-open-choice:hover:not(:disabled) {
+
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.link-open-choice:focus-visible {
+  box-shadow: none;
+  background: var(--wash-hover);
+}
+
+/* 카드는 열리는 순간 기본 손잡이에 포커스를 둔다 — Enter 한 번이면 열리도록. 그 포커스를 처음부터
+   그리면 마우스로 연 사람에게는 고르지 않은 것이 이미 골라진 것으로 읽히므로, 키를 한 번 쓰기 전까지
+   위치 채널은 조용히 있는다. 가리키는 손은 그와 무관하다: 조용한 포커스를 쥔 행도 hover는 옆 행과
+   똑같이 받는다(그래서 테두리는 포인터가 없을 때만 걷는다). */
+.link-open-card[data-quiet-focus] .link-open-choice:focus-visible {
+  outline: none;
+}
+
+.link-open-card[data-quiet-focus] .link-open-choice:focus-visible:not(:hover) {
+  border-color: transparent;
+}
+
+.link-open-choice:disabled {
+  cursor: not-allowed;
+  opacity: var(--control-disabled-opacity);
+}
+
+.link-open-choice svg {
+  display: block;
+}
+
+.link-open-choice-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.link-open-choice-text strong {
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--popover-font-size);
+  font-weight: var(--weight-medium);
+  line-height: var(--popover-line-height);
+}
+
+.link-open-choice-text span {
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  line-height: 1.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link-open-card {
+    animation: none;
+  }
+}
+
+/* 카드는 창 끌기 줄(대화 중심 화면 맨 위 52px) 바로 아래·위에도 선다 — 카드 전체를 창 끌기에서 뺀다. 카드는 body 끝 포털이라
+   앞의 drag 사각형 뒤에 합쳐진다. */
+.link-open-card {
+  -webkit-app-region: no-drag;
+}

@@ -112,15 +112,21 @@ Then run `fc-cache -f` (slow the first time, because it reads the Windows drive)
 
 ## Development
 
-Source is split under `core/host/` for the Node CLI/backend and `core/client/` for the Vite React SPA. Agent, Terminal, and AI Gateway runtime implementations live under `core/host/`; their UI lives under `core/client/src/`. Product features live under `features/`, and domain-free shared code under `foundation/`.
+This package has no source of its own. It is the published wrapper that keeps the package name, the `fleet` and `fleet-console` commands, the exports and the release assets that existing installs and Fleet Desktop expect. Development happens in the workspace packages:
+
+- `runtime/fleet-core` (`@fleet-console/core`): the screenless server, CLI and lifecycle, built with tsup.
+- `runtime/fleet-web` (`@fleet-console/web`): the browser screen served at `/console/`, built with Vite on top of `runtime/fleet-screen` (`@fleet-console/screen`).
+- `runtime/fleet-protocol` (`@fleet-console/protocol`): the dependency-free contracts shared by server and screens.
 
 ```bash
-pnpm --filter @dotobokuri/fleet-console dev
-pnpm --filter @dotobokuri/fleet-console test
-pnpm --filter @dotobokuri/fleet-console typecheck
+pnpm --filter @fleet-console/core test
+pnpm --filter @fleet-console/core typecheck
+pnpm --filter @fleet-console/web dev
+pnpm --filter @fleet-console/core build
+pnpm --filter @fleet-console/web build
 pnpm --filter @dotobokuri/fleet-console build
 ```
 
-`build` emits `dist/fleet.mjs`, `dist/cli.mjs`, `dist/client/`, and the other `tsup.config.ts` entries. There is no external embed step.
+`build` here only assembles: it copies the `runtime/fleet-core/dist` entries (`fleet.mjs`, `cli.mjs`, `console-reaper.mjs`, `lifecycle-worker-runtime.mjs`, the `access-protocol` and `desktop-protocol` modules and their declarations) and the `runtime/fleet-web/dist` screen into `dist/` and `dist/client/`, then runs the published-surface checks. Build `@fleet-console/core` and `@fleet-console/web` first.
 
-See `AGENTS.md` for ownership, token-boundary, and streaming invariants.
+See `AGENTS.md` for packaging and distribution constraints, `../fleet-core/AGENTS.md` for ownership, token-boundary, and streaming invariants, and `../fleet-screen/AGENTS.md` for design invariants.

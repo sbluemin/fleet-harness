@@ -1,0 +1,28 @@
+{
+  "name": "@fleet-console/web",
+  "version": "1.325.0",
+  "description": "Fleet Console browser entry and Vite build.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/check-bundle-boot.mjs",
+    "check:bundle-boot": "node scripts/check-bundle-boot.mjs",
+    "dev": "vite",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit --incremental -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fleet-console/screen": "workspace:*",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^6.0.2",
+    "vite": "^7.2.7",
+    "vitest": "4.1.10"
+  }
+}

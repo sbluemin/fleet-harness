@@ -2,15 +2,16 @@
 
 ## 1. Architectural Split
 
-Fleet Console is the sole published owner of the CLI launcher and web product. Private workspace identities are implementation boundaries, not separately published products.
+`@dotobokuri/fleet-console` (`runtime/fleet-console/`) is the sole published package for the `fleet` CLI launcher and web product; it holds no source files and packs `runtime/fleet-core/` and `runtime/fleet-web/`. Private workspace identities are implementation boundaries, not separately published products.
 
-- `runtime/fleet-console/cli/` owns `fleet` argv and process lifecycle for Console management and gateway configuration. It does not launch Claude Code.
-- `runtime/fleet-console/core/host/` owns bootstrap, transport, feature composition, and native-shell composition.
-- `runtime/fleet-console/core/client/src/` owns app composition, chrome, and integration.
-- `runtime/fleet-console/features/` owns Execution, AI Gateway, Console Use, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, and Quota. Console Use is a legacy that no product session requests; the session boundary is in `runtime/fleet-console/AGENTS.md`. Console has no plugin runtime; a new product surface is a feature.
-- `runtime/fleet-console/foundation/` owns Agent runtime, process/infra primitives, i18n, generic React UI helpers, Markdown, and Font Picker.
-- `runtime/fleet-console/protocol/` owns shell contracts. A contract shared between features lives with the feature that owns its domain, or in foundation when it is domain-free.
-- Desktop and Mobile remain thin shells; Desktop does not duplicate Console runtime or UI.
+- `runtime/fleet-core/cli/` owns `fleet` argv and process lifecycle for Console management and gateway configuration. It does not launch Claude Code.
+- `runtime/fleet-core/core/host/` owns bootstrap, transport, feature composition, and native-shell composition.
+- `runtime/fleet-screen/core/client/src/` owns shared screen composition, chrome, and integration; `runtime/fleet-web/` owns the browser entry, web slots, and legacy shell compatibility.
+- `runtime/fleet-core/features/` (host) and `runtime/fleet-screen/features/` (client) own Execution, AI Gateway, Console Use, Browser, Computer Use, Remote Access, Workspace, Settings, Updates, Onboarding, Commodore, Objectives, and Quota. Console Use is a legacy that no product session requests; the session boundary is in `runtime/fleet-core/AGENTS.md`. Console has no plugin runtime; a new product surface is a feature.
+- `runtime/fleet-core/foundation/` owns Agent runtime, process/infra/approval primitives; `runtime/fleet-screen/foundation/` owns generic React UI helpers, Markdown, and Font Picker; `runtime/fleet-protocol/foundation/` owns lifecycle IO, i18n, and link.
+- `runtime/fleet-protocol/` owns the versioned API contract, shell/lifecycle/release conventions, and per-feature shared contracts (nothing feature-less is collected there).
+- `runtime/fleet-openui/` owns the shared OpenUI judgment engine and language guide imported by both `fleet-core` and `fleet-screen`.
+- `runtime/fleet-desktop/` and `runtime/fleet-mobile/` carry their own bundle of `fleet-screen` and still reach `fleet-core` only through the protocol.
 
 ## 2. Where New Work Goes
 
@@ -20,6 +21,7 @@ Updates owns version/registry primitives and its UI/API; CLI, Console, and Deskt
 
 ## 3. Import Rules
 
+- Cross-package imports follow rules R1–R6 enforced by `pnpm check:package-boundary` (`scripts/package-boundary-allowlist.json` may only shrink and must be empty in the final commit). Both `pnpm check:package-boundary` and `pnpm check:old-shell-node-floor` run on every PR in `.github/workflows/core-boundary.yml`.
 - Foundation must not import feature, core, or CLI implementations or contracts.
 - Agent substrate (`tools`, `mcp`, `claude`) must not import Fleet execution policy (`fleet`). Gateway model meanings and delegation registrations arrive through explicit ports.
 - Consume private workspace packages through declared exports; never deep-import another package's source.

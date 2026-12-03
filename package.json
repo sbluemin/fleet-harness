@@ -14,6 +14,8 @@
     "check:composer-attachments": "node scripts/check-composer-attachments.mjs",
     "check:core-boundary": "node scripts/check-core-boundary.mjs",
     "check:localized-attributes": "node scripts/check-localized-attributes.mjs",
+    "check:old-shell-node-floor": "node scripts/check-old-shell-node-floor.mjs",
+    "check:package-boundary": "node scripts/check-package-boundary.mjs",
     "check:rules-of-hooks": "eslint runtime",
     "check:windows-hidden-spawn": "node scripts/check-windows-hidden-spawn.mjs",
     "cli": "node scripts/run-isolated.mjs cli",

@@ -1,0 +1,345 @@
+// @vitest-environment jsdom
+
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  bindActiveServerForTest,
+  bindTestStorage,
+  createFakeServerConnection,
+  type BoundTestStorage,
+} from "../core/client/src/runtime/fake-slots.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
+import { commodoreChatEntries } from "../features/commodore/client/commodore-chat.js";
+import { ChatDispatchAttachments } from "../features/execution/client/agent/chat/chat-dispatch-attachments.js";
+import type { AgentChatAttachment } from "../features/execution/client/agent/chat/chat-events.js";
+import { removeObjectiveLocally, upsertObjectiveLocally } from "../features/objectives/client/objectives-state.js";
+import { safeExternalResultUrl } from "../features/objectives/client/result-content.js";
+import {
+  openAttachmentWindow,
+  openResultWindow,
+  openSharedFolderWindow,
+  resetResultWindow,
+  ResultWindowHost,
+} from "../features/objectives/client/result-window.js";
+import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+
+let testStorage: BoundTestStorage | null = null;
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+const cleanups: Array<() => void> = [];
+
+beforeEach(() => {
+  testStorage = bindTestStorage();
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  resetResultWindow();
+  act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  testStorage?.unbind();
+  testStorage = null;
+  vi.unstubAllGlobals();
+});
+
+function bindPrefixedServer(options: {
+  readonly id: string;
+  readonly mediaUrl: (path: string) => string;
+  readonly onRequest?: (path: string, init?: RequestInit) => Response | Promise<Response>;
+}) {
+  const conn = createFakeServerConnection({
+    id: options.id,
+    kind: "remote",
+    status: "open",
+    onRequest: options.onRequest,
+  });
+  const prefixedConn = { ...conn, mediaUrl: options.mediaUrl };
+  const server = createServerStore({ connection: prefixedConn, screenStorage: testStorage!.storage });
+  const unbind = bindActiveServerForTest(server);
+  cleanups.push(() => { unbind(); server.dispose(); });
+  return { conn, server };
+}
+
+describe("document media URL routing through serverMediaUrl", () => {
+  it("renders commodore, taskforce, objectives, and agent chat attachments under prefixed mobile (/s/<id>/...) and app-scheme mediaUrl while rejecting untrusted URLs", () => {
+    // 1) Commodore transcript projection emits raw contract path, then ChatDispatchAttachments resolves mediaUrl once after allowlist check.
+    const commodoreTranscript = commodoreChatEntries(
+      ((key: string) => key) as never,
+      "th-1",
+      [{
+        seq: 1,
+        at: 100,
+        kind: "message",
+        messageId: "msg-1",
+        text: "look",
+        attachments: [{ id: "cm-img-1", preview: true }],
+      }],
+      [],
+    );
+    const dispatchEvent = commodoreTranscript.find((item) => item.event.kind === "dispatch")?.event;
+    const commodoreAttachments = (dispatchEvent && "attachments" in dispatchEvent ? dispatchEvent.attachments : []) as readonly AgentChatAttachment[];
+    expect(commodoreAttachments).toEqual([
+      { preview: { id: "cm-img-1", url: "/api/v1/commodore/attachment?commodoreId=&messageId=msg-1&attachmentId=cm-img-1" } },
+    ]);
+
+    const mixedAttachments: readonly AgentChatAttachment[] = [
+      ...commodoreAttachments,
+      { preview: { id: "tf-img-1", url: "/api/v1/taskforce/image?taskforceId=tf-1&seq=2&imageId=tf-img-1" } },
+      { preview: { id: "obj-img-1", url: "/api/v1/objectives/attachment/file?objectiveId=op-1&attachmentId=obj-img-1" } },
+      { id: "launch-img-1" },
+      { preview: { id: "evil-origin", url: "https://evil.example/a.png" } },
+      { preview: { id: "evil-slash", url: "/api/v1/commodore/attachment?x=\\y" } },
+    ];
+
+    const scenarios = [
+      { id: "srv-mobile", format: (path: string) => `/s/srv-mobile${path}` },
+      { id: "srv-desktop", format: (path: string) => `fleet-media://srv-desktop${path}` },
+    ];
+
+    for (const scenario of scenarios) {
+      bindPrefixedServer({ id: scenario.id, mediaUrl: scenario.format });
+      act(() => {
+        root!.render(createElement(ChatDispatchAttachments, { attachments: mixedAttachments, language: "en" }));
+      });
+      const srcs = [...container!.querySelectorAll<HTMLImageElement>("img")].map((img) => img.getAttribute("src"));
+      expect(srcs).toEqual([
+        scenario.format("/api/v1/commodore/attachment?commodoreId=&messageId=msg-1&attachmentId=cm-img-1"),
+        scenario.format("/api/v1/taskforce/image?taskforceId=tf-1&seq=2&imageId=tf-img-1"),
+        scenario.format("/api/v1/objectives/attachment/file?objectiveId=op-1&attachmentId=obj-img-1"),
+        scenario.format("/api/v1/agent/attachments/launch-img-1/preview"),
+      ]);
+      // The two rejected untrusted attachments stay out of <img> and count as lapsed.
+      expect(srcs.some((src) => src?.includes("evil"))).toBe(false);
+      expect(container!.querySelector(".agent-chat-dispatch-attachment-lapsed")?.textContent).toContain("2");
+    }
+  });
+
+  it("rewrites result-window img src and shared download href through serverMediaUrl without double-prefixing EvidenceTextContent serverRequest", async () => {
+    const requestedPaths: string[] = [];
+    bindPrefixedServer({
+      id: "srv-mobile",
+      mediaUrl: (path) => `/s/srv-mobile${path}`,
+      onRequest: (path) => {
+        requestedPaths.push(path);
+        if (path.startsWith("/api/v1/objectives/shared/list")) {
+          return new Response(JSON.stringify({ entries: [], truncated: false }), { status: 200 });
+        }
+        return new Response("plain evidence text", { status: 200, headers: { "content-type": "text/plain" } });
+      },
+    });
+
+    const objective: Objective = {
+      id: "op-media-1",
+      commodoreId: "comm-1",
+      title: "Media Test",
+      brief: "",
+      status: "running",
+      createdAt: 1,
+      updatedAt: 2,
+      missions: [{ id: "m-1", title: "Verify", status: "done", assignee: null, dependsOn: [], records: [], createdAt: 1, updatedAt: 2 }],
+      criteria: [],
+      members: [],
+      decisions: [],
+      attachments: [
+        { id: "att-1", n: 1, name: "brief.png", mediaType: "image/png", bytes: 120, addedAt: 1 },
+      ],
+      results: [
+        { id: "res-img", kind: "evidence", evidenceId: "ev-1", name: "shot.png", mediaType: "image/png", bytes: 200, capturedAt: 1, sourceMissionId: "m-1" },
+        { id: "res-txt", kind: "evidence", evidenceId: "ev-2", name: "trace.log", mediaType: "text/plain", bytes: 50, capturedAt: 2, sourceMissionId: "m-1" },
+      ],
+    } as unknown as Objective;
+
+    upsertObjectiveLocally(objective);
+    cleanups.push(() => removeObjectiveLocally(objective.id));
+
+    // 1) Attachment mode: main <img> + strip <img> use serverMediaUrl
+    act(() => {
+      openAttachmentWindow(objective.id, "att-1");
+      root!.render(createElement(ResultWindowHost, { language: "en" }));
+    });
+    const attSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".objectives-result-window img")].map((img) => img.getAttribute("src"));
+    expect(attSrcs).toEqual([
+      "/s/srv-mobile/api/v1/objectives/attachment/file?objectiveId=op-media-1&attachmentId=att-1",
+      "/s/srv-mobile/api/v1/objectives/attachment/file?objectiveId=op-media-1&attachmentId=att-1",
+    ]);
+
+    // 2) Shared folder mode: image <img> and <a download> use serverMediaUrl; text file requests raw contract path via serverRequest.
+    const sharedEntries: readonly SharedFolderEntry[] = [
+      { path: "captures/ui.png", kind: "image", bytes: 300, modifiedAt: 3 },
+      { path: "bundle.zip", kind: "file", bytes: 400, modifiedAt: 2 },
+      { path: "notes/report.md", kind: "text", bytes: 100, modifiedAt: 1 },
+    ];
+    act(() => { openSharedFolderWindow(objective.id, sharedEntries, "captures/ui.png"); });
+    const sharedImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".objectives-result-window img")].map((img) => img.getAttribute("src"));
+    expect(sharedImgSrcs).toEqual([
+      "/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
+      "/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
+    ]);
+
+    act(() => { openSharedFolderWindow(objective.id, sharedEntries, "bundle.zip"); });
+    const downloadLinks = [...document.body.querySelectorAll<HTMLAnchorElement>(".objectives-result-window a[download]")];
+    expect(downloadLinks).toHaveLength(2);
+    for (const link of downloadLinks) {
+      expect(link.getAttribute("href")).toBe("/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=bundle.zip&download=1");
+      expect(link.hasAttribute("download")).toBe(true);
+    }
+
+    act(() => { openSharedFolderWindow(objective.id, sharedEntries, "notes/report.md"); });
+    await vi.waitFor(() => {
+      expect(requestedPaths).toContain("/api/v1/objectives/shared/file?objectiveId=op-media-1&path=notes%2Freport.md");
+    });
+
+    // 3) Sealed evidence mode: PNG <img> uses serverMediaUrl; text/plain uses raw contract path via serverRequest.
+    act(() => { openResultWindow(objective.id, "res-img"); });
+    const resImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".objectives-result-window img")].map((img) => img.getAttribute("src"));
+    expect(resImgSrcs).toEqual([
+      "/s/srv-mobile/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
+      "/s/srv-mobile/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
+    ]);
+
+    act(() => { openResultWindow(objective.id, "res-txt"); });
+    await vi.waitFor(() => {
+      expect(requestedPaths).toContain("/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-txt&v=ev-2");
+    });
+    // Ensure EvidenceTextContent never double-prefixed a serverRequest path.
+    expect(requestedPaths.every((path) => path.startsWith("/api/v1/"))).toBe(true);
+  });
+
+  it("validates PR and Artifact result.url to external http(s) only, rendering rejected relay/same-origin/script URLs as plain text", () => {
+    const appOrigin = window.location.origin;
+
+    // Pass cases: external http(s) URLs.
+    expect(safeExternalResultUrl("https://github.com/org/repo/pull/42")).toBe("https://github.com/org/repo/pull/42");
+    expect(safeExternalResultUrl("http://example.com/artifact/1")).toBe("http://example.com/artifact/1");
+
+    // Reject cases: relative relay/control paths, same-origin URLs, non-http(s) schemes, credentialed URLs.
+    for (const bad of [
+      "/s/srv-other/api/v1/status",
+      "/_multi/diagnostics",
+      "//example.com/s/foo",
+      `${appOrigin}/s/home/api/v1/status`,
+      `${appOrigin}/console/objectives`,
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "https://user:pass@github.com/org/repo/pull/1",
+      "",
+    ]) {
+      expect(safeExternalResultUrl(bad), `expected reject for ${bad}`).toBeNull();
+    }
+
+    bindPrefixedServer({ id: "srv-mobile", mediaUrl: (path) => `/s/srv-mobile${path}` });
+    const objective: Objective = {
+      id: "op-result-url-sec",
+      commodoreId: "comm-1",
+      title: "Result URL Defense",
+      brief: "",
+      status: "running",
+      createdAt: 1,
+      updatedAt: 2,
+      missions: [{ id: "m-1", title: "Check", status: "done", assignee: null, dependsOn: [], records: [], createdAt: 1, updatedAt: 2 }],
+      criteria: [],
+      members: [],
+      decisions: [],
+      attachments: [],
+      results: [
+        {
+          id: "pr-ok",
+          kind: "pr",
+          owner: "org",
+          repo: "repo",
+          number: 42,
+          url: "https://github.com/org/repo/pull/42",
+          label: "Safe PR",
+          sourceMissionId: "m-1",
+          observation: { state: "open", stale: false, checkedAt: 10 },
+        },
+        {
+          id: "pr-relay",
+          kind: "pr",
+          owner: "org",
+          repo: "repo",
+          number: 43,
+          url: "/s/home/api/v1/status",
+          label: "Relay PR",
+          sourceMissionId: "m-1",
+          observation: { state: "open", stale: false, checkedAt: 10 },
+        },
+        {
+          id: "pr-same-origin",
+          kind: "pr",
+          owner: "org",
+          repo: "repo",
+          number: 44,
+          url: `${appOrigin}/s/home/api/v1/status`,
+          label: "Same Origin PR",
+          sourceMissionId: "m-1",
+          observation: { state: "open", stale: false, checkedAt: 10 },
+        },
+        {
+          id: "art-ok",
+          kind: "artifact",
+          url: "https://claude.ai/public/artifacts/safe-id",
+          label: "Safe Artifact",
+          sourceMissionId: "m-1",
+        },
+        {
+          id: "art-bad-js",
+          kind: "artifact",
+          url: "javascript:alert(1)",
+          label: "Script Artifact",
+          sourceMissionId: "m-1",
+        },
+        {
+          id: "art-bad-relay",
+          kind: "artifact",
+          url: "/s/srv-other/api/v1/secret",
+          label: "Relay Artifact",
+          sourceMissionId: "m-1",
+        },
+      ],
+    } as unknown as Objective;
+
+    upsertObjectiveLocally(objective);
+    cleanups.push(() => removeObjectiveLocally(objective.id));
+
+    // Safe PR -> renders external <a href> with target="_blank".
+    act(() => {
+      openResultWindow(objective.id, "pr-ok");
+      root!.render(createElement(ResultWindowHost, { language: "en" }));
+    });
+    const okPrLink = document.body.querySelector<HTMLAnchorElement>(".objectives-rw-link-card a.objectives-result-title");
+    expect(okPrLink?.getAttribute("href")).toBe("https://github.com/org/repo/pull/42");
+    expect(okPrLink?.getAttribute("target")).toBe("_blank");
+
+    // Rejected PRs (relative /s/... and same-origin) -> plain text span, zero <a>.
+    for (const [id, label] of [["pr-relay", "Relay PR"], ["pr-same-origin", "Same Origin PR"]] as const) {
+      act(() => { openResultWindow(objective.id, id); });
+      const card = document.body.querySelector<HTMLElement>(".objectives-rw-link-card")!;
+      expect(card.querySelector("a")).toBeNull();
+      expect(card.querySelector("span.objectives-result-title")?.textContent).toContain(label);
+    }
+
+    // Safe Artifact -> renders external <a href> with target="_blank".
+    act(() => { openResultWindow(objective.id, "art-ok"); });
+    const okArtLink = document.body.querySelector<HTMLAnchorElement>(".objectives-rw-artifact a");
+    expect(okArtLink?.getAttribute("href")).toBe("https://claude.ai/public/artifacts/safe-id");
+    expect(okArtLink?.getAttribute("target")).toBe("_blank");
+
+    // Rejected Artifacts (javascript: and /s/...) -> plain text only, zero <a>.
+    for (const [id, rawUrl] of [["art-bad-js", "javascript:alert(1)"], ["art-bad-relay", "/s/srv-other/api/v1/secret"]] as const) {
+      act(() => { openResultWindow(objective.id, id); });
+      const artCard = document.body.querySelector<HTMLElement>(".objectives-rw-artifact")!;
+      expect(artCard.querySelector("a")).toBeNull();
+      expect(artCard.textContent).toContain(rawUrl);
+    }
+  });
+});

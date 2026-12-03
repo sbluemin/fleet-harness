@@ -1,0 +1,3046 @@
+import { useCallback, useSyncExternalStore } from "react";
+
+import { isIdentityTone, type IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
+import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import type {
+  WorldActorEmote,
+  WorldActorPanelMode,
+  WorldAdmiralCape,
+  WorldAdmiralHat,
+  WorldAdmiralStyle,
+  WorldAdmiralTrail,
+  WorldCameraMode,
+  WorldChoreographyCommand,
+  WorldChoreographyKind,
+  WorldDispatchFlag,
+  WorldGraphicsQuality,
+  WorldInteractionMode,
+  WorldLifecycleState,
+  WorldPlayerEmote,
+  WorldTimeMode,
+  WorldVillageBiome,
+  WorldVillageEmblem,
+  WorldVillageLandmark,
+  WorldWeatherMode,
+} from "../shared/world-types.js";
+import {
+  WORLD_FISH_IDS,
+  WORLD_FISH_SPECS,
+  type WorldFishId,
+  type WorldFishingPhase,
+  type WorldFishRarity,
+} from "../shared/world-fish-catalog.js";
+
+export type { WorldFishId, WorldFishingPhase, WorldFishRarity };
+
+export interface WorldFishCatchRecord {
+  readonly fishId: WorldFishId;
+  readonly rarity: WorldFishRarity;
+  readonly isNew: boolean;
+  readonly count: number;
+  readonly senderName?: string | undefined;
+  readonly caughtAt: number;
+}
+
+export interface WorldOperationFlagDeployInput {
+  readonly villageId: string;
+  readonly districtId?: string | undefined;
+  readonly commodoreId: string;
+  readonly commodoreName: string;
+  readonly label: string;
+  readonly directive: string;
+  readonly x: number;
+  readonly z: number;
+}
+
+export interface WorldOperationFlag extends WorldOperationFlagDeployInput {
+  readonly id: string;
+  readonly createdAt: number;
+}
+
+/**
+ * 「더 월드」 전환 상태 머신 및 UI 선호·상호작용 스토어.
+ *
+ * 진입(`closed → diving → open`)과 탈출(`open → escaping → closed`) 타이밍을 단일 원천으로 관리하며,
+ * 심즈/MMORPG 스타일 방사형 상호작용 메뉴(`radial`) · 하단 시네마틱 RPG 대화창(`dialogue`) · 우측 작전 수첩 드로어(`chat`·`goals`·`info`·`settings`) 흐름을 소유한다.
+ */
+
+export const THE_WORLD_RETAIN_KEY = "the-world:state";
+
+const DIVE_DURATION_MS = 1_120;
+const ESCAPE_DURATION_MS = 820;
+const REDUCED_TRANSITION_MS = 180;
+// 기기 선호 8키 (`storage.device`)
+const SOUND_MUTED_STORAGE_KEY = "fleet.theWorld.soundMuted.v1";
+const BGM_ENABLED_STORAGE_KEY = "fleet.theWorld.bgmEnabled.v1";
+const WEATHER_MODE_STORAGE_KEY = "fleet.theWorld.weatherMode.v1";
+const ADMIRAL_STYLE_STORAGE_KEY = "fleet.theWorld.admiralStyle.v2";
+const AURORA_ENABLED_STORAGE_KEY = "fleet.theWorld.auroraEnabled.v1";
+const AMBIENT_CHAT_COLLAPSED_STORAGE_KEY = "fleet.theWorld.ambientChatCollapsed.v1";
+const MINIMAP_COLLAPSED_STORAGE_KEY = "fleet.theWorld.minimapCollapsed.v1";
+const GRAPHICS_QUALITY_STORAGE_KEY = "fleet.theWorld.graphicsQuality.v1";
+// 서버별 영속 13키 (`server.storage`, `LEGACY_SERVER_STORAGE_KEYS` 집 서버 1회 이관 대상)
+const VILLAGE_BIOMES_STORAGE_KEY = "fleet.theWorld.villageBiomes.v1";
+const VILLAGE_LANDMARKS_STORAGE_KEY = "fleet.theWorld.villageLandmarks.v1";
+const VILLAGE_EMBLEMS_STORAGE_KEY = "fleet.theWorld.villageEmblems.v1";
+const DISTRICT_STYLES_STORAGE_KEY = "fleet.theWorld.districtStyles.v1";
+const COMMODORE_GIFTS_STORAGE_KEY = "fleet.theWorld.commodoreGifts.v1";
+const DISTRICT_NOTES_STORAGE_KEY = "fleet.theWorld.districtNotes.v1";
+const UNLOCKED_STAMPS_STORAGE_KEY = "fleet.theWorld.unlockedStamps.v1";
+const CAUGHT_FISH_STORAGE_KEY = "fleet.theWorld.caughtFishCounts.v1";
+const RELEASED_FISH_STORAGE_KEY = "fleet.theWorld.releasedFishIds.v1";
+const MAILBOX_READ_KEYS_STORAGE_KEY = "fleet.theWorld.mailboxReadKeys.v1";
+const FOCUS_DAILY_SESSIONS_STORAGE_KEY = "fleet.theWorld.focusDailySessions.v1";
+const PINNED_DESTINATIONS_STORAGE_KEY = "fleet.theWorld.pinnedDestinations.v1";
+const OPERATION_FLAG_STORAGE_KEY = "fleet.theWorld.operationFlag.v1";
+
+function readDeviceStorage(): KeyValueStore | null {
+  return getOptionalScreenStorage()?.device ?? null;
+}
+
+function readServerStorage(server?: ServerStore | null): KeyValueStore | null {
+  const resolved = server === undefined ? getActiveServer() : server;
+  return resolved?.storage ?? null;
+}
+
+interface DeviceWorldPrefs {
+  soundMuted: boolean;
+  bgmEnabled: boolean;
+  weatherMode: WorldWeatherMode;
+  admiralStyle: WorldAdmiralStyle;
+  auroraEnabled: boolean;
+  ambientChatCollapsed: boolean;
+  minimapCollapsed: boolean;
+  graphicsQuality: WorldGraphicsQuality;
+}
+
+const DEFAULT_DEVICE_PREFS: DeviceWorldPrefs = {
+  soundMuted: false,
+  bgmEnabled: false,
+  weatherMode: "clear",
+  admiralStyle: { tone: "amber", hat: "admiral", cape: "starlight", trail: "stardust" },
+  auroraEnabled: true,
+  ambientChatCollapsed: false,
+  minimapCollapsed: false,
+  graphicsQuality: "auto",
+};
+
+let hydratedDeviceStorage: ScreenStorage | null | undefined = undefined;
+let devicePrefs: DeviceWorldPrefs = { ...DEFAULT_DEVICE_PREFS };
+let devicePrefsRevision = 0;
+
+function updateDevicePref<K extends keyof DeviceWorldPrefs>(key: K, value: DeviceWorldPrefs[K]): void {
+  devicePrefs = { ...devicePrefs, [key]: value };
+  devicePrefsRevision += 1;
+}
+const MAX_DISTRICT_NOTE_LEN = 240;
+const MAX_RELEASED_FISH_COUNT = 8;
+const MAX_MAILBOX_READ_KEYS = 200;
+const MAX_PINNED_DESTINATIONS = 24;
+
+export const WORLD_STAMP_IDS = [
+  "first_dive",
+  "squadron_flight",
+  "campfire_party",
+  "rain_umbrella_walk",
+  "photo_snap",
+  "sky_ring_combo",
+  "tier5_citadel",
+  "objective_celebration",
+] as const;
+
+export type WorldStampId = (typeof WORLD_STAMP_IDS)[number];
+
+export type WorldUnlockableCosmeticKind = "flower_crown" | "aurora" | "rainbow";
+
+export const COSMETIC_UNLOCK_THRESHOLDS: Readonly<Record<WorldUnlockableCosmeticKind, number>> = {
+  flower_crown: 2,
+  aurora: 4,
+  rainbow: 6,
+};
+
+export function isCosmeticUnlocked(
+  unlockedCount: number,
+  kind: WorldUnlockableCosmeticKind | string,
+): boolean {
+  if (kind === "flower_crown") return unlockedCount >= COSMETIC_UNLOCK_THRESHOLDS.flower_crown;
+  if (kind === "aurora") return unlockedCount >= COSMETIC_UNLOCK_THRESHOLDS.aurora;
+  if (kind === "rainbow") return unlockedCount >= COSMETIC_UNLOCK_THRESHOLDS.rainbow;
+  return true;
+}
+
+const WORLD_STAMP_ID_SET: ReadonlySet<string> = new Set(WORLD_STAMP_IDS);
+
+function isWorldStampId(value: unknown): value is WorldStampId {
+  return typeof value === "string" && WORLD_STAMP_ID_SET.has(value);
+}
+
+const DEFAULT_ADMIRAL_STYLE: WorldAdmiralStyle = {
+  tone: "amber",
+  hat: "admiral",
+  cape: "starlight",
+  trail: "stardust",
+};
+
+function isVillageBiome(value: unknown): value is WorldVillageBiome {
+  return value === "meadow" || value === "sakura" || value === "citadel" || value === "autumn" || value === "snow";
+}
+
+function isVillageLandmark(value: unknown): value is WorldVillageLandmark {
+  return (
+    value === "default"
+    || value === "fountain"
+    || value === "pavilion"
+    || value === "clocktower"
+    || value === "campfire-lounge"
+    || value === "trophy"
+  );
+}
+
+function isVillageEmblem(value: unknown): value is WorldVillageEmblem {
+  return (
+    value === "star"
+    || value === "compass"
+    || value === "sword"
+    || value === "book"
+    || value === "gear"
+    || value === "crown"
+  );
+}
+
+function readInitialVillageLandmarks(store: KeyValueStore | null): Readonly<Record<string, WorldVillageLandmark>> {
+  try {
+    const raw = store?.get(VILLAGE_LANDMARKS_STORAGE_KEY) ?? null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, WorldVillageLandmark> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isVillageLandmark(v)) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function persistVillageLandmarks(map: Readonly<Record<string, WorldVillageLandmark>>): void {
+  try {
+    readServerStorage()?.set(VILLAGE_LANDMARKS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialVillageEmblems(store: KeyValueStore | null): Readonly<Record<string, WorldVillageEmblem>> {
+  try {
+    const raw = store?.get(VILLAGE_EMBLEMS_STORAGE_KEY) ?? null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, WorldVillageEmblem> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isVillageEmblem(v)) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function persistVillageEmblems(map: Readonly<Record<string, WorldVillageEmblem>>): void {
+  try {
+    readServerStorage()?.set(VILLAGE_EMBLEMS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function isWeatherMode(value: unknown): value is WorldWeatherMode {
+  return value === "clear" || value === "sakura" || value === "rain" || value === "snow";
+}
+
+function isGraphicsQuality(value: unknown): value is WorldGraphicsQuality {
+  return value === "auto" || value === "high" || value === "eco";
+}
+
+function readInitialGraphicsQuality(store: KeyValueStore | null): WorldGraphicsQuality {
+  try {
+    const raw = store?.get(GRAPHICS_QUALITY_STORAGE_KEY) ?? null;
+    return isGraphicsQuality(raw) ? raw : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+function persistGraphicsQuality(quality: WorldGraphicsQuality): void {
+  updateDevicePref("graphicsQuality", quality);
+  try {
+    readDeviceStorage()?.set(GRAPHICS_QUALITY_STORAGE_KEY, quality);
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function isAdmiralHat(value: unknown): value is WorldAdmiralHat {
+  return (
+    value === "admiral"
+    || value === "crown"
+    || value === "explorer"
+    || value === "flower_crown"
+    || value === "none"
+  );
+}
+
+function isAdmiralCape(value: unknown): value is WorldAdmiralCape {
+  return (
+    value === "starlight"
+    || value === "hero"
+    || value === "forest"
+    || value === "aurora"
+    || value === "none"
+  );
+}
+
+function isAdmiralTrail(value: unknown): value is WorldAdmiralTrail {
+  return value === "stardust" || value === "sakura" || value === "rainbow" || value === "none";
+}
+
+function readInitialUnlockedStamps(store: KeyValueStore | null): readonly WorldStampId[] {
+  try {
+    const raw = store?.get(UNLOCKED_STAMPS_STORAGE_KEY) ?? null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const result: WorldStampId[] = [];
+    for (const item of parsed) {
+      if (isWorldStampId(item) && !result.includes(item)) {
+        result.push(item);
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function persistUnlockedStamps(stamps: readonly WorldStampId[]): void {
+  try {
+    readServerStorage()?.set(UNLOCKED_STAMPS_STORAGE_KEY, JSON.stringify(stamps));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialAuroraEnabled(store: KeyValueStore | null): boolean {
+  try {
+    return (store?.get(AURORA_ENABLED_STORAGE_KEY) ?? null) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function persistAuroraEnabled(enabled: boolean): void {
+  updateDevicePref("auroraEnabled", enabled);
+  try {
+    readDeviceStorage()?.set(AURORA_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+const WORLD_FISH_ID_SET: ReadonlySet<string> = new Set(WORLD_FISH_IDS);
+
+function readInitialDistrictStyles(store: KeyValueStore | null): Readonly<Record<string, 0 | 1 | 2>> {
+  try {
+    const raw = store?.get(DISTRICT_STYLES_STORAGE_KEY) ?? null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const sanitized: Record<string, 0 | 1 | 2> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (val === 0 || val === 1 || val === 2) {
+        sanitized[key] = val;
+      }
+    }
+    return sanitized;
+  } catch {
+    return {};
+  }
+}
+
+function persistDistrictStyles(styles: Readonly<Record<string, 0 | 1 | 2>>): void {
+  try {
+    readServerStorage()?.set(DISTRICT_STYLES_STORAGE_KEY, JSON.stringify(styles));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialCaughtFishCounts(store: KeyValueStore | null): Readonly<Record<string, number>> {
+  try {
+    const raw = store?.get(CAUGHT_FISH_STORAGE_KEY) ?? null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const sanitized: Record<string, number> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (WORLD_FISH_ID_SET.has(key) && typeof val === "number" && Number.isFinite(val) && val > 0) {
+        sanitized[key] = Math.floor(val);
+      }
+    }
+    return sanitized;
+  } catch {
+    return {};
+  }
+}
+
+function persistCaughtFishCounts(counts: Readonly<Record<string, number>>): void {
+  try {
+    readServerStorage()?.set(CAUGHT_FISH_STORAGE_KEY, JSON.stringify(counts));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialReleasedFishIds(store: KeyValueStore | null): readonly string[] {
+  try {
+    const raw = store?.get(RELEASED_FISH_STORAGE_KEY) ?? null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const result: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === "string" && WORLD_FISH_ID_SET.has(item) && !result.includes(item)) {
+        result.push(item);
+        if (result.length >= MAX_RELEASED_FISH_COUNT) break;
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function persistReleasedFishIds(ids: readonly string[]): void {
+  try {
+    readServerStorage()?.set(RELEASED_FISH_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialAmbientChatCollapsed(store: KeyValueStore | null): boolean {
+  try {
+    return (store?.get(AMBIENT_CHAT_COLLAPSED_STORAGE_KEY) ?? null) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function persistAmbientChatCollapsed(collapsed: boolean): void {
+  updateDevicePref("ambientChatCollapsed", collapsed);
+  try {
+    readDeviceStorage()?.set(AMBIENT_CHAT_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialMinimapCollapsed(store: KeyValueStore | null): boolean {
+  try {
+    return (store?.get(MINIMAP_COLLAPSED_STORAGE_KEY) ?? null) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function persistMinimapCollapsed(collapsed: boolean): void {
+  updateDevicePref("minimapCollapsed", collapsed);
+  try {
+    readDeviceStorage()?.set(MINIMAP_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialMailboxReadKeys(store: KeyValueStore | null): readonly string[] {
+  try {
+    const raw = store?.get(MAILBOX_READ_KEYS_STORAGE_KEY) ?? null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item === "string" && item.length > 0 && item.length <= 200 && !seen.has(item)) {
+        seen.add(item);
+        result.push(item);
+      }
+    }
+    return result.slice(-MAX_MAILBOX_READ_KEYS);
+  } catch {
+    return [];
+  }
+}
+
+function persistMailboxReadKeys(keys: readonly string[]): void {
+  try {
+    readServerStorage()?.set(
+      MAILBOX_READ_KEYS_STORAGE_KEY,
+      JSON.stringify(keys.slice(-MAX_MAILBOX_READ_KEYS)),
+    );
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialBgmEnabled(store: KeyValueStore | null): boolean {
+  try {
+    return (store?.get(BGM_ENABLED_STORAGE_KEY) ?? null) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function persistBgmEnabled(enabled: boolean): void {
+  updateDevicePref("bgmEnabled", enabled);
+  try {
+    readDeviceStorage()?.set(BGM_ENABLED_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialCommodoreGifts(store: KeyValueStore | null): Readonly<Record<string, WorldAdmiralHat>> {
+  try {
+    const raw = store?.get(COMMODORE_GIFTS_STORAGE_KEY) ?? null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const sanitized: Record<string, WorldAdmiralHat> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (key.length > 0 && key.length <= 128 && isAdmiralHat(val)) {
+        sanitized[key] = val;
+      }
+    }
+    return sanitized;
+  } catch {
+    return {};
+  }
+}
+
+function persistCommodoreGifts(gifts: Readonly<Record<string, WorldAdmiralHat>>): void {
+  try {
+    readServerStorage()?.set(COMMODORE_GIFTS_STORAGE_KEY, JSON.stringify(gifts));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialSoundMuted(store: KeyValueStore | null): boolean {
+  try {
+    return (store?.get(SOUND_MUTED_STORAGE_KEY) ?? null) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function persistSoundMuted(muted: boolean): void {
+  updateDevicePref("soundMuted", muted);
+  try {
+    readDeviceStorage()?.set(SOUND_MUTED_STORAGE_KEY, muted ? "1" : "0");
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialVillageBiomes(store: KeyValueStore | null): Readonly<Record<string, WorldVillageBiome>> {
+  try {
+    const raw = store?.get(VILLAGE_BIOMES_STORAGE_KEY) ?? null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const sanitized: Record<string, WorldVillageBiome> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (key.length > 0 && key.length <= 128 && isVillageBiome(val)) {
+        sanitized[key] = val;
+      }
+    }
+    return sanitized;
+  } catch {
+    return {};
+  }
+}
+
+function persistVillageBiomes(biomes: Readonly<Record<string, WorldVillageBiome>>): void {
+  try {
+    readServerStorage()?.set(VILLAGE_BIOMES_STORAGE_KEY, JSON.stringify(biomes));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialWeatherMode(store: KeyValueStore | null): WorldWeatherMode {
+  try {
+    const raw = store?.get(WEATHER_MODE_STORAGE_KEY) ?? null;
+    return isWeatherMode(raw) ? raw : "clear";
+  } catch {
+    return "clear";
+  }
+}
+
+function persistWeatherMode(mode: WorldWeatherMode): void {
+  updateDevicePref("weatherMode", mode);
+  try {
+    readDeviceStorage()?.set(WEATHER_MODE_STORAGE_KEY, mode);
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialAdmiralStyle(store: KeyValueStore | null): WorldAdmiralStyle {
+  try {
+    const raw = store?.get(ADMIRAL_STYLE_STORAGE_KEY) ?? null;
+    if (!raw) return DEFAULT_ADMIRAL_STYLE;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_ADMIRAL_STYLE;
+    return {
+      tone: isIdentityTone(parsed.tone) ? parsed.tone : DEFAULT_ADMIRAL_STYLE.tone,
+      hat: isAdmiralHat(parsed.hat) ? parsed.hat : DEFAULT_ADMIRAL_STYLE.hat,
+      cape: isAdmiralCape(parsed.cape) ? parsed.cape : DEFAULT_ADMIRAL_STYLE.cape,
+      trail: isAdmiralTrail(parsed.trail) ? parsed.trail : DEFAULT_ADMIRAL_STYLE.trail,
+    };
+  } catch {
+    return DEFAULT_ADMIRAL_STYLE;
+  }
+}
+
+function persistAdmiralStyle(style: WorldAdmiralStyle): void {
+  updateDevicePref("admiralStyle", style);
+  try {
+    readDeviceStorage()?.set(ADMIRAL_STYLE_STORAGE_KEY, JSON.stringify(style));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialDistrictNotes(store: KeyValueStore | null): Readonly<Record<string, string>> {
+  try {
+    const raw = store?.get(DISTRICT_NOTES_STORAGE_KEY) ?? null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const sanitized: Record<string, string> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (key.length > 0 && key.length <= 256 && typeof val === "string") {
+        const trimmed = val.trim().slice(0, MAX_DISTRICT_NOTE_LEN);
+        if (trimmed) sanitized[key] = trimmed;
+      }
+    }
+    return sanitized;
+  } catch {
+    return {};
+  }
+}
+
+function persistDistrictNotes(notes: Readonly<Record<string, string>>): void {
+  try {
+    readServerStorage()?.set(DISTRICT_NOTES_STORAGE_KEY, JSON.stringify(notes));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function getLocalDateKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function readInitialFocusTodaySessions(store: KeyValueStore | null): number {
+  try {
+    const raw = store?.get(FOCUS_DAILY_SESSIONS_STORAGE_KEY) ?? null;
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { date?: unknown; count?: unknown } | null;
+    if (!parsed || typeof parsed !== "object") return 0;
+    if (parsed.date !== getLocalDateKey()) return 0;
+    if (typeof parsed.count !== "number" || !Number.isFinite(parsed.count) || parsed.count < 0) return 0;
+    return Math.min(99, Math.floor(parsed.count));
+  } catch {
+    return 0;
+  }
+}
+
+function persistFocusTodaySessions(count: number): void {
+  try {
+    readServerStorage()?.set(
+      FOCUS_DAILY_SESSIONS_STORAGE_KEY,
+      JSON.stringify({ date: getLocalDateKey(), count: Math.max(0, Math.min(99, Math.floor(count))) }),
+    );
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialPinnedDestinations(store: KeyValueStore | null): readonly string[] {
+  try {
+    const raw = store?.get(PINNED_DESTINATIONS_STORAGE_KEY) ?? null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item === "string" && item.length > 0 && item.length <= 160 && !seen.has(item)) {
+        seen.add(item);
+        result.push(item);
+        if (result.length >= MAX_PINNED_DESTINATIONS) break;
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+function persistPinnedDestinations(keys: readonly string[]): void {
+  try {
+    readServerStorage()?.set(
+      PINNED_DESTINATIONS_STORAGE_KEY,
+      JSON.stringify(keys.slice(0, MAX_PINNED_DESTINATIONS)),
+    );
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+function readInitialOperationFlag(store: KeyValueStore | null): WorldOperationFlag | null {
+  try {
+    const raw = store?.get(OPERATION_FLAG_STORAGE_KEY) ?? null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    if (
+      typeof parsed.id !== "string"
+      || typeof parsed.villageId !== "string"
+      || typeof parsed.commodoreId !== "string"
+      || typeof parsed.commodoreName !== "string"
+      || typeof parsed.label !== "string"
+      || typeof parsed.directive !== "string"
+      || typeof parsed.x !== "number"
+      || typeof parsed.z !== "number"
+      || typeof parsed.createdAt !== "number"
+      || !Number.isFinite(parsed.x)
+      || !Number.isFinite(parsed.z)
+      || !Number.isFinite(parsed.createdAt)
+    ) {
+      return null;
+    }
+    const id = parsed.id.trim().slice(0, 80);
+    const villageId = parsed.villageId.trim().slice(0, 160);
+    const commodoreId = parsed.commodoreId.trim().slice(0, 128);
+    const commodoreName = parsed.commodoreName.trim().slice(0, 120);
+    const label = parsed.label.trim().slice(0, 80);
+    if (!id || !villageId || !commodoreId || !commodoreName) return null;
+    const districtId =
+      typeof parsed.districtId === "string" && parsed.districtId.trim().length > 0
+        ? parsed.districtId.trim().slice(0, 200)
+        : undefined;
+    return {
+      id,
+      villageId,
+      ...(districtId ? { districtId } : {}),
+      commodoreId,
+      commodoreName,
+      label: label || commodoreName,
+      directive: parsed.directive.trim().slice(0, 240),
+      x: parsed.x,
+      z: parsed.z,
+      createdAt: parsed.createdAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistOperationFlag(flag: WorldOperationFlag | null): void {
+  try {
+    readServerStorage()?.set(OPERATION_FLAG_STORAGE_KEY, flag === null ? null : JSON.stringify(flag));
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
+  }
+}
+
+export interface WorldDistrictContextMenu {
+  readonly districtId: string;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
+export interface WorldSkyQuickMenu {
+  readonly districtId: string;
+  readonly commodoreId: string;
+  readonly actorId: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface WorldPhotoSnapshotPreview {
+  readonly dataUrl: string;
+  readonly savedAt: number;
+}
+
+export interface WorldCurrentZoneInfo {
+  readonly id: string;
+  readonly kind: "plaza" | "village" | "meadow";
+  readonly label: string;
+  readonly subtitle?: string | undefined;
+  readonly tone?: IdentityTone | undefined;
+  readonly villageId?: string | undefined;
+}
+
+export interface WorldSidebarFocusRequest {
+  readonly nonce: number;
+  readonly kind: "commodore" | "objective";
+  readonly commodoreId: string;
+  readonly objectiveId?: string | null | undefined;
+}
+
+export interface WorldStoreSnapshot {
+  readonly lifecycle: WorldLifecycleState;
+  readonly selectedActorId: string | null;
+  readonly nearActorId: string | null;
+  readonly interactionMode: WorldInteractionMode;
+  readonly inspectedObjectiveId: string | null;
+  readonly sidebarFocusRequest: WorldSidebarFocusRequest | null;
+  readonly selectedDistrictId: string | null;
+  readonly hoveredDistrictId: string | null;
+  readonly districtContextMenu: WorldDistrictContextMenu | null;
+  readonly companionActorIds: readonly string[];
+  readonly emoteWheelOpen: boolean;
+  readonly skyQuickMenu: WorldSkyQuickMenu | null;
+  readonly photoSnapshotPreview: WorldPhotoSnapshotPreview | null;
+  readonly pendingChatMention: {
+    readonly nonce: number;
+    readonly actorId: string;
+    readonly actorIds?: readonly string[] | undefined;
+    readonly prefillText?: string | undefined;
+  } | null;
+  readonly quickJumpOpen: boolean;
+  readonly toolsMenuOpen: boolean;
+  readonly weatherPopoverOpen: boolean;
+  readonly debugPopoverOpen: boolean;
+  readonly currentZone: WorldCurrentZoneInfo | null;
+  readonly questBoardOpen: boolean;
+  readonly warRoomOpen: boolean;
+  readonly admiralCustomizerOpen: boolean;
+  readonly admiralCustomizerTab: "self" | "gifts";
+  readonly admiralCustomizerFocusCommodoreId: string | null;
+  readonly gazetteOpen: boolean;
+  readonly stampBookOpen: boolean;
+  readonly mailboxOpen: boolean;
+  readonly roundtableOpen: boolean;
+  readonly focusTimerOpen: boolean;
+  readonly focusTodaySessions: number;
+  readonly unlockedStamps: readonly WorldStampId[];
+  readonly cinemaMode: boolean;
+  readonly cinemaPaused: boolean;
+  readonly cinemaSpotlight: string;
+  readonly cinemaSpotlightActorId: string | null;
+  readonly cinemaSpotlightIndex: number;
+  readonly cinemaSpotlightTotal: number;
+  readonly bgmEnabled: boolean;
+  readonly commodoreGifts: Readonly<Record<string, WorldAdmiralHat>>;
+  readonly chatActive: boolean;
+  readonly ambientChatCollapsed: boolean;
+  readonly minimapCollapsed: boolean;
+  readonly photoMode: boolean;
+  readonly sittingAtCampfire: boolean;
+  readonly weatherMode: WorldWeatherMode;
+  readonly admiralStyle: WorldAdmiralStyle;
+  readonly villageBiomes: Readonly<Record<string, WorldVillageBiome>>;
+  readonly villageLandmarks: Readonly<Record<string, WorldVillageLandmark>>;
+  readonly villageEmblems: Readonly<Record<string, WorldVillageEmblem>>;
+  readonly districtStyles: Readonly<Record<string, 0 | 1 | 2>>;
+  readonly dispatchFlags: Readonly<Record<string, WorldDispatchFlag>>;
+  readonly operationFlag: WorldOperationFlag | null;
+  readonly districtNotes: Readonly<Record<string, string>>;
+  readonly rallyNonce: number;
+  readonly skyLanternNonce: number;
+  readonly playerEmoteCommand: { readonly nonce: number; readonly emote: WorldPlayerEmote } | null;
+  readonly overviewMode: boolean;
+  readonly auroraEnabled: boolean;
+  readonly fishingPhase: WorldFishingPhase;
+  readonly lastFishCatch: WorldFishCatchRecord | null;
+  readonly caughtFishCounts: Readonly<Record<string, number>>;
+  readonly releasedFishIds: readonly string[];
+  readonly mailboxReadKeys: readonly string[];
+  readonly pinnedDestinations: readonly string[];
+  readonly soundMuted: boolean;
+  readonly graphicsQuality: WorldGraphicsQuality;
+  readonly timeMode: WorldTimeMode;
+  readonly cameraMode: WorldCameraMode;
+  readonly choreography: WorldChoreographyCommand | null;
+  readonly emoteCommand: { readonly nonce: number; readonly actorId: string; readonly emote: WorldActorEmote } | null;
+  readonly approachRequest: { readonly nonce: number; readonly actorId: string } | null;
+  readonly teleportRequest: { readonly nonce: number; readonly x: number; readonly z: number } | null;
+  readonly localSpeeches: Readonly<Record<string, { readonly text: string; readonly nonce: number }>>;
+}
+
+const CLOSED_HUD_POPOVERS = {
+  quickJumpOpen: false,
+  toolsMenuOpen: false,
+  weatherPopoverOpen: false,
+  debugPopoverOpen: false,
+} as const;
+
+const CINEMA_RESET = {
+  cinemaMode: false,
+  cinemaPaused: false,
+  cinemaSpotlight: "",
+  cinemaSpotlightActorId: null,
+  cinemaSpotlightIndex: 0,
+  cinemaSpotlightTotal: 0,
+} as const;
+
+function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
+  return {
+    soundMuted: readInitialSoundMuted(store),
+    bgmEnabled: readInitialBgmEnabled(store),
+    weatherMode: readInitialWeatherMode(store),
+    admiralStyle: readInitialAdmiralStyle(store),
+    auroraEnabled: readInitialAuroraEnabled(store),
+    ambientChatCollapsed: readInitialAmbientChatCollapsed(store),
+    minimapCollapsed: readInitialMinimapCollapsed(store),
+    graphicsQuality: readInitialGraphicsQuality(store),
+  };
+}
+
+function ensureDevicePrefsHydrated(): DeviceWorldPrefs {
+  const currentStorage = getOptionalScreenStorage();
+  if (hydratedDeviceStorage !== currentStorage) {
+    hydratedDeviceStorage = currentStorage;
+    devicePrefs = readDeviceWorldPrefs(currentStorage?.device ?? null);
+    devicePrefsRevision += 1;
+  }
+  return devicePrefs;
+}
+
+function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldPrefs): WorldStoreSnapshot {
+  const serverStore = readServerStorage(server);
+  return {
+    lifecycle: "closed",
+    selectedActorId: null,
+    nearActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    sidebarFocusRequest: null,
+    selectedDistrictId: null,
+    hoveredDistrictId: null,
+    districtContextMenu: null,
+    companionActorIds: [],
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    photoSnapshotPreview: null,
+    pendingChatMention: null,
+    ...CLOSED_HUD_POPOVERS,
+    currentZone: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    admiralCustomizerTab: "self",
+    admiralCustomizerFocusCommodoreId: null,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    focusTimerOpen: false,
+    focusTodaySessions: readInitialFocusTodaySessions(serverStore),
+    unlockedStamps: readInitialUnlockedStamps(serverStore),
+    ...CINEMA_RESET,
+    bgmEnabled: prefs.bgmEnabled,
+    commodoreGifts: readInitialCommodoreGifts(serverStore),
+    chatActive: false,
+    ambientChatCollapsed: prefs.ambientChatCollapsed,
+    minimapCollapsed: prefs.minimapCollapsed,
+    photoMode: false,
+    sittingAtCampfire: false,
+    weatherMode: prefs.weatherMode,
+    admiralStyle: prefs.admiralStyle,
+    villageBiomes: readInitialVillageBiomes(serverStore),
+    villageLandmarks: readInitialVillageLandmarks(serverStore),
+    villageEmblems: readInitialVillageEmblems(serverStore),
+    districtStyles: readInitialDistrictStyles(serverStore),
+    dispatchFlags: {},
+    operationFlag: readInitialOperationFlag(serverStore),
+    districtNotes: readInitialDistrictNotes(serverStore),
+    rallyNonce: 0,
+    skyLanternNonce: 0,
+    playerEmoteCommand: null,
+    overviewMode: false,
+    auroraEnabled: prefs.auroraEnabled,
+    fishingPhase: "idle",
+    lastFishCatch: null,
+    caughtFishCounts: readInitialCaughtFishCounts(serverStore),
+    releasedFishIds: readInitialReleasedFishIds(serverStore),
+    mailboxReadKeys: readInitialMailboxReadKeys(serverStore),
+    pinnedDestinations: readInitialPinnedDestinations(serverStore),
+    soundMuted: prefs.soundMuted,
+    graphicsQuality: prefs.graphicsQuality,
+    timeMode: "day",
+    cameraMode: "follow",
+    choreography: null,
+    emoteCommand: null,
+    approachRequest: null,
+    teleportRequest: null,
+    localSpeeches: {},
+  };
+}
+
+interface WorldBucket {
+  state: WorldStoreSnapshot;
+  transitionTimer: ReturnType<typeof setTimeout> | null;
+  nonceCounter: number;
+  devicePrefsRevision: number;
+  readonly listeners: Set<() => void>;
+  disposed: boolean;
+}
+
+function clearBucketTransitionTimer(bucket: WorldBucket): void {
+  if (bucket.transitionTimer !== null) {
+    clearTimeout(bucket.transitionTimer);
+    bucket.transitionTimer = null;
+  }
+}
+
+function createWorldBucket(server: ServerStore | null): WorldBucket {
+  const prefs = ensureDevicePrefsHydrated();
+  return {
+    state: createInitialWorldState(server, prefs),
+    transitionTimer: null,
+    nonceCounter: 1,
+    devicePrefsRevision,
+    listeners: new Set(),
+    disposed: false,
+  };
+}
+
+function disposeWorldBucket(bucket: WorldBucket): void {
+  bucket.disposed = true;
+  clearBucketTransitionTimer(bucket);
+  bucket.listeners.clear();
+}
+
+function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
+  const prefs = ensureDevicePrefsHydrated();
+  if (bucket.devicePrefsRevision === devicePrefsRevision) return;
+  bucket.devicePrefsRevision = devicePrefsRevision;
+  const s = bucket.state;
+  if (
+    s.soundMuted === prefs.soundMuted
+    && s.bgmEnabled === prefs.bgmEnabled
+    && s.weatherMode === prefs.weatherMode
+    && s.admiralStyle === prefs.admiralStyle
+    && s.auroraEnabled === prefs.auroraEnabled
+    && s.ambientChatCollapsed === prefs.ambientChatCollapsed
+    && s.minimapCollapsed === prefs.minimapCollapsed
+    && s.graphicsQuality === prefs.graphicsQuality
+  ) {
+    return;
+  }
+  bucket.state = {
+    ...s,
+    soundMuted: prefs.soundMuted,
+    bgmEnabled: prefs.bgmEnabled,
+    weatherMode: prefs.weatherMode,
+    admiralStyle: prefs.admiralStyle,
+    auroraEnabled: prefs.auroraEnabled,
+    ambientChatCollapsed: prefs.ambientChatCollapsed,
+    minimapCollapsed: prefs.minimapCollapsed,
+    graphicsQuality: prefs.graphicsQuality,
+  };
+}
+
+const activeListeners = new Set<() => void>();
+let unboundBucket: WorldBucket | null = null;
+let lastNotifiedServer: ServerStore | null | undefined = undefined;
+let consoleWatcherInstalled = false;
+
+function ensureConsoleSwitchWatcher(): void {
+  if (consoleWatcherInstalled) return;
+  consoleWatcherInstalled = true;
+  try {
+    subscribeConsoleStore(() => {
+      const active = getActiveServer();
+      if (active !== lastNotifiedServer) {
+        notifyWorldStoreActiveServerChanged();
+      }
+    });
+  } catch {
+    /* partial mock of integration/store in isolated tests */
+  }
+}
+
+function resolveBucket(target?: ServerStore | null): { readonly bucket: WorldBucket; readonly server: ServerStore | null } {
+  ensureConsoleSwitchWatcher();
+  const server = target === undefined ? getActiveServer() : target;
+  if (!server) {
+    if (!unboundBucket) unboundBucket = createWorldBucket(null);
+    syncDevicePrefsIntoBucket(unboundBucket);
+    return { bucket: unboundBucket, server: null };
+  }
+  const bucket = server.retain(
+    THE_WORLD_RETAIN_KEY,
+    () => createWorldBucket(server),
+    disposeWorldBucket,
+  );
+  syncDevicePrefsIntoBucket(bucket);
+  return { bucket, server };
+}
+
+function emitBucket(bucket: WorldBucket, server: ServerStore | null): void {
+  if (bucket.disposed) return;
+  const isActive = server === getActiveServer();
+  if (isActive) lastNotifiedServer = server;
+  const notified = new Set<() => void>();
+  for (const listener of [...bucket.listeners]) {
+    notified.add(listener);
+    listener();
+  }
+  if (isActive) {
+    for (const listener of [...activeListeners]) {
+      if (!notified.has(listener)) listener();
+    }
+  }
+}
+
+/** 활성 서버 전환 시 더 월드 구독자를 깨워 새 서버의 보존 상태와 현재 기기 선호를 즉시 읽게 한다. */
+export function notifyWorldStoreActiveServerChanged(): void {
+  lastNotifiedServer = getActiveServer();
+  resolveBucket();
+  for (const listener of [...activeListeners]) listener();
+}
+
+const storeRef = {
+  get state(): WorldStoreSnapshot {
+    return resolveBucket().bucket.state;
+  },
+  set state(next: WorldStoreSnapshot) {
+    resolveBucket().bucket.state = next;
+  },
+};
+
+function emit(): void {
+  const { bucket, server } = resolveBucket();
+  emitBucket(bucket, server);
+}
+
+function nextNonce(): number {
+  const { bucket } = resolveBucket();
+  bucket.nonceCounter += 1;
+  return bucket.nonceCounter;
+}
+
+export function getWorldStoreSnapshot(server?: ServerStore | null): WorldStoreSnapshot {
+  return resolveBucket(server).bucket.state;
+}
+
+export function subscribeWorldStore(listener: () => void): () => void {
+  ensureConsoleSwitchWatcher();
+  activeListeners.add(listener);
+  return () => {
+    activeListeners.delete(listener);
+  };
+}
+
+function subscribeServerBucket(contextServer: ServerStore | null, listener: () => void): () => void {
+  ensureConsoleSwitchWatcher();
+  activeListeners.add(listener);
+  const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
+  bucket?.listeners.add(listener);
+  return () => {
+    activeListeners.delete(listener);
+    bucket?.listeners.delete(listener);
+  };
+}
+
+function useWorldSelector<T>(select: (snap: WorldStoreSnapshot) => T): T {
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
+  const getSnapshot = useCallback(() => select(resolveBucket(contextServer ?? undefined).bucket.state), [contextServer, select]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+const selectSnapshot = (snap: WorldStoreSnapshot): WorldStoreSnapshot => snap;
+const selectWorldActive = (snap: WorldStoreSnapshot): boolean => snap.lifecycle !== "closed";
+const selectVillageBiomes = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageBiome>> => snap.villageBiomes;
+const selectVillageLandmarks = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageLandmark>> => snap.villageLandmarks;
+const selectVillageEmblems = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageEmblem>> => snap.villageEmblems;
+const selectDistrictStyles = (snap: WorldStoreSnapshot): Readonly<Record<string, 0 | 1 | 2>> => snap.districtStyles;
+const selectReleasedFishIds = (snap: WorldStoreSnapshot): readonly string[] => snap.releasedFishIds;
+const selectAmbientChatCollapsed = (snap: WorldStoreSnapshot): boolean => snap.ambientChatCollapsed;
+const selectMailboxReadKeys = (snap: WorldStoreSnapshot): readonly string[] => snap.mailboxReadKeys;
+const selectPinnedDestinations = (snap: WorldStoreSnapshot): readonly string[] => snap.pinnedDestinations;
+const selectOperationFlag = (snap: WorldStoreSnapshot): WorldOperationFlag | null => snap.operationFlag;
+const selectCurrentZone = (snap: WorldStoreSnapshot): WorldCurrentZoneInfo | null => snap.currentZone;
+
+export function useWorldStore(): WorldStoreSnapshot {
+  return useWorldSelector(selectSnapshot);
+}
+
+export function useWorldActive(): boolean {
+  return useWorldSelector(selectWorldActive);
+}
+
+export function useWorldServerKey(): string {
+  const contextServer = useOptionalActiveServerStore();
+  const subscribe = useCallback((listener: () => void) => subscribeServerBucket(contextServer, listener), [contextServer]);
+  const getSnapshot = useCallback(() => (contextServer ?? getActiveServer())?.id ?? "", [contextServer]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function useVillageBiomes(): Readonly<Record<string, WorldVillageBiome>> {
+  return useWorldSelector(selectVillageBiomes);
+}
+
+export function useVillageLandmarks(): Readonly<Record<string, WorldVillageLandmark>> {
+  return useWorldSelector(selectVillageLandmarks);
+}
+
+export function useVillageEmblems(): Readonly<Record<string, WorldVillageEmblem>> {
+  return useWorldSelector(selectVillageEmblems);
+}
+
+export function useDistrictStyles(): Readonly<Record<string, 0 | 1 | 2>> {
+  return useWorldSelector(selectDistrictStyles);
+}
+
+export function useReleasedFishIds(): readonly string[] {
+  return useWorldSelector(selectReleasedFishIds);
+}
+
+export function useAmbientChatCollapsed(): boolean {
+  return useWorldSelector(selectAmbientChatCollapsed);
+}
+
+export function useMailboxReadKeys(): readonly string[] {
+  return useWorldSelector(selectMailboxReadKeys);
+}
+
+export function usePinnedDestinations(): readonly string[] {
+  return useWorldSelector(selectPinnedDestinations);
+}
+
+export function useOperationFlag(): WorldOperationFlag | null {
+  return useWorldSelector(selectOperationFlag);
+}
+
+export function useCurrentZone(): WorldCurrentZoneInfo | null {
+  return useWorldSelector(selectCurrentZone);
+}
+
+export function setCurrentZone(zone: WorldCurrentZoneInfo | null): void {
+  const prev = storeRef.state.currentZone;
+  if (
+    prev === zone
+    || (prev !== null
+      && zone !== null
+      && prev.id === zone.id
+      && prev.label === zone.label
+      && prev.subtitle === zone.subtitle
+      && prev.tone === zone.tone)
+  ) {
+    return;
+  }
+  storeRef.state = { ...storeRef.state, currentZone: zone };
+  emit();
+}
+
+export function hasOpenHudPopover(snap: WorldStoreSnapshot = storeRef.state): boolean {
+  return snap.quickJumpOpen || snap.toolsMenuOpen || snap.weatherPopoverOpen || snap.debugPopoverOpen;
+}
+
+export function closeAllHudPopovers(): boolean {
+  if (!hasOpenHudPopover(storeRef.state)) return false;
+  storeRef.state = { ...storeRef.state, ...CLOSED_HUD_POPOVERS };
+  emit();
+  return true;
+}
+
+export function setQuickJumpOpen(open: boolean): void {
+  if (storeRef.state.quickJumpOpen === open && (!open || (!storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...(open ? CLOSED_HUD_POPOVERS : {}),
+    quickJumpOpen: open,
+  };
+  emit();
+}
+
+export function toggleQuickJump(): void {
+  setQuickJumpOpen(!storeRef.state.quickJumpOpen);
+}
+
+export function closeQuickJump(): void {
+  setQuickJumpOpen(false);
+}
+
+export function setToolsMenuOpen(open: boolean): void {
+  if (storeRef.state.toolsMenuOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...(open ? CLOSED_HUD_POPOVERS : {}),
+    toolsMenuOpen: open,
+  };
+  emit();
+}
+
+export function toggleToolsMenu(): void {
+  setToolsMenuOpen(!storeRef.state.toolsMenuOpen);
+}
+
+export function closeToolsMenu(): void {
+  setToolsMenuOpen(false);
+}
+
+export function setWeatherPopoverOpen(open: boolean): void {
+  if (storeRef.state.weatherPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.debugPopoverOpen))) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...(open ? CLOSED_HUD_POPOVERS : {}),
+    weatherPopoverOpen: open,
+  };
+  emit();
+}
+
+export function toggleWeatherPopover(): void {
+  setWeatherPopoverOpen(!storeRef.state.weatherPopoverOpen);
+}
+
+export function closeWeatherPopover(): void {
+  setWeatherPopoverOpen(false);
+}
+
+export function setDebugPopoverOpen(open: boolean): void {
+  if (storeRef.state.debugPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen))) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...(open ? CLOSED_HUD_POPOVERS : {}),
+    debugPopoverOpen: open,
+  };
+  emit();
+}
+
+export function toggleDebugPopover(): void {
+  setDebugPopoverOpen(!storeRef.state.debugPopoverOpen);
+}
+
+export function closeDebugPopover(): void {
+  setDebugPopoverOpen(false);
+}
+
+/**
+ * 통합 Esc 스택 최상위 1겹 해제 계약.
+ *
+ * HUD 팝오버(`debug` → `weather` → `tools` → `quickJump`) → 포토/시네마 → 불멍/이모트/퀵메뉴 →
+ * 각종 모달 → 채팅 → NPC/구역 상호작용 → 별빛 비행 순으로 최상위 레이어 1개만 닫고 `true`를 반환한다.
+ * 열려 있는 레이어가 없으면 `false`를 반환하며 더 월드 전체를 닫지 않는다.
+ */
+export function dismissTopOverlayLayer(): boolean {
+  if (storeRef.state.debugPopoverOpen) {
+    setDebugPopoverOpen(false);
+    return true;
+  }
+  if (storeRef.state.weatherPopoverOpen) {
+    setWeatherPopoverOpen(false);
+    return true;
+  }
+  if (storeRef.state.toolsMenuOpen) {
+    setToolsMenuOpen(false);
+    return true;
+  }
+  if (storeRef.state.quickJumpOpen) {
+    setQuickJumpOpen(false);
+    return true;
+  }
+  if (storeRef.state.photoMode) {
+    setPhotoMode(false);
+    return true;
+  }
+  if (storeRef.state.cinemaMode) {
+    setCinemaMode(false);
+    return true;
+  }
+  if (storeRef.state.sittingAtCampfire) {
+    setSittingAtCampfire(false);
+    return true;
+  }
+  if (storeRef.state.emoteWheelOpen) {
+    setEmoteWheelOpen(false);
+    return true;
+  }
+  if (storeRef.state.skyQuickMenu) {
+    closeSkyQuickMenu();
+    return true;
+  }
+  if (storeRef.state.districtContextMenu) {
+    closeDistrictContextMenu();
+    return true;
+  }
+  if (storeRef.state.mailboxOpen) {
+    closeMailbox();
+    return true;
+  }
+  if (storeRef.state.roundtableOpen) {
+    closeRoundtable();
+    return true;
+  }
+  if (storeRef.state.gazetteOpen) {
+    closeGazette();
+    return true;
+  }
+  if (storeRef.state.stampBookOpen) {
+    setStampBookOpen(false);
+    return true;
+  }
+  if (storeRef.state.warRoomOpen) {
+    closeWarRoom();
+    return true;
+  }
+  if (storeRef.state.admiralCustomizerOpen) {
+    closeAdmiralCustomizer();
+    return true;
+  }
+  if (storeRef.state.questBoardOpen) {
+    closeQuestBoard();
+    return true;
+  }
+  if (storeRef.state.chatActive) {
+    deactivateChat();
+    return true;
+  }
+  if (storeRef.state.interactionMode !== "closed" || storeRef.state.selectedDistrictId !== null) {
+    closeActorInteraction();
+    return true;
+  }
+  if (storeRef.state.focusTimerOpen) {
+    setFocusTimerOpen(false);
+    return true;
+  }
+  if (storeRef.state.overviewMode) {
+    setOverviewMode(false);
+    return true;
+  }
+  return false;
+}
+
+export function enterTheWorld(options?: { readonly reducedMotion?: boolean; readonly initialActorId?: string | null }): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed || bucket.state.lifecycle === "open" || bucket.state.lifecycle === "diving") return;
+  clearBucketTransitionTimer(bucket);
+  const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : DIVE_DURATION_MS;
+  bucket.state = {
+    ...bucket.state,
+    lifecycle: "diving",
+    interactionMode: "closed",
+    selectedActorId: null,
+    selectedDistrictId: null,
+    hoveredDistrictId: null,
+    districtContextMenu: null,
+    companionActorIds: [],
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    photoSnapshotPreview: null,
+    pendingChatMention: null,
+    ...CLOSED_HUD_POPOVERS,
+    currentZone: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    admiralCustomizerTab: "self",
+    admiralCustomizerFocusCommodoreId: null,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    focusTimerOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    sittingAtCampfire: false,
+    overviewMode: false,
+    fishingPhase: "idle",
+    lastFishCatch: null,
+  };
+  emitBucket(bucket, server);
+  if (typeof window !== "undefined") {
+    bucket.transitionTimer = setTimeout(() => {
+      bucket.transitionTimer = null;
+      if (bucket.disposed || bucket.state.lifecycle !== "diving") return;
+      bucket.state = { ...bucket.state, lifecycle: "open" };
+      emitBucket(bucket, server);
+    }, duration);
+  }
+}
+
+export function exitTheWorld(options?: { readonly reducedMotion?: boolean; readonly onExited?: () => void }): void {
+  const { bucket, server } = resolveBucket();
+  if (bucket.disposed || bucket.state.lifecycle === "closed" || bucket.state.lifecycle === "escaping") return;
+  clearBucketTransitionTimer(bucket);
+  const duration = options?.reducedMotion ? REDUCED_TRANSITION_MS : ESCAPE_DURATION_MS;
+  bucket.state = {
+    ...bucket.state,
+    lifecycle: "escaping",
+    interactionMode: "closed",
+    selectedActorId: null,
+    selectedDistrictId: null,
+    hoveredDistrictId: null,
+    districtContextMenu: null,
+    companionActorIds: [],
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    photoSnapshotPreview: null,
+    pendingChatMention: null,
+    ...CLOSED_HUD_POPOVERS,
+    currentZone: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    admiralCustomizerTab: "self",
+    admiralCustomizerFocusCommodoreId: null,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    focusTimerOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    sittingAtCampfire: false,
+    overviewMode: false,
+    fishingPhase: "idle",
+    lastFishCatch: null,
+  };
+  emitBucket(bucket, server);
+  if (typeof window !== "undefined") {
+    bucket.transitionTimer = setTimeout(() => {
+      bucket.transitionTimer = null;
+      if (bucket.disposed || bucket.state.lifecycle !== "escaping") return;
+      bucket.state = {
+        ...bucket.state,
+        ...CLOSED_HUD_POPOVERS,
+        lifecycle: "closed",
+        currentZone: null,
+        nearActorId: null,
+        selectedActorId: null,
+        interactionMode: "closed",
+        selectedDistrictId: null,
+        hoveredDistrictId: null,
+        districtContextMenu: null,
+        companionActorIds: [],
+        emoteWheelOpen: false,
+        skyQuickMenu: null,
+        photoSnapshotPreview: null,
+        pendingChatMention: null,
+        questBoardOpen: false,
+        warRoomOpen: false,
+        admiralCustomizerOpen: false,
+        gazetteOpen: false,
+        stampBookOpen: false,
+        mailboxOpen: false,
+        roundtableOpen: false,
+        focusTimerOpen: false,
+        ...CINEMA_RESET,
+        chatActive: false,
+        photoMode: false,
+        sittingAtCampfire: false,
+        overviewMode: false,
+        fishingPhase: "idle",
+        lastFishCatch: null,
+      };
+      emitBucket(bucket, server);
+      options?.onExited?.();
+    }, duration);
+  }
+}
+
+export function openActorRadialMenu(actorId: string): void {
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    selectedActorId: actorId,
+    interactionMode: "radial",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function openActorDialogue(actorId: string): void {
+  openActorPanel(actorId, "chat", null);
+}
+
+export function openActorPanel(actorId: string, mode: WorldActorPanelMode, objectiveId?: string | null): void {
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    selectedActorId: actorId,
+    interactionMode: mode,
+    inspectedObjectiveId: objectiveId ?? null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    chatActive: false,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function setInspectedObjectiveId(objectiveId: string | null): void {
+  if (storeRef.state.inspectedObjectiveId === objectiveId) return;
+  storeRef.state = { ...storeRef.state, inspectedObjectiveId: objectiveId };
+  emit();
+}
+
+export function selectDistrict(districtId: string | null): void {
+  if (districtId === null) {
+    if (storeRef.state.selectedDistrictId === null) return;
+    storeRef.state = { ...storeRef.state, selectedDistrictId: null };
+    emit();
+    return;
+  }
+  if (
+    storeRef.state.selectedDistrictId === districtId
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    selectedDistrictId: districtId,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function setHoveredDistrict(districtId: string | null): void {
+  if (storeRef.state.hoveredDistrictId === districtId) return;
+  storeRef.state = { ...storeRef.state, hoveredDistrictId: districtId };
+  emit();
+}
+
+export function openDistrictContextMenu(districtId: string, clientX: number, clientY: number): void {
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    districtContextMenu: { districtId, clientX, clientY },
+    photoMode: false,
+  };
+  emit();
+}
+
+export function closeDistrictContextMenu(): void {
+  if (storeRef.state.districtContextMenu === null) return;
+  storeRef.state = { ...storeRef.state, districtContextMenu: null };
+  emit();
+}
+
+export function requestChatMention(actorId: string, prefillText?: string): void {
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    chatActive: true,
+    photoMode: false,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    pendingChatMention: {
+      nonce: nextNonce(),
+      actorId,
+      actorIds: [actorId],
+      ...(prefillText !== undefined ? { prefillText } : {}),
+    },
+  };
+  emit();
+}
+
+export function requestChatMentions(actorIds: readonly string[], prefillText?: string): void {
+  const unique = [...new Set(actorIds.filter((id) => typeof id === "string" && id.length > 0))];
+  if (unique.length === 0) return;
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    chatActive: true,
+    photoMode: false,
+    overviewMode: false,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    pendingChatMention: {
+      nonce: nextNonce(),
+      actorId: unique[0]!,
+      actorIds: unique,
+      ...(prefillText !== undefined ? { prefillText } : {}),
+    },
+  };
+  emit();
+}
+
+export function consumeChatMention(nonce: number): void {
+  if (!storeRef.state.pendingChatMention || storeRef.state.pendingChatMention.nonce !== nonce) return;
+  storeRef.state = { ...storeRef.state, pendingChatMention: null };
+  emit();
+}
+
+export function setPhotoMode(enabled: boolean): void {
+  if (storeRef.state.photoMode === enabled) return;
+  storeRef.state = {
+    ...storeRef.state,
+    photoMode: enabled,
+    ...(enabled
+      ? {
+          ...CLOSED_HUD_POPOVERS,
+          selectedActorId: null,
+          interactionMode: "closed" as const,
+          inspectedObjectiveId: null,
+          selectedDistrictId: null,
+          districtContextMenu: null,
+          emoteWheelOpen: false,
+          skyQuickMenu: null,
+          questBoardOpen: false,
+          warRoomOpen: false,
+          admiralCustomizerOpen: false,
+          gazetteOpen: false,
+          stampBookOpen: false,
+          mailboxOpen: false,
+          roundtableOpen: false,
+          ...CINEMA_RESET,
+          chatActive: false,
+        }
+      : {
+          photoSnapshotPreview: null,
+        }),
+  };
+  emit();
+}
+
+export function togglePhotoMode(): void {
+  setPhotoMode(!storeRef.state.photoMode);
+}
+
+export function setWeatherMode(mode: WorldWeatherMode): void {
+  if (!isWeatherMode(mode) || storeRef.state.weatherMode === mode) return;
+  persistWeatherMode(mode);
+  storeRef.state = { ...storeRef.state, weatherMode: mode };
+  emit();
+}
+
+export function openWarRoom(): void {
+  if (
+    storeRef.state.warRoomOpen
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    warRoomOpen: true,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function closeWarRoom(): void {
+  if (!storeRef.state.warRoomOpen) return;
+  storeRef.state = { ...storeRef.state, warRoomOpen: false };
+  emit();
+}
+
+export function toggleWarRoom(): void {
+  if (storeRef.state.warRoomOpen) closeWarRoom();
+  else openWarRoom();
+}
+
+export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
+  const nextTone = patch.tone !== undefined && isIdentityTone(patch.tone) ? patch.tone : storeRef.state.admiralStyle.tone;
+  const nextHat = patch.hat !== undefined && isAdmiralHat(patch.hat) ? patch.hat : storeRef.state.admiralStyle.hat;
+  const nextCape = patch.cape !== undefined && isAdmiralCape(patch.cape) ? patch.cape : storeRef.state.admiralStyle.cape;
+  const nextTrail = patch.trail !== undefined && isAdmiralTrail(patch.trail) ? patch.trail : storeRef.state.admiralStyle.trail;
+  if (
+    nextTone === storeRef.state.admiralStyle.tone
+    && nextHat === storeRef.state.admiralStyle.hat
+    && nextCape === storeRef.state.admiralStyle.cape
+    && nextTrail === storeRef.state.admiralStyle.trail
+  ) {
+    return;
+  }
+  const nextStyle: WorldAdmiralStyle = {
+    tone: nextTone,
+    hat: nextHat,
+    cape: nextCape,
+    trail: nextTrail,
+  };
+  persistAdmiralStyle(nextStyle);
+  storeRef.state = { ...storeRef.state, admiralStyle: nextStyle };
+  emit();
+}
+
+export function openGazette(): void {
+  if (
+    storeRef.state.gazetteOpen
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.stampBookOpen
+    && !storeRef.state.cinemaMode
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    gazetteOpen: true,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function closeGazette(): void {
+  if (!storeRef.state.gazetteOpen) return;
+  storeRef.state = { ...storeRef.state, gazetteOpen: false };
+  emit();
+}
+
+export function toggleGazette(): void {
+  if (storeRef.state.gazetteOpen) closeGazette();
+  else openGazette();
+}
+
+export function unlockStamp(id: WorldStampId): boolean {
+  if (!isWorldStampId(id)) return false;
+  if (storeRef.state.unlockedStamps.includes(id)) return false;
+  const next: readonly WorldStampId[] = [...storeRef.state.unlockedStamps, id];
+  persistUnlockedStamps(next);
+  storeRef.state = { ...storeRef.state, unlockedStamps: next };
+  emit();
+  return true;
+}
+
+export function setStampBookOpen(open: boolean): void {
+  if (!open) {
+    if (!storeRef.state.stampBookOpen) return;
+    storeRef.state = { ...storeRef.state, stampBookOpen: false };
+    emit();
+    return;
+  }
+  if (
+    storeRef.state.stampBookOpen
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.gazetteOpen
+    && !storeRef.state.mailboxOpen
+    && !storeRef.state.cinemaMode
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    stampBookOpen: true,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function openStampBook(): void {
+  setStampBookOpen(true);
+}
+
+export function closeStampBook(): void {
+  setStampBookOpen(false);
+}
+
+export function toggleStampBook(): void {
+  setStampBookOpen(!storeRef.state.stampBookOpen);
+}
+
+export function setCinemaMode(enabled: boolean): void {
+  if (storeRef.state.cinemaMode === enabled) return;
+  storeRef.state = {
+    ...storeRef.state,
+    ...(enabled
+      ? {
+          ...CLOSED_HUD_POPOVERS,
+          cinemaMode: true,
+          cinemaPaused: false,
+          selectedActorId: null,
+          interactionMode: "closed" as const,
+          inspectedObjectiveId: null,
+          selectedDistrictId: null,
+          districtContextMenu: null,
+          emoteWheelOpen: false,
+          skyQuickMenu: null,
+          questBoardOpen: false,
+          warRoomOpen: false,
+          admiralCustomizerOpen: false,
+          gazetteOpen: false,
+          stampBookOpen: false,
+          mailboxOpen: false,
+          roundtableOpen: false,
+          chatActive: false,
+          photoMode: false,
+          overviewMode: false,
+          sittingAtCampfire: false,
+        }
+      : {
+          ...CINEMA_RESET,
+        }),
+  };
+  emit();
+}
+
+export function toggleCinemaMode(): void {
+  setCinemaMode(!storeRef.state.cinemaMode);
+}
+
+export function setCinemaPaused(paused: boolean): void {
+  if (!storeRef.state.cinemaMode || storeRef.state.cinemaPaused === paused) return;
+  storeRef.state = { ...storeRef.state, cinemaPaused: paused };
+  emit();
+}
+
+export function toggleCinemaPaused(): void {
+  setCinemaPaused(!storeRef.state.cinemaPaused);
+}
+
+export function setCinemaSpotlight(
+  info: {
+    readonly label: string;
+    readonly actorId: string | null;
+    readonly index: number;
+    readonly total: number;
+  } | null,
+): void {
+  const nextLabel = info?.label ?? "";
+  const nextActorId = info?.actorId ?? null;
+  const nextIndex = info?.index ?? 0;
+  const nextTotal = info?.total ?? 0;
+  if (
+    storeRef.state.cinemaSpotlight === nextLabel
+    && storeRef.state.cinemaSpotlightActorId === nextActorId
+    && storeRef.state.cinemaSpotlightIndex === nextIndex
+    && storeRef.state.cinemaSpotlightTotal === nextTotal
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    cinemaSpotlight: nextLabel,
+    cinemaSpotlightActorId: nextActorId,
+    cinemaSpotlightIndex: nextIndex,
+    cinemaSpotlightTotal: nextTotal,
+  };
+  emit();
+}
+
+export function setBgmEnabled(enabled: boolean): void {
+  if (storeRef.state.bgmEnabled === enabled) return;
+  persistBgmEnabled(enabled);
+  storeRef.state = { ...storeRef.state, bgmEnabled: enabled };
+  emit();
+}
+
+export function toggleBgm(): void {
+  setBgmEnabled(!storeRef.state.bgmEnabled);
+}
+
+export function setCommodoreGift(commodoreId: string, hat: WorldAdmiralHat | null): void {
+  if (!commodoreId) return;
+  if (hat !== null && !isAdmiralHat(hat)) return;
+  const current = storeRef.state.commodoreGifts[commodoreId] ?? null;
+  if (current === hat) return;
+  const next: Record<string, WorldAdmiralHat> = { ...storeRef.state.commodoreGifts };
+  if (hat === null) {
+    delete next[commodoreId];
+  } else {
+    next[commodoreId] = hat;
+  }
+  persistCommodoreGifts(next);
+  storeRef.state = { ...storeRef.state, commodoreGifts: next };
+  emit();
+}
+
+export function setAdmiralCustomizerTab(tab: "self" | "gifts"): void {
+  if (storeRef.state.admiralCustomizerTab === tab) return;
+  storeRef.state = {
+    ...storeRef.state,
+    admiralCustomizerTab: tab,
+    ...(tab === "self" ? { admiralCustomizerFocusCommodoreId: null } : {}),
+  };
+  emit();
+}
+
+export function openAdmiralCustomizer(options?: {
+  readonly tab?: "self" | "gifts";
+  readonly focusCommodoreId?: string | null;
+}): void {
+  const nextTab = options?.tab ?? "self";
+  const nextFocusId = options?.focusCommodoreId ?? null;
+  if (
+    storeRef.state.admiralCustomizerOpen
+    && storeRef.state.admiralCustomizerTab === nextTab
+    && storeRef.state.admiralCustomizerFocusCommodoreId === nextFocusId
+    && !hasOpenHudPopover(storeRef.state)
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    admiralCustomizerOpen: true,
+    admiralCustomizerTab: nextTab,
+    admiralCustomizerFocusCommodoreId: nextFocusId,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function closeAdmiralCustomizer(): void {
+  if (!storeRef.state.admiralCustomizerOpen) return;
+  storeRef.state = {
+    ...storeRef.state,
+    admiralCustomizerOpen: false,
+    admiralCustomizerFocusCommodoreId: null,
+  };
+  emit();
+}
+
+export function toggleAdmiralCustomizer(): void {
+  if (storeRef.state.admiralCustomizerOpen) closeAdmiralCustomizer();
+  else openAdmiralCustomizer();
+}
+
+export function setSittingAtCampfire(sitting: boolean): void {
+  if (storeRef.state.sittingAtCampfire === sitting) return;
+  storeRef.state = {
+    ...storeRef.state,
+    sittingAtCampfire: sitting,
+    ...(sitting ? { overviewMode: false, districtContextMenu: null } : {}),
+  };
+  emit();
+}
+
+export function toggleCampfireSit(): void {
+  setSittingAtCampfire(!storeRef.state.sittingAtCampfire);
+}
+
+export function setDistrictNote(districtId: string, note: string): void {
+  if (!districtId) return;
+  const trimmed = note.trim().slice(0, MAX_DISTRICT_NOTE_LEN);
+  const current = storeRef.state.districtNotes[districtId] ?? "";
+  if (current === trimmed) return;
+  const next = { ...storeRef.state.districtNotes };
+  if (trimmed) next[districtId] = trimmed;
+  else delete next[districtId];
+  persistDistrictNotes(next);
+  storeRef.state = { ...storeRef.state, districtNotes: next };
+  emit();
+}
+
+export function requestRallyAll(): void {
+  storeRef.state = {
+    ...storeRef.state,
+    rallyNonce: nextNonce(),
+    warRoomOpen: false,
+    questBoardOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    photoMode: false,
+    sittingAtCampfire: false,
+  };
+  emit();
+}
+
+export function requestPlayerEmote(emote: WorldPlayerEmote): void {
+  storeRef.state = {
+    ...storeRef.state,
+    playerEmoteCommand: { nonce: nextNonce(), emote },
+  };
+  emit();
+}
+
+export function setVillageBiome(commodoreId: string, biome: WorldVillageBiome): void {
+  if (!commodoreId || !isVillageBiome(biome)) return;
+  if (storeRef.state.villageBiomes[commodoreId] === biome) return;
+  const nextBiomes: Readonly<Record<string, WorldVillageBiome>> = {
+    ...storeRef.state.villageBiomes,
+    [commodoreId]: biome,
+  };
+  persistVillageBiomes(nextBiomes);
+  storeRef.state = { ...storeRef.state, villageBiomes: nextBiomes };
+  emit();
+}
+
+export function setVillageLandmark(commodoreId: string, landmark: WorldVillageLandmark): void {
+  if (!commodoreId || !isVillageLandmark(landmark)) return;
+  if (storeRef.state.villageLandmarks[commodoreId] === landmark) return;
+  const nextLandmarks: Readonly<Record<string, WorldVillageLandmark>> = {
+    ...storeRef.state.villageLandmarks,
+    [commodoreId]: landmark,
+  };
+  persistVillageLandmarks(nextLandmarks);
+  storeRef.state = { ...storeRef.state, villageLandmarks: nextLandmarks };
+  emit();
+}
+
+export function setVillageEmblem(commodoreId: string, emblem: WorldVillageEmblem): void {
+  if (!commodoreId || !isVillageEmblem(emblem)) return;
+  if (storeRef.state.villageEmblems[commodoreId] === emblem) return;
+  const nextEmblems: Readonly<Record<string, WorldVillageEmblem>> = {
+    ...storeRef.state.villageEmblems,
+    [commodoreId]: emblem,
+  };
+  persistVillageEmblems(nextEmblems);
+  storeRef.state = { ...storeRef.state, villageEmblems: nextEmblems };
+  emit();
+}
+
+export function triggerSkyLanternFestival(): void {
+  storeRef.state = {
+    ...storeRef.state,
+    skyLanternNonce: nextNonce(),
+    ...CLOSED_HUD_POPOVERS,
+  };
+  emit();
+}
+
+export function setDistrictStyleVariant(districtId: string, variant: 0 | 1 | 2): void {
+  if (!districtId) return;
+  if (storeRef.state.districtStyles[districtId] === variant) return;
+  const nextStyles: Readonly<Record<string, 0 | 1 | 2>> = {
+    ...storeRef.state.districtStyles,
+    [districtId]: variant,
+  };
+  persistDistrictStyles(nextStyles);
+  storeRef.state = { ...storeRef.state, districtStyles: nextStyles };
+  emit();
+}
+
+export function cycleDistrictStyleVariant(districtId: string, currentVariant: 0 | 1 | 2): 0 | 1 | 2 {
+  const next = ((currentVariant + 1) % 3) as 0 | 1 | 2;
+  setDistrictStyleVariant(districtId, next);
+  return next;
+}
+
+export function placeDispatchFlag(districtId: string, label: string): void {
+  if (!districtId) return;
+  const trimmed = label.trim().slice(0, 80);
+  storeRef.state = {
+    ...storeRef.state,
+    dispatchFlags: {
+      ...storeRef.state.dispatchFlags,
+      [districtId]: {
+        districtId,
+        label: trimmed,
+        createdAt: Date.now(),
+      },
+    },
+  };
+  emit();
+}
+
+export function clearDispatchFlag(districtId: string): void {
+  if (!storeRef.state.dispatchFlags[districtId]) return;
+  const next = { ...storeRef.state.dispatchFlags };
+  delete next[districtId];
+  storeRef.state = { ...storeRef.state, dispatchFlags: next };
+  emit();
+}
+
+export function openQuestBoard(): void {
+  if (
+    storeRef.state.questBoardOpen
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    questBoardOpen: true,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function closeQuestBoard(): void {
+  if (!storeRef.state.questBoardOpen) return;
+  storeRef.state = { ...storeRef.state, questBoardOpen: false };
+  emit();
+}
+
+export function toggleQuestBoard(): void {
+  if (storeRef.state.questBoardOpen) closeQuestBoard();
+  else openQuestBoard();
+}
+
+export function setChatActive(active: boolean): void {
+  if (storeRef.state.chatActive === active) return;
+  storeRef.state = {
+    ...storeRef.state,
+    chatActive: active,
+    ...(active ? { ...CLOSED_HUD_POPOVERS, photoMode: false, selectedDistrictId: null, districtContextMenu: null } : {}),
+  };
+  emit();
+}
+
+export function activateChat(): void {
+  setChatActive(true);
+}
+
+export function deactivateChat(): void {
+  setChatActive(false);
+}
+
+export function setOverviewMode(enabled: boolean): void {
+  if (storeRef.state.overviewMode === enabled) return;
+  storeRef.state = {
+    ...storeRef.state,
+    overviewMode: enabled,
+    ...(enabled
+      ? {
+          ...CLOSED_HUD_POPOVERS,
+          selectedActorId: null,
+          interactionMode: "closed" as const,
+          inspectedObjectiveId: null,
+          selectedDistrictId: null,
+          districtContextMenu: null,
+          emoteWheelOpen: false,
+          skyQuickMenu: null,
+          questBoardOpen: false,
+          warRoomOpen: false,
+          admiralCustomizerOpen: false,
+          gazetteOpen: false,
+          stampBookOpen: false,
+          mailboxOpen: false,
+          roundtableOpen: false,
+          ...CINEMA_RESET,
+          sittingAtCampfire: false,
+        }
+      : {
+          skyQuickMenu: null,
+        }),
+  };
+  emit();
+}
+
+export function toggleOverviewMode(): void {
+  setOverviewMode(!storeRef.state.overviewMode);
+}
+
+export function setAuroraEnabled(enabled: boolean): void {
+  if (storeRef.state.auroraEnabled === enabled) return;
+  persistAuroraEnabled(enabled);
+  storeRef.state = { ...storeRef.state, auroraEnabled: enabled };
+  emit();
+}
+
+export function toggleAuroraEnabled(): void {
+  setAuroraEnabled(!storeRef.state.auroraEnabled);
+}
+
+export function setFishingState(
+  phase: WorldFishingPhase,
+  lastCatch?: WorldFishCatchRecord | null,
+): void {
+  const nextCatch = lastCatch === undefined ? storeRef.state.lastFishCatch : lastCatch;
+  if (storeRef.state.fishingPhase === phase && storeRef.state.lastFishCatch === nextCatch) return;
+  storeRef.state = {
+    ...storeRef.state,
+    fishingPhase: phase,
+    lastFishCatch: nextCatch,
+  };
+  emit();
+}
+
+export function recordFishCatch(
+  fishId: WorldFishId,
+  options?: { readonly rarity?: WorldFishRarity; readonly senderName?: string },
+): WorldFishCatchRecord {
+  const spec = WORLD_FISH_SPECS.find((s) => s.id === fishId);
+  const rarity: WorldFishRarity = options?.rarity ?? spec?.rarity ?? "common";
+  const prevCount = storeRef.state.caughtFishCounts[fishId] ?? 0;
+  const nextCount = prevCount + 1;
+  const nextCounts: Readonly<Record<string, number>> = {
+    ...storeRef.state.caughtFishCounts,
+    [fishId]: nextCount,
+  };
+  persistCaughtFishCounts(nextCounts);
+  const record: WorldFishCatchRecord = {
+    fishId,
+    rarity,
+    isNew: prevCount === 0,
+    count: nextCount,
+    ...(options?.senderName ? { senderName: options.senderName } : {}),
+    caughtAt: Date.now(),
+  };
+  // 새로 도감에 등록된 어종은 별빛 연못에 여유 슬롯이 있으면 자동으로 방류해 즉시 헤엄치게 한다.
+  let nextReleased = storeRef.state.releasedFishIds;
+  if (prevCount === 0 && !nextReleased.includes(fishId) && nextReleased.length < MAX_RELEASED_FISH_COUNT) {
+    nextReleased = [...nextReleased, fishId];
+    persistReleasedFishIds(nextReleased);
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    fishingPhase: "caught",
+    lastFishCatch: record,
+    caughtFishCounts: nextCounts,
+    releasedFishIds: nextReleased,
+  };
+  emit();
+  return record;
+}
+
+export function clearLastFishCatch(): void {
+  if (storeRef.state.lastFishCatch === null) return;
+  storeRef.state = { ...storeRef.state, lastFishCatch: null };
+  emit();
+}
+
+export function setSoundMuted(muted: boolean): void {
+  if (storeRef.state.soundMuted === muted) return;
+  persistSoundMuted(muted);
+  storeRef.state = { ...storeRef.state, soundMuted: muted };
+  emit();
+}
+
+export function toggleSoundMuted(): void {
+  setSoundMuted(!storeRef.state.soundMuted);
+}
+
+export function closeActorInteraction(): void {
+  if (
+    storeRef.state.interactionMode === "closed"
+    && !hasOpenHudPopover(storeRef.state)
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.emoteWheelOpen
+    && storeRef.state.skyQuickMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.gazetteOpen
+    && !storeRef.state.stampBookOpen
+    && !storeRef.state.mailboxOpen
+    && !storeRef.state.roundtableOpen
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    interactionMode: "closed",
+    selectedActorId: null,
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    admiralCustomizerFocusCommodoreId: null,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+  };
+  emit();
+}
+
+export function addCompanionActorId(id: string): void {
+  if (!id) return;
+  if (storeRef.state.companionActorIds.includes(id)) return;
+  storeRef.state = { ...storeRef.state, companionActorIds: [...storeRef.state.companionActorIds, id] };
+  emit();
+}
+
+export function removeCompanionActorId(id: string): void {
+  if (!id || !storeRef.state.companionActorIds.includes(id)) return;
+  storeRef.state = {
+    ...storeRef.state,
+    companionActorIds: storeRef.state.companionActorIds.filter((existing) => existing !== id),
+  };
+  emit();
+}
+
+export function toggleCompanionActorId(id: string): void {
+  if (!id) return;
+  if (storeRef.state.companionActorIds.includes(id)) {
+    removeCompanionActorId(id);
+  } else {
+    addCompanionActorId(id);
+  }
+}
+
+export function clearCompanionActorIds(): void {
+  if (storeRef.state.companionActorIds.length === 0) return;
+  storeRef.state = { ...storeRef.state, companionActorIds: [] };
+  emit();
+}
+
+export function setEmoteWheelOpen(open: boolean): void {
+  if (storeRef.state.emoteWheelOpen === open) return;
+  storeRef.state = {
+    ...storeRef.state,
+    emoteWheelOpen: open,
+    ...(open
+      ? {
+          ...CLOSED_HUD_POPOVERS,
+          districtContextMenu: null,
+          skyQuickMenu: null,
+          interactionMode: "closed" as const,
+          selectedActorId: null,
+          questBoardOpen: false,
+          warRoomOpen: false,
+          admiralCustomizerOpen: false,
+          gazetteOpen: false,
+          stampBookOpen: false,
+          mailboxOpen: false,
+          roundtableOpen: false,
+          chatActive: false,
+          photoMode: false,
+          ...CINEMA_RESET,
+        }
+      : {}),
+  };
+  emit();
+}
+
+export function toggleEmoteWheel(): void {
+  setEmoteWheelOpen(!storeRef.state.emoteWheelOpen);
+}
+
+export function setSkyQuickMenu(menu: WorldSkyQuickMenu | null): void {
+  if (storeRef.state.skyQuickMenu === null && menu === null) return;
+  storeRef.state = {
+    ...storeRef.state,
+    skyQuickMenu: menu,
+    ...(menu ? { ...CLOSED_HUD_POPOVERS, districtContextMenu: null, emoteWheelOpen: false } : {}),
+  };
+  emit();
+}
+
+export function openSkyQuickMenu(menu: WorldSkyQuickMenu): void {
+  setSkyQuickMenu(menu);
+}
+
+export function closeSkyQuickMenu(): void {
+  setSkyQuickMenu(null);
+}
+
+export function setPhotoSnapshotPreview(preview: WorldPhotoSnapshotPreview | null): void {
+  if (storeRef.state.photoSnapshotPreview === null && preview === null) return;
+  storeRef.state = { ...storeRef.state, photoSnapshotPreview: preview };
+  emit();
+}
+
+export function clearPhotoSnapshotPreview(): void {
+  setPhotoSnapshotPreview(null);
+}
+
+export function setNearWorldActor(actorId: string | null): void {
+  if (storeRef.state.nearActorId === actorId) return;
+  storeRef.state = { ...storeRef.state, nearActorId: actorId };
+  emit();
+}
+
+export function setWorldTimeMode(timeMode: WorldTimeMode): void {
+  if (storeRef.state.timeMode === timeMode) return;
+  storeRef.state = { ...storeRef.state, timeMode };
+  emit();
+}
+
+export function setWorldCameraMode(cameraMode: WorldCameraMode): void {
+  if (storeRef.state.cameraMode === cameraMode) return;
+  storeRef.state = { ...storeRef.state, cameraMode };
+  emit();
+}
+
+export function triggerWorldChoreography(kind: WorldChoreographyKind, outpostId?: string): void {
+  storeRef.state = {
+    ...storeRef.state,
+    choreography: { nonce: nextNonce(), kind, outpostId },
+  };
+  emit();
+}
+
+export function requestActorEmote(actorId: string, emote: WorldActorEmote): void {
+  storeRef.state = {
+    ...storeRef.state,
+    emoteCommand: { nonce: nextNonce(), actorId, emote },
+  };
+  emit();
+}
+
+export function requestApproachActor(actorId: string): void {
+  storeRef.state = {
+    ...storeRef.state,
+    overviewMode: false,
+    sittingAtCampfire: false,
+    approachRequest: { nonce: nextNonce(), actorId },
+  };
+  emit();
+}
+
+export function requestWorldTeleport(x: number, z: number): void {
+  storeRef.state = {
+    ...storeRef.state,
+    overviewMode: false,
+    sittingAtCampfire: false,
+    teleportRequest: { nonce: nextNonce(), x, z },
+  };
+  emit();
+}
+
+export function requestSidebarFocusCommodore(commodoreId: string): void {
+  if (!commodoreId || storeRef.state.lifecycle === "closed") return;
+  storeRef.state = {
+    ...storeRef.state,
+    sidebarFocusRequest: {
+      nonce: nextNonce(),
+      kind: "commodore",
+      commodoreId,
+    },
+  };
+  emit();
+}
+
+export function requestSidebarFocusObjective(commodoreId: string, objectiveId: string): void {
+  if (!commodoreId || !objectiveId || storeRef.state.lifecycle === "closed") return;
+  storeRef.state = {
+    ...storeRef.state,
+    sidebarFocusRequest: {
+      nonce: nextNonce(),
+      kind: "objective",
+      commodoreId,
+      objectiveId,
+    },
+  };
+  emit();
+}
+
+export function clearSidebarFocusRequest(): void {
+  if (storeRef.state.sidebarFocusRequest === null) return;
+  storeRef.state = { ...storeRef.state, sidebarFocusRequest: null };
+  emit();
+}
+
+export function pushActorSpeech(actorId: string, text: string): void {
+  storeRef.state = {
+    ...storeRef.state,
+    localSpeeches: {
+      ...storeRef.state.localSpeeches,
+      [actorId]: { text, nonce: nextNonce() },
+    },
+  };
+  emit();
+}
+
+export function releaseFish(fishId: string): boolean {
+  if (!WORLD_FISH_ID_SET.has(fishId)) return false;
+  if (storeRef.state.releasedFishIds.includes(fishId)) return false;
+  if (storeRef.state.releasedFishIds.length >= MAX_RELEASED_FISH_COUNT) return false;
+  const next: readonly string[] = [...storeRef.state.releasedFishIds, fishId];
+  persistReleasedFishIds(next);
+  storeRef.state = { ...storeRef.state, releasedFishIds: next };
+  emit();
+  return true;
+}
+
+export function toggleReleasedFish(fishId: string): boolean {
+  if (!WORLD_FISH_ID_SET.has(fishId)) return false;
+  if (storeRef.state.releasedFishIds.includes(fishId)) {
+    const next = storeRef.state.releasedFishIds.filter((id) => id !== fishId);
+    persistReleasedFishIds(next);
+    storeRef.state = { ...storeRef.state, releasedFishIds: next };
+    emit();
+    return false;
+  }
+  return releaseFish(fishId);
+}
+
+export function setAmbientChatCollapsed(collapsed: boolean): void {
+  if (storeRef.state.ambientChatCollapsed === collapsed) return;
+  persistAmbientChatCollapsed(collapsed);
+  storeRef.state = { ...storeRef.state, ambientChatCollapsed: collapsed };
+  emit();
+}
+
+export function toggleAmbientChatCollapsed(): void {
+  setAmbientChatCollapsed(!storeRef.state.ambientChatCollapsed);
+}
+
+export function setMinimapCollapsed(collapsed: boolean): void {
+  if (storeRef.state.minimapCollapsed === collapsed) return;
+  persistMinimapCollapsed(collapsed);
+  storeRef.state = { ...storeRef.state, minimapCollapsed: collapsed };
+  emit();
+}
+
+export function toggleMinimapCollapsed(): void {
+  setMinimapCollapsed(!storeRef.state.minimapCollapsed);
+}
+
+export function markMailboxRead(keys: readonly string[]): void {
+  if (keys.length === 0) return;
+  const existingSet = new Set(storeRef.state.mailboxReadKeys);
+  const additions: string[] = [];
+  for (const key of keys) {
+    if (typeof key === "string" && key.length > 0 && key.length <= 200 && !existingSet.has(key)) {
+      existingSet.add(key);
+      additions.push(key);
+    }
+  }
+  if (additions.length === 0) return;
+  const next = [...storeRef.state.mailboxReadKeys, ...additions].slice(-MAX_MAILBOX_READ_KEYS);
+  persistMailboxReadKeys(next);
+  storeRef.state = { ...storeRef.state, mailboxReadKeys: next };
+  emit();
+}
+
+export function setMailboxOpen(open: boolean): void {
+  if (!open) {
+    if (!storeRef.state.mailboxOpen) return;
+    storeRef.state = { ...storeRef.state, mailboxOpen: false };
+    emit();
+    return;
+  }
+  if (
+    storeRef.state.mailboxOpen
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.gazetteOpen
+    && !storeRef.state.stampBookOpen
+    && !storeRef.state.cinemaMode
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    mailboxOpen: true,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function openMailbox(): void {
+  setMailboxOpen(true);
+}
+
+export function closeMailbox(): void {
+  setMailboxOpen(false);
+}
+
+export function toggleMailbox(): void {
+  setMailboxOpen(!storeRef.state.mailboxOpen);
+}
+
+export function setRoundtableOpen(open: boolean): void {
+  if (!open) {
+    if (!storeRef.state.roundtableOpen) return;
+    storeRef.state = { ...storeRef.state, roundtableOpen: false };
+    emit();
+    return;
+  }
+  if (
+    storeRef.state.roundtableOpen
+    && storeRef.state.selectedActorId === null
+    && storeRef.state.interactionMode === "closed"
+    && storeRef.state.selectedDistrictId === null
+    && storeRef.state.districtContextMenu === null
+    && !storeRef.state.questBoardOpen
+    && !storeRef.state.warRoomOpen
+    && !storeRef.state.admiralCustomizerOpen
+    && !storeRef.state.gazetteOpen
+    && !storeRef.state.stampBookOpen
+    && !storeRef.state.mailboxOpen
+    && !storeRef.state.cinemaMode
+    && !storeRef.state.photoMode
+    && !storeRef.state.overviewMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    roundtableOpen: true,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function openRoundtable(): void {
+  setRoundtableOpen(true);
+}
+
+export function closeRoundtable(): void {
+  setRoundtableOpen(false);
+}
+
+export function setFocusTimerOpen(open: boolean): void {
+  if (storeRef.state.focusTimerOpen === open) return;
+  storeRef.state = {
+    ...storeRef.state,
+    focusTimerOpen: open,
+    ...(open ? CLOSED_HUD_POPOVERS : {}),
+  };
+  emit();
+}
+
+export function toggleFocusTimer(): void {
+  setFocusTimerOpen(!storeRef.state.focusTimerOpen);
+}
+
+export function recordFocusSessionComplete(): number {
+  const { bucket, server } = resolveBucket();
+  const baseline = readInitialFocusTodaySessions(readServerStorage(server));
+  const next = Math.min(99, Math.max(bucket.state.focusTodaySessions, baseline) + 1);
+  persistFocusTodaySessions(next);
+  bucket.state = { ...bucket.state, focusTodaySessions: next };
+  emitBucket(bucket, server);
+  return next;
+}
+
+export function setOperationFlag(flag: WorldOperationFlag | null): void {
+  if (storeRef.state.operationFlag === null && flag === null) return;
+  if (flag === null) {
+    persistOperationFlag(null);
+    storeRef.state = { ...storeRef.state, operationFlag: null };
+    emit();
+    return;
+  }
+  const trimmedDirective = flag.directive.trim().slice(0, 240);
+  const trimmedLabel = flag.label.trim().slice(0, 80);
+  const nextFlag: WorldOperationFlag = {
+    ...flag,
+    label: trimmedLabel || flag.commodoreName,
+    directive: trimmedDirective,
+  };
+  persistOperationFlag(nextFlag);
+  storeRef.state = {
+    ...storeRef.state,
+    operationFlag: nextFlag,
+  };
+  emit();
+}
+
+export function setGraphicsQuality(quality: WorldGraphicsQuality): void {
+  if (storeRef.state.graphicsQuality === quality) return;
+  persistGraphicsQuality(quality);
+  storeRef.state = { ...storeRef.state, graphicsQuality: quality };
+  emit();
+}
+
+export function cycleGraphicsQuality(): WorldGraphicsQuality {
+  const next: WorldGraphicsQuality =
+    storeRef.state.graphicsQuality === "auto"
+      ? "high"
+      : storeRef.state.graphicsQuality === "high"
+        ? "eco"
+        : "auto";
+  setGraphicsQuality(next);
+  return next;
+}
+
+export function togglePinnedDestination(key: string): boolean {
+  const trimmed = key.trim();
+  if (!trimmed || trimmed.length > 160) return false;
+  const exists = storeRef.state.pinnedDestinations.includes(trimmed);
+  const next = exists
+    ? storeRef.state.pinnedDestinations.filter((item) => item !== trimmed)
+    : [trimmed, ...storeRef.state.pinnedDestinations].slice(0, MAX_PINNED_DESTINATIONS);
+  persistPinnedDestinations(next);
+  storeRef.state = { ...storeRef.state, pinnedDestinations: next };
+  emit();
+  return !exists;
+}
+
+const PROGRESS_RESET_SERVER_STORAGE_KEYS: readonly string[] = [
+  UNLOCKED_STAMPS_STORAGE_KEY,
+  CAUGHT_FISH_STORAGE_KEY,
+  RELEASED_FISH_STORAGE_KEY,
+  MAILBOX_READ_KEYS_STORAGE_KEY,
+  PINNED_DESTINATIONS_STORAGE_KEY,
+  OPERATION_FLAG_STORAGE_KEY,
+  FOCUS_DAILY_SESSIONS_STORAGE_KEY,
+  DISTRICT_NOTES_STORAGE_KEY,
+  VILLAGE_BIOMES_STORAGE_KEY,
+  VILLAGE_LANDMARKS_STORAGE_KEY,
+  VILLAGE_EMBLEMS_STORAGE_KEY,
+  DISTRICT_STYLES_STORAGE_KEY,
+  COMMODORE_GIFTS_STORAGE_KEY,
+];
+
+/**
+ * 초원 진행 데이터(항해 스탬프 · 포획/방생 어류 · 우체통 읽음 · 즐겨찾기 목적지 · 집중 세션 · 구역 메모 · 바이옴 · 제독 외형 · 사령관 선물)를
+ * 기본값으로 복원하고 현재 서버의 영속 키와 기기 제독 외형 키를 안전하게 정리한다.
+ * 음소거·BGM 등 오디오 환경 설정과 다른 서버의 진행 데이터는 그대로 유지한다.
+ */
+export function resetWorldProgressData(): void {
+  const { bucket, server } = resolveBucket();
+  const serverStore = readServerStorage(server);
+  if (serverStore) {
+    for (const key of PROGRESS_RESET_SERVER_STORAGE_KEYS) {
+      try {
+        serverStore.set(key, null);
+      } catch {
+        // 저장소 접근 불가 환경에서는 메모리 상태만 초기화한다.
+      }
+    }
+  }
+  updateDevicePref("admiralStyle", DEFAULT_ADMIRAL_STYLE);
+  try {
+    readDeviceStorage()?.set(ADMIRAL_STYLE_STORAGE_KEY, null);
+  } catch {
+    // 저장소 접근 불가 환경에서는 메모리 상태만 초기화한다.
+  }
+  bucket.devicePrefsRevision = devicePrefsRevision;
+  bucket.state = {
+    ...bucket.state,
+    unlockedStamps: [],
+    caughtFishCounts: {},
+    releasedFishIds: [],
+    lastFishCatch: null,
+    mailboxReadKeys: [],
+    pinnedDestinations: [],
+    focusTodaySessions: 0,
+    districtNotes: {},
+    villageBiomes: {},
+    villageLandmarks: {},
+    villageEmblems: {},
+    districtStyles: {},
+    admiralStyle: DEFAULT_ADMIRAL_STYLE,
+    commodoreGifts: {},
+    dispatchFlags: {},
+    operationFlag: null,
+  };
+  emitBucket(bucket, server);
+}

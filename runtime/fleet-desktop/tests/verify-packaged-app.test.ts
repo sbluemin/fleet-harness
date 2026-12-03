@@ -1,6 +1,8 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createPackage } from "@electron/asar";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -33,14 +35,22 @@ describe("release package verification", () => {
       await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("Computer Use helper is missing or not executable");
       await mkdir(macos, { recursive: true });
       await writeFile(helper, "#!/bin/sh\n");
+      // Windows NTFS does not persist POSIX execute bits via chmod(0o755), so
+      // keep the real chmod/stat check on POSIX and overlay only the mode bit on win32.
+      const statWithMode = (mode: number) => async (target: string) => {
+        const info = await stat(target);
+        return { isFile: () => info.isFile(), mode };
+      };
       await chmod(helper, 0o644);
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("Computer Use helper is missing or not executable");
+      const nonExecOptions = process.platform === "win32" ? { statFile: statWithMode(0o100644) } : undefined;
+      await expect(verifier.assertMacComputerUseHelper(appBundle, nonExecOptions)).rejects.toThrow("Computer Use helper is missing or not executable");
       await chmod(helper, 0o755);
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).rejects.toThrow("platform ABI marker is missing or incompatible");
+      const execOptions = process.platform === "win32" ? { statFile: statWithMode(0o100755) } : undefined;
+      await expect(verifier.assertMacComputerUseHelper(appBundle, execOptions)).rejects.toThrow("platform ABI marker is missing or incompatible");
       const resources = path.resolve(macos, "../Resources");
       await mkdir(resources);
       await writeFile(path.join(resources, "computer-use-platform-version"), "1\n");
-      await expect(verifier.assertMacComputerUseHelper(appBundle)).resolves.toBeUndefined();
+      await expect(verifier.assertMacComputerUseHelper(appBundle, execOptions)).resolves.toBeUndefined();
       expect(verifier.macSigningTeam("Authority=Developer ID Application: Fleet (ABCDE12345)\nTeamIdentifier=ABCDE12345\n")).toBe("ABCDE12345");
       expect(verifier.macSigningTeam("Signature=adhoc\nTeamIdentifier=not set\n")).toBeNull();
       const source = await readFile(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs"), "utf8");
@@ -94,4 +104,74 @@ describe("release package verification", () => {
       await rm(directory, { force: true, recursive: true });
     }
   });
+
+  it("verifies screen bundle entry documents, preload, referenced assets, and zero inline scripts in app.asar", async () => {
+    const realEntryHtml = await readFile(path.join(desktopRoot, "assets", "entry", "index.html"), "utf8");
+    const baseFiles: Record<string, string> = {
+      "dist/assets/entry/index.html": realEntryHtml,
+      "dist/assets/entry/entry.css": "",
+      "dist/assets/entry/fonts/manrope-latin-wght-normal.woff2": "font",
+      "dist/assets/entry/fonts/jetbrains-mono-latin-wght-normal.woff2": "font",
+      "dist/build/node-runtime.json": "{}",
+      "dist/build/tray.png": "png",
+      "dist/build/tray@2x.png": "png",
+      "dist/preload/screen.cjs": "module.exports = {};\n",
+      "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/index.js"></script><link rel="stylesheet" href="/assets/index.css"></head><body></body></html>',
+      "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="/popup.css"></head><body></body></html>',
+      "dist/screen/browser-window.html": '<!doctype html><html><head><script src="/theme-boot.js"></script><script type="module" src="/assets/browserWindow.js"></script></head><body></body></html>',
+      "dist/screen/theme-boot.js": "// boot\n",
+      "dist/screen/popup.css": "",
+      "dist/screen/assets/index.js": "// main\n",
+      "dist/screen/assets/index.css": "",
+      "dist/screen/assets/browserWindow.js": "// detached\n",
+    };
+
+    const assertEntries = (
+      verifier: { assertShellOnlyAsarEntries: (paths: Iterable<string>, read: (p: string) => string) => void },
+      overrides: Record<string, string | null>,
+    ): void => {
+      const files: Record<string, string> = { ...baseFiles };
+      for (const [key, value] of Object.entries(overrides)) {
+        if (value === null) delete files[key];
+        else files[key] = value;
+      }
+      verifier.assertShellOnlyAsarEntries(Object.keys(files), (contractPath) => files[contractPath] ?? "");
+    };
+
+    const directory = await mkdtemp(path.join(os.tmpdir(), "fleet-shell-asar-"));
+    try {
+      const verifier = await import(pathToFileURL(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs")).href);
+      // Exercise one real @electron/asar pack + listPackage + extractFile round-trip.
+      const stage = path.join(directory, "stage");
+      const asarPath = path.join(directory, "app.asar");
+      await Promise.all(Object.entries(baseFiles).map(async ([relativePath, content]) => {
+        const full = path.join(stage, relativePath);
+        await mkdir(path.dirname(full), { recursive: true });
+        await writeFile(full, content);
+      }));
+      // @electron/asar's writeFileListToStream returns `out.end()` synchronously without waiting
+      // for the WriteStream to flush/close, so immediate sync reads can observe zero-filled tail
+      // bytes under parallel I/O contention unless we wait for the returned stream to finish.
+      const asarStream: unknown = await createPackage(stage, asarPath);
+      if (asarStream && typeof asarStream === "object" && "writableEnded" in asarStream && typeof (asarStream as { on?: unknown }).on === "function") {
+        await finished(asarStream as unknown as NodeJS.WritableStream);
+      }
+      await expect(verifier.assertShellOnlyAsar(asarPath)).resolves.toBeUndefined();
+
+      // Run all negative contract permutations directly in memory so parallel CI load never trips disk/asar timeouts.
+      expect(() => assertEntries(verifier, { "dist/screen/browser-window.html": null })).toThrow("Shell ASAR is missing dist/screen/browser-window.html");
+      expect(() => assertEntries(verifier, { "dist/preload/screen.cjs": null })).toThrow("Shell ASAR is missing dist/preload/screen.cjs");
+      expect(() => assertEntries(verifier, { "dist/screen/index.html": "<!doctype html><html><head><script>alert(1)</script></head></html>" })).toThrow("contains an inline <script> or <style>");
+      expect(() => assertEntries(verifier, { "dist/screen/popup.html": '<!doctype html><html><head><link rel="stylesheet" href="popup.css"></head></html>' })).toThrow("non-absolute asset URL");
+      expect(() => assertEntries(verifier, { "dist/screen/assets/index.js": null })).toThrow("references missing ASAR asset: dist/screen/assets/index.js");
+      expect(() => assertEntries(verifier, { "dist/screen/index.html": '<!doctype html><html><head><script src="/theme-boot.js"></script></head></html>' })).toThrow("missing a bundled /assets/*.js script");
+      expect(() => assertEntries(verifier, { "node_modules/pkg/index.js": "" })).toThrow("forbidden runtime payload");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": `${realEntryHtml}<button id="other">x</button>` })).toThrow("Entry HTML is not passive and scriptless");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": `${realEntryHtml}<button type="button" class="retry-button" id="retry-button" hidden></button>` })).toThrow("Entry HTML is not passive and scriptless");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": realEntryHtml.replace("<body", '<body onclick="alert(1)"') })).toThrow("Entry HTML is not passive and scriptless");
+      expect(() => assertEntries(verifier, { "dist/assets/entry/index.html": `${realEntryHtml}<script>alert(1)</script>` })).toThrow("Entry HTML is not passive and scriptless");
+    } finally {
+      await rm(directory, { force: true, recursive: true });
+    }
+  }, 15_000);
 });

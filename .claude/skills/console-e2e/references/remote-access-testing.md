@@ -39,7 +39,7 @@ const status = await (await fetch(`${origin}/api/v1/access-links`)).json();
 const remotePort = Number(new URL(status.listener.origin).port || 443); // URL drops the default HTTPS port
 ```
 
-Recheck the input contract in `runtime/fleet-console/features/settings/host/settings-domain.ts` (`isValidRemoteAccessInput`) when the request is refused; a `400 invalid_remote_access` is a fixture error, not a product result.
+Recheck the input contract in `runtime/fleet-core/features/settings/host/settings-domain.ts` (`isValidRemoteAccessInput`) when the request is refused; a `400 invalid_remote_access` is a fixture error, not a product result.
 
 `listener.listening: false` with a `listener.lastError` means the bind failed; the console stays up and the UI must say so. Never read the setting and call it proof.
 
@@ -158,10 +158,10 @@ Confirm the wire, not the state: read the certificate the listener actually pres
 
 ## Standing away from home
 
-Away is which origin this window is standing on. It is not the public endpoint (`publicEndpointEnabled` does not enter the predicate; [Turn the listener on](#turn-the-listener-on) leaves it off) and it is not a second loopback Console. The dock dot reads `isStandingAtHome` in `runtime/fleet-console/core/client/src/chrome/components/command-band-system-cluster.tsx`:
+Away is whether this window is standing on a remote Console rather than home (it is not the public endpoint — `publicEndpointEnabled` does not enter the predicate; [Turn the listener on](#turn-the-listener-on) leaves it off — and in a browser it is not a second loopback Console). The dock dot reads `useStandingAway` in `runtime/fleet-screen/core/client/src/chrome/components/command-band-system-cluster.tsx`:
 
-- With no Desktop shell, home is a loopback `http` origin (`127.0.0.1`, `localhost`, or `[::1]`). The remote listener's `https://<LAN>:<remotePort>` is away. Another isolated Console at `http://127.0.0.1:<other port>` is still home.
-- With a Desktop shell, home is `location.origin` equal to the shell's published `homeOrigin` (`GET /api/v1/desktop/shell`). Until that answer arrives the shell is pending and the window is not treated as home. A neighbor Console is away once the window origin differs, even when that neighbor is also loopback.
+- With no Desktop shell (standalone browser), home is a loopback `http` origin (`127.0.0.1`, `localhost`, or `[::1]`). The remote listener's `https://<LAN>:<remotePort>` is away. Another isolated Console at `http://127.0.0.1:<other port>` is still home.
+- With the bundled-screen Desktop shell (`fleet-desktop://app`, default), the window stays on `fleet-desktop://app` across all servers and away is determined by the active `ServerStore` having `kind === "remote"` while `controlHolder === null`. On legacy Desktop `0.49.x`, home is `location.origin` equal to the shell's published `homeOrigin` (`GET /api/v1/desktop/shell`), and a neighbor Console is away once `location.origin` differs.
 
 On `/objectives`, while the connection is live:
 
@@ -171,12 +171,12 @@ On `/objectives`, while the connection is live:
 | Away, this browser on the remote listener | present, `data-connection="live"` |
 | Owner loopback while a full guest holds control | absent |
 | Desktop window on its home Console | absent |
-| Desktop window on the neighbor Console | present, `data-connection="live"` |
+| Desktop window on a remote/neighbor Console | present, `data-connection="live"` |
 | Desktop window back on its home Console | absent |
 
 `data-connection="offline"` is the coral disconnect dot. It is not away. A throwaway Theater is not required: with no Theater the sidebar is the starter (`[data-testid=side-bar-starter]`) and the dock still renders.
 
-**A synthesized shell URL is not away.** `desktopPickerUrl` (`/console/?desktop-surface=host-picker`, including `place=side`) only asks the shell to draw the host picker over the home page. The window origin stays home, so the dot stays absent. That places the overlay. It does not show the window standing on another console.
+**Legacy `0.49.x` note — a synthesized shell URL is not away.** On legacy Desktop `0.49.x`, `desktopPickerUrl` (`/console/?desktop-surface=host-picker`, including `place=side`) only asks the shell to draw the host picker over the home page, keeping the window origin at home and the dot absent. The bundled-screen shell has no overlay host-picker navigation URL.
 
 ### Browser: load the remote listener
 
@@ -205,35 +205,29 @@ Delete the cookie file with the run directory. It holds the session secret.
 
 ### Desktop shell
 
-Use [Desktop's authorization and owned environment](desktop/setup.md#preflight-and-ownership) for a shell claim, not to repeat the browser check. The gate's owned `TMPDIR` and a dedicated worktree isolate local discovery. For discovery-isolation claims, with no prepared neighbor or saved host, confirm `/api/v1/local-consoles` returns `{ consoles: [] }`, capture zero other machines in the shell, and open the new-Commodore dialog without a machine selector. Never select, probe, or stop an unrecorded Console.
+The bundled-screen shell (`fleet-desktop://app`) is the default; legacy Desktop `0.49.x` (`/console/`) remains supported by the same scripts. Use [Desktop's authorization and owned environment](desktop/setup.md#preflight-and-ownership) for a shell claim, not to repeat the browser check. The gate's owned `TMPDIR` and a dedicated worktree isolate local discovery. For discovery-isolation claims, with no prepared neighbor or saved host, confirm `/api/v1/local-consoles` returns `{ consoles: [] }`, capture zero other machines in the shell, and open the new-Commodore dialog without a machine selector. Never select, probe, or stop an unrecorded Console.
 
 Choose the remote owner before launching. Use an independent `serve` remote for registration, switching, or away checks that do not require a Desktop-managed remote Console. If the remote target needs its own managing Desktop (for example, its Fleet Browser engine), use the [two-Desktop setup](#two-desktops-one-managed-remote-target) instead.
 
 #### Desktop with an independent `serve` remote
 
-Desktop owns home; do not `serve` its slot. Start a separate remote-role Console through [isolated setup](setup.md#isolate-the-console), seed onboarding, then [issue](../scripts/issue-access-link.mjs) and [register](#register-the-link-on-a-second-owned-console) its link against the **running Desktop home's** lock-derived loopback origin. The two-`serve` helper does not launch Desktop. Seed one identifiable home Commodore for the return row; for a unified sidebar check, seed onboarding on both owned Consoles and use the [seed helpers](seed.md) to create that home Commodore and one remote Commodore with distinct names, each in a differently named sidebar section. Perform the first join through the Desktop UI only if the remote is not already paired. After returning home, confirm both named sections and their respective rows together in the unified sidebar with CDP DOM values and a matching renderer screenshot; registration or a successful switch alone is not enough.
+Desktop owns home; do not `serve` its slot. Start a separate remote-role Console through [isolated setup](setup.md#isolate-the-console), seed onboarding, and [issue](../scripts/issue-access-link.mjs) its `fleet://join?code=…` link (never print `link.txt`).
 
-Reload the home renderer after command-line registration. Match the saved-host origin to the shell's remote entry; the helper's 2xx alone proves neither display nor join. Local discovery should remain empty. Use that remote's Commodore row or **Switch to this console / 이 콘솔로 전환** button: `remote-bridge.ts` checks the certificate and joins, whereas raw `location` navigation does not establish the shell switch. Read:
-
-```js
-({
-  origin: location.origin,
-  home: (await (await fetch("/api/v1/desktop/shell")).json()).homeOrigin,
-  dot: document.querySelector(".conversation-dock-status")?.getAttribute("data-connection") ?? null,
-})
-```
-
-Away is `origin` equal to that remote `https://<LAN>:<remotePort>`, `home` equal to the Desktop home's loopback origin, and `dot === "live"`. Return through the identifiable home Commodore row and confirm `origin === home` and `dot === null`. A roster-unavailable notice is not proof of a received roster; report that result separately from the successful switch/join.
+- **Bundled-screen shell (default):** Do not load the remote origin in the window. Add the issued `fleet://` link through Desktop's own-screen add path (`connections.add` / `AddServerForm` / OS `fleet://` protocol) — main verifies the live TLS certificate fingerprint over a plain socket first and opens the native confirmation dialog with **0 HTTP/SSE/WS requests sent before approval**. After confirming the dialog, main posts `POST /api/v1/join`, persists the connection and encrypted relay cookies in main (`desktop-connections.json` / `desktop-relay-cookies.json`, mode `0600`), and exposes only an opaque `connectionId` to the screen. Wait until the sidebar renders `[data-server-section]` for both home and the remote server with `.side-console-head[data-status="open"]` (label in `.side-console-name b`), then switch via `[data-server-switch]` (or a remote Commodore row `[data-roster-commodore]` / `.side-console-edit` menu when a roster is loaded; `.screen-status-switch-btn` if on a stopped server screen) and verify:
+  - `location.origin === "fleet-desktop://app"` throughout with **0 document reloads** (`performance.timeOrigin` and a planted `window` marker stay intact, `Page.frameNavigated` and `Target.targetCreated` stay 0).
+  - `document.cookie === ""` and zero server origin, port, fingerprint, pair token, or cookie secrets appear in `window.fleetDesktop.bootstrap` or DOM.
+  - `.conversation-dock-status` carries `data-connection="live"` when the remote server section is active and is absent when returning to home.
+- **Legacy Desktop `0.49.x`:** [Register](#register-the-link-on-a-second-owned-console) the link against the running Desktop home's loopback origin, reload the home renderer, and switch via the remote's Commodore row or **Switch to this console / 이 콘솔로 전환** button (never raw `location` navigation). Verify `location.origin` matches the remote `https://<LAN>:<remotePort>`, `GET /api/v1/desktop/shell` returns `homeOrigin` equal to the home loopback origin, and `.conversation-dock-status` is `data-connection="live"` until returning to home.
 
 Stop Desktop with [its owned stop helper](desktop/setup.md#stopping-the-owned-desktop), never the Console CLI. Stop the remote-role `serve` through `isolated-env.mjs` with its own original `--run-dir`; delete its link file with the owned run directory. Leave every other process and directory untouched.
 
 #### Two Desktops, one managed remote target
 
-Desktop A manages Console A. Desktop B manages its own home Console B but switches its renderer to Console A. Use two separately owned Desktop slots and the [Desktop preflight and launch authorization](desktop/setup.md#preflight-and-ownership) for both (separate worktrees for local dev launches); do not run `serve` in either slot. Record the build identity for each. If the target build or isolated slots are unavailable, report the managed topology as unverified, not as an independent `serve` pass.
+Desktop A manages Console A. Desktop B manages its own home Console B and connects to Console A as a remote server. Use two separately owned Desktop slots and the [Desktop preflight and launch authorization](desktop/setup.md#preflight-and-ownership) for both (separate worktrees for local dev launches); do not run `serve` in either slot. Record the build identity for each. If the target build or isolated slots are unavailable, report the managed topology as unverified, not as an independent `serve` pass.
 
-1. On A, match its home renderer to the loopback origin in its owned Console lock and verify that Console is A's running child. Read A's live listener origin from `GET /api/v1/access-links` after [issuing a full link](../scripts/issue-access-link.mjs) from A's slot on an approved isolated local bind. [Register](#register-the-link-on-a-second-owned-console) that link against **B's** lock-derived home origin; do not expose the link or credentials.
-2. Reload B and switch using the shell as above. On B, match `location.origin` to **A's** live listener and `GET /api/v1/desktop/shell`'s `homeOrigin` to **B's** own home. Recheck that A still manages the same Console.
-3. From the switched B renderer, read the same-origin `GET /api/v1/browser`. Require `available === true` **and** `surfaceMode === "remote"` in the same response: the engine is available and this renderer has the remote Desktop surface. Registration, the away dot, and either field alone do not establish the setup. These are readiness observations, not a pass for the feature being tested.
+1. On A, verify Console A is A's running managed child (`console.lock` PID) and issue a full `fleet://` link from A's slot on an approved isolated local bind ([issue-access-link.mjs](../scripts/issue-access-link.mjs)); do not expose the link or credentials.
+2. On B (bundled-screen shell), add A's `fleet://` link through B's native fingerprint approval flow, switch the active server section to A inside `fleet-desktop://app` (zero reload, `location.origin` stays `fleet-desktop://app`), and recheck that A still manages Console A. (On legacy `0.49.x`, register A's link on B's home loopback, reload B, switch via the shell so `location.origin` matches A's listener and `homeOrigin` stays B's loopback.)
+3. From B's screen while A is active, read the relayed `/s/<remoteConnectionId>/api/v1/browser` (or same-origin `GET /api/v1/browser` on legacy `0.49.x`). Require `available === true` **and** `surfaceMode === "remote"` in the same response: the engine is available and B is attached to A's remote Desktop surface. Registration, the away dot, and either field alone do not establish the setup. These are readiness observations, not a pass for the feature being tested.
 
 Stop each Desktop with [the owned Desktop stop helper](desktop/setup.md#stopping-the-owned-desktop), targeting its own slot; neither endpoint uses the `serve` stop path. Reclaim both slots and the link file through [run lifetime and reclamation](setup.md#run-lifetime-and-reclamation).
 

@@ -1,0 +1,698 @@
+import type { ObjectiveKindDescriptor } from "../../shared/client-contract.js";
+import { AGENT_OBJECTIVE_KIND } from "../../shared/objective-kind.js";
+import type { ExecutionClientDeps } from "../deps.js";
+import { OpenUINavigationContext } from "./openui-boundary.js";
+import { MarkdownLinkBoundary } from "./markdown-link-boundary.js";
+import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../settings/client/global-settings-store.js";
+import "@fleet-console/font-picker/styles.css";
+import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../../../workspace/client/components/caption-actions.js";
+import { launchProviderGlyph } from "../../../ai-gateway/client/components/launch-provider-glyphs.js";
+import type { ClientModelsCapability } from "../../../ai-gateway/shared/model-ports.js";
+import type { ConsoleLocale } from "@fleet-console/i18n";
+import { defineNotificationKind } from "../notifications.js";
+import type { ClientFeatureDescriptor } from "../../../workspace/shared/feature-surfaces.js";
+import type { ObjectiveMenuContext, ObjectiveRenderContext } from "../../shared/client-contract.js";
+import * as React from "react";
+import { SegmentedThumb } from "@fleet-console/ui/react";
+import { Select } from "../../../settings/client/mobile-host.js";
+import { SettingsCheckbox, SettingsGroup, SettingsHelpTip, SettingsItem, SettingsSegments, SettingsToggle, defineSettingsSection } from "../../../settings/client/preferences-context.js";
+import { focusObjective as focusConsoleObjective, requestObjectiveKeyboardFocus } from "../../../../core/client/src/integration/store.js";
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import { ComputerScreenShare, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
+import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
+import type { ChatReadingWidth, TerminalInactiveFlush, TerminalRenderer } from "../terminal/shared/terminal-preferences.js";
+import { getTerminalPrefsSnapshot, setChatReadingWidth, setTerminalInactiveFlush, setTerminalRenderer, setTerminalCopyOnSelect, setTerminalScrollback, TERMINAL_SCROLLBACK_CHOICES, useChatReadingWidth, useTerminalPrefs } from "../terminal/shared/terminal-preferences.js";
+import "./agent-cli.css";
+import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
+import { useObjectiveLinks } from "./objective-links.js";
+import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
+import { pushComposerInbox } from "./chat/composer-inbox.js";
+import { OBJECTIVE_REVEAL_EVENT_CHANNEL, getObjectiveReveal, isObjectiveRevealEvent, recordObjectiveReveal, subscribeObjectiveReveals, type ObjectiveReveal } from "./experiments-api.js";
+import { getT, useTerminalLocale } from "./i18n/index.js";
+
+
+import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
+import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
+import { AgentChatView } from "./chat/chat-view.js";
+import { HistoryFoldButton } from "./chat/composer.js";
+import { installGroupTimeline, useGroupClusters, useGroupConversationStatus, useHasGroupConversation } from "./chat/group-timeline-store.js";
+import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
+import { useCommanderLedgerFramed } from "./chat/group/commander-ledger.js";
+import { startAgentConnection } from "./connection.js";
+import { removeSession, useAgentState } from "./store.js";
+
+interface SettingToggleRowProps {
+  readonly title: string;
+  readonly help: string;
+  readonly value: boolean;
+  readonly disabled: boolean;
+  readonly onToggle: () => void;
+}
+
+interface PinnedScrollLocal {
+  readonly containerRef: React.RefObject<HTMLDivElement | null>;
+  readonly contentRef: React.RefObject<HTMLDivElement | null>;
+}
+
+const RENDERER_IDS = ["webgl", "dom"] as const satisfies readonly TerminalRenderer[];
+// 절약 → 즉시 순서로 둔다 — 세그먼트를 오른쪽으로 갈수록 더 자주 그리는 축으로 읽게 한다.
+const INACTIVE_FLUSH_IDS = ["saving", "balanced", "instant"] as const satisfies readonly TerminalInactiveFlush[];
+
+const PIN_SLACK_PX = 56;
+
+const TRACK_PHASE_COPY_KEYS = {
+  live: "terminal.streams.status.live",
+  done: "terminal.streams.status.done",
+  error: "terminal.streams.status.error",
+} as const;
+
+// 상태줄 3행(cwd·모델·권한 모드) + 입력 컴포저 3행(테두리 2 + 프롬프트 1) + 사이 여백 1행.
+const AGENT_PREVIEW_CHROME_ROWS = 7;
+
+export const agentObjectiveKind: ObjectiveKindDescriptor = ({
+  ...AGENT_OBJECTIVE_KIND,
+  title: (locale) => getT(locale)("terminal.kind.agent"),
+  subtitle: () => "Claude Code",
+  render: (context) => <AgentObjectiveView context={context} />,
+  // 뷰 전환·읽기 폭은 캡션 밴드가 진다 — 본문 위에 떠 있던 칩 줄이 하던 일이다.
+  // 플릿 브라우저의 직접 여는 문은 대화 머리가 아니라 왼쪽 사이드바의 찾기 왼쪽 버튼이다(시안 3 1단계).
+  captionActions: (context) => <AgentCaptionActions context={context} part="shelf" />,
+  captionViewSwitch: (context) => <AgentCaptionActions context={context} part="view-switch" />,
+  // 켜진 스위치는 사이드바 칩에도 마크로 선다 — 목록에서 "이 세션은 콘솔을 잡고 있다"가 읽히게.
+  objectiveRecordMarks: (context) => <AgentObjectiveMarks context={context} />,
+  // 에이전트 CLI TUI는 화면 바닥에 입력 컴포저와 상태줄(cwd·모델·권한 모드)을 고정으로 그린다 —
+  // 실행 중에도 갱신되지 않으므로 호스트 프리뷰는 이 밴드를 프레임 밖으로 밀어낼 수 있다.
+  // 밴드의 단위는 px가 아니라 행이다: 셀 높이가 글꼴 크기를 따르므로(TERMINAL_OPTIONS.lineHeight
+  // = 1) 현재 글꼴 크기를 곱해 지원 범위(10~22px) 어디서도 같은 행 수가 잘리게 한다.
+  // 순정 셸(shellObjectiveKind)은 바닥까지 출력이 흐르므로 이 값을 선언하지 않는다.
+  previewBottomChrome: () => AGENT_PREVIEW_CHROME_ROWS * getTerminalPrefsSnapshot().font.size,
+  canOpenCompanions: () => true,
+  companions: [
+    // 플릿 브라우저 — 표면(칸·독립 창)과 그 안의 화면은 Desktop 셸이 그린다. 이 선언은 캡션의 지구본 문과 Alt+B 만 맡고 Console 에는 그릴 것이 없다.
+    { id: BROWSER_COMPANION_ID, title: (locale) => getT(locale)("terminal.companion.browser"), defaultHidden: true, shortcut: { code: "KeyB", label: "B" }, render: () => null },
+  ],
+});
+
+export const generalSettingsSection = defineSettingsSection({
+  id: "general",
+  title: (locale) => getT(locale)("terminal.settings.general"),
+  group: "work",
+  // 이 섹션이 실제로 보여 주는 행 이름을 그대로 싣는다 — 화면에 있는 이름으로 못 찾는 검색은
+  // "모든 설정 검색"이라는 약속을 지키지 못한다. 개념어는 그 뒤에 더한다.
+  keywords: [
+    (locale) => [
+      getT(locale)("terminal.settings.terminalFont"),
+      getT(locale)("terminal.settings.cjkFallback"),
+      getT(locale)("terminal.settings.chatReadingWidthTitle"),
+      getT(locale)("terminal.settings.terminalRenderer"),
+      getT(locale)("terminal.settings.inactiveFlush"),
+      getT(locale)("terminal.settings.scrollback"),
+      getT(locale)("terminal.settings.copyOnSelect"),
+    ].join(" "),
+    "terminal font typeface monospace renderer webgl canvas reading width cjk fallback korean japanese chinese hangul kana han glyph coverage",
+    "터미널 글꼴 서체 고정폭 렌더러 읽기 폭 폴백 한글 일본어 중국어 가나 한자 글리프 커버리지",
+  ],
+  render: () => <GeneralSection />,
+  // 폰의 설정 목록 보조 줄 — 터미널 글자 크기(터미널 전용 값이 없으면 코드 축을 따른다).
+  mobile: {
+    summary: (locale) => {
+      const fonts = getGlobalSettingsStoreState().state?.fonts;
+      if (!fonts) return null;
+      return getT(locale)("terminal.settings.mobileSummary", { size: fonts.terminal?.size ?? fonts.code.size });
+    },
+    subscribe: subscribeGlobalSettings,
+  },
+});
+
+export { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-gateway/client/settings.js";
+
+export const agentAttentionNotification = defineNotificationKind({
+  id: "agent.attention",
+  title: (locale) => getT(locale)("terminal.notifications.agentInputWaiting"),
+});
+
+// id에 ".end"를 포함시켜 core mapNotificationKind가 이 알림을 "ended"(turn 종료)로 분류하게 한다.
+// (idle 전이는 에이전트 턴 종료이므로 ALERTS의 ended 상태로 분류해야 한다.)
+const agentEndedNotification = defineNotificationKind({
+  id: "agent.ended",
+  title: (locale) => getT(locale)("terminal.notifications.agentTurnEnded"),
+});
+
+export const agentExecution: ClientFeatureDescriptor = {
+  id: null,
+  objectiveRecordKinds: [agentObjectiveKind],
+  settingsSections: [generalSettingsSection, agentSettingsSection],
+  notificationKinds: [agentAttentionNotification, agentEndedNotification],
+  closeObjective: async (objectiveId) => {
+    const originatingStore = getActiveServer();
+    try {
+      await terminateAgentSession(objectiveId, undefined, originatingStore);
+    } finally {
+      disposeObjectiveViewState(objectiveId, originatingStore);
+      removeSession(objectiveId, originatingStore);
+    }
+  },
+  // 새 세션 멘션 전달. 실패 표현은 컴포저가 거절 코드로 소유하므로 여기서는 알림을 내지 않는다.
+  messageableObjectiveTypes: ["agent"],
+  messageObjective: async (objectiveId, text, attachmentIds) => {
+    await messageAgentSession(objectiveId, text, attachmentIds, undefined, getActiveServer());
+  },
+  // 새 세션 이미지 첨부. 업로드 시작 시점의 서버를 잡아 전환 중에도 끊기지 않고, 버림도 시작 서버로만 간다.
+  uploadLaunchAttachment: async (file) => {
+    const originatingStore = getActiveServer();
+    const result = await uploadLaunchAttachment(file, undefined, originatingStore);
+    if (originatingStore) rememberLaunchAttachmentOrigin(result.id, originatingStore);
+    return result;
+  },
+  discardLaunchAttachment: async (id) => {
+    const originatingStore = takeLaunchAttachmentOrigin(id) ?? getActiveServer();
+    await discardLaunchAttachment(id, undefined, originatingStore);
+  },
+};
+
+const launchAttachmentOrigins = new Map<string, ServerStore>();
+const LAUNCH_ATTACHMENT_OWNED_IDS_KEY = "execution:launch-attachment-origins";
+
+function rememberLaunchAttachmentOrigin(id: string, store: ServerStore): void {
+  const ownedIds = store.retain<Set<string>>(
+    LAUNCH_ATTACHMENT_OWNED_IDS_KEY,
+    () => new Set<string>(),
+    (ids) => {
+      for (const ownedId of ids) {
+        if (launchAttachmentOrigins.get(ownedId) === store) launchAttachmentOrigins.delete(ownedId);
+      }
+      ids.clear();
+    },
+  );
+  ownedIds.add(id);
+  launchAttachmentOrigins.set(id, store);
+}
+
+function takeLaunchAttachmentOrigin(id: string): ServerStore | null {
+  const store = launchAttachmentOrigins.get(id) ?? null;
+  if (store) launchAttachmentOrigins.delete(id);
+  return store;
+}
+
+/** 플러그인 소유 에이전트 기록의 채팅 렌더러 — 코어가 플러그인 install 컨텍스트의 `chat.Transcript` 로 넘긴다. */
+export { AgentChatTranscript } from "./chat/chat-transcript.js";
+/** 플러그인 소유 대화의 대화 화면 렌더러 — 코어가 플러그인 install 컨텍스트의 `chat.Conversation` 으로 넘긴다. */
+export { AgentConversation } from "./chat/agent-conversation.js";
+/** 플러그인이 사람에게 묻는 결정 카드 — 코어가 플러그인 install 컨텍스트의 `chat.DecisionCard` 로 넘긴다. 그룹 대화의 결정 카드와 같은 컴포넌트다. */
+export { AgentDecisionCard } from "./chat/agent-decision-card.js";
+/** 참여자의 원장 — 코어가 플러그인 install 컨텍스트의 `chat.Ledger` 로 넘긴다. 그룹 대화가 지휘관 원장을 여는 그 틀·본문·바닥 줄이다. */
+export { AgentLedger } from "./chat/agent-ledger.js";
+/** 컴포저 위쪽 호스트 요약 줄 — 코어가 플러그인 install 컨텍스트의 `chat.ComposerTopEntries` 로 넘긴다. */
+export { ComposerTopEntries } from "./chat/composer-top-entries.js";
+
+export const objectiveRecordKinds = [agentObjectiveKind] as const;
+
+// close·message 훅은 install context를 받지 못하므로 notifications만 모듈 스코프로 캡처한다.
+// (같은 프로세스 내 plugin 인스턴스는 하나라 core의 단일 install 계약과 충돌하지 않는다.)
+let installedNotifications: ExecutionClientDeps["notifications"] | null = null;
+let installedModels: ClientModelsCapability | undefined;
+
+export function installAgentExecution(ctx: ExecutionClientDeps): () => void {
+  installedNotifications = ctx.notifications;
+  installedModels = ctx.models;
+  const disposeViewState = installObjectiveViewState(ctx.consoleState);
+  const disposeGroupTimeline = installGroupTimeline(ctx);
+  const disposeGroupConversation = installGroupConversationSurface();
+  // `objective:reveal` — 에이전트가 "여기를 봐 달라"고 한 Objective 을 앞에 세우고 사유를 캡션 말풍선에 남긴다.
+  // 사용자가 입력 중이면(활성 요소가 편집 가능) 포커스를 빼앗지 않고 말풍선만 띄운다.
+  const disposeReveal = ctx.consoleEvents.subscribe(OBJECTIVE_REVEAL_EVENT_CHANNEL, (payload) => {
+    if (!isObjectiveRevealEvent(payload)) return;
+    recordObjectiveReveal(payload);
+    const active = document.activeElement;
+    const typing = active instanceof HTMLElement && (active.isContentEditable || active.tagName === "INPUT" || active.tagName === "TEXTAREA");
+    if (typing) return;
+    focusConsoleObjective(payload.objectiveId);
+    requestObjectiveKeyboardFocus(payload.objectiveId);
+  });
+  // 이 플러그인은 런타임 축의 권위를 가진다 — 첫 스냅샷이 도착하기 전까지는 그 축을 신뢰할 수 없다고
+  // 먼저 선언하고 시작한다.
+  ctx.runtime.setHydration("pending");
+  // 서버 보관 종료 뒤에는 클라이언트 캐시만 해제한다. 늦은 stop 요청이 복원된 세션을 끊지 않는다.
+  const disposeArchive = ctx.consoleEvents.subscribe("objective:cluster-changed", (payload) => {
+    const ids = (payload as { removedIds?: unknown } | null)?.removedIds;
+    if (!Array.isArray(ids)) return;
+    for (const id of ids) if (typeof id === "string") {
+      disposeObjectiveViewState(id);
+      removeSession(id);
+    }
+  });
+  const disposeConnection = startAgentConnection({
+    objectiveRecords: ctx.objectiveRecords,
+    notifications: ctx.notifications,
+    runtime: ctx.runtime,
+    refreshObjectiveRecords: ctx.api.resync,
+  });
+  return () => {
+    installedNotifications = null;
+    installedModels = undefined;
+    disposeReveal();
+    disposeConnection();
+    disposeGroupConversation();
+    disposeGroupTimeline();
+    disposeArchive();
+    disposeViewState();
+  };
+}
+
+// core를 import하지 않고 pin-to-bottom 패턴을 플러그인 로컬로 복제한다.
+function usePinnedScrollLocal(resetKey: unknown, contentKey: unknown): PinnedScrollLocal {
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+  const pinnedRef = React.useRef(true);
+
+  const updatePinned = React.useCallback((next: boolean) => {
+    if (pinnedRef.current === next) return;
+    pinnedRef.current = next;
+  }, []);
+
+  // resetKey가 바뀌면 컬럼별 새 스크롤 컨테이너에 listener를 재부착한다.
+  React.useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const handleScroll = () => {
+      const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
+      updatePinned(distance <= PIN_SLACK_PX);
+    };
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => container.removeEventListener("scroll", handleScroll);
+  }, [resetKey, updatePinned]);
+
+  React.useLayoutEffect(() => {
+    updatePinned(true);
+    const container = containerRef.current;
+    if (container) container.scrollTop = container.scrollHeight;
+  }, [resetKey, updatePinned]);
+
+  React.useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container || !pinnedRef.current) return;
+    container.scrollTop = container.scrollHeight;
+  }, [contentKey]);
+
+  React.useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const container = containerRef.current;
+    const content = contentRef.current;
+    if (!container || !content) return;
+    const observer = new ResizeObserver(() => {
+      // pinnedRef 직독 — 예약된 콜백이 렌더 시점 pinned를 읽으면 사용자의 unpin을 하단 재고정으로 되돌린다.
+      if (pinnedRef.current) container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [resetKey]);
+
+  return { containerRef, contentRef };
+}
+
+function formatElapsedDuration(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}m ${seconds}s`;
+}
+
+function useElapsed(startedAt: number | undefined, finishedAt: number | undefined): string {
+  const [now, setNow] = React.useState(Date.now);
+
+  React.useEffect(() => {
+    if (startedAt === undefined || finishedAt !== undefined) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [startedAt, finishedAt]);
+
+  if (startedAt === undefined) return "";
+  return formatElapsedDuration((finishedAt ?? now) - startedAt);
+}
+
+function isCompanionPanelVisible(context: ObjectiveRenderContext, companionId: string): boolean {
+  return Boolean(context.companionsOpen) && !(context.hiddenCompanionPanelIds ?? []).includes(companionId);
+}
+
+function toggleCompanionPanel(
+  context: ObjectiveRenderContext,
+  companionId: string,
+  clusterIds: readonly string[] = [companionId],
+): void {
+  if (!context.onSetCompanionPanelVisible) {
+    context.onRequestCompanions?.(!context.companionsOpen);
+    return;
+  }
+  const currentlyVisible = isCompanionPanelVisible(context, companionId);
+  const nextVisible = !currentlyVisible;
+  if (nextVisible) {
+    if (!context.companionsOpen) context.onRequestCompanions?.(true);
+    context.onSetCompanionPanelVisible(companionId, true);
+    return;
+  }
+  // 숨기기만 요청한다 — companion 배치를 걷는 판단은 호스트 몫이다. 여기서 함께 걷으면
+  // 나란히 열어 둔 다른 패널까지 사라진다.
+  for (const id of clusterIds) context.onSetCompanionPanelVisible(id, false);
+}
+
+/**
+ * 모바일 Objective 화면에서는 셸이 막대를 그리고 보기 전환 등 본문 크롬은 셸 계약에 따른다 — 캡션 선반을
+ * 비워 막대 빈칸에 칩이 끼지 않게 한다. 창구의 유무는 한 마운트 동안 바뀌지 않지만, 훅 순서를 판정에
+ * 걸지 않으려고 안쪽 컴포넌트로 가른다.
+ */
+/** 대화 머리가 요청하는 조각. shelf 는 표식·말풍선만, 전환은 보기 캡슐이 가져간다. */
+type AgentCaptionPart = "shelf" | "view-switch";
+
+function AgentCaptionActions({ context, part = "shelf" }: { readonly context: ObjectiveRenderContext; readonly part?: AgentCaptionPart }) {
+  if (mobileObjectiveOf(context)) return null;
+  return <AgentCaptionActionsBody context={context} part={part} />;
+}
+
+function AgentCaptionActionsBody({ context, part }: { readonly context: ObjectiveRenderContext; readonly part: AgentCaptionPart }) {
+  const t = getT(context.language ?? "en");
+  const groupConversation = useHasGroupConversation(context.objectiveRecord.parentObjectiveId ?? context.objectiveId);
+
+  // 브라우저 문 — 대화 중심 화면에서는 이 Session 의 브라우저를 바로 연다. 허용은 패널 안에서 켠다.
+  // 자식 세션(목표 구성원)은 루트의 브라우저를 함께 쓴다 — 쓰는 중인지도 루트의 것을 읽는다.
+  const using = useObjectiveUse(context.objectiveRecord.parentObjectiveId ?? context.objectiveId);
+
+  // console_reveal 말풍선 — 선반 끝에 폭 없는 앵커를 두어 ··· 버튼 왼쪽 아래에 선다.
+  // 산 이벤트에만 뜬다(지난 사건은 다시 튀어나오지 않는다).
+  const liveReveal = React.useSyncExternalStore(subscribeObjectiveReveals, () => getObjectiveReveal(context.objectiveId), () => null);
+  const bubble = liveReveal
+    ? <span className="session-watch-host"><RevealBubble context={context} reveal={liveReveal} /></span>
+    : null;
+
+  // 그룹 대화는 구성원 턴을 항상 접는다. 1:1 채팅만 이전 문답 자동 접기 전환을 보탠다.
+  if (part === "view-switch") return !groupConversation ? <HistoryFoldButton language={context.language ?? "en"} caption /> : null;
+  // 표식·말풍선이 없을 때는 빈 조각을 넘기지 않는다 — 머리 줄이 빈 캡슐을 세우지 않게.
+  if (!using.computer && bubble === null) return null;
+  return (
+    <>
+      <span className="agent-objective-marks">
+        <ObjectiveUseBadge active={using.computer} kind="computer" label={t("terminal.experiments.computerUse")} />
+      </span>
+      {bubble}
+    </>
+  );
+}
+
+function ObjectiveUseBadge({ active, kind, label }: { active: boolean; kind: "computer" | "browser"; label: string }) {
+  const [present, setPresent] = React.useState(active);
+  React.useEffect(() => {
+    if (active) { setPresent(true); return; }
+    const timer = setTimeout(() => setPresent(false), 180);
+    return () => clearTimeout(timer);
+  }, [active]);
+  if (!present && !active) return null;
+  return <span className={`agent-control-badge is-${kind}${active ? "" : " is-leaving"}`} role="img" aria-label={label} title={label}>
+    <span className="agent-control-badge-glyph">
+      {kind === "browser" ? <CaptionBrowserUseGlyph /> : <CaptionComputerUseGlyph />}
+    </span>
+  </span>;
+}
+
+/**
+ * console_reveal 의 말풍선 — 캡션 동작 선반 끝(··· 버튼 왼쪽) 아래에 선다. 어떤 누름·입력이든 닫는다: 사유는
+ * 알려야 하지만 화면을 차지해서는 안 된다. 산 사건에만 뜬다.
+ */
+function RevealBubble({ context, reveal }: { readonly context: ObjectiveRenderContext; readonly reveal: ObjectiveReveal | null }) {
+  const t = getT(context.language ?? "en");
+  const [visibleFor, setVisibleFor] = React.useState<number | null>(null);
+  const keyRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (!reveal || reveal.at === keyRef.current) return;
+    keyRef.current = reveal.at;
+    setVisibleFor(reveal.at);
+  }, [reveal]);
+  React.useEffect(() => {
+    if (visibleFor === null) return;
+    const dismiss = () => setVisibleFor(null);
+    const timer = window.setTimeout(() => {
+      document.addEventListener("pointerdown", dismiss, true);
+      document.addEventListener("keydown", dismiss, true);
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("keydown", dismiss, true);
+    };
+  }, [visibleFor]);
+  if (visibleFor === null || !reveal) return null;
+  return (
+    <div className="session-watch-bubble is-reveal" role="status" aria-live="polite">
+      <span className="session-watch-bubble__text">{t("terminal.experiments.revealBubble", { reason: reveal.reason })}</span>
+    </div>
+  );
+}
+
+/**
+ * 모바일 Objective 화면이면 본문 전체를 모바일 판정으로 감싸고(CSS는 `[data-mobile-surface]`만 읽는다)
+ * ⋮ 항목을 셸에 올린다. 데스크톱은 감싸지 않아 DOM이 그대로다.
+ */
+function AgentObjectiveView({ context }: { readonly context: ObjectiveRenderContext }) {
+  const mobile = mobileObjectiveOf(context);
+  if (!mobile) return <AgentObjectiveBody context={context} />;
+  return (
+    <MobileSurfaceProvider mobile>
+      <div className="agent-mobile-surface" data-mobile-surface="">
+        <AgentObjectiveBody context={context} />
+      </div>
+    </MobileSurfaceProvider>
+  );
+}
+
+function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderContext }) {
+  const t = getT(context.language ?? "en");
+  const mobileSurface = useMobileSurface();
+  const state = useAgentState();
+  const observed = state.sessions[context.objectiveId];
+  // 주소를 누르면 어디서 열지 먼저 묻는다 — 떠 있는 터미널과 채팅이 같은 카드를 쓴다.
+  // 수식 없는 왼클릭은 3행 카드, 수정키·중간 클릭은 카드를 건너뛰어 곧장 연다.
+  // shared 중에는 카드 없이 내 브라우저로 열고 처음 한 번 안내한다(채팅·CLI 공통). 가운데 칸의 그룹 대화도 같은 길을 쓴다(objective-links).
+  const links = useObjectiveLinks({
+    objectiveId: context.objectiveId,
+    theaterId: context.objectiveRecord.theaterId,
+    language: context.language,
+    navigate: context.navigate,
+    openCompanion: () => openBrowserCompanion(context),
+  });
+  const fileLinkFailure = links.fileLinkFailure;
+  // 모바일의 살아 있는 그룹 채팅 루트는 1:1 원장 대신 그룹 대화를 세운다(데스크톱 가운데 칸과 같은 화면).
+  const groupStatus = useGroupConversationStatus(context.objectiveRecord);
+  const openUIOpen = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === context.objectiveId)?.conversation?.openUIOpen;
+  // 그룹 루트의 화면공유는 그룹채팅에 선다 — 이 본문이 지휘관 원장 틀 안에 선 동안에는 다시 그리지 않는다.
+  const commanderLedger = useCommanderLedgerFramed(context.objectiveId);
+
+  const chatView = (
+    <OpenUINavigationContext.Provider value={openUIOpen ?? null}><AgentChatView context={context} models={installedModels} fileLinkError={fileLinkFailure === null ? null
+      : t(fileLinkFailure === "unsupported" ? "terminal.fileLink.unsupported" : "terminal.fileLink.failed")} /></OpenUINavigationContext.Provider>
+  );
+  return (
+    <MarkdownLinkBoundary className="agent-stream-host" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>
+      {mobileSurface && groupStatus === "unknown"
+        ? null
+        : mobileSurface && groupStatus === "group" && observed?.chatActive === true
+          ? <MobileGroupConversation root={context.objectiveRecord} language={context.language ?? "en"}>{chatView}</MobileGroupConversation>
+          : chatView}
+      {commanderLedger ? null : <ComputerScreenShare objectiveId={context.objectiveId} />}
+      {links.card}
+    </MarkdownLinkBoundary>
+  );
+}
+
+/** 사용 배지는 캡션과 같은 수명을 공유한다. */
+function AgentObjectiveMarks({ context }: { readonly context: ObjectiveMenuContext }) {
+  const t = getT(context.language);
+  const using = useObjectiveUse(context.objectiveRecord.id);
+  return (
+    <span className="agent-objective-marks">
+      <ObjectiveUseBadge active={using.computer} kind="computer" label={t("terminal.experiments.computerUse")} />
+      <ObjectiveUseBadge active={using.browser} kind="browser" label={t("terminal.browser.agentUsing")} />
+    </span>
+  );
+}
+
+function GeneralSection() {
+  const { renderer: terminalRenderer, inactiveFlush: terminalInactiveFlush } = useTerminalPrefs();
+
+  // 카드를 Fragment로 직접 반환한다. 카드 간 간격은 호스트의 .global-settings-detail(그리드 gap)이
+  // 제공하므로, 플러그인은 자체 래퍼로 감싸 그 간격을 가로채지 않는다(간격은 호스트 소관).
+  return (
+    <>
+      <ChatReadingWidthSettingsCard />
+      <TerminalDrawingCard terminalRenderer={terminalRenderer} terminalInactiveFlush={terminalInactiveFlush} />
+      <TerminalBehaviorCard />
+    </>
+  );
+}
+
+/** 이 플러그인 설정 표면의 '?' — 접근성 이름("{제목} 도움말")을 터미널 카탈로그에서 조립한다. */
+function SettingsHelp({ title, id, children }: {
+  readonly title: string;
+  readonly id?: string;
+  readonly children: React.ReactNode;
+}) {
+  const t = getT(useTerminalLocale());
+  return (
+    <SettingsHelpTip ariaLabel={t("terminal.settings.helpTipAria", { title })} id={id}>
+      {children}
+    </SettingsHelpTip>
+  );
+}
+
+/** 채팅 폭 — 컴포저의 폭 글리프와 같은 선호를 읽고 쓰는 설정 표면. */
+function ChatReadingWidthSettingsCard() {
+  const t = getT(useTerminalLocale());
+  const width = useChatReadingWidth();
+  return (
+    <SettingsGroup ariaLabel={t("terminal.settings.chatReadingWidthAria")} title={t("terminal.settings.chatGroup")}>
+      <SettingsItem
+        label={t("terminal.settings.chatReadingWidthTitle")}
+        labelId="terminal-chat-reading-width-label"
+        helpTip={<SettingsHelp title={t("terminal.settings.chatReadingWidthTitle")}>{t("terminal.settings.chatReadingWidthHelp")}</SettingsHelp>}
+      >
+        <Select
+          aria-labelledby="terminal-chat-reading-width-label"
+          value={width}
+          options={[
+            { value: "reading", label: t("terminal.chat.readingWidth.reading") },
+            { value: "wide", label: t("terminal.chat.readingWidth.wide") },
+            { value: "full", label: t("terminal.chat.readingWidth.full") },
+          ]}
+          onChange={(value) => { setChatReadingWidth(value as ChatReadingWidth); }}
+        />
+      </SettingsItem>
+    </SettingsGroup>
+  );
+}
+
+function SettingToggleRow({ title, help, value, disabled, onToggle }: SettingToggleRowProps) {
+  return (
+    <div className="global-settings-row">
+      <div className="global-settings-row-text">
+        <p className="global-settings-resp-title">
+          {title}
+          <SettingsHelp title={title}>
+            {help}
+          </SettingsHelp>
+        </p>
+      </div>
+      {/* 켬/끔은 콘솔 전체에서 SDK 스위치 한 모양이다 — 예전의 "Off" 글자 버튼은 스타일 없는 세 번째 문법이었다. */}
+      <SettingsToggle
+        checked={value}
+        disabled={disabled}
+        ariaLabel={title}
+        onChange={onToggle}
+      />
+    </div>
+  );
+}
+
+// 렌더러와 갱신 주기는 같은 축이다 — 둘 다 이 브라우저가 터미널을 그리는 방식이고, 둘 다 브라우저
+// 로컬에 남는다. 그래서 한 카드의 두 행으로 둔다(카드의 접근성 이름은 두 행을 아우른다).
+function TerminalDrawingCard({ terminalRenderer, terminalInactiveFlush }: {
+  readonly terminalRenderer: TerminalRenderer;
+  readonly terminalInactiveFlush: TerminalInactiveFlush;
+}) {
+  const t = getT(useTerminalLocale());
+  const rendererLabels = { webgl: t("terminal.settings.webgl"), dom: t("terminal.settings.dom") } as const;
+  const inactiveFlushLabels = {
+    saving: t("terminal.settings.inactiveFlushSaving"),
+    balanced: t("terminal.settings.inactiveFlushBalanced"),
+    instant: t("terminal.settings.inactiveFlushInstant"),
+  } as const;
+  return (
+    <SettingsGroup ariaLabel={t("terminal.settings.terminalDrawingAria")} title={t("terminal.settings.terminalGroup")}>
+      <SettingsItem
+        label={t("terminal.settings.terminalRenderer")}
+        helpTip={(
+          <SettingsHelp title={t("terminal.settings.terminalRenderer")}>
+            <p>{t("terminal.settings.terminalRendererHelp")}</p>
+          </SettingsHelp>
+        )}
+      >
+        <SettingsSegments
+          ariaLabel={t("terminal.settings.terminalRendererAria")}
+          value={terminalRenderer}
+          options={RENDERER_IDS.map((rendererId) => ({ value: rendererId, label: rendererLabels[rendererId] }))}
+          onChange={setTerminalRenderer}
+        />
+      </SettingsItem>
+      <SettingsItem
+        label={t("terminal.settings.inactiveFlush")}
+        helpTip={(
+          <SettingsHelp title={t("terminal.settings.inactiveFlush")}>
+            <p>{t("terminal.settings.inactiveFlushHelp")}</p>
+          </SettingsHelp>
+        )}
+      >
+        <SettingsSegments
+          ariaLabel={t("terminal.settings.inactiveFlushAria")}
+          value={terminalInactiveFlush}
+          options={INACTIVE_FLUSH_IDS.map((inactiveFlushId) => ({ value: inactiveFlushId, label: inactiveFlushLabels[inactiveFlushId] }))}
+          onChange={setTerminalInactiveFlush}
+        />
+      </SettingsItem>
+    </SettingsGroup>
+  );
+}
+
+// 스크롤백과 선택 복사는 터미널이 출력을 **다루는** 방식이다 — 그리는 방식(위 카드)과 갈라 둔다.
+// 둘 다 서버 영속이라 콘솔을 따라다니고, 바꾸면 열린 터미널에도 곧바로 적용된다.
+function TerminalBehaviorCard() {
+  const locale = useTerminalLocale();
+  const t = getT(locale);
+  const { scrollback, copyOnSelect } = useTerminalPrefs();
+  const numberFormat = new Intl.NumberFormat(locale);
+  return (
+    <SettingsGroup ariaLabel={t("terminal.settings.terminalBehaviorAria")}>
+      <SettingsItem
+        label={t("terminal.settings.scrollback")}
+        helpTip={(
+          <SettingsHelp title={t("terminal.settings.scrollback")}>
+            <p>{t("terminal.settings.scrollbackHelp")}</p>
+          </SettingsHelp>
+        )}
+      >
+        <SettingsSegments
+          ariaLabel={t("terminal.settings.scrollbackAria")}
+          value={scrollback}
+          options={TERMINAL_SCROLLBACK_CHOICES.map((choice) => ({ value: choice, label: t("terminal.settings.scrollbackLines", { count: numberFormat.format(choice) }) }))}
+          onChange={setTerminalScrollback}
+        />
+      </SettingsItem>
+      <SettingsItem
+        label={t("terminal.settings.copyOnSelect")}
+        helpTip={(
+          <SettingsHelp title={t("terminal.settings.copyOnSelect")}>
+            <p>{t("terminal.settings.copyOnSelectHelp")}</p>
+          </SettingsHelp>
+        )}
+      >
+        <SettingsSegments
+          toggle
+          ariaLabel={t("terminal.settings.copyOnSelect")}
+          value={copyOnSelect}
+          options={([true, false] as const).map((value) => ({ value, label: t(value ? "terminal.settings.toggleOn" : "terminal.settings.toggleOff") }))}
+          onChange={setTerminalCopyOnSelect}
+        />
+      </SettingsItem>
+    </SettingsGroup>
+  );
+}
+
+
+function AgentGlyph() {
+  // Agent CLI — 에이전트 플러그인이 자기 드롭다운 아이콘을 소유한다(호스트는 모른다).
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 2.6 12.6 5.2v5.6L8 13.4 3.4 10.8V5.2Z" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinejoin="round" />
+      <path d="M6.2 7.9h3.6M8 6.1v3.6" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export const browserServices = { pushComposerInbox };

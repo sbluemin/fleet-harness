@@ -1,15 +1,35 @@
 import Foundation
 import CryptoKit
 
-// LoopbackGateway.kt GatewayPolicy의 이식. 로컬 프록시가 원격 콘솔에 자기 오리진을 보게
+// GatewaySupport.kt GatewayPolicy와 같은 규칙. 로컬 프록시가 원격 콘솔에 자기 오리진을 보게
 // 하려고 Host/Origin/Referer/Cookie를 재작성하고, 응답의 Set-Cookie 제거·Location 로컬 한정·
-// CSP를 로컬 오리진으로 좁힌다. 규칙은 원본에서 리터럴로 복사했다.
+// CSP를 로컬 오리진으로 좁힌다.
 public enum GatewayPolicy {
   public struct PolicyError: Error, Equatable { public let reason: String; public init(_ r: String) { reason = r } }
 
   private static let fixedHopByHop: Set<String> = [
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade",
   ]
+
+  private static let refusedFetchDests: Set<String> = [
+    "document", "iframe", "frame", "embed", "object",
+    "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest",
+  ]
+
+  /// 규격 3.x절: `/s/…`·`/app/v1/…` 요청이 문서·하위 프레임·내장 객체·실행/스타일 자산 탐색이면 거절한다.
+  /// `Sec-Fetch-*` 머리가 없거나 fetch·EventSource·WebSocket·이미지·미디어 등은 통과시킨다.
+  public static func isRefusedNavigationRequest(_ headers: Headers) -> Bool {
+    let modes = headers.values("Sec-Fetch-Mode")
+      .flatMap { $0.split(separator: ",", omittingEmptySubsequences: false) }
+      .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    if modes.contains("navigate") {
+      return true
+    }
+    let dests = headers.values("Sec-Fetch-Dest")
+      .flatMap { $0.split(separator: ",", omittingEmptySubsequences: false) }
+      .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    return dests.contains { refusedFetchDests.contains($0) }
+  }
 
   public static func rewriteRequestHeaders(
     _ headers: Headers,
@@ -47,7 +67,10 @@ public enum GatewayPolicy {
     _ websocket: Bool
   ) throws -> Headers {
     let nominated = connectionNominations(headers)
-    let omitted = fixedHopByHop.union(nominated).union(["set-cookie", "transfer-encoding"])
+    var omitted = fixedHopByHop.union(nominated).union(["set-cookie", "transfer-encoding"])
+    if !websocket {
+      omitted.insert("x-content-type-options")
+    }
     var result: [Header] = []
     for header in headers.entries where !omitted.contains(header.name.lowercased()) {
       if header.name.caseInsensitiveCompare("Location") == .orderedSame {
@@ -65,6 +88,9 @@ public enum GatewayPolicy {
       result.append(Header(name: "Connection", value: "Upgrade"))
       result.append(Header(name: "Upgrade", value: "websocket"))
     } else {
+      // 규격 3.x절: 중계 HTTP 응답이 문서로 실려도 앱 출처 권한을 못 갖도록 별도의 sandbox CSP와 단일 nosniff를 강제한다.
+      result.append(Header(name: "Content-Security-Policy", value: "sandbox"))
+      result.append(Header(name: "X-Content-Type-Options", value: "nosniff"))
       if headers.containsToken("Transfer-Encoding", "chunked") {
         result.append(Header(name: "Transfer-Encoding", value: "chunked"))
       }

@@ -9,7 +9,6 @@ import {
   DESKTOP_BROWSER_RELAY_PATH,
   type DesktopBrowserSnapshot,
 } from "@fleet-console/protocol/desktop";
-import { passwordPromptIdentity, passwordRevealText, readChromeMessage } from "../src/chrome/contract.js";
 import {
   chooseAutofillCredential,
   chooseLoginForm,
@@ -537,28 +536,6 @@ describe("page agent orchestration", () => {
   });
 });
 
-describe("chrome contract password actions", () => {
-  const message = (action: string, body: Record<string, unknown> = {}): string =>
-    JSON.stringify(["fleet-chrome", "bar", action, body]);
-
-  it("parses the password card and picker actions", () => {
-    expect(readChromeMessage(message("password-save"))).toEqual({ role: "bar", action: { action: "password-save" } });
-    expect(readChromeMessage(message("password-dismiss"))).toEqual({ role: "bar", action: { action: "password-dismiss" } });
-    expect(readChromeMessage(message("password-never"))).toEqual({ role: "bar", action: { action: "password-never" } });
-    expect(readChromeMessage(message("password-pick", { username: "ada@example.com" }))).toEqual({ role: "bar", action: { action: "password-pick", username: "ada@example.com" } });
-    expect(readChromeMessage(message("password-pick", { username: "ada", origin: "https://b.example" }))).toEqual({ role: "bar", action: { action: "password-pick", username: "ada", origin: "https://b.example" } });
-  });
-
-  it("rejects malformed password actions", () => {
-    expect(readChromeMessage(message("password-pick", {}))).toBeNull();
-    expect(readChromeMessage(message("password-pick", { username: "" }))).toBeNull();
-    expect(readChromeMessage(message("password-pick", { username: "x".repeat(513) }))).toBeNull();
-    expect(readChromeMessage(message("password-pick", { username: 7 }))).toBeNull();
-    expect(readChromeMessage(message("password-pick", { username: "ada", origin: "" }))).toBeNull();
-    expect(readChromeMessage(message("password-pick", { username: "ada", origin: 7 }))).toBeNull();
-  });
-});
-
 describe("browser views password hooks", () => {
   const ORIGIN = "http://127.0.0.1:4310";
 
@@ -672,7 +649,7 @@ describe("browser views password hooks", () => {
     contents.emit("console-message", { frame: (contents as unknown as { mainFrame: unknown }).mainFrame, message: line });
     expect(calls).toContain(`binding:view-1:${JSON.stringify({ kind: "field-focused" })}`);
     contents.emit("console-message", { frame: (contents as unknown as { mainFrame: unknown }).mainFrame, message: `${PASSWORD_CONSOLE_PREFIX}${JSON.stringify({ kind: "field-focused" })}` });
-    contents.emit("console-message", { frame: (contents as unknown as { mainFrame: unknown }).mainFrame, message: "[fleet-chrome, bar]" });
+    contents.emit("console-message", { frame: (contents as unknown as { mainFrame: unknown }).mainFrame, message: "[other-channel, bar]" });
     contents.emit("console-message", { frame: { url: "https://other.invalid/" }, message: line });
     expect(calls.filter((call) => call.startsWith("binding:")).length).toBe(1);
     expect(calls).toContain("detach:view-1");
@@ -736,17 +713,6 @@ describe("browser views password hooks", () => {
     }, { inputLocked: () => false });
     contents.emit("did-navigate-in-page", {}, "https://a.example/dashboard", true);
     expect(calls).toEqual(["sameDocumentNavigated"]);
-  });
-});
-
-describe("password prompt reveal helpers", () => {
-  it("masks by default and flips both texts together", () => {
-    expect(passwordRevealText("s3cr3t", false)).toEqual({ mask: "••••••••", toggleKey: "password.show" });
-    expect(passwordRevealText("s3cr3t", true)).toEqual({ mask: "s3cr3t", toggleKey: "password.hide" });
-    const identity = { mode: "save", origin: "https://a.example", username: "ada", password: "pw" };
-    expect(passwordPromptIdentity(identity)).toBe(passwordPromptIdentity({ ...identity }));
-    expect(passwordPromptIdentity(identity)).not.toBe(passwordPromptIdentity({ ...identity, password: "other" }));
-    expect(passwordPromptIdentity(identity)).not.toBe(passwordPromptIdentity({ ...identity, mode: "update" }));
   });
 });
 

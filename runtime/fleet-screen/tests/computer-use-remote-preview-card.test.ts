@@ -1,0 +1,568 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  bindActiveServerForTest,
+  bindTestStorage,
+  createFakeManagedConsoleControls,
+  createFakeServerConnection,
+  type BoundTestStorage,
+} from "../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
+import type { ManagedConsoleControls } from "../slots/index.js";
+
+/** 콘솔 SSE 채널을 손으로 흘린다 — 서버가 어느 화면에 무엇을 보내는지는 서버 테스트가 고정한다. */
+const channels = new Map<string, Set<(payload: unknown) => void>>();
+vi.mock("../core/client/src/integration/objective-records-sse.js", () => ({
+  subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => {
+    const set = channels.get(channel) ?? new Set();
+    set.add(listener);
+    channels.set(channel, set);
+    return () => { set.delete(listener); };
+  },
+}));
+const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
+
+const { ComputerScreenShare, ComputerScreenShareProvider } = await import("../features/computer-use/client/computer-screen-share.js");
+const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
+
+const target = { id: "target-1", ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
+type Responder = (signal: AbortSignal) => Promise<Response>;
+let frames: Responder[] = [];
+let fetchMock: ReturnType<typeof vi.fn<(input: string, init?: RequestInit) => Promise<Response>>>;
+let objectUrls = 0;
+/** 1회 상태 읽기의 응답 — 없으면 로컬 화면처럼 404다. */
+let initialState: ((signal?: AbortSignal) => Promise<Response>) | null = null;
+const mounted: (() => void)[] = [];
+let testStorage: BoundTestStorage | null = null;
+let boundServer: ServerStore | null = null;
+let unbindServer: (() => void) | null = null;
+
+beforeEach(() => {
+  testStorage = bindTestStorage();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  channels.clear();
+  frames = [];
+  objectUrls = 0;
+  initialState = null;
+  fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+    const path = String(input);
+    if (path.startsWith(REMOTE_PREVIEW_FRAME_PATH)) {
+      const next = frames.shift();
+      const signal = init?.signal ?? new AbortController().signal;
+      if (next) return next(signal);
+      // 새 장이 없으면 서버처럼 붙잡아 둔다 — 끊기면 거절된다.
+      return new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true }));
+    }
+    if (path.startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH)) return new Response(null, { status: 204 });
+    if (path.startsWith(REMOTE_PREVIEW_STATE_PATH) && initialState) return initialState(init?.signal ?? undefined);
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+  const conn = createFakeServerConnection({
+    id: "srv-home",
+    kind: "home",
+    status: "open",
+    onRequest: (path, init) => fetchMock(path, init),
+  });
+  boundServer = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+  unbindServer = bindActiveServerForTest(boundServer);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:frame-${++objectUrls}`, revokeObjectURL: () => undefined }));
+});
+afterEach(() => {
+  for (const cleanup of mounted.splice(0)) cleanup();
+  unbindServer?.();
+  unbindServer = null;
+  boundServer?.dispose();
+  boundServer = null;
+  testStorage?.unbind();
+  testStorage = null;
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const frame = (bytes = [0xff, 0xd8, 0xff, 0xd9]): Responder => async () => new Response(new Uint8Array(bytes), { status: 200, headers: { "content-type": "image/jpeg", "x-fleet-preview-seq": "1", "x-fleet-preview-age-ms": "0" } });
+const refused = (status: number): Responder => async () => new Response(JSON.stringify({ error: "x" }), { status });
+const offline: Responder = async () => { throw new TypeError("network"); };
+
+async function mount(options?: { readonly managed?: ManagedConsoleControls | null; readonly connectionId?: string | null }) {
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => {
+    root.render(createElement(
+      ComputerScreenShareProvider,
+      {
+        ...(options?.managed !== undefined ? { managed: options.managed } : {}),
+        ...(options?.connectionId !== undefined ? { connectionId: options.connectionId } : {}),
+        children: createElement(ComputerScreenShare, { commodoreId: "commodore-1" }),
+      },
+    ));
+  });
+  return node;
+}
+const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+it("shows the remote still in the host card's place with a fixed name and no status text while frames arrive", async () => {
+  const node = await mount();
+  expect(node.querySelector(".computer-screen-share")).toBeNull();
+  frames.push(frame());
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  const card = node.querySelector<HTMLElement>(".computer-screen-share.is-remote")!;
+  expect(card.getAttribute("aria-label")).toBe("Preview of the selected window on the host");
+  expect(card.querySelector("img")?.getAttribute("src")).toBe("blob:frame-1");
+  expect(card.querySelector("video")).toBeNull();
+  // 정상일 때는 갱신 시각·상태 문구를 띄우지 않는다.
+  expect(card.querySelector(".computer-screen-share-stale")).toBeNull();
+  expect(card.querySelector('[role="status"]')?.textContent).toBe("");
+  expect(fetchMock.mock.calls.some(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH))).toBe(false);
+});
+
+it("keeps the last still through a network delay and names the elapsed seconds after five, announcing it once", async () => {
+  const node = await mount();
+  frames.push(frame(), offline, offline, offline, offline, offline, offline, offline);
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  await flush(4000);
+  expect(node.querySelector(".computer-screen-share-stale")).toBeNull();
+  await flush(2500);
+  const card = node.querySelector<HTMLElement>(".computer-screen-share")!;
+  expect(card.querySelector("img")?.getAttribute("src")).toBe("blob:frame-1");
+  expect(card.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 6 seconds.");
+  const announced = card.querySelector('[role="status"]')!.textContent;
+  expect(announced).toMatch(/^No new preview in the last \d+ seconds\.$/u);
+  await flush(2000);
+  // 화면의 초수는 늘지만 스크린리더 알림은 처음 한 번 그대로다.
+  expect(card.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 8 seconds.");
+  expect(card.querySelector('[role="status"]')!.textContent).toBe(announced);
+});
+
+it("starts the delay count from the wait when no first still arrives, instead of leaving an empty card", async () => {
+  const node = await mount();
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share-still.is-empty")).not.toBeNull();
+  expect(node.querySelector(".computer-screen-share")!.textContent).toBe("");
+  await flush(5500);
+  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 5 seconds.");
+});
+
+it("hides the previous still at once when a read is refused, without claiming the host turned previews off", async () => {
+  const node = await mount();
+  frames.push(frame(), refused(403));
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share img")).toBeNull();
+  expect(node.querySelector(".computer-screen-share-still.is-empty")).not.toBeNull();
+  expect(node.textContent).not.toContain("Remote preview is off in the host settings.");
+});
+
+it("says the host turned previews off only from the server state, and removes the card when use ends", async () => {
+  const node = await mount();
+  frames.push(frame());
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: false }); });
+  await flush();
+  const card = node.querySelector(".computer-screen-share")!;
+  expect(card.textContent).toBe("Remote preview is off in the host settings.");
+  expect(card.querySelector("img")).toBeNull();
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target: null, sending: false }); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share")).toBeNull();
+});
+
+it("on the host Desktop, shares the existing window track only while a remote device watches and says so on the card", async () => {
+  const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 1440, height: 900 }) };
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
+  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
+  vi.stubGlobal("ImageCapture", class { grabFrame() { return Promise.resolve({ width: 1440, height: 900, close: () => undefined }); } });
+  const drawn: number[][] = [];
+  vi.stubGlobal("OffscreenCanvas", class {
+    constructor(readonly width: number, readonly height: number) { drawn.push([width, height]); }
+    getContext() { return { drawImage: () => undefined }; }
+    convertToBlob() { return Promise.resolve(new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: "image/jpeg" })); }
+  });
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  const node = await mount({ managed, connectionId: "srv-home" });
+  await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture" } }); });
+  await flush();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+  const card = node.querySelector(".computer-screen-share")!;
+  expect(card.getAttribute("aria-label")).toBe("Live screen preview");
+  expect(card.querySelector(".computer-screen-share-remote")).toBeNull();
+  await flush(3000);
+  const uploads = () => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(DESKTOP_REMOTE_PREVIEW_FRAME_PATH));
+  expect(uploads()).toHaveLength(0);
+
+  await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
+  await flush(2100);
+  expect(card.querySelector(".computer-screen-share-remote")?.textContent).toBe("Sharing with a remote device");
+  expect(uploads().length).toBeGreaterThanOrEqual(2);
+  expect(String(uploads()[0]![0])).toBe(`${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=target-1`);
+  expect(drawn[0]).toEqual([480, 300]);
+  // 새 캡처를 열지 않는다 — 이미 받은 창 트랙만 쓴다.
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+
+  await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
+  const stopped = uploads().length;
+  await flush(3000);
+  expect(uploads()).toHaveLength(stopped);
+  expect(card.querySelector(".computer-screen-share-remote")).toBeNull();
+});
+
+it("uses a still instead of a stream only while the host card is visible or a remote viewer is watching", async () => {
+  const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 480, height: 300 }) };
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
+  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  let setInView: (visible: boolean) => void = () => undefined;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) {
+      setInView = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  const original = fetchMock.getMockImplementation()!;
+  let frameAvailable = true;
+  fetchMock.mockImplementation(async (path: string, init?: RequestInit) => path.startsWith(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH)
+    ? frameAvailable ? frame()(init?.signal ?? new AbortController().signal) : new Response(null, { status: 204 })
+    : original(path, init));
+  const requests = (prefix: string) => fetchMock.mock.calls.filter(([path]) => String(path).startsWith(prefix));
+  const stills = () => requests(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH);
+  const uploads = () => requests(DESKTOP_REMOTE_PREVIEW_FRAME_PATH);
+  const node = await mount({ managed, connectionId: "srv-home" });
+  Object.defineProperties(node, { clientWidth: { value: 1200 }, clientHeight: { value: 800 } });
+  const setOffscreen = (offscreen: boolean) => act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture", offscreen } }); });
+  await setOffscreen(true);
+  await flush(2000);
+  expect(stills()).toHaveLength(0);
+  expect(captureWindow).not.toHaveBeenCalled();
+
+  await act(async () => { setInView(true); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share img")?.getAttribute("src")).toBe("blob:frame-1");
+  expect(stills()[0]).toEqual([`${DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH}?target=target-1`, expect.objectContaining({ method: "POST" })]);
+  expect(uploads()).toHaveLength(0);
+  expect(captureWindow).not.toHaveBeenCalled();
+
+  frameAvailable = false;
+  await flush(1000);
+  expect(stills()).toHaveLength(2);
+  expect(node.querySelector(".computer-screen-share img")?.getAttribute("src")).toBe("blob:frame-1");
+  frameAvailable = true;
+
+  await act(async () => { setInView(false); });
+  const stopped = stills().length;
+  await flush(2000);
+  expect(stills()).toHaveLength(stopped);
+  expect(node.querySelector(".computer-screen-share img")).toBeNull();
+
+  await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 1 }); });
+  await flush(1000);
+  expect(stills().length).toBeGreaterThan(stopped);
+  expect(uploads()[0]).toEqual([`${DESKTOP_REMOTE_PREVIEW_FRAME_PATH}?target=target-1`, expect.objectContaining({ method: "POST", body: expect.anything() })]);
+  expect(captureWindow).not.toHaveBeenCalled();
+
+  await act(async () => { emit(REMOTE_PREVIEW_VIEWERS_EVENT, { count: 0 }); });
+  await setOffscreen(false);
+  await flush();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+  const restored = node.querySelector<HTMLVideoElement>(".computer-screen-share video")!;
+  const card = node.querySelector<HTMLElement>(".computer-screen-share")!;
+  expect(card.style.height).toBe("160px");
+  // Dock에서 복원되는 창은 획득 순간 트랙 설정이 실제 프레임과 다를 수 있다 — 카드는 프레임 크기를 따른다.
+  Object.defineProperties(restored, { videoWidth: { value: 1040 }, videoHeight: { value: 904 } });
+  await act(async () => { restored.dispatchEvent(new Event("resize")); });
+  expect(card.style.width).toBe("256px");
+  expect(Number.parseFloat(card.style.height)).toBeCloseTo(256 * 904 / 1040, 3);
+  await setOffscreen(true);
+  expect(track.stop).toHaveBeenCalledTimes(1);
+  expect(node.querySelector(".computer-screen-share video")).toBeNull();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+});
+
+it("recovers a preview that was already running when the screen subscribed after the stream's first state frame", async () => {
+  // 스트림의 첫 상태 프레임은 이 화면이 구독하기 전에 지나갔다 — 채널은 다시 보내지 않는다.
+  initialState = async () => new Response(JSON.stringify({ target, sending: true }), { status: 200, headers: { "content-type": "application/json" } });
+  frames.push(frame());
+  const node = await mount();
+  await flush();
+  expect(node.querySelector(".computer-screen-share.is-remote img")?.getAttribute("src")).toBe("blob:frame-1");
+});
+
+it("does not let a late initial read undo a newer state that the stream already delivered", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  initialState = () => new Promise<Response>((resolve) => { answer = resolve; });
+  const node = await mount();
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target: null, sending: false }); });
+  await act(async () => { answer(new Response(JSON.stringify({ target, sending: true }), { status: 200, headers: { "content-type": "application/json" } })); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share")).toBeNull();
+});
+
+it("says the window is minimized instead of leaving the offscreen card blank, only while the host reports it minimized", async () => {
+  const track = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 480, height: 300 }) };
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream }));
+  const managed = { ...createFakeManagedConsoleControls(["srv-home"]), captureWindow };
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) { queueMicrotask(() => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)); }
+    observe() {}
+    disconnect() {}
+  });
+  const original = fetchMock.getMockImplementation()!;
+  // 최소화된 창은 정지 화면이 없다 — 서버는 204로 답한다.
+  fetchMock.mockImplementation(async (path: string, init?: RequestInit) => path.startsWith(DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH) ? new Response(null, { status: 204 }) : original(path, init));
+  const node = await mount({ managed, connectionId: "srv-home" });
+  const setState = (state: { offscreen: boolean; minimized?: boolean }) => act(async () => { emit("computer-capture:state", { target: { ...target, title: "Fixture", ...state } }); });
+  const note = () => node.querySelector(".computer-screen-share-still.is-minimized");
+
+  // 다른 데스크톱 등 최소화가 아닌 빈 장은 예전처럼 문구 없이 자리만 지킨다.
+  await setState({ offscreen: true });
+  await flush(1000);
+  expect(node.querySelector(".computer-screen-share-still.is-empty")).not.toBeNull();
+  expect(note()).toBeNull();
+
+  await setState({ offscreen: true, minimized: true });
+  await flush(1000);
+  expect(note()?.getAttribute("role")).toBe("status");
+  expect(note()?.textContent).toBe("The window is minimized. Restore it to resume the preview.");
+  expect(node.querySelector(".computer-screen-share img")).toBeNull();
+
+  await setState({ offscreen: false });
+  await flush();
+  expect(note()).toBeNull();
+  expect(node.querySelector(".computer-screen-share video")).not.toBeNull();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+});
+
+it("tells a remote full viewer the host window is minimized instead of counting the delay, and resumes the still after restore", async () => {
+  const node = await mount();
+  frames.push(frame());
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share.is-remote img")?.getAttribute("src")).toBe("blob:frame-1");
+  const note = () => node.querySelector(".computer-screen-share.is-remote .computer-screen-share-still.is-minimized");
+
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target: { ...target, minimized: true }, sending: true }); });
+  // 최소화 동안 호스트는 장을 만들지 못한다 — 지연 문구 대신 호스트 카드와 같은 사유를 말한다.
+  await flush(30_000);
+  expect(note()?.getAttribute("role")).toBe("status");
+  expect(note()?.textContent).toBe("The window is minimized. Restore it to resume the preview.");
+  expect(node.querySelector(".computer-screen-share img")).toBeNull();
+  expect(node.querySelector(".computer-screen-share-stale")).toBeNull();
+  expect(node.textContent).not.toContain("No new preview");
+
+  // 복원 — 최소화 동안의 공백을 지연으로 세지 않는다. 지연은 복원한 때부터 다시 센다.
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target, sending: true }); });
+  await flush();
+  expect(note()).toBeNull();
+  expect(node.querySelector(".computer-screen-share-still.is-empty")).not.toBeNull();
+  expect(node.querySelector(".computer-screen-share-stale")).toBeNull();
+  await flush(4000);
+  expect(node.querySelector(".computer-screen-share-stale")).toBeNull();
+  await flush(2000);
+  expect(node.querySelector(".computer-screen-share-stale")?.textContent).toBe("No new preview in the last 6 seconds.");
+});
+
+it("does not show the minimized note while the host turned remote previews off", async () => {
+  const node = await mount();
+  await act(async () => { emit(REMOTE_PREVIEW_STATE_EVENT, { target: { ...target, minimized: true }, sending: false }); });
+  await flush();
+  expect(node.querySelector(".computer-screen-share")!.textContent).toBe("Remote preview is off in the host settings.");
+});
+
+it("keeps an active capture stream alive across provider re-renders on the ManagedConsoleControls path", async () => {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+
+  // ManagedConsoleControls slot path: captures via captureWindow, survives target-list updates still containing connectionId, and stops when target leaves.
+  const slotTrack = { readyState: "live", addEventListener: vi.fn(), stop: vi.fn(), getSettings: () => ({ width: 1024, height: 768 }) };
+  const slotStream = { getTracks: () => [slotTrack], getVideoTracks: () => [slotTrack] } as unknown as MediaStream;
+  const baseManaged = createFakeManagedConsoleControls(["srv-home"]);
+  const captureWindow = vi.fn(async () => ({ ok: true as const, stream: slotStream }));
+  const managed = { ...baseManaged, captureWindow };
+
+  const slotNode = document.createElement("div");
+  document.body.append(slotNode);
+  const slotRoot = createRoot(slotNode);
+  mounted.push(() => { act(() => slotRoot.unmount()); slotNode.remove(); });
+  const renderSlot = (tick: number) => act(async () => {
+    slotRoot.render(createElement(ComputerScreenShareProvider, {
+      managed,
+      connectionId: "srv-home",
+      children: createElement("div", { "data-tick": tick }, createElement(ComputerScreenShare, { commodoreId: "commodore-1" })),
+    }));
+  });
+  await renderSlot(1);
+  await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Slot" } }); });
+  await flush();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+  expect(captureWindow).toHaveBeenCalledWith("srv-home", "target-1");
+  expect(slotNode.querySelector(".computer-screen-share video")).not.toBeNull();
+
+  // Target list updates with another server while srv-home remains managed + provider re-renders -> stream stays live.
+  await act(async () => { baseManaged.targets.set(["srv-home", "srv-wsl"]); });
+  await renderSlot(2);
+  await flush();
+  expect(slotTrack.stop).not.toHaveBeenCalled();
+  expect(captureWindow).toHaveBeenCalledTimes(1);
+
+  // Removing srv-home from managed targets tears down capture cleanly.
+  await act(async () => { baseManaged.targets.set(["srv-wsl"]); });
+  await flush();
+  expect(slotTrack.stop).toHaveBeenCalledTimes(1);
+  expect(slotNode.querySelector(".computer-screen-share")).toBeNull();
+});
+
+it("maps ManagedConsoleControls captureWindow permission failures and routes both permission buttons through requestPermission", async () => {
+  const baseManaged = createFakeManagedConsoleControls(["srv-home"]);
+  const captureWindow = vi.fn(async () => ({ ok: false as const, reason: "screen-recording-permission" as const }));
+  const managed = { ...baseManaged, captureWindow };
+
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => {
+    root.render(createElement(ComputerScreenShareProvider, {
+      managed,
+      connectionId: "srv-home",
+      children: createElement(ComputerScreenShare, { commodoreId: "commodore-1" }),
+    }));
+  });
+
+  // 1. Screen-recording permission failure from captureWindow -> button invokes managed.requestPermission("srv-home", "screen-recording").
+  await act(async () => { emit("computer-capture:state", { target: { ...target, title: "Denied" } }); });
+  await flush();
+  const screenPermButton = node.querySelector<HTMLButtonElement>(".computer-screen-share-retry");
+  expect(screenPermButton).not.toBeNull();
+  await act(async () => { screenPermButton!.click(); });
+  expect(baseManaged.permissionCalls).toEqual([{ target: "srv-home", kind: "screen-recording" }]);
+  expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/window/command") || String(path).includes("/api/v1/desktop/screen-permission"))).toBe(false);
+
+  // 2. Accessibility permission unavailability -> button invokes managed.requestPermission("srv-home", "accessibility").
+  await act(async () => {
+    emit("computer-capture:state", {
+      target: null,
+      unavailableCommodoreId: "commodore-1",
+      unavailableReason: "accessibility_permission_required",
+    });
+  });
+  await flush();
+  const axPermButton = node.querySelector<HTMLButtonElement>(".computer-screen-share-retry");
+  expect(axPermButton).not.toBeNull();
+  await act(async () => { axPermButton!.click(); });
+  expect(baseManaged.permissionCalls).toEqual([
+    { target: "srv-home", kind: "screen-recording" },
+    { target: "srv-home", kind: "accessibility" },
+  ]);
+  expect(fetchMock.mock.calls.some(([path]) => String(path).includes("/api/v1/desktop/window/command"))).toBe(false);
+});
+
+it("mounts and aborts initial remote preview state on timeout or unmount when AbortSignal.any and AbortSignal.timeout are unavailable", async () => {
+  const anyDesc = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  const timeoutDesc = Object.getOwnPropertyDescriptor(AbortSignal, "timeout");
+  const origAdd = AbortSignal.prototype.addEventListener;
+  const origRemove = AbortSignal.prototype.removeEventListener;
+  const activeListeners = new Map<AbortSignal, Set<EventListenerOrEventListenerObject>>();
+  const leakedOnLiveSignals = () =>
+    [...activeListeners.entries()].filter(([sig, set]) => !sig.aborted && set.size > 0);
+
+  Object.defineProperty(AbortSignal, "any", { value: undefined, configurable: true, writable: true });
+  Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true, writable: true });
+  AbortSignal.prototype.addEventListener = function (
+    this: AbortSignal,
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) {
+    if (type === "abort") {
+      let set = activeListeners.get(this);
+      if (!set) {
+        set = new Set();
+        activeListeners.set(this, set);
+      }
+      set.add(listener);
+    }
+    return origAdd.call(this, type, listener, options);
+  } as typeof AbortSignal.prototype.addEventListener;
+  AbortSignal.prototype.removeEventListener = function (
+    this: AbortSignal,
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | EventListenerOptions,
+  ) {
+    if (type === "abort") {
+      activeListeners.get(this)?.delete(listener);
+    }
+    return origRemove.call(this, type, listener, options);
+  } as typeof AbortSignal.prototype.removeEventListener;
+
+  try {
+    // 1. Timeout aborts before unmount, rejecting the in-flight read and cleaning up parent listeners.
+    let timeoutSignal: AbortSignal | undefined;
+    initialState = (signal) => {
+      timeoutSignal = signal;
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    };
+    await mount();
+    expect(timeoutSignal).toBeDefined();
+    expect(timeoutSignal!.aborted).toBe(false);
+    await flush(2999);
+    expect(timeoutSignal!.aborted).toBe(false);
+    await flush(1);
+    expect(timeoutSignal!.aborted).toBe(true);
+    expect(timeoutSignal!.reason).toBeInstanceOf(DOMException);
+    expect((timeoutSignal!.reason as DOMException).name).toBe("TimeoutError");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(leakedOnLiveSignals()).toHaveLength(0);
+    mounted.pop()!();
+
+    // 2. Unmount aborts before timeout and clears the pending timeout timer and listeners.
+    activeListeners.clear();
+    let unmountSignal: AbortSignal | undefined;
+    initialState = (signal) => {
+      unmountSignal = signal;
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    };
+    await mount();
+    expect(unmountSignal).toBeDefined();
+    await flush(100);
+    expect(unmountSignal!.aborted).toBe(false);
+    mounted.pop()!();
+    await flush(0);
+    expect(unmountSignal!.aborted).toBe(true);
+    expect((unmountSignal!.reason as { name?: string } | undefined)?.name).not.toBe("TimeoutError");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(leakedOnLiveSignals()).toHaveLength(0);
+
+    // 3. Settling before either applies initial state and cleans up timers and listeners.
+    activeListeners.clear();
+    initialState = async () => new Response(JSON.stringify({ target, sending: false }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+    const node = await mount();
+    await flush(0);
+    expect(node.querySelector(".computer-screen-share")?.textContent).toBe("Remote preview is off in the host settings.");
+    expect(vi.getTimerCount()).toBe(0);
+    expect(leakedOnLiveSignals()).toHaveLength(0);
+  } finally {
+    AbortSignal.prototype.addEventListener = origAdd;
+    AbortSignal.prototype.removeEventListener = origRemove;
+    if (anyDesc) Object.defineProperty(AbortSignal, "any", anyDesc);
+    if (timeoutDesc) Object.defineProperty(AbortSignal, "timeout", timeoutDesc);
+  }
+});

@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const runtimeRoot = path.join(repoRoot, "runtime/fleet-console/foundation/agent-runtime");
+const runtimeRoot = path.join(repoRoot, "runtime/fleet-core/foundation/agent-runtime");
 const { version } = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 if (typeof version !== "string" || !version) throw new Error("fleet-harness package version is missing");
 

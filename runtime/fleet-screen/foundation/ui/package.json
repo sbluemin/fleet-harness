@@ -1,0 +1,41 @@
+{
+  "name": "@fleet-console/ui",
+  "version": "1.325.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./react": {
+      "types": "./react.tsx",
+      "default": "./react.tsx"
+    },
+    "./popup-layer": {
+      "types": "./popup-layer.tsx",
+      "default": "./popup-layer.tsx"
+    },
+    "./console-area": {
+      "types": "./console-area.ts",
+      "default": "./console-area.ts"
+    },
+    "./store": {
+      "types": "./store.ts",
+      "default": "./store.ts"
+    },
+    "./glance-kit": {
+      "types": "./glance-kit.ts",
+      "default": "./glance-kit.ts"
+    }
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^6.0.2"
+  },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

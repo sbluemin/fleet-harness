@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["api/**/*.ts", "remote/**/*.ts", "desktop/**/*.ts", "lifecycle/**/*.ts", "release/**/*.ts", "features/**/*.ts", "foundation/**/*.ts"],
+  "exclude": ["node_modules", "foundation/i18n", "foundation/link", "foundation/lifecycle"]
+}

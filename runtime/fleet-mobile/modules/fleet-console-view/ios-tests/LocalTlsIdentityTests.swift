@@ -3,7 +3,7 @@ import Security
 import XCTest
 @testable import FleetConsoleCore
 
-// LoopbackGatewayTest.localLeafMatchesOnlyExactDerAndIpSan 이식 + 인코더/파서 왕복 확인.
+// GatewayPolicyTest.localLeafMatchesOnlyExactDerAndIpSan 대응 + 인코더/파서 왕복 확인.
 // 런타임 TLS 동작(실제 서버 identity, WKWebView 핀)은 기기에서만 검증된다; 여기서는
 // DER encode+parse 왕복과 SAN/leaf/유효기간 판정을 확인한다.
 final class LocalTlsIdentityTests: XCTestCase {
@@ -28,11 +28,15 @@ final class LocalTlsIdentityTests: XCTestCase {
   }
 
   func testParsedFieldsAreLeafWithinValidityAndCarryTheIpSan() throws {
-    let identity = try LocalTlsIdentity.create("127.44.2.9")
+    let now = Date(timeIntervalSince1970: 1_750_000_000)
+    let identity = try LocalTlsIdentity.create("127.44.2.9", now: now)
     let fields = try XCTUnwrap(CertFields.parse([UInt8](identity.certificateDer)))
     XCTAssertTrue(fields.isLeaf)
-    XCTAssertNotNil(fields.notBefore)
-    XCTAssertNotNil(fields.notAfter)
+    let notBefore = try XCTUnwrap(fields.notBefore)
+    let notAfter = try XCTUnwrap(fields.notAfter)
+    XCTAssertEqual(notBefore.timeIntervalSince1970, now.timeIntervalSince1970 - 60, accuracy: 2)
+    // 규격 3절: 로컬 루프백 리프 수명은 30일.
+    XCTAssertEqual(notAfter.timeIntervalSince1970, now.timeIntervalSince1970 + 30 * 24 * 60 * 60, accuracy: 2)
     XCTAssertTrue(fields.ipSans.contains([127, 44, 2, 9]))
   }
 

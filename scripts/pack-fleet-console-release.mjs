@@ -16,13 +16,18 @@ import {
   isExperimentConsoleVersion,
   isStableConsoleVersion,
   parseConsoleReleaseManifest,
-} from "../runtime/fleet-console/protocol/release/index.ts";
+} from "../runtime/fleet-protocol/release/index.ts";
+import {
+  checkReleaseDirSurface,
+  formatSurfaceReportText,
+  runTarballSmokeServe,
+} from "./check-dist-package-surface.mjs";
 
 // GitHub Release에 올릴 Console 자산을 만든다. stable 릴리스(stable-release.yml의 console-assets)와
 // 지휘관이 로컬에서 게시하는 실험 prerelease가 같은 경로를 쓴다 — 두 경로의 자산이 갈라지면
 // 실험 e2e가 stable을 입증하지 못한다.
 //
-//   node scripts/pack-fleet-console-release.mjs --out <dir> [--version <semver>] [--smoke] [--skip-build]
+//   node scripts/pack-fleet-console-release.mjs --out <dir> [--version <semver>] [--smoke] [--skip-build] [--surface-json <file>]
 //
 // --skip-build는 방금 `pnpm install`의 postinstall이 같은 트리를 빌드한 CI에서만 쓴다.
 // --version을 생략하면 package.json의 버전을 쓴다. 트리와 다른 버전은 실험 prerelease(X.Y.Z-exp.N)로만
@@ -37,10 +42,10 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const PKG_DIR = path.join(REPO_ROOT, "runtime/fleet-console");
 const PKG_PATH = path.join(PKG_DIR, "package.json");
 
-main(parseArgs(process.argv.slice(2)));
+await main(parseArgs(process.argv.slice(2)));
 
 function parseArgs(argv) {
-  const options = { out: undefined, version: undefined, smoke: false, skipBuild: false };
+  const options = { out: undefined, version: undefined, smoke: false, skipBuild: false, surfaceJson: undefined };
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
     const [flag, inline] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
@@ -49,13 +54,14 @@ function parseArgs(argv) {
     else if (flag === "--version") options.version = value();
     else if (flag === "--smoke") options.smoke = true;
     else if (flag === "--skip-build") options.skipBuild = true;
-    else throw new Error(`Unknown argument: ${arg}\nUsage: pack-fleet-console-release.mjs --out <dir> [--version <semver>] [--smoke] [--skip-build]`);
+    else if (flag === "--surface-json") options.surfaceJson = value();
+    else throw new Error(`Unknown argument: ${arg}\nUsage: pack-fleet-console-release.mjs --out <dir> [--version <semver>] [--smoke] [--skip-build] [--surface-json <file>]`);
   }
   if (!options.out) throw new Error("--out <dir> is required");
   return options;
 }
 
-function main(options) {
+async function main(options) {
   const original = readFileSync(PKG_PATH, "utf8");
   const pkg = JSON.parse(original);
   const version = options.version ?? pkg.version;
@@ -72,7 +78,13 @@ function main(options) {
   }
   mkdirSync(outDir, { recursive: true });
 
-  if (!options.skipBuild) execFileSync("pnpm", ["build"], { cwd: PKG_DIR, stdio: "inherit" });
+  if (!options.skipBuild) {
+    execFileSync("pnpm", ["--filter", `${CONSOLE_PACKAGE_NAME}...`, "build"], {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+      shell: process.platform === "win32",
+    });
+  }
 
   const packDir = mkdtempSync(path.join(os.tmpdir(), "fleet-console-pack-"));
   let packed;
@@ -89,7 +101,6 @@ function main(options) {
   const tarballPath = path.join(outDir, tarballName);
   renameOrCopy(packed, tarballPath);
   rmSync(packDir, { recursive: true, force: true });
-  assertPackedManifest(tarballPath, CONSOLE_PACKAGE_NAME, version);
   copyFileSync(tarballPath, path.join(outDir, CONSOLE_RELEASE_TARBALL_ALIAS));
 
   const tarball = { name: tarballName, size: statSync(tarballPath).size, sha256: sha256(tarballPath) };
@@ -101,45 +112,33 @@ function main(options) {
   const sums = [tarballName, CONSOLE_RELEASE_TARBALL_ALIAS, CONSOLE_RELEASE_MANIFEST_ASSET].map((name) => `${sha256(path.join(outDir, name))}  ${name}`);
   writeFileSync(path.join(outDir, CONSOLE_RELEASE_CHECKSUMS_ASSET), `${sums.join("\n")}\n`);
 
-  if (options.smoke) smokeInstall(tarballPath, version);
+  // v1.324.0 고정 표면 대비 릴리스 자산 4종·타볼 엔트리·게시 manifest·3개 export/타입을 기계 대조한다.
+  const surfaceReport = await checkReleaseDirSurface(outDir, { expectedVersion: version, repoRoot: REPO_ROOT });
+  if (!surfaceReport.ok) {
+    if (options.surfaceJson) writeSurfaceJson(options.surfaceJson, surfaceReport);
+    throw new Error(formatSurfaceReportText(surfaceReport));
+  }
 
+  if (options.smoke) {
+    surfaceReport.smoke = await runTarballSmokeServe(tarballPath, version);
+    console.log(
+      `Smoke install & serve OK: ${surfaceReport.smoke.reportedVersion} (port=${surfaceReport.smoke.port}, /console/=${surfaceReport.smoke.consoleHtmlStatus}, stop=${surfaceReport.smoke.exitOutcome}/${surfaceReport.smoke.stopReason})`,
+    );
+  }
+
+  if (options.surfaceJson) {
+    writeSurfaceJson(options.surfaceJson, surfaceReport);
+  }
+
+  console.log(formatSurfaceReportText(surfaceReport));
   console.log(`Console release assets for ${tag} in ${outDir}:`);
   for (const name of readdirSync(outDir).sort()) console.log(`  ${name}`);
 }
 
-// 게시용 manifest가 실제로 tarball에 들어갔는지 확인한다. private이 남으면 설치본이 local 채널로
-// 판정되고, 버전이 어긋나면 manifest가 다른 내용을 가리킨다.
-function assertPackedManifest(tarballPath, name, version) {
-  const packed = JSON.parse(execFileSync("tar", ["-xzOf", tarballPath, "package/package.json"], { encoding: "utf8" }));
-  const problems = [];
-  if (packed.name !== name) problems.push(`name=${packed.name}`);
-  if (packed.version !== version) problems.push(`version=${packed.version}`);
-  if (packed.private) problems.push("private=true");
-  if (Object.values(packed.dependencies ?? {}).some((range) => String(range).startsWith("workspace:"))) problems.push("workspace: dependency");
-  if (problems.length > 0) throw new Error(`Packed manifest is not publishable (${problems.join(", ")})`);
-}
-
-// 격리 prefix에 전역 설치해 설치된 fleet이 이 버전을 게시본(stable, 실험판은 experiment)으로 보고하는지 본다. 의존성은 npm
-// 레지스트리에서 풀리므로 external 목록이 설치 가능한지도 함께 확인된다.
-function smokeInstall(tarballPath, version) {
-  const sandbox = mkdtempSync(path.join(os.tmpdir(), "fleet-console-smoke-"));
-  try {
-    const prefix = path.join(sandbox, "prefix");
-    const env = {
-      ...withoutNpmConfig(process.env),
-      FLEET_CONSOLE_NO_AUTO_START: "1",
-      FLEET_DATA_DIR: path.join(sandbox, "data"),
-      FLEET_CONSOLE_DATA_DIR: path.join(sandbox, "data", "console"),
-    };
-    execFileSync("npm", ["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", tarballPath], { stdio: "inherit", env });
-    const bin = process.platform === "win32" ? path.join(prefix, "fleet.cmd") : path.join(prefix, "bin", "fleet");
-    const reported = execFileSync(bin, ["--version"], { encoding: "utf8", env, shell: process.platform === "win32" }).split("\n")[0].trim();
-    const expected = `${CONSOLE_PACKAGE_NAME} ${version} (${isExperimentConsoleVersion(version) ? "experiment" : "stable"})`;
-    if (reported !== expected) throw new Error(`Smoke install reported "${reported}", expected "${expected}"`);
-    console.log(`Smoke install OK: ${reported}`);
-  } finally {
-    rmSync(sandbox, { recursive: true, force: true });
-  }
+function writeSurfaceJson(targetPath, report) {
+  const resolved = path.resolve(targetPath);
+  mkdirSync(path.dirname(resolved), { recursive: true });
+  writeFileSync(resolved, `${JSON.stringify(report, null, 2)}\n`);
 }
 
 // pnpm이나 npm 스크립트 아래에서 실행되면 npm_config_*가 새어 들어와 pack·설치의 대상과 prefix를 바꾼다.

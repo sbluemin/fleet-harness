@@ -1,0 +1,52 @@
+{
+  "name": "@fleet-console/core",
+  "version": "1.325.0",
+  "description": "Fleet Console screenless core — server, harness, and CLI.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "boundary:guard": "node ../../scripts/guard-fleet-agent-boundary.mjs",
+    "build": "pnpm boundary:guard && pnpm generate:admiral-assets && tsup && node ../../scripts/check-dist-node-protocol.mjs runtime/fleet-core/dist && pnpm generate:desktop-protocol-declaration",
+    "generate:admiral-assets": "node ../../scripts/generate-fleet-admiral-assets.mjs",
+    "generate:desktop-protocol-declaration": "tsup core/host/shell/desktop-protocol.ts --dts --dts-resolve --dts-only --out-dir dist --format esm --no-config",
+    "test": "pnpm generate:admiral-assets && vitest run",
+    "typecheck": "pnpm generate:admiral-assets && tsc --noEmit --incremental -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.322",
+    "@clack/prompts": "1.4.0",
+    "@fleet-console/agent-runtime": "workspace:*",
+    "@fleet-console/ai-gateway": "workspace:*",
+    "@fleet-console/approval": "workspace:*",
+    "@fleet-console/infra": "workspace:*",
+    "@fleet-console/process": "workspace:*",
+    "@fleet-console/updates": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "@vscode/ripgrep": "1.18.0",
+    "fflate": "0.8.2",
+    "font-list": "^2.1.0",
+    "koffi": "3.3.2",
+    "node-pty": "^1.0.0",
+    "selfsigned": "^5.5.0",
+    "tar": "7.5.22",
+    "tldts": "7.0.30",
+    "typebox": "^1.1.24",
+    "ws": "^8.18.0",
+    "zod": "^4.4.1"
+  },
+  "devDependencies": {
+    "@fleet-console/lifecycle": "workspace:*",
+    "@fleet-console/openui": "workspace:*",
+    "@fleet-console/protocol": "workspace:*",
+    "@types/node": "^24.10.0",
+    "@types/ws": "^8.5.12",
+    "marked": "^16.4.1",
+    "tsup": "^8.5.0",
+    "tsx": "^4.20.3",
+    "typescript": "^6.0.2",
+    "vitest": "^4.0.13"
+  }
+}

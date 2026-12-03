@@ -2,7 +2,7 @@
 // by running the product's own storage code (not a copy of its JSON shapes). Run through the Console package's tsx, the way
 // ../seed-onboarding.mts is, so the TypeScript sources resolve:
 //
-//   pnpm --dir <worktree>/runtime/fleet-console exec tsx --tsconfig <worktree>/.claude/skills/console-e2e/scripts/seed/offline.tsconfig.json <worktree>/.claude/skills/console-e2e/scripts/seed/offline.mts \
+//   pnpm --dir <worktree>/runtime/fleet-core exec tsx --tsconfig <worktree>/.claude/skills/console-e2e/scripts/seed/offline.tsconfig.json <worktree>/.claude/skills/console-e2e/scripts/seed/offline.mts \
 //     --dir <FLEET_CONSOLE_DATA_DIR> --states '<json: [{alias, autoMemory, basePrompt}]>'
 //
 // Values are "on" | "off" | "unset". "unset" runs none of the product's setters, so the stored key stays absent (what a
@@ -13,7 +13,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const consoleSrc = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../runtime/fleet-console");
+const consoleSrc = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../runtime/fleet-core");
 const load = (path: string) => import(pathToFileURL(join(consoleSrc, path)).href);
 const args = process.argv.slice(2);
 const option = (name: string) => args[args.indexOf(name) + 1];

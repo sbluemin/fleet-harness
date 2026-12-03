@@ -13,6 +13,13 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "tsup.config.ts", "tsup.chrome.config.ts", "vitest.config.ts"],
-  "exclude": ["src/chrome/doc"]
+  "include": [
+    "src/**/*.ts",
+    "preload/**/*.ts",
+    "bridge/**/*.ts",
+    "tests/**/*.ts",
+    "tsup.config.ts",
+    "tsup.preload.config.ts",
+    "vitest.config.ts"
+  ]
 }

@@ -1,41 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { EventEmitter } from "node:events";
 import type { HandlerDetails, WindowOpenHandlerResponse } from "electron";
 
-import { applyWindowPolicy, confinePickerNavigation, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, isAllowedConsoleUrl } from "../src/window-policy.js";
-
-const HOME = "http://127.0.0.1:4310";
-
-function createPickerContents() {
-  const listeners = new Map<string, (...args: never[]) => unknown>();
-  const session = { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn() };
-  const contents = {
-    on: vi.fn((name: string, listener: (...args: never[]) => unknown) => listeners.set(name, listener)),
-    setWindowOpenHandler: vi.fn(),
-    session,
-  };
-  return { contents, session, navigate: (url: string) => {
-    const preventDefault = vi.fn();
-    (listeners.get("will-navigate") as ((event: { preventDefault(): void }, url: string) => void))({ preventDefault }, url);
-    return preventDefault;
-  } };
-}
-
-describe("host picker view confinement", () => {
-  /**
-   * 이 뷰는 메인 창과 같은 defaultSession에 산다. applyWindowPolicy를 그대로 쓰면 세션 단위인
-   * 권한 핸들러를 집 origin 기준으로 갈아 끼우고, 덮개를 걷어도 그대로 남아 원격 콘솔의
-   * 클립보드 판정이 조용히 뒤집힌다. 그래서 세션에는 손대지 않는다.
-   */
-  it("never touches the session it shares with the main window", () => {
-    const { contents, session } = createPickerContents();
-
-    confinePickerNavigation(contents as never, HOME, () => false);
-
-    expect(session.setPermissionCheckHandler).not.toHaveBeenCalled();
-    expect(session.setPermissionRequestHandler).not.toHaveBeenCalled();
-  });
-});
+import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
+import { applyOwnScreenWindowPolicy, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "../src/window-policy.js";
 
 describe("secure window policy", () => {
   it("creates a BaseWindow shell with sandboxed Console view and no Node privilege", () => {
@@ -70,152 +37,147 @@ describe("secure window policy", () => {
     expect(viewCtor).toHaveBeenCalledWith({ webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false } });
   });
 
-  it("allows only exact-origin Console routes", () => {
-    expect(isAllowedConsoleUrl("http://127.0.0.1:4310/console/objectives", "http://127.0.0.1:4310")).toBe(true);
-    expect(isAllowedConsoleUrl("http://localhost:4310/console/objectives", "http://127.0.0.1:4310")).toBe(false);
-    expect(isAllowedConsoleUrl("http://127.0.0.1:4310/api/v1/status", "http://127.0.0.1:4310")).toBe(false);
-  });
-
-  it("locks the entry renderer until the main process activates one exact Console origin", () => {
+  it("confines own-screen navigation, popup window.open, and permissions strictly to fleet-desktop://app", () => {
     const listeners = new Map<string, (...args: never[]) => unknown>();
-    const contents = { on: vi.fn((name: string, listener: (...args: never[]) => unknown) => listeners.set(name, listener)), setWindowOpenHandler: vi.fn(), session: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn() } };
-    const policy = applyWindowPolicy(contents as never, async () => undefined);
-    const before = vi.fn();
-    (listeners.get("will-navigate") as ((event: { preventDefault(): void }, url: string) => void))({ preventDefault: before }, "http://127.0.0.1:4310/console/");
-    expect(before).toHaveBeenCalledOnce();
-    policy.activateConsoleOrigin("http://127.0.0.1:4310");
-    expect(policy.currentConsoleOrigin()).toBe("http://127.0.0.1:4310");
-    const allowed = vi.fn();
-    (listeners.get("will-navigate") as ((event: { preventDefault(): void }, url: string) => void))({ preventDefault: allowed }, "http://127.0.0.1:4310/console/");
-    expect(allowed).not.toHaveBeenCalled();
-    const rejected = vi.fn();
-    (listeners.get("will-navigate") as ((event: { preventDefault(): void }, url: string) => void))({ preventDefault: rejected }, "http://localhost:4310/console/");
-    expect(rejected).toHaveBeenCalledOnce();
-    expect(() => policy.activateConsoleOrigin("https://fleet.example")).toThrow("window_policy_console_origin_not_admitted");
-  });
+    const session = {
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+    };
+    const contents = {
+      on: vi.fn((name: string, listener: (...args: never[]) => unknown) => listeners.set(name, listener)),
+      setWindowOpenHandler: vi.fn(),
+      session,
+    };
+    let captureReserved = false;
+    const denied: Array<readonly [string, string]> = [];
+    const allowPopupWindowOpen = vi.fn((details: HandlerDetails): WindowOpenHandlerResponse | null =>
+      details.url === `${DESKTOP_APP_ORIGIN}/popup.html?slot=primary` ? { action: "allow" } : null,
+    );
 
-  it("allows clipboard writes only after activating the exact Console origin", () => {
-    const listeners = new Map<string, (...args: never[]) => unknown>();
-    const session = { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn() };
-    const contents = { on: vi.fn((name: string, listener: (...args: never[]) => unknown) => listeners.set(name, listener)), setWindowOpenHandler: vi.fn(), session };
-    const policy = applyWindowPolicy(contents as never, async () => undefined);
-    const check = session.setPermissionCheckHandler.mock.calls[0]![0] as (requestingContents: unknown, permission: string, requestingOrigin: string, details: { requestingUrl?: string }) => boolean;
-    const request = session.setPermissionRequestHandler.mock.calls[0]![0] as (_contents: unknown, permission: string, callback: (allowed: boolean) => void, details: { requestingUrl: string }) => void;
+    applyOwnScreenWindowPolicy(contents as never, {
+      allowPopupWindowOpen,
+      isCaptureReservationActive: () => captureReserved,
+      onPermissionDenied: (permission, phase) => denied.push([permission, phase]),
+    });
 
-    expect(check(contents, "clipboard-sanitized-write", HOME, { requestingUrl: `${HOME}/console/settings` })).toBe(false);
-    policy.activateConsoleOrigin(HOME);
-    // Windows의 clipboard check는 origin 대신 빈 문자열을 넘길 수 있으므로 마지막 frame URL로 판정한다.
-    expect(check(contents, "clipboard-sanitized-write", "", { requestingUrl: `${HOME}/console/settings` })).toBe(true);
-    expect(check(null, "clipboard-sanitized-write", "", { requestingUrl: `${HOME}/console/settings` })).toBe(true);
-    expect(check(contents, "clipboard-read", HOME, { requestingUrl: `${HOME}/console/settings` })).toBe(false);
-    expect(check(contents, "display-capture", HOME, { requestingUrl: `${HOME}/console/settings` })).toBe(true);
-    expect(check(null, "display-capture", HOME, { requestingUrl: `${HOME}/console/settings` })).toBe(false);
-    expect(check(contents, "display-capture", "https://fleet.example", { requestingUrl: "https://fleet.example/console/settings" })).toBe(false);
-    expect(check(contents, "media", HOME, { requestingUrl: `${HOME}/console/settings` })).toBe(false);
-    expect(check(contents, "clipboard-sanitized-write", "", { requestingUrl: "http://localhost:4310/console/settings" })).toBe(false);
-    expect(check({}, "clipboard-sanitized-write", HOME, { requestingUrl: `${HOME}/console/settings` })).toBe(false);
-
-    const callback = vi.fn();
-    request(null, "clipboard-sanitized-write", callback, { requestingUrl: `${HOME}/console/settings` });
-    expect(callback).toHaveBeenCalledWith(true);
-    request(null, "clipboard-sanitized-write", callback, { requestingUrl: "https://fleet.example/console/settings" });
-    expect(callback).toHaveBeenLastCalledWith(false);
-  });
-
-  // 이 기기의 서체 목록은 핑거프린팅 표면이다. 이 기기의 Console 화면 main frame에는 바로 내주고, 승인된 원격
-  // Console에는 사용자가 확인창에서 허용했을 때만 이 실행 동안 내준다. 거부도 기억해 확인창을 되풀이하지 않는다.
-  it("grants local fonts to the loopback Console and to a remote one only after the user allows it", async () => {
-    const REMOTE = "https://fleet.example:8443";
-    const OTHER = "https://other.example:8443";
-    const listeners = new Map<string, (...args: never[]) => unknown>();
-    const session = { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn() };
-    const contents = { on: vi.fn((name: string, listener: (...args: never[]) => unknown) => listeners.set(name, listener)), setWindowOpenHandler: vi.fn(), session };
-    let answer: (allowed: boolean) => void = () => undefined;
-    const confirmRemoteLocalFonts = vi.fn((_origin: string) => new Promise<boolean>((resolve) => { answer = resolve; }));
-    const policy = applyWindowPolicy(contents as never, async () => undefined, { confirmRemoteLocalFonts });
-    const check = session.setPermissionCheckHandler.mock.calls[0]![0] as (requestingContents: unknown, permission: string, requestingOrigin: string, details: { requestingUrl?: string; isMainFrame: boolean }) => boolean;
-    const request = session.setPermissionRequestHandler.mock.calls[0]![0] as (_contents: unknown, permission: string, callback: (allowed: boolean) => void, details: { requestingUrl: string; isMainFrame: boolean }) => void;
-    const ask = (origin: string, isMainFrame = true) => {
+    // 1. will-navigate, will-frame-navigate (incl. subframes), and will-redirect permit only app document paths.
+    const navigate = (url: string) => {
       const preventDefault = vi.fn();
-      (listeners.get("will-navigate") as (event: { preventDefault(): void }, url: string, isInPlace: boolean, isMainFrame: boolean) => void)({ preventDefault }, `${origin}/console/?desktop-surface=local-fonts`, false, isMainFrame);
+      (listeners.get("will-navigate") as (event: { preventDefault(): void }, target: string) => void)({ preventDefault }, url);
       return preventDefault;
     };
-    const fontsAllowed = (origin: string) => check(contents, "local-fonts", origin, { requestingUrl: `${origin}/console/settings`, isMainFrame: true });
+    const frameNavigate = (url: string, isMainFrame = true) => {
+      const preventDefault = vi.fn();
+      (listeners.get("will-frame-navigate") as (details: { preventDefault(): void; url: string; isMainFrame: boolean }) => void)({
+        preventDefault,
+        url,
+        isMainFrame,
+      });
+      return preventDefault;
+    };
+    const redirect = (url: string, isMainFrame = true) => {
+      const preventDefault = vi.fn();
+      (listeners.get("will-redirect") as (event: { preventDefault(): void }, target: string, isInPlace: boolean, main: boolean) => void)(
+        { preventDefault },
+        url,
+        false,
+        isMainFrame,
+      );
+      return preventDefault;
+    };
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/`)).not.toHaveBeenCalled();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/index.html`)).not.toHaveBeenCalled();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/objectives/123`)).not.toHaveBeenCalled();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/settings`)).not.toHaveBeenCalled();
+    // Main window policy rejects cross-role documents (/browser-window.html, /popup.html)
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/browser-window.html`, true)).toHaveBeenCalledOnce();
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`, true)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toHaveBeenCalledOnce();
+    // Document navigation to a shared-file download URL (without <a download>) MUST remain blocked.
+    const sharedDownloadUrl = `${DESKTOP_APP_ORIGIN}/s/home/api/v1/objectives/shared/file?objectiveId=o1&path=report.txt&download=1`;
+    expect(navigate(sharedDownloadUrl)).toHaveBeenCalledOnce();
+    expect(frameNavigate(sharedDownloadUrl, true)).toHaveBeenCalledOnce();
+    expect(redirect(sharedDownloadUrl, true)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/assets/index.js`)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/unknown`)).toHaveBeenCalledOnce();
+    expect(navigate("http://127.0.0.1:4310/console/")).toHaveBeenCalledOnce();
+    expect(navigate("https://evil.example/")).toHaveBeenCalledOnce();
+    expect(navigate("file:///etc/passwd")).toHaveBeenCalledOnce();
+
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/index.html`, true)).not.toHaveBeenCalled();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/index.html`, false)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/html`, true)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/html`, false)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/chrome-frames/conn-1/s1?tabId=t1&ticket=x`, true)).toHaveBeenCalledOnce();
+
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/objectives`, true)).not.toHaveBeenCalled();
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/html`, true)).toHaveBeenCalledOnce();
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/objectives`, false)).toHaveBeenCalledOnce();
+    expect(redirect("https://evil.example/", true)).toHaveBeenCalledOnce();
+
+    // 2. window.open denies everything except explicitly approved popup pool slots.
+    const openHandler = contents.setWindowOpenHandler.mock.calls[0]![0] as (details: HandlerDetails) => WindowOpenHandlerResponse;
+    expect(openHandler({ url: `${DESKTOP_APP_ORIGIN}/popup.html?slot=primary` } as HandlerDetails)).toEqual({ action: "allow" });
+    expect(openHandler({ url: "https://example.com/" } as HandlerDetails)).toEqual({ action: "deny" });
+    expect(openHandler({ url: "file:///tmp/secret" } as HandlerDetails)).toEqual({ action: "deny" });
+
+    // 3. Permissions: clipboard-sanitized-write, mainFrame local-fonts, and reserved display-capture on app origin only.
+    const check = session.setPermissionCheckHandler.mock.calls[0]![0] as (
+      requestingContents: unknown,
+      permission: string,
+      requestingOrigin: string,
+      details: { requestingUrl?: string; isMainFrame: boolean },
+    ) => boolean;
+    const request = session.setPermissionRequestHandler.mock.calls[0]![0] as (
+      wc: unknown,
+      permission: string,
+      callback: (allowed: boolean) => void,
+      details: { requestingUrl: string; isMainFrame: boolean; mediaTypes?: string[] },
+    ) => void;
+
+    const appUrl = `${DESKTOP_APP_ORIGIN}/index.html`;
+    expect(check(contents, "clipboard-sanitized-write", DESKTOP_APP_ORIGIN, { requestingUrl: appUrl, isMainFrame: true })).toBe(true);
+    expect(check(contents, "clipboard-read", DESKTOP_APP_ORIGIN, { requestingUrl: appUrl, isMainFrame: true })).toBe(false);
+    expect(check(contents, "local-fonts", DESKTOP_APP_ORIGIN, { requestingUrl: appUrl, isMainFrame: true })).toBe(true);
+    expect(check(contents, "local-fonts", DESKTOP_APP_ORIGIN, { requestingUrl: appUrl, isMainFrame: false })).toBe(false);
+    expect(check(contents, "local-fonts", "https://evil.example", { requestingUrl: "https://evil.example/", isMainFrame: true })).toBe(false);
+    expect(check(contents, "display-capture", DESKTOP_APP_ORIGIN, { requestingUrl: appUrl, isMainFrame: true })).toBe(false);
+
+    captureReserved = true;
+    expect(check(contents, "display-capture", DESKTOP_APP_ORIGIN, { requestingUrl: appUrl, isMainFrame: true })).toBe(true);
+    expect(check({}, "display-capture", DESKTOP_APP_ORIGIN, { requestingUrl: appUrl, isMainFrame: true })).toBe(false);
+
     const callback = vi.fn();
-
-    policy.activateConsoleOrigin(HOME);
-    expect(fontsAllowed(HOME)).toBe(true);
-    request(contents, "local-fonts", callback, { requestingUrl: `${HOME}/console/settings`, isMainFrame: true });
+    request(contents, "clipboard-sanitized-write", callback, { requestingUrl: appUrl, isMainFrame: true });
     expect(callback).toHaveBeenLastCalledWith(true);
-    request(contents, "local-fonts", callback, { requestingUrl: `${HOME}/console/settings`, isMainFrame: false });
-    expect(callback).toHaveBeenLastCalledWith(false);
-    request(contents, "unknown", callback, { requestingUrl: `${HOME}/console/settings`, isMainFrame: true });
-    expect(callback).toHaveBeenLastCalledWith(false);
-    expect(check({}, "local-fonts", HOME, { requestingUrl: `${HOME}/console/settings`, isMainFrame: true })).toBe(false);
-    // 루프백은 이미 허용돼 있으므로 신호는 묻지 않고 삼킨다.
-    expect(ask(HOME)).toHaveBeenCalledOnce();
-    expect(confirmRemoteLocalFonts).not.toHaveBeenCalled();
-
-    policy.admitRemoteConsoleOrigin(REMOTE);
-    policy.activateConsoleOrigin(REMOTE);
-    expect(fontsAllowed(REMOTE)).toBe(false);
-    // subframe의 신호는 묻지 않는다.
-    ask(REMOTE, false);
-    expect(confirmRemoteLocalFonts).not.toHaveBeenCalled();
-    // 확인창이 떠 있는 동안 거듭된 신호는 두 번째 창을 띄우지 않는다.
-    expect(ask(REMOTE)).toHaveBeenCalledOnce();
-    ask(REMOTE);
-    expect(confirmRemoteLocalFonts).toHaveBeenCalledOnce();
-    expect(confirmRemoteLocalFonts).toHaveBeenLastCalledWith(REMOTE);
-    answer(true);
-    await vi.waitFor(() => expect(fontsAllowed(REMOTE)).toBe(true));
-    request(contents, "local-fonts", callback, { requestingUrl: `${REMOTE}/console/settings`, isMainFrame: true });
+    request(contents, "local-fonts", callback, { requestingUrl: appUrl, isMainFrame: true });
     expect(callback).toHaveBeenLastCalledWith(true);
-    expect(check({}, "local-fonts", REMOTE, { requestingUrl: `${REMOTE}/console/settings`, isMainFrame: true })).toBe(false);
-    expect(check(contents, "local-fonts", REMOTE, { requestingUrl: `${REMOTE}/console/settings`, isMainFrame: false })).toBe(false);
-    ask(REMOTE);
-    expect(confirmRemoteLocalFonts).toHaveBeenCalledOnce();
+    request(contents, "display-capture", callback, { requestingUrl: appUrl, isMainFrame: true });
+    expect(callback).toHaveBeenLastCalledWith(true);
+    request(contents, "geolocation", callback, { requestingUrl: appUrl, isMainFrame: true });
+    expect(callback).toHaveBeenLastCalledWith(false);
+    expect(denied).toContainEqual(["geolocation", "request"]);
 
-    // 거부는 이 실행 동안 기억한다 — 원격 페이지가 신호를 되풀이해도 확인창은 다시 뜨지 않는다.
-    policy.admitRemoteConsoleOrigin(OTHER);
-    policy.activateConsoleOrigin(OTHER);
-    ask(OTHER);
-    answer(false);
-    await vi.waitFor(() => expect(confirmRemoteLocalFonts).toHaveBeenCalledTimes(2));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(fontsAllowed(OTHER)).toBe(false);
-    ask(OTHER);
-    expect(confirmRemoteLocalFonts).toHaveBeenCalledTimes(2);
-
-    // 승인을 거둔 origin의 허용은 남지 않고, 활성 origin이 아닌 곳을 향한 신호는 묻지 않는다.
-    policy.withdrawRemoteConsoleOrigin(REMOTE);
-    policy.admitRemoteConsoleOrigin(REMOTE);
-    policy.activateConsoleOrigin(REMOTE);
-    expect(fontsAllowed(REMOTE)).toBe(false);
-    ask(OTHER);
-    expect(confirmRemoteLocalFonts).toHaveBeenCalledTimes(2);
-    // 승인이 철회된 origin의 화면은 더 묻지 못한다.
-    policy.withdrawRemoteConsoleOrigin(REMOTE);
-    ask(REMOTE);
-    expect(confirmRemoteLocalFonts).toHaveBeenCalledTimes(2);
-    expect(fontsAllowed(REMOTE)).toBe(false);
-  });
-
-  it("blocks popups and navigation while brokering HTTP links only", async () => {
-    const listeners = new Map<string, (...args: never[]) => unknown>();
-    const openExternal = vi.fn(async () => undefined);
-    const contents = { on: vi.fn((name: string, listener: (...args: never[]) => unknown) => listeners.set(name, listener)), setWindowOpenHandler: vi.fn(), session: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn() } };
-    applyWindowPolicy(contents as never, "http://127.0.0.1:4310", openExternal);
-    const handler = contents.setWindowOpenHandler.mock.calls[0]![0] as ({ url }: { url: string }) => { action: string };
-    expect(handler({ url: "https://fleet.example/docs" })).toEqual({ action: "deny" });
-    expect(handler({ url: "http://127.0.0.1:4173/preview" })).toEqual({ action: "deny" });
-    expect(handler({ url: "file:///tmp/secret" })).toEqual({ action: "deny" });
-    expect(handler({ url: "javascript:alert('unsafe')" })).toEqual({ action: "deny" });
-    await vi.waitFor(() => expect(openExternal).toHaveBeenCalledTimes(2));
-    expect(openExternal).toHaveBeenNthCalledWith(1, "https://fleet.example/docs");
-    expect(openExternal).toHaveBeenNthCalledWith(2, "http://127.0.0.1:4173/preview");
-    const preventDefault = vi.fn();
-    (listeners.get("will-navigate") as ((event: { preventDefault(): void }, url: string) => void))({ preventDefault }, "https://evil.example/");
-    expect(preventDefault).toHaveBeenCalledOnce();
+    // 4. Detached window role allows /browser-window.html only and rejects main/popup/relay paths.
+    const detachedListeners = new Map<string, (...args: never[]) => unknown>();
+    const detachedContents = {
+      on: vi.fn((name: string, listener: (...args: never[]) => unknown) => detachedListeners.set(name, listener)),
+      setWindowOpenHandler: vi.fn(),
+      session: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() },
+    };
+    applyOwnScreenWindowPolicy(detachedContents as never, { role: "detached" });
+    const detachedNav = (url: string) => {
+      const preventDefault = vi.fn();
+      (detachedListeners.get("will-navigate") as (event: { preventDefault(): void }, target: string) => void)({ preventDefault }, url);
+      return preventDefault;
+    };
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).not.toHaveBeenCalled();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/index.html`)).toHaveBeenCalledOnce();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/objectives`)).toHaveBeenCalledOnce();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).toHaveBeenCalledOnce();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toHaveBeenCalledOnce();
   });
 });

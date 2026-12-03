@@ -33,8 +33,8 @@ final class CertificatePolicyTests: XCTestCase {
   }
 
   func testVerifyLeafRejectsExpired() throws {
-    // notBefore/notAfter가 과거가 되도록 이틀 전으로 생성 → 지금은 만료.
-    let expired = try LocalTlsIdentity.create("127.0.0.1", now: Date(timeIntervalSinceNow: -48 * 3600))
+    // notBefore/notAfter가 과거가 되도록 유효기간(30일)+1일 전으로 생성 → 지금은 만료.
+    let expired = try LocalTlsIdentity.create("127.0.0.1", now: Date(timeIntervalSinceNow: -(LocalTlsIdentity.validityDuration + 24 * 3600)))
     let fp = CertificatePolicy.fingerprint(expired.certificate)
     XCTAssertThrowsError(
       try CertificatePolicy.verifyLeaf(expired.certificate, target(hostname: "127.0.0.1", fingerprint: fp))

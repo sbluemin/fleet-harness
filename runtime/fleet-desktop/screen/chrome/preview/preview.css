@@ -1,0 +1,243 @@
+/* Layout styles for the standalone Chrome Preview workbench.
+ * All design tokens come directly from `@fleet-console/screen/theme.css` imported in `main.tsx`.
+ */
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ink-deep);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+}
+
+.fc-preview-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.fc-preview-controls {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--ink-mid);
+  font-size: 12px;
+}
+
+.fc-preview-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.fc-preview-controls select,
+.fc-preview-controls button {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.fc-preview-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Baseline 1440×799 split comparison shell (Console 879px | Divider 1px | Browser Pane 560px). */
+.fc-preview-stage-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  background: var(--ink-abyss);
+}
+
+.fc-preview-stage-wrap.is-split-baseline {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.fc-preview-split-frame {
+  flex: none;
+  display: flex;
+  width: 1440px;
+  height: 799px;
+  background: var(--canvas-abyss);
+  border-right: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.fc-preview-console-pane {
+  flex: none;
+  width: 879px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  position: relative;
+}
+
+.fc-preview-console-band {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: var(--t-sm);
+}
+
+.fc-preview-console-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fc-preview-console-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline-strong);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+
+.fc-preview-console-btn.is-active {
+  background: var(--ink-rim);
+  border-color: var(--brass-ink);
+  color: var(--brass-ink);
+}
+
+.fc-preview-console-body {
+  flex: 1 1 auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+}
+
+.fc-preview-divider {
+  flex: none;
+  width: 1px;
+  height: 100%;
+  background: var(--hairline-strong);
+}
+
+.fc-preview-browser-pane {
+  flex: none;
+  width: 560px;
+  height: 100%;
+  position: relative;
+}
+
+.fc-preview-host {
+  flex: 1 1 auto;
+  min-width: 320px;
+  height: 100%;
+  position: relative;
+}
+
+.fc-preview-inspector {
+  flex: none;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-left: 1px solid var(--hairline);
+  background: var(--ink-mid);
+  font-size: 12px;
+  overflow-y: auto;
+}
+
+.fc-preview-inspector h3 {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.fc-preview-meta {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ink-veil);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.fc-preview-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.fc-preview-log li {
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--ink-veil);
+  word-break: break-all;
+}
+
+/* In-document fake PopupLayerSlot root sitting above both Console and Browser PageArea. */
+.fc-preview-popup-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  pointer-events: none;
+}
+
+/* Sample Console popups/modal for Success Criterion 2 side-by-side comparison (1440×799). */
+.fc-sample-popup-card {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: var(--popover-list-gap);
+  padding: var(--popover-pad);
+  background: var(--popover-face);
+  border-radius: var(--popover-radius);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-primary);
+  font-size: var(--t-sm);
+  pointer-events: auto;
+}
+
+.fc-sample-popup-title {
+  padding: 6px var(--popover-row-inline) 4px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.fc-sample-popup-sub {
+  padding: 0 var(--popover-row-inline) 6px;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}

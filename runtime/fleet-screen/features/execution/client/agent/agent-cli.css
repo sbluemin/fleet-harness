@@ -1,0 +1,1051 @@
+/* AI Gateway 설정 카드. 대화 중심 화면의 설정 모달과 같은 결로 선다 — 공급자 로그인과
+   특수 설정만 컴팩트한 행으로 남고, 위임에 쓸 모델(라우팅 풀)은 사령관 대화 입력창에서 다룬다.
+   글자는 문장형이고 대문자·자간·테두리 칩을 쓰지 않는다. 프로바이더 정체성은
+   박스 없는 순수 글리프(사령관·지휘관 칩의 ProviderMark와 같은 클래스)로만 말한다. */
+
+/* 공급자 마크의 색 대조표는 --provider-* 하나뿐이다 — 여기 빠진 공급자는 톤이 미정의가 되어
+   color-mix()가 통째로 무효화되고, 글리프 테두리·배경만 사라진 채 마크가 회색으로 남는다. Quota
+   레일의 대조표(.quota-provider__mark--*)와 같은 축을 써야 두 화면이 같은 공급자를 같은 색으로 부른다.
+   로스터 묶음과 팔레트 머리글이 .ai-gateway-provider.is-* 두 클래스를 함께 달아 이 톤을 받는다. */
+.ai-gateway-provider.is-claude { --ai-gateway-provider-tone: var(--provider-claude); }
+.ai-gateway-provider.is-codex { --ai-gateway-provider-tone: var(--provider-codex); }
+.ai-gateway-provider.is-opencode { --ai-gateway-provider-tone: var(--provider-opencode); }
+.ai-gateway-provider.is-gemini { --ai-gateway-provider-tone: var(--provider-gemini); }
+.ai-gateway-provider.is-antigravity { --ai-gateway-provider-tone: var(--provider-antigravity); }
+.ai-gateway-provider.is-anthropic { --ai-gateway-provider-tone: var(--provider-anthropic); }
+.ai-gateway-provider.is-xai { --ai-gateway-provider-tone: var(--provider-xai); }
+
+.ai-gateway-provider-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid color-mix(in oklch, var(--ai-gateway-provider-tone) 30%, transparent);
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklch, var(--ai-gateway-provider-tone) 12%, transparent);
+  color: var(--ai-gateway-provider-tone);
+}
+
+.ai-gateway-provider-glyph svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ai-gateway-provider-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 머리 줄 — 팔레트의 기준 상자다: 기준을 버튼으로 두면 fit-content의 가용 폭이 버튼 폭이 되어
+   팔레트가 하한으로 접힌다. */
+.ai-gateway-palette-anchor {
+  position: static;
+}
+
+/* 우선 소진 순위는 상태가 아니라 선호라 신호색도 brass도 빌리지 않는다 — 묶음 왼쪽 가장자리의
+   잉크 선 하나로만 되비친다. 순번은 머리글 셀렉트가 말한다. */
+.ai-gateway-provider-group.is-ranked::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  left: -1px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--text-tertiary);
+}
+
+/* 추론 강도 사다리 — 설정 모달의 범위 선택(settings-pane.css .segmented)과 같은 평평한 글자 줄이다.
+   켜진 단계는 진한 잉크와 brass 밑줄로 말한다 — 여기서 brass는 상태가 아니라 사다리 위의 위치다.
+   여럿을 켤 수 있으므로 자리(thumb)를 세우지 않는다. 다섯 칸이 좁은 카드보다 넓어지면 감추지 않고 접힌다. */
+.ai-gateway-effort {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+  min-width: 0;
+}
+
+.ai-gateway-effort-level {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  text-decoration: underline 2px transparent;
+  text-underline-offset: 6px;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-spring), text-decoration-color var(--duration-fast) var(--ease-spring);
+}
+
+.ai-gateway-effort-level:hover:not(:disabled):not(.is-on) {
+  color: var(--text-primary);
+}
+
+.ai-gateway-effort-level:focus-visible {
+  border-radius: 2px;
+  box-shadow: var(--focus-face);
+}
+
+.ai-gateway-effort-level.is-on {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-decoration-color: var(--brass);
+}
+
+/* 마지막 한 단계는 끌 수 없다. 켜진 채로 잠긴 상태이므로 흐리게 만들지 않는다 —
+   흐려지면 꺼진 것으로 읽힌다. */
+.ai-gateway-effort-level.is-on:disabled {
+  cursor: not-allowed;
+}
+
+.ai-gateway-effort-level:disabled:not(.is-on) {
+  cursor: not-allowed;
+  opacity: var(--control-disabled-opacity);
+}
+
+/* 1차 버튼 — 모델 추가(머리 줄·팔레트 바닥)·로그인 제출이 쓴다. 다른 팝업·대화상자의 1차 동작과 같은 문장이다:
+   중립 컨트롤 면 + 금색 글자, 13px/600, 라운드 10px, 테두리 없음. */
+.ai-gateway-add-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
+  color: var(--brass-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring);
+}
+
+.ai-gateway-add-button:hover:not(:disabled),
+.ai-gateway-add-button[aria-expanded="true"] {
+  background: var(--control-rest-hover);
+}
+
+.ai-gateway-add-button:focus-visible,
+.ai-gateway-remove:focus-visible,
+.ai-gateway-model-open:focus-visible { box-shadow: var(--focus-face);
+}
+
+.ai-gateway-add-button:disabled,
+.ai-gateway-remove:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+
+.ai-gateway-remove {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  cursor: pointer;
+}
+
+.ai-gateway-remove:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--coral) 10%, transparent);
+  color: var(--coral-ink);
+}
+
+/* 폰의 모델 행 끝 펼침 표시 — 행 전체가 누름 영역이고 이 버튼이 하위 화면을 연다. */
+.ai-gateway-model-open {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+/* ── 모델 추가 팔레트 ──────────────────────────────────────────────────
+   대화 입력창의 모델 메뉴(chat.css .agent-chat-coord-pop)와 같은 불투명 떠 있는 면이다 — 반투명이면
+   아래 로스터 글자가 비쳐 읽기를 방해한다. 검색 알약, 공급자별 목록, 변형 줄 세 층을 가는 선 하나가 가른다.
+   크기는 사용자가 정한다: 기본 720px × 목록 460px, 변·모서리를 끌어 바꾸고 브라우저가 기억한다.
+   폭의 상한은 기준 상자(머리 줄)라 카드 밖으로 나가지 않는다. */
+.ai-gateway-palette {
+  position: absolute;
+  /* 코어 Select 팝업과 같은 층(--z-select-popover)이다 — 그 토큰은 코어 시트 스코프라 여기서는 값을 적는다. */
+  z-index: 40;
+  top: calc(100% + var(--space-2));
+  /* 왼쪽에 붙인다 — 크기 손잡이가 오른쪽 변이라, 오른쪽에 붙이면 끄는 방향과 자라는 방향이 어긋난다. */
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: var(--ai-gateway-palette-width, 720px);
+  max-width: 100%;
+  /* 공통 팝업 표면(theme.css --popover-*) — 다른 팝업과 같은 불투명 면 한 장이다. */
+  border: 0;
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+}
+
+.ai-gateway-palette.is-resizing {
+  user-select: none;
+}
+
+/* 폰 바텀시트의 덮개 — 데스크톱에서는 서지 않는다(mobile.css가 폰에서 세운다). */
+.ai-gateway-palette-scrim {
+  display: none;
+}
+
+/* 크기 손잡이 — 오른쪽 변은 폭, 아래 변은 목록 높이, 모서리는 둘 다. 변은 보이지 않는 띠이고
+   모서리만 빗금 둘로 자리를 말한다. 끄는 동안 잡은 손잡이는 잉크 워시로 답한다. */
+.ai-gateway-palette-resize {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.ai-gateway-palette-resize.is-e {
+  top: var(--space-3);
+  right: -4px;
+  bottom: var(--space-3);
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.ai-gateway-palette-resize.is-s {
+  right: var(--space-3);
+  bottom: -4px;
+  left: var(--space-3);
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.ai-gateway-palette-resize.is-se {
+  right: -2px;
+  bottom: -2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 0 0 var(--radius-md) 0;
+  cursor: nwse-resize;
+}
+
+.ai-gateway-palette-resize.is-se::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 8px;
+  height: 8px;
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    var(--hairline-strong) 45%,
+    var(--hairline-strong) 55%,
+    transparent 55%,
+    transparent 70%,
+    var(--hairline-strong) 70%,
+    var(--hairline-strong) 80%,
+    transparent 80%
+  );
+}
+
+.ai-gateway-palette-resize.is-e:hover,
+.ai-gateway-palette-resize.is-s:hover {
+  background: var(--control-hover-fill);
+}
+
+.ai-gateway-palette-resize.is-se:hover::after {
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    var(--text-secondary) 45%,
+    var(--text-secondary) 55%,
+    transparent 55%,
+    transparent 70%,
+    var(--text-secondary) 70%,
+    var(--text-secondary) 80%,
+    transparent 80%
+  );
+}
+
+/* 검색은 설정 모달의 검색과 같은 알약이다 — 면이 한 단 밝아지는 것으로 포커스를 말한다. */
+.ai-gateway-palette-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  margin: 8px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+}
+
+.ai-gateway-palette-search:focus-within {
+  box-shadow: var(--field-focus-edge);
+}
+
+.ai-gateway-palette-search-glyph {
+  display: inline-flex;
+  color: var(--text-tertiary);
+}
+
+.ai-gateway-palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  outline: none;
+}
+
+/* 팔레트 안의 인증 오류 — 검색 알약과 같은 안쪽 여백에 선다. */
+.ai-gateway-palette-error {
+  margin: 0 8px 8px;
+}
+
+.ai-gateway-palette-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.ai-gateway-palette-input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.ai-gateway-palette-kbd {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--control-wash);
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+}
+
+/* 터치 화면에는 방향키·Enter가 없다 — 힌트를 세우지 않는다. */
+@media (pointer: coarse) {
+  .ai-gateway-palette-kbd {
+    display: none;
+  }
+}
+
+.ai-gateway-palette-list {
+  flex: none;
+  height: var(--ai-gateway-palette-list-height, 460px);
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+}
+
+/* 공급자 머리글은 선택지가 아니다 — 대화 모델 메뉴의 공급자 캡션과 같은 문장형 글자로 서고 스크롤에 붙는다. */
+.ai-gateway-palette-group {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 10px 8px 4px;
+  /* 스크롤 중 붙는 머리는 팔레트 면을 다시 칠한다 — 면이 다르면 머리 줄이 띠로 떠 보인다. */
+  background: var(--popover-face);
+}
+
+.ai-gateway-palette-group .ai-gateway-provider-glyph {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.ai-gateway-palette-group .ai-gateway-provider-glyph svg {
+  width: 10px;
+  height: 10px;
+}
+
+/* 구역 머리는 공통 팝업의 머리 문법이다 — 공유 머리글(.objective-launch-variant-caption)과 같은 12px 보통 굵기 보조색. */
+.ai-gateway-palette-group-name {
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+/* 머리글 오른쪽의 프로바이더 인증 — [구독/API key] [로그인·로그아웃]. 순위와 엔드포인트는
+   켠 모델이 있어야 뜻이 있는 값이라 로스터 묶음 머리글에 선다. */
+.ai-gateway-palette-group-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-left: auto;
+  min-width: 0;
+}
+
+/* API key 글자가 곧 로그인 버튼이다 — 라벨과 버튼을 따로 세우면 머리글이 두 마디로 늘어난다.
+   부제와 같은 잉크로 서고 hover에서만 밑줄로 눌림을 예고한다. */
+.ai-gateway-palette-signin {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-gateway-palette-signin:hover:not(:disabled),
+.ai-gateway-palette-signin[aria-expanded="true"] {
+  color: var(--text-primary);
+  text-decoration-style: solid;
+}
+
+.ai-gateway-palette-signin:focus-visible { box-shadow: var(--focus-face);
+}
+
+.ai-gateway-palette-signin:disabled {
+  cursor: not-allowed;
+  opacity: var(--control-disabled-opacity);
+}
+
+/* 순위 셀렉트의 말풍선 — 라벨은 축 이름만 말하고, hover·키보드 포커스에서 뜻을 말한 뒤 목록이
+   열리면 물러난다(열린 목록 위에 겹치면 두 층이 같은 자리를 다툰다). 기준 상자는 이 래퍼다. */
+.ai-gateway-priority-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ai-gateway-priority-tip {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  visibility: hidden;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--popover-rim);
+  border-radius: var(--radius-xs);
+  background: var(--popover-face);
+  box-shadow: var(--shadow-soft);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+}
+
+.ai-gateway-priority-wrap:hover:not(:has([aria-expanded="true"])) .ai-gateway-priority-tip,
+.ai-gateway-priority-wrap:has(:focus-visible):not(:has([aria-expanded="true"])) .ai-gateway-priority-tip {
+  visibility: visible;
+}
+
+/* 머리글 아래 접히는 키 입력 줄 — 항목과 같은 들여쓰기로 그 프로바이더에 속함을 말한다. */
+.ai-gateway-palette-list .ai-gateway-key-form {
+  display: flex;
+  flex-wrap: nowrap;
+  padding: var(--space-1) var(--space-2) var(--space-2) 34px;
+}
+
+.ai-gateway-palette-list .ai-gateway-key-input {
+  flex: 1 1 auto;
+  max-width: none;
+}
+
+/* 항목: 이름 → 등급·창 한 줄. 공급자는 머리글이 말하므로 접두를 두지 않는다. 활성은 중립 워시 하나로만 말한다. */
+.ai-gateway-palette-hit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--popover-row-dense);
+  padding: 6px 10px 6px 34px;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+/* 행 상태는 공통 팝업의 중립 워시다 — hover 7%, 고른 행 9%. */
+.ai-gateway-palette-hit:hover {
+  background: var(--wash-hover);
+}
+
+.ai-gateway-palette-hit.is-active {
+  background: var(--wash-selected);
+}
+
+.ai-gateway-palette-hit-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-gateway-palette-hit-hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-gateway-palette-empty {
+  margin: 0;
+  padding: var(--space-6);
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  text-align: center;
+}
+
+/* 바닥 줄 — 변형 줄과 추가 버튼이 한 줄에 선다. 넓을 때는 접지 않는다: 버튼이 아래로 내려가면
+   변형과 버튼이 한 문장("이 변형을 추가")으로 읽히지 않는다. */
+.ai-gateway-palette-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  padding: 10px 14px;
+  border-top: 1px solid var(--popover-divider);
+}
+
+.ai-gateway-palette-foot-label {
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+}
+
+/* 변형 줄 — 컨텍스트 창과 Fast를 사다리와 같은 평평한 글자 칸으로 펼치고 하나만 고른다.
+   고른 칸만 brass 밑줄(위치), 이미 켠 칸은 옅은 잉크와 점 하나로 구분한다. */
+.ai-gateway-variant-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+  min-width: 0;
+}
+
+.ai-gateway-variant {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: underline 2px transparent;
+  text-underline-offset: 6px;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-spring), text-decoration-color var(--duration-fast) var(--ease-spring);
+}
+
+.ai-gateway-variant:hover:not(.is-on) {
+  color: var(--text-primary);
+}
+
+.ai-gateway-variant:focus-visible {
+  border-radius: 2px;
+  box-shadow: var(--focus-face);
+}
+
+.ai-gateway-variant.is-enabled {
+  color: var(--text-tertiary);
+}
+
+.ai-gateway-variant.is-enabled::after {
+  content: " ·";
+  color: var(--text-tertiary);
+}
+
+.ai-gateway-variant.is-on {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-decoration-color: var(--brass);
+}
+
+/* 추가 버튼은 바닥 줄의 마지막 칸이다 — 면·글자는 1차 버튼(.ai-gateway-add-button) 그대로다. */
+.ai-gateway-palette-add {
+  margin-left: auto;
+}
+
+/* ── 프로바이더 설정 컨트롤(로스터 머리글) ─────────────────────── */
+/* 순위가 있는 셀렉트는 트리거 글자만 한 단계 진한 잉크 — 순번 배지와 같은 농도 문법이다. */
+.ai-gateway-priority-select.is-ranked {
+  --fc-select-compact-tone: var(--text-primary);
+}
+
+/* API key 로그인 폼 — 서비스 행의 컨트롤 자리와 팔레트 머리글 아래에 접히는 줄로 선다. */
+.ai-gateway-key-form {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ai-gateway-key-form.is-compact {
+  flex: 1 1 auto;
+}
+
+.ai-gateway-key-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 260px;
+  min-height: 32px;
+  padding: 4px var(--space-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--control-field);
+  color: var(--text-primary);
+  font-family: var(--font-code);
+  font-size: var(--font-code-size);
+}
+
+.ai-gateway-key-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.ai-gateway-key-input:hover:not(:disabled) {
+  border-color: var(--control-hover-rim);
+}
+
+.ai-gateway-key-input:focus-visible { box-shadow: var(--focus-face);
+}
+
+.ai-gateway-key-input:disabled {
+  cursor: not-allowed;
+  opacity: var(--control-disabled-opacity);
+}
+
+/* 머리글의 로그아웃 — 상태 점 없이 글자 하나. 로그인됨은 로그아웃 버튼이 있다는 사실이 말한다. */
+.ai-gateway-key-signout {
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
+}
+
+.ai-gateway-key-signout:hover:not(:disabled) {
+  background: var(--control-wash);
+  color: var(--text-primary);
+}
+
+.ai-gateway-key-signout:focus-visible { box-shadow: var(--focus-face);
+}
+
+.ai-gateway-key-signout:disabled {
+  cursor: not-allowed;
+  opacity: var(--control-disabled-opacity);
+}
+
+@container (max-width: 720px) {
+  /* 좁은 카드에서는 팔레트가 카드 폭을 다 쓰고, 폭 손잡이는 뜻이 없어 접힌다. */
+  .ai-gateway-palette {
+    width: 100%;
+  }
+
+  .ai-gateway-palette-resize.is-e,
+  .ai-gateway-palette-resize.is-se {
+    display: none;
+  }
+
+  /* 좁은 카드에서는 변형 줄이 한 줄을 다 쓰고 칸이 접힌다 — 넓은 폭의 "한 줄" 규율은 폭이
+     있을 때의 이야기이고, 여기서 nowrap을 고집하면 추가 버튼이 카드 밖으로 나간다. */
+  .ai-gateway-palette-foot {
+    flex-wrap: wrap;
+  }
+
+  .ai-gateway-variant-row {
+    flex: 1 1 100%;
+  }
+}
+
+.compact-timing-track-wrap {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.compact-timing-track {
+  position: relative;
+  height: 28px;
+}
+
+/* 막대는 양끝 4px 안쪽에 선다 — 공유 손잡이의 흰 면이 끝값에서 막대 끝에 닿는 자리다. */
+.compact-timing-bar {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 11px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--ink-rim) 55%, transparent);
+  pointer-events: none;
+}
+
+.compact-timing-fill {
+  width: 0;
+  height: 100%;
+  background: var(--gauge-fill-neutral);
+}
+
+.compact-timing-track.is-warn .compact-timing-fill {
+  background: var(--gauge-fill-warn);
+}
+
+/* 손잡이·포커스 링은 공유 `.fleet-slider`의 것이고, 이 카드는 그 트랙을 비워 아래 막대를 드러낸다.
+   Doctrine: 압축 시점의 채움은 중립 잉크와 경고(is-warn)를 싣는 계기라 공유 슬라이더의 brass 채움을
+   덮어쓴다 — 여기서 brass는 위치(손잡이 포커스 링)만 말한다. */
+.compact-timing-range {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.compact-timing-track .compact-timing-range::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+.compact-timing-track .compact-timing-range::-moz-range-track {
+  background: transparent;
+}
+
+.compact-timing-track .compact-timing-range::-moz-range-progress {
+  background: transparent;
+}
+
+.compact-timing-track.is-live .compact-timing-range {
+  cursor: ew-resize;
+}
+
+/* Custom이 아닐 때 손잡이는 지금 정책이 압축하는 자리를 보여 줄 뿐 쥘 수 없다 — 흐리게 남긴다. */
+.compact-timing-track .compact-timing-range:disabled {
+  cursor: default;
+  opacity: var(--control-disabled-opacity);
+}
+
+.compact-timing-ticks {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-timing-readout {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+@container console-area (max-width: 767px) {
+  .compact-timing-readout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 설정이 레일 페인으로 이사하며 섹션은 데스크톱 뷰포트의 좁은 컨테이너에서도 선다 —
+   뷰포트 미디어는 거기서 침묵하므로 같은 스택을 컨테이너 기준으로 겹쳐 쓴다. */
+@container (max-width: 640px) {
+  .compact-timing-readout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 압축 수치 — 같은 묶음 면 안의 세 칸이다. 칸마다 테두리 상자를 두르면 면 위에 면이 겹치고, 대문자 라벨은
+   다른 설정 행과 말투가 갈린다. 라벨은 보조 줄 글자, 값은 한 단 큰 숫자다. */
+.compact-timing-stat {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.compact-timing-stat strong {
+  display: block;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-lg);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.compact-timing-stat span {
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+}
+
+/* 트랙·수치·안내를 실은 행 — 설정 행 하나라 묶음 면을 잇고, 안의 세 층은 틈으로만 가른다. */
+.compact-timing-body {
+  gap: var(--space-3);
+}
+
+.compact-timing-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--warn) 48%, var(--surface-rim));
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--warn) 10%, transparent);
+  color: var(--warn-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  line-height: 1.5;
+}
+
+
+/* 고대비(forced-colors) — 워시·밑줄이 걷히는 환경에서는 켜짐을 시스템 선택색으로 말한다. */
+@media (forced-colors: active) {
+  .ai-gateway-variant.is-on,
+  .ai-gateway-effort-level.is-on {
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+  /* 고대비 — 면이 걷히므로 쉬는 컨트롤의 테두리를 시스템색으로 되살린다(Quiet Controls C′). */
+  .ai-gateway-add-button { border: 1px solid ButtonBorder; }
+}
+
+/* 패널 안 허용 요청 — 컴퓨터 사용 승인 카드가 선다. 터미널은 본문 바닥, 채팅은 대화 면 바닥에 떠서 레이아웃을 밀지 않는다. */
+.use-request-stack {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: var(--space-3);
+  z-index: 4;
+  display: grid;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+.use-request-stack > * { pointer-events: auto; }
+
+/* 모바일 판정 감싸개 — 상자를 만들지 않는다. 본문 루트(.agent-stream-host)가 데스크톱과 같은 자리·크기로 서고,
+   이 요소는 [data-mobile-surface] 범위 표식으로만 남는다. */
+.agent-mobile-surface { display: contents; }
+
+/* ── 모바일 상태 글리프(impl-spec S-01) — 대기: 12dp 원 + 가운데 점 + 맥동 후광. 사람을 부르는 유일한 움직임. */
+.agent-status-glyph {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--m-text-faint);
+  border-radius: var(--radius-pill);
+}
+
+.agent-status-glyph.is-awaiting {
+  border-color: var(--m-awaiting);
+}
+
+/* 바깥 링만 합성으로 맥동하고 원과 가운데 점은 고정한다. */
+.agent-status-glyph.is-awaiting::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px var(--m-awaiting-glow);
+  pointer-events: none;
+  animation: agent-status-await 1.8s ease-in-out infinite;
+}
+
+.agent-status-glyph.is-awaiting::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--m-awaiting);
+}
+
+@keyframes agent-status-await {
+  50% { opacity: 0; }
+}
+
+/* ── 모바일 허용 요청 카드(impl-spec S-28·D25) — 입력창 바로 위, 입력과 간격 8. */
+[data-mobile-surface] .use-request-stack {
+  left: 16px;
+  right: 16px;
+  bottom: 8px;
+  gap: 8px;
+}
+
+/* 터미널 보기에서는 독 안 맨 위에 흐름대로 선다(FD-07) — 떠 있으면 CLI 확인 줄과 키 줄을 덮는다. */
+[data-mobile-surface] .terminal-mobile-dock .use-request-stack {
+  position: static;
+  pointer-events: auto;
+}
+
+/* ── 모바일 휴면 화면(D23) — 현행 재개 카드를 모바일 문법으로: 화면 가운데, 광륜 없이, 재개는 주 알약(반전).
+   카드 전체가 누르는 자리라는 계약은 그대로 둔다(같은 버튼). */
+[data-mobile-surface] .objective-dormant {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  gap: 8px;
+  /* 화면은 떠 있는 상단 막대 뒤까지 닿는다 — 카드가 막대 아래 남은 자리의 가운데에 서도록 막대 몫(--m-chrome-top)을 위에 비운다. */
+  padding: calc(24px + var(--m-chrome-top, 0px)) 24px 24px;
+  background: var(--m-bg);
+  color: var(--m-text);
+}
+
+[data-mobile-surface] .objective-dormant-status {
+  color: var(--m-text-faint);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-regular);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[data-mobile-surface] .objective-dormant-body,
+[data-mobile-surface] .objective-dormant-error {
+  color: var(--m-text-muted);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-secondary);
+}
+
+[data-mobile-surface] .objective-dormant-action {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  margin-top: 8px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--m-inverse);
+  color: var(--m-on-inverse);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-bold);
+  box-shadow: none;
+}
+
+[data-mobile-surface] .objective-dormant-action--ghost {
+  background: var(--m-chip);
+  color: var(--m-text);
+}
+
+.agent-stream-host .terminal-stage { z-index: 0; }
+
+/* ── 캡션 말풍선 — console_reveal 사유 ────────────────────────────────────────
+   캡션 이름표(.fleet-caption-tip)와 같은 문법의 부유면이되, 겨눔이 아니라 도착으로 뜨고 누름·입력으로
+   진다. 클래스 이름의 `session-watch`는 예전 이름이 그대로 남은 것이다. */
+
+/* 캡션 선반 끝의 폭 없는 앵커에 걸되, 오른쪽 변과 꼬리는 그 옆 ··· 버튼(6px 간격 + 24px)에 맞춘다: 스위치가 있는 곳을 가리켜야 한다. */
+.session-watch-host { position: relative; display: inline-flex; }
+.session-watch-bubble { position: absolute; top: calc(100% + 6px); right: -30px; z-index: 13; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 220px; max-width: min(420px, calc(70 * var(--console-vw))); padding: 6px 10px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-xs); background: var(--surface-panel-raised); color: var(--text-secondary); box-shadow: var(--shadow-soft); font-family: var(--font-ui); font-size: var(--t-2xs); letter-spacing: 0.04em; line-height: 1.4; }
+.session-watch-bubble::before { content: ""; position: absolute; top: -5px; right: 8px; width: 8px; height: 8px; border-left: 1px solid var(--hairline-strong); border-top: 1px solid var(--hairline-strong); background: var(--surface-panel-raised); transform: rotate(45deg); }
+.session-watch-bubble__text { min-width: 0; }
+.session-watch-bubble.is-reveal { color: var(--text-primary); }
+
+/* AI Gateway 설정 화면 안만 — 채운 면, 테두리 없음. 공유 컨트롤의 전역 규칙은 바꾸지 않는다. */
+.ai-gateway-models,
+.ai-gateway-field-trigger {
+  --agw-fill: var(--control-rest-hover);
+  --agw-fill-hover: color-mix(in oklab, var(--text-primary) 14%, transparent);
+  --agw-fill-on: color-mix(in oklab, var(--text-primary) 20%, transparent);
+}
+/* 공급자 로그인 행 — [박스 없는 글리프] 이름 … 상태. SettingsItem의 icon 슬롯은 데스크톱에
+   서지 않아 직접 행을 그린다 — 데스크톱·모바일 모두 같은 결로 선다. */
+.ai-gateway-login-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; min-height: 48px; padding: 8px 2px; }
+.ai-gateway-login-row + .ai-gateway-login-row { border-top: 1px solid var(--hairline); }
+/* 이름 · 연결 방식(ACP / OAuth API / API 키) · 필요할 때만 「?」 — 한 줄 머리로 묶어 남는 폭을 차지한다. */
+.ai-gateway-provider-heading { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; }
+.ai-gateway-login-row > .settings-help-line { flex: 1 0 100%; box-sizing: border-box; margin: -4px 0 0; padding-left: 24px; color: var(--m-text-muted, var(--text-secondary)); font-size: var(--m-fs-secondary, var(--t-sm)); line-height: 1.45; }
+.ai-gateway-transport { flex: none; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; }
+.ai-gateway-login-control { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; min-width: 0; }
+/* 키 입력 폼은 내용 폭(최대 260px 입력)이 아니라 작은 기준 폭으로 줄 바꿈을 판단하고, 남는 폭만큼 다시 자란다. */
+.ai-gateway-login-control:has(> .ai-gateway-key-form) { flex: 1 1 200px; }
+.ai-gateway-login { font-size: var(--t-xs); color: var(--text-secondary); }
+button.ai-gateway-login { border: 0; padding: 0; background: transparent; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; transition: color 120ms ease; }
+button.ai-gateway-login:hover { color: var(--text-primary); }
+.ai-gateway-login.is-needed { color: var(--warn, var(--text-secondary)); }
+.ai-gateway-login.is-unknown { color: var(--text-tertiary); }
+/* xAI 엔드포인트 토글은 xAI 행 안, 로그인 상태 앞에 선다 — 하위 행을 따로 두지 않는다. */
+.ai-gateway-endpoint { display: inline-flex; align-items: center; margin-right: 8px; }
+/* 라우팅 풀 안내 행 — [겹친 글리프] 제목·설명 … 대화에서 열기. */
+.ai-gateway-pool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; min-height: 56px; padding: 10px 2px; }
+.ai-gateway-pool-text { flex: 1 1 180px; display: grid; gap: 2px; min-width: 0; }
+.ai-gateway-pool-title { margin: 0; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-base); font-weight: var(--weight-medium); }
+.ai-gateway-pool-help { margin: 0; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.45; }
+.ai-gateway-pool-row .ai-gateway-add-button { margin-left: auto; }
+/* 풀의 공급자 겹침 — 3개까지 -5px씩 겹치고, 넘은 몫은 +N 하나로 말한다. 비면 ＋ 하나가 칸을 지킨다. */
+.ai-gateway-pool-stack { display: inline-flex; align-items: center; flex: none; }
+.ai-gateway-pool-stack > span + span { margin-left: -5px; }
+.ai-gateway-pool-stack > .ai-gateway-pool-more { margin-left: 3px; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.ai-gateway-pool-empty { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--text-tertiary); font-size: var(--t-sm); }
+.ai-gateway-field-trigger.fc-coord-trigger.is-field {
+  border: 0; border-radius: 10px; background: var(--agw-fill);
+  margin: 0 0 0 auto; padding: 6px 28px 6px 12px; gap: 8px;
+  transition: background 120ms ease, color 120ms ease;
+}
+.ai-gateway-field-trigger.fc-coord-trigger.is-field:hover,
+.ai-gateway-field-trigger.fc-coord-trigger.is-field[aria-expanded="true"] { background: var(--agw-fill-hover); color: var(--text-primary); }
+.ai-gateway-models .ai-gateway-key-input { border: 0; border-radius: 10px; background: var(--agw-fill); transition: background 120ms ease; }
+.ai-gateway-models .ai-gateway-key-input:hover:not(:disabled),
+.ai-gateway-models .ai-gateway-key-input:focus-visible { border: 0; background: var(--agw-fill-hover); }
+.ai-gateway-models .ai-gateway-add-button,
+.ai-gateway-models .ai-gateway-signout {
+  border: 0; border-radius: var(--radius-pill); background: var(--agw-fill); color: var(--text-primary);
+  min-height: 32px; padding: 6px 14px; font: inherit; cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.ai-gateway-models .ai-gateway-add-button:hover:not(:disabled),
+.ai-gateway-models .ai-gateway-signout:hover:not(:disabled) { background: var(--agw-fill-hover); color: var(--text-primary); }
+.ai-gateway-models .ai-gateway-add-button:focus-visible,
+.ai-gateway-models .ai-gateway-signout:focus-visible,
+.ai-gateway-models .ai-gateway-key-input:focus-visible { box-shadow: var(--focus-face); }
+@media (forced-colors: active) {
+  .ai-gateway-field-trigger.fc-coord-trigger.is-field,
+  .ai-gateway-models .ai-gateway-key-input,
+  .ai-gateway-models .ai-gateway-add-button,
+  .ai-gateway-models .ai-gateway-signout { border: 1px solid ButtonBorder; }
+}

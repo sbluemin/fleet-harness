@@ -53,7 +53,7 @@ describe("remote request cookie guard", () => {
     const kept = "fleet_console_pairing_4310=own-pairing; fleet_console_session_4310=own-session; theme=light";
 
     setRequestGuardExtra(guard.session, () => undefined);
-    expect(guard.request(request("https://127.0.0.1:4310/api/v1/console-roster")).requestHeaders?.Cookie).toBe(kept);
+    expect(guard.request(request("https://127.0.0.1:4310/api/v1/contract")).requestHeaders?.Cookie).toBe(kept);
     expect(guard.request(request("http://127.0.0.1:4310/api/v1/objectives/events")).requestHeaders?.Cookie).toBe(kept);
 
     setRequestGuardExtra(guard.session, null);

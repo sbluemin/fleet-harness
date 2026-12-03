@@ -9,10 +9,10 @@ export interface DesktopResourcePaths {
   readonly iconPath: string;
   readonly trayIconPath: string;
   readonly entryPagePath: string;
-  /** 호스트를 갈아타는 동안 옛 화면을 붙잡아 두는 판(switch-hold). 진입 화면과 같은 폴더·글꼴을 쓴다. */
-  readonly switchPagePath: string;
-  /** 브라우저 크롬 문서(bar.html·rail.html)와 주입 프로그램(chrome.js)이 있는 폴더. */
-  readonly browserChromeDir: string;
+  /** Desktop 자기 화면 번들(`fleet-desktop://app`)이 놓이는 폴더(`dist/screen`). */
+  readonly screenDistDir: string;
+  /** 화면 문서 전용 샌드박스 preload 스크립트(`dist/preload/screen.cjs`). */
+  readonly screenPreloadPath: string;
 }
 
 const sourceDir = path.dirname(fileURLToPath(import.meta.url));
@@ -29,8 +29,8 @@ export function resolveDesktopResourcePaths(isPackaged: boolean, resourcesPath?:
     iconPath: path.join(sourceDir, "build", "icon.png"),
     trayIconPath: path.join(sourceDir, "build", "tray.png"),
     entryPagePath: path.join(sourceDir, "assets", "entry", "index.html"),
-    switchPagePath: path.join(sourceDir, "assets", "entry", "switch.html"),
-    browserChromeDir: path.join(sourceDir, "assets", "browser-chrome"),
+    screenDistDir: path.join(sourceDir, "screen"),
+    screenPreloadPath: path.join(sourceDir, "preload", "screen.cjs"),
   };
 }
 

@@ -1,12 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application android:usesCleartextTraffic="false">
     <activity
       android:name="com.dotobokuri.fleet.mobile.FleetLinkActivity"
       android:excludeFromRecents="true"
       android:exported="true"
-      android:launchMode="singleTask"
+      android:launchMode="standard"
       android:noHistory="true"
+      android:taskAffinity=""
       android:theme="@android:style/Theme.NoDisplay">
       <intent-filter>
         <action android:name="android.intent.action.VIEW" />

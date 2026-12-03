@@ -1,0 +1,86 @@
+{
+  "name": "@fleet-console/screen",
+  "version": "1.325.0",
+  "description": "Fleet Console shared screen package — feature screens, screen state, and UI.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.ts",
+      "import": "./index.ts",
+      "default": "./index.ts"
+    },
+    "./connection": {
+      "types": "./connection/index.ts",
+      "import": "./connection/index.ts",
+      "default": "./connection/index.ts"
+    },
+    "./fonts": {
+      "types": "./fonts.ts",
+      "import": "./fonts.ts",
+      "default": "./fonts.ts"
+    },
+    "./slots": {
+      "types": "./slots/index.ts",
+      "import": "./slots/index.ts",
+      "default": "./slots/index.ts"
+    },
+    "./storage": {
+      "types": "./core/client/src/runtime/screen-storage.ts",
+      "import": "./core/client/src/runtime/screen-storage.ts",
+      "default": "./core/client/src/runtime/screen-storage.ts"
+    },
+    "./testing": {
+      "types": "./core/client/src/runtime/fake-slots.ts",
+      "import": "./core/client/src/runtime/fake-slots.ts",
+      "default": "./core/client/src/runtime/fake-slots.ts"
+    },
+    "./theme.css": "./core/client/src/styles/theme.css"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit --incremental -p core/client/tsconfig.json"
+  },
+  "dependencies": {
+    "@fleet-console/font-picker": "workspace:*",
+    "@fleet-console/i18n": "workspace:*",
+    "@fleet-console/link": "workspace:*",
+    "@fleet-console/markdown": "workspace:*",
+    "@fleet-console/openui": "workspace:*",
+    "@fleet-console/protocol": "workspace:*",
+    "@fleet-console/ui": "workspace:*",
+    "@fontsource-variable/cascadia-code": "^5.2.2",
+    "@fontsource-variable/fira-code": "^5.2.7",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@fontsource-variable/manrope": "^5.2.8",
+    "@fontsource-variable/source-code-pro": "^5.2.7",
+    "@fontsource/nanum-gothic-coding": "^5.3.0",
+    "@openuidev/lang-core": "1.0.1",
+    "@openuidev/react-lang": "1.0.1",
+    "@xterm/addon-fit": "0.12.0-beta.299",
+    "@xterm/addon-search": "0.17.0-beta.299",
+    "@xterm/addon-unicode11": "0.10.0-beta.299",
+    "@xterm/addon-web-links": "0.13.0-beta.301",
+    "@xterm/addon-webgl": "0.20.0-beta.298",
+    "@xterm/xterm": "6.1.0-beta.302",
+    "dompurify": "^3.2.7",
+    "highlight.js": "^11.11.1",
+    "marked": "^16.4.1",
+    "mermaid": "^11.12.1",
+    "pretendard": "^1.3.9",
+    "qrcode-generator": "2.0.4",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "react-router-dom": "^7.17.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "0.187.0",
+    "typescript": "^6.0.2",
+    "vite": "^7.2.7",
+    "vitest": "^4.0.13"
+  }
+}

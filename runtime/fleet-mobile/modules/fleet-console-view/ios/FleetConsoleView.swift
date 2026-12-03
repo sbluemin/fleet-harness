@@ -1,557 +1,584 @@
 import ExpoModulesCore
 import WebKit
 import Network
+import UIKit
 
-// FleetConsoleView.kt의 iOS 이식. 하드닝된 WKWebView가 로컬 게이트웨이 오리진만 로드하고,
-// 네이티브가 핀 프리플라이트·페어링 조인·상태 확인 후 후보 게이트웨이를 띄운 다음, 스테이징
-// WebView가 readiness 핸드셰이크에 성공해야 커밋한다. 상태기계·이벤트·에러코드는 Android와
-// 정확히 같게 유지한다(JS 셸이 공유되므로).
-//
-// iOS 차이: readiness는 WebViewCompat 대신 WKScriptMessageHandler로 받되 수신 측에서
-// frameInfo(메인프레임+로컬 오리진)와 논스를 검증한다. 로컬 인증서 핀은 onReceivedSslError
-// 대신 WKNavigationDelegate의 ServerTrust 챌린지에서 LocalCertificatePolicy로 확인한다.
-// 비로컬 서브리소스 차단은 shouldInterceptRequest가 없으므로 게이트웨이(로컬 오리진만 서빙)
-// 와 재작성된 CSP(connect-src 로컬 한정)가 담당한다.
-// Simulator와 물리 iPad에서 페어링부터 readiness 커밋까지 검증했다.
+// 규격 v1.1 단일 게이트웨이 기반 FleetConsoleView.
+// - 앱 기동 즉시(대상 0대·전부 꺼짐 포함) 단일 AppGateway를 띄우고 번들 console/ 화면을 단일 WKWebView로 연다.
+// - WKWebsiteDataStore.nonPersistent() 유지(화면 저장은 기기 저장소 fleet-mobile-device-storage.json으로).
+// - 문서 시작 스크립트 3종(__fleetMobileAppearance, __fleetMobileStorage, __fleetMobileServers)을 이중 JSON 인용으로 주입.
+// - fleetAppearance 메시지(set, chrome, edge on:true|false, colors, store, open, locale, ready)를 엄격한 출처·주프레임 문 뒤에서 처리.
+// - ready 신호 또는 2.5초 상한 중 먼저 온 쪽에 웹뷰를 드러낸다.
+// - QR 촬영은 POST /app/v1/scan(202) -> RN 스캐너(scan-request) -> completeScan -> fleet-mobile-call({request}) -> GET /app/v1/scan/<request>.
 
 public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-  private static let readinessObject = "fleetReadiness"
   private static let userAgentProduct = "FleetMobile/0.1.0"
-
-  private final class StagedLoad {
-    let attemptId: Int64
-    /// 이름 변경만 이 값을 바꾼다 — origin·지문·루프백은 시도 내내 그대로다.
-    var target: PersistedTarget
-    let gateway: LoopbackGateway
-    let cookieSnapshot: FleetCookieSnapshot
-    let view: WKWebView
-    let readinessNonce: String
-    var localCertificateObserved = false
-    var readinessRequested = false
-    init(attemptId: Int64, target: PersistedTarget, gateway: LoopbackGateway, cookieSnapshot: FleetCookieSnapshot, view: WKWebView, readinessNonce: String) {
-      self.attemptId = attemptId; self.target = target; self.gateway = gateway
-      self.cookieSnapshot = cookieSnapshot; self.view = view; self.readinessNonce = readinessNonce
-    }
-  }
+  private static let readyRevealTimeoutSeconds: TimeInterval = 2.5
+  private static let backTimeoutMilliseconds = 300
 
   private let onFleetEvent = EventDispatcher()
   private let kv: KeyValueStore = UserDefaultsKeyValueStore()
   private let targetStore: TargetStore
   private let cookies: FleetCookieJar
   private let connection: RemoteConnection
-  private let worker = DispatchQueue(label: "fleet-mobile-connection")
-  private let attempt = AtomicCounter()
-  private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveLink(link) }
-
-  private var activeTarget: PersistedTarget?
-  private var activeView: WKWebView?
-  private var activeGateway: LoopbackGateway?
-  private var staging: StagedLoad?
-  // 커밋된 로드도 붙들어 둔다. WKWebView의 델리게이트는 self 하나이므로, 커밋 이후에도
-  // 어느 타깃/게이트웨이의 뷰인지 되찾을 수 있어야 한다 — Android는 WebViewClient가 staged를
-  // 캡처해 그 역할을 하지만, 여기서는 뷰 identity로 찾으므로 활성 로드를 따로 들고 있어야 한다.
-  private var activeLoad: StagedLoad?
+  private let deviceStorage = DeviceStorage()
   private let appearanceStore = AppearanceStore(store: UserDefaultsKeyValueStore(suiteName: "fleet-mobile-appearance"))
-  private lazy var appearance: Appearance = appearanceStore.load()
-  private var systemDark: Bool { traitCollection.userInterfaceStyle == .dark }
-  private var lastSystemDark: Bool?
-  // 시도가 시작되어 커밋/실패로 정착하기 전까지 참. resume()이 이 값을 보지 않으면 포그라운드
-  // 복귀가 인플라이트 시도를 저장된 타깃으로 덮어쓴다 — 콜드 스타트 링크는 attempt 카운터를
-  // 뺏기고 조용히 사라진다(실기기에서 재현). 메인 스레드에서만 읽고 쓴다.
-  private var attemptInFlight = false
-  // 잘못된 링크 오류는 사용자가 다음 행동을 고를 때까지 포그라운드 복귀로 덮지 않는다.
-  private var invalidLinkPending = false
+  private let bootQueue = DispatchQueue(label: "fleet-mobile-view-boot")
+  /// 기기 저장소 쓰기 전용 직렬 큐(망 대기 add/attach/reopen과 분리해 쓰기 순서 유지·비차단).
+  private let storageQueue = DispatchQueue(label: "fleet-mobile-device-storage")
+  private lazy var storageScriptSync = StorageStartScriptSync(
+    store: deviceStorage,
+    schedule: { [storageQueue] delayMs, task in
+      let work = DispatchWorkItem(block: task)
+      storageQueue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: work)
+      return { work.cancel() }
+    },
+    onScriptReady: { [weak self] origin, storageScript in
+      self?.main {
+        guard let self, !self.detached, let view = self.webView, let gw = self.gateway, gw.origin == origin else { return }
+        self.installUserScripts(on: view.configuration.userContentController, gateway: gw, storageScript: storageScript)
+      }
+    }
+  )
+  private let networkMonitorQueue = DispatchQueue(label: "fleet-mobile-network-monitor")
+  private var pathMonitor: NWPathMonitor?
+  private let sawNetworkLoss = Atomic(false)
+  private let pendingLinks = PendingLinkQueue<AppGateway>()
+  private let linkResults = OsLinkResultBuffer()
+  private lazy var linkReceiver = FleetLinkReceiver { [weak self] link in self?.receiveOsDeepLink(link) }
+
+  private var gateway: AppGateway?
+  private var webView: WKWebView?
   private var detached = false
-  // 모바일 심리스(브리지 v1.6). 다른 페어링 콘솔의 명부·도착 위치를 기억하고, 명부 조회는 동시 2개까지.
-  // 메인 스레드에서만 읽고 쓴다.
-  private let consoles = MobileConsolesHub()
-  private let rosterQueue: OperationQueue = {
-    let queue = OperationQueue()
-    queue.name = "fleet-mobile-console-roster"
-    queue.maxConcurrentOperationCount = 2
-    queue.qualityOfService = .utility
-    return queue
-  }()
-  /// 페이지의 switch로 시작한 시도. 이 시도의 실패는 오류 화면이 아니라 switch-failed다.
-  private var seamlessAttemptId: Int64?
+
+  private lazy var appearance: Appearance = appearanceStore.load()
+  private lazy var localeTag: String? = appearanceStore.loadLocale()
+  private var shellColors: ShellColors?
+  private var currentChromeTop = "bg"
+  private var currentChromeBottom = "bg"
+  private var edgeToEdge = false
+  private var keyboardInset: CGFloat = 0
+  private var lastReportedInsets: UIEdgeInsets?
+  private var lastSystemDark: Bool?
+  private var lastSystemFontScale: Double?
+
+  // 문서당 1회 ready 게이트(규격 4.1절: ready 또는 2.5초 상한 중 먼저 온 쪽에 웹뷰 드러냄).
+  private var readyReceivedForDocument = false
+  private var webViewRevealed = false
+  private var revealTimer: DispatchWorkItem?
+  private var localCertificateObserved = false
+  private var recoveringTermination = false
+
+  private var systemDark: Bool { traitCollection.userInterfaceStyle == .dark }
+  private var systemFontScale: Double {
+    let base: CGFloat = 16.0
+    let scaled = UIFontMetrics.default.scaledValue(for: base, compatibleWith: traitCollection)
+    let ratio = Double(scaled / base)
+    return (ratio.isFinite && ratio > 0) ? min(max(ratio, 0.5), 4.0) : 1.0
+  }
+
+  private var appVersion: String? {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+  }
 
   public required init(appContext: AppContext? = nil) {
-    let store = kv
-    targetStore = TargetStore(store: store)
-    cookies = FleetCookieJar(store: store)
+    targetStore = TargetStore(store: kv)
+    cookies = FleetCookieJar(store: kv)
     connection = RemoteConnection(cookies: cookies)
     super.init(appContext: appContext)
 
-    activeTarget = targetStore.active()
-    // 콜드 스타트 fleet:// 가 동기 전달되면 영속 activeTarget 재연결보다 앞선다.
-    let deliveredPendingLink = FleetLinkInbox.attach(linkReceiver)
-    NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-    NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
-
-    if deliveredPendingLink {
-      return
-    }
-    if let target = activeTarget {
-      emit("connecting", label: target.label, origin: target.origin)
-      beginAttempt(target, token: nil)
-    } else {
-      emit("waiting")
-    }
+    _ = storageScriptSync
+    _ = FleetLinkInbox.attach(linkReceiver)
+    observeKeyboard()
+    startGatewayAndMount()
   }
 
   deinit {
-    NotificationCenter.default.removeObserver(self)
+    teardown()
   }
-
-  // MARK: - Insets
-
-  public override func safeAreaInsetsDidChange() {
-    super.safeAreaInsetsDidChange()
-    applyInsets()
-  }
-
-  private var lastChromeInsets: UIEdgeInsets = .zero
-  private var keyboardInset: CGFloat = 0
-  /// 커밋된 페이지가 opt-in한 뒤에만 참. 새 메인 프레임 문서가 커밋되면 끈다.
-  private var edgeToEdge = false
-  private var publishedInsets: AppearanceInsets?
-
-  @objc private func keyboardChanged(_ note: Notification) {
-    var inset: CGFloat = 0
-    if note.name != UIResponder.keyboardWillHideNotification,
-       let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
-       let window = self.window {
-      let overlap = self.convert(self.bounds, to: window).maxY - frame.minY
-      inset = max(0, overlap)
-    }
-    keyboardInset = inset
-    applyInsets()
-  }
-
-  private func applyInsets() {
-    let chrome = safeAreaInsets
-    let chromeChanged = chrome != lastChromeInsets
-    lastChromeInsets = chrome
-    // 키보드는 네이티브가 흡수(하단 패딩), 크롬 인셋만 JS로.
-    layoutWebViews()
-    if chromeChanged { emitInsets(chrome) }
-    let next = advertisedInsets()
-    if next != publishedInsets {
-      publishedInsets = next
-      republishAppearance()
-    }
-  }
-
-  /// CSS px. 키보드가 떠 있는 동안 bottom은 0 — 키보드 높이 자체는 프레임이 계속 담당한다.
-  /// 좌우는 항상 0이다. 컷아웃과 측면 바는 프레임 패딩이 맡으므로 웹이 다시 밀지 않는다.
-  private func advertisedInsets() -> AppearanceInsets {
-    AppearanceInsets(
-      top: Double(lastChromeInsets.top),
-      right: 0,
-      bottom: keyboardInset > 0 ? 0 : Double(lastChromeInsets.bottom),
-      left: 0)
-  }
-
-  private func enterEdgeToEdge() {
-    guard !edgeToEdge else { return }
-    edgeToEdge = true
-    layoutWebViews()
-    emitPayload(["type": "edge", "on": true])
-  }
-
-  /// 새 메인 프레임 문서(새로고침, 다른 Console, 오류 페이지)는 아직 opt-in하지 않았다.
-  private func leaveEdgeToEdge() {
-    guard edgeToEdge else { return }
-    edgeToEdge = false
-    layoutWebViews()
-    emitPayload(["type": "edge", "on": false])
-  }
-
-  private func emitInsets(_ chrome: UIEdgeInsets) {
-    main {
-      self.onFleetEvent([
-        "type": "insets",
-        "insetTop": Double(chrome.top),
-        "insetRight": Double(chrome.right),
-        "insetBottom": Double(chrome.bottom),
-        "insetLeft": Double(chrome.left),
-      ])
-    }
-  }
-
-  public override func layoutSubviews() {
-    super.layoutSubviews()
-    layoutWebViews()
-  }
-
-  private func layoutWebViews() {
-    let chrome = safeAreaInsets
-    // opt-in 뒤에는 상단·하단 시스템 바 아래로 펼친다. 좌우 패딩과 키보드 하단은 항상 비워 둔다.
-    let top: CGFloat = edgeToEdge ? 0 : chrome.top
-    let left = chrome.left
-    let right = chrome.right
-    let bottom = edgeToEdge ? keyboardInset : max(chrome.bottom, keyboardInset)
-    let frame = CGRect(
-      x: left, y: top,
-      width: max(0, bounds.width - left - right),
-      height: max(0, bounds.height - top - bottom))
-    for sub in subviews where sub is WKWebView {
-      sub.frame = frame
-      // opt-in 뒤에는 UIKit이 넣어 둔 인셋이 남아 페이지가 상태바 아래에서 시작하면 안 된다.
-      if edgeToEdge, let web = sub as? WKWebView {
-        web.scrollView.contentInset = .zero
-        web.scrollView.scrollIndicatorInsets = .zero
-      }
-    }
-  }
-
-  // MARK: - JS-facing methods
-
-  private func receiveLink(_ rawLink: String) {
-    let parsed: AccessTarget
-    do { parsed = try AccessLink.parse(rawLink) }
-    catch { failInvalidLink(); return }
-    let identity = targetStore.identityFor(parsed, live: activeTarget, hasLiveGateway: activeGateway != nil) { LoopbackIdentity.reserve() }
-    beginAttempt(parsed.withoutCredential(identity), token: parsed.token)
-  }
-
-  public func retry() {
-    dismissLinkError()
-    guard let current = activeTarget else { emit("error", code: "pairing_target_invalid"); return }
-    beginAttempt(current, token: nil)
-  }
-
-  public func resume() {
-    // 포그라운드 복귀는 아무것도 붙어 있지 않을 때의 복구 수단이다. 시도가 진행 중이면
-    // 그 시도가 결론을 내게 두어야 한다 — 여기서 재연결하면 저장된 타깃이 방금 들어온
-    // 콜드 스타트 링크를 이긴다.
-    if invalidLinkPending {
-      // JS 마운트 전 init 이벤트를 놓쳤더라도 오류를 다시 받는다. 재연결은 하지 않는다.
-      emit("error", code: "pairing_target_invalid")
-      return
-    }
-    if attemptInFlight { return }
-    if activeView == nil && activeTarget != nil { retry(); return }
-    // 포그라운드 복귀(개정 r4): 보이는 콘솔이 있으면 다른 콘솔 명부를 스스로 한 번 새로 읽는다.
-    main { if self.activeView != nil { self.refreshRosters() } }
-  }
-
-  public func dismissLinkError() {
-    main { self.invalidLinkPending = false }
-  }
-
-  public func submitAccessLink(_ link: String) { receiveLink(link) }
-
-  public func connectTo(_ origin: String) {
-    main {
-      self.invalidLinkPending = false
-      guard let stored = self.targetStore.find(origin) else { self.emit("error", code: "target_missing"); return }
-      self.connect(stored, seamless: false)
-    }
-  }
-
-  /// RN의 connectTo와 페이지의 switch가 같은 단계 로드 경로를 쓴다.
-  private func connect(_ stored: PersistedTarget, seamless: Bool) {
-    let identity = targetStore.resumeIdentity(stored, live: activeTarget, hasLiveGateway: activeGateway != nil) { LoopbackIdentity.reserve() }
-    let candidate = PersistedTarget(origin: stored.origin, hostname: stored.hostname, port: stored.port, label: stored.label, fingerprint: stored.fingerprint, loopback: identity)
-    beginAttempt(candidate, token: nil, seamless: seamless)
-  }
-
-  public func removeTarget(_ origin: String) {
-    main {
-      self.invalidLinkPending = false
-      guard let removed = self.targetStore.find(origin) else { return }
-      if let id = self.targetStore.records().first(where: { $0.target.origin == origin })?.id { self.consoles.forget(id) }
-      let wasActive = self.activeTarget?.origin == origin
-      let wasStaging = self.staging?.target.origin == origin
-      self.targetStore.remove(origin)
-      if wasActive || wasStaging {
-        self.attempt.increment()
-        // 이 제거가 진행 중이던 시도를 끝낸다. 표시해 두지 않으면 resume()이 영원히 막힌다.
-        self.attemptInFlight = false
-        self.destroyStaging()
-        if wasActive {
-          if let view = self.activeView { view.removeFromSuperview(); view.destroySafely() }
-          self.activeView = nil
-          self.activeLoad = nil
-          self.activeGateway?.close(); self.activeGateway = nil
-          self.activeTarget = nil
-        }
-        if let active = self.activeTarget { self.emit("connected", label: active.label, origin: active.origin) }
-        else { self.emit("waiting") }
-      }
-      self.cookies.clear(removed.origin)
-      _ = removed
-      self.republishConsoles()
-    }
-  }
-
-  /// 사람이 정한 이름으로 바꾼다. 연결·스테이징 중인 대상이면 화면의 이름과 페이지에 알린 이름도 함께 바꾼다.
-  /// 저장소와 화면 상태를 다른 명령처럼 메인 스레드에서 함께 바꾸고, 끝나면 결과를 알린다.
-  public func renameTarget(_ origin: String, _ label: String, done: @escaping (Bool) -> Void) {
-    main {
-      guard let renamed = self.targetStore.rename(origin, to: label) else { done(false); return }
-      if self.activeTarget?.origin == origin { self.activeTarget = self.activeTarget?.relabeled(renamed.label) }
-      if let load = self.activeLoad, load.target.origin == origin { load.target = load.target.relabeled(renamed.label) }
-      if let staged = self.staging, staged.target.origin == origin { staged.target = staged.target.relabeled(renamed.label) }
-      self.republishAppearance()
-      self.republishConsoles()
-      done(true)
-    }
-  }
-
-  public func listTargets() -> [[String: Any]] {
-    let activeOrigin = activeTarget?.origin
-    return targetStore.list().map { target in
-      [
-        "origin": target.origin,
-        "label": target.label,
-        "host": target.hostname,
-        "port": target.port,
-        "fingerprint": String(target.fingerprint.prefix(8)),
-        "active": target.origin == activeOrigin,
-      ]
-    }
-  }
-
-  /// true면 WKWebView가 back을 소비, false면 JS가 landing으로 나가야 한다.
-  public func navigateBack() -> Bool {
-    // WKWebView(url/canGoBack/goBack)는 메인 스레드 전용이고 이 함수는 JS에서 임의의 큐로
-    // 불린다. Android가 latch로 하는 것과 같이 메인으로 넘기고 기다리되, 2초를 넘기면
-    // JS를 붙잡아 두지 않고 false(= landing으로 나가기)로 답한다.
-    if Thread.isMainThread { return navigateBackOnMain() }
-    var consumed = false
-    let done = DispatchSemaphore(value: 0)
-    DispatchQueue.main.async {
-      consumed = self.navigateBackOnMain()
-      done.signal()
-    }
-    if done.wait(timeout: .now() + .seconds(2)) == .timedOut { return false }
-    return consumed
-  }
-
-  private func navigateBackOnMain() -> Bool {
-    guard let view = activeView else { return false }
-    // 목표이 열려 있을 때만 콘솔 내부 히스토리가 back을 답한다. 그 규칙이 없으면 콘솔의
-    // 페이지 히스토리가 먼저 답해서, 여기로 돌아오는 대신 콘솔 화면들 사이를 걸어다닌다.
-    guard isObjectiveOpen(view), view.canGoBack else { return false }
-    view.goBack()
-    return true
-  }
-
-  private func isObjectiveOpen(_ view: WKWebView) -> Bool {
-    guard let url = view.url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
-    return comps.queryItems?.contains { $0.name == "op" && !($0.value ?? "").isEmpty } ?? false
-  }
-
-  // MARK: - Lifecycle
 
   public override func willMove(toWindow newWindow: UIWindow?) {
     super.willMove(toWindow: newWindow)
     if newWindow == nil { teardown() }
   }
 
+  public override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    let chrome = safeAreaInsets
+    if lastReportedInsets != chrome {
+      lastReportedInsets = chrome
+      emitInsets(chrome)
+      republishAppearance()
+    }
+    layoutWebView()
+  }
+
+  public override func layoutSubviews() {
+    super.layoutSubviews()
+    layoutWebView()
+  }
+
+  public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    let dark = systemDark
+    let scale = systemFontScale
+    if lastSystemDark != dark || lastSystemFontScale != scale {
+      lastSystemDark = dark
+      lastSystemFontScale = scale
+      republishAppearance()
+    }
+  }
+
   private func teardown() {
     guard !detached else { return }
     detached = true
+    let activeGateway = pendingLinks.onDetached()
+    linkResults.clear()
+    // 대기 중인 300ms 스크립트 설치 타이머만 끊고, storageQueue에 이미 올라간 쓰기는 끝까지 남긴다.
+    storageScriptSync.close()
+    revealTimer?.cancel()
+    revealTimer = nil
+    stopNetworkMonitor()
+    NotificationCenter.default.removeObserver(self)
     FleetLinkInbox.detach(linkReceiver)
-    attempt.increment()
-    rosterQueue.cancelAllOperations()
-    destroyStaging()
-    activeView?.destroySafely(); activeView = nil
-    activeLoad = nil
-    activeGateway?.close(); activeGateway = nil
+    if let view = webView {
+      view.stopLoading()
+      view.navigationDelegate = nil
+      view.uiDelegate = nil
+      view.configuration.userContentController.removeAllScriptMessageHandlers()
+      view.removeFromSuperview()
+    }
+    webView = nil
+    (activeGateway ?? gateway)?.close()
+    gateway = nil
   }
 
-  // MARK: - Attempt pipeline
+  // MARK: - Single gateway boot
 
-  private func beginAttempt(_ candidate: PersistedTarget, token: String?, seamless: Bool = false) {
-    let id = attempt.increment()
-    main {
-      guard self.isCurrent(id) else { return }
-      self.attemptInFlight = true
-      self.invalidLinkPending = false
-      // 페이지의 switch가 아닌 시도는 남은 도착 위치를 가져가지 않는다.
-      self.seamlessAttemptId = seamless ? id : nil
-      if !seamless { self.consoles.clearArrival() }
-      let launch = {
-        guard self.isCurrent(id) else { return }
-        self.emit("connecting", label: candidate.label, origin: candidate.origin, seamless: seamless)
-        self.worker.async { self.runCandidate(id, candidate, token, seamless: seamless) }
+  private func startGatewayAndMount() {
+    bootQueue.async { [weak self] in
+      guard let self else { return }
+      do {
+        let assetUrl = self.resolveAssetsDirectory()
+        let bundle = try AppAssetBundle.load(from: assetUrl)
+        let gw = try AppGateway(
+          targetStore: self.targetStore,
+          remote: self.connection,
+          cookies: self.cookies,
+          assets: bundle,
+          deviceStorage: self.deviceStorage,
+          deviceNameProvider: { [weak self] in self?.deviceName() ?? "iOS device" }
+        )
+        gw.onServersChanged = { [weak self] in
+          self?.main { self?.republishServers() }
+        }
+        gw.control?.onScanRequested = { [weak self] requestId in
+          self?.emitPayload(["type": "scan-request", "request": requestId])
+        }
+        gw.control?.onScanCompleted = { [weak self] requestId in
+          self?.main { self?.dispatchScanCallEvent(requestId: requestId) }
+        }
+        try gw.start()
+        guard let initialLinks = self.pendingLinks.activate(gw) else {
+          gw.close()
+          return
+        }
+        self.gateway = gw
+        if self.detached {
+          self.pendingLinks.onDetached()?.close()
+          self.gateway = nil
+          return
+        }
+
+        if !initialLinks.isEmpty {
+          gw.controlQueue.async { [weak self] in
+            for link in initialLinks {
+              guard let self, !self.detached else { break }
+              self.runOsDeepLinkSync(on: gw, rawLink: link)
+            }
+          }
+        }
+
+        // 초기 마운트 전에 메인 스레드 밖에서 기기 저장소 시작 스크립트를 미리 직렬화한다.
+        _ = self.storageScriptSync.scriptForReload(origin: gw.origin)
+
+        self.main {
+          guard !self.detached else { gw.close(); return }
+          self.lastSystemDark = self.systemDark
+          self.lastSystemFontScale = self.systemFontScale
+          self.emitInsets(self.safeAreaInsets)
+          self.startNetworkMonitor()
+          self.mountWebView(gateway: gw, recovered: false)
+        }
+      } catch {
+        self.pendingLinks.onStartFailed()
+        FleetLog.failed("app-gateway-boot", String(describing: error))
+        self.emitPayload(["type": "error", "code": "gateway_bind_failed"])
       }
-      if self.staging == nil { launch() } else { self.destroyStaging(launch) }
     }
   }
 
-  private func runCandidate(_ id: Int64, _ candidate: PersistedTarget, _ token: String?, seamless: Bool) {
-    var gateway: LoopbackGateway?
-    var cookieSnapshot: FleetCookieSnapshot?
-    var candidateTouchedCookies = false
-    func restore() {
-      if candidateTouchedCookies, let snap = cookieSnapshot {
-        try? cookies.restore(candidate.origin, candidate.port, snap)
-      }
+  private func resolveAssetsDirectory() -> URL {
+    let mainConsole = Bundle.main.bundleURL.appendingPathComponent("console")
+    if FileManager.default.fileExists(atPath: mainConsole.appendingPathComponent("manifest.json").path) {
+      return mainConsole
     }
-    do {
-      guard isCurrent(id) else { return }
-      FleetLog.stage("preflight")
-      // 페이지발 전환은 꺼진 콘솔을 바로 실패로 본다(현 콘솔 유지·토스트는 reportAttemptFailure 그대로).
-      try connection.preflight(candidate, failFastOnRefusal: seamless)
-      guard isCurrent(id) else { return }
-      FleetLog.stage("cookie-snapshot")
-      cookieSnapshot = try cookies.snapshot(candidate.origin, candidate.port)
-      candidateTouchedCookies = true
-      FleetLog.stage("join")
-      try connection.join(candidate, token: token, deviceName: deviceName())
-      guard isCurrent(id) else { restore(); return }
-      FleetLog.stage("verify-reachable")
-      try connection.verifyReachable(candidate)
-      guard isCurrent(id) else { restore(); return }
-      FleetLog.stage("gateway-identity")
-      let started = try LoopbackGateway(target: candidate, remote: connection, cookies: cookies)
-      FleetLog.stage("gateway-listen")
-      try started.start()
-      gateway = started
-      FleetLog.stage("gateway-ready")
-      guard isCurrent(id) else { started.close(); restore(); return }
-      guard let snap = cookieSnapshot else { throw ConnectionFailure("cookie_snapshot_missing") }
-      main {
-        if self.isCurrent(id) { self.stageWebView(id, candidate, started, snap) }
-        else { started.close(); self.worker.async { try? self.cookies.restore(candidate.origin, candidate.port, snap) } }
-      }
-    } catch let failure as ConnectionFailure {
-      FleetLog.failed("pipeline", failure.code)
-      gateway?.close(); restore()
-      failIfCurrent(id, failure.code, candidate.label, candidate.origin, failure.retryAfterSeconds)
-    } catch {
-      // 여기로 오는 것은 ConnectionFailure가 아닌 모든 오류다(게이트웨이 기동, 키체인 identity,
-      // 쿠키 저장 등). 사용자에게는 Android와 같은 코드를 주되, 실제 원인은 로그에 남긴다.
-      FleetLog.failed("pipeline", String(describing: error))
-      gateway?.close(); restore()
-      failIfCurrent(id, "remote_link_unreachable", candidate.label, candidate.origin, nil)
-    }
+    return Bundle(for: FleetConsoleView.self).bundleURL.appendingPathComponent("console")
   }
 
-  private func stageWebView(_ id: Int64, _ candidate: PersistedTarget, _ gateway: LoopbackGateway, _ cookieSnapshot: FleetCookieSnapshot) {
-    guard isCurrent(id) else { gateway.close(); return }
-    let nonce = UUID().uuidString
+  private func mountWebView(gateway gw: AppGateway, recovered: Bool) {
+    if let old = webView {
+      old.stopLoading()
+      old.navigationDelegate = nil
+      old.uiDelegate = nil
+      old.configuration.userContentController.removeAllScriptMessageHandlers()
+      old.removeFromSuperview()
+      webView = nil
+    }
+
+    readyReceivedForDocument = false
+    linkResults.markDocumentUnready()
+    webViewRevealed = false
+    localCertificateObserved = false
+
     let config = WKWebViewConfiguration()
-    config.userContentController.add(self, name: Self.readinessObject)
     config.userContentController.add(self, name: AppearanceBridge.messageObject)
     config.preferences.javaScriptCanOpenWindowsAutomatically = false
-    // 의도적으로 Android와 다르다. Android는 기본(영속) WebView 프로필에 DOM storage를 켜므로
-    // 콘솔의 localStorage가 재시작을 넘어 살아남는다. iOS는 시도마다 새 스토어를 쓴다 —
-    // 게이트웨이 시크릿 쿠키와 콘솔 세션 쿠키가 프로세스 밖으로 새어 나가지 않고, 커밋되지
-    // 못한 스테이징 WebView가 남긴 상태도 함께 사라진다. 대가는 콘솔의 UI 기호가 매번
-    // 초기화된다는 것이고, 그건 크리덴셜 격리와 바꿀 만하다.
+    // 규격 4.2절: 화면 저장은 기기 저장소(fleet-mobile-device-storage.json)로 가므로 비영속 유지.
     config.websiteDataStore = .nonPersistent()
     config.suppressesIncrementalRendering = false
     let prefs = WKWebpagePreferences()
     prefs.allowsContentJavaScript = true
     config.defaultWebpagePreferences = prefs
 
-    FleetLog.stage("stage-webview")
-    let webView = WKWebView(frame: bounds, configuration: config)
-    webView.navigationDelegate = self
-    webView.uiDelegate = self
-    webView.isOpaque = true
-    webView.scrollView.bounces = false
-    // 프레임을 시스템 바 아래로 늘려도 스크롤 뷰가 안전 영역만큼 내용을 밀면 그 자리는 빈 띠가 된다.
-    webView.insetsLayoutMarginsFromSafeArea = false
-    webView.scrollView.insetsLayoutMarginsFromSafeArea = false
-    webView.scrollView.contentInsetAdjustmentBehavior = .never
-    webView.scrollView.pinchGestureRecognizer?.isEnabled = false // 터미널은 핀치를 리사이즈로 읽는다
-    webView.allowsBackForwardNavigationGestures = false
-    webView.customUserAgent = (webView.value(forKey: "userAgent") as? String).map { "\($0) \(Self.userAgentProduct)" } ?? Self.userAgentProduct
-    // 게이트웨이 시크릿 쿠키를 로컬 오리진에 심는다(로드 전에 완료 대기).
-    let staged = StagedLoad(attemptId: id, target: candidate, gateway: gateway, cookieSnapshot: cookieSnapshot, view: webView, readinessNonce: nonce)
-    staging = staged
-    // 문서 시작 스크립트: 겉모습 + 콘솔 명부 상태(이 전환의 도착 위치 포함, 개정 r1).
-    installUserScripts(staged)
-    // 숨기지(isHidden) 않는다: 숨긴 WKWebView는 WebKit이 보이지 않는 페이지로 보고 렌더링·rAF를 멈출 수 있어,
-    // 페이지가 첫 화면을 그리고 페인트 신호(개정 r7)를 보낼 수 없다. 대신 활성 뷰 아래에 투명하게 두고
-    // 터치와 VoiceOver에서 뺀다. commit 전까지 사용자에게는 보이지도 닿지도 않는다.
-    webView.alpha = 0
-    webView.isUserInteractionEnabled = false
-    webView.accessibilityElementsHidden = true
-    if let active = activeView, active.superview === self { insertSubview(webView, belowSubview: active) } else { addSubview(webView) }
-    layoutWebViews()
-    installLocalCookie(staged) {
-      guard self.staging === staged, self.isCurrent(id) else { return }
-      guard let url = URL(string: gateway.consoleUrl) else { self.failStaged(staged, "navigation_denied"); return }
-      webView.load(URLRequest(url: url))
-    }
-  }
+    installUserScripts(
+      on: config.userContentController,
+      gateway: gw,
+      storageScript: storageScriptSync.scriptForReload(origin: gw.origin)
+    )
 
-  private func installLocalCookie(_ staged: StagedLoad, then: @escaping () -> Void) {
-    // Android(LoopbackGateway.installLocalCookie)가 CookieManager에 넘기는 것과 **같은**
-    // Set-Cookie 문자열을 파싱해 쓴다. 속성을 여기서 다시 손으로 나열하면 HttpOnly와
-    // SameSite가 빠지고(실제로 빠져 있었다) 콘솔 JS가 document.cookie로 게이트웨이 시크릿을
-    // 읽을 수 있게 된다 — Android에는 없는 구멍이다. 헤더 하나를 원천으로 두면 다시 갈라지지 않는다.
-    let secretCookie = URL(string: staged.gateway.origin).flatMap { origin in
-      HTTPCookie.cookies(
-        withResponseHeaderFields: ["Set-Cookie": staged.gateway.localCookieHeader],
-        for: origin
-      ).first
-    }
-    let store = staged.view.configuration.websiteDataStore.httpCookieStore
-    if let cookie = secretCookie {
-      store.setCookie(cookie) { self.main { then() } }
-    } else {
-      failStaged(staged, "navigation_denied")
-    }
-  }
+    let view = WKWebView(frame: bounds, configuration: config)
+    view.navigationDelegate = self
+    view.uiDelegate = self
+    view.isOpaque = true
+    view.alpha = 0
+    view.scrollView.bounces = false
+    view.allowsBackForwardNavigationGestures = false
+    view.customUserAgent = (view.value(forKey: "userAgent") as? String).map { "\($0) \(Self.userAgentProduct)" } ?? Self.userAgentProduct
+    self.webView = view
+    addSubview(view)
+    layoutWebView()
 
-  // MARK: - WKScriptMessageHandler (readiness)
-
-  public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    if message.name == AppearanceBridge.messageObject {
-      // 스테이징 중인 뷰는 아직 커밋되지 않았으므로 셸을 대신해 말할 수 없다.
-      let origin = message.frameInfo.securityOrigin
-      let gatewayOrigin = activeGateway?.origin
-      let accepted = AppearanceBridge.accept(
-        fromCommittedView: activeView != nil && message.webView === activeView,
-        isMainFrame: message.frameInfo.isMainFrame,
-        fromGatewayOrigin: gatewayOrigin != nil && "\(origin.protocol)://\(origin.host):\(origin.port)" == gatewayOrigin,
-        body: message.body)
-      if let accepted { onAppearanceMessage(accepted) }
+    guard let originUrl = URL(string: gw.origin),
+          let secretCookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": gw.localCookieHeader], for: originUrl).first,
+          let consoleUrl = URL(string: gw.consoleUrl) else {
+      FleetLog.failed("webview-cookie", "gateway cookie parse failed")
       return
     }
-    guard let staged = staging, message.name == Self.readinessObject, isCurrent(staged.attemptId) else { return }
-    let frame = message.frameInfo
-    let origin = frame.securityOrigin
-    let localOrigin = "\(origin.protocol)://\(origin.host):\(origin.port)"
-    let matches = frame.isMainFrame
-      && localOrigin == staged.gateway.origin
-      && (message.body as? String) == staged.readinessNonce
-    if matches { commitStaged(staged) } else { failStaged(staged, "remote_host_unavailable") }
+
+    config.websiteDataStore.httpCookieStore.setCookie(secretCookie) { [weak self] in
+      guard let self else { return }
+      self.main {
+        guard !self.detached, self.webView === view else { return }
+        self.scheduleRevealDeadline(recovered: recovered)
+        view.load(URLRequest(url: consoleUrl))
+      }
+    }
+  }
+
+  private func installUserScripts(
+    on ucc: WKUserContentController,
+    gateway gw: AppGateway,
+    storageScript: String? = nil
+  ) {
+    ucc.removeAllUserScripts()
+    let scripts = [
+      appearanceScript(gateway: gw),
+      storageScript ?? storageScriptSync.cachedOrBuild(origin: gw.origin),
+      serversScript(gateway: gw),
+    ]
+    for source in scripts {
+      ucc.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+  }
+
+  private func appearanceScript(gateway gw: AppGateway) -> String {
+    let chrome = safeAreaInsets
+    let insets = AppearanceInsets(top: Double(chrome.top), right: Double(chrome.right), bottom: Double(chrome.bottom), left: Double(chrome.left))
+    return AppearanceBridge.appScript(
+      appearance,
+      systemDark: systemDark,
+      systemFontScale: systemFontScale,
+      appVersion: appVersion,
+      insets: insets,
+      gatewayOrigin: gw.origin
+    )
+  }
+
+  private func serversScript(gateway gw: AppGateway) -> String {
+    let records = targetStore.records()
+    let items = records.map { rec in
+      ServerPresentationItem.from(record: rec, state: gw.targetState(for: rec))
+    }
+    let snapshot = MobileServersSnapshot(preferred: targetStore.preferredId(), servers: items)
+    return ServersBridge.script(snapshot, gatewayOrigin: gw.origin)
+  }
+
+  private func republishAppearance() {
+    guard let gw = gateway, let view = webView else { return }
+    installUserScripts(on: view.configuration.userContentController, gateway: gw)
+    view.evaluateJavaScript(appearanceScript(gateway: gw), completionHandler: nil)
+  }
+
+  private func republishServers() {
+    guard let gw = gateway, let view = webView else { return }
+    installUserScripts(on: view.configuration.userContentController, gateway: gw)
+    view.evaluateJavaScript(serversScript(gateway: gw), completionHandler: nil)
+  }
+
+  private func dispatchScanCallEvent(requestId: String) {
+    guard let gw = gateway, let view = webView,
+          let script = ServersBridge.callEventScript(requestId: requestId, gatewayOrigin: gw.origin) else { return }
+    view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func dispatchLifecycleEvent(type: String) {
+    guard !detached, let gw = gateway, let view = webView,
+          let script = ServersBridge.lifecycleEventScript(type: type, gatewayOrigin: gw.origin) else { return }
+    view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func dispatchLinkResultEvent(_ event: OsLinkResultEvent) {
+    guard !detached, let gw = gateway, let view = webView,
+          let script = ServersBridge.linkResultEventScript(event, gatewayOrigin: gw.origin) else { return }
+    view.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func startNetworkMonitor() {
+    guard pathMonitor == nil else { return }
+    let monitor = NWPathMonitor()
+    monitor.pathUpdateHandler = { [weak self] path in
+      guard let self else { return }
+      if path.status == .satisfied {
+        if self.sawNetworkLoss.compareAndSet(expected: true, new: false) {
+          self.main { self.dispatchLifecycleEvent(type: "online") }
+        }
+      } else {
+        _ = self.sawNetworkLoss.compareAndSet(expected: false, new: true)
+      }
+    }
+    monitor.start(queue: networkMonitorQueue)
+    pathMonitor = monitor
+  }
+
+  private func stopNetworkMonitor() {
+    pathMonitor?.cancel()
+    pathMonitor = nil
+  }
+
+  private func scheduleRevealDeadline(recovered: Bool) {
+    revealTimer?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.revealWebView(recovered: recovered)
+    }
+    revealTimer = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.readyRevealTimeoutSeconds, execute: work)
+  }
+
+  private func revealWebView(recovered: Bool) {
+    guard !detached, !webViewRevealed else { return }
+    webViewRevealed = true
+    revealTimer?.cancel()
+    revealTimer = nil
+    webView?.alpha = 1
+    var payload: [String: Any] = ["type": "connected"]
+    if recovered { payload["recovered"] = true }
+    emitPayload(payload)
+  }
+
+  // MARK: - Layout & Keyboard
+
+  private func layoutWebView() {
+    guard let view = webView else { return }
+    let chrome = safeAreaInsets
+    let top: CGFloat = edgeToEdge ? 0 : chrome.top
+    let left = chrome.left
+    let right = chrome.right
+    let bottom = edgeToEdge ? keyboardInset : max(chrome.bottom, keyboardInset)
+    view.frame = CGRect(
+      x: left,
+      y: top,
+      width: max(0, bounds.width - left - right),
+      height: max(0, bounds.height - top - bottom)
+    )
+    if edgeToEdge {
+      view.scrollView.contentInset = .zero
+      view.scrollView.scrollIndicatorInsets = .zero
+    }
+  }
+
+  private func observeKeyboard() {
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleKeyboardFrame(_:)),
+      name: UIResponder.keyboardWillChangeFrameNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleKeyboardHide(_:)),
+      name: UIResponder.keyboardWillHideNotification,
+      object: nil
+    )
+  }
+
+  @objc private func handleKeyboardFrame(_ note: Notification) {
+    guard let endFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+    let converted = convert(endFrame, from: nil)
+    let overlap = max(0, bounds.maxY - converted.minY)
+    if keyboardInset != overlap {
+      keyboardInset = overlap
+      layoutWebView()
+    }
+  }
+
+  @objc private func handleKeyboardHide(_ note: Notification) {
+    if keyboardInset != 0 {
+      keyboardInset = 0
+      layoutWebView()
+    }
+  }
+
+  // MARK: - WKScriptMessageHandler (규격 4.1절)
+
+  public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard message.name == AppearanceBridge.messageObject, let gw = gateway else { return }
+    let origin = message.frameInfo.securityOrigin
+    let senderOrigin = "\(origin.protocol)://\(origin.host):\(origin.port)"
+    guard let accepted = AppearanceBridge.accept(
+      fromCommittedView: webView != nil && message.webView === webView,
+      isMainFrame: message.frameInfo.isMainFrame,
+      fromGatewayOrigin: senderOrigin == gw.origin,
+      body: message.body
+    ) else { return }
+    handleAppearanceMessage(accepted, gateway: gw)
+  }
+
+  private func handleAppearanceMessage(_ message: AppearanceMessage, gateway gw: AppGateway) {
+    switch message {
+    case .set(let next):
+      if next != appearance {
+        appearance = next
+        appearanceStore.save(next)
+      }
+      republishAppearance()
+      emitPayload(["type": "appearance", "colorMode": appearance.colorMode.rawValue, "fontScale": appearance.fontScale.rawValue])
+
+    case .chrome(let top, let bottom):
+      currentChromeTop = top
+      currentChromeBottom = bottom
+      applyShellBackground()
+      emitPayload(["type": "chrome", "top": top, "bottom": bottom])
+
+    case .edge(let on):
+      if edgeToEdge != on {
+        edgeToEdge = on
+        layoutWebView()
+      }
+      emitPayload(["type": "edge", "on": on])
+
+    case .colors(let colors):
+      shellColors = colors
+      applyShellBackground()
+      var payload: [String: Any] = [
+        "type": "colors",
+        "scheme": colors.scheme,
+        "background": colors.background,
+        "foreground": colors.foreground,
+      ]
+      if let bg = colors.bg { payload["bg"] = bg }
+      if let bgDeep = colors.bgDeep { payload["bgDeep"] = bgDeep }
+      if let surface = colors.surface { payload["surface"] = surface }
+      if let scrim = colors.scrim { payload["scrim"] = scrim }
+      emitPayload(payload)
+
+    case .store(let key, let value):
+      // 뷰 분리(teardown) 뒤에도 이미 큐에 올라간 쓰기가 유실되지 않게 storage·sync를 직접 잡는다.
+      let origin = gw.origin
+      let storage = self.deviceStorage
+      let sync = self.storageScriptSync
+      storageQueue.async {
+        let beforeVersion = storage.currentVersion()
+        if storage.set(key, value), storage.currentVersion() != beforeVersion {
+          sync.markDirty(origin: origin)
+        }
+      }
+
+    case .open(let url):
+      if isAllowedExternalWeb(url, gateway: gw) {
+        delegateExternally(url)
+      }
+
+    case .locale(let tag):
+      localeTag = tag
+      appearanceStore.saveLocale(tag)
+      emitPayload(["type": "locale", "locale": tag])
+
+    case .ready:
+      guard !readyReceivedForDocument else { return }
+      readyReceivedForDocument = true
+      revealWebView(recovered: recoveringTermination)
+      recoveringTermination = false
+      let buffered = linkResults.markDocumentReady()
+      if !buffered.isEmpty {
+        // 성공 결과가 하나라도 있으면 문서가 해당 id를 이미 알 수 있도록 목록을 먼저 맞춘다(규격 4.2절).
+        if buffered.contains(where: { if case .ok = $0.result { return true }; return false }) {
+          republishServers()
+        }
+        for event in buffered {
+          dispatchLinkResultEvent(event)
+        }
+      }
+    }
+  }
+
+  private func applyShellBackground() {
+    guard let colors = shellColors else { return }
+    let hex: String
+    switch currentChromeTop {
+    case "bg-deep": hex = colors.bgDeep ?? colors.background
+    case "scrim": hex = colors.scrim ?? colors.background
+    default: hex = colors.bg ?? colors.background
+    }
+    if let uiColor = Self.uiColor(hex: hex) {
+      backgroundColor = uiColor
+    }
   }
 
   // MARK: - WKNavigationDelegate
 
   public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-    guard let staged = contextFor(webView), let url = navigationAction.request.url else {
+    guard let gw = gateway, let url = navigationAction.request.url else {
       decisionHandler(.cancel); return
     }
     if navigationAction.targetFrame == nil {
-      // 새 창(target=_blank) 요청. 콘솔은 외부 링크를 모두 새 창으로 그리므로, 사용자가 누른
-      // 다른 오리진 http(s)만 OS 브라우저로 넘긴다. 새 WKWebView는 만들지 않는다.
       decisionHandler(.cancel)
-      if navigationAction.navigationType == .linkActivated, isForeignWeb(url, staged) { delegateExternally(url) }
+      if navigationAction.navigationType == .linkActivated, isAllowedExternalWeb(url, gateway: gw) {
+        delegateExternally(url)
+      }
       return
     }
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
+    // 비주 프레임은 진입 문서 CSP frame-src 'none'으로 닫히므로 로컬 출처 허용 분기를 그대로 둔다(규격 3.x절).
     if !isMainFrame {
-      // 서브리소스: 로컬 오리진만 허용(그 외는 CSP/게이트웨이가 이미 막지만 방어적으로 취소).
-      decisionHandler(isLocalOrigin(url, staged.gateway) ? .allow : .cancel); return
-    }
-    if isAllowedLocalMainFrame(url, staged.gateway) { decisionHandler(.allow); return }
-    if sameRemoteOrigin(url, staged.target) {
-      decisionHandler(.cancel)
-      webView.load(URLRequest(url: URL(string: toLocalUrl(url, staged.gateway)) ?? url))
+      decisionHandler(isLocalOrigin(url, gw) ? .allow : .cancel)
       return
     }
-    if navigationAction.navigationType == .linkActivated, isForeignWeb(url, staged) {
+    if isAllowedLocalMainFrame(url, gw) {
+      decisionHandler(.allow)
+      return
+    }
+    if navigationAction.navigationType == .linkActivated, isAllowedExternalWeb(url, gateway: gw) {
       decisionHandler(.cancel)
       delegateExternally(url)
       return
@@ -559,432 +586,220 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
     decisionHandler(.cancel)
   }
 
-  public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-    guard let load = contextFor(webView) else { decisionHandler(.cancel); return }
-    // 커밋 전 메인프레임 오류만 시도를 실패시킨다. 커밋 뒤에는 콘솔이 스스로 오류를 그리게 두고
-    // 셸이 세션을 무너뜨리지 않는다(Android의 onReceivedHttpError가 no-op이 되는 것과 같다).
-    if isStaging(load), let http = navigationResponse.response as? HTTPURLResponse, navigationResponse.isForMainFrame {
-      if http.statusCode == 401 { decisionHandler(.cancel); failStaged(load, "remote_host_session_expired"); return }
-      if http.statusCode >= 400 { decisionHandler(.cancel); failStaged(load, "remote_host_unavailable"); return }
-    }
-    decisionHandler(.allow)
-  }
-
   public func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-    guard let staged = contextFor(webView), challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+    guard let gw = gateway,
+          challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
           let trust = challenge.protectionSpace.serverTrust else {
       completionHandler(.cancelAuthenticationChallenge, nil); return
     }
     let host = challenge.protectionSpace.host
-    let leaf: SecCertificate? = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
-    if host == staged.gateway.host, let leaf,
-       LocalCertificatePolicy.matches(leaf, staged.gateway.localCertificate, staged.gateway.host) {
-      staged.localCertificateObserved = true
+    let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
+    if host == gw.host, let leaf, LocalCertificatePolicy.matches(leaf, gw.localCertificate, gw.host) {
+      localCertificateObserved = true
       completionHandler(.useCredential, URLCredential(trust: trust))
     } else {
       completionHandler(.cancelAuthenticationChallenge, nil)
-      failStaged(staged, "remote_link_unverified")
     }
   }
 
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-    // 스테이징 중인 첫 문서는 아직 커밋된 뷰가 아니다. 화면에 올라온 뒤의 새 문서만 패딩으로 되돌린다.
-    guard navigation != nil, webView === activeView else { return }
-    leaveEdgeToEdge()
+    guard webView === self.webView else { return }
+    readyReceivedForDocument = false
+    linkResults.markDocumentUnready()
+    if edgeToEdge {
+      edgeToEdge = false
+      layoutWebView()
+      emitPayload(["type": "edge", "on": false])
+    }
   }
 
   public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    guard let staged = contextFor(webView), let url = webView.url, isAllowedLocalMainFrame(url, staged.gateway) else {
-      if let staged = contextFor(webView) { failStaged(staged, "navigation_denied") }
-      return
-    }
-    // 문서가 자리에 앉은 뒤 다시 알려, didCommit에서 패딩으로 돌아간 페이지가 opt-in할 수 있게 한다.
-    if webView === activeView { republishAppearance() }
-    if !staged.localCertificateObserved { failStaged(staged, "remote_link_pin_not_observed"); return }
-    if staged.readinessRequested { return }
-    staged.readinessRequested = true
-    webView.evaluateJavaScript(readinessScript(staged), completionHandler: nil)
+    guard webView === self.webView else { return }
+    republishAppearance()
+    republishServers()
   }
 
-  public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    if let staged = contextFor(webView) { failStaged(staged, "remote_host_unavailable") }
-  }
-
-  public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    if let staged = contextFor(webView) { failStaged(staged, "remote_host_unavailable") }
-  }
-
-  // 커밋된 활성 WKWebView의 콘텐츠 프로세스가 죽으면 검은 연결 화면을 남기지 않는다.
-  // 죽은 스테이징 자원을 닫고 현재 활성 타깃으로 새 시도를 연다. 스테이징/비활성 뷰는 무시한다.
+  /// 규격 2절 불변식 8: 렌더러 프로세스가 죽으면 대상·재페어링과 무관하게 문서를 다시 띄운다.
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    guard let activeLoad, activeLoad.view === webView else { return }
-    recoverTerminatedActiveLoad(activeLoad, target: activeTarget)
+    guard !detached, webView === self.webView, let gw = gateway else { return }
+    recoveringTermination = true
+    mountWebView(gateway: gw, recovered: true)
   }
 
-  private func recoverTerminatedActiveLoad(_ doomed: StagedLoad, target: PersistedTarget?) {
-    destroyStaging()
-    if let view = activeView {
-      view.removeFromSuperview()
-      view.destroySafely()
-    }
-    activeView = nil
-    activeLoad = nil
-    activeGateway?.close()
-    activeGateway = nil
-    guard let target else {
-      emit("error", code: "remote_host_unavailable")
-      return
-    }
-    beginAttempt(target, token: nil)
-  }
-
-  // MARK: - WKUIDelegate (deny windows/media/file)
+  // MARK: - WKUIDelegate
 
   public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-    // 앵커의 새 창 요청은 decidePolicyFor에서 이미 취소되므로, 여기 닿는 것은 window.open이다.
-    // javaScriptCanOpenWindowsAutomatically가 꺼져 있어 사용자 제스처 없는 팝업은 오지 못한다.
-    // 다른 오리진 http(s)만 OS 브라우저로 넘기고, 새 WKWebView는 만들지 않는다.
-    if let staged = contextFor(webView), let url = navigationAction.request.url, isForeignWeb(url, staged) {
+    if let gw = gateway, let url = navigationAction.request.url, isAllowedExternalWeb(url, gateway: gw) {
       delegateExternally(url)
     }
     return nil
   }
 
-  // MARK: - Appearance bridge
+  // MARK: - OS deep link (규격 4.3절: fleet:// 링크는 문서를 거치지 않고 네이티브가 바로 5절 흐름)
 
-  public func getAppearance() -> [String: Any] {
-    ["colorMode": appearance.colorMode.rawValue, "fontScale": appearance.fontScale.rawValue]
-  }
-
-  /// Android 내비게이션 바 아이콘 대비용. iOS 홈 인디케이터는 스스로 대비를 맞춘다.
-  public func setNavigationBarStyle(_ dark: Bool) {}
-
-  public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-    super.traitCollectionDidChange(previousTraitCollection)
-    let dark = systemDark
-    if lastSystemDark == dark { return }
-    let first = lastSystemDark == nil
-    lastSystemDark = dark
-    if !first { refreshAppearance() }
-  }
-
-  private func appearanceScript(for target: PersistedTarget) -> String {
-    AppearanceBridge.script(appearance, systemDark: systemDark, console: ConsolePresentation.of(label: target.label, origin: target.origin, hostname: target.hostname, port: target.port), appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, insets: advertisedInsets())
-  }
-
-  private func appearanceUserScript(for target: PersistedTarget) -> WKUserScript {
-    WKUserScript(source: appearanceScript(for: target), injectionTime: .atDocumentStart, forMainFrameOnly: true)
-  }
-
-  /// 살아 있는 페이지마다 다시 알린다: 다음 로드는 문서 시작 스크립트로, 열린 페이지는 지금 바로.
-  private func republishAppearance() {
-    if let staged = staging { installUserScripts(staged) }
-    if let view = activeView, let load = activeLoad, load.view === view {
-      installUserScripts(load)
-      view.evaluateJavaScript(appearanceScript(for: load.target), completionHandler: nil)
+  private func receiveOsDeepLink(_ rawLink: String) {
+    guard let gw = pendingLinks.enqueueOrTarget(rawLink) else { return }
+    gw.controlQueue.async { [weak self] in
+      guard let self, !self.detached else { return }
+      self.runOsDeepLinkSync(on: gw, rawLink: rawLink)
     }
   }
 
-  /// 한 뷰의 문서 시작 스크립트 전부. 겉모습과 콘솔 명부는 함께 다시 심어야 한쪽이 지워지지 않는다.
-  private func installUserScripts(_ load: StagedLoad) {
-    let content = load.view.configuration.userContentController
-    content.removeAllUserScripts()
-    content.addUserScript(appearanceUserScript(for: load.target))
-    content.addUserScript(WKUserScript(source: consolesScript(for: load), injectionTime: .atDocumentStart, forMainFrameOnly: true))
-  }
-
-  // MARK: - Seamless consoles (브리지 v1.6)
-
-  /// 이 뷰의 문서가 받을 상태. 그 문서의 콘솔이 활성 항목이고, 도착 위치는 그 콘솔이 switch의 대상일 때만 실린다.
-  private func consolesScript(for load: StagedLoad, failed: String? = nil) -> String {
-    let records = targetStore.records()
-    let documentId = records.first { $0.target.origin == load.target.origin }?.id
-    let state = consoles.state(records: records, activeOrigin: load.target.origin, arrivalFor: documentId, now: Date())
-    return MobileConsolesBridge.script(state, gatewayOrigin: load.gateway.origin, failed: failed)
-  }
-
-  /// 명부·목록·도착 위치가 바뀌면: 단계 로드 중인 뷰는 문서 시작 스크립트만, 보이는 문서는 지금 바로.
-  /// `failed`(개정 r6)는 이번에 보내는 이벤트 detail에만 실린다 — 문서 시작 전역과 다음 문서에는 가지 않는다.
-  private func republishConsoles(failed: String? = nil) {
-    if let staged = staging { installUserScripts(staged) }
-    if let view = activeView, let load = activeLoad, load.view === view {
-      installUserScripts(load)
-      view.evaluateJavaScript(consolesScript(for: load, failed: failed), completionHandler: nil)
+  private func runOsDeepLinkSync(on gw: AppGateway, rawLink: String) {
+    let result: AppControlHandler.AddResult
+    if let ctrl = gw.control {
+      result = ctrl.addAccessLink(rawLink)
+    } else {
+      result = .failed(reason: "unreachable", retryAfterSeconds: nil)
+    }
+    // addAccessLink는 성공 시 반환 전에 onServersChanged(-> main republishServers)를 먼저 예약한다.
+    // main 큐 FIFO 순서에 따라 결과 이벤트는 목록 갱신 뒤에 도착한다.
+    main { [weak self] in
+      guard let self, !self.detached else { return }
+      if let immediate = self.linkResults.submit(result) {
+        self.dispatchLinkResultEvent(immediate)
+      }
     }
   }
 
-  /// 페이지의 roster 요청. 대상별 최소 간격·동시 2개는 허브와 큐가 지킨다. 바뀐 결과만 다시 알린다.
-  private func refreshRosters() {
-    let due = consoles.claimDue(records: targetStore.records(), activeOrigin: activeTarget?.origin, now: Date())
-    for record in due {
-      rosterQueue.addOperation { [weak self] in
-        guard let self else { return }
-        let outcome = self.connection.readRoster(record.target)
-        self.main {
-          guard !self.detached else { return }
-          guard self.targetStore.find(id: record.id) != nil else { self.consoles.forget(record.id); return }
-          if self.consoles.record(record.id, outcome, now: Date()) { self.republishConsoles() }
+  // MARK: - Expo module surface
+
+  public func completeScan(_ requestId: String, _ accessLink: String?) {
+    gateway?.control?.completeScan(requestId: requestId, accessLink: accessLink)
+  }
+
+  public func getLocale() -> String? {
+    localeTag
+  }
+
+  public func retry() {
+    main {
+      guard !self.detached, let gw = self.gateway else { return }
+      guard let view = self.webView else {
+        self.mountWebView(gateway: gw, recovered: false)
+        return
+      }
+      guard let url = URL(string: gw.consoleUrl) else { return }
+      // 같은 웹뷰 재적재 직전: 직렬 storageQueue에서 앞선 쓰기를 모두 반영한 최신 스크립트를 만든 뒤 load한다.
+      let origin = gw.origin
+      let sync = self.storageScriptSync
+      self.storageQueue.async { [weak self, weak view] in
+        let storageScript = sync.scriptForReload(origin: origin)
+        DispatchQueue.main.async {
+          guard let self, !self.detached, let view, self.webView === view, self.gateway === gw else { return }
+          self.installUserScripts(on: view.configuration.userContentController, gateway: gw, storageScript: storageScript)
+          view.load(URLRequest(url: url))
         }
       }
     }
   }
 
-  private func receiveSwitch(console: String, commodore: String, commander: String?, scrollTop: Double?) {
-    // 진행 중인 시도가 있으면 무시한다: 활성·스테이징 상태와 도착 위치를 건드리지 않는다.
-    switch consoles.decide(consoleId: console, records: targetStore.records(), activeOrigin: activeTarget?.origin, attemptInFlight: attemptInFlight) {
-    case .ignore:
-      return
-    case .openSheet(let record):
-      // 페어링이 끊긴 콘솔로는 넘어가지 않는다. RN 콘솔 시트가 재페어링 경로를 보인다.
-      emitPayload(["type": "consoles", "origin": record.target.origin, "code": "remote_host_not_paired"])
-    case .connect(let record):
-      consoles.setArrival(targetId: record.id, MobileConsoleArrival(commodore: commodore, commander: commander, scrollTop: scrollTop), now: Date())
-      // TTL은 단계 로드가 끝나지 않을 때의 안전장치다.
-      DispatchQueue.main.asyncAfter(deadline: .now() + MobileConsolesHub.arrivalTtl + 0.5) { [weak self] in
-        guard let self, !self.detached else { return }
-        if self.consoles.expireArrival(now: Date()) { self.republishConsoles() }
+  public func resume() {
+    main {
+      if self.webViewRevealed {
+        self.dispatchLifecycleEvent(type: "resume")
+        self.emitPayload(["type": "connected"])
       }
-      invalidLinkPending = false
-      connect(record.target, seamless: true)
     }
   }
 
-  /// 시도 실패를 알린다. 페이지가 시작한 전환이 보이는 콘솔 위에서 실패하면 오류 화면 대신 switch-failed —
-  /// 활성 콘솔·게이트웨이·뷰는 그대로다. 실패한 대상의 상태는 네이티브 캐시에 남긴다(개정 r2).
-  private func reportAttemptFailure(_ id: Int64, code: String, candidateLabel: String?, origin: String?, retryAfter: Int?) {
-    let targetId = origin.flatMap { origin in
-      origin == activeTarget?.origin ? nil : targetStore.records().first { $0.target.origin == origin }?.id
-    }
-    let seamless = seamlessAttemptId == id
-    if seamless { seamlessAttemptId = nil }
-    let (report, changed) = consoles.attemptFailed(targetId: targetId, code: code, seamless: seamless, activeVisible: activeView != nil)
-    if report == .switchFailed {
-      var payload: [String: Any] = ["type": "switch-failed", "code": code, "active": true]
-      if let candidateLabel { payload["label"] = candidateLabel }
-      if let origin { payload["origin"] = origin }
-      emitPayload(payload)
-      // 상태가 바뀌지 않았어도 반드시 한 번 다시 알린다(개정 r6). 페이지는 이 id의 "여는 중"을 바로 푼다.
-      republishConsoles(failed: targetId)
-      return
-    }
-    if changed { republishConsoles() }
-    emit("error", code: code, label: activeTarget?.label ?? candidateLabel, origin: origin, retryAfterSeconds: retryAfter)
-  }
-
-  private func refreshAppearance() {
-    republishAppearance()
-    emitPayload(["type": "appearance", "colorMode": appearance.colorMode.rawValue, "fontScale": appearance.fontScale.rawValue])
-  }
-
-  private func onAppearanceMessage(_ message: AppearanceMessage) {
-    switch message {
-    case .set(let next):
-      if next != appearance {
-        appearance = next
-        appearanceStore.save(next)
+  /// 규격 4.2절: window.__fleetMobileBack(), 300ms 안의 true만 인정.
+  public func navigateBack(done: @escaping (Bool) -> Void) {
+    main {
+      guard let view = self.webView else { done(false); return }
+      let settled = Atomic(false)
+      let finish: (Bool) -> Void = { consumed in
+        guard settled.compareAndSet(expected: false, new: true) else { return }
+        done(consumed)
       }
-      // 값이 같아도 확정을 보낸다 — 페이지는 낙관적으로 먼저 칠하고 이 응답을 기다린다.
-      refreshAppearance()
-    case .chrome(let top, let bottom):
-      emitPayload(["type": "chrome", "top": top, "bottom": bottom])
-    case .edge:
-      enterEdgeToEdge()
-    case .consoles:
-      emitPayload(["type": "consoles"])
-    case .roster:
-      refreshRosters()
-    case .arrived:
-      if consoles.clearArrival() { republishConsoles() }
-    case .switchConsole(let console, let commodore, let commander, let scrollTop):
-      receiveSwitch(console: console, commodore: commodore, commander: commander, scrollTop: scrollTop)
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Self.backTimeoutMilliseconds)) {
+        finish(false)
+      }
+      view.evaluateJavaScript("typeof window.__fleetMobileBack === \"function\" ? Boolean(window.__fleetMobileBack()) : false") { value, error in
+        if error == nil, let b = value as? Bool {
+          finish(b)
+        } else {
+          finish(false)
+        }
+      }
     }
+  }
+
+  public func getAppearance() -> [String: Any] {
+    ["colorMode": appearance.colorMode.rawValue, "fontScale": appearance.fontScale.rawValue]
+  }
+
+  public func setNavigationBarStyle(_ dark: Bool) {}
+
+  // MARK: - URL & color helpers
+
+  private func isLocalOrigin(_ url: URL, _ gw: AppGateway) -> Bool {
+    url.scheme == "https" && url.host == gw.host && (url.port ?? 443) == gw.port && url.user == nil
+  }
+
+  private func isAllowedLocalMainFrame(_ url: URL, _ gw: AppGateway) -> Bool {
+    guard isLocalOrigin(url, gw) else { return false }
+    let path = url.path
+    return path == "/console" || path == "/console/" || path.hasPrefix("/console/")
+  }
+
+  private func isAllowedExternalWeb(_ url: URL, gateway gw: AppGateway) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), (scheme == "https" || scheme == "http"),
+          let host = url.host, !host.isEmpty, url.user == nil else { return false }
+    if isLocalOrigin(url, gw) { return false }
+    let port = url.port ?? (scheme == "https" ? 443 : 80)
+    for target in targetStore.list() {
+      if scheme == "https",
+         host.caseInsensitiveCompare(target.hostname) == .orderedSame,
+         port == target.port {
+        return false
+      }
+    }
+    return true
+  }
+
+  private func delegateExternally(_ url: URL) {
+    main { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
+  }
+
+  private func emitInsets(_ chrome: UIEdgeInsets) {
+    emitPayload([
+      "type": "insets",
+      "insetTop": Double(chrome.top),
+      "insetRight": Double(chrome.right),
+      "insetBottom": Double(chrome.bottom),
+      "insetLeft": Double(chrome.left),
+    ])
   }
 
   private func emitPayload(_ payload: [String: Any]) {
     main { self.onFleetEvent(payload) }
   }
 
-  // MARK: - readiness JS
-
-  private func readinessScript(_ staged: StagedLoad) -> String {
-    ReadinessScript.source(nonce: staged.readinessNonce, handler: Self.readinessObject)
-  }
-
-  // MARK: - commit / fail
-
-  private func commitStaged(_ staged: StagedLoad) {
-    guard staging === staged, isCurrent(staged.attemptId) else { return }
-    attemptInFlight = false
-    FleetLog.stage("commit")
-    guard targetStore.upsert(staged.target) else { failStaged(staged, "remote_target_persist_failed"); return }
-    // 사람이 바꾼 이름은 upsert가 지킨다. 화면과 페이지에도 저장된 이름이 가게 한다.
-    if let stored = targetStore.find(staged.target.origin), stored.label != staged.target.label { staged.target = staged.target.relabeled(stored.label) }
-    let previousView = activeView
-    let previousGateway = activeGateway
-    activeTarget = staged.target
-    activeGateway = staged.gateway
-    activeView = staged.view
-    activeLoad = staged
-    staging = nil
-    // 도착 위치는 이 단계 로드 문서에서 한 번만 쓰인다(개정 r1): 문서 시작 스크립트를 arrival=null로 바꾸고
-    // 최신 상태를 한 번 더 보낸다. 이후 같은 뷰의 다른 문서·재적재에는 도착 위치가 가지 않는다.
-    seamlessAttemptId = nil
-    consoles.clearArrival()
-    if let record = targetStore.records().first(where: { $0.target.origin == staged.target.origin }) { consoles.recordConnected(record.id) }
-    // 새 문서는 아직 opt-in하지 않았다. 보이기 전에 패딩으로 되돌리고 능력을 다시 알린다.
-    leaveEdgeToEdge()
-    republishAppearance()
-    republishConsoles()
-    // 단계 로드 문서의 첫 roster 요청은 readiness 전이라 게이트에 버려질 수 있다(개정 r4) — 셸이 먼저 읽는다.
-    refreshRosters()
-    // 이미 그려진 문서를 앞으로 올린다. 이전 뷰 제거는 그다음, 지금 순서 그대로.
-    staged.view.alpha = 1
-    staged.view.isUserInteractionEnabled = true
-    staged.view.accessibilityElementsHidden = false
-    bringSubviewToFront(staged.view)
-    layoutWebViews()
-    if let previousView, previousView !== staged.view { previousView.removeFromSuperview(); previousView.destroySafely() }
-    if previousGateway !== staged.gateway { previousGateway?.close() }
-    emit("connected", label: staged.target.label, origin: staged.target.origin)
-  }
-
-  private func failStaged(_ staged: StagedLoad, _ code: String) {
-    guard staging === staged, isCurrent(staged.attemptId) else { return }
-    attemptInFlight = false
-    FleetLog.failed("staged-webview", code)
-    staging = nil
-    staged.view.removeFromSuperview()
-    staged.view.destroySafely()
-    staged.gateway.close()
-    worker.async { try? self.cookies.restore(staged.target.origin, staged.target.port, staged.cookieSnapshot) }
-    reportAttemptFailure(staged.attemptId, code: code, candidateLabel: staged.target.label, origin: staged.target.origin, retryAfter: nil)
-  }
-
-  private func failIfCurrent(_ id: Int64, _ code: String, _ candidateLabel: String?, _ candidateOrigin: String?, _ retryAfter: Int?) {
-    guard isCurrent(id) else { return }
-    main {
-      guard self.isCurrent(id) else { return }
-      self.attemptInFlight = false
-      self.destroyStaging {
-        if self.isCurrent(id) {
-          self.reportAttemptFailure(id, code: code, candidateLabel: candidateLabel, origin: candidateOrigin, retryAfter: retryAfter)
-        }
-      }
-    }
-  }
-
-  private func failInvalidLink() {
-    let id = attempt.increment()
-    main {
-      guard self.isCurrent(id) else { return }
-      self.invalidLinkPending = true
-      self.attemptInFlight = false
-      self.destroyStaging {
-        if self.isCurrent(id) { self.emit("error", code: "pairing_target_invalid") }
-      }
-    }
-  }
-
-  private func destroyStaging(_ afterRestore: @escaping () -> Void = {}) {
-    guard let doomed = staging else { afterRestore(); return }
-    staging = nil
-    doomed.view.removeFromSuperview()
-    doomed.view.destroySafely()
-    doomed.gateway.close()
-    worker.async {
-      try? self.cookies.restore(doomed.target.origin, doomed.target.port, doomed.cookieSnapshot)
-      self.main { afterRestore() }
-    }
-  }
-
-  // MARK: - helpers
-
-  private func isCurrent(_ id: Int64) -> Bool { !detached && attempt.get() == id }
-
-  /// 이 WebView가 속한 로드 — 스테이징 중이든 이미 커밋됐든. 커밋 이후를 못 찾으면 살아 있는
-  /// 콘솔의 내비게이션과 TLS 챌린지가 전부 거부된다.
-  private func contextFor(_ webView: WKWebView) -> StagedLoad? {
-    if let staging, staging.view === webView { return staging }
-    if let activeLoad, activeLoad.view === webView { return activeLoad }
-    return nil
-  }
-
-  /// 아직 커밋 전인가. 실패 처리(failStaged)는 스테이징에만 의미가 있고, 커밋 뒤에는 무시된다
-  /// — Android에서 staging이 null이 되어 failStaged가 no-op이 되는 것과 같은 동작이다.
-  private func isStaging(_ load: StagedLoad) -> Bool { staging === load }
-
-  private func isAllowedLocalMainFrame(_ url: URL, _ gateway: LoopbackGateway) -> Bool {
-    guard isLocalOrigin(url, gateway), url.user == nil, url.fragment == nil else { return false }
-    let path = url.path
-    return path == "/console" || path == "/console/"
-  }
-
-  private func isLocalOrigin(_ url: URL, _ gateway: LoopbackGateway) -> Bool {
-    url.scheme == "https" && url.host == gateway.host && (url.port ?? 443) == gateway.port && url.user == nil
-  }
-
-  private func sameRemoteOrigin(_ url: URL, _ target: PersistedTarget) -> Bool {
-    guard url.scheme == "https", let host = url.host, host.caseInsensitiveCompare(target.hostname) == .orderedSame else { return false }
-    return (url.port ?? 443) == target.port && url.user == nil
-  }
-
-  /// OS 브라우저로 넘길 수 있는 주소: 원격 콘솔과 로컬 게이트웨이 오리진이 아닌 http(s).
-  private func isForeignWeb(_ url: URL, _ staged: StagedLoad) -> Bool {
-    guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host?.isEmpty == false else { return false }
-    return url.user == nil && !sameRemoteOrigin(url, staged.target) && !isLocalOrigin(url, staged.gateway)
-  }
-
-  private func toLocalUrl(_ url: URL, _ gateway: LoopbackGateway) -> String {
-    var result = gateway.origin
-    let path = url.path.isEmpty ? "/" : url.path
-    result += path
-    if let query = url.query { result += "?" + query }
-    if let fragment = url.fragment { result += "#" + fragment }
-    return result
-  }
-
-  private func delegateExternally(_ url: URL) {
-    DispatchQueue.main.async { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
-  }
-
   private func deviceName() -> String {
-    let name = UIDevice.current.name
-    let trimmed = name.trimmingCharacters(in: .whitespaces)
-    let capped = String(trimmed.prefix(80))
-    return capped.isEmpty ? "iOS device" : capped
+    let trimmed = UIDevice.current.name.trimmingCharacters(in: .whitespaces)
+    return trimmed.isEmpty ? "iOS device" : String(trimmed.prefix(80))
   }
 
-  private func emit(_ type: String, code: String? = nil, label: String? = nil, origin: String? = nil, retryAfterSeconds: Int? = nil, seamless: Bool = false) {
-    main {
-      var payload: [String: Any] = ["type": type, "active": self.activeView != nil]
-      if seamless { payload["seamless"] = true }
-      if let code { payload["code"] = code }
-      if let label { payload["label"] = label }
-      if let origin { payload["origin"] = origin }
-      if let retryAfterSeconds { payload["retryAfterSeconds"] = retryAfterSeconds }
-      self.onFleetEvent(payload)
+  private static func uiColor(hex: String) -> UIColor? {
+    let raw = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+    guard let value = UInt64(raw, radix: 16) else { return nil }
+    if raw.count == 6 {
+      let r = CGFloat((value >> 16) & 0xFF) / 255.0
+      let g = CGFloat((value >> 8) & 0xFF) / 255.0
+      let b = CGFloat(value & 0xFF) / 255.0
+      return UIColor(red: r, green: g, blue: b, alpha: 1.0)
+    } else if raw.count == 8 {
+      let r = CGFloat((value >> 24) & 0xFF) / 255.0
+      let g = CGFloat((value >> 16) & 0xFF) / 255.0
+      let b = CGFloat((value >> 8) & 0xFF) / 255.0
+      let a = CGFloat(value & 0xFF) / 255.0
+      return UIColor(red: r, green: g, blue: b, alpha: a)
     }
+    return nil
   }
 
   private func main(_ block: @escaping () -> Void) {
     if Thread.isMainThread { block() } else { DispatchQueue.main.async(execute: block) }
   }
-}
-
-private extension WKWebView {
-  func destroySafely() {
-    stopLoading()
-    navigationDelegate = nil
-    uiDelegate = nil
-    configuration.userContentController.removeAllScriptMessageHandlers()
-    removeFromSuperview()
-  }
-}
-
-// FleetConsoleView.kt AtomicLong 대응.
-final class AtomicCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value: Int64 = 0
-  @discardableResult func increment() -> Int64 { lock.lock(); defer { lock.unlock() }; value += 1; return value }
-  func get() -> Int64 { lock.lock(); defer { lock.unlock() }; return value }
 }

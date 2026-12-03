@@ -1,0 +1,816 @@
+// @vitest-environment jsdom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { encodeMermaidSource, renderMarkdown } from "@fleet-console/markdown/core";
+import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
+import { bindMarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
+import { createChatFileLinkPorts } from "../features/execution/client/agent/chat-file-links.js";
+
+interface InstalledHydrator {
+  installDiagramHydrator: (root: ParentNode) => void;
+  releaseDiagramHydrator: (root: ParentNode) => void;
+}
+
+type DialogConstructor = typeof HTMLDialogElement;
+type DialogPrototypePatch = HTMLElement & {
+  close?: () => void;
+  showModal?: () => void;
+};
+
+const { renderMock, initializeMock } = vi.hoisted(() => ({
+  renderMock: vi.fn(),
+  initializeMock: vi.fn(),
+}));
+
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: initializeMock,
+    render: renderMock,
+  },
+}));
+
+let lastHydrator: InstalledHydrator | null = null;
+
+async function loadHydrator(): Promise<InstalledHydrator> {
+  lastHydrator?.releaseDiagramHydrator(document.body);
+  vi.resetModules();
+  initializeMock.mockClear();
+  renderMock.mockClear();
+  lastHydrator = (await import("@fleet-console/markdown/mermaid")) as unknown as InstalledHydrator;
+  return lastHydrator;
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 1000): Promise<void> {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+function placeholderHtml(source: string): string {
+  return `<div class="diagram-block" data-mermaid-source="${encodeMermaidSource(source)}" data-diagram-state="pending"></div>`;
+}
+
+async function renderDiagram(svg: string, source = "graph TD; A-->B"): Promise<HTMLElement> {
+  renderMock.mockResolvedValue({ svg });
+  document.body.innerHTML = `<main id="app-shell">${placeholderHtml(source)}</main>`;
+  const { installDiagramHydrator } = await loadHydrator();
+  installDiagramHydrator(document.body);
+  const block = document.querySelector<HTMLElement>(".diagram-block")!;
+  await waitFor(() => block.dataset.diagramState === "rendered");
+  return block;
+}
+
+function dispatchCancelable(element: EventTarget, event: Event): boolean {
+  return element.dispatchEvent(event);
+}
+
+function numberAttr(element: Element, name: string): number {
+  return Number(element.getAttribute(name));
+}
+
+function setElementBox(element: HTMLElement, width: number, height: number): void {
+  Object.defineProperty(element, "clientWidth", { configurable: true, value: width });
+  Object.defineProperty(element, "clientHeight", { configurable: true, value: height });
+  element.getBoundingClientRect = () =>
+    ({
+      bottom: height,
+      height,
+      left: 0,
+      right: width,
+      top: 0,
+      width,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
+}
+
+function pointerEvent(type: string, init: MouseEventInit & { pointerId?: number } = {}): Event {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...init });
+  Object.defineProperty(event, "pointerId", { configurable: true, value: init.pointerId ?? 1 });
+  return event;
+}
+
+function installDialogStub(): () => void {
+  const originalCtor = globalThis.HTMLDialogElement;
+  const prototype = HTMLElement.prototype as DialogPrototypePatch;
+  const originalShowModal = prototype.showModal;
+  const originalClose = prototype.close;
+  class TestDialogElement extends HTMLElement {}
+  Object.defineProperty(globalThis, "HTMLDialogElement", {
+    configurable: true,
+    value: TestDialogElement as unknown as DialogConstructor,
+  });
+  prototype.showModal = function showModal() {
+    this.setAttribute("open", "");
+  };
+  prototype.close = function close() {
+    this.removeAttribute("open");
+  };
+  return () => {
+    Object.defineProperty(globalThis, "HTMLDialogElement", {
+      configurable: true,
+      value: originalCtor,
+    });
+    if (originalShowModal) {
+      prototype.showModal = originalShowModal;
+    } else {
+      delete prototype.showModal;
+    }
+    if (originalClose) {
+      prototype.close = originalClose;
+    } else {
+      delete prototype.close;
+    }
+  };
+}
+
+describe("diagram hydrator security", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    history.replaceState({}, "", "/");
+  });
+
+  afterEach(() => {
+    lastHydrator?.releaseDiagramHydrator(document.body);
+    lastHydrator = null;
+    renderMock.mockReset();
+    initializeMock.mockReset();
+  });
+
+  it("strips <script>, event handlers, and javascript: anchors from rendered SVG", async () => {
+    renderMock.mockResolvedValue({
+      svg: `<svg xmlns="http://www.w3.org/2000/svg"><script>alert('xss')</script><g class="node" onclick="alert('xss')"><a href="javascript:alert('xss')"><text>label</text></a></g></svg>`,
+    });
+    document.body.innerHTML = placeholderHtml("graph TD; A-->B");
+    const { installDiagramHydrator } = await loadHydrator();
+    installDiagramHydrator(document.body);
+    const block = document.querySelector<HTMLElement>(".diagram-block")!;
+    await waitFor(() => block.dataset.diagramState === "rendered");
+
+    expect(block.querySelector("script")).toBeNull();
+    expect(block.outerHTML).not.toMatch(/\sonclick=/i);
+    expect(block.outerHTML).not.toContain("javascript:");
+    expect(block.outerHTML).not.toContain("alert('xss')");
+    const anchor = block.querySelector("a");
+    expect(anchor?.getAttribute("href")).toBeNull();
+    expect(block.querySelector("text")?.textContent).toBe("label");
+  });
+
+  it("strips <foreignObject> and form controls from rendered SVG", async () => {
+    renderMock.mockResolvedValue({
+      svg: `<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><form action="/s/other/api"><button formaction="/s/other/api">go</button><input form="f"></form></foreignObject><form action="/s/other/api"><button>submit</button><input type="submit"></form><text>safe</text></svg>`,
+    });
+    document.body.innerHTML = placeholderHtml("graph TD; A");
+    const { installDiagramHydrator } = await loadHydrator();
+    installDiagramHydrator(document.body);
+    const block = document.querySelector<HTMLElement>(".diagram-block")!;
+    await waitFor(() => block.dataset.diagramState === "rendered");
+
+    expect(block.querySelector("foreignObject, form, button, input, textarea, select, option, optgroup, datalist, output")).toBeNull();
+    expect(block.querySelector("[action], [formaction], [form], [formmethod], [formtarget]")).toBeNull();
+    expect(block.outerHTML).not.toMatch(/<foreignObject/i);
+    expect(block.querySelector("text")?.textContent).toBe("safe");
+  });
+
+  it("disconnects root MutationObserver on releaseDiagramHydrator and allows clean re-install", async () => {
+    renderMock.mockResolvedValue({
+      svg: `<svg xmlns="http://www.w3.org/2000/svg"><text>ok</text></svg>`,
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const { installDiagramHydrator, releaseDiagramHydrator } = await loadHydrator();
+    installDiagramHydrator(host);
+
+    host.innerHTML = placeholderHtml("graph TD; A-->B");
+    await waitFor(() => host.querySelector<HTMLElement>(".diagram-block")?.dataset.diagramState === "rendered");
+    expect(renderMock).toHaveBeenCalledTimes(1);
+
+    releaseDiagramHydrator(host);
+    host.innerHTML = placeholderHtml("graph TD; C-->D");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // 해제 후에는 새 블록이 추가돼도 관찰자가 반응하지 않는다.
+    expect(renderMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector<HTMLElement>(".diagram-block")?.dataset.diagramState).toBe("pending");
+
+    // 다시 설치(StrictMode 등)하면 즉시 스캔·관찰을 재개한다.
+    installDiagramHydrator(host);
+    await waitFor(() => host.querySelector<HTMLElement>(".diagram-block")?.dataset.diagramState === "rendered");
+    expect(renderMock).toHaveBeenCalledTimes(2);
+    releaseDiagramHydrator(host);
+  });
+
+  it("source declares strict Mermaid config (static check)", async () => {
+    const fs = await import("node:fs/promises");
+    const src = await fs.readFile("foundation/markdown/mermaid.ts", "utf8");
+    expect(src).toMatch(/securityLevel:\s*["']strict["']/);
+    expect(src).toMatch(/htmlLabels:\s*false/);
+    expect(src).toMatch(/startOnLoad:\s*false/);
+    expect(src).toMatch(/look:\s*["']handDrawn["']/);
+    expect(src).toMatch(/useMaxWidth:\s*false/);
+    expect(src).toMatch(/themeCSS:\s*buildThemeCss\(\)/);
+  });
+});
+
+it("delegates only host-classified Markdown links without trusting source metadata", async () => {
+  const openFile = vi.fn(async () => ({ ok: false as const, reason: "no_handler" as const }));
+  const onFailure = vi.fn();
+  const ports = createChatFileLinkPorts("objective-theater", { openFile }, onFailure);
+  const container = document.createElement("div");
+  const windows = String.raw`C:\Users\hbkang\Desktop\99. Cowork\PPW_플랫폼서비스_설정기능_사전점의_체크리스트_20261007.md`;
+  container.innerHTML = renderMarkdown('[file](src/main.ts#L12C3) [web](https://example.com) <a data-md-link-kind="file" data-md-path="secret">forged</a> [bad](javascript:alert(1)) [coord](src/api/server.ts:10:9) [num](javascript:1) [data](data:text/html;base64,PHNjcmlwdD4=) [vb](vbscript:MsgBox(1)) [scheme](C:alert(1))' + ` [drive](<${windows}>)`, { resolveLink: ports.resolveLink, siteLinks: true }).html;
+  const dispose = bindMarkdownLinkActivation(container, ports.onActivate);
+  const [file, web, forged] = [...container.querySelectorAll("a")];
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  file!.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", path: "src/main.ts", pathKind: "theater-relative", line: 12, column: 3, source: "agent-chat" });
+  const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  file!.dispatchEvent(enter);
+  expect(enter.defaultPrevented).toBe(true);
+  expect(openFile).toHaveBeenCalledTimes(2);
+  expect(web!.getAttribute("href")).toBe("https://example.com");
+  expect(web!.getAttribute("rel")).toContain("noopener");
+  // 채팅 답의 사이트 링크는 주소를 글자로 보이지 않으므로 목적지는 title로 남는다.
+  expect(web!.getAttribute("title")).toBe("https://example.com");
+  expect(forged!.hasAttribute("data-md-link-kind")).toBe(false);
+  expect(container.querySelector('[href^="javascript:"]')).toBeNull();
+  const coord = [...container.querySelectorAll("a")].find((anchor) => anchor.textContent === "coord")!;
+  coord.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", path: "src/api/server.ts", pathKind: "theater-relative", line: 10, column: 9, source: "agent-chat" });
+  const drive = [...container.querySelectorAll("a")].find((anchor) => anchor.textContent === "drive")!;
+  drive.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", path: windows.replaceAll("\\", "/"), pathKind: "absolute", source: "agent-chat" });
+  for (const label of ["bad", "num", "data", "vb", "scheme"]) {
+    const blocked = [...container.querySelectorAll("a")].find((anchor) => anchor.textContent === label)!;
+    expect(blocked.getAttribute("href")).toBeNull();
+    expect(blocked.hasAttribute("data-md-link-kind")).toBe(false);
+  }
+  await Promise.resolve();
+  expect(onFailure).toHaveBeenLastCalledWith("unsupported");
+  openFile.mockRejectedValueOnce(new Error("transport unavailable"));
+  drive.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  await waitFor(() => onFailure.mock.calls.at(-1)?.[0] === "failed");
+  dispose();
+  const after = new MouseEvent("click", { bubbles: true, cancelable: true });
+  file!.dispatchEvent(after);
+  expect(after.defaultPrevented).toBe(false);
+  expect(renderMarkdown("[file](src/main.ts)").html).not.toContain("data-md-link-kind");
+  expect(renderMarkdown("[coord](server.ts:10)").html).not.toContain('href="server.ts:10"');
+  const unclassified = document.createElement("div");
+  unclassified.innerHTML = renderMarkdown(`[drive](<${windows}>)`).html;
+  expect(unclassified.querySelector("a")?.hasAttribute("href")).toBe(false);
+  await Promise.resolve();
+});
+
+// 공유 렌더러는 문서 밖으로 새는 <style> 요소·style 속성을 뺀다 — 래퍼 안에 있어도 전역에 적용되므로
+// 표면별 후처리(a/img 전용)로 막을 수 없다. 자리표시자·하이라이트는 class·data 속성만 쓰므로 남는다.
+it("strips document-escaping <style> elements and style attributes from shared output", () => {
+  const container = document.createElement("div");
+  container.innerHTML = renderMarkdown('<style>body{background:red !important}</style>\n\n<div style="position:fixed;inset:0">overlay</div>\n\n```js\nconst answer = 1;\n```\n\n```mermaid\ngraph TD; A-->B\n```').html;
+  expect(container.innerHTML.toLowerCase()).not.toContain("<style");
+  expect(container.innerHTML).not.toContain("style=");
+  expect(container.querySelector(".diagram-block")?.getAttribute("data-mermaid-source")).toBeTruthy();
+  expect(container.querySelector("pre code.hljs")).not.toBeNull();
+});
+
+// 에이전트 원시 HTML의 폼·버튼·입력 컨트롤이 같은 출처 `/s/<id>/` 경로로 POST·제출을 일으키지 않게 차단하되,
+// 코드 블록 복사 단추, GFM 작업 목록의 읽기 전용 체크 상자, OpenUI 답 단추는 그대로 유지한다.
+it("strips raw HTML forms, buttons, inputs, and form attributes while preserving copy buttons, GFM task checkboxes, and OpenUI reply buttons", async () => {
+  const container = document.createElement("div");
+  const markdown = [
+    '<form action="/s/other/api/v1/agent/sessions" method="post"><button type="submit">Send</button><input name="x" value="1"></form>',
+    '<button formaction="/s/other/api/v1/quit" formmethod="post" formtarget="_top" form="f">Spoof</button>',
+    '<button class="copy-code" type="button" data-action="copy-code">Forged Copy</button>',
+    '<input form="f" type="submit" value="Go"><input form="f" value="Text"><input type="image" formaction="/s/other/api">',
+    '<input type="checkbox" form="f" formaction="/s/other/api" name="k" value="v">',
+    '<ul><li><input type="checkbox" form="f" name="k" value="v"> raw li checkbox</li></ul>',
+    '<textarea form="f">body</textarea><select form="f"><optgroup label="g"><option>a</option></optgroup></select><datalist id="d"><option>b</option></datalist><output form="f">out</output>',
+    '<a href="https://example.com" action="/s/other" formaction="/s/other" form="f" formmethod="post" formtarget="_self">link</a>',
+    "",
+    "- [ ] open task",
+    "- [x] done task",
+    "",
+    "- [ ] loose task",
+    "",
+    "- [x] loose done",
+    "",
+    "```ts",
+    "const safe = 1;",
+    "```",
+    "",
+    "```openui-lang",
+    'root = Card("다음", [Button("요약 요청", @ToAssistant("요약해 주세요"))])',
+    "```",
+  ].join("\n");
+  container.innerHTML = renderMarkdown(markdown, { openui: true }).html;
+
+  // 원시 HTML 폼·입력·위조 버튼 및 폼 속성은 0건이어야 한다.
+  expect(container.querySelectorAll("form, textarea, select, option, optgroup, datalist, output")).toHaveLength(0);
+  expect(container.querySelectorAll("[action], [formaction], [form], [formmethod], [formtarget]")).toHaveLength(0);
+
+  // 장식이 만든 코드 블록 복사 단추(`pre.code-block > .code-block-toolbar > button.copy-code`)만 남고 원시 위조 버튼은 0건이다.
+  const preHydrateButtons = [...container.querySelectorAll<HTMLButtonElement>("button")];
+  expect(preHydrateButtons).toHaveLength(2);
+  for (const button of preHydrateButtons) {
+    expect(button.classList.contains("copy-code")).toBe(true);
+    expect(button.dataset.action).toBe("copy-code");
+    expect(button.textContent).toBe("Copy");
+    expect(button.closest("pre.code-block > .code-block-toolbar")).not.toBeNull();
+  }
+  expect(container.querySelectorAll("button:not(.copy-code)")).toHaveLength(0);
+
+  // `<input>`은 목록 항목 안의 disabled checkbox만 남는다(비-체크박스·목록 밖 raw checkbox 0건, 위험 속성 제거).
+  const inputs = [...container.querySelectorAll<HTMLInputElement>("input")];
+  expect(inputs).toHaveLength(5);
+  for (const input of inputs) {
+    expect(input.type).toBe("checkbox");
+    expect(input.disabled).toBe(true);
+    expect(input.closest("li")).not.toBeNull();
+    expect(input.hasAttribute("name")).toBe(false);
+    expect(input.hasAttribute("value")).toBe(false);
+  }
+  expect(inputs.map((box) => box.checked)).toEqual([false, false, true, false, true]);
+
+  // OpenUI 답 단추는 하이드레이터(React)가 소유 칸에 그대로 그린다.
+  document.body.append(container);
+  const { installOpenUIHydrator, releaseOpenUIHydrator } = await import("@fleet-console/markdown/openui");
+  try {
+    installOpenUIHydrator(container, undefined, vi.fn());
+    const block = container.querySelector<HTMLElement>(".openui-block")!;
+    await waitFor(() => block.dataset.openuiState === "rendered" && block.querySelector("button.openui-button") !== null, 5000);
+    const replyButton = block.querySelector<HTMLButtonElement>("[data-openui-owned] button.openui-button")!;
+    expect(replyButton.textContent).toBe("요약 요청");
+    expect(replyButton.disabled).toBe(false);
+  } finally {
+    releaseOpenUIHydrator(container);
+    container.remove();
+  }
+});
+
+// 계약 v0.49 §7 규칙 6 심층 방어: 마크다운의 `href`/`src`/`srcset`가 앱 출처 중계(`/s/…`)·제어(`/_multi/…`) 경로를
+// 가리키면 속성을 제거하되, 외부 http(s) URL(경로가 `/s/`·`/_multi/`라도 외부 출처)과 정상 파일 링크·앵커는 유지한다.
+it("strips app-origin /s/ and /_multi/ relay/control paths from Markdown href/src/srcset while preserving external URLs and normal links", () => {
+  const openFile = vi.fn(async () => ({ ok: false as const, reason: "no_handler" as const }));
+  const ports = createChatFileLinkPorts("objective-theater", { openFile }, vi.fn());
+  const appOrigin = window.location.origin;
+
+  const blockedInputs = [
+    "[relay-a](/s/home/api/v1/status)",
+    "[relay-upper](/S/srv-b/api/v1/status)",
+    "[multi-a](/_multi/diagnostics)",
+    "[dot-escape](/console/../s/srv-b/api/v1/status)",
+    "[parent-escape](../s/srv-b/api/v1/status)",
+    "[encoded-s](/%73/home/api/v1/status)",
+    "[encoded-multi](/%5fmulti/diagnostics)",
+    `[same-origin-s](${appOrigin}/s/home/api/v1/status)`,
+    `[same-origin-multi](${appOrigin}/_multi/diagnostics)`,
+    '<a href="/s/home/api/v1/status" target="_blank" rel="noopener">raw-relay</a>',
+    '<a href="\\s\\home\\api\\v1\\status">backslash-relay</a>',
+    "![img-relay](/s/srv-b/api/v1/objectives/attachment/file?id=1)",
+    "![img-multi](/_multi/diagnostics)",
+    `<img alt="img-origin" src="${appOrigin}/s/home/api/v1/objectives/attachment/file?id=2">`,
+    '<img alt="img-srcset" srcset="/s/srv-b/api/v1/a 1x, https://example.com/ok.png 2x">',
+  ].join("\n\n");
+
+  const blockedContainer = document.createElement("div");
+  blockedContainer.innerHTML = renderMarkdown(blockedInputs, { resolveLink: ports.resolveLink, siteLinks: true }).html;
+  for (const anchor of blockedContainer.querySelectorAll("a")) {
+    expect(anchor.getAttribute("href"), `anchor ${anchor.textContent} must have href stripped`).toBeNull();
+    expect(anchor.getAttribute("target")).toBeNull();
+    expect(anchor.hasAttribute("data-md-link-kind")).toBe(false);
+  }
+  const blockedImgs = [...blockedContainer.querySelectorAll("img")];
+  expect(blockedImgs).toHaveLength(4);
+  for (const img of blockedImgs) {
+    expect(img.getAttribute("src"), `img ${img.getAttribute("alt")} must have src stripped`).toBeNull();
+    expect(img.getAttribute("srcset"), `img ${img.getAttribute("alt")} must have srcset stripped`).toBeNull();
+  }
+
+  // resolveLink 없이 루트(`/`) 기준에서 나가는 bare 상대 경로(`s/home/…`, `_multi/…`)도 2차 통과에서 차단한다.
+  history.replaceState({}, "", "/");
+  const bareContainer = document.createElement("div");
+  bareContainer.innerHTML = renderMarkdown('[bare-s](s/home/api/v1/status) ![bare-img](_multi/diagnostics)').html;
+  expect(bareContainer.querySelector("a")?.getAttribute("href")).toBeNull();
+  expect(bareContainer.querySelector("img")?.getAttribute("src")).toBeNull();
+
+  // 통과: 외부 출처의 `/s/`·`/_multi/` 링크·이미지, 앵커, 호스트 분류 파일 링크(`src/…`, `s/…`, `/Users/…`).
+  const allowedInputs = [
+    "[ext-s](https://example.com/s/docs)",
+    "[ext-multi](https://example.com/_multi/info)",
+    "![ext-img](https://example.com/s/photo.png)",
+    "[sec](#overview)",
+    "[repo-file](src/main.ts#L12C3)",
+    "[sub-file](s/main.ts)",
+    "[abs-file](/Users/alice/workspace/main.ts)",
+  ].join("\n\n");
+
+  const allowedContainer = document.createElement("div");
+  allowedContainer.innerHTML = renderMarkdown(allowedInputs, { resolveLink: ports.resolveLink, siteLinks: true }).html;
+  const byText = (label: string) => [...allowedContainer.querySelectorAll("a")].find((a) => a.textContent?.includes(label));
+  expect(byText("ext-s")?.getAttribute("href")).toBe("https://example.com/s/docs");
+  expect(byText("ext-multi")?.getAttribute("href")).toBe("https://example.com/_multi/info");
+  expect(byText("sec")?.getAttribute("href")).toBe("#overview");
+  expect(byText("repo-file")?.getAttribute("data-md-link-kind")).toBe("file");
+  expect(byText("sub-file")?.getAttribute("data-md-link-kind")).toBe("file");
+  expect(byText("abs-file")?.getAttribute("data-md-link-kind")).toBe("file");
+  expect(allowedContainer.querySelector("img")?.getAttribute("src")).toBe("https://example.com/s/photo.png");
+});
+
+// OpenUI — 사령관·지휘관 말풍선의 생성형 UI는 원문을 HTML로 해석하지 않는다. 화이트리스트 컴포넌트만 고정 태그로 그리고,
+// 틀린 요소만 빼고 나머지를 그리며, 그릴 것이 남지 않은 확정 블록은 원문 코드 없이 숨긴다. 답·열기 단추는 사람의 클릭으로만 전송·열기 포트에 닿는다.
+describe("openui hydrator containment", () => {
+  const ALLOWED_TAGS = new Set(["DIV", "SECTION", "P", "SPAN", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "svg", "path"]);
+  const ALLOWED_ATTRIBUTES = new Set(["class", "role", "aria-label", "aria-busy", "aria-hidden", "data-openui-owned", "viewBox", "preserveAspectRatio", "d", "fill", "vector-effect", "focusable"]);
+  const containers = new Set<HTMLElement>();
+
+  afterEach(async () => {
+    const { releaseOpenUIHydrator } = await import("@fleet-console/markdown/openui");
+    for (const container of containers) {
+      releaseOpenUIHydrator(container);
+      container.remove();
+    }
+    containers.clear();
+    await Promise.resolve();
+  });
+
+  async function hydrated(markdown: string, options: { readonly streaming?: boolean; readonly reply?: (text: string) => void; readonly open?: OpenUIOpenPort; readonly draft?: (text: string) => void } = {}): Promise<HTMLElement[]> {
+    const container = document.createElement("div");
+    container.innerHTML = renderMarkdown(markdown, { openui: true, ...(options.streaming ? { deferUnclosedMermaid: true } : {}) }).html;
+    document.body.append(container);
+    containers.add(container);
+    const { installOpenUIHydrator } = await import("@fleet-console/markdown/openui");
+    installOpenUIHydrator(container, undefined, options.reply, options.open, options.draft);
+    const blocks = [...container.querySelectorAll<HTMLElement>(".openui-block")];
+    await waitFor(() => blocks.every((block) => block.dataset.openuiState === "hidden" || (block.dataset.openuiState === "rendered" && block.querySelector("section.openui") !== null)), 5000);
+    return blocks;
+  }
+
+  it("draws only whitelisted elements and keeps hostile strings as text", async () => {
+    const [block, staticBlock] = await hydrated([
+      "```openui-lang",
+      'root = Card("<img src=x onerror=alert(1)>", [kpi, steps, bars, tbl, facts, note, prog])',
+      'kpi = Stats([Stat("<script>alert(1)</script>", "javascript:alert(1)", null, "bad")])',
+      'steps = Steps([Step("<a href=javascript:alert(1)>x</a>", "blocked", "<svg onload=alert(1)>")])',
+      'bars = Bars(["<b>bold</b>"], [1e308], "<svg onload=alert(1)>")',
+      'tbl = Table(["<iframe src=//evil.example>"], [["<style>body{}</style>"]])',
+      'facts = Facts([Fact("<img src=x>", "<script>alert(2)</script>", "good")])',
+      'note = Callout("<a href=javascript:alert(2)>x</a>", "warn")',
+      'prog = Progress("<b>p</b>", 3, 5, "<iframe src=//evil.example>")',
+      "```",
+      "",
+      "```openui-lang",
+      'root = Card("정적", [timeline, compare, tags, sparks])',
+      'timeline = Timeline([Moment("<img src=x>", "<script>x</script>", "done", "<svg onload=x>")])',
+      'compare = Compare("<img src=x>", "<script>x</script>", [Delta("<b>x</b>", "<iframe>", "<svg onload=x>", "good")])',
+      'tags = Tags([Tag("<script>x</script>", "bad")])',
+      'sparks = Sparklines([Sparkline("<b>x</b>", [1, -1e15, 3], "<svg>")])',
+      "```",
+    ].join("\n"));
+
+    expect(block!.dataset.openuiState).toBe("rendered");
+    const view = block!.querySelector("[data-openui-owned]")!;
+    expect(staticBlock!.dataset.openuiState).toBe("rendered");
+    for (const element of [...view.querySelectorAll("*"), ...staticBlock!.querySelectorAll("[data-openui-owned] *")]) {
+      expect(ALLOWED_TAGS.has(element.tagName)).toBe(true);
+      for (const attribute of element.attributes) {
+        if (attribute.name === "style") {
+          if (element.className === "openui-content") {
+            // Renderer.Content의 고정 감싸개만 — 모델이 준 style은 통과하지 않는다.
+            expect([...((element as HTMLElement).style)]).toEqual(["opacity", "transition"]);
+            expect((element as HTMLElement).style.opacity).toBe("1");
+          } else {
+            // 막대 폭만 — 계산한 숫자 하나로 쓴다.
+            expect(element.className).toBe("openui-bar-fill");
+            expect(attribute.value).toMatch(/^width: \d+(\.\d+)?%;$/);
+          }
+          continue;
+        }
+        expect(ALLOWED_ATTRIBUTES.has(attribute.name)).toBe(true);
+      }
+    }
+    expect(block!.querySelector("script, img, a, iframe, svg, style, b")).toBeNull();
+    expect(staticBlock!.querySelector("script, img, a, iframe, style, b")).toBeNull();
+    expect(staticBlock!.querySelectorAll("svg")).toHaveLength(1);
+    expect(staticBlock!.querySelector("svg")?.classList.contains("openui-spark")).toBe(true);
+    expect(staticBlock!.querySelector("path")?.getAttribute("d")).toMatch(/^M[\d.]+ [\d.]+( C(-?[\d.]+ ){5}-?[\d.]+)+$/);
+    expect(staticBlock!.querySelector(".openui-moment-label")?.textContent).toBe("<script>x</script>");
+    expect(staticBlock!.querySelector(".openui-delta-value")?.textContent).toBe("<iframe>");
+    expect(staticBlock!.querySelector(".openui-tags .openui-tag")?.firstChild?.textContent).toBe("<script>x</script>");
+    expect(view.querySelector(".openui-title")?.textContent).toBe("<img src=x onerror=alert(1)>");
+    expect(view.querySelector(".openui-stat-label")?.textContent).toBe("<script>alert(1)</script>");
+    expect(view.querySelector(".openui-stat-value")?.lastChild?.textContent).toBe("javascript:alert(1)");
+    expect(view.querySelector("td")?.textContent).toBe("<style>body{}</style>");
+    expect(view.querySelector(".openui-fact-value")?.lastChild?.textContent).toBe("<script>alert(2)</script>");
+    expect(view.querySelector(".openui-callout-text")?.textContent).toBe("<a href=javascript:alert(2)>x</a>");
+    expect(view.querySelector(".openui-progress-note")?.textContent).toBe("<iframe src=//evil.example>");
+  });
+
+  it("draws the valid parts and hides blocks with nothing left to draw", async () => {
+    const blocks = await hydrated([
+      "```openui-lang",
+      'root = Card("x", [Html("<script>alert(1)</script>")])',
+      "```",
+      "",
+      ...[
+        'root = Card("x", [Moment("14:02", "x")])',
+        'root = Card("x", [Sparklines([Sparkline("x", [1])])])',
+        'root = Card("x", [Callout("남는다"), Button("X", @Run("anything")), Tags([Tag("a"), Tag(1)])])',
+      ].flatMap((source) => ["```openui-lang", source, "```", ""]),
+      "```openui-lang",
+      'root = Card("x", [kpi])',
+      'kpi = Stats([Stat("목표", "3"), Stat("결정", ',
+    ].join("\n"));
+
+    expect(blocks.map((block) => block.dataset.openuiState)).toEqual(["hidden", "hidden", "hidden", "rendered", "rendered"]);
+    for (const block of blocks.slice(0, 3)) {
+      expect(block.querySelector("[data-openui-owned]")).toBeNull();
+      expect(block.textContent).not.toContain("Drawing");
+    }
+    expect(blocks[0]!.querySelector("script")).toBeNull();
+    // 틀린 단추·태그만 빠지고 형제는 남는다. 잘린 마지막 Stat 도 그것만 빠진다. 원문은 어느 블록에서도 보이지 않는다.
+    expect(blocks[3]!.querySelector(".openui-callout-text")?.textContent).toBe("남는다");
+    expect(blocks[3]!.querySelector("[data-openui-owned] button")).toBeNull();
+    expect([...blocks[3]!.querySelectorAll(".openui-tags .openui-tag")].map((tag) => tag.textContent)).toEqual(["a"]);
+    expect([...blocks[4]!.querySelectorAll(".openui-stat-label")].map((label) => label.textContent)).toEqual(["목표"]);
+    // 다음 턴 되먹임은 같은 정제 판정으로 무엇이 왜 빠졌는지 모델용 메모로 만든다. 화면에는 그리지 않는다.
+    const { openUIFeedbackNote } = await import("@fleet-console/openui/feedback");
+    const note = openUIFeedbackNote(["```openui-lang", 'root = Card("x", [Callout("남는다"), Button("X", @Run("anything"))])', "```"].join("\n"));
+    expect(note).toContain("block 1 · Button");
+    expect(openUIFeedbackNote(["```openui-lang", 'root = Card("x", [Callout("남는다")])', "```"].join("\n"))).toBeNull();
+    // 켜지 않은 대화(구성원·일반 채팅)에서는 자리표시자조차 생기지 않는다.
+    expect(renderMarkdown("```openui-lang\nroot = Card(\"x\", [])\n```").html).not.toContain("openui-block");
+  });
+
+  // 답 전송은 사람의 클릭으로만 일어나야 한다 — 그리기·스크립트 click·흐르는 중 블록은 포트에 닿지 않는다.
+  // jsdom은 사람의 클릭(isTrusted)을 만들 수 없으므로 1회 전송·중복 방지 양성 경로는 실앱 검증이 맡는다.
+  // 은퇴한 선택지(Choices)는 옛 기록에서도 전송 경로가 되지 않는다 — 카드와 형제는 그리되 선택지 단추는 없다.
+  it("lets answer buttons reach the reply port only through a person's click on a finished block", async () => {
+    const reply = vi.fn();
+    const choices = 'c = Choices([Choice("A · 시안", "A로 가 주세요", "이유", "결과"), Choice("<b>B</b>", "<img src=x onerror=alert(1)>")])';
+    const [finished] = await hydrated(["```openui-lang", 'root = Card("다음", [c, Button("요약 요청", @ToAssistant("요약해 주세요")), Button("<b>B</b>", @ToAssistant("<img src=x onerror=alert(1)>"))])', choices, "```"].join("\n"), { reply });
+
+    expect(finished!.dataset.openuiState).toBe("rendered");
+    expect(finished!.querySelector(".openui-title")?.textContent).toBe("다음");
+    const owned = finished!.querySelector("[data-openui-owned]")!;
+    expect(owned.textContent).not.toContain("A · 시안");
+    const buttons = [...owned.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.map((button) => [button.textContent, button.title, button.disabled])).toEqual([
+      ["요약 요청", "요약해 주세요", false],
+      ["<b>B</b>", "<img src=x onerror=alert(1)>", false],
+    ]);
+    expect(finished!.querySelector("b, img")).toBeNull();
+    buttons[0]!.click();
+    buttons[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(reply).not.toHaveBeenCalled();
+
+    // 입력창이 없는 자리(포트 없음)는 정적 칩, 흐르는 중인 블록은 잠긴다.
+    const ask = 'root = Card("다음", [Button("요약 요청", @ToAssistant("요약해 주세요"))])';
+    const [readOnly] = await hydrated(["```openui-lang", ask, "```"].join("\n"));
+    expect([...readOnly!.querySelectorAll("button.openui-button")].every((button) => button.getAttribute("aria-disabled") === "true")).toBe(true);
+    const [streaming] = await hydrated(["```openui-lang", ask, 'x = Tag("a")'].join("\n"), { streaming: true, reply });
+    expect(streaming!.getAttribute("data-openui-final")).toBe("0");
+    expect([...streaming!.querySelectorAll<HTMLButtonElement>("button.openui-button")].every((button) => button.disabled)).toBe(true);
+
+    const refused = await hydrated([
+      ["```openui-lang", 'root = Card("x", [Button("명령", @ToAssistant("/clear"))])', "```"].join("\n"),
+      ["```openui-lang", 'root = Card("x", [Button("멘션", @ToAssistant("확인 @누군가"))])', "```"].join("\n"),
+      ["```openui-lang", `root = Card("x", [Button("긴 답", @ToAssistant("${"가".repeat(201)}"))])`, "```"].join("\n"),
+    ].join("\n\n"));
+    const [hidden] = await hydrated(['```openui-lang', 'root = Card("x", [Button("요약", @ToAssistant("요약해 주세요", "숨은 문맥"))])', '```'].join("\n"), { reply });
+    expect(hidden!.dataset.openuiState).toBe("hidden");
+    expect(refused.map((block) => block.dataset.openuiState)).toEqual(["hidden", "hidden", "hidden"]);
+    expect(reply).not.toHaveBeenCalled();
+
+    // 말 속 원시 HTML의 표식을 정제가 걷는다. 정제를 우회해 소유 칸 안에 들어온 위조 단추도 React 클릭 클로저가 없다.
+    const source = encodeMermaidSource(['root = Card("다음", [c])', choices].join("\n"));
+    const forged = `<div class="openui-block" data-openui-source="${source}" data-openui-final="1" data-openui-state="rendered"><button class="openui-button" data-openui-reply="/clear">X</button></div>`;
+    const sanitized = renderMarkdown(forged, { openui: true }).html;
+    expect(sanitized).not.toContain("openui-block");
+    expect(sanitized).not.toContain("openui-button");
+    expect(sanitized).not.toContain("data-openui-reply");
+    expect(renderMarkdown('<button class="openui-button">위조 열기</button>', { openui: true }).html).not.toContain("openui-button");
+    const fake = document.createElement("button");
+    fake.className = "openui-button";
+    fake.title = "/clear";
+    fake.textContent = "X";
+    finished!.querySelector("[data-openui-owned]")!.append(fake);
+    expect(fake.disabled).toBe(false);
+    fake.click();
+    expect(reply).not.toHaveBeenCalled();
+  });
+
+  it("contains single-step open actions and never opens from drawing or synthetic clicks", async () => {
+    const open = { accepts: vi.fn(() => true), open: vi.fn() };
+    const source = 'root = Card("열기", [Button("PR", @OpenUrl("https://github.com/o/r/pull/1")), Button("목표", @OpenUrl("objective:01234567-89ab-cdef-0123-456789abcdef")), Button("미션", @OpenUrl("mission:2")), Button("사령관", @OpenUrl("commodore:01234567-89ab-cdef-0123-456789abcdef"))])';
+    const [block] = await hydrated(["```openui-lang", source, "```"].join("\n"), { open });
+    expect(block!.dataset.openuiState).toBe("rendered");
+    const buttons = [...block!.querySelectorAll<HTMLButtonElement>("button.openui-button")];
+    expect(buttons).toHaveLength(4);
+    expect(buttons[0]!.textContent).toContain("github.com");
+    expect(buttons[0]!.title).toBe("https://github.com/o/r/pull/1");
+    expect(block!.querySelector("a, [href], form, [target]")).toBeNull();
+    buttons.forEach((button) => button.click());
+    expect(open.open).not.toHaveBeenCalled();
+    const [inert] = await hydrated(["```openui-lang", source, "```"].join("\n"));
+    expect(inert!.querySelectorAll(".openui-inert")).toHaveLength(4);
+    expect(inert!.querySelector("[data-openui-owned] button")).toBeNull();
+    const [streaming] = await hydrated(["```openui-lang", source].join("\n"), { streaming: true, open });
+    expect([...streaming!.querySelectorAll<HTMLButtonElement>("[data-openui-owned] button")].every((button) => button.disabled)).toBe(true);
+    // 대상만 거부된 단일 @OpenUrl은 카드를 남기고 그 단추만 누를 수 없는 라벨이 된다. 다른 형태의 액션은 그 단추를 뺀다.
+    const targets = ["javascript:alert(1)", "http://example.com/", "https://github.com@evil.example/x", "https://GitHub.com/", `https://example.com/${"a".repeat(8173)}`, "commodore:01234567-89AB-CDEF-0123-456789ABCDEF", "commodore:01234567-89ab-cdef-0123-456789abcdef/other"];
+    const refused = await hydrated([
+      ...targets.map((target) => `root = Card("x", [Callout("남는다"), Button("X", @OpenUrl(${JSON.stringify(target)}))])`),
+      'root = Card("x", [Button("X", @Run("anything"))])',
+      'root = Card("x", [Button("X", Action([@ToAssistant("X"), @OpenUrl("https://example.com/")]))])',
+      'root = Card("x", [Button("X", @ToAssistant("X", {secret: "hidden"}))])',
+    ].map((program) => ["```openui-lang", program, "```"].join("\n")).join("\n\n"), { open });
+    const inertTargets = refused.slice(0, targets.length);
+    expect(inertTargets.map((candidate) => candidate.dataset.openuiState)).toEqual(targets.map(() => "rendered"));
+    for (const [i, candidate] of inertTargets.entries()) {
+      expect(candidate.querySelector(".openui-callout-text")?.textContent).toBe("남는다");
+      expect(candidate.querySelector("[data-openui-owned] button, a, [href]")).toBeNull();
+      expect(candidate.querySelector<HTMLElement>(".openui-inert")?.title).toBe(targets[i]);
+    }
+    expect(refused.slice(targets.length).every((candidate) => candidate.dataset.openuiState === "hidden")).toBe(true);
+    inertTargets.forEach((candidate) => candidate.querySelector<HTMLElement>(".openui-inert")!.click());
+    expect(open.open).not.toHaveBeenCalled();
+
+    // 실제 사령관 포트도 현 목록에 있는 UUID만 연다. 렌더 뒤 삭제되면 이전 포트로 눌러도 거절한다.
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { useCommodoreOpenUIPort } = await import("../features/commodore/client/openui-ports.js");
+    const { readCommodoreList, replaceCommodoreList } = await import("../features/commodore/client/commodore-list.js");
+    const { objectiveOpenUIPort } = await import("../features/objectives/client/openui-ports.js");
+    const before = readCommodoreList();
+    const target = { kind: "commodore" as const, id: "01234567-89ab-cdef-0123-456789abcdef" };
+    const navigate = vi.fn();
+    let navigation: OpenUIOpenPort | undefined;
+    function Probe() { navigation = useCommodoreOpenUIPort("source", undefined, navigate); return null; }
+    try {
+      replaceCommodoreList([{ commodoreId: target.id } as never]);
+      renderToStaticMarkup(createElement(Probe));
+      expect(navigation!.accepts(target)).toBe(true);
+      navigation!.open(target, { x: 0, y: 0 });
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(target.id);
+      replaceCommodoreList([]);
+      expect(navigation!.accepts(target)).toBe(false);
+      navigation!.open(target, { x: 0, y: 0 });
+      expect(navigate).toHaveBeenCalledTimes(1);
+      const onlyCommodore = ['```openui-lang', `root = Card("x", [Button("열기", @OpenUrl("commodore:${target.id}"))])`, '```'].join("\n");
+      const [unknown] = await hydrated(onlyCommodore, { open: navigation });
+      expect(unknown!.querySelector("[data-openui-owned] button")).toBeNull();
+      replaceCommodoreList([{ commodoreId: target.id } as never]);
+      const [outside] = await hydrated(onlyCommodore, { open: objectiveOpenUIPort("source") });
+      expect(outside!.querySelector("[data-openui-owned] button")).toBeNull();
+    } finally { replaceCommodoreList(before); }
+  });
+
+  it("composes form messages as one-pass plain text without implicit or synthetic submission", async () => {
+    const { composeDraft, sendableDraft } = await import("@fleet-console/markdown/openui");
+    expect(composeDraft("PR {a} 확인", new Map([["a", "{b} $& \n/clear"]]))).toBe("PR {b} $& /clear 확인");
+    expect(sendableDraft("확인 @누군가")).toBeNull();
+    expect(composeDraft("{pr} 병합", new Map([["pr", "12"]]))).toBe("12 병합");
+    expect(composeDraft("{pr} 병합", new Map([["pr", "/compact"]]))).toBeNull();
+    expect(composeDraft("{pr} 병합", new Map([["pr", "@x"]]))).toBeNull();
+    const reply = vi.fn();
+    const source = 'root = Card("입력", [Form([Input("pr", "PR"), Select("mode", "방식", ["병합", "대기"])], "{pr}을 {mode}", "보내기")])';
+    const [block] = await hydrated(["```openui-lang", source, "```"].join("\n"), { reply });
+    expect(block!.querySelector("form, input[name], input[id], [action], [target]")).toBeNull();
+    const input = block!.querySelector<HTMLInputElement>("input")!;
+    expect(input.type).toBe("text");
+    expect(input.autocomplete).toBe("off");
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    input.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "12");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const submit = block!.querySelector<HTMLButtonElement>(".openui-form button")!;
+    await waitFor(() => !submit.disabled);
+    submit.click();
+    expect(reply).not.toHaveBeenCalled();
+    for (const command of ["/compact", "@x"]) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, command);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await waitFor(() => submit.disabled);
+      submit.click();
+    }
+    expect(reply).not.toHaveBeenCalled();
+    const [inert] = await hydrated(["```openui-lang", source, "```"].join("\n"));
+    expect([...inert!.querySelectorAll<HTMLInputElement>(".openui-form input, .openui-form select, .openui-form button")].every((field) => field.disabled)).toBe(true);
+    const refused = await hydrated([
+      '/compact {pr}', '@x {pr}', 'PR {missing} 병합', 'PR 병합', 'PR {pr}\\n병합',
+    ].map((template) => ["```openui-lang", `root = Card("x", [Form([Input("pr", "PR")], "${template}", "보내기")])`, "```"].join("\n")).concat([
+      ["```openui-lang", 'root = Card("x", [Form([Input("a", "A")], "A {a}", "보내기"), Form([Input("pr", "PR")], "PR {pr}", "보내기")])', "```"].join("\n"),
+    ]).join("\n\n"));
+    expect(refused.map((candidate) => candidate.dataset.openuiState)).toEqual(["hidden", "hidden", "hidden", "hidden", "hidden", "rendered"]);
+    expect(refused[5]!.querySelectorAll(".openui-form")).toHaveLength(1);
+  });
+
+  // 블록·호스트가 사라질 때 루트가 남으면 스트림과 함께 구독·메모리가 누적된다. 기존 격리 검사는 이 수명을 보지 않는다.
+  it("releases React roots when blocks leave or the host releases", async () => {
+    const markdown = '```openui-lang\nroot = Card("수명", [Callout("x")])\n```';
+    const blocks = await hydrated([markdown, markdown, markdown, markdown].join("\n\n"));
+    const container = blocks[0]!.parentElement!;
+    const views = blocks.map((block) => block.querySelector<HTMLElement>("[data-openui-owned]")!);
+    const { installOpenUIHydrator, releaseOpenUIHydrator } = await import("@fleet-console/markdown/openui");
+    blocks[0]!.remove();
+    await waitFor(() => views[0]!.childNodes.length === 0);
+    blocks[1]!.replaceWith(document.createElement("p"));
+    await waitFor(() => views[1]!.childNodes.length === 0);
+    blocks[2]!.setAttribute("data-openui-source", encodeMermaidSource('root = Card("빠짐", [Html("x")])'));
+    await waitFor(() => blocks[2]!.dataset.openuiState === "hidden" && views[2]!.childNodes.length === 0);
+    container.innerHTML = markdown;
+    await waitFor(() => views[3]!.childNodes.length === 0);
+
+    container.innerHTML = renderMarkdown(markdown, { openui: true }).html;
+    await waitFor(() => container.querySelector("section.openui") !== null);
+    const released = container.querySelector<HTMLElement>("[data-openui-owned]")!;
+    releaseOpenUIHydrator(container);
+    // StrictMode처럼 같은 턴에 다시 설치해도 새 컨테이너를 쓰고, 옛 루트는 비워진다.
+    installOpenUIHydrator(container);
+    await waitFor(() => released.childNodes.length === 0 && container.querySelector("section.openui") !== null);
+    expect(container.querySelectorAll("[data-openui-owned]")).toHaveLength(1);
+    const last = container.querySelector<HTMLElement>("[data-openui-owned]")!;
+    releaseOpenUIHydrator(container);
+    await waitFor(() => last.childNodes.length === 0);
+    expect(container.querySelector("[data-openui-owned]")).toBeNull();
+  });
+
+  // 새 컴포넌트(EntityCard·Actions·Checklist·Tabs·Collapsible·Snippet·Breakdown)의 보안·포함·초안 경계.
+  it("contains entity resolution, draft port separation, checklists, disclosure nesting, snippets, and breakdowns", async () => {
+    const { composeChecklistDraft } = await import("@fleet-console/markdown/openui");
+    expect(composeChecklistDraft("처리: {selected}", ["항목 A", "항목 B"])).toBe("처리: 항목 A, 항목 B");
+    expect(composeChecklistDraft("처리: {selected}", [])).toBeNull();
+    expect(composeChecklistDraft("{selected} 진행", ["/clear"])).toBeNull();
+    expect(composeChecklistDraft("확인 {selected}", ["@누군가"])).toBeNull();
+
+    const reply = vi.fn();
+    const draft = vi.fn();
+    const open: OpenUIOpenPort = {
+      accepts: (target) => target.kind === "commodore" && target.id === "01234567-89ab-cdef-0123-456789abcdef",
+      resolve: (target) => target.kind === "commodore"
+        ? { title: "페이퍼컷", subtitle: "사령관 · 대기 중", badge: "Theater 미연결", badgeTone: "warn", avatarTone: "amber" }
+        : null,
+      open: vi.fn(),
+    };
+
+    const [rich, refusedDraftOpen, nestedDisclosure, doubleChecklist, zeroBreakdown] = await hydrated([
+      [
+        "```openui-lang",
+        'root = Card("개요", [entities, actions, tabs, fold, snip, brk, list], "요약 부제")',
+        'entities = EntityList([EntityCard("commodore:01234567-89ab-cdef-0123-456789abcdef", "Fallback"), EntityCard("javascript:alert(1)", "악성")])',
+        'actions = Actions([Button("바로 보내기", @ToAssistant("진행해 줘"), "primary"), Button("초안 채우기", @ToAssistant("수정 후 보낼 말"), "draft")])',
+        'tabs = Tabs([Tab("요약", [Callout("<script>x</script>", "warn", "<b>제목</b>")]), Tab("상세", [Snippet("<img src=x>", "+<script>alert(1)</script>\\n-old", "diff")])])',
+        'fold = Collapsible("더 보기", [Facts([Fact("경로", "~/workspace/papercut", null, true)])])',
+        'snip = Snippet("경로", "~/workspace/papercut", "path")',
+        'brk = Breakdown("진행 분포", [Segment("완료", 3, "good"), Segment("진행", 2, "warn")])',
+        'list = Checklist([CheckItem("항목 A", null, true), CheckItem("항목 B", null, false)], "선택: {selected}", "전송")',
+        "```",
+      ].join("\n"),
+      ["```openui-lang", 'root = Card("x", [Button("잘못된 초안", @OpenUrl("https://example.com/"), "draft")])', "```"].join("\n"),
+      ["```openui-lang", 'root = Card("중첩", [Tabs([Tab("A", [Collapsible("안쪽", [Callout("차단")]), Callout("유지")]), Tab("B", [Form([Input("a", "A")], "A {a}", "보내기"), Callout("유지2")])])])', "```"].join("\n"),
+      ["```openui-lang", 'root = Card("체크", [Checklist([CheckItem("A", null, true), CheckItem("B", null, false)], "1: {selected}", "보내기"), Checklist([CheckItem("C", null, true), CheckItem("D", null, false)], "2: {selected}", "보내기")])', "```"].join("\n"),
+      ["```openui-lang", 'root = Card("분포", [Breakdown("비어 있음", [Segment("A", 0, "good"), Segment("B", -1, "bad")])])', "```"].join("\n"),
+    ].join("\n\n"), { reply, draft, open });
+
+    expect(rich!.dataset.openuiState).toBe("rendered");
+    expect(rich!.querySelector("script, img, a, [href], iframe, form")).toBeNull();
+    expect(rich!.querySelectorAll(".openui-checklist")).toHaveLength(1);
+    expect(rich!.querySelectorAll(".openui-tabs")).toHaveLength(1);
+    expect(rich!.querySelectorAll(".openui-collapsible")).toHaveLength(1);
+    expect(rich!.querySelectorAll(".openui-snippet")).toHaveLength(1);
+    expect(rich!.querySelectorAll(".openui-breakdown")).toHaveLength(1);
+    // 해석된 사령관 이름은 원시 UUID 대신 별칭을 표시하고, 거부된 대상은 비활성 엔티티로 남는다.
+    const entityBtn = rich!.querySelector<HTMLButtonElement>("button.openui-entity")!;
+    expect(entityBtn.textContent).toContain("페이퍼컷");
+    expect(entityBtn.textContent).not.toContain("01234567");
+    expect(rich!.querySelector<HTMLElement>(".openui-inert.openui-entity")?.title).toBe("javascript:alert(1)");
+    // 합성 클릭은 전송·초안·열기 어느 포트에도 닿지 않는다.
+    for (const button of rich!.querySelectorAll<HTMLButtonElement>("button")) button.click();
+    expect(reply).not.toHaveBeenCalled();
+    expect(draft).not.toHaveBeenCalled();
+    expect(open.open).not.toHaveBeenCalled();
+
+    // draft 포트 없는 블록에서는 draft 버튼이 비활성화되고 send 포트로 폴백하지 않는다.
+    const [noDraftPort] = await hydrated(['```openui-lang', 'root = Card("초안", [Button("초안", @ToAssistant("보낼 말"), "draft")])', '```'].join("\n"), { reply });
+    const draftBtn = noDraftPort!.querySelector<HTMLButtonElement>("button.openui-button.is-draft")!;
+    expect(draftBtn.disabled).toBe(true);
+    expect(draftBtn.getAttribute("aria-disabled")).toBe("true");
+
+    // @OpenUrl + "draft" 조합은 거부되어 블록이 숨겨진다.
+    expect(refusedDraftOpen!.dataset.openuiState).toBe("hidden");
+    // Tabs 안의 중첩 Collapsible·Form 은 정제에서 제거되고 안전한 Callout 만 남는다.
+    expect(nestedDisclosure!.dataset.openuiState).toBe("rendered");
+    expect(nestedDisclosure!.querySelector(".openui-collapsible, .openui-form")).toBeNull();
+    expect(nestedDisclosure!.querySelector(".openui-callout-text")?.textContent).toBe("유지");
+    // 카드당 Checklist 는 최대 1개만 허용한다.
+    expect(doubleChecklist!.dataset.openuiState).toBe("rendered");
+    expect(doubleChecklist!.querySelectorAll(".openui-checklist")).toHaveLength(1);
+    // 합이 0이거나 음수 세그먼트를 담은 Breakdown 은 거부되어 블록이 숨겨진다.
+    expect(zeroBreakdown!.dataset.openuiState).toBe("hidden");
+  });
+});

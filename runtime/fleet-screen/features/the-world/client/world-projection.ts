@@ -1,0 +1,943 @@
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+
+import { resolveMongleLook, useAvatarBook } from "../../workspace/client/avatar-events.js";
+import {
+  commodoreAvatarKey,
+  mongleBase,
+  mongleStateOf,
+  objectiveRecordAvatarKey,
+  type AvatarBook,
+  type MongleActivity,
+  type MongleState,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import {
+  computeDevelopmentProgress,
+  type WorldDevelopmentTier,
+  type WorldTheaterStatus,
+} from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
+import type {
+  WorldActorSpec,
+  WorldDistrictSpec,
+  WorldMissionItem,
+  WorldSnapshot,
+  WorldVillageBiome,
+  WorldVillageEmblem,
+  WorldVillageLandmark,
+  WorldVillageSpec,
+  WorldZoneSpec,
+} from "../shared/world-types.js";
+import type { TheWorldClientDeps } from "./deps.js";
+import { BROOK_SPAN_HALF_X, brookProfile } from "./engine/brook-geometry.js";
+import { getWorldT } from "./i18n/index.js";
+import {
+  useDistrictStyles,
+  useVillageBiomes,
+  useVillageEmblems,
+  useVillageLandmarks,
+  useWorldActive,
+  type WorldCurrentZoneInfo,
+} from "./world-store.js";
+
+/**
+ * 실시간 플릿 콘솔 상태(사령관 목록 · Theater 발전도 지표 · Objective 클러스터 · 아바타 북)
+ * → 3D 초원 마을(사령관별 마을 + Theater 구역) 스냅샷 순수 투영기.
+ *
+ * - 각 사령관(Commodore)은 고유 마을(Village)을 소유하며, 마을 내부는 배정된 Theater별 구역(District)으로 나뉜다.
+ * - 각 구역의 파일+폴더 수(`totalEntries`)에 따라 Tier 0~5 발전도를 산출한다.
+ * - 보안 불변식: 원시 파일시스템 절대경로(`path`)는 어떤 스펙에도 싣지 않는다.
+ */
+
+const PLAZA_X = 0;
+const PLAZA_Z = -1.5;
+const PLAZA_ZONE_RADIUS = 12.5;
+const VILLAGE_ZONE_MARGIN = 2.6;
+const MAX_DISTRICTS_PER_VILLAGE = 12;
+
+/**
+ * 플레이어의 월드 좌표 `(playerX, playerZ)`가 속한 현재 체류 구역(사령관 마을 · 중앙 길드 광장 · 별빛 초원)을 판별한다.
+ * 프레임 루프에서 호출 가능하도록 배열 할당 없이 선형 탐색만 수행한다.
+ */
+export function resolvePlayerCurrentZone(
+  playerX: number,
+  playerZ: number,
+  villages: readonly WorldVillageSpec[],
+  plazaLabel: string,
+  meadowLabel: string,
+): WorldCurrentZoneInfo {
+  let matchedVillage: WorldVillageSpec | null = null;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < villages.length; i += 1) {
+    const v = villages[i]!;
+    const dx = playerX - v.x;
+    const dz = playerZ - v.z;
+    const distSq = dx * dx + dz * dz;
+    const enterRadius = v.radius + VILLAGE_ZONE_MARGIN;
+    if (distSq <= enterRadius * enterRadius && distSq < bestDistSq) {
+      bestDistSq = distSq;
+      matchedVillage = v;
+    }
+  }
+
+  if (matchedVillage) {
+    return {
+      id: matchedVillage.id,
+      kind: "village",
+      label: matchedVillage.label,
+      tone: matchedVillage.tone,
+      villageId: matchedVillage.id,
+    };
+  }
+
+  const pdx = playerX - PLAZA_X;
+  const pdz = playerZ - PLAZA_Z;
+  if (pdx * pdx + pdz * pdz <= PLAZA_ZONE_RADIUS * PLAZA_ZONE_RADIUS) {
+    return {
+      id: "plaza-main",
+      kind: "plaza",
+      label: plazaLabel,
+      tone: "amber",
+    };
+  }
+
+  return {
+    id: "starlight-meadow",
+    kind: "meadow",
+    label: meadowLabel,
+    tone: "teal",
+  };
+}
+const MAX_VISIBLE_OUTPOSTS = 8;
+const MAX_WORLD_PLACE_RADIUS = 81.5;
+
+function nudgeClearOfBrook(x: number, z: number, clearance: number): { readonly x: number; readonly z: number } {
+  if (Math.abs(x) >= BROOK_SPAN_HALF_X) return { x, z };
+  const bp = brookProfile(x);
+  const minDist = bp.halfWidth + clearance;
+  const dz = z - bp.centerZ;
+  if (Math.abs(dz) >= minDist) return { x, z };
+  const dir = dz >= 0 ? 1 : -1;
+  return { x, z: bp.centerZ + dir * minDist };
+}
+
+function clampToWorldRadius(x: number, z: number, maxR: number): { readonly x: number; readonly z: number } {
+  const r = Math.hypot(x, z);
+  if (r <= maxR || r < 0.001) return { x, z };
+  const s = maxR / r;
+  return { x: x * s, z: z * s };
+}
+
+/**
+ * 사령관 마을 앵커 프리셋 (이동 반경 88m, 중앙 광장 r>=24m 및 시냇물 z≈9.2±5 회피, 인접 마을 간격 ≥34~40m 보장).
+ * 1링(0~6): 초원 핵심 경관 권역 / 2링(7~11): 외곽 확장 권역.
+ */
+const VILLAGE_ANCHOR_SLOTS: readonly { readonly x: number; readonly z: number }[] = [
+  { x: -34.0, z: -24.0 }, // 0: 북서 초원
+  { x: 34.0, z: -24.0 },  // 1: 북동 초원
+  { x: 0.0, z: -40.0 },   // 2: 북쪽 언덕
+  { x: 30.0, z: 40.0 },   // 3: 남동 벚꽃 언덕 (목교 건너)
+  { x: -30.0, z: 39.0 },  // 4: 남서 강변 초원 (목교 건너)
+  { x: -62.0, z: -5.0 },  // 5: 서쪽 초원
+  { x: 63.0, z: -6.5 },   // 6: 동쪽 초원
+  { x: 0.0, z: 60.0 },    // 7: 남쪽 계곡
+  { x: -58.0, z: -46.0 }, // 8: 외곽 북서
+  { x: 58.0, z: -46.0 },  // 9: 외곽 북동
+  { x: -26.0, z: -66.0 }, // 10: 외곽 북북서
+  { x: 26.0, z: -66.0 },  // 11: 외곽 북북동
+];
+
+const FALLBACK_OUTPOST_SLOTS: readonly { readonly x: number; readonly z: number }[] = [
+  { x: -22.0, z: -4.0 },
+  { x: 22.0, z: -4.0 },
+  { x: -16.0, z: -28.0 },
+  { x: 16.0, z: -28.0 },
+  { x: -48.0, z: 34.0 },
+  { x: 48.0, z: 34.0 },
+  { x: -44.0, z: 52.0 },
+  { x: 44.0, z: 52.0 },
+];
+
+interface PlacedCircle {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
+function resolveVillageAnchor(
+  idx: number,
+  villageRadius: number,
+  placedVillages: readonly PlacedCircle[],
+): { readonly x: number; readonly z: number } {
+  const preset = VILLAGE_ANCHOR_SLOTS[idx];
+  if (preset) return preset;
+
+  // 12명 초과 사령관은 외곽 다중 링(66m · 74m · 80m)에서 기존 마을·광장·시냇물과 겹치지 않는
+  // 최대 여유 각도 슬롯을 선택해 마을 중첩을 근본 차단한다.
+  const overflowIdx = idx - VILLAGE_ANCHOR_SLOTS.length;
+  const candidateRings = [66.0, 74.0, Math.min(80.5, MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35)];
+  const steps = 36;
+  const phase = -Math.PI * 0.85 + overflowIdx * 2.3999632297;
+  let bestX = 0;
+  let bestZ = -68;
+  let bestMinClearance = Number.NEGATIVE_INFINITY;
+
+  for (let ri = 0; ri < candidateRings.length; ri += 1) {
+    const ringR = candidateRings[ri]!;
+    for (let si = 0; si < steps; si += 1) {
+      const ang = phase + (si / steps) * Math.PI * 2;
+      const rawX = Math.cos(ang) * ringR;
+      const rawZ = Math.sin(ang) * ringR;
+      const clear = nudgeClearOfBrook(rawX, rawZ, villageRadius + 2.2);
+      const clamped = clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35);
+      const plazaClear = Math.hypot(clamped.x - PLAZA_X, clamped.z - PLAZA_Z) - (PLAZA_ZONE_RADIUS + villageRadius + 4.0);
+      let minClearance = plazaClear;
+      for (let pi = 0; pi < placedVillages.length; pi += 1) {
+        const pv = placedVillages[pi]!;
+        const c = Math.hypot(clamped.x - pv.x, clamped.z - pv.z) - (pv.radius + villageRadius + 4.0);
+        if (c < minClearance) minClearance = c;
+      }
+      if (minClearance > bestMinClearance) {
+        bestMinClearance = minClearance;
+        bestX = clamped.x;
+        bestZ = clamped.z;
+      }
+      if (minClearance >= 4.5) {
+        return { x: bestX, z: bestZ };
+      }
+    }
+  }
+  return { x: bestX, z: bestZ };
+}
+
+function resolveOutpostAnchor(
+  ownerVillage: WorldVillageSpec,
+  satIdx: number,
+  allVillages: readonly PlacedCircle[],
+  placedOutposts: readonly PlacedCircle[],
+): { readonly x: number; readonly z: number } {
+  // 한 사령관 아래 여러 목표가 동시에 활성화되어도 2열 부채꼴(안쪽 3개 + 바깥쪽 확장)로
+  // 마을·기존 캠프·광장·시냇물과 겹치지 않는 여유 자리를 선택한다.
+  const baseAngle = ownerVillage.gateAngle + Math.PI;
+  const row0Fans = [0, 0.62, -0.62, 1.24, -1.24];
+  const row1Fans = [0.31, -0.31, 0.93, -0.93, 1.55, -1.55, 2.15, -2.15];
+  const candidates: { readonly dist: number; readonly ang: number }[] = [];
+
+  if (satIdx < 3) {
+    const primaryFan = row0Fans[satIdx]!;
+    candidates.push({ dist: ownerVillage.radius + 9.0, ang: baseAngle + primaryFan });
+  } else {
+    const r1 = row1Fans[(satIdx - 3) % row1Fans.length]!;
+    candidates.push({ dist: ownerVillage.radius + 17.2, ang: baseAngle + r1 });
+  }
+  for (const f of row0Fans) candidates.push({ dist: ownerVillage.radius + 9.2, ang: baseAngle + f });
+  for (const f of row1Fans) candidates.push({ dist: ownerVillage.radius + 17.4, ang: baseAngle + f });
+
+  const OUTPOST_R = 6.4;
+  let bestX = ownerVillage.x + Math.cos(baseAngle) * (ownerVillage.radius + 9.0);
+  let bestZ = ownerVillage.z + Math.sin(baseAngle) * (ownerVillage.radius + 9.0);
+  let bestClearance = Number.NEGATIVE_INFINITY;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const cand = candidates[i]!;
+    const rawX = ownerVillage.x + Math.cos(cand.ang) * cand.dist;
+    const rawZ = ownerVillage.z + Math.sin(cand.ang) * cand.dist;
+    const clear = nudgeClearOfBrook(rawX, rawZ, 7.2);
+    const clamped = clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS);
+
+    let minClearance = Math.hypot(clamped.x - PLAZA_X, clamped.z - PLAZA_Z) - (PLAZA_ZONE_RADIUS + OUTPOST_R + 2.0);
+    for (let vi = 0; vi < allVillages.length; vi += 1) {
+      const v = allVillages[vi]!;
+      const c = Math.hypot(clamped.x - v.x, clamped.z - v.z) - (v.radius + OUTPOST_R + 1.4);
+      if (c < minClearance) minClearance = c;
+    }
+    for (let oi = 0; oi < placedOutposts.length; oi += 1) {
+      const o = placedOutposts[oi]!;
+      const c = Math.hypot(clamped.x - o.x, clamped.z - o.z) - (o.radius + OUTPOST_R + 1.2);
+      if (c < minClearance) minClearance = c;
+    }
+
+    if (minClearance > bestClearance) {
+      bestClearance = minClearance;
+      bestX = clamped.x;
+      bestZ = clamped.z;
+    }
+    if (minClearance >= 0.5) {
+      return { x: bestX, z: bestZ };
+    }
+  }
+  return { x: bestX, z: bestZ };
+}
+
+interface DistrictPlacement {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+  readonly rotationY: number;
+}
+
+function computeVillageLayout(
+  theaterCount: number,
+  vx: number,
+  vz: number,
+  gateAngle: number,
+): { readonly villageRadius: number; readonly placements: readonly DistrictPlacement[] } {
+  const count = Math.min(theaterCount, MAX_DISTRICTS_PER_VILLAGE);
+  if (count <= 0) {
+    return { villageRadius: 6.4, placements: [] };
+  }
+
+  const backAngle = gateAngle + Math.PI;
+  if (count === 1) {
+    const dist = 3.2;
+    const dx = vx + Math.cos(backAngle) * dist;
+    const dz = vz + Math.sin(backAngle) * dist;
+    return {
+      villageRadius: 7.2,
+      placements: [
+        {
+          x: dx,
+          z: dz,
+          radius: 2.75,
+          rotationY: Math.atan2(vx - dx, vz - dz),
+        },
+      ],
+    };
+  }
+
+  // #21 QA 폴리싱 반영: 3개 이상 구역에서도 마을 중앙 광장 링 및 인접 구역 이중 선택 링이 서로 겹치지 않도록
+  // 반경(`ringDist`)과 호 각도(`span`)에 여유 간격을 확보한다.
+  if (count <= 6) {
+    const configByCount: Readonly<Record<number, { readonly ringDist: number; readonly districtRadius: number; readonly span: number }>> = {
+      2: { ringDist: 4.7, districtRadius: 2.6, span: 1.85 },
+      3: { ringDist: 5.0, districtRadius: 2.55, span: Math.PI },
+      4: { ringDist: 5.35, districtRadius: 2.4, span: 3.85 },
+      5: { ringDist: 5.55, districtRadius: 2.3, span: 4.3 },
+      6: { ringDist: 5.85, districtRadius: 2.15, span: 4.6 },
+    };
+    const cfg = configByCount[count]!;
+    const villageRadius = Math.round((cfg.ringDist + cfg.districtRadius + 1.35) * 10) / 10;
+    const placements: DistrictPlacement[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const t = i / (count - 1);
+      const angle = backAngle - cfg.span * 0.5 + cfg.span * t;
+      const dx = vx + Math.cos(angle) * cfg.ringDist;
+      const dz = vz + Math.sin(angle) * cfg.ringDist;
+      placements.push({
+        x: dx,
+        z: dz,
+        radius: cfg.districtRadius,
+        rotationY: Math.atan2(vx - dx, vz - dz),
+      });
+    }
+    return { villageRadius, placements };
+  }
+
+  // 7~12개 Theater: 2중 동심원 배치 (내부 5개 + 외부 최대 7개)
+  const innerCount = 5;
+  const outerCount = count - innerCount;
+  const innerSpan = Math.PI * 1.44;
+  const outerSpan = Math.PI * 1.62;
+  const placements: DistrictPlacement[] = [];
+
+  for (let i = 0; i < innerCount; i += 1) {
+    const t = i / (innerCount - 1);
+    const angle = backAngle - innerSpan * 0.5 + innerSpan * t;
+    const dx = vx + Math.cos(angle) * 4.85;
+    const dz = vz + Math.sin(angle) * 4.85;
+    placements.push({
+      x: dx,
+      z: dz,
+      radius: 2.05,
+      rotationY: Math.atan2(vx - dx, vz - dz),
+    });
+  }
+
+  for (let i = 0; i < outerCount; i += 1) {
+    const t = outerCount === 1 ? 0.5 : i / (outerCount - 1);
+    const angle = backAngle - outerSpan * 0.5 + outerSpan * t;
+    const dx = vx + Math.cos(angle) * 8.25;
+    const dz = vz + Math.sin(angle) * 8.25;
+    placements.push({
+      x: dx,
+      z: dz,
+      radius: 2.05,
+      rotationY: Math.atan2(vx - dx, vz - dz),
+    });
+  }
+
+  return { villageRadius: 11.4, placements };
+}
+
+function estimateVillageRadius(theaterCount: number): number {
+  const count = Math.min(theaterCount, MAX_DISTRICTS_PER_VILLAGE);
+  if (count <= 0) return 6.4;
+  if (count === 1) return 7.2;
+  if (count === 2) return 8.7;
+  if (count === 3) return 8.9;
+  if (count === 4) return 9.1;
+  if (count === 5) return 9.2;
+  if (count === 6) return 9.4;
+  return 11.4;
+}
+
+// 오두막(-2.15, -2.35, r=1.78), 브리핑 테이블(0.55, -0.45, r=0.92), 모루(-3.25, 0.95, r=0.65),
+// 터미널(3.15, 0.45, r=0.72), 망원경(2.75, 0.95, r=0.72)과 actorRadius(0.46) 포함 충분한 여유를 확보한 작업 위치
+const MEMBER_OFFSETS: readonly { readonly dx: number; readonly dz: number }[] = [
+  { dx: -1.85, dz: 1.85 },
+  { dx: 1.85, dz: 2.45 },
+  { dx: -0.45, dz: 2.55 },
+  { dx: 2.45, dz: -1.55 },
+  { dx: -1.35, dz: 0.55 },
+];
+
+const MEMBER_RUNNING_ACTIVITIES: readonly MongleActivity[] = ["edit", "read", "think", "run", "fetch"];
+const DEFAULT_VILLAGE_BIOMES: readonly WorldVillageBiome[] = ["meadow", "sakura", "autumn", "citadel"];
+
+function resolveDefaultVillageBiome(index: number, tier: WorldDevelopmentTier): WorldVillageBiome {
+  if (tier >= 5 && index % 4 !== 1 && index % 4 !== 2) {
+    return "citadel";
+  }
+  return DEFAULT_VILLAGE_BIOMES[index % DEFAULT_VILLAGE_BIOMES.length] ?? "meadow";
+}
+
+function resolveLookDetails(book: AvatarBook | null, key: string) {
+  const resolved = resolveMongleLook(book, key);
+  const spec = mongleBase(resolved.base);
+  return {
+    baseId: spec.id,
+    shape: spec.shape,
+    tone: spec.quaker ? spec.tone : (resolved.tone ?? spec.tone),
+    quaker: spec.quaker ?? null,
+    defaultNameKo: spec.name.ko,
+    defaultNameEn: spec.name.en,
+  };
+}
+
+function roundCoord(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function hashDistrictStyleSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function buildWorldSnapshot(
+  deps: TheWorldClientDeps,
+  book: AvatarBook | null,
+  villageBiomes: Readonly<Record<string, WorldVillageBiome>> = {},
+  districtStyles: Readonly<Record<string, 0 | 1 | 2>> = {},
+  villageLandmarks: Readonly<Record<string, WorldVillageLandmark>> = {},
+  villageEmblems: Readonly<Record<string, WorldVillageEmblem>> = {},
+): WorldSnapshot {
+  const locale = deps.commodore.language();
+  const t = getWorldT(locale);
+  const isEn = locale === "en";
+  const commodores = deps.readCommodores();
+  const metricsByTheaterId = deps.readTheaterMetrics();
+  const allClusters = deps.clusters.get().filter((cluster) => !cluster.row?.commodore);
+  const clusters = allClusters.filter((cluster) => cluster.row?.glyph !== "done");
+  const records = deps.readObjectiveRecords();
+  const recordById = new Map(records.map((rec) => [rec.id, rec]));
+
+  const zones: WorldZoneSpec[] = [
+    {
+      id: "plaza-main",
+      kind: "plaza",
+      label: t("theWorld.projection.plazaLabel"),
+      x: PLAZA_X,
+      z: PLAZA_Z,
+      radius: 10.5,
+      roofTone: "moss",
+      commodoreId: commodores[0]?.commodoreId,
+    },
+  ];
+
+  const villages: WorldVillageSpec[] = [];
+  const villageByCommodoreId = new Map<string, WorldVillageSpec>();
+  const actors: WorldActorSpec[] = [];
+
+  // 1. 사령관별 마을(Village) + Theater 구역(District) + 사령관 NPC 투영
+  commodores.forEach((row, idx) => {
+    const snap = deps.commodore.read(row.commodoreId);
+    const view = snap.view;
+    const run = view?.run ?? row.run;
+    const isRunning = run.phase === "turn";
+    const isError = run.phase === "error";
+    const openAsksCount = snap.asks.length;
+    const hasAsk = openAsksCount > 0;
+    const state: MongleState = hasAsk ? "decision" : isRunning ? "running" : isError ? "error" : "idle";
+    const activity: MongleActivity | null = isRunning ? (run.step ?? "delegate") : null;
+    const look = resolveLookDetails(book, commodoreAvatarKey(row.commodoreId));
+    const commodoreName = row.alias ?? row.label ?? (isEn ? look.defaultNameEn : look.defaultNameKo);
+    const rawModel = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? null;
+    const rawEffort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? null;
+    const effortChip = rawEffort === "medium" ? "MED" : rawEffort ? rawEffort.toUpperCase() : null;
+    const modelLabel = rawModel ? `${rawModel}${effortChip ? ` · ${effortChip}` : ""}` : undefined;
+    const theaterLabels = row.theaters.map((th) => th.label);
+
+    const stateRoutines = view?.state.routines;
+    const routineCount = stateRoutines
+      ? stateRoutines.filter((r) => r.enabled).length
+      : Object.keys(run.routineNextRuns ?? {}).length;
+
+    const estRadius = estimateVillageRadius(row.theaters.length);
+    const anchor = resolveVillageAnchor(idx, estRadius, villages);
+    const gateAngle = Math.atan2(PLAZA_Z - anchor.z, PLAZA_X - anchor.x);
+    const { villageRadius, placements } = computeVillageLayout(row.theaters.length, anchor.x, anchor.z, gateAngle);
+    const villageId = `village:${row.commodoreId}`;
+
+    const commodoreAllClusters = allClusters.filter((cluster) => cluster.commodoreId === row.commodoreId);
+    const commodoreClusters = commodoreAllClusters.filter((cluster) => cluster.row?.glyph !== "done");
+    const completedObjectiveCount = commodoreAllClusters.length - commodoreClusters.length;
+    const activeObjectiveCount = commodoreClusters.length;
+    const anyClusterNeedsAttention = commodoreClusters.some(
+      (cluster) =>
+        cluster.row?.personTurnAt !== undefined
+        || cluster.row?.glyph === "review"
+        || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
+    );
+    const villageNeedsAttention = hasAsk || anyClusterNeedsAttention;
+    const villageWorkStep: string | null = isRunning ? (run.step ?? "delegate") : null;
+    const visibleTheaters = row.theaters.slice(0, MAX_DISTRICTS_PER_VILLAGE);
+
+    let totalFiles = 0;
+    let totalDirs = 0;
+    let totalEntries = 0;
+    let anyTruncated = false;
+    let maxDistrictTier: WorldDevelopmentTier = 0;
+
+    const usedStyleMaskByTier = new Map<number, number>();
+    const districts: WorldDistrictSpec[] = visibleTheaters.map((theater, tIdx) => {
+      const place = placements[tIdx]!;
+      const metric = metricsByTheaterId[theater.theaterId];
+      const metricsLoaded = metric !== undefined;
+      const status: WorldTheaterStatus = metric?.status ?? (theater.status === "missing" ? "missing" : "available");
+      const fileCount = status === "available" ? (metric?.fileCount ?? 0) : 0;
+      const dirCount = status === "available" ? (metric?.dirCount ?? 0) : 0;
+      const entries = status === "available" ? (metric?.totalEntries ?? (fileCount + dirCount)) : 0;
+      const truncated = status === "available" && metric?.truncated === true;
+      const dev = computeDevelopmentProgress(entries, truncated);
+
+      const districtId = `district:${row.commodoreId}:${theater.theaterId}`;
+      const explicitStyle = districtStyles[districtId];
+      let styleVariant: 0 | 1 | 2;
+      if (explicitStyle === 0 || explicitStyle === 1 || explicitStyle === 2) {
+        styleVariant = explicitStyle;
+      } else {
+        const baseIdx = hashDistrictStyleSeed(`${row.commodoreId}:${theater.theaterId}`) % 3;
+        const usedMask = usedStyleMaskByTier.get(dev.tier) ?? 0;
+        let chosen = baseIdx;
+        for (let probe = 0; probe < 3; probe += 1) {
+          const cand = (baseIdx + probe) % 3;
+          if ((usedMask & (1 << cand)) === 0) {
+            chosen = cand;
+            break;
+          }
+        }
+        usedStyleMaskByTier.set(dev.tier, usedMask | (1 << chosen));
+        styleVariant = chosen as 0 | 1 | 2;
+      }
+
+      totalFiles += fileCount;
+      totalDirs += dirCount;
+      totalEntries += entries;
+      if (truncated) anyTruncated = true;
+      if (dev.tier > maxDistrictTier) maxDistrictTier = dev.tier;
+
+      const matchedClusters = commodoreClusters.filter(
+        (cluster) => cluster.theaterId === theater.theaterId || visibleTheaters.length === 1,
+      );
+      const linkedObjectiveIds = matchedClusters.map((cluster) => cluster.root ?? cluster.id);
+      const hasRunningCluster = matchedClusters.some(
+        (cluster) =>
+          (cluster.root ? recordById.get(cluster.root)?.status === "running" : false)
+          || cluster.members.some((m) => !m.pending && m.progress === "running"),
+      );
+      const clusterNeedsAttention = matchedClusters.some(
+        (cluster) =>
+          cluster.row?.personTurnAt !== undefined
+          || cluster.row?.glyph === "review"
+          || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
+      );
+      const districtActiveWorkStep: string | null = status === "available"
+        ? (villageWorkStep ?? (hasRunningCluster ? "edit" : null))
+        : null;
+      const districtNeedsAttention = clusterNeedsAttention || (hasAsk && (visibleTheaters.length === 1 || tIdx === 0));
+
+      return {
+        id: districtId,
+        villageId,
+        commodoreId: row.commodoreId,
+        commodoreName,
+        theaterId: theater.theaterId,
+        label: theater.label,
+        status,
+        x: roundCoord(place.x),
+        z: roundCoord(place.z),
+        radius: place.radius,
+        rotationY: roundCoord(place.rotationY),
+        tone: look.tone,
+        fileCount,
+        dirCount,
+        totalEntries: entries,
+        truncated,
+        metricsLoaded,
+        tier: dev.tier,
+        tierCode: dev.code,
+        styleVariant,
+        progress01: dev.progress01,
+        remainingToNext: dev.remainingToNext,
+        nextTierThreshold: dev.nextTierThreshold,
+        linkedObjectiveIds,
+        activeWorkStep: districtActiveWorkStep,
+        needsAttention: districtNeedsAttention,
+        hasError: isError,
+      };
+    });
+
+    const overallDev = computeDevelopmentProgress(totalEntries, anyTruncated);
+    const biome: WorldVillageBiome = villageBiomes[row.commodoreId] ?? resolveDefaultVillageBiome(idx, overallDev.tier);
+    const landmark: WorldVillageLandmark = villageLandmarks[row.commodoreId] ?? "default";
+    const emblem: WorldVillageEmblem = villageEmblems[row.commodoreId] ?? "star";
+    const village: WorldVillageSpec = {
+      id: villageId,
+      commodoreId: row.commodoreId,
+      label: commodoreName,
+      tone: look.tone,
+      biome,
+      landmark,
+      emblem,
+      x: roundCoord(anchor.x),
+      z: roundCoord(anchor.z),
+      radius: villageRadius,
+      gateAngle: roundCoord(gateAngle),
+      overallTier: overallDev.tier,
+      overallTierCode: overallDev.code,
+      maxDistrictTier,
+      totalFiles,
+      totalDirs,
+      totalEntries,
+      routineCount,
+      completedObjectiveCount,
+      activeObjectiveCount,
+      workStep: villageWorkStep,
+      needsAttention: villageNeedsAttention,
+      hasError: isError,
+      openAsksCount,
+      districts,
+    };
+
+    villages.push(village);
+    villageByCommodoreId.set(row.commodoreId, village);
+
+    // 워프/HUD 구역 목록에도 각 사령관 마을을 노출한다.
+    zones.push({
+      id: villageId,
+      kind: "village",
+      label: commodoreName,
+      x: village.x,
+      z: village.z,
+      radius: village.radius,
+      roofTone: look.tone,
+      commodoreId: row.commodoreId,
+      overallTier: village.overallTier,
+      districtCount: districts.length,
+    });
+
+    // 사령관 NPC는 정문 아치 기둥에 가리지 않도록 마을 중앙 원형 광장 안쪽 정면부에 배치한다.
+    const npcOffset = districts.length === 0 ? 0.45 : 1.15;
+    const npcX = roundCoord(village.x + Math.cos(gateAngle) * npcOffset);
+    const npcZ = roundCoord(village.z + Math.sin(gateAngle) * npcOffset);
+
+    const roleCommodore = t("theWorld.role.commodore");
+    const statusText = isRunning
+      ? t("theWorld.bridge.phaseTurn")
+      : hasAsk
+        ? `${t("theWorld.state.decision")} (${snap.asks.length})`
+        : t("theWorld.bridge.phaseIdle");
+
+    actors.push({
+      id: `commodore:${row.commodoreId}`,
+      role: "commodore",
+      name: commodoreName,
+      subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
+      zoneId: villageId,
+      homeX: npcX,
+      homeZ: npcZ,
+      baseId: look.baseId,
+      shape: look.shape,
+      tone: look.tone,
+      quaker: look.quaker,
+      state,
+      activity,
+      workStep: villageWorkStep,
+      needsAttention: hasAsk,
+      initialSpeech: idx === 0 ? `[greet] ${t("theWorld.projection.welcomeSpeech")}` : undefined,
+      commodoreId: row.commodoreId,
+      modelLabel,
+      theaterLabels,
+      askCount: snap.asks.length,
+      summaryLines: [
+        `${t("theWorld.bridge.statPhase")}: ${statusText}`,
+        ...(modelLabel ? [isEn ? `Model: ${modelLabel}` : `모델: ${modelLabel}`] : []),
+        isEn
+          ? `Districts: ${theaterLabels.join(", ") || "Unlinked"}`
+          : `소속 폴더: ${theaterLabels.join(", ") || "미연결"}`,
+        `${t("theWorld.district.progressLabel")}: ${t("theWorld.village.signSubtitle", { tier: village.overallTier, count: districts.length })} · ${totalEntries.toLocaleString()}`,
+      ],
+    });
+  });
+
+  // 2. 활성 Objective 클러스터(지휘관 + 작업 중 구성원) — 주의/실행 우선순위로 최대 8개를 선별하되,
+  // 선별된 집합은 원래 클러스터 순서를 유지해 상태 전이만으로 캠프 좌표(satIdx)가 뒤바뀌어 씬 리빌드가 발생하는 것을 방지한다.
+  const clusterPriority = (cluster: (typeof clusters)[number]): number => {
+    const needsTurn =
+      cluster.row?.personTurnAt !== undefined
+      || cluster.row?.glyph === "review"
+      || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting"));
+    if (needsTurn) return 0;
+    const isActive =
+      (cluster.root ? recordById.get(cluster.root)?.status === "running" : false)
+      || cluster.members.some((m) => !m.pending && m.progress === "running");
+    return isActive ? 1 : 2;
+  };
+  const visibleClusters = clusters.length <= MAX_VISIBLE_OUTPOSTS
+    ? clusters
+    : (() => {
+        const selected = new Set(
+          clusters
+            .map((cluster, index) => ({ cluster, index, priority: clusterPriority(cluster) }))
+            .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+            .slice(0, MAX_VISIBLE_OUTPOSTS)
+            .map((entry) => entry.cluster.id),
+        );
+        return clusters.filter((cluster) => selected.has(cluster.id));
+      })();
+  const satelliteCountByCommodore = new Map<string, number>();
+  const placedOutposts: PlacedCircle[] = [];
+
+  visibleClusters.forEach((cluster, cIdx) => {
+    const ownerVillage = cluster.commodoreId ? villageByCommodoreId.get(cluster.commodoreId) : undefined;
+    let slotX: number;
+    let slotZ: number;
+
+    if (ownerVillage) {
+      const satIdx = satelliteCountByCommodore.get(ownerVillage.commodoreId) ?? 0;
+      satelliteCountByCommodore.set(ownerVillage.commodoreId, satIdx + 1);
+      const anchor = resolveOutpostAnchor(ownerVillage, satIdx, villages, placedOutposts);
+      slotX = roundCoord(anchor.x);
+      slotZ = roundCoord(anchor.z);
+    } else {
+      const fallback = FALLBACK_OUTPOST_SLOTS[cIdx % FALLBACK_OUTPOST_SLOTS.length]!;
+      slotX = fallback.x;
+      slotZ = fallback.z;
+    }
+    placedOutposts.push({ x: slotX, z: slotZ, radius: 6.4 });
+
+    const zoneId = `outpost:${cluster.id}`;
+    const cmdrObjId = cluster.root ?? cluster.avatarObjectiveId ?? cluster.id;
+    const cmdrLook = resolveLookDetails(book, objectiveRecordAvatarKey(cmdrObjId));
+    const cmdrRec = cluster.root ? recordById.get(cluster.root) : undefined;
+    const awaitingReview = cluster.row?.glyph === "review";
+    const personDecision = cluster.row?.personTurnAt !== undefined || awaitingReview;
+
+    zones.push({
+      id: zoneId,
+      kind: "outpost",
+      label: cluster.title,
+      x: slotX,
+      z: slotZ,
+      radius: 6.4,
+      roofTone: cmdrLook.tone,
+      commodoreId: cluster.commodoreId,
+      rootObjectiveId: cluster.root,
+      fullWorkshop: cIdx % 2 === 0,
+    });
+
+    const missions: WorldMissionItem[] = cluster.members.map((m) => ({
+      id: m.objectiveId,
+      label: m.label,
+      done: m.progress === "done",
+      active: m.progress === "running" || m.progress === "awaiting",
+    }));
+
+    const cmdrState = mongleStateOf({
+      session: cluster.root !== undefined,
+      activity: cmdrRec?.status === "running" ? "running" : "idle",
+      awaitingReview,
+      personTurn: personDecision,
+    });
+
+    actors.push({
+      id: `commander:${cmdrObjId}`,
+      role: "commander",
+      name: isEn ? cmdrLook.defaultNameEn : cmdrLook.defaultNameKo,
+      subtitle: `${t("theWorld.role.commander")} · ${cluster.title}`,
+      zoneId,
+      homeX: roundCoord(slotX + 0.55),
+      homeZ: roundCoord(slotZ + 1.55),
+      baseId: cmdrLook.baseId,
+      shape: cmdrLook.shape,
+      tone: cmdrLook.tone,
+      quaker: null,
+      state: cmdrState,
+      activity: cmdrState === "running" ? "delegate" : null,
+      workStep: cmdrState === "running" ? "delegate" : null,
+      needsAttention: personDecision,
+      commodoreId: cluster.commodoreId,
+      objectiveId: cluster.root,
+      rootObjectiveId: cluster.root,
+      missions,
+      summaryLines: [
+        `${t("theWorld.bridge.goalsHeading")}: ${cluster.title}`,
+        isEn
+          ? `Crew: ${cluster.members.filter((m) => !m.pending).length} / ${cluster.members.length} steps`
+          : `구성원: ${cluster.members.filter((m) => !m.pending).length}명 / 전체 단계 ${cluster.members.length}`,
+      ],
+    });
+
+    // 완료(done)된 단계 구성원은 마당에서 퇴장시켜 인원 밀집을 방지한다 (진행 체크리스트 missions는 지휘관에 그대로 유지).
+    // 우선순위로 최대 인원을 선별하되, 선별된 구성원의 원래 순서를 유지해 상태 변화만으로 홈 슬롯이 바뀌지 않게 한다.
+    const memberPriority = (member: (typeof cluster.members)[number]): number => {
+      if (member.awaitingInput === true || member.progress === "awaiting") return 0;
+      if (member.progress === "running") return 1;
+      return 2;
+    };
+    const activeMembers = cluster.members.filter((m) => !m.pending && m.progress !== "done");
+    const liveMembers = activeMembers.length <= MEMBER_OFFSETS.length
+      ? activeMembers
+      : (() => {
+          const selectedIds = new Set(
+            activeMembers
+              .map((member, index) => ({ member, index, priority: memberPriority(member) }))
+              .sort((a, b) => (a.priority - b.priority) || (a.index - b.index))
+              .slice(0, MEMBER_OFFSETS.length)
+              .map((entry) => entry.member.objectiveId),
+          );
+          return activeMembers.filter((member) => selectedIds.has(member.objectiveId));
+        })();
+    liveMembers.forEach((member, mIdx) => {
+      const offset = MEMBER_OFFSETS[mIdx]!;
+      const memLook = resolveLookDetails(book, objectiveRecordAvatarKey(member.objectiveId));
+      const awaiting = member.awaitingInput === true || member.progress === "awaiting";
+      const running = member.progress === "running";
+      const done = member.progress === "done";
+      const memState: MongleState = awaiting ? "awaiting" : running ? "running" : done ? "done" : "idle";
+      const memAct: MongleActivity | null = running ? MEMBER_RUNNING_ACTIVITIES[mIdx % MEMBER_RUNNING_ACTIVITIES.length]! : null;
+
+      actors.push({
+        id: `member:${member.objectiveId}`,
+        role: "member",
+        name: member.name ?? (isEn ? memLook.defaultNameEn : memLook.defaultNameKo),
+        subtitle: `${t("theWorld.role.member")} · ${member.label}`,
+        zoneId,
+        homeX: roundCoord(slotX + offset.dx),
+        homeZ: roundCoord(slotZ + offset.dz),
+        baseId: memLook.baseId,
+        shape: memLook.shape,
+        tone: memLook.tone,
+        quaker: null,
+        state: memState,
+        activity: memAct,
+        workStep: running ? (memAct === "run" ? "run" : memAct === "read" ? "read" : "edit") : null,
+        needsAttention: awaiting,
+        commodoreId: cluster.commodoreId,
+        objectiveId: member.objectiveId,
+        rootObjectiveId: cluster.root,
+        summaryLines: [
+          isEn ? `Mission: ${member.label}` : `임무: ${member.label}`,
+          ...(member.result
+            ? [isEn ? `Output: ${member.result}` : `산출: ${member.result}`]
+            : [isEn ? `Progress: ${member.progress}` : `진행: ${member.progress}`]),
+        ],
+      });
+    });
+  });
+
+  const activeCount = actors.filter((a) => a.state === "running" || a.state === "awaiting" || a.state === "decision").length;
+  const attentionCount = actors.filter((a) => a.needsAttention).length;
+
+  return {
+    zones,
+    villages,
+    actors,
+    activeCount,
+    totalPopulation: actors.length,
+    attentionCount,
+  };
+}
+
+export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
+  const book = useAvatarBook();
+  const isWorldActive = useWorldActive();
+  const villageBiomes = useVillageBiomes();
+  const villageLandmarks = useVillageLandmarks();
+  const villageEmblems = useVillageEmblems();
+  const districtStyles = useDistrictStyles();
+  const commodores = useSyncExternalStore(deps.subscribeCommodores, deps.readCommodores, deps.readCommodores);
+  const clusters = useSyncExternalStore(deps.clusters.subscribe, deps.clusters.get, deps.clusters.get);
+  const records = useSyncExternalStore(deps.subscribeObjectiveRecords, deps.readObjectiveRecords, deps.readObjectiveRecords);
+  const theaterMetrics = useSyncExternalStore(
+    deps.subscribeTheaterMetrics,
+    deps.readTheaterMetrics,
+    deps.readTheaterMetrics,
+  );
+
+  // LLM 스트리밍 중 text-delta마다 commodoreRevision이 20~60Hz로 올라가더라도,
+  // 월드 스냅샷에 실제로 영향을 주는 굵은 상태(phase·step·asks·routines·model·effort)가 바뀔 때만 재투영한다.
+  const readCoarseCommodoreKey = useCallback((): string => {
+    const list = deps.readCommodores();
+    let key = `${deps.commodore.language() ?? ""}|`;
+    for (let i = 0; i < list.length; i += 1) {
+      const row = list[i]!;
+      const id = row.commodoreId;
+      const snap = deps.commodore.read(id);
+      const view = snap.view;
+      const run = view?.run ?? row.run;
+      const phase = run.phase ?? "";
+      const step = run.step ?? "";
+      const routines = view?.state.routines
+        ? view.state.routines.filter((r) => r.enabled).length
+        : Object.keys(run.routineNextRuns ?? {}).length;
+      const model = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? "";
+      const effort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? "";
+      key += `${id}:${phase}:${step}:${snap.asks.length}:${routines}:${model}:${effort}|`;
+    }
+    return key;
+  }, [deps]);
+
+  const coarseCommodoreKey = useSyncExternalStore(
+    deps.commodore.subscribe,
+    readCoarseCommodoreKey,
+    readCoarseCommodoreKey,
+  );
+
+  // 더 월드가 열려 있을 때만 Theater 파일·폴더 지표를 서버에서 온디맨드 조회한다.
+  const theaterSetKey = useMemo(
+    () => commodores.map((c) => `${c.commodoreId}:${c.theaters.map((t) => `${t.theaterId}:${t.status}`).join(",")}`).join("|"),
+    [commodores],
+  );
+
+  useEffect(() => {
+    if (!isWorldActive) return;
+    const hasExisting = Object.keys(theaterMetrics).length > 0;
+    const hasNewTheater = hasExisting && commodores.some((c) =>
+      c.theaters.some((t) => t.status === "available" && theaterMetrics[t.theaterId] === undefined),
+    );
+    void deps.ensureTheaterMetrics(hasNewTheater ? { refresh: true } : undefined);
+    // theaterMetrics 자체 변경으로 재요청 루프가 돌지 않도록 isWorldActive와 theaterSetKey만 의존한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deps, isWorldActive, theaterSetKey]);
+
+  return useMemo(
+    () => buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey와 theaterMetrics가 외부 스토어 변화를 반영한다.
+    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, coarseCommodoreKey, commodores, clusters, records, theaterMetrics],
+  );
+}

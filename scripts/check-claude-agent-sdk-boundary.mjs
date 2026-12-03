@@ -31,16 +31,23 @@ const REFERENCE = new RegExp(`["']${VENDOR_SDK.replace(/[.*+?^${}()|[\]\\]/g, "\
  */
 const ALLOWED = [
   // 이 리포가 vendor SDK를 부르는 유일한 production 지점과 그 wrapper-only 단위 테스트.
-  "runtime/fleet-console/foundation/agent-runtime/src/claude/vendor-sdk.ts",
-  "runtime/fleet-console/foundation/agent-runtime/tests/claude-vendor-sdk.test.ts",
-  "runtime/fleet-console/foundation/agent-runtime/package.json",
+  "runtime/fleet-core/foundation/agent-runtime/src/claude/vendor-sdk.ts",
+  "runtime/fleet-core/foundation/agent-runtime/tests/claude-vendor-sdk.test.ts",
+  "runtime/fleet-core/foundation/agent-runtime/package.json",
   // 선존: Console은 소스에서 부르지 않지만 게시 매니페스트 external 해석을 위해 선언한다.
   "runtime/fleet-console/package.json",
-  // 플러그인 런타임 번들러가 이 패키지를 external로 지정한다 — 이름만 쓰고 import하지 않는다.
+  // 같은 이유로 fleet-core도 선언한다. 화면 없이 `runtime/fleet-core/dist`를 직접 띄우면 external로 남긴 이
+  // 패키지를 fleet-core 자리에서 찾아야 한다. 소스에서 부르는 곳은 여전히 agent-runtime의 wrapper 하나다.
+  "runtime/fleet-core/package.json",
+  // 코어 번들러가 이 패키지를 external로 지정한다 — 이름만 쓰고 import하지 않는다.
   // 인라인되면 SDK가 자기 네이티브 바이너리를 못 찾으므로 이 지정이 정확성 요건이다.
-  "runtime/fleet-console/tests/published-manifest.test.ts",
+  "runtime/fleet-core/tsup.config.ts",
+  "runtime/fleet-core/tests/published-manifest.test.ts",
   "scripts/pack-fleet-console-manifest.mjs",
   "scripts/check-dist-published-externals.test.mjs",
+  // 게시 묶음의 외부 의존 목록을 v1.324.0 표면과 견주는 검사. 이름을 표의 한 항목으로만 쓴다.
+  "scripts/check-dist-package-surface.mjs",
+  "scripts/check-dist-package-surface.test.mjs",
   // 이 게이트 자신과 그 테스트.
   "scripts/check-claude-agent-sdk-boundary.mjs",
   "scripts/check-claude-agent-sdk-boundary.test.mjs",

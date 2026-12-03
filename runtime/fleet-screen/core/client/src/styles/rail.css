@@ -1,0 +1,543 @@
+/* ── 도구 패널 카드와 도구 아이콘 ─────────────────────────────────────
+   카드는 도구 아이콘이 여는 표면이다(옛 오른쪽 사이드바의 패널 칸). 아이콘 열은 퇴역했고,
+   같은 아이콘이 대화 중심 화면의 패널 머리(RailToolIcons)에 한 줄로 선다. */
+
+/* z-index 계층 — 우현 핸들 충돌 방지 SSoT.
+   --z-rail은 전면 캔버스(z:0 스택 컨텍스트) 위 부유 크롬 공용 층이다 — 좌측 사이드바 카드도
+   같은 값을 소비한다(components.css .objective-records-side-bar). 캔버스보다 낮으면 크롬이 죽고,
+   확대 표면은 캔버스 안(자체 스택 컨텍스트)에서만 경쟁하므로 이 층과 충돌하지 않는다. */
+:root {
+  --z-rail: 10;
+}
+
+/* 카드 폭(--right-rail-panel-width)은 RightRail 인라인 스타일이 싣고 레일 끌기 동안 매 프레임 바뀐다. 상속되는
+   사용자 정의 속성이면 열린 패널 본문 전체가 픽셀마다 스타일을 다시 계산하므로, 아레나 인셋처럼 상속을 끄고
+   폭을 쓰는 슬롯에만 한 단계 물린다. */
+@property --right-rail-panel-width { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
+/* 부유 유리 카드 — 캔버스 위에 뜬 카드다. "가리지 않는다"는 기대는 아레나 인셋(캔버스 기하가
+   열린 카드 폭을 항상 제외)이 진다. 켜진 도구가 없으면 폭 0으로 걷히고 보이지 않는다. */
+.right-rail {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  bottom: var(--space-3);
+  display: flex;
+  flex-direction: row;
+  width: var(--right-rail-panel-width, 0px);
+  min-height: 0;
+  z-index: var(--z-rail);
+  /* Glass 부유 카드 — 144df6c 이전 독립 ALERTS 도크의 함교 계기판 질감을 계승한다:
+     우상단 brass 코너 조명 + glass 본체, 부유 그림자, 단일 blur 레이어.
+     자식(panel-slot)은 표면을 갖지 않고 이 카드 위에 투명하게 얹힌다. */
+  border-radius: var(--radius-md);
+  border: 1px solid var(--surface-rim);
+  background: none;
+  box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 var(--glass-bevel), var(--glass-lift);
+  overflow: hidden;
+  transition: width var(--duration-base) ease, border-color var(--duration-base) ease, visibility 0s linear 0s;
+}
+
+/* ── 패널 슬롯 ─────────────────────────────────────────────────────
+   폭 전환으로 spring 펼침/접힘을 구현한다. 슬롯 재질은 자체 ::before가 진다(구 overlay 변형의 판독성 계약을 기본으로 승격). */
+.right-rail-panel-slot {
+  --right-rail-panel-width: inherit;
+  position: relative;
+  width: 0;
+  /* 요청 시점 클램프(rail-store) 이후 Console 영역이 줄어도 슬롯이 영역을 넘지 않도록 렌더 시점 상한 — 드래그 클램프(148px 여유)와 동일 시맨틱 */
+  max-width: calc(100 * var(--console-vw) - 148px);
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  transition: width var(--duration-base) var(--ease-spring);
+}
+
+.right-rail.is-open .right-rail-panel-slot {
+  width: var(--right-rail-panel-width, 312px);
+}
+
+.right-rail-panel-slot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  /* 게이트가 닫히면 반투명 --surface-glass-strong만으로는 Map이 비쳐
+     보인다 — 최하단 불투명 --ink-deep 언더레이가 불투명 폴백을 보장한다. 게이트가 열리면 rail
+     채널의 알파가 92:8 믹스의 결과 알파에서 역산된 테마별 고정값이다(theme.css --glass-on-tint-rail). */
+  background:
+    linear-gradient(
+      color-mix(in oklch, var(--glass-tint-rail) 92%, var(--ink-deep)),
+      color-mix(in oklch, var(--glass-tint-rail) 92%, var(--ink-deep))
+    ),
+    var(--glass-underlay);
+  /* 구 overlay 슬롯의 판독성 계약 그대로 — blur가 빠지면 다크 유리에서 뒤 캔버스의 글자·격자가
+     54% 틴트를 생으로 관통해 패널 본문과 겹친다(적대 리뷰 확정). */
+  pointer-events: none;
+}
+
+/* ── 독점 섹션 ─────────────────────────────────────────────────────
+   카드에는 패널이 하나만 상주하고, 그 본문이 슬롯 전체를 갖는다. 제목·닫기 줄은 없다 —
+   정체는 활성 레일 아이콘이, 닫기는 그 아이콘의 토글이 맡는다. 플러그인 본문이 카드의
+   위 가장자리에 바로 닿으므로, 본문 첫 줄의 숨은 여백은 각 플러그인이 스스로 갖는다.
+   z-index 1은 슬롯 재질(::before, z 0) 위로 본문을 띄운다(구 스택 래퍼의 몫 승계). */
+.right-rail-section {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 240px;
+  overflow: hidden;
+}
+
+.right-rail-panel-body {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  min-height: 0;
+  min-width: 240px;
+}
+
+.right-rail-panel-content {
+  height: 100%;
+  min-height: 0;
+}
+
+.right-rail-stale-veil {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: color-mix(in oklch, var(--ink-deep) 88%, transparent);
+  color: var(--coral-ink);
+  text-align: center;
+  /* 덮개는 offline일 때만 마운트되므로 상태 전환이 없다 — transition은 발화하지 않고
+     진입 페이드는 animation이 진다. */
+  animation: right-rail-stale-veil-in var(--duration-base) var(--ease-glide);
+}
+
+@keyframes right-rail-stale-veil-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.right-rail-stale-veil strong {
+  font-size: var(--t-md);
+}
+
+.right-rail-stale-veil span {
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+}
+
+/* ── 도구 아이콘 ──────────────────────────────────────────────────
+   도구모음의 한 줄 문법 — 26px 둥근 칸, 켜짐은 어두운 면 · rim-strong 테두리 · 아래 brass 선. */
+.right-rail-ico {
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: none;
+  border: 1px solid transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  position: relative;
+  font-size: var(--t-base);
+  transition:
+    color var(--duration-fast) var(--ease-glide),
+    background var(--duration-fast) var(--ease-glide),
+    border-color var(--duration-fast) var(--ease-glide);
+}
+
+.right-rail-ico:hover,
+.right-rail-ico:focus-visible {
+  color: var(--text-secondary);
+  background: var(--surface-glass);
+  outline: none;
+}
+
+.right-rail-ico.is-active {
+  color: var(--brass-ink);
+  border-color: var(--surface-rim-strong);
+  background: var(--ink-deep);
+}
+
+.right-rail-ico svg { width: 15px; height: 15px; }
+
+/* 켜짐 표식은 아이콘 아래 선이다 — 가로 줄 사이에 선 세로 띠로 읽히지 않게. */
+.right-rail-ico.is-active::before {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: -1px;
+  left: 8px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brass);
+}
+
+/* 사람의 손을 기다리는 수(엔트리의 attention) — 아이콘 오른쪽 위 모서리에 걸친 작은 수 배지. 결정 요청 표식과 같은
+   brass 잉크이되 채우지 않고 테두리로만 말해, 아래 켜짐 선과 겹쳐도 켜짐으로 읽히지 않는다. */
+.right-rail-ico-badge {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border: 1px solid var(--brass);
+  border-radius: var(--radius-pill);
+  background: var(--ink-abyss);
+  color: var(--brass-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* ── 설정 톱니 ──────────────────────────────────────────────────
+   톱니는 설정 표면의 문이다. 옛 컨텍스트 메뉴(플로팅·불투명도·폭·닫기)는 해체됐다 —
+   카드 취향은 설정 > 겉모습으로, 폭 초기화는 분할선 더블클릭으로 갔다. 톱니는 도구 줄의
+   꼬리에 서고 디바이더가 패널 탭과 갈라 놓는다 — 콘솔을 다스리는 일과 작업 패널을
+   고르는 일은 다른 종류의 동작이다. */
+/* 크기를 적지 않은 SVG는 viewBox만 갖고 버튼을 통째로 채운다 —
+   플러그인 아이콘은 저마다 크기를 들고 오지만 코어가 그리는 이 글리프는 여기서 정해야 한다.
+   값은 상자 맞춤이 아니라 광학 무게로 골랐다: 톱니는 링·이·안쪽 원이 겹친 조밀한 형태라
+   같은 상자에서도 윤곽선 글리프보다 잉크가 많다. 15px에서 칠해진 면적이 이웃 패널 아이콘
+   중 가장 무거운 것과 같아지고(실측 104 대 106), 크롬인 톱니가 패널 표식보다 무거워지지
+   않는다. 16px 이상은 그 선을 넘고, 14px는 이웃 폭보다 눈에 띄게 작아진다. */
+.right-rail-settings-btn svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+/* 열린 상태는 톱니만의 문법을 따로 두지 않는다 — 도구 하나가 켜졌다는 사실은
+   줄 전체에서 한 가지 모습으로만 말해야 한다(.right-rail-ico.is-active: 어두운 면·
+   rim-strong 테두리·아래 brass 선). 톱니가 탭이 아니라는 사실은 role/aria가 이미
+   말하고 있고, 시각 표식까지 갈라놓으면 같은 줄의 켜짐이 두 문법으로 읽힌다. */
+
+/* ── 레일 패널 리사이즈 핸들 ────────────────────────────────────── */
+.right-rail-resize-handle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 4px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 140ms;
+}
+
+/* 평상시 표식 — 가장자리가 끌 수 있는 곳임을 세로 가운데의 짧은 손잡이로만 말한다. 가장자리 전체를 칠하는 띠는
+   가리키거나 끌거나 포커스했을 때만 선다(아래 규칙). 조작 영역은 여전히 4px 전체다. */
+.right-rail-resize-handle::after {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  width: 2px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 2px;
+  background: var(--hairline-strong);
+  pointer-events: none;
+}
+
+.right-rail-resize-handle:hover::after,
+.right-rail-resize-handle:focus-visible::after,
+.right-rail.is-dragging .right-rail-resize-handle::after {
+  opacity: 0;
+}
+
+.right-rail-resize-handle:hover {
+  background: color-mix(in oklch, var(--brass) 50%, transparent);
+}
+
+.right-rail-resize-handle:focus-visible {
+  background: color-mix(in oklch, var(--brass) 50%, transparent);
+  box-shadow: var(--focus-face);
+}
+
+.right-rail.is-dragging .right-rail-resize-handle {
+  background: color-mix(in oklch, var(--brass) 70%, transparent);
+}
+
+/* 드래그 중에는 패널 슬롯의 폭 transition을 끈다. 살려두면 width가 커서를 ease로 지연
+   추적해(실측 lag ~21px steady) 드래그를 멈춰야 잔여 거리를 완주한다("마우스를 멈춰야
+   따라잡음"). 열기/닫기 toggle의 spring(.is-open: width 0↔312)은 is-dragging이 아닐 때만
+   적용되므로 그대로 유지된다. */
+.right-rail.is-dragging .right-rail-panel-slot {
+  transition: none;
+}
+
+/* 외곽 .right-rail의 width(--right-rail-panel-width)도 같은 이유로 꺼야 한다.
+   외곽 transition만 살아 있으면 flex 부모의 애니메이션 중인 폭이 슬롯을 flex-shrink로
+   압축해 슬롯의 transition:none을 무력화한다. 닫힘(width→0)은 is-dragging이 아닐 때만
+   타므로 그대로 유지된다. */
+.right-rail.is-dragging {
+  user-select: none;
+  transition: none;
+}
+
+html[data-viewport-resizing="true"] .right-rail,
+html[data-viewport-resizing="true"] .right-rail-panel-slot {
+  transition: none;
+}
+
+/* 패널 탭(그룹)만 감싸는 래퍼 — 동작 엔트리를 그룹 밖에 두기 위한 a11y 경계.
+   display: contents로 도구 칸의 flex 배치는 그대로 통과시킨다. */
+.right-rail-tabs {
+  display: contents;
+}
+
+/* 켜진 도구가 없으면 카드는 폭 0으로 걷히고, 걷힌 뒤에 보이지 않게 된다. */
+.right-rail:not(.is-open) {
+  border-color: transparent;
+  visibility: hidden;
+  transition: width var(--duration-base) ease, border-color var(--duration-base) ease, visibility 0s linear var(--duration-base);
+}
+
+/* ── prefers-reduced-motion 단락 ───────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .right-rail,
+  .right-rail-panel-slot {
+    transition: none !important;
+  }
+
+  .right-rail-ico,
+  .right-rail-resize-handle {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ── 레일 표면과 페인 ──────────────────────────────────────────────────────
+   표면은 열의 배치와 분할선을, 캡션은 페인의 정체와 창 조작을 소유한다. 캡션 아래
+   `.rail-pane-body`부터가 플러그인 몫이다. Objective 프레임의 `.fleet-caption-*`와
+   이름을 나누는 이유는 두 밴드가 같은 문법을 쓰되 사는 곳이 다르기 때문이다. */
+
+.rail-surface {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+  height: 100%;
+}
+
+/* 폭을 배정받은 열은 그 폭으로 고정되고, 나머지 열이 남는 자리를 나눠 갖는다.
+   레일은 오른쪽 가장자리에 정박해 왼쪽으로 자라므로, 표면의 마지막 열(primary)이
+   카드의 오른쪽 가장자리에 붙어 있어야 폭이 변해도 목록이 손 아래 그대로 남는다. */
+.rail-surface > .rail-pane.is-sized {
+  flex: 0 0 auto;
+  width: var(--pane-width, 248px);
+}
+
+.rail-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 분할된 detail 창은 문서·로그를 읽는 시트다 — 반투명 슬롯 유리
+   (.right-rail-panel-slot::before)만 깔리면 다크에서 뒤 캔버스의 글자가 본문과 겹쳐 비친다.
+   읽는 시트의 판독성 계약대로 확장 표면과 같은 재질을 불투명 --float-underlay 위에 깐다.
+   목록(primary)은 슬롯 유리를 그대로 쓴다. 오버레이 창은 아래 .is-overlay가 덮는다. */
+.rail-pane.role-detail {
+  background:
+    linear-gradient(var(--glass-tint-expanded), var(--glass-tint-expanded)),
+    var(--float-underlay);
+}
+
+/* ── 분할선 ─────────────────────────────────────────────────────────────
+   두 열 사이의 경계는 어느 쪽의 부속도 아니므로 표면이 그린다. 히트 영역은 4px이지만
+   실제 선은 1px이고 나머지는 잡기 위한 여유다. */
+.rail-pane-divider {
+  flex: 0 0 auto;
+  width: 4px;
+  cursor: col-resize;
+  background: var(--hairline);
+  background-clip: content-box;
+  border-left: 1.5px solid transparent;
+  border-right: 1.5px solid transparent;
+  transition: background-color var(--duration-fast) var(--ease-glide);
+}
+
+.rail-pane-divider:hover,
+.rail-pane-divider:focus-visible {
+  background: var(--brass);
+}
+
+.rail-pane-divider:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.rail-pane-divider[aria-disabled="true"] {
+  cursor: default;
+  background: var(--hairline);
+}
+
+/* 드래그 중에는 폭 전환을 끈다 — 살려 두면 열이 커서를 ease로 지연 추적해
+   손을 멈춰야 따라잡는다(레일 바깥 손잡이와 같은 원인). */
+.rail-surface.is-dragging {
+  user-select: none;
+}
+
+.rail-surface.is-dragging .rail-pane {
+  transition: none;
+}
+
+/* 주차된 페인은 자리를 차지하지 않되 언마운트되지 않는다 — PTY와 읽던 자리가 여기 산다. */
+.rail-pane.is-parked {
+  display: none;
+}
+
+.rail-pane-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  container-type: inline-size;
+}
+
+.pane-caption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 4px 0 10px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-panel);
+}
+
+/* 터치 동작이 44px로 커져도 본문 위로 넘치지 않도록 호스트 머리 행도 함께 확보한다. */
+@media (pointer: coarse) {
+  .pane-caption {
+    height: auto;
+    min-height: 44px;
+  }
+}
+
+.pane-caption-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.pane-caption.is-focused .pane-caption-title {
+  color: var(--text-primary);
+}
+
+.pane-caption-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.pane-caption-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+}
+
+.pane-caption-control svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pane-caption-control:hover,
+.pane-caption-control:focus-visible {
+  background: var(--control-hover-fill);
+  color: var(--brass-ink);
+}
+
+.pane-caption-control:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.right-rail.has-detail-overlay,
+.right-rail.has-detail-overlay .right-rail-panel-slot,
+.right-rail.has-detail-overlay .right-rail-section,
+.right-rail.has-detail-overlay .right-rail-panel-body {
+  overflow: visible;
+}
+
+.rail-surface {
+  position: relative;
+}
+
+.rail-pane.is-overlay {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: calc(100% + var(--space-2));
+  width: min(var(--pane-overlay-width, 420px), calc(100 * var(--console-vw) - 280px));
+  z-index: 2;
+  overflow: hidden;
+  border: 1px solid var(--surface-rim);
+  border-radius: var(--radius-md);
+  background: var(--ink-deep);
+  box-shadow: var(--shadow-soft);
+}
+
+.right-rail.has-inset-detail-overlay .rail-pane.is-overlay {
+  inset-inline-end: 0;
+}
+
+/* 표면이 가운데 칸 안에 서는 배치(대화 중심 화면)의 대비 경로 — 문서를 칸 위로 펼치지 않고 레일 열 안에서 목록을 덮는다.
+   열은 문서 폭까지 넓어지되(--rail-overlay-reach) 목록 표면은 카드 폭으로 오른쪽에 남아 자기 폭 기억을 지킨다. 문서는 떠 있는
+   카드가 아니라 열의 다른 면이라 테두리·반경·그림자 없이 분할 detail과 같은 재질을 쓴다. */
+.right-rail.has-in-rail-detail-overlay .rail-surface {
+  width: calc(100% - var(--rail-overlay-reach, 0px));
+  margin-inline-start: auto;
+}
+
+.right-rail.has-in-rail-detail-overlay .rail-pane.is-overlay {
+  inset-inline-end: 0;
+  width: calc(100% + var(--rail-overlay-reach, 0px));
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background:
+    linear-gradient(var(--glass-tint-expanded), var(--glass-tint-expanded)),
+    var(--float-underlay);
+}
+
+/* 오버레이는 별도 창이다. 그 위에 남은 카드 손잡이가 문서의 터치를 가로채지 않게 한다. */
+.right-rail.has-detail-overlay .right-rail-resize-handle,
+.right-rail.is-overlay .right-rail-resize-handle {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.right-rail.is-overlay {
+  z-index: calc(var(--z-rail) + 1);
+}
+
+[data-rail-overlay="true"]:focus {
+  outline: none;
+}

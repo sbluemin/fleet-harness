@@ -15,8 +15,8 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
-      - '!runtime/fleet-console/foundation/agent-runtime/assets/**'
-      - '!runtime/fleet-console/features/ai-gateway/runtime/assets/**'
+      - '!runtime/fleet-core/foundation/agent-runtime/assets/**'
+      - '!runtime/fleet-core/features/ai-gateway/runtime/assets/**'
   workflow_call:
     inputs:
       ref:
@@ -54,10 +54,12 @@ jobs:
           path: |
             .cache/build-stamps
             runtime/fleet-console/dist
-            runtime/fleet-console/foundation/agent-runtime/dist
-            runtime/fleet-console/foundation/process/dist
-            runtime/fleet-console/foundation/infra/dist
-            runtime/fleet-console/features/ai-gateway/runtime/dist
+            runtime/fleet-core/dist
+            runtime/fleet-web/dist
+            runtime/fleet-core/foundation/agent-runtime/dist
+            runtime/fleet-core/foundation/process/dist
+            runtime/fleet-core/foundation/infra/dist
+            runtime/fleet-core/features/ai-gateway/runtime/dist
             runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
           restore-keys: |
@@ -71,10 +73,12 @@ jobs:
           path: |
             .cache/build-stamps
             runtime/fleet-console/dist
-            runtime/fleet-console/foundation/agent-runtime/dist
-            runtime/fleet-console/foundation/process/dist
-            runtime/fleet-console/foundation/infra/dist
-            runtime/fleet-console/features/ai-gateway/runtime/dist
+            runtime/fleet-core/dist
+            runtime/fleet-web/dist
+            runtime/fleet-core/foundation/agent-runtime/dist
+            runtime/fleet-core/foundation/process/dist
+            runtime/fleet-core/foundation/infra/dist
+            runtime/fleet-core/features/ai-gateway/runtime/dist
             runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
       # 게이트는 검증 안에서 돌아야 게이트다 — 정의만 해 두면 새 위반이 그대로 통과한다.
@@ -122,10 +126,12 @@ jobs:
           path: |
             .cache/build-stamps
             runtime/fleet-console/dist
-            runtime/fleet-console/foundation/agent-runtime/dist
-            runtime/fleet-console/foundation/process/dist
-            runtime/fleet-console/foundation/infra/dist
-            runtime/fleet-console/features/ai-gateway/runtime/dist
+            runtime/fleet-core/dist
+            runtime/fleet-web/dist
+            runtime/fleet-core/foundation/agent-runtime/dist
+            runtime/fleet-core/foundation/process/dist
+            runtime/fleet-core/foundation/infra/dist
+            runtime/fleet-core/features/ai-gateway/runtime/dist
             runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
           restore-keys: |
@@ -139,10 +145,12 @@ jobs:
           path: |
             .cache/build-stamps
             runtime/fleet-console/dist
-            runtime/fleet-console/foundation/agent-runtime/dist
-            runtime/fleet-console/foundation/process/dist
-            runtime/fleet-console/foundation/infra/dist
-            runtime/fleet-console/features/ai-gateway/runtime/dist
+            runtime/fleet-core/dist
+            runtime/fleet-web/dist
+            runtime/fleet-core/foundation/agent-runtime/dist
+            runtime/fleet-core/foundation/process/dist
+            runtime/fleet-core/foundation/infra/dist
+            runtime/fleet-core/features/ai-gateway/runtime/dist
             runtime/fleet-mobile/dist
           key: workspace-dist-${{ runner.os }}-node22-${{ inputs.ref || github.sha }}
       # 파일 안의 케이스는 한 러너에서 직렬이다 —
@@ -151,4 +159,4 @@ jobs:
       - name: Test POSIX Console signal lifecycle on built artifacts
         env:
           FLEET_BUILT_SMOKE: "1"
-        run: pnpm --filter @dotobokuri/fleet-console exec vitest run tests/built/fleet-built-smoke.test.ts
+        run: pnpm --filter @fleet-console/core exec vitest run tests/built/fleet-built-smoke.test.ts tests/built/fleet-core-headless.test.ts

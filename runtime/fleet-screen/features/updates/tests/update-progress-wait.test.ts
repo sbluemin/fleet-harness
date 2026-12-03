@@ -1,0 +1,179 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ConsoleUpdateProgress } from "../../../core/client/src/integration/types.js";
+import {
+  bindActiveServerForTest,
+  bindTestStorage,
+  createFakeServerConnection,
+  type BoundTestStorage,
+} from "../../../core/client/src/runtime/fake-slots.js";
+import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import {
+  dismissUpdateWatch,
+  hydrateUpdateProgress,
+  requestConsoleUpdate,
+  useUpdateProgress,
+  type UpdateProgressSnapshot,
+} from "../client/update-progress-store.js";
+
+const VECTOR_PATH = new URL(
+  "../../../../fleet-protocol/features/updates/shared/vectors/update-progress.json",
+  import.meta.url,
+);
+
+type UpdateProgressVectorKey =
+  | "idle"
+  | "starting"
+  | "preflightOk"
+  | "stoppingConsole"
+  | "installing"
+  | "startingDaemon"
+  | "completed"
+  | "completedEndpointChanged"
+  | "failedPreflightTimeout"
+  | "failedWorkerLost"
+  | "failedInstall"
+  | "failedUnknownReason";
+
+const UPDATE_PROGRESS_VECTORS = JSON.parse(
+  fs.readFileSync(fileURLToPath(VECTOR_PATH), "utf8"),
+) as Record<UpdateProgressVectorKey, ConsoleUpdateProgress>;
+
+function memoryStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() { return values.size; },
+    clear: () => { values.clear(); },
+    getItem: (key: string) => values.get(key) ?? null,
+    key: (index: number) => [...values.keys()][index] ?? null,
+    removeItem: (key: string) => { values.delete(key); },
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+}
+
+function readProgress(): UpdateProgressSnapshot {
+  let snapshot: UpdateProgressSnapshot | null = null;
+  function Probe(): null {
+    snapshot = useUpdateProgress();
+    return null;
+  }
+  renderToStaticMarkup(createElement(Probe));
+  if (snapshot === null) throw new Error("update progress snapshot was not read");
+  return snapshot;
+}
+
+describe("a screen waiting before an update is accepted (over ServerConnection)", () => {
+  const session = memoryStorage();
+  const local = memoryStorage();
+  let testStorage: BoundTestStorage | null = null;
+  let boundStore: ServerStore | null = null;
+  let unbindServer: (() => void) | null = null;
+
+  beforeEach(() => {
+    session.clear();
+    local.clear();
+    vi.stubGlobal("window", { sessionStorage: session, localStorage: local });
+    vi.stubGlobal("location", { reload() {} });
+    testStorage = bindTestStorage();
+    dismissUpdateWatch();
+  });
+
+  afterEach(() => {
+    dismissUpdateWatch();
+    unbindServer?.();
+    unbindServer = null;
+    boundStore?.dispose();
+    boundStore = null;
+    testStorage?.unbind();
+    testStorage = null;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function attachFakeServer(onRequest: (path: string, init?: RequestInit) => Response | Promise<Response>): void {
+    const conn = createFakeServerConnection({ id: "srv-update", kind: "home", status: "open", onRequest });
+    boundStore = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+    unbindServer = bindActiveServerForTest(boundStore);
+  }
+
+  it("keeps preparing until the apply answer, then releases the button after a delegated restart does not arrive", async () => {
+    vi.useFakeTimers();
+    const failedVector = UPDATE_PROGRESS_VECTORS.failedPreflightTimeout;
+    let resolveApply: (response: Response) => void = () => {};
+    attachFakeServer((path) => {
+      if (path.startsWith("/api/v1/updates/apply")) {
+        return new Promise<Response>((resolve) => { resolveApply = resolve; });
+      }
+      return Response.json(UPDATE_PROGRESS_VECTORS.idle);
+    });
+
+    const pending = requestConsoleUpdate("1.1.0");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readProgress().preparing).toBe("update-preflight");
+
+    resolveApply(new Response(JSON.stringify({
+      error: "update_worker_unavailable",
+      progress: failedVector,
+    }), { status: 503, headers: { "Content-Type": "application/json" } }));
+    await pending;
+    const failed = readProgress();
+    expect(failed.preparing).toBeNull();
+    expect(failed.outcome).toBe("failed");
+    expect(failed.progress?.description).toBe(failedVector.description);
+
+    const again = requestConsoleUpdate("1.1.0");
+    await vi.advanceTimersByTimeAsync(0);
+    resolveApply(new Response(JSON.stringify({ status: "delegated" }), { status: 202, headers: { "Content-Type": "application/json" } }));
+    await again;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const released = readProgress();
+    expect(released.preparing).toBeNull();
+    expect(released.watching).toBe(false);
+  });
+
+  it("shows a refreshed tab the preflight wait, then the stop curtain only after preflight, and a timeout without that curtain", async () => {
+    vi.useFakeTimers();
+    let currentProgress: ConsoleUpdateProgress = UPDATE_PROGRESS_VECTORS.starting;
+    attachFakeServer((path) => {
+      if (!path.startsWith("/api/v1/updates/progress")) throw new Error(path);
+      return Response.json(currentProgress);
+    });
+
+    hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    // 옛 hydrate는 이 키에 stopping을 써서 정지 커튼을 연다. 준비 중에는 그 키가 없어야 한다.
+    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBeNull();
+    expect(session.getItem("fleet-console.update.stage")).toBeNull();
+    expect(readProgress().preparing).toBe("update-preflight");
+    expect(readProgress().watching).toBe(false);
+
+    currentProgress = UPDATE_PROGRESS_VECTORS.preflightOk;
+    await vi.advanceTimersByTimeAsync(1_500);
+    const accepted = readProgress();
+    expect(accepted.watching).toBe(true);
+    expect(accepted.stage).toBe("stopping");
+    expect(accepted.preparing).toBeNull();
+    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBe("stopping");
+
+    dismissUpdateWatch();
+    session.clear();
+    currentProgress = UPDATE_PROGRESS_VECTORS.starting;
+    hydrateUpdateProgress();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readProgress().watching).toBe(false);
+    expect(readProgress().preparing).toBe("update-preflight");
+
+    currentProgress = UPDATE_PROGRESS_VECTORS.failedPreflightTimeout;
+    await vi.advanceTimersByTimeAsync(1_500);
+    const timedOut = readProgress();
+    expect(timedOut.outcome).toBe("failed");
+    expect(timedOut.progress?.reason).toBe("preflight-timeout");
+    expect(timedOut.watching).toBe(false);
+    expect(boundStore!.sessionStorage.get("fleet-console.update.stage")).toBeNull();
+    expect(session.getItem("fleet-console.update.stage")).toBeNull();
+  });
+});
