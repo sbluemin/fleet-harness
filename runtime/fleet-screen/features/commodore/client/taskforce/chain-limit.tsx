@@ -27,7 +27,13 @@ export function TaskforceChainLimitRow({ value, language, onChange }: { readonly
       <div {...select.rootProps} className={`${select.rootProps.className} fc-select--compact`}>
         <button {...select.triggerProps} className="fc-row-value" aria-label={label}><span className="fc-row-value-text">{options.find((option) => option.value === keyOf(value))?.label}</span></button>
         <PopupPortal open={select.isOpen} mode="modal">
-          <ul {...select.listboxProps} aria-label={label}>{options.map((option, index) => <li key={option.value} {...select.getOptionProps(index)} className="fc-select__option">{option.label}<MenuCheckGlyph className="fc-select__check" size={14} /></li>)}</ul>
+          <ul
+            {...select.listboxProps}
+            className={`${select.listboxProps.className} taskforce-chain-limit-popup`}
+            aria-label={label}
+          >
+            {options.map((option, index) => <li key={option.value} {...select.getOptionProps(index)} className="fc-select__option">{option.label}<MenuCheckGlyph className="fc-select__check" size={14} /></li>)}
+          </ul>
         </PopupPortal>
       </div>
     </SettingsRow>
