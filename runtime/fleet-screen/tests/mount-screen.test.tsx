@@ -123,6 +123,8 @@ import type { MountScreen, ServerManagement } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { ALL_SCREEN_ROUTE_PATHS } from "../core/client/src/app/app.js";
 import { BOOT_STATUS_REVEAL_DELAY_MS } from "../core/client/src/app/mount-screen.js";
+import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
+import { closeMobileSheets, getMobileSheetStack, pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-store.js";
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
@@ -1446,5 +1448,173 @@ describe("mountScreen thin vertical slice", () => {
     });
 
     unmountActive();
+  });
+
+  it("does not reopen a phantom profile sheet after switching servers from mobile /settings detail, while preserving same-server profile return before and after switching", async () => {
+    appMock.useRealApp = true;
+    window.history.replaceState(null, "", "/objectives");
+    const popupRoot = document.createElement("div");
+    document.body.appendChild(popupRoot);
+
+    const makeMobileServer = (id: string, label: string, kind: "home" | "remote") => createFakeServerConnection({
+      id,
+      kind,
+      label,
+      status: "open",
+      onRequest: async (reqPath) => {
+        if (reqPath === "/api/v1/settings/global") {
+          return new Response(JSON.stringify({
+            consolePortMode: "dynamic",
+            consoleStaticPort: null,
+            seenFeatureTours: ["commissioning"],
+            theme: "dark",
+            language: "ko",
+          }), { status: 200 });
+        }
+        if (reqPath === "/api/v1/commodore/list") {
+          return new Response(JSON.stringify({
+            commodores: [{ commodoreId: `${id}-comm`, label, theaters: [], run: { phase: "idle" } }],
+            order: [`${id}-comm`],
+          }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
+        if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+        if (reqPath.startsWith("/api/v1/status")) {
+          return new Response(JSON.stringify({
+            name: label,
+            workspaces: 1,
+            version: "1.324.0",
+            channel: "local",
+            updateAvailable: false,
+            port: 3000,
+            portMode: "dynamic",
+            requestedPort: null,
+            effectivePort: 3000,
+            portHonored: true,
+          }), { status: 200 });
+        }
+        if (reqPath.startsWith("/api/v1/updates/progress")) return new Response(JSON.stringify({ state: "idle" }), { status: 200 });
+        if (reqPath.startsWith("/api/v1/updates/release-notes")) return new Response(JSON.stringify({ notes: [], sourceRef: "main", fetchedAt: 0, stale: false }), { status: 200 });
+        if (reqPath.startsWith("/api/v1/models/roster")) return new Response(JSON.stringify({ roster: [] }), { status: 200 });
+        if (reqPath === "/api/v1/agent/state") return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+        if (reqPath === "/api/v1/agent/sessions") return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+
+    const connA = makeMobileServer("srv-mobile-a", "Alpha Console", "home");
+    const connB = makeMobileServer("srv-mobile-b", "Beta Console", "remote");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "compact",
+      routeBase: "",
+      popupRoot,
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
+
+    try {
+      mount(bundle.slots);
+      await flushUi();
+      await flushUi();
+
+      expect(getActiveServer()?.id).toBe("srv-mobile-a");
+      expect(window.location.pathname).toBe("/objectives");
+      expect(getMobileSheetStack()).toHaveLength(0);
+
+      const openProfileDetail = async () => {
+        if (getMobileSheetStack().length === 0) {
+          act(() => { pushMobileSheet({ kind: "profile" }); });
+          await flushUi();
+        }
+        expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+        const helpRow = root.querySelector<HTMLButtonElement>("#mobile-settings-help");
+        expect(helpRow).not.toBeNull();
+        act(() => { helpRow!.click(); });
+        await flushUi();
+        expect(window.location.pathname).toBe("/settings");
+        expect(getMobileSheetStack()).toHaveLength(0);
+      };
+
+      // (나-1) Same server A: profile detail -> back via route return (MobileFrame effect), back bridge, and top-bar ‹ all reopen ProfileSheet.
+      await openProfileDetail();
+      act(() => { navigateConsoleRoute("/objectives", ""); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/objectives");
+      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
+      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+
+      await openProfileDetail();
+      act(() => { expect(closeTopBackLayer()).toBe(true); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/objectives");
+      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
+      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+
+      await openProfileDetail();
+      const topBarBackBtn = root.querySelector<HTMLButtonElement>(".mobile-frame-head button.mobile-bar-button");
+      expect(topBarBackBtn).not.toBeNull();
+      act(() => { topBarBackBtn!.click(); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/objectives");
+      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
+      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+
+      // (가) Server switch A -> B while on /settings (mobileProfileReturn: true): Server B home MUST have 0 profile sheets.
+      await openProfileDetail();
+      act(() => { appMock.registry!.select("srv-mobile-b"); });
+      await flushUi();
+      await flushUi();
+      expect(getActiveServer()?.id).toBe("srv-mobile-b");
+      expect(window.location.pathname).toBe("/objectives");
+      expect(getMobileSheetStack()).toHaveLength(0);
+      expect(root.querySelector(".mobile-sheet.is-profile")).toBeNull();
+      expect(root.querySelector(".mobile-sheet")).toBeNull();
+
+      // (나-2) After switching to Server B, same-server profile detail -> back MUST reopen ProfileSheet cleanly.
+      await openProfileDetail();
+      act(() => { navigateConsoleRoute("/objectives", ""); });
+      await flushUi();
+      expect(getActiveServer()?.id).toBe("srv-mobile-b");
+      expect(window.location.pathname).toBe("/objectives");
+      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
+      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+
+      await openProfileDetail();
+      act(() => { expect(closeTopBackLayer()).toBe(true); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/objectives");
+      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
+      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+
+      act(() => { closeMobileSheets(); });
+    } finally {
+      unmountActive();
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      popupRoot.remove();
+    }
   });
 });
