@@ -1,0 +1,769 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CONSOLE_SECTION_EVENT,
+  CONSOLE_UNIFIED_SIDEBAR_EVENT,
+  UNIFIED_SIDEBAR_HOME,
+  UNIFIED_SIDEBAR_PATH,
+  projectUnifiedSidebar,
+  type UnifiedSidebarLayout,
+} from "@fleet-console/protocol/desktop/console-section";
+
+import type { ManagedServerState, MountScreen } from "../slots/index.js";
+import { mountScreen } from "../index.js";
+import {
+  createFakeScreenSlots,
+  createFakeServerConnection,
+  type FakeServerConnection,
+  type FakeSlotValue,
+} from "../core/client/src/runtime/fake-slots.js";
+import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const HOME_COMMODORE_ID = "11111111-1111-4111-8111-111111111111";
+const HOME_THEATER_ID = "11111111-2222-4111-8111-111111111111";
+const HOME_OBJECTIVE_ID = "11111111-3333-4111-8111-111111111111";
+
+const REMOTE_MACHINE_ID = "rec-macos-27-shared";
+const REMOTE_COMMODORE_ID = "22222222-1111-4222-8222-222222222222";
+const REMOTE_THEATER_ID = "22222222-2222-4222-8222-222222222222";
+const REMOTE_OBJECTIVE_ID = "22222222-3333-4222-8222-222222222222";
+
+// Mirrors real Windows Desktop: opaque connectionId ("wsl-<recordId>") differs from
+// canary 042ee2884 consoleIdOf (raw WslConsoleRecord.id, no "wsl:" prefix).
+const WSL_CONNECTION_ID = "wsl-7f49db58-abcd";
+const WSL_MACHINE_ID = "7f49db58-abcd";
+const WSL_COMMODORE_ID = "33333333-1111-4333-8333-333333333333";
+const WSL_THEATER_ID = "33333333-2222-4333-8333-333333333333";
+const WSL_OBJECTIVE_ID = "33333333-3333-4333-8333-333333333333";
+
+interface CapturedRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly body: string;
+}
+
+interface FakeUnifiedServerSeed {
+  readonly id: string;
+  readonly machineId?: string;
+  readonly kind: "home" | "remote";
+  readonly label: string;
+  readonly status?: "open" | "connecting" | "closed";
+  readonly commodores: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly theaterId: string;
+    readonly objectiveId: string;
+    readonly preview?: string;
+  }[];
+  readonly initialUnifiedLayout?: UnifiedSidebarLayout | null;
+  readonly supportUnifiedEndpoint?: boolean;
+}
+
+function makeFakeServer(seed: FakeUnifiedServerSeed): {
+  readonly connection: FakeServerConnection;
+  readonly captured: CapturedRequest[];
+  readonly savedLayouts: UnifiedSidebarLayout[];
+  getStoredLayout: () => UnifiedSidebarLayout | null;
+} {
+  const captured: CapturedRequest[] = [];
+  const savedLayouts: UnifiedSidebarLayout[] = [];
+  let storedLayout: UnifiedSidebarLayout | null = seed.initialUnifiedLayout ?? null;
+  const supportUnified = seed.supportUnifiedEndpoint ?? (seed.kind === "home");
+
+  const commodoreList = seed.commodores.map((c) => ({
+    commodoreId: c.id,
+    alias: c.name,
+    theaters: [{
+      theaterId: c.theaterId,
+      name: `${c.name} Theater`,
+      status: "available",
+      path: `/tmp/${seed.id}/${c.theaterId}`,
+    }],
+    run: { phase: "idle", totals: { actions: 0 } },
+    openAskCount: 0,
+  }));
+
+  const connection = createFakeServerConnection({
+    id: seed.id,
+    kind: seed.kind,
+    label: seed.label,
+    status: seed.status ?? "open",
+    onRequest: (reqPath, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" ? init.body : "";
+      captured.push({ method, path: reqPath, body });
+
+      if (reqPath === UNIFIED_SIDEBAR_PATH) {
+        if (!supportUnified) {
+          return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        }
+        if (method === "GET") {
+          return new Response(JSON.stringify({ v: 1, layout: storedLayout }), { status: 200 });
+        }
+        if (method === "POST") {
+          const parsed = JSON.parse(body) as { layout?: UnifiedSidebarLayout };
+          if (parsed.layout) {
+            storedLayout = parsed.layout;
+            savedLayouts.push(parsed.layout);
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+      }
+      if (reqPath === "/api/v1/console-roster") {
+        return new Response(JSON.stringify({
+          v: 1,
+          more: 0,
+          sections: [],
+          commodores: seed.commodores.map((c) => ({
+            id: c.id,
+            name: c.name,
+            preview: c.preview ?? `Ready on ${seed.label}`,
+            look: { base: 1, tone: "teal" },
+            commanders: [],
+          })),
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/settings/global") {
+        return new Response(JSON.stringify({
+          consolePortMode: "dynamic",
+          consoleStaticPort: null,
+          seenFeatureTours: ["commissioning", "taskforce"],
+          theme: "dark",
+          language: "en",
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/list") {
+        return new Response(JSON.stringify({
+          commodores: commodoreList,
+          order: seed.commodores.map((c) => c.id),
+          layout: { sections: [], unsectioned: seed.commodores.map((c) => c.id) },
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/state") {
+        let requestedId = "";
+        try { requestedId = (JSON.parse(body) as { commodoreId?: string }).commodoreId ?? ""; } catch { /* ignore */ }
+        const matched = seed.commodores.find((c) => c.id === requestedId);
+        if (!matched) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+        return new Response(JSON.stringify({
+          commodoreId: matched.id,
+          theaterIds: [matched.theaterId],
+          enabled: true,
+          active: true,
+          boardReady: true,
+          defaults: { backend: "claude", model: null, effort: null },
+          run: { phase: "idle", totals: { actions: 0 } },
+          asks: { open: 0, objectives: {} },
+          state: {
+            alias: matched.name,
+            asks: [],
+            theaters: [{
+              theaterId: matched.theaterId,
+              name: `${matched.name} Theater`,
+              status: "available",
+              path: `/tmp/${seed.id}/${matched.theaterId}`,
+            }],
+            routines: [],
+          },
+        }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/cli-status") {
+        return new Response(JSON.stringify({ status: "ready" }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/marketplaces/list" || reqPath === "/api/v1/commodore/plugins/global/list") {
+        return new Response(JSON.stringify({ plugins: [], marketplaces: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/commodore/transcript") {
+        return new Response(JSON.stringify({ entries: [], hasMore: false, clearedThrough: 0 }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/state") {
+        return new Response(JSON.stringify({ objectives: [], groups: [], launch: { available: true } }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/records/groups" || reqPath === "/api/v1/objectives/records/archive") {
+        return new Response(JSON.stringify({ groups: [], entries: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/objectives/records") {
+        return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/agent/state") {
+        return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/agent/sessions") {
+        return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/approvals/list") {
+        return new Response(JSON.stringify({ requests: [] }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/status") {
+        return new Response(JSON.stringify({ name: seed.label, workspaces: 1 }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/avatars") {
+        return new Response(JSON.stringify({ ok: true, avatars: {} }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+
+  if (seed.machineId !== undefined) {
+    Object.assign(connection, { machineId: seed.machineId });
+  }
+
+  return {
+    connection,
+    captured,
+    savedLayouts,
+    getStoredLayout: () => storedLayout,
+  };
+}
+
+function setManagedStates(
+  managed: NonNullable<ReturnType<typeof createFakeScreenSlots>["managed"]>,
+  entries: ReadonlyArray<readonly [string, ManagedServerState]>,
+): void {
+  (managed.states as FakeSlotValue<ReadonlyMap<string, ManagedServerState>>).set(new Map(entries));
+}
+
+function installDomStubs(): () => void {
+  const prevGetAnimations = document.getAnimations;
+  const prevRangeRect = Range.prototype.getBoundingClientRect;
+  const prevCreateObjectURL = URL.createObjectURL;
+  const prevRevokeObjectURL = URL.revokeObjectURL;
+  const prevScrollIntoView = Element.prototype.scrollIntoView;
+  Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+  Element.prototype.scrollIntoView = () => {};
+  URL.createObjectURL = () => "blob:http://localhost/fake";
+  URL.revokeObjectURL = () => {};
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("EventSource", class {
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    addEventListener() {}
+    removeEventListener() {}
+    close() {}
+  });
+  return () => {
+    if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+    else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+    Range.prototype.getBoundingClientRect = prevRangeRect;
+    Element.prototype.scrollIntoView = prevScrollIntoView;
+    URL.createObjectURL = prevCreateObjectURL;
+    URL.revokeObjectURL = prevRevokeObjectURL;
+  };
+}
+
+async function flushUi(ms = 400): Promise<void> {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+describe("unified Desktop sidebar across connected servers (ext3 regression)", () => {
+  let root: HTMLDivElement;
+  let activeHandle: ReturnType<MountScreen> | null = null;
+  let restoreDom: (() => void) | null = null;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    activeHandle = null;
+    window.history.replaceState(null, "", "/");
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 0));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+    restoreDom = installDomStubs();
+    resetRegisteredServerBootHooksForTest();
+  });
+
+  afterEach(() => {
+    if (activeHandle) {
+      const handle = activeHandle;
+      activeHandle = null;
+      act(() => { handle.unmount(); });
+    }
+    delete (window as { __ext3DocMarker?: string }).__ext3DocMarker;
+    restoreDom?.();
+    restoreDom = null;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    root.remove();
+  });
+
+  it("renders home, remote, and WSL commodores inside the existing home unifiedSidebar section with machine chips, no server headers, and no duplicate WSL rows", async () => {
+    const existingLayout: UnifiedSidebarLayout = {
+      v: 1,
+      seeded: true,
+      sections: [
+        { id: "sec-fleet", name: "플릿", collapsed: false },
+        { id: "sec-meta", name: "플릿 메타", collapsed: false },
+      ],
+      membership: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID, sectionId: "sec-fleet" },
+        { consoleId: REMOTE_MACHINE_ID, commodoreId: REMOTE_COMMODORE_ID, sectionId: "sec-fleet" },
+        { consoleId: WSL_MACHINE_ID, commodoreId: WSL_COMMODORE_ID, sectionId: "sec-fleet" },
+      ],
+      order: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID },
+        { consoleId: REMOTE_MACHINE_ID, commodoreId: REMOTE_COMMODORE_ID },
+        { consoleId: WSL_MACHINE_ID, commodoreId: WSL_COMMODORE_ID },
+      ],
+      unsectionedCollapsed: false,
+    };
+
+    const homeServer = makeFakeServer({
+      id: "home",
+      machineId: UNIFIED_SIDEBAR_HOME,
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: existingLayout,
+    });
+    const remoteServer = makeFakeServer({
+      id: REMOTE_MACHINE_ID,
+      machineId: REMOTE_MACHINE_ID,
+      kind: "remote",
+      label: "macos-27.shared",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "토리 (Mac)", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    });
+    const wslServer = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_MACHINE_ID,
+      kind: "remote",
+      label: "Ubuntu",
+      commodores: [{ id: WSL_COMMODORE_ID, name: "도리 (WSL)", theaterId: WSL_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [homeServer.connection, remoteServer.connection, wslServer.connection],
+      home: homeServer.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(600);
+
+    // No server-header split in Desktop multi-server mode.
+    expect(root.querySelector("[data-server-section]")).toBeNull();
+
+    // Existing section "플릿" contains all three commodores directly.
+    const fleetSection = root.querySelector<HTMLElement>('[data-sidebar-section="sec-fleet"]');
+    expect(fleetSection).not.toBeNull();
+    const homeRow = fleetSection!.querySelector<HTMLElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"]`);
+    const remoteRow = fleetSection!.querySelector<HTMLElement>(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
+    const wslRow = fleetSection!.querySelector<HTMLElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"]`);
+    expect(homeRow).not.toBeNull();
+    expect(remoteRow).not.toBeNull();
+    expect(wslRow).not.toBeNull();
+
+    // Home row has no machine chip; remote and WSL rows display their machine chips.
+    expect(homeRow!.querySelector(".unified-machine-chip")).toBeNull();
+    expect(remoteRow!.querySelector(".unified-machine-chip")?.textContent).toContain("macos-27.shared");
+    expect(wslRow!.querySelector(".unified-machine-chip")?.textContent).toContain("Ubuntu");
+
+    // Stable desktop machineId prevented duplicate WSL rows under the opaque connection id.
+    expect(root.querySelectorAll(`[data-commodore-id="${WSL_COMMODORE_ID}"]`)).toHaveLength(1);
+    const leakedOpaqueId = homeServer.savedLayouts.some((saved) =>
+      saved.order.some((row) => row.consoleId === WSL_CONNECTION_ID),
+    );
+    expect(leakedOpaqueId).toBe(false);
+  });
+
+  it("persists section moves to home POST /api/v1/desktop/unified-sidebar and switches to a remote commodore with zero reload", async () => {
+    const existingLayout: UnifiedSidebarLayout = {
+      v: 1,
+      seeded: true,
+      sections: [
+        { id: "sec-fleet", name: "플릿", collapsed: false },
+        { id: "sec-meta", name: "플릿 메타", collapsed: false },
+      ],
+      membership: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID, sectionId: "sec-fleet" },
+        { consoleId: REMOTE_MACHINE_ID, commodoreId: REMOTE_COMMODORE_ID, sectionId: "sec-fleet" },
+      ],
+      order: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID },
+        { consoleId: REMOTE_MACHINE_ID, commodoreId: REMOTE_COMMODORE_ID },
+      ],
+      unsectionedCollapsed: false,
+    };
+
+    const homeServer = makeFakeServer({
+      id: "home",
+      machineId: UNIFIED_SIDEBAR_HOME,
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: existingLayout,
+    });
+    const remoteServer = makeFakeServer({
+      id: REMOTE_MACHINE_ID,
+      machineId: REMOTE_MACHINE_ID,
+      kind: "remote",
+      label: "macos-27.shared",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "토리 (Mac)", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [homeServer.connection, remoteServer.connection],
+      home: homeServer.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(600);
+
+    // 1. Move remote commodore from "플릿" to "플릿 메타" via row menu.
+    const remoteRowBefore = root.querySelector<HTMLElement>(`[data-sidebar-section="sec-fleet"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
+    expect(remoteRowBefore).not.toBeNull();
+    const menuTrigger = remoteRowBefore!.querySelector<HTMLButtonElement>(".unified-row-menu-trigger");
+    expect(menuTrigger).not.toBeNull();
+    act(() => { menuTrigger!.click(); });
+    await flushUi(100);
+
+    const moveBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((btn) => btn.textContent?.includes("플릿 메타"));
+    expect(moveBtn).not.toBeNull();
+    act(() => { moveBtn!.click(); });
+    await flushUi(300);
+
+    // Home received POST /api/v1/desktop/unified-sidebar with updated membership; remote received 0.
+    expect(homeServer.savedLayouts.length).toBeGreaterThanOrEqual(1);
+    const lastSaved = homeServer.savedLayouts.at(-1)!;
+    expect(lastSaved.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
+    expect(remoteServer.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
+    expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
+
+    // 2. Click remote commodore -> switches server and opens it with zero document reload.
+    (window as { __ext3DocMarker?: string }).__ext3DocMarker = "no-reload-alive";
+    remoteServer.captured.length = 0;
+    const activateRemote = root.querySelector<HTMLButtonElement>(
+      `[data-commodore-id="${REMOTE_COMMODORE_ID}"] .side-bar-theater-activate`,
+    );
+    expect(activateRemote).not.toBeNull();
+    act(() => { activateRemote!.click(); });
+    await flushUi(600);
+
+    expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-alive");
+    expect(remoteServer.captured.some((req) => req.path === "/api/v1/commodore/state" && req.body.includes(REMOTE_COMMODORE_ID))).toBe(true);
+    const activeRemoteRow = root.querySelector<HTMLElement>(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`);
+    expect(activeRemoteRow?.classList.contains("side-bar-theater-section--active")).toBe(true);
+    expect(activeRemoteRow?.querySelector(".unified-machine-chip")).not.toBeNull();
+  });
+
+  it("renders Start (calling managed.run) without New-commodore guidance for a stopped managed WSL connection", async () => {
+    const existingLayout: UnifiedSidebarLayout = {
+      v: 1,
+      seeded: true,
+      sections: [{ id: "sec-fleet", name: "플릿", collapsed: false }],
+      membership: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID, sectionId: "sec-fleet" },
+      ],
+      order: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID },
+      ],
+      unsectionedCollapsed: false,
+    };
+
+    const homeServer = makeFakeServer({
+      id: "home",
+      machineId: UNIFIED_SIDEBAR_HOME,
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: existingLayout,
+    });
+    // Mirrors Windows stopped WSL: connection status may still be "connecting" while managed details report lifecycle "stopped" + actions ["start"].
+    const stoppedWsl = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_MACHINE_ID,
+      kind: "remote",
+      label: "Ubuntu",
+      status: "connecting",
+      commodores: [],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [homeServer.connection, stoppedWsl.connection],
+      home: homeServer.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+    setManagedStates(bundle.managed!, [
+      ["home", { lifecycle: "running", actions: ["restart", "stop"] }],
+      [WSL_CONNECTION_ID, { lifecycle: "stopped", actions: ["start"] }],
+    ]);
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi(600);
+
+    const notice = root.querySelector<HTMLElement>(`.unified-machine-notice[data-console-id="${WSL_MACHINE_ID}"]`);
+    expect(notice).not.toBeNull();
+    // Stopped managed WSL shows only Start (no Switch here / Restart / Stop / New commodore starter).
+    const buttons = [...notice!.querySelectorAll<HTMLButtonElement>("button")];
+    const startBtn = buttons.find((b) => b.textContent?.trim() === "Start");
+    expect(startBtn).not.toBeUndefined();
+    expect(buttons.some((b) => /restart|stop|switch|reconnect|forget/i.test(b.textContent ?? ""))).toBe(false);
+    expect(notice!.textContent).not.toContain("No commodores");
+    expect(root.querySelector('[data-testid="side-bar-starter"]')).toBeNull();
+
+    act(() => { startBtn!.click(); });
+    await flushUi(100);
+    expect(bundle.managed!.runCalls).toEqual([{ target: WSL_CONNECTION_ID, action: "start" }]);
+
+    // Also verify UnifiedMachineCard on a managed WSL row uses managed lifecycle/actions (not connection status).
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
+    const withWslRowLayout: UnifiedSidebarLayout = {
+      v: 1,
+      seeded: true,
+      sections: [{ id: "sec-fleet", name: "플릿", collapsed: false }],
+      membership: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID, sectionId: "sec-fleet" },
+        { consoleId: WSL_MACHINE_ID, commodoreId: WSL_COMMODORE_ID, sectionId: "sec-fleet" },
+      ],
+      order: [
+        { consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID },
+        { consoleId: WSL_MACHINE_ID, commodoreId: WSL_COMMODORE_ID },
+      ],
+      unsectionedCollapsed: false,
+    };
+    const homeWithWsl = makeFakeServer({
+      id: "home",
+      machineId: UNIFIED_SIDEBAR_HOME,
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: withWslRowLayout,
+    });
+    const runningWsl = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_MACHINE_ID,
+      kind: "remote",
+      label: "Ubuntu",
+      status: "open",
+      commodores: [{ id: WSL_COMMODORE_ID, name: "도리 (WSL)", theaterId: WSL_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }],
+    });
+    const cardBundle = createFakeScreenSlots({
+      connections: [homeWithWsl.connection, runningWsl.connection],
+      home: homeWithWsl.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    cardBundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+    setManagedStates(cardBundle.managed!, [
+      ["home", { lifecycle: "running", actions: ["restart", "stop"] }],
+      [WSL_CONNECTION_ID, { lifecycle: "stopped", actions: ["start"] }],
+    ]);
+    act(() => { activeHandle = mountScreen(root, cardBundle.slots); });
+    await flushUi(600);
+
+    const wslChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .unified-machine-chip`);
+    expect(wslChip).not.toBeNull();
+    act(() => { wslChip!.click(); });
+    await flushUi(100);
+    const cardButtons = () => [...document.querySelectorAll<HTMLButtonElement>(".unified-machine-card button")].map((b) => b.textContent?.trim());
+    expect(cardButtons()).toContain("Start");
+    expect(cardButtons()).not.toContain("Restart");
+    expect(cardButtons()).not.toContain("Stop");
+
+    // Flip managed state to running -> card shows Restart & Stop, no Start.
+    act(() => {
+      setManagedStates(cardBundle.managed!, [
+        ["home", { lifecycle: "running", actions: ["restart", "stop"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
+      ]);
+    });
+    await flushUi(100);
+    expect(cardButtons()).toEqual(expect.arrayContaining(["Restart", "Stop"]));
+    expect(cardButtons()).not.toContain("Start");
+  });
+
+  it("keeps 1-server Desktop unified while leaving Browser, Mobile (home:null regardless of layout), and Old Desktop Shell unchanged", async () => {
+    const homeLayout: UnifiedSidebarLayout = {
+      v: 1,
+      seeded: true,
+      sections: [{ id: "sec-fleet", name: "플릿", collapsed: false }],
+      membership: [{ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID, sectionId: "sec-fleet" }],
+      order: [{ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID }],
+      unsectionedCollapsed: false,
+    };
+
+    // (1) 1-server Desktop -> unified.active === true (reads home unifiedSidebar)
+    const desktopHome = makeFakeServer({
+      id: "home",
+      machineId: UNIFIED_SIDEBAR_HOME,
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: homeLayout,
+    });
+    const desktopBundle = createFakeScreenSlots({
+      connections: [desktopHome.connection],
+      home: desktopHome.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreen(root, desktopBundle.slots); });
+    await flushUi(500);
+    expect(desktopHome.captured.some((r) => r.method === "GET" && r.path === UNIFIED_SIDEBAR_PATH)).toBe(true);
+    expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).not.toBeNull();
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
+
+    // (2) Browser (auto, manage: null, 1 server) -> 0 unified-sidebar calls, local commodoreSidebar path
+    const browserHome = makeFakeServer({
+      id: "local",
+      kind: "home",
+      label: "Browser Local",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "브라우저 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      initialUnifiedLayout: homeLayout,
+    });
+    const browserBundle = createFakeScreenSlots({
+      connections: [browserHome.connection],
+      home: browserHome.connection,
+      layout: "auto",
+      withWindow: false,
+      withManage: false,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreen(root, browserBundle.slots); });
+    await flushUi(500);
+    expect(browserHome.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
+    expect(root.querySelector('[data-sidebar-section="sec-fleet"]')).toBeNull();
+    expect(root.querySelector(`[data-theater-id="${HOME_COMMODORE_ID}"]`)).not.toBeNull();
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
+
+    // (3) Mobile (home: null) -> OFF regardless of layout ("compact" AND "wide")
+    for (const mobileLayout of ["compact", "wide"] as const) {
+      const mobA = makeFakeServer({
+        id: "mob-a",
+        kind: "remote",
+        label: "Mobile A",
+        commodores: [{ id: HOME_COMMODORE_ID, name: "모바일 A", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+        supportUnifiedEndpoint: true,
+        initialUnifiedLayout: homeLayout,
+      });
+      const mobB = makeFakeServer({
+        id: "mob-b",
+        kind: "remote",
+        label: "Mobile B",
+        commodores: [{ id: REMOTE_COMMODORE_ID, name: "모바일 B", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+      });
+      const mobileBundle = createFakeScreenSlots({
+        connections: [mobA.connection, mobB.connection],
+        home: null,
+        layout: mobileLayout,
+        withWindow: false,
+        withManage: true,
+        popupRoot: document.body,
+        routeBase: "",
+        storageInitial: { "fleet-console.locale": "en" },
+      });
+      act(() => { activeHandle = mountScreen(root, mobileBundle.slots); });
+      await flushUi(500);
+      expect(mobA.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH), `mobile layout=${mobileLayout} must not fetch unified-sidebar`).toHaveLength(0);
+      expect(root.querySelector('[data-sidebar-section="sec-fleet"]'), `mobile layout=${mobileLayout} must keep unified sidebar off`).toBeNull();
+      act(() => { activeHandle!.unmount(); activeHandle = null; });
+    }
+
+    // (4) Old Desktop Shell (wide, window, manage: null, 1 server) -> screen does not fetch unified-sidebar; legacy event still works
+    const legacyHome = makeFakeServer({
+      id: "home",
+      kind: "home",
+      label: "Legacy Home",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "옛 셸 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+    });
+    const legacyBundle = createFakeScreenSlots({
+      connections: [legacyHome.connection],
+      home: legacyHome.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: false,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreen(root, legacyBundle.slots); });
+    await flushUi(400);
+    expect(legacyHome.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
+
+    const legacyLayout: UnifiedSidebarLayout = {
+      v: 1,
+      seeded: true,
+      sections: [{ id: "sec-legacy", name: "옛 섹션", collapsed: false }],
+      membership: [{ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID, sectionId: "sec-legacy" }],
+      order: [{ consoleId: UNIFIED_SIDEBAR_HOME, commodoreId: HOME_COMMODORE_ID }],
+      unsectionedCollapsed: false,
+    };
+    const legacyState = projectUnifiedSidebar(legacyLayout, [{
+      consoleId: UNIFIED_SIDEBAR_HOME,
+      label: "Legacy Home",
+      address: "127.0.0.1:4173",
+      home: true,
+      kind: "local",
+      status: "ready",
+      entryId: "legacy-entry-home",
+      roster: { status: "ok", more: 0, sections: [], commodores: [{ id: HOME_COMMODORE_ID, name: "옛 셸 사령관" }] },
+    }]);
+    act(() => {
+      window.dispatchEvent(new CustomEvent(CONSOLE_SECTION_EVENT, {
+        detail: {
+          v: 1,
+          expanded: true,
+          entries: [{
+            id: "legacy-entry-home",
+            kind: "local",
+            label: "Legacy Home",
+            address: "127.0.0.1:4173",
+            version: "1.0.0",
+            active: true,
+            home: true,
+            status: "ready",
+          }],
+        },
+      }));
+      window.dispatchEvent(new CustomEvent(CONSOLE_UNIFIED_SIDEBAR_EVENT, { detail: legacyState }));
+    });
+    await flushUi(200);
+    expect(root.querySelector('[data-sidebar-section="sec-legacy"]')).not.toBeNull();
+    expect(legacyHome.captured.filter((r) => r.path === UNIFIED_SIDEBAR_PATH)).toHaveLength(0);
+  });
+});
