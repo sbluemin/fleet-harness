@@ -74,7 +74,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
-      controlReclaimed: null,
       connection: "connecting",
       connectionLostAt: null,
     });

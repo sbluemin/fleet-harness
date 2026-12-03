@@ -20,7 +20,6 @@ import { observeConsoleVersion } from "./console-version.js";
 import type {
   ConnectionState,
   ConsoleState,
-  ControlHolder,
   NotificationKind,
   NotificationPreferences,
   ObjectiveGroup,
@@ -90,9 +89,6 @@ function createInitialServerScopedState(): ServerScopedConsoleState {
   return {
     connection: "connecting",
     connectionLostAt: null,
-    controlHolder: null,
-    controlCurtainDismissed: false,
-    controlReclaimed: null,
     consoleName: "",
     channel: "unknown",
     version: "",
@@ -449,35 +445,6 @@ export function setConnectionState(next: ConnectionState): void {
 
 export function setServerConnectionState(store: ServerStore, next: ConnectionState): void {
   setConnectionStateInBucket(getBucket(store), next);
-}
-
-function applyControlHolderInBucket(bucket: ServerConsoleBucket, holder: ControlHolder | null): void {
-  const handleChanged = bucket.serverState.controlHolder?.handle !== holder?.handle;
-  applyPatchToBucket(bucket, {
-    controlHolder: holder,
-    ...(handleChanged ? { controlCurtainDismissed: false } : {}),
-  });
-}
-
-export function applyControlHolder(holder: ControlHolder | null): void {
-  applyControlHolderInBucket(getBucket(), holder);
-}
-
-export function applyServerControlHolder(store: ServerStore, holder: ControlHolder | null): void {
-  applyControlHolderInBucket(getBucket(store), holder);
-}
-
-/** 이 원격 세션이 회수·대체로 끝났다. 종착 상태로 굳어 그 뒤의 폴링·재합류가 멈춘다. */
-export function applyControlReclaimed(reason: "reclaimed" | "superseded"): void {
-  applyPatchToBucket(getBucket(), { controlReclaimed: reason });
-}
-
-export function applyServerControlReclaimed(store: ServerStore, reason: "reclaimed" | "superseded"): void {
-  applyPatchToBucket(getBucket(store), { controlReclaimed: reason });
-}
-
-export function dismissControlCurtain(): void {
-  setState({ controlCurtainDismissed: true });
 }
 
 export function setObjectiveRecordsViewActive(active: boolean): void {

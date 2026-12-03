@@ -72,7 +72,6 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
     !state.bootstrapped ||
     state.onboardingOpen ||
     state.objectiveRecordSearchOpen ||
-    (state.controlHolder !== null && !state.controlCurtainDismissed) ||
     state.keyboardShortcutsOpen;
   const desktopOpen = state.whatsNewOpen && !whatsNewSuppressed && selected !== undefined && !mobileLayout;
   if (desktopOpen && returnFocusRef.current === null) {

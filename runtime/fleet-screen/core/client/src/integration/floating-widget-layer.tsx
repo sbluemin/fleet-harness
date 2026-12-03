@@ -248,7 +248,7 @@ interface ManagedKeepOutCapability {
 
 /**
  * 위젯이 덮으면 안 되는 표면들. 열린 레일 페인(설정 포함)과 모달
- * 대화상자의 본문이다. 화면 대부분을 덮는 커튼(취역·제어권 인계)은 제외한다 — 그 안에 서 있을
+ * 대화상자의 본문이다. 화면 대부분을 덮는 커튼(취역)은 제외한다 — 그 안에 서 있을
  * 곳이 없고, 그런 표면은 이미 위젯의 포인터 입력을 막는다(layout.css 계약).
  */
 const KEEP_OUT_SELECTOR = [
@@ -277,7 +277,7 @@ function readKeepOutRects(): readonly FloatingWidgetRect[] {
     }
     // 화면을 덮는 커튼은 그 안의 카드가 실제 표면이다 — 자식 중 커튼이 아닌 첫 상자를 쓴다.
     // 스크림이 카드보다 먼저 서는 모달(What's New)에서 첫 자식은 또 하나의 커튼이라 건너뛴다.
-    // 커튼 아닌 자식이 없으면(취역·제어권 인계) 떠다니는 위젯이 설 곳이 없으므로 넣지 않는다.
+    // 커튼 아닌 자식이 없으면(취역) 떠다니는 위젯이 설 곳이 없으므로 넣지 않는다.
     for (const child of Array.from(element.children)) {
       if (!(child instanceof HTMLElement)) continue;
       const cardRect = child.getBoundingClientRect();

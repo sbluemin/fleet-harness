@@ -13,13 +13,6 @@ export const PICKER_AT_PARAM = "at";
 export const PICKER_ANCHOR_PARAM = "anchor";
 export const PICKER_PLACE_PARAM = "place";
 export const PICKER_PLACE_SIDE = "side";
-export const RETURN_HOME_SURFACE = "return-home";
-
-export function desktopReturnHomeUrl(origin: string): string {
-  const url = new URL("/console/", `${origin}/`);
-  url.searchParams.set(PICKER_SURFACE_PARAM, RETURN_HOME_SURFACE);
-  return url.toString();
-}
 
 export function desktopPickerUrl(homeOrigin: string, surface: string = PICKER_SURFACE_OPEN, at?: string, anchor?: string, side = false): string {
   const url = new URL("/console/", `${homeOrigin}/`);

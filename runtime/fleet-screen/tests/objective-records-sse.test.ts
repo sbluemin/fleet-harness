@@ -39,7 +39,7 @@ import {
   subscribeConsoleReconnect,
   subscribeServerConsoleChannel,
 } from "../core/client/src/integration/objective-records-sse.js";
-import { getServerConsoleState as readServerState, getState as readState, setState, subscribe, subscribeServerConsoleState } from "../core/client/src/integration/store.js";
+import { getServerConsoleState as readServerState, getState as readState, subscribe, subscribeServerConsoleState } from "../core/client/src/integration/store.js";
 import { createFakeDeviceStorage, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, type ScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
@@ -53,7 +53,6 @@ describe("objectives SSE over ServerConnection.events", () => {
 
   beforeEach(async () => {
     const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
-    setState({ controlReclaimed: null });
     mocks.getServerConsoleState.mockImplementation(actual.getServerConsoleState);
     mocks.fetchObserverStatus.mockResolvedValue({ version: "test", updateAvailable: false });
     mocks.fetchObjectiveRecords.mockResolvedValue([]);
@@ -71,7 +70,6 @@ describe("objectives SSE over ServerConnection.events", () => {
     unbind();
     store.dispose();
     storage.dispose();
-    setState({ controlReclaimed: null });
     mocks.applyServerObserverStatus.mockReset();
     mocks.applyServerObjectiveUpdate.mockReset();
     mocks.fetchObserverStatus.mockReset();
@@ -111,7 +109,6 @@ describe("objectives SSE over ServerConnection.events", () => {
 
   it("re-reads observer status instead of trusting an update frame payload", async () => {
     const status = { version: "1.0.0", updateAvailable: true };
-    mocks.getServerConsoleState.mockReturnValue({ controlReclaimed: null });
     mocks.fetchObserverStatus.mockResolvedValue(status);
 
     connectObjectiveRecordsSse();
@@ -122,7 +119,6 @@ describe("objectives SSE over ServerConnection.events", () => {
   });
 
   it("does not hydrate or connect a delayed manual snapshot from a superseded generation", async () => {
-    mocks.getServerConsoleState.mockReturnValue({ controlReclaimed: null });
     let resolveStale!: (objectiveRecords: readonly { readonly id: string }[]) => void;
     let resolveCurrent!: (objectiveRecords: readonly { readonly id: string }[]) => void;
     mocks.fetchObjectiveRecords
@@ -140,15 +136,38 @@ describe("objectives SSE over ServerConnection.events", () => {
     expect(conn.openStreams.size).toBe(1);
   });
 
-  it("keeps a live session-ended frame disconnected without reloading or reconnecting", () => {
+  it("ignores legacy control:changed and control:reclaimed SSE frames without closing the stream or marking offline (contract v0.46 §7.1/§8)", async () => {
+    const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
+    mocks.applyServerObjectiveUpdate.mockImplementation(actual.applyServerObjectiveUpdate);
+    mocks.setServerConnectionState.mockImplementation(actual.setServerConnectionState);
+
     connectObjectiveRecordsSse();
     expect(conn.openStreams.size).toBe(1);
+    expect(actual.getState().connection).toBe("live");
+    mocks.setServerConnectionState.mockClear();
+
+    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({
+      holder: { handle: "remote-a", device: "Kitchen iPad", openedAt: 42 },
+    }));
+    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({ holder: null }));
+    conn.emitEvent("/api/v1/objectives/events", "control:reclaimed", JSON.stringify({ reason: "reclaimed" }));
     conn.emitEvent("/api/v1/objectives/events", "control:reclaimed", JSON.stringify({ reason: "superseded" }));
-    expect(readState().controlReclaimed).toBe("superseded");
-    expect(conn.openStreams.size).toBe(0);
-    reconnectObjectiveRecordsSseNow();
-    connectObjectiveRecordsSse();
-    expect(conn.openStreams.size).toBe(0);
+
+    expect(conn.openStreams.size).toBe(1);
+    expect(actual.getState().connection).toBe("live");
+    expect(mocks.setServerConnectionState).not.toHaveBeenCalledWith(store, "offline");
+
+    // Stream remains live and delivers subsequent events normally.
+    conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+      objectiveRecord: {
+        id: "after-legacy-control-frames",
+        commodoreId: "c-1",
+        theaterId: "t-1",
+        title: "Still Live",
+        ts: { createdAt: 1, updatedAt: 1 },
+      },
+    }));
+    expect(actual.getState().objectiveRecords.map((r) => r.id)).toContain("after-legacy-control-frames");
   });
 
   it("keeps the stream alive across closed -> open recovery and closes it on disconnect", async () => {
@@ -242,29 +261,6 @@ describe("objectives SSE over ServerConnection.events", () => {
     stop();
   });
 
-  it("strictly replaces control holder snapshots and preserves them across stream loss", async () => {
-    mocks.getServerConsoleState.mockReturnValue({ controlReclaimed: null });
-    const actualState = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
-    actualState.setState({ controlHolder: null, controlCurtainDismissed: false });
-
-    connectObjectiveRecordsSse();
-    const holder = { handle: "remote-a", device: "Kitchen iPad", openedAt: 42 };
-    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({ holder }));
-    expect(actualState.getState().controlHolder).toEqual(holder);
-
-    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({ holder: { ...holder, extra: true } }));
-    conn.emitEvent("/api/v1/objectives/events", "control:changed", "{not-json");
-    expect(actualState.getState().controlHolder).toEqual(holder);
-
-    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({ holder: null }));
-    expect(actualState.getState().controlHolder).toBeNull();
-    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({ holder }));
-
-    conn.openStreams.get("/api/v1/objectives/events")?.state.set("closed");
-    expect(actualState.getState().controlHolder).toEqual(holder);
-    actualState.setState({ controlHolder: null, controlCurtainDismissed: false });
-  });
-
   it("delivers inactive server SSE frames directly to that server's bucket without going through getTransitionalServer()", async () => {
     const actual = await vi.importActual<typeof import("../core/client/src/integration/store.js")>("../core/client/src/integration/store.js");
     mocks.applyServerObjectiveUpdate.mockImplementation(actual.applyServerObjectiveUpdate);
@@ -317,21 +313,16 @@ describe("objectives SSE over ServerConnection.events", () => {
           createdAt: 1,
         },
       }));
-      conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({
-        holder: { handle: "bg-holder", device: "Mac", openedAt: 10 },
-      }));
       conn.emitEvent("/api/v1/objectives/events", "attention:ping", JSON.stringify({ count: 3 }));
 
       expect(readServerState(store).objectiveRecords.map((r) => r.id)).toEqual(["bg-obj-a"]);
       expect(readServerState(store).groups.map((g) => g.id)).toEqual(["bg-grp-a"]);
-      expect(readServerState(store).controlHolder?.handle).toBe("bg-holder");
       expect(listenerA).toHaveBeenCalled();
       expect(serverChannelA).toHaveBeenCalledWith({ count: 3 });
 
       // Active server B and global subscribers must remain completely untouched
       expect(readServerState(storeB).objectiveRecords).toEqual([]);
       expect(readServerState(storeB).groups).toEqual([]);
-      expect(readServerState(storeB).controlHolder).toBeNull();
       expect(activeNotified).not.toHaveBeenCalled();
       expect(listenerB).not.toHaveBeenCalled();
       expect(globalChannel).not.toHaveBeenCalled();

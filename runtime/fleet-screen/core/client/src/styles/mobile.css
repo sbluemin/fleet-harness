@@ -1084,8 +1084,7 @@
 .mobile-sheet, .mobile-choice-scrim { --m-chrome-top: 0px; }
 
 /* 연결·상태 띠(S-34) — 전체 폭, 최소 높이 32, 면 bg-deep, 글자 muted 13, 동작은 오른쪽 끝 글자 버튼. */
-.mobile-frame-head .console-link-banner,
-.mobile-frame-head .control-bar {
+.mobile-frame-head .console-link-banner {
   justify-content: flex-start;
   gap: 8px;
   min-height: 32px;
@@ -1098,8 +1097,7 @@
 }
 
 .mobile-frame-head .console-link-banner > span { flex: 1; min-width: 0; }
-.mobile-frame-head .console-link-banner button,
-.mobile-frame-head .control-bar button {
+.mobile-frame-head .console-link-banner button {
   margin-left: auto;
   padding: 6px 0;
   color: var(--m-text);
@@ -1110,9 +1108,6 @@
   border-radius: 0;
   outline: none;
 }
-.mobile-frame-head .control-bar button { color: var(--m-text-nav); }
-.mobile-frame-head .control-bar-copy { display: flex; flex: 1; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
-.mobile-frame-head .control-bar-copy strong { font-weight: var(--weight-regular); }
 
 /* 위에서 내려오는 알림(S-32) */
 .mobile-request-banner {

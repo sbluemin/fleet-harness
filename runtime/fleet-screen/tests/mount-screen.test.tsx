@@ -189,7 +189,6 @@ describe("mountScreen thin vertical slice", () => {
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
-      controlReclaimed: null,
       connection: "connecting",
       connectionLostAt: null,
       releaseNotes: [],

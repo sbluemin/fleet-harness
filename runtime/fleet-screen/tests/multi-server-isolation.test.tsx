@@ -470,7 +470,6 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       bootstrapped: false,
       objectiveRecords: [],
       objectiveRecordsHydrated: false,
-      controlReclaimed: null,
       connection: "connecting",
       connectionLostAt: null,
     });
