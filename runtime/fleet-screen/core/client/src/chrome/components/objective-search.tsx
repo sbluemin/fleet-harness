@@ -1,3 +1,10 @@
+import {
+  PopupPortal,
+  usePopupDismiss,
+  usePopupFocus,
+  usePopupLayerId,
+  type PopupDismissReason,
+} from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { closeConversationSurface } from "../../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { openTheaterInbox } from "../../../../../features/workspace/client/theater-inbox/store.js";
@@ -15,7 +22,7 @@ import { useCommodoreList, setZoneCommodore, selectMobileCommodore, useZoneCommo
 import { commodoreSectionName } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { landPaneTarget } from "../pane/pane-target.js";
 import { createHostPaneTargetPorts } from "../../integration/feature-capabilities.js";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import type { ClientFeatureDescriptor } from "../../../../../features/workspace/shared/feature-surfaces.js";
@@ -99,7 +106,6 @@ interface ObjectiveSearchProps {
   readonly onUndoLastClose?: () => void;
 }
 
-const FOCUSABLE_SELECTOR = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 const LISTBOX_ID = "objective-search-listbox";
 
 export function ObjectiveSearch({
@@ -113,6 +119,7 @@ export function ObjectiveSearch({
   onUndoLastClose,
 }: ObjectiveSearchProps) {
   const t = useT();
+  const layerId = usePopupLayerId();
   const registry = useFeatureRegistry();
   const language = useConsoleLocale();
   const desktopView = useViewMode().effective !== "mobile";
@@ -301,8 +308,11 @@ export function ObjectiveSearch({
     };
   }, [text, railPanels, getViewedTheaterId(), state.objectiveRecordSearchOpen, t]);
 
-  useEffect(() => {
-    if (!state.objectiveRecordSearchOpen) {
+  const open = state.objectiveRecordSearchOpen;
+
+  // `usePopupFocus`보다 먼저 실행해 초점이 입력칸으로 가기 전의 opener를 포착한다.
+  useLayoutEffect(() => {
+    if (!open) {
       lastPointerRef.current = null;
       return;
     }
@@ -310,12 +320,35 @@ export function ObjectiveSearch({
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    window.setTimeout(() => inputRef.current?.focus(), 0);
     return () => {
       document.body.style.overflow = previousOverflow;
       previousFocusRef.current?.focus();
     };
-  }, [state.objectiveRecordSearchOpen]);
+  }, [open]);
+
+  usePopupDismiss({
+    open,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason: PopupDismissReason) => {
+      // 행 동작 띠(→)가 펼쳐져 있으면 첫 Esc는 띠만 접고, 바깥 클릭·강제 닫기(dismissAllLayers)는 팔레트를 닫는다.
+      if (reason === "escape" && actionsFor !== null) {
+        setActionsFor(null);
+        return;
+      }
+      closeObjectiveSearch();
+    },
+  });
+
+  usePopupFocus({
+    open,
+    layerId,
+    containerRef: cardRef,
+    initialFocusRef: inputRef,
+    trapTab: true,
+    restoreFocus: false,
+  });
 
   // seed는 번호가 바뀔 때마다 반영한다 — 초기 질의만 싣고, 모드는 이제 하나뿐이다.
   useEffect(() => {
@@ -611,12 +644,6 @@ export function ObjectiveSearch({
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     setNavigation("keyboard");
-    if (event.key === "Escape") {
-      event.preventDefault();
-      if (actionsFor !== null) setActionsFor(null);
-      else closeObjectiveSearch();
-      return;
-    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setActionsFor(null);
@@ -647,7 +674,6 @@ export function ObjectiveSearch({
       activateSelected();
       return;
     }
-    if (event.key === "Tab") trapFocus(event, cardRef.current);
   };
 
   // mouseenter는 행이 포인터 밑으로 그려져도 난다. 좌표가 바뀐 pointermove만 선택을 옮긴다.
@@ -738,10 +764,9 @@ export function ObjectiveSearch({
   const hasResults = resultCount > 0 || railSearchGroups.length > 0;
 
   return (
-    <div className="objective-search-overlay" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) closeObjectiveSearch();
-    }}>
-      <section
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="objective-search-overlay">
+        <section
         ref={cardRef}
         className="objective-search-card"
         role="dialog"
@@ -993,8 +1018,9 @@ export function ObjectiveSearch({
         </div>
         {/* 단축키 안내 줄은 그리지 않는다 — 키보드 조작 문구는 보조기기에만 남긴다. */}
         <p className="objective-search-sr-only">{t("chrome.objectiveRecordSearch.legendMove")} ↑↓ · {t("chrome.objectiveRecordSearch.legendOpen")} Enter · {t("chrome.objectiveRecordSearch.legendActions")} → · {t("chrome.objectiveRecordSearch.legendClose")} Esc</p>
-      </section>
-    </div>
+        </section>
+      </div>
+    </PopupPortal>
   );
 }
 
@@ -1118,23 +1144,6 @@ function findNextToken(text: string, tokens: readonly string[], startAt: number)
     if (!best || start < best.start) best = { start, end: start + token.length };
   }
   return best;
-}
-
-function trapFocus(event: ReactKeyboardEvent<HTMLElement>, card: HTMLElement | null): void {
-  if (!card) return;
-  const focusable = Array.from(card.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((element) => element.offsetParent !== null);
-  if (focusable.length === 0) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last?.focus();
-    return;
-  }
-  if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first?.focus();
-  }
 }
 
 function SearchIcon() {

@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 
 import { decodeMermaidSource } from "@fleet-console/markdown/core";
 import { getConsoleAreaPopupRoot, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { mountImperativePopupLayer } from "@fleet-console/ui/popup-layer";
 
 interface MermaidApi {
   initialize(config: Record<string, unknown>): void;
@@ -33,6 +34,7 @@ interface ActiveLightbox {
   onKeyDown: (event: KeyboardEvent) => void;
   onBackdropWheel: (event: Event) => void;
   cleanupPanZoom: () => void;
+  releaseLayer: () => void;
   onCancel?: (event: Event) => void;
 }
 
@@ -510,7 +512,18 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   if (!sourceSvg) return;
   closeActiveLightbox(false);
 
+  const layer = mountImperativePopupLayer({
+    document,
+    mode: "modal",
+    blocking: true,
+    onForceDismiss: () => closeActiveLightbox(false),
+  });
   const consolePopupRoot = getConsoleAreaPopupRoot();
+  const mountRoot = consolePopupRoot ?? layer.root;
+  if (!mountRoot) {
+    layer.release();
+    return;
+  }
   const supportsNativeDialog = consolePopupRoot === null
     && typeof HTMLDialogElement !== "undefined"
     && typeof HTMLDialogElement.prototype.showModal === "function";
@@ -565,7 +578,8 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   header.append(title, controls, closeButton);
   frame.append(header, viewport);
   dialog.append(frame);
-  (consolePopupRoot ?? document.body).append(dialog);
+  mountRoot.append(dialog);
+  layer.setElement(dialog);
   const panZoom = new PanZoomController(viewport, clonedSvg, zoomReadout, inlineBaseSize);
   zoomOutButton.addEventListener("click", () => panZoom.zoomOut());
   zoomInButton.addEventListener("click", () => panZoom.zoomIn());
@@ -577,7 +591,9 @@ function openDiagramLightbox(trigger: HTMLElement): void {
     if (event.target === dialog || event.target === closeButton) closeActiveLightbox(true);
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    if (!layer.isTopmost()) return;
     if (event.key === "Escape") {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       event.stopPropagation();
       closeActiveLightbox(true);
@@ -589,10 +605,20 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   const onBackdropWheel = (event: Event) => {
     if (event.target === dialog) event.preventDefault();
   };
-  const active: ActiveLightbox = { dialog, trigger, inertStates, onClick, onKeyDown, onBackdropWheel, cleanupPanZoom: () => panZoom.destroy() };
+  const active: ActiveLightbox = {
+    dialog,
+    trigger,
+    inertStates,
+    onClick,
+    onKeyDown,
+    onBackdropWheel,
+    cleanupPanZoom: () => panZoom.destroy(),
+    releaseLayer: () => layer.release(),
+  };
   if (supportsNativeDialog) {
     active.onCancel = (event: Event) => {
       event.preventDefault();
+      if (!layer.isTopmost()) return;
       closeActiveLightbox(true);
     };
     dialog.addEventListener("cancel", active.onCancel);
@@ -854,6 +880,7 @@ function retargetClonedSvgStyleId(clonedSvg: SVGElement, newId: string): void {
 function closeActiveLightbox(restoreFocus: boolean): void {
   const active = activeLightbox;
   if (!active) return;
+  activeLightbox = null;
   active.dialog.removeEventListener("click", active.onClick);
   active.dialog.removeEventListener("wheel", active.onBackdropWheel);
   document.removeEventListener("keydown", active.onKeyDown, true);
@@ -862,13 +889,14 @@ function closeActiveLightbox(restoreFocus: boolean): void {
   restoreBackgroundInert(active.inertStates);
   if (active.dialog instanceof HTMLDialogElement && active.dialog.open && typeof active.dialog.close === "function") active.dialog.close();
   active.dialog.remove();
-  activeLightbox = null;
+  active.releaseLayer();
   if (restoreFocus && active.trigger.isConnected) active.trigger.focus();
 }
 
 function applyBackgroundInert(dialog: HTMLElement, consolePopupRoot: HTMLElement | null): InertState[] {
   const states: InertState[] = [];
-  const hostParent = consolePopupRoot?.parentElement ?? document.body;
+  const hostParent = consolePopupRoot?.parentElement ?? dialog.parentElement;
+  if (!hostParent) return states;
   const keepActive = consolePopupRoot ?? dialog;
   for (const child of Array.from(hostParent.children)) {
     if (!(child instanceof HTMLElement) || child === keepActive) continue;

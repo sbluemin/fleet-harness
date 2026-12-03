@@ -669,6 +669,7 @@
   width: 228px;
   padding: 8px 0;
   color: var(--m-text);
+  font-family: var(--m-sans);
   background: var(--popover-face);
   border-radius: 14px;
   box-shadow: var(--popover-surface-shadow);
@@ -731,6 +732,7 @@
   max-height: 70vh;
   padding-bottom: 12px;
   color: var(--m-text);
+  font-family: var(--m-sans);
   background: var(--popover-face);
   border-radius: 22px;
   box-shadow: var(--popover-surface-shadow);

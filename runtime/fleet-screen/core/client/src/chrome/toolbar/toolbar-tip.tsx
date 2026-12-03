@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
-import { getConsoleAreaElement, getConsoleAreaPopupRoot, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaElement, getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
 /**
  * 도구 말풍선 — 도구 줄(대화 중심 화면의 패널 머리 도구 탭 등)의 모든 칸이 쓰는 한 장. 칸마다 말풍선을 들지 않고
@@ -83,7 +83,9 @@ function tipTextOf(item: HTMLElement): string {
 
 export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLElement | null> }) {
   const tipId = useId();
+  const layerId = usePopupLayerId();
   const tipRef = useRef<HTMLSpanElement>(null);
+  const dismissTipRef = useRef<(suppressCurrent: boolean) => void>(() => undefined);
   const [tip, setTip] = useState<TipState | null>(null);
   const [visible, setVisible] = useState(false);
 
@@ -206,9 +208,8 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
       if (hovered !== null && hovered === shownFor) return;
       if (toolbarItemOf(event.relatedTarget, root) === null) hide();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || shownFor === null) return;
-      suppressed = shownFor;
+    dismissTipRef.current = (suppressCurrent) => {
+      if (suppressCurrent && shownFor !== null) suppressed = shownFor;
       hide();
     };
     const onViewportChange = () => { if (shownFor !== null || showTimer !== null) hide(); };
@@ -218,12 +219,12 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
     root.addEventListener("pointerdown", onPointerDown, true);
     root.addEventListener("focusin", onFocusIn);
     root.addEventListener("focusout", onFocusOut);
-    root.addEventListener("keydown", onKeyDown);
     window.addEventListener("pointerover", onWindowPointerOver, true);
     window.addEventListener("blur", onViewportChange);
     const unsubAreaResize = subscribeConsoleAreaResize(onViewportChange);
     window.addEventListener("scroll", onViewportChange, true);
     return () => {
+      dismissTipRef.current = () => undefined;
       titleObserver.disconnect();
       clearTimer();
       releaseTarget();
@@ -232,13 +233,23 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
       root.removeEventListener("pointerdown", onPointerDown, true);
       root.removeEventListener("focusin", onFocusIn);
       root.removeEventListener("focusout", onFocusOut);
-      root.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerover", onWindowPointerOver, true);
       window.removeEventListener("blur", onViewportChange);
       unsubAreaResize();
       window.removeEventListener("scroll", onViewportChange, true);
     };
   }, [rootRef, tipId]);
+
+  usePopupDismiss({
+    open: visible,
+    layerId,
+    surfaceRef: tipRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      dismissTipRef.current(reason === "escape");
+    },
+  });
 
   // 자리는 실측으로 정한다 — 말풍선의 폭은 말에 따라 달라진다.
   useLayoutEffect(() => {
@@ -262,17 +273,17 @@ export function ToolbarTipLayer({ rootRef }: { readonly rootRef: RefObject<HTMLE
     element.style.setProperty("--toolbar-tip-arrow-x", `${Math.round(arrow)}px`);
   }, [tip, visible]);
 
-  return createPortal(
-    <span
-      ref={tipRef}
-      id={tipId}
-      className={`console-toolbar-tip${visible ? " is-visible" : ""}`}
-      data-placement={tip?.placement ?? "below"}
-      role="tooltip"
-      aria-hidden={!visible || undefined}
-    >
-      {tip?.text}
-    </span>,
-    getConsoleAreaPopupRoot() ?? document.body,
+  return (
+    <PopupPortal open={visible} layerId={layerId} mode="passive">
+      <span
+        ref={tipRef}
+        id={tipId}
+        className="console-toolbar-tip is-visible"
+        data-placement={tip?.placement ?? "below"}
+        role="tooltip"
+      >
+        {tip?.text}
+      </span>
+    </PopupPortal>
   );
 }

@@ -1,7 +1,19 @@
 // @vitest-environment jsdom
 import { act, useRef, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { encodeMermaidSource } from "@fleet-console/markdown/core";
+import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/markdown/mermaid";
+
+vi.mock("mermaid", () => ({
+  default: {
+    initialize: () => undefined,
+    render: async () => ({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100"/></svg>',
+    }),
+  },
+}));
 import {
   CONSOLE_AREA_VW_PROPERTY,
   bindConsoleAreaElement,
@@ -18,15 +30,29 @@ import {
   usePopupViewportFit,
 } from "@fleet-console/ui/popup-layer";
 import { useSelect } from "@fleet-console/ui/react";
+import { ConsoleHelpMenu } from "../core/client/src/chrome/components/command-band-system-cluster.js";
+import { CommissioningOverlay } from "../core/client/src/chrome/components/commissioning-overlay.js";
 import { DirectoryBrowserModal } from "../core/client/src/chrome/components/directory-browser-modal.js";
 import { KeyboardShortcutsDialog } from "../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
+import { ObjectiveSearch } from "../core/client/src/chrome/components/objective-search.js";
 import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
+import { MobileChoicePopup } from "../core/client/src/chrome/mobile/mobile-choice-popup.js";
+import { closeMobileChoice, openMobileChoice } from "../core/client/src/chrome/mobile/mobile-choice-store.js";
+import { MobileMenu } from "../core/client/src/chrome/mobile/mobile-menu.js";
 import { MobileSheet } from "../core/client/src/chrome/mobile/mobile-sheet.js";
 import { MobileSheetHost } from "../core/client/src/chrome/mobile/mobile-sheet-host.js";
 import { closeMobileSheets, getMobileSheetStack, pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
+import { ToolbarTipLayer } from "../core/client/src/chrome/toolbar/toolbar-tip.js";
+import { useConsoleState } from "../core/client/src/hooks/use-store.js";
 import { dismissPopupsForStopOverlay } from "../core/client/src/integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
-import { getState as getConsoleState } from "../core/client/src/integration/store.js";
+import {
+  closeObjectiveSearch,
+  closeOnboarding,
+  getState as getConsoleState,
+  openObjectiveSearch,
+  openOnboarding,
+} from "../core/client/src/integration/store.js";
 import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import {
   bindScreenSlotsForTest,
@@ -37,10 +63,12 @@ import {
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
+import { bindActiveServerController, createActiveServerController } from "../core/client/src/runtime/server-bucket.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
 import { MobileCoordinateSheet } from "../features/execution/client/agent/chat/mobile-coordinate-sheet.js";
 import { AddHostDialog } from "../features/remote-access/client/add-host-dialog.js";
 import { PairDeviceDialog } from "../features/remote-access/client/pair-device-dialog.js";
+import { failGlobalSettingsLoad } from "../features/settings/client/global-settings-store.js";
 import { WhatsNewModal } from "../features/updates/client/whatsnew-modal.js";
 import { MobileContextRail } from "../features/workspace/client/conversation/context-rail/mobile.js";
 import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
@@ -361,9 +389,11 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     const fake = createFakeScreenSlots({ connections: [conn], home: conn, popupRoot: document.body });
     const storage = createScreenStorage({ backend: fake.storage, coalesceMs: 0 });
     const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
+    const activeServerController = createActiveServerController(servers);
     const layout = createLayoutPolicyStore(fake.slots.shell.layout);
     const unbindSlots = bindScreenSlotsForTest(fake.slots);
     const unbindStorage = bindScreenStorageForTest(storage);
+    const unbindActiveServer = bindActiveServerController(activeServerController);
 
     const reactRoot: Root = createRoot(shell);
     let disposed = false;
@@ -371,9 +401,11 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       if (disposed) return;
       disposed = true;
       act(() => { reactRoot.unmount(); });
+      unbindActiveServer();
       unbindStorage();
       unbindSlots();
       layout.dispose();
+      activeServerController.dispose();
       servers.disposeAll();
       storage.dispose();
       unbindPopupRoot();
@@ -937,5 +969,360 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     act(() => { dismissPopupsForStopOverlay(); });
     expect(railHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
     railHost.dispose();
+  });
+
+  it("migrates global overlays, mobile choice/menu, toolbar tip, mermaid lightbox, and HelpMenu registration with LIFO Escape and dismissAllLayers", async () => {
+    vi.useFakeTimers();
+    const prevScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = () => undefined;
+    cleanups.push(() => {
+      closeMobileChoice();
+      closeOnboarding();
+      closeObjectiveSearch();
+      Element.prototype.scrollIntoView = prevScrollIntoView;
+      vi.useRealTimers();
+    });
+
+    const fireEscape = () => {
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+    };
+    const firePointerDown = (target: EventTarget) => {
+      act(() => {
+        target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+      });
+    };
+
+    function NestedMenu({ open, onClose }: { readonly open: boolean; readonly onClose: () => void }) {
+      const layerId = usePopupLayerId();
+      const menuRef = useRef<HTMLDivElement>(null);
+      usePopupDismiss({ open, layerId, surfaceRef: menuRef, outsidePolicy: "topmost", onDismiss: onClose });
+      if (!open) return null;
+      return (
+        <PopupPortal open layerId={layerId} mode="modal">
+          <div ref={menuRef} className="test-nested-menu" role="menu">
+            <button type="button" role="menuitem">Item</button>
+          </div>
+        </PopupPortal>
+      );
+    }
+
+    // 1. CommissioningOverlay: inside console-area-popup-root, 1-Esc + focus restore, stacked LIFO Esc, scrim, dismissAllLayers
+    let toggleCommChild!: (open: boolean) => void;
+    function CommissioningHarness() {
+      const state = useConsoleState();
+      const [childOpen, setChildOpen] = useState(false);
+      toggleCommChild = setChildOpen;
+      return (
+        <MemoryRouter initialEntries={["/objectives"]}>
+          <button type="button" data-testid="comm-opener">Start</button>
+          <CommissioningOverlay state={state} />
+          <NestedMenu open={childOpen} onClose={() => setChildOpen(false)} />
+        </MemoryRouter>
+      );
+    }
+    const commHost = mountConsoleAreaHost(() => <CommissioningHarness />);
+    act(() => { failGlobalSettingsLoad(new Error("offline")); });
+    const commOpener = commHost.shell.querySelector<HTMLButtonElement>('[data-testid="comm-opener"]')!;
+    act(() => {
+      commOpener.focus();
+      openOnboarding();
+    });
+    expect(commHost.popupRoot.querySelector(".commissioning-card")).not.toBeNull();
+    expect(commHost.shell.querySelector(".commissioning-card")).toBeNull();
+    expect(commHost.fake.popups.getHoldCount()).toBe(0);
+    fireEscape();
+    expect(commHost.popupRoot.querySelector(".commissioning-card")).toBeNull();
+    expect(document.activeElement).toBe(commOpener);
+    // Stacked nested menu over CommissioningOverlay: Esc #1 closes menu, Esc #2 closes CommissioningOverlay
+    act(() => {
+      openOnboarding();
+      toggleCommChild(true);
+    });
+    expect(commHost.popupRoot.querySelector(".test-nested-menu")).not.toBeNull();
+    fireEscape();
+    expect(commHost.popupRoot.querySelector(".test-nested-menu")).toBeNull();
+    expect(commHost.popupRoot.querySelector(".commissioning-card")).not.toBeNull();
+    fireEscape();
+    expect(commHost.popupRoot.querySelector(".commissioning-card")).toBeNull();
+    // Scrim & dismissAllLayers
+    act(() => { openOnboarding(); });
+    firePointerDown(commHost.popupRoot.querySelector(".commissioning-scrim")!);
+    expect(commHost.popupRoot.querySelector(".commissioning-card")).toBeNull();
+    act(() => { openOnboarding(); });
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(commHost.popupRoot.querySelector(".commissioning-card")).toBeNull();
+    commHost.dispose();
+
+    // 2. ObjectiveSearch: inside console-area-popup-root, 1-Esc + focus restore, stacked menu above palette (LIFO Esc), scrim, dismissAllLayers
+    let toggleSearchChild!: (open: boolean) => void;
+    function SearchHarness() {
+      const state = useConsoleState();
+      const [childOpen, setChildOpen] = useState(false);
+      toggleSearchChild = setChildOpen;
+      return (
+        <MemoryRouter initialEntries={["/objectives"]}>
+          <button type="button" data-testid="search-opener">Search</button>
+          <ObjectiveSearch state={state} railPanels={[]} plugins={[]} theaterSections={[]} />
+          <NestedMenu open={childOpen} onClose={() => setChildOpen(false)} />
+        </MemoryRouter>
+      );
+    }
+    const searchHost = mountConsoleAreaHost(() => <SearchHarness />);
+    const searchOpener = searchHost.shell.querySelector<HTMLButtonElement>('[data-testid="search-opener"]')!;
+    act(() => {
+      searchOpener.focus();
+      openObjectiveSearch();
+    });
+    expect(searchHost.popupRoot.querySelector(".objective-search-card")).not.toBeNull();
+    expect(searchHost.shell.querySelector(".objective-search-card")).toBeNull();
+    fireEscape();
+    expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
+    expect(document.activeElement).toBe(searchOpener);
+    // Stacked menu above ObjectiveSearch: Esc #1 closes menu, Esc #2 closes ObjectiveSearch
+    act(() => {
+      openObjectiveSearch();
+      toggleSearchChild(true);
+    });
+    expect(searchHost.popupRoot.querySelector(".test-nested-menu")).not.toBeNull();
+    fireEscape();
+    expect(searchHost.popupRoot.querySelector(".test-nested-menu")).toBeNull();
+    expect(searchHost.popupRoot.querySelector(".objective-search-card")).not.toBeNull();
+    fireEscape();
+    expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
+    // Scrim & dismissAllLayers
+    act(() => { openObjectiveSearch(); });
+    firePointerDown(searchHost.popupRoot.querySelector(".objective-search-overlay")!);
+    expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
+    act(() => { openObjectiveSearch(); });
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
+    searchHost.dispose();
+
+    // 3. MobileChoicePopup stacked over MobileSheet: Esc #1 closes only choice popup (150ms), Esc #2 closes sheet (220ms), dismissAllLayers closes both immediately
+    let setSheetOpen!: (open: boolean) => void;
+    function SheetAndChoiceHarness() {
+      const [sheetOpen, _setSheetOpen] = useState(false);
+      setSheetOpen = _setSheetOpen;
+      return (
+        <>
+          {sheetOpen ? (
+            <MobileSheet title="Settings Sheet" onClose={() => _setSheetOpen(false)}>
+              <p>Sheet content</p>
+            </MobileSheet>
+          ) : null}
+          <MobileChoicePopup />
+        </>
+      );
+    }
+    const choiceHost = mountConsoleAreaHost(() => <SheetAndChoiceHarness />);
+    const openChoice = () => openMobileChoice({
+      title: "Language",
+      value: "en",
+      options: [{ value: "en", label: "English" }, { value: "ko", label: "한국어" }],
+      onSelect: () => undefined,
+    });
+    // Standalone 1-Esc (150ms)
+    act(() => { openChoice(); });
+    expect(choiceHost.popupRoot.querySelector(".mobile-choice")).not.toBeNull();
+    expect(choiceHost.shell.querySelector(".mobile-choice")).toBeNull();
+    fireEscape();
+    expect(choiceHost.popupRoot.querySelector(".mobile-choice-scrim.is-leaving")).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(choiceHost.popupRoot.querySelector(".mobile-choice")).toBeNull();
+    // Stacked MobileSheet + MobileChoicePopup: Esc #1 closes choice, Esc #2 closes sheet
+    act(() => { setSheetOpen(true); });
+    act(() => { openChoice(); });
+    expect(choiceHost.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
+    expect(choiceHost.popupRoot.querySelector(".mobile-choice")).not.toBeNull();
+    fireEscape();
+    expect(choiceHost.popupRoot.querySelector(".mobile-choice-scrim.is-leaving")).not.toBeNull();
+    expect(choiceHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(choiceHost.popupRoot.querySelector(".mobile-choice")).toBeNull();
+    expect(choiceHost.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
+    fireEscape();
+    expect(choiceHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(choiceHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+    // dismissAllLayers closes both immediately (0ms)
+    act(() => { setSheetOpen(true); });
+    act(() => { openChoice(); });
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(choiceHost.popupRoot.querySelector(".mobile-choice")).toBeNull();
+    expect(choiceHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+    choiceHost.dispose();
+
+    // 4. MobileMenu: inside console-area-popup-root, 1-Esc (100ms), stacked LIFO Esc, immediate dismissAllLayers
+    let setMenuState!: (next: { open: boolean; childOpen: boolean }) => void;
+    function MobileMenuHarness() {
+      const [st, setSt] = useState({ open: false, childOpen: false });
+      setMenuState = setSt;
+      return (
+        <>
+          {st.open ? (
+            <MobileMenu
+              label="Actions"
+              items={[{ id: "one", label: "One", run: () => undefined }]}
+              onClose={() => setSt((prev) => ({ ...prev, open: false }))}
+            />
+          ) : null}
+          <NestedMenu open={st.childOpen} onClose={() => setSt((prev) => ({ ...prev, childOpen: false }))} />
+        </>
+      );
+    }
+    const mobileMenuHost = mountConsoleAreaHost(() => <MobileMenuHarness />);
+    act(() => { setMenuState({ open: true, childOpen: false }); });
+    expect(mobileMenuHost.popupRoot.querySelector(".mobile-menu")).not.toBeNull();
+    expect(mobileMenuHost.shell.querySelector(".mobile-menu")).toBeNull();
+    fireEscape();
+    expect(mobileMenuHost.popupRoot.querySelector(".mobile-menu.is-leaving")).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(mobileMenuHost.popupRoot.querySelector(".mobile-menu")).toBeNull();
+    // Stacked child over MobileMenu: Esc #1 child, Esc #2 menu; dismissAllLayers immediate
+    act(() => { setMenuState({ open: true, childOpen: true }); });
+    fireEscape();
+    expect(mobileMenuHost.popupRoot.querySelector(".test-nested-menu")).toBeNull();
+    expect(mobileMenuHost.popupRoot.querySelector(".mobile-menu.is-leaving")).toBeNull();
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(mobileMenuHost.popupRoot.querySelector(".mobile-menu")).toBeNull();
+    mobileMenuHost.dispose();
+
+    // 5. ToolbarTipLayer: passive PopupPortal inside console-area-popup-root, 1-Esc, stacked over menu (LIFO Esc), dismissAllLayers
+    let setTipBackdropOpen!: (open: boolean) => void;
+    function TipHarness() {
+      const barRef = useRef<HTMLDivElement>(null);
+      const [backdropOpen, setBackdropOpen] = useState(false);
+      setTipBackdropOpen = setBackdropOpen;
+      return (
+        <>
+          <div ref={barRef}>
+            <button type="button" className="command-band-button" data-tip="Inspect">I</button>
+          </div>
+          <NestedMenu open={backdropOpen} onClose={() => setBackdropOpen(false)} />
+          <ToolbarTipLayer rootRef={barRef} />
+        </>
+      );
+    }
+    const tipHost = mountConsoleAreaHost(() => <TipHarness />);
+    const tipBtn = tipHost.shell.querySelector<HTMLButtonElement>(".command-band-button")!;
+    tipBtn.getClientRects = () => [new DOMRect(10, 10, 24, 24)] as unknown as DOMRectList;
+    tipBtn.getBoundingClientRect = () => new DOMRect(10, 10, 24, 24);
+    const hoverTipButton = () => {
+      act(() => {
+        const event = new Event("pointerover", { bubbles: true });
+        Object.defineProperty(event, "pointerType", { value: "mouse" });
+        tipBtn.dispatchEvent(event);
+      });
+      act(() => { vi.advanceTimersByTime(200); });
+    };
+    hoverTipButton();
+    expect(tipHost.popupRoot.querySelector(".console-toolbar-tip")).not.toBeNull();
+    expect(document.body.querySelector(":scope > .console-toolbar-tip")).toBeNull();
+    expect(tipHost.fake.popups.getHoldCount()).toBe(0);
+    fireEscape();
+    expect(tipHost.popupRoot.querySelector(".console-toolbar-tip")).toBeNull();
+    // Move pointer out to clear suppressed state, open underlying menu, then hover tooltip: Esc #1 closes tooltip, Esc #2 closes menu
+    act(() => { tipBtn.dispatchEvent(new Event("pointerout", { bubbles: true })); });
+    act(() => { setTipBackdropOpen(true); });
+    hoverTipButton();
+    expect(tipHost.popupRoot.querySelector(".console-toolbar-tip")).not.toBeNull();
+    expect(tipHost.popupRoot.querySelector(".test-nested-menu")).not.toBeNull();
+    fireEscape();
+    expect(tipHost.popupRoot.querySelector(".console-toolbar-tip")).toBeNull();
+    expect(tipHost.popupRoot.querySelector(".test-nested-menu")).not.toBeNull();
+    fireEscape();
+    expect(tipHost.popupRoot.querySelector(".test-nested-menu")).toBeNull();
+    // dismissAllLayers hides tooltip
+    act(() => { tipBtn.dispatchEvent(new Event("pointerout", { bubbles: true })); });
+    hoverTipButton();
+    expect(tipHost.popupRoot.querySelector(".console-toolbar-tip")).not.toBeNull();
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(tipHost.popupRoot.querySelector(".console-toolbar-tip")).toBeNull();
+    tipHost.dispose();
+
+    // 6. Mermaid diagram lightbox: mounts in console-area-popup-root (not document.body), 1-Esc, stacked LIFO Esc, dismissAllLayers
+    let toggleLightboxChild!: (open: boolean) => void;
+    const mermaidSource = encodeMermaidSource("graph TD; A-->B");
+    function LightboxHarness() {
+      const [childOpen, setChildOpen] = useState(false);
+      toggleLightboxChild = setChildOpen;
+      return (
+        <>
+          <div className="diagram-block" data-mermaid-source={mermaidSource} data-diagram-state="pending" />
+          <NestedMenu open={childOpen} onClose={() => setChildOpen(false)} />
+        </>
+      );
+    }
+    const lbHost = mountConsoleAreaHost(() => <LightboxHarness />);
+    installDiagramHydrator(lbHost.shell);
+    cleanups.push(() => releaseDiagramHydrator(lbHost.shell));
+    const diagramBlock = lbHost.shell.querySelector<HTMLElement>(".diagram-block")!;
+    for (let i = 0; i < 20 && diagramBlock.dataset.diagramState !== "rendered"; i += 1) {
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(diagramBlock.dataset.diagramState).toBe("rendered");
+    act(() => { diagramBlock.click(); });
+    const lightboxEl = lbHost.popupRoot.querySelector<HTMLElement>(".diagram-lightbox");
+    expect(lightboxEl).not.toBeNull();
+    expect(document.body.querySelector(":scope > .diagram-lightbox")).toBeNull();
+    // 1-Esc closes lightbox and restores focus to trigger
+    fireEscape();
+    expect(lbHost.popupRoot.querySelector(".diagram-lightbox")).toBeNull();
+    expect(document.activeElement).toBe(diagramBlock);
+    // Stacked child menu above lightbox: Esc #1 closes only child, Esc #2 closes lightbox
+    act(() => { diagramBlock.click(); });
+    act(() => { toggleLightboxChild(true); });
+    expect(lbHost.popupRoot.querySelector(".diagram-lightbox")).not.toBeNull();
+    expect(lbHost.popupRoot.querySelector(".test-nested-menu")).not.toBeNull();
+    fireEscape();
+    expect(lbHost.popupRoot.querySelector(".test-nested-menu")).toBeNull();
+    expect(lbHost.popupRoot.querySelector(".diagram-lightbox")).not.toBeNull();
+    fireEscape();
+    expect(lbHost.popupRoot.querySelector(".diagram-lightbox")).toBeNull();
+    // dismissAllLayers closes lightbox immediately
+    act(() => { diagramBlock.click(); });
+    expect(lbHost.popupRoot.querySelector(".diagram-lightbox")).not.toBeNull();
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(lbHost.popupRoot.querySelector(".diagram-lightbox")).toBeNull();
+    releaseDiagramHydrator(lbHost.shell);
+    lbHost.dispose();
+
+    // 7. ConsoleHelpMenu (layer registration only): renders inline inside console-shell, 1-Esc + focus restore, stacked ObjectiveSearch above HelpMenu (LIFO Esc), dismissAllLayers
+    function HelpHarness() {
+      const state = useConsoleState();
+      return (
+        <MemoryRouter initialEntries={["/objectives"]}>
+          <ConsoleHelpMenu />
+          <ObjectiveSearch state={state} railPanels={[]} plugins={[]} theaterSections={[]} />
+        </MemoryRouter>
+      );
+    }
+    const helpHost = mountConsoleAreaHost(() => <HelpHarness />);
+    const helpTrigger = helpHost.shell.querySelector<HTMLButtonElement>(".command-band-help")!;
+    act(() => { helpTrigger.click(); });
+    // Layer-registration-only: menu stays inline in console-shell (not moved into popupRoot)
+    expect(helpHost.shell.querySelector(".command-band-system-menu")).not.toBeNull();
+    expect(helpHost.popupRoot.querySelector(".command-band-system-menu")).toBeNull();
+    fireEscape();
+    expect(helpHost.shell.querySelector(".command-band-system-menu")).toBeNull();
+    expect(document.activeElement).toBe(helpTrigger);
+    // Stacked ObjectiveSearch above HelpMenu: Esc #1 closes ObjectiveSearch, Esc #2 closes HelpMenu
+    act(() => { helpTrigger.click(); });
+    act(() => { openObjectiveSearch(); });
+    expect(helpHost.shell.querySelector(".command-band-system-menu")).not.toBeNull();
+    expect(helpHost.popupRoot.querySelector(".objective-search-card")).not.toBeNull();
+    fireEscape();
+    expect(helpHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
+    expect(helpHost.shell.querySelector(".command-band-system-menu")).not.toBeNull();
+    fireEscape();
+    expect(helpHost.shell.querySelector(".command-band-system-menu")).toBeNull();
+    // dismissAllLayers closes HelpMenu
+    act(() => { helpTrigger.click(); });
+    expect(helpHost.shell.querySelector(".command-band-system-menu")).not.toBeNull();
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(helpHost.shell.querySelector(".command-band-system-menu")).toBeNull();
+    helpHost.dispose();
   });
 });
