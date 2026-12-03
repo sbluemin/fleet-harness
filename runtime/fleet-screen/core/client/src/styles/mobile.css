@@ -936,6 +936,7 @@
   max-height: calc(100% - 56px);
   padding-bottom: calc(18px + var(--m-safe-bottom, 0px));
   color: var(--m-text);
+  font-family: var(--m-sans);
   background: var(--popover-face);
   border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
   animation: mobile-sheet-in 300ms cubic-bezier(0.05, 0.7, 0.1, 1);
