@@ -798,6 +798,8 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(published.status).toBe(204);
     const surface = async (cookies: string) => JSON.parse((await remoteRequest(fixture, "GET", "/api/v1/browser", undefined, cookies, { "sec-fetch-site": "same-origin", ...electron })).body).surfaceMode;
     expect(await surface(cookie)).toBe("remote");
+    // 호스트를 갈아타는 옛 셸은 화면을 싣기 *전에* 자기 세션으로 창 명령 스트림을 열고, 화면의 `console-ready`를 기다려 덮개를 걷는다.
+    const windowCommands = await openRemoteEvents(fixture, cookie, "/api/v1/desktop/window/command/events", true);
 
     const rejoined = await remoteRequest(fixture, "POST", "/api/v1/join", "{}", cookie, { origin, ...electron });
     expect(rejoined.status).toBe(200);
@@ -811,6 +813,14 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect(sessionOf(next)).toBe(sessionOf(cookie));
     expect(await surface(next)).toBe("remote");
     expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookie)).status).toBe(200);
+    // 다시 붙은 화면이 보내는 준비 알림이 셸의 스트림에 닿는다(세션이 바뀌면 다른 주인에게 가서 셸은 상한 타이머로 걷는다).
+    try {
+      const ready = await remoteRequest(fixture, "POST", "/api/v1/desktop/window/command", JSON.stringify({ command: "console-ready" }), next, { origin, ...electron });
+      expect(ready.status).toBeLessThan(300);
+      await expect(windowCommands.waitFor("desktop:window-command", (data) => data.command === "console-ready")).resolves.toMatchObject({ command: "console-ready" });
+    } finally {
+      windowCommands.close();
+    }
   });
 
   /**

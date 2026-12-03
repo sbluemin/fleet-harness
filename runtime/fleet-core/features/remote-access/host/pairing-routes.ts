@@ -154,9 +154,10 @@ export function createPairingRoutes(deps: PairingRouteDeps) {
     if (!paired || secret === null) return { status: 401, error: "unauthorized" };
     /**
      * 같은 페어링의 살아 있는 세션을 들고 다시 붙는 것은 "다시 붙기"일 뿐이다(계약 7.1, 사유 `open`) — 그 세션을 연장해
-     * 돌려준다. 갈아 끼우면 그 세션에 묶인 것이 함께 사라진다: 옛 Desktop(0.49.2)은 붙을 때 한 번만 셸(원격 조작 능력)을
-     * 게시하고 서버의 `/console/`을 싣는데, 그 화면이 열며 보내는 이 join이 세션을 바꾸면 원격 조작이 보기 전용으로
-     * 떨어지고(계약 9절) 셸이 연 스트림도 끊긴다. 등급은 여전히 페어링이 정한다 — 세션 등급이 다르면 새로 연다.
+     * 돌려준다. 갈아 끼우면 그 세션에 묶인 것이 함께 사라진다: 옛 Desktop(0.49.2)은 원격에 도착하면 자기 세션으로 셸(원격
+     * 조작 능력)을 게시하고 창 명령 스트림을 연 뒤 그 원격의 `/console/`을 싣는다. 그 화면이 열며 보내는 이 join이 세션을
+     * 바꾸면 원격 조작이 보기 전용으로 떨어지고(계약 9절) 화면의 `console-ready`가 새 세션의 주인에게 가서 셸은 덮개를 상한
+     * 타이머로 걷는다. 등급은 여전히 페어링이 정한다 — 세션 등급이 다르면 새로 연다.
      */
     const live = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
     if (live !== null && live.pairingId === paired.id && live.access === paired.access) {
