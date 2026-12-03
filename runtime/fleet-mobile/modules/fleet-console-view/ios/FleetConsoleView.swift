@@ -569,6 +569,7 @@ public final class FleetConsoleView: ExpoView, WKNavigationDelegate, WKUIDelegat
       return
     }
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
+    // 비주 프레임은 진입 문서 CSP frame-src 'none'으로 닫히므로 로컬 출처 허용 분기를 그대로 둔다(규격 3.x절).
     if !isMainFrame {
       decisionHandler(isLocalOrigin(url, gw) ? .allow : .cancel)
       return
