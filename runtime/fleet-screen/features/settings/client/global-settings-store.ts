@@ -6,9 +6,9 @@ import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client
 import { getState as getConsoleState, setActiveTheme, subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { hasScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 
 export const GLOBAL_SETTINGS_RETAIN_KEY = "settings:global";
 
@@ -25,7 +25,7 @@ function applyFontSettingsToDocument(fonts: ConsoleFontSettings): void {
 }
 
 function applyThemeToActiveDocument(theme: GlobalSettingsState["theme"]): void {
-  if (hasTransitionalStorage()) {
+  if (hasScreenStorage()) {
     try {
       const docTheme = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : theme;
       if (getConsoleState().activeTheme !== theme || docTheme !== theme) {
@@ -232,7 +232,7 @@ export async function loadGlobalSettings(signal?: AbortSignal): Promise<void> {
   const generation = ++bucket.loadGeneration;
   setBucketSnapshot(bucket, server, { loading: true });
   try {
-    const state = await fetchGlobalSettingsState(signal);
+    const state = await fetchGlobalSettingsState(signal, server);
     if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration) return;
     bucket.failedFields.clear();
     setBucketSnapshot(bucket, server, { loadStatus: "ready", state, error: null });

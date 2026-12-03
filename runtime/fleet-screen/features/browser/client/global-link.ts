@@ -3,7 +3,7 @@ import {
   type OpenLinkGesture,
 } from "@fleet-console/link/core";
 
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getBrowserEngineSnapshot } from "./browser-engine.js";
 import { openBrowserLink } from "./browser-surface.js";
 
@@ -30,7 +30,7 @@ export function readOtherLinkAvailability(): OtherLinkAvailability {
 }
 
 export function openOtherSurfaceLink(url: string, _gesture: OpenLinkGesture): boolean {
-  const slots = getTransitionalSlots();
+  const slots = getScreenSlots();
   if (!slots?.pages) return false;
   if (!isRoutableLink(url, typeof window !== "undefined" ? window.location.origin : undefined)) return false;
   const availability = readOtherLinkAvailability();

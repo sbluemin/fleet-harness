@@ -16,6 +16,7 @@ import { useViewMode } from "../../../core/client/src/integration/view-mode-stor
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory, runAfterOverlayRelease } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { openTheaterInbox } from "../../workspace/client/theater-inbox/store.js";
 import { openCommodoreConversation } from "./commodore-conversation.js";
 import { createCommodore } from "./theaters-api.js";
@@ -134,16 +135,21 @@ export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => voi
       });
       return;
     }
+    const originServer = getActiveServer();
     try {
-      const commodoreId = createdId ?? (await createCommodore({ alias })).commodoreId;
+      const commodoreId = createdId ?? (await createCommodore({ alias }, undefined, originServer)).commodoreId;
+      if (originServer !== null && getActiveServer() !== originServer) return;
       setCreatedId(commodoreId);
       const saved = await setMongleLook(commodoreAvatarKey(commodoreId), base, tone);
+      if (originServer !== null && getActiveServer() !== originServer) return;
       if (!saved) { setFailed(true); return; }
-      await refreshCommodoreList();
+      await refreshCommodoreList(originServer);
+      if (originServer !== null && getActiveServer() !== originServer) return;
       // 시트의 history 항목을 먼저 걷고 나서 이동한다 — 걷기 전에 이동하면 새 위치가 걷히는 항목에 쓰여 사라진다.
       const id = historyRef.current;
       historyRef.current = null;
       runAfterOverlayRelease(id, () => {
+        if (originServer !== null && getActiveServer() !== originServer) return;
         setZoneCommodore(commodoreId);
         selectMobileCommodore(commodoreId);
         // 주소(`?dest=`)도 만든 사령관을 가리키게 한다 — 그대로 두면 새로고침·공유·폰 전환이 이전 사령관을 연다.
@@ -154,6 +160,7 @@ export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => voi
         onClose();
       });
     } catch (error) {
+      if (originServer !== null && getActiveServer() !== originServer) return;
       const status = typeof error === "object" && error !== null && "status" in error ? (error as { readonly status?: unknown }).status : undefined;
       if (status === 400 || (error instanceof Error && error.message === "invalid_request")) setCreateReason("invalid");
       else setFailed(true);

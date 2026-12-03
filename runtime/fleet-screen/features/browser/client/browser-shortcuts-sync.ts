@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import {
   companionDefaultChord,
@@ -38,7 +38,8 @@ const EMPTY_CHORDS: readonly string[] = [];
 export function useBrowserShortcutsSync(active: boolean): void {
   const overrides = useShortcutOverrides();
   const registry = useFeatureRegistry();
-  const pages = active ? (getTransitionalSlots()?.pages ?? null) : null;
+  const slots = useOptionalScreenSlots();
+  const pages = active ? (slots?.pages ?? null) : null;
   const chords = React.useMemo<readonly string[]>(() => {
     if (pages === null) return EMPTY_CHORDS;
     const collected = new Set<string>();

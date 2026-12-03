@@ -167,16 +167,18 @@ const selectMobileCommodoreId = (bucket: CommodoreListBucket): string | null => 
 export function useCommodoreSidebarLayout(): CommodoreSidebarLayout {
   return useCommodoreListSelector(selectSidebarLayout);
 }
-export function replaceCommodoreSidebarLayout(next: CommodoreSidebarLayout): void {
-  const { bucket, server } = resolveBucket();
+export function replaceCommodoreSidebarLayout(next: CommodoreSidebarLayout, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  if (bucket.disposed) return;
   bucket.sidebarLayout = next;
   emitBucket(bucket, server);
 }
 export function useSidebarOrder(): readonly string[] {
   return useCommodoreListSelector(selectSidebarOrder);
 }
-export function replaceSidebarOrder(next: readonly string[]): void {
-  const { bucket, server } = resolveBucket();
+export function replaceSidebarOrder(next: readonly string[], targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  if (bucket.disposed) return;
   bucket.sidebarOrder = next;
   emitBucket(bucket, server);
 }
@@ -231,8 +233,9 @@ export function useMobileCommodoreSelection(): string | null {
   return useCommodoreListSelector(selectMobileCommodoreId);
 }
 
-export function replaceCommodoreList(next: readonly ConsoleCommodoreSummary[]): void {
-  const { bucket, server } = resolveBucket();
+export function replaceCommodoreList(next: readonly ConsoleCommodoreSummary[], targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  if (bucket.disposed) return;
   bucket.commodores = next.filter((row) => !wasCommodoreRemoved(row.commodoreId));
   forgetMissingMobileCommodore(bucket, server);
   bucket.loaded = true;
@@ -265,7 +268,7 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
       if (bucket.disposed || (server !== null && getActiveServer() !== server)) return;
       let switchedAway = false;
       try {
-        const result = await fetchCommodores();
+        const result = await fetchCommodores(undefined, server);
         if (bucket.disposed || (server !== null && getActiveServer() !== server)) return;
         bucket.commodores = result.commodores.filter((row) => !wasCommodoreRemoved(row.commodoreId));
         bucket.sidebarLayout = result.sidebarLayout ?? EMPTY_SIDEBAR_LAYOUT;
