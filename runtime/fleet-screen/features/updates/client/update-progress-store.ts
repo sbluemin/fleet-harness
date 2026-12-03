@@ -14,10 +14,11 @@ import type {
   ConsoleUpdateApplyFailureProgress,
   ConsoleUpdateProgress,
 } from "../../../core/client/src/integration/types.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import {
   NoActiveConnectionError,
-  getTransitionalServer,
   getTransitionalSlots,
 } from "../../../core/client/src/runtime/transitional/index.js";
 
@@ -516,7 +517,7 @@ function createServerUpdateStore(server: ServerStore): ServerUpdateStore {
       progress.state === "completed"
       && !reloadedAfterDisconnect
       && shouldReloadOnServerVersionDrift(hasAppUpdateSlot)
-      && server === getTransitionalServer()
+      && server === getActiveServer()
       && hasConsoleVersionDrifted(progress.targetVersion ?? null)
     ) {
       // 콘솔은 새 버전으로 돌아왔지만 이 문서는 웹 탭이 들고 있는 옛 번들이다(`slots.updates === null`).
@@ -649,14 +650,15 @@ export function getServerUpdateStore(server: ServerStore): ServerUpdateStore {
 }
 
 function resolveUpdateStore(server?: ServerStore | null): ServerUpdateStore | null {
-  const target = server !== undefined ? server : getTransitionalServer();
+  const target = server !== undefined ? server : getActiveServer();
   return target === null ? null : getServerUpdateStore(target);
 }
 
 const NOOP_UNSUBSCRIBE = () => undefined;
 
 export function useUpdateProgress(server?: ServerStore | null): UpdateProgressSnapshot {
-  const active = resolveUpdateStore(server);
+  const contextServer = useOptionalActiveServerStore();
+  const active = resolveUpdateStore(server !== undefined ? server : (contextServer ?? undefined));
   const subscribe = useCallback(
     (listener: Listener) => (active === null ? NOOP_UNSUBSCRIBE : active.subscribe(listener)),
     [active],
