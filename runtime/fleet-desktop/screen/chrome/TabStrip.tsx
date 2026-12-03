@@ -318,8 +318,20 @@ export function TabStrip({
 
       {model.horizontal && newTabButton}
 
-      <span className="fc-pad fc-pad-lead" style={{ width: `${model.leadingPx}px` }} aria-hidden="true" />
-      <span className="fc-pad fc-pad-tail" style={{ width: `${model.trailingPx}px` }} aria-hidden="true" />
+      <span
+        className="fc-pad fc-pad-lead"
+        data-empty={model.leadingPx <= 0 ? "true" : undefined}
+        style={{ width: `${model.leadingPx}px` }}
+        aria-hidden="true"
+      />
+      <span
+        className="fc-pad fc-pad-tail"
+        style={{
+          width: `${model.trailingPx}px`,
+          minWidth: `${Math.max(40, model.trailingPx)}px`,
+        }}
+        aria-hidden="true"
+      />
     </div>
   );
 }

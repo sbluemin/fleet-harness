@@ -25,7 +25,12 @@ import { isDomElement } from "@fleet-console/ui/popup-layer";
 import type { ChromeBridgeClient, ChromeSnapshot, ChromeSuggestion } from "../../bridge/chrome.js";
 import { HomeGlyph, MoreGlyph, ReloadGlyph } from "./icons.js";
 import type { ChromeTranslator } from "./messages.js";
-import { deriveAddressBarModel, splitDisplayUrl } from "./model.js";
+import {
+  deriveAddressBarModel,
+  deriveAddressBarOverflowLayout,
+  splitDisplayUrl,
+  type AddressBarOverflowLayout,
+} from "./model.js";
 import { SUGGESTIONS_LISTBOX_ID, suggestionOptionId } from "./popups/SuggestionsPopover.js";
 import type { ChromePopoverRequest } from "./types.js";
 
@@ -50,6 +55,7 @@ export interface AddressBarProps {
   readonly selectedSuggestionIndex?: number;
   readonly onSelectedSuggestionChange?: (index: number) => void;
   readonly submitApiRef?: RefObject<AddressBarSubmitHandle | null>;
+  readonly overflow?: AddressBarOverflowLayout;
 }
 
 interface SpaceFaceSnapshot {
@@ -73,10 +79,23 @@ export function AddressBar({
   selectedSuggestionIndex = -1,
   onSelectedSuggestionChange,
   submitApiRef,
+  overflow,
 }: AddressBarProps): ReactElement {
   const spacesOpen = activePopover?.kind === "spaces";
   const menuOpen = activePopover?.kind === "menu";
   const model = useMemo(() => deriveAddressBarModel(state, t, spacesOpen), [state, t, spacesOpen]);
+  const effectiveOverflow = useMemo(
+    () =>
+      overflow ?? deriveAddressBarOverflowLayout({
+        stripWidthPx: null,
+        leadingPx: model.leadingPx,
+        trailingPx: model.trailingPx,
+        showNav: !model.viewLocked,
+        showClose: model.showClose,
+        showViewMark: model.viewing && model.viewBadge !== null && model.viewPlace !== null,
+      }),
+    [overflow, model.leadingPx, model.trailingPx, model.viewLocked, model.showClose, model.viewing, model.viewBadge, model.viewPlace],
+  );
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
@@ -338,34 +357,43 @@ export function AddressBar({
 
   return (
     <div ref={stripRef} className="fc-strip">
-      <span className="fc-pad" style={{ width: `${model.leadingPx}px` }} aria-hidden="true" />
+      <span className="fc-pad fc-pad-lead" style={{ width: `${model.leadingPx}px` }} aria-hidden="true" />
 
-      {!model.viewLocked && (
-        <>
-          <button
-            className="fc-icon"
-            type="button"
-            disabled={model.backDisabled}
-            title={model.navLockTitle ?? t("back")}
-            aria-label={t("back")}
-            onClick={() => {
-              void actions.navigate({ surface: state.surface, url: "back" });
-            }}
-          >
-            ←
-          </button>
-          <button
-            className="fc-icon"
-            type="button"
-            disabled={model.forwardDisabled}
-            title={model.navLockTitle ?? t("forward")}
-            aria-label={t("forward")}
-            onClick={() => {
-              void actions.navigate({ surface: state.surface, url: "forward" });
-            }}
-          >
-            →
-          </button>
+      <div
+        className="fc-strip-main"
+        data-density={effectiveOverflow.density}
+        data-url-shrink={effectiveOverflow.collapseReload ? "true" : undefined}
+      >
+        {!model.viewLocked && !effectiveOverflow.collapseBackForward && (
+          <>
+            <button
+              className="fc-icon"
+              type="button"
+              disabled={model.backDisabled}
+              title={model.navLockTitle ?? t("back")}
+              aria-label={t("back")}
+              onClick={() => {
+                void actions.navigate({ surface: state.surface, url: "back" });
+              }}
+            >
+              ←
+            </button>
+            <button
+              className="fc-icon"
+              type="button"
+              disabled={model.forwardDisabled}
+              title={model.navLockTitle ?? t("forward")}
+              aria-label={t("forward")}
+              onClick={() => {
+                void actions.navigate({ surface: state.surface, url: "forward" });
+              }}
+            >
+              →
+            </button>
+          </>
+        )}
+
+        {!model.viewLocked && !effectiveOverflow.collapseReload && (
           <button
             className={`fc-icon fc-reload${model.reloading ? " is-loading" : ""}`}
             type="button"
@@ -378,155 +406,159 @@ export function AddressBar({
           >
             <ReloadGlyph />
           </button>
-        </>
-      )}
+        )}
 
-      {model.viewing && model.viewBadge !== null && model.viewPlace !== null && (
-        <span className="fc-view-mark" title={`${model.viewBadge} · ${model.viewPlace}`}>
-          <span className="fc-view-mark-badge">{model.viewBadge}</span>
-          <span className="fc-view-mark-place">{model.viewPlace}</span>
-        </span>
-      )}
+        {model.viewing && model.viewBadge !== null && model.viewPlace !== null && (
+          <span className="fc-view-mark" title={`${model.viewBadge} · ${model.viewPlace}`}>
+            <span className="fc-view-mark-badge">{model.viewBadge}</span>
+            <span className="fc-view-mark-place">{model.viewPlace}</span>
+          </span>
+        )}
 
-      <form
-        ref={formRef}
-        className={`fc-url${showDisplay ? " is-display" : ""}`}
-        onSubmit={handleSubmit}
-        onBlur={handleFormBlur}
-      >
-        <div ref={urlBoxRef} className="fc-url-box">
-          <div className="fc-url-row">
-            <span className="fc-url-display" aria-hidden="true">
-              {displayParts && (
-                <>
-                  <span className="fc-url-host">{displayParts.host}</span>
-                  {displayParts.rest && <span className="fc-url-rest">{displayParts.rest}</span>}
-                </>
-              )}
-            </span>
-            <input
-              ref={inputRef}
-              className="fc-url-input"
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              inputMode="url"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={activePopover?.kind === "suggestions"}
-              aria-controls={activePopover?.kind === "suggestions" && suggestions.length > 0 ? SUGGESTIONS_LISTBOX_ID : undefined}
-              aria-activedescendant={
-                activePopover?.kind === "suggestions" && selectedSuggestionIndex >= 0 && selectedSuggestionIndex < suggestions.length
-                  ? suggestionOptionId(selectedSuggestionIndex)
-                  : undefined
-              }
-              aria-label={t("pageUrl")}
-              placeholder={t("urlPlaceholder")}
-              title={model.navLockTitle ?? undefined}
-              value={shownInputValue}
-              disabled={model.inputDisabled}
-              readOnly={model.inputReadOnly}
-              tabIndex={model.inputReadOnly ? -1 : 0}
-              onMouseDown={handleInputMouseDown}
-              onMouseUp={handleInputMouseUp}
-              onFocus={handleInputFocus}
-              onChange={(event) => handleInputChange(event.currentTarget.value)}
-              onCompositionStart={() => {
-                composingRef.current = true;
-                closeSuggestions();
-              }}
-              onCompositionEnd={(event) => {
-                composingRef.current = false;
-                scheduleSuggestions(event.currentTarget.value);
-              }}
-              onKeyDown={handleInputKeyDown}
-            />
-          </div>
-        </div>
-      </form>
-
-      <button
-        className="fc-icon fc-detach"
-        type="button"
-        title={model.detachLabel}
-        aria-label={model.detachLabel}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={handleDetachClick}
-      >
-        {model.detachGlyph}
-      </button>
-
-      <button
-        ref={spacesButtonRef}
-        className={`fc-icon fc-spaces-button${spacesOpen ? " is-open" : ""}${model.elsewhere ? " is-elsewhere" : ""}${model.needsYou ? " is-attention" : ""}${model.working ? " is-working" : ""}`}
-        type="button"
-        disabled={model.spaceDisabled}
-        title={model.spacesTitle}
-        aria-label={model.spacesLabel}
-        aria-haspopup="dialog"
-        aria-expanded={spacesOpen}
-        onClick={() => onPopoverChange(spacesOpen ? null : { kind: "spaces" })}
-      >
-        <span className="fc-spaces-glyph">
-          {faceHistory.leaving && (
-            <span
-              key={`leave:${faceHistory.leaving.key}`}
-              className="fc-spaces-face is-leaving"
-              data-kind={faceHistory.leaving.kind}
-              style={{ "--fc-space-hue": String(faceHistory.leaving.hue) } as CSSProperties}
-            >
-              <span className="fc-space-mark">
-                {faceHistory.leaving.kind === "commodore" ? (
-                  <span className="fc-space-initial">{faceHistory.leaving.initial}</span>
-                ) : (
-                  <HomeGlyph />
+        <form
+          ref={formRef}
+          className={`fc-url${showDisplay ? " is-display" : ""}`}
+          onSubmit={handleSubmit}
+          onBlur={handleFormBlur}
+        >
+          <div ref={urlBoxRef} className="fc-url-box">
+            <div className="fc-url-row">
+              <span className="fc-url-display" aria-hidden="true">
+                {displayParts && (
+                  <>
+                    <span className="fc-url-host">{displayParts.host}</span>
+                    {displayParts.rest && <span className="fc-url-rest">{displayParts.rest}</span>}
+                  </>
                 )}
               </span>
-            </span>
-          )}
-          <span
-            key={`cur:${faceHistory.current.key}`}
-            className={`fc-spaces-face${faceHistory.animated ? " is-entering" : ""}`}
-            data-kind={faceHistory.current.kind}
-            style={{ "--fc-space-hue": String(faceHistory.current.hue) } as CSSProperties}
+              <input
+                ref={inputRef}
+                className="fc-url-input"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                inputMode="url"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={activePopover?.kind === "suggestions"}
+                aria-controls={activePopover?.kind === "suggestions" && suggestions.length > 0 ? SUGGESTIONS_LISTBOX_ID : undefined}
+                aria-activedescendant={
+                  activePopover?.kind === "suggestions" && selectedSuggestionIndex >= 0 && selectedSuggestionIndex < suggestions.length
+                    ? suggestionOptionId(selectedSuggestionIndex)
+                    : undefined
+                }
+                aria-label={t("pageUrl")}
+                placeholder={t("urlPlaceholder")}
+                title={model.navLockTitle ?? undefined}
+                value={shownInputValue}
+                disabled={model.inputDisabled}
+                readOnly={model.inputReadOnly}
+                tabIndex={model.inputReadOnly ? -1 : 0}
+                onMouseDown={handleInputMouseDown}
+                onMouseUp={handleInputMouseUp}
+                onFocus={handleInputFocus}
+                onChange={(event) => handleInputChange(event.currentTarget.value)}
+                onCompositionStart={() => {
+                  composingRef.current = true;
+                  closeSuggestions();
+                }}
+                onCompositionEnd={(event) => {
+                  composingRef.current = false;
+                  scheduleSuggestions(event.currentTarget.value);
+                }}
+                onKeyDown={handleInputKeyDown}
+              />
+            </div>
+          </div>
+        </form>
+
+        {!effectiveOverflow.collapseDetach && (
+          <button
+            className="fc-icon fc-detach"
+            type="button"
+            title={model.detachLabel}
+            aria-label={model.detachLabel}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={handleDetachClick}
           >
-            <span className="fc-space-mark">
-              {faceHistory.current.kind === "commodore" ? (
-                <span className="fc-space-initial">{faceHistory.current.initial}</span>
-              ) : (
-                <HomeGlyph />
+            {model.detachGlyph}
+          </button>
+        )}
+
+        {!effectiveOverflow.collapseSpaces && (
+          <button
+            ref={spacesButtonRef}
+            className={`fc-icon fc-spaces-button${spacesOpen ? " is-open" : ""}${model.elsewhere ? " is-elsewhere" : ""}${model.needsYou ? " is-attention" : ""}${model.working ? " is-working" : ""}`}
+            type="button"
+            disabled={model.spaceDisabled}
+            title={model.spacesTitle}
+            aria-label={model.spacesLabel}
+            aria-haspopup="dialog"
+            aria-expanded={spacesOpen}
+            onClick={() => onPopoverChange(spacesOpen ? null : { kind: "spaces" })}
+          >
+            <span className="fc-spaces-glyph">
+              {faceHistory.leaving && (
+                <span
+                  key={`leave:${faceHistory.leaving.key}`}
+                  className="fc-spaces-face is-leaving"
+                  data-kind={faceHistory.leaving.kind}
+                  style={{ "--fc-space-hue": String(faceHistory.leaving.hue) } as CSSProperties}
+                >
+                  <span className="fc-space-mark">
+                    {faceHistory.leaving.kind === "commodore" ? (
+                      <span className="fc-space-initial">{faceHistory.leaving.initial}</span>
+                    ) : (
+                      <HomeGlyph />
+                    )}
+                  </span>
+                </span>
               )}
+              <span
+                key={`cur:${faceHistory.current.key}`}
+                className={`fc-spaces-face${faceHistory.animated ? " is-entering" : ""}`}
+                data-kind={faceHistory.current.kind}
+                style={{ "--fc-space-hue": String(faceHistory.current.hue) } as CSSProperties}
+              >
+                <span className="fc-space-mark">
+                  {faceHistory.current.kind === "commodore" ? (
+                    <span className="fc-space-initial">{faceHistory.current.initial}</span>
+                  ) : (
+                    <HomeGlyph />
+                  )}
+                </span>
+              </span>
             </span>
-          </span>
-        </span>
-      </button>
+          </button>
+        )}
 
-      <button
-        ref={moreButtonRef}
-        className={`fc-icon fc-more-button${menuOpen ? " is-open" : ""}`}
-        type="button"
-        title={menuOpen ? "" : t("moreTools")}
-        aria-label={t("moreTools")}
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onClick={() => onPopoverChange(menuOpen ? null : { kind: "menu" })}
-      >
-        <MoreGlyph />
-      </button>
-
-      {model.showClose && (
         <button
-          className="fc-icon fc-close-view"
+          ref={moreButtonRef}
+          className={`fc-icon fc-more-button${menuOpen ? " is-open" : ""}${effectiveOverflow.collapseSpaces && model.elsewhere ? " is-elsewhere" : ""}${effectiveOverflow.collapseSpaces && model.needsYou ? " is-attention" : ""}`}
           type="button"
-          title={model.closeLabel}
-          aria-label={model.closeLabel}
-          onClick={handleCloseClick}
+          title={menuOpen ? "" : t("moreTools")}
+          aria-label={t("moreTools")}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => onPopoverChange(menuOpen ? null : { kind: "menu" })}
         >
-          ×
+          <MoreGlyph />
         </button>
-      )}
 
-      <span className="fc-pad" style={{ width: `${model.trailingPx}px` }} aria-hidden="true" />
+        {model.showClose && (
+          <button
+            className="fc-icon fc-close-view"
+            type="button"
+            title={model.closeLabel}
+            aria-label={model.closeLabel}
+            onClick={handleCloseClick}
+          >
+            ×
+          </button>
+        )}
+      </div>
+
+      <span className="fc-pad fc-pad-tail" style={{ width: `${model.trailingPx}px` }} aria-hidden="true" />
     </div>
   );
 }
