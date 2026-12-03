@@ -1877,9 +1877,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 자기서명 인증서의 지문을 대조할 수 없으므로, 브라우저를 향한 안내 표면을 두지 않는다.
     //
     // join은 어떤 세션에도 묶이지 않는다 — 들고 온 옛 세션 쿠키도 여기서 해석하지 않는다. 재합류는
-    // 자기 페어링이 두고 간 옛 세션을 걷은 뒤 새 세션을 여는데, 이 요청이 옛 세션에 묶여 있으면
-    // 그 세션을 닫는 종료 신호가 재합류 응답 자체를 파기한다. 페어링된 기기가 조용히 돌아오는 길이
-    // 이 한 줄에 걸려 있다.
+    // 살아 있는 자기 세션을 들고 오면 그 세션을 잇고(계약 7.1), 그렇지 않으면 자기 페어링이 두고 간
+    // 옛 세션을 걷은 뒤 새 세션을 여는데, 이 요청이 옛 세션에 묶여 있으면 그 세션을 닫는 종료 신호가
+    // 재합류 응답 자체를 파기한다. 페어링된 기기가 조용히 돌아오는 길이 이 한 줄에 걸려 있다.
     if (pathname === "/api/v1/join") return { admitted: true, sessionHandle: null };
     const sidebar = lookupFrozenSidebarRoute(req.url, pathname);
     if (sidebar !== null) {

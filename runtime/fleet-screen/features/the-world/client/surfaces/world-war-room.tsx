@@ -114,10 +114,12 @@ export const WorldWarRoom = memo(function WorldWarRoom({
         if (event?.target === backdropRef.current) onClose();
         return;
       }
-      const ownerDoc = panelRef.current?.ownerDocument ?? document;
-      if (ownerDoc.activeElement === broadcastInputRef.current && broadcastDraft.trim().length > 0) {
-        setBroadcastDraft("");
-        return;
+      if (reason === "escape") {
+        const ownerDoc = panelRef.current?.ownerDocument ?? document;
+        if (ownerDoc.activeElement === broadcastInputRef.current && broadcastDraft.trim().length > 0) {
+          setBroadcastDraft("");
+          return;
+        }
       }
       onClose();
     },

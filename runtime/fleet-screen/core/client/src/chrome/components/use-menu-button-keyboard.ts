@@ -21,6 +21,7 @@ export function useMenuButtonKeyboard(
   open: boolean,
   setOpen: Dispatch<SetStateAction<boolean>>,
   nested = false,
+  handleEscape = true,
 ): void {
   useEffect(() => {
     if (!open) return;
@@ -40,6 +41,7 @@ export function useMenuButtonKeyboard(
       // 도크처럼 기존 메뉴를 품은 메뉴는 열린 자식의 키 계약을 가로채지 않는다.
       if (nested && (menuRef.current?.querySelector('[aria-expanded="true"]') || (event.target instanceof Node && !rootRef.current?.contains(event.target)))) return;
       if (event.key === "Escape") {
+        if (!handleEscape) return;
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
@@ -73,5 +75,5 @@ export function useMenuButtonKeyboard(
       window.removeEventListener("pointerdown", handlePointer, true);
       window.removeEventListener("keydown", handleKey, true);
     };
-  }, [menuRef, open, rootRef, setOpen, triggerRef, nested]);
+  }, [menuRef, open, rootRef, setOpen, triggerRef, nested, handleEscape]);
 }

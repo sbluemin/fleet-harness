@@ -15,8 +15,9 @@ import { SyncedTextarea, consumeComposerSubmitKey } from "../../../composer-prim
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
+import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
-import { useMenuButtonKeyboard } from "../../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
+import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { getState, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
@@ -268,7 +269,46 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const plusRootRef = React.useRef<HTMLSpanElement | null>(null);
   const plusRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
-  useMenuButtonKeyboard(plusRootRef, plusRef, menuRef, menuOpen, setMenuOpen);
+  const stopMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const stopBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const plusAnchorRefs = React.useMemo(() => [plusRootRef] as const, []);
+  const stopAnchorRefs = React.useMemo(() => [stopBtnRef] as const, []);
+  usePopupDismiss({
+    open: menuOpen,
+    surfaceRef: menuRef,
+    anchorRefs: plusAnchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setMenuOpen(false);
+      if (reason === "escape") plusRef.current?.focus();
+    },
+  });
+  React.useEffect(() => {
+    if (!menuOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR)?.focus();
+    });
+    const doc = getOwnerDocument(menuRef.current) ?? document;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Tab") { setMenuOpen(false); return; }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const items = [...(menuRef.current?.querySelectorAll<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR) ?? [])];
+      if (items.length === 0) return;
+      event.preventDefault();
+      const at = items.findIndex((item) => item === doc.activeElement);
+      const next = event.key === "Home" || (event.key === "ArrowDown" && at === items.length - 1)
+        ? 0
+        : event.key === "End" || (event.key === "ArrowUp" && at <= 0)
+          ? items.length - 1
+          : event.key === "ArrowDown" ? at + 1 : at - 1;
+      items[next]?.focus();
+    };
+    doc.addEventListener("keydown", onKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      doc.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
   const menuId = React.useId();
   const deckId = React.useId();
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -338,6 +378,24 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   // 인용은 문면 끝 줄로 합성되는 글이라 「모두」·사령관에게도 실린다.
   const blank = empty && !hasQuotes && (attachments.length === 0 || target?.kind === "all" || target?.kind === "commodore");
   const stopMode = empty && attachments.length === 0 && !hasQuotes && working.length > 0 && seated === null;
+  const stopMenuOpen = stopOpen && stopMode;
+  usePopupDismiss({
+    open: stopMenuOpen,
+    surfaceRef: stopMenuRef,
+    anchorRefs: stopAnchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setStopOpen(false);
+      if (reason === "escape") stopBtnRef.current?.focus();
+    },
+  });
+  usePopupDismiss({
+    open: popOpen,
+    surfaceRef: wrapRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => setPopDismissed(true),
+  });
 
   // 결과 안내는 다음 행동까지 남는다 — 새로 쓰기 시작하면 걷는다.
   const edit = (value: string) => {
@@ -631,8 +689,8 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
           ))}
         </ComposerDeck>
       ) : null}
-      {stopOpen && stopMode ? (
-        <div className="group-composer-pop is-stop" role="menu" aria-label={t("group.stop.heading")}>
+      {stopMenuOpen ? (
+        <div ref={stopMenuRef} className="group-composer-pop is-stop" role="menu" aria-label={t("group.stop.heading")}>
           {actions ? <button type="button" role="menuitem" className="group-composer-pop-row" onClick={() => { void stopAll(); }}>{t("group.stop.all")}</button> : null}
           {working.map((speaker) => (
             <button key={speakerKey(speaker)} type="button" role="menuitem" className="group-composer-pop-row" onClick={() => { void stopOne(speaker); }}>
@@ -789,7 +847,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         </span>
         {trailingControls ? <ComposerTrailingControls>{trailingControls}</ComposerTrailingControls> : null}
         {stopMode ? (
-          <ComposerSendButton className="is-stop" aria-label={t("group.composer.stop")} title={t("group.composer.stop")} aria-haspopup="menu" aria-expanded={stopOpen} onClick={() => setStopOpen((open) => !open)}>
+          <ComposerSendButton ref={stopBtnRef} className="is-stop" aria-label={t("group.composer.stop")} title={t("group.composer.stop")} aria-haspopup="menu" aria-expanded={stopOpen} onClick={() => setStopOpen((open) => !open)}>
             <span className="group-composer-stop-mark" aria-hidden="true" />
           </ComposerSendButton>
         ) : (

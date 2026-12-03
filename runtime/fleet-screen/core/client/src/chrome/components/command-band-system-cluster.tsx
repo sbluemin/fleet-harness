@@ -1,3 +1,4 @@
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useEffect, useRef, useState } from "react";
 
@@ -161,7 +162,23 @@ function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, lates
   const { shell, shellUpdate, consoleFoldsIntoShell, updateReady } = useUpdateSignals({ reloadToken: opens, updateAvailable, shellUpdateRequired });
 
   // 메뉴 항목일 때는 옆 서브메뉴가 키·바깥 누름을 맡는다. 도구모음 칩은 아래로 열리는 판 그대로다.
-  useMenuButtonKeyboard(rootRef, triggerRef, menuRef, menuItem === true ? false : open, setOpen);
+  // 위치·모양·여는 방식은 바꾸지 않고 팝업 층에만 등록해 LIFO Esc와 서버 전환·정지 덮개의 `dismissAllLayers`를 따른다.
+  useMenuButtonKeyboard(rootRef, triggerRef, menuRef, menuItem === true ? false : open, setOpen, false, false);
+  usePopupDismiss({
+    open,
+    surfaceRef: menuRef,
+    anchorRefs: [triggerRef],
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      const inPanel = menuRef.current?.contains(document.activeElement) === true;
+      side.clearHoverTimers();
+      setOpen(false);
+      if (reason === "escape" && (menuItem !== true || inPanel)) {
+        triggerRef.current?.focus();
+      }
+    },
+  });
 
   return <span ref={rootRef} className="command-band-system-anchor">
     {/* 표식은 실행 버튼 위에 있어야 한다. 설정에 붙어 있던 동안 그 점을 따라간 사람은

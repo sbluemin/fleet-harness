@@ -1,6 +1,5 @@
 import { isRosterFallbackGroup, RosterFallbackNotice } from "../../../../ai-gateway/client/roster-fallback.js";
 import * as React from "react";
-import { createPortal } from "react-dom";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 
 import { MobileSheet } from "../../../../../core/client/src/chrome/mobile/mobile-sheet.js";
@@ -90,7 +89,7 @@ export function MobileCoordinateSheet({
     && occupied > row.contextWindow && row.launch.model !== current?.model;
   const anyBlocked = rows.some(tooLarge);
 
-  return createPortal(
+  return (
     <MobileSheet title={t("terminal.chat.coordSheetTitle")} onClose={onClose} className="mls-sheet">
       {groups === null ? <p className="mls-glab">{t("terminal.chat.coordMenuLoading")}</p> : null}
       {(groups ?? []).map((group) => (
@@ -149,8 +148,6 @@ export function MobileCoordinateSheet({
       {failed || working ? (
         <p className="mls-glab" role="status">{failed ? t("terminal.chat.coordMenuFailed") : t("terminal.chat.coordMenuNextTurn")}</p>
       ) : null}
-    </MobileSheet>,
-    // 시트 골격은 absolute다 — 앱 틀(.mobile-frame, 화면 전체의 위치 기준) 위에 띄워 입력창 쪽 조상에 갇히지 않게 한다.
-    document.querySelector<HTMLElement>(".mobile-frame") ?? document.body,
+    </MobileSheet>
   );
 }

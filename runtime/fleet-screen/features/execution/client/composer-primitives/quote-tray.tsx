@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import type { Translate } from "@fleet-console/i18n";
 import type { ComposerMessageKey } from "./messages.js";
@@ -73,10 +74,11 @@ function QuoteChip({ item, t, disabled, editing, onEdit, onSave, onRemove }: {
   readonly onSave: (patch: { readonly note: string; readonly kind: ComposerQuoteKind }) => void;
   readonly onRemove: () => void;
 }) {
+  const chipRef = useRef<HTMLSpanElement | null>(null);
   const openRef = useRef<HTMLButtonElement | null>(null);
   const excerpt = clip(item.excerpt, 48);
   return (
-    <span className={`fc-composer-quote is-${item.kind}`} title={t("composer.quote.from", { source: item.source.label })}>
+    <span ref={chipRef} className={`fc-composer-quote is-${item.kind}`} title={t("composer.quote.from", { source: item.source.label })}>
       <span className="fc-composer-quote__kind" aria-label={t(item.kind === "question" ? "composer.quote.question" : "composer.quote.comment")} role="img"><QuoteGlyph kind={item.kind} /></span>
       <button
         ref={openRef}
@@ -91,36 +93,37 @@ function QuoteChip({ item, t, disabled, editing, onEdit, onSave, onRemove }: {
         {item.note ? <span className="fc-composer-quote__note">{item.note}</span> : null}
       </button>
       <button type="button" className="fc-composer-quote__remove" disabled={disabled} aria-label={t("composer.quote.remove", { excerpt })} title={t("composer.quote.remove", { excerpt })} onClick={onRemove}>×</button>
-      {editing ? <QuoteEditor item={item} t={t} onSave={onSave} onClose={() => { onEdit(false); openRef.current?.focus(); }} /> : null}
+      {editing ? <QuoteEditor item={item} t={t} anchorRef={chipRef} onSave={onSave} onClose={(restoreFocus) => { onEdit(false); if (restoreFocus) openRef.current?.focus(); }} /> : null}
     </span>
   );
 }
 
-function QuoteEditor({ item, t, onSave, onClose }: {
+function QuoteEditor({ item, t, anchorRef, onSave, onClose }: {
   readonly item: ComposerQuoteItem;
   readonly t: Translate<ComposerMessageKey>;
+  readonly anchorRef: RefObject<HTMLElement | null>;
   readonly onSave: (patch: { readonly note: string; readonly kind: ComposerQuoteKind }) => void;
-  readonly onClose: () => void;
+  readonly onClose: (restoreFocus?: boolean) => void;
 }) {
   const [note, setNote] = useState(item.note ?? "");
   const [kind, setKind] = useState<ComposerQuoteKind>(item.kind);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const fieldRef = useRef<HTMLTextAreaElement | null>(null);
+  const anchorRefs = useMemo(() => [anchorRef] as const, [anchorRef]);
   const composing = useRef(false);
   useEffect(() => { fieldRef.current?.focus(); }, []);
-  useEffect(() => {
-    const pointer = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (rootRef.current?.contains(target) || rootRef.current?.parentElement?.contains(target)) return;
-      onClose();
-    };
-    document.addEventListener("pointerdown", pointer);
-    return () => document.removeEventListener("pointerdown", pointer);
-  }, [onClose]);
+  usePopupDismiss({
+    open: true,
+    surfaceRef: rootRef,
+    anchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      onClose(reason === "escape");
+    },
+  });
   const save = () => onSave({ note, kind });
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing) { event.preventDefault(); save(); }
-    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
   };
   return (
     <div ref={rootRef} className="fc-composer-quote-editor" role="dialog" aria-label={t("composer.quote.edit", { excerpt: clip(item.excerpt, 48) })}>

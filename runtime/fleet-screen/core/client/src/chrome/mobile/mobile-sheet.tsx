@@ -1,3 +1,4 @@
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId, type PopupDismissReason } from "@fleet-console/ui/popup-layer";
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
 
 import { useT } from "../../i18n/index.js";
@@ -30,20 +31,39 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
   readonly focusInputOnTouch?: boolean;
 }) {
   const t = useT();
+  const layerId = usePopupLayerId();
   const [leaving, setLeaving] = useState(false);
   const [dragY, setDragY] = useState<number | null>(null);
   const dragRef = useRef<{ pointerId: number; startY: number; moved: boolean } | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const leaveTimerRef = useRef<number | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   const titleId = useId();
   const dismissibleRef = useRef(dismissible); dismissibleRef.current = dismissible;
+  const clearLeaveTimer = () => {
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
   const finish = () => {
     if (!dismissibleRef.current) return;
+    if (leaveTimerRef.current !== null) return;
     setLeaving(true);
-    window.setTimeout(() => { if (dismissibleRef.current) closeRef.current(); else setLeaving(false); }, 220);
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      if (dismissibleRef.current) closeRef.current();
+      else setLeaving(false);
+    }, 220);
   };
+  const closeImmediately = () => {
+    clearLeaveTimer();
+    closeRef.current();
+  };
+
+  useEffect(() => clearLeaveTimer, []);
 
   // 열리면 첫 입력(없으면 첫 버튼)으로, 닫히면 연 손가락이 있던 곳으로 초점을 돌려 준다.
   // (뒤로 가기의 history 항목은 시트 하나하나가 아니라 호스트가 쌓인 시트 전체에 대해 하나만 든다.)
@@ -55,11 +75,34 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
     return () => { opener?.focus?.({ preventScroll: true }); };
   }, []);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!event.isComposing && event.keyCode !== 229) finish(); } };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  // Esc·막 누름은 220ms 닫힘 애니메이션을 유지하고, 서버 전환·정지 덮개의 일괄 닫기(`dismissAllLayers` → "blur")는 즉시 닫는다.
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: panelRef,
+    outsidePolicy: "topmost",
+    dismissOnOutsidePointer: scrimDismissible,
+    dismissOnEscape: true,
+    enabled: dismissible,
+    onDismiss: (reason: PopupDismissReason) => {
+      if (reason === "blur") {
+        closeImmediately();
+        return;
+      }
+      finish();
+    },
+  });
+
+  // `aria-modal="true"` 시트가 하드웨어 키보드 Tab을 시트 안에 가둔다.
+  // 첫 초점(터치 시 입력칸만, 키보드 시 첫 조작 요소)과 닫힘 시 opener 복귀는 위 효과가 그대로 소유한다(PR-0c).
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: panelRef,
+    autoFocus: false,
+    trapTab: true,
+    restoreFocus: false,
+  });
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!dismissibleRef.current) return;
@@ -83,8 +126,8 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
   };
 
   return (
-    <>
-      <div className={`mobile-sheet-scrim${leaving ? " is-leaving" : ""}`} onClick={() => { if (scrimDismissible) finish(); }} />
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className={`mobile-sheet-scrim${leaving ? " is-leaving" : ""}`} role="presentation" aria-hidden="true" />
       <div
         ref={panelRef}
         className={`mobile-sheet${full ? " is-full" : ""}${leaving ? " is-leaving" : ""}${dragY !== null ? " is-dragging" : ""}${className ? ` ${className}` : ""}`}
@@ -104,6 +147,6 @@ export function MobileSheet({ title, ariaLabel, labelledBy, onClose, full = fals
         <div className="mobile-sheet-body">{children}</div>
         {footer ? <div className="mobile-sheet-foot">{footer}</div> : null}
       </div>
-    </>
+    </PopupPortal>
   );
 }

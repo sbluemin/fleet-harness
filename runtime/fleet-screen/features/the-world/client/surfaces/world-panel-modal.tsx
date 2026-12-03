@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
@@ -84,6 +85,28 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const store = useWorldStore();
   const isCompanion = store.companionActorIds.includes(actor.id);
   const [subObjectiveTab, setSubObjectiveTab] = useState<"goal" | "crew">("goal");
+  const drawerRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open: true,
+    surfaceRef: drawerRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "escape") {
+        const target = event?.target instanceof HTMLElement ? event.target : null;
+        if (
+          target
+          && drawerRef.current?.contains(target)
+          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+        ) {
+          target.blur();
+          return;
+        }
+      }
+      closeActorInteraction();
+    },
+  });
 
   const commodoreActors = useMemo(
     () => (actors ?? []).filter((a) => a.role === "commodore" && Boolean(a.commodoreId)),
@@ -94,7 +117,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   useEffect(() => {
     if (!showQuickSwitch) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
       // macOS 단어 이동(Option+←/→)과 충돌하지 않도록 텍스트 입력 포커스 중에는 양보한다.
       if (event.target instanceof HTMLElement) {
@@ -152,6 +176,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
 
   return (
     <aside
+      ref={drawerRef}
       className={`the-world-drawer${isChatMode ? " is-chat-mode" : ""}`}
       data-tone={actor.tone}
       role="dialog"

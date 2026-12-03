@@ -544,6 +544,8 @@ const PopupScopeContext = React.createContext<string | null>(null);
  * 계약 6.3에 따라 이 폴백을 쓰지 않는다.
  */
 const fallbackControllersByDoc = new WeakMap<Document, PopupLayerController>();
+const activeControllersByDoc = new WeakMap<Document, PopupLayerController | null>();
+let imperativeLayerSeq = 0;
 let fallbackWarningEnabled = false;
 let warnedFallbackDocs = new WeakSet<Document>();
 
@@ -665,6 +667,16 @@ export function PopupLayerProvider({
     [slot, screenDocument],
   );
 
+  useIsoLayoutEffect(() => {
+    if (!screenDocument) return undefined;
+    activeControllersByDoc.set(screenDocument, controller);
+    return () => {
+      if (activeControllersByDoc.get(screenDocument) === controller) {
+        activeControllersByDoc.delete(screenDocument);
+      }
+    };
+  }, [controller, screenDocument]);
+
   React.useEffect(() => {
     onController?.(controller);
     return () => {
@@ -723,6 +735,76 @@ export function usePopupModalOpen(): boolean {
 /** 같은 컴포넌트 안에서 `<PopupPortal>`과 `usePopupDismiss`/`usePopupFocus`를 함께 쓸 때 식별자를 공유한다. */
 export function usePopupLayerId(): string {
   return React.useId();
+}
+
+export interface ImperativePopupLayerOptions {
+  readonly document?: Document | null;
+  readonly mode: PopupLayerMode;
+  readonly blocking?: boolean;
+  readonly onForceDismiss?: () => void;
+}
+
+export interface ImperativePopupLayerHandle {
+  readonly id: string;
+  readonly root: HTMLElement | null;
+  readonly setElement: (element: HTMLElement | null) => void;
+  readonly isTopmost: () => boolean;
+  readonly release: () => void;
+}
+
+/**
+ * React 컴포넌트가 아닌 명령형 오버레이(예: 마크다운 다이어그램 라이트박스)를
+ * 현재 문서의 `PopupLayerController`에 등록해 Console 영역 포털·LIFO Esc·`dismissAllLayers`를 함께 따른다.
+ */
+export function mountImperativePopupLayer({
+  document: targetDocument,
+  mode,
+  blocking = false,
+  onForceDismiss,
+}: ImperativePopupLayerOptions): ImperativePopupLayerHandle {
+  const doc = targetDocument ?? (typeof document !== "undefined" ? document : null);
+  const id = `imperative-popup-${++imperativeLayerSeq}`;
+  const controller = doc
+    ? (activeControllersByDoc.has(doc) ? activeControllersByDoc.get(doc) ?? null : getOrCreateFallbackController(doc))
+    : null;
+  const root = controller?.slot.root.get() ?? null;
+  if (!controller || !root) {
+    return {
+      id,
+      root: null,
+      setElement: () => undefined,
+      isTopmost: () => false,
+      release: () => undefined,
+    };
+  }
+  const unregister = controller.registerLayer({
+    id,
+    parentId: null,
+    mode,
+    blocking: mode === "modal" && blocking,
+    interactive: false,
+  });
+  const releaseSlot = acquirePopupLayer(controller.slot, mode);
+  const popDismiss = controller.pushDismissLayer(id, onForceDismiss);
+  let released = false;
+  return {
+    id,
+    root,
+    setElement(element) {
+      if (!released) controller.setLayerElement(id, element);
+    },
+    isTopmost() {
+      return !released && controller.isTopmostDismissLayer(id);
+    },
+    release() {
+      if (released) return;
+      released = true;
+      popDismiss();
+      controller.setLayerElement(id, null);
+      releaseSlot();
+      unregister();
+    },
+  };
 }
 
 /* ── PopupPortal ─────────────────────────────────────────────────────────── */
@@ -909,7 +991,8 @@ export function PopupPortal({
   };
 
   // `display: contents`로 고정 위치·스크림 CSS 레이아웃에 영향을 주지 않으면서
-  // DOM 트리 포함 판정(`element.contains(target)`)과 `pointer-events` 상속 경계를 함께 제어한다.
+  // DOM 트리 포함 판정(`element.contains(target)`), `pointer-events` 상속 경계,
+  // 중첩 팝업 여부(`data-popup-nested`)를 함께 제어한다.
   return createPortal(
     <PopupScopeContext.Provider value={layerId}>
       <div
@@ -918,6 +1001,7 @@ export function PopupPortal({
         data-popup-mode={mode}
         data-popup-interactive={isInteractivePassive ? "true" : undefined}
         data-popup-blocking={mode === "modal" && blocking ? "true" : undefined}
+        data-popup-nested={parentId !== null ? "true" : undefined}
         style={slotStyle}
       >
         {children}
