@@ -1,6 +1,6 @@
-import { commodoreIds, subscribeCommodore } from "./board-commodore.js";
-import { readCommodoreList, waitForInflightCommodoreListRefresh } from "../../commodore/client/commodore-list.js";
+import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
 import type { ObjectivesClientDeps } from "./deps.js";
+import { FRESH_SURFACE_ID } from "./surface-ids.js";
 import { useSyncExternalStore } from "react";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
@@ -252,10 +252,14 @@ const listeners = new Set<() => void>();
 const finishedListeners = new Set<() => void>();
 const viewListeners = new Set<() => void>();
 
-/** 대화 중심 화면 가운데 칸의 시작 전 목표 화면(fresh-conversation.tsx 의 conversationSurface). */
-export const FRESH_SURFACE_ID = "objective-fresh";
+export { FRESH_SURFACE_ID };
 
 let installed: ObjectivesClientDeps | null = null;
+let installedCommodore: CommodoreClientHost | null = null;
+
+function listedCommodoreIds(): readonly string[] {
+  return installedCommodore?.ids() ?? [];
+}
 
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
@@ -553,7 +557,7 @@ function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerSt
   const store = resolveStore(targetStore);
   if (!isStoreAllowedToRequest(store)) return;
   const bucket = getBucket(store);
-  const listed = commodoreIds();
+  const listed = listedCommodoreIds();
   for (const id of listed) bucket.prunedOwners.delete(id);
   const ids = [...new Set([...listed, ...bucket.objectiveRecordsSnapshot.map((node) => node.commodoreId)])]
     .filter((id) => Boolean(id) && !bucket.prunedOwners.has(id) && (!allowedOwners || allowedOwners.has(id)));
@@ -571,8 +575,9 @@ function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerSt
   });
 }
 
-export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
+export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: CommodoreClientHost): () => void {
   installed = ctx;
+  installedCommodore = commodore ?? null;
   const initialStore = resolveStore();
   const initialBucket = getBucket(initialStore);
   // 실패 장부는 새 설치에서 처음부터다 — 확정 실패로 정착시킨 Theater 도 다시 묻는다.
@@ -675,7 +680,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
     }
     const cachedFinishedIds = new Set<string>(bucket.finishedByOwner.keys());
     // 비활성 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
-    void waitForInflightCommodoreListRefresh(activeStore).then((listRefreshed) => {
+    void (installedCommodore?.waitForListRefresh?.() ?? Promise.resolve(false)).then((listRefreshed) => {
       if (
         installed !== ctx
         || capturedGeneration !== bucket.generation
@@ -686,7 +691,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
       bucket.objectiveRecordLocations.clear();
       let liveIds: ReadonlySet<string> | null = null;
       if (listRefreshed) {
-        liveIds = new Set(readCommodoreList(activeStore).map((row) => row.commodoreId));
+        liveIds = new Set(listedCommodoreIds());
         pruneMissingOwnersInBucket(bucket, liveIds);
       }
       for (const commodoreId of cachedBoardIds) {
@@ -710,11 +715,11 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
   // 캡션 칩은 표면이 닫혀 있어도, 그리고 그 Theater 가 활성이 아니어도 서야 한다. loadBoard 는 멱등이다.
   const currentObjective = () => ctx.consoleState.getSelectedObjectiveId?.() ?? ctx.consoleState.getActiveObjectiveId() ?? null;
   initialBucket.previousObjective = currentObjective();
-  initialBucket.listedCommodores = new Set(commodoreIds());
+  initialBucket.listedCommodores = new Set(listedCommodoreIds());
   initialBucket.lastConnection = ctx.consoleState.getConnection?.() ?? "live";
   initialBucket.objectiveRecordsSnapshot = ctx.consoleState.getObjectiveRecords({ nested: true });
   loadRegisteredTheaters(ctx.api, initialStore);
-  const offOwners = subscribeCommodore(() => {
+  const offOwners = installedCommodore?.subscribe(() => {
     loadRegisteredTheaters(ctx.api);
     notify();
   });
@@ -726,7 +731,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
     if (connection === "live" && bucket.lastConnection !== "live") noteReconnected(bucket, activeStore);
     bucket.lastConnection = connection;
     // 목록에 다시 나타난 사령관은 확정 실패를 풀고 처음부터 묻는다.
-    const listed = new Set(commodoreIds());
+    const listed = new Set(listedCommodoreIds());
     for (const [commodoreId, retry] of [...bucket.loadRetries]) if (retry.permanent && listed.has(commodoreId) && !bucket.listedCommodores.has(commodoreId)) unsettle(commodoreId, activeStore);
     bucket.listedCommodores = listed;
     // 다른 대화를 고르면 폰의 아직 소비하지 않은 이전 착지 예약을 취소한다.
@@ -742,8 +747,11 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
     describeMissingObjectiveRecords(activeStore);
   });
   return () => {
-    offOwnerRemoved(); offItem(); offArchived(); offRestored(); offGroup(); offPurged(); offRemoved(); offReconnect?.(); offOwners(); offConsole();
-    if (installed === ctx) installed = null;
+    offOwnerRemoved(); offItem(); offArchived(); offRestored(); offGroup(); offPurged(); offRemoved(); offReconnect?.(); offOwners?.(); offConsole();
+    if (installed === ctx) {
+      installed = null;
+      installedCommodore = null;
+    }
     clearRetryTimer(initialBucket);
     const activeBucket = objectivesBucket.peek(getActiveServer());
     if (activeBucket && activeBucket !== initialBucket) clearRetryTimer(activeBucket);
@@ -1270,7 +1278,7 @@ objectivesBucket.subscribeActive((store, reason, previousStore) => {
   const bucket = getBucket(store);
   if (installed && store && isServerBootAuthorized(store)) {
     bucket.objectiveRecordsSnapshot = installed.consoleState.getObjectiveRecords({ nested: true });
-    bucket.listedCommodores = new Set(commodoreIds());
+    bucket.listedCommodores = new Set(listedCommodoreIds());
     bucket.previousObjective = installed.consoleState.getSelectedObjectiveId?.() ?? installed.consoleState.getActiveObjectiveId() ?? null;
     bucket.lastConnection = installed.consoleState.getConnection?.() ?? "live";
     loadRegisteredTheaters(installed.api, store);
