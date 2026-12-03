@@ -13,9 +13,10 @@ public enum GatewayPolicy {
 
   private static let refusedFetchDests: Set<String> = [
     "document", "iframe", "frame", "embed", "object",
+    "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest",
   ]
 
-  /// 규격 3.x절: `/s/…`·`/app/v1/…` 요청이 문서·하위 프레임·내장 객체 탐색이면 거절한다.
+  /// 규격 3.x절: `/s/…`·`/app/v1/…` 요청이 문서·하위 프레임·내장 객체·실행/스타일 자산 탐색이면 거절한다.
   /// `Sec-Fetch-*` 머리가 없거나 fetch·EventSource·WebSocket·이미지·미디어 등은 통과시킨다.
   public static func isRefusedNavigationRequest(_ headers: Headers) -> Bool {
     let modes = headers.values("Sec-Fetch-Mode")

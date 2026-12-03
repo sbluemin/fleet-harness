@@ -944,7 +944,10 @@ enum HttpWire {
       status: status,
       reason: reason,
       body: body,
-      extraHeaders: [Header(name: "X-Fleet-Gateway-Error", value: code)]
+      extraHeaders: [
+        Header(name: "Content-Security-Policy", value: "sandbox"),
+        Header(name: "X-Fleet-Gateway-Error", value: code),
+      ]
     )
   }
 }
