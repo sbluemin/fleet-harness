@@ -117,20 +117,40 @@ export function legacyPairingCookieName(port: number): string {
   return `fleet_console_pairing_${port}`;
 }
 
-function parseValidatedKnownHosts(
+type KnownHostsLoadResult =
+  | { readonly ok: true; readonly hosts: readonly ValidatedKnownRemoteHost[] }
+  | { readonly ok: false };
+
+function isEnoentError(error: unknown): boolean {
+  return Boolean(
+    error
+    && typeof error === "object"
+    && "code" in error
+    && (error as { readonly code?: unknown }).code === "ENOENT",
+  );
+}
+
+function loadValidatedKnownHosts(
   fileSystem: LegacyCookieMigrationFs,
   knownHostsPath: string,
-): readonly ValidatedKnownRemoteHost[] {
-  if (!fileSystem.existsSync(knownHostsPath)) return [];
+): KnownHostsLoadResult {
+  if (!fileSystem.existsSync(knownHostsPath)) return { ok: true, hosts: [] };
+  let rawText: string;
+  try {
+    rawText = fileSystem.readFileSync(knownHostsPath, "utf8");
+  } catch (error: unknown) {
+    if (isEnoentError(error)) return { ok: true, hosts: [] };
+    return { ok: false };
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fileSystem.readFileSync(knownHostsPath, "utf8"));
+    parsed = JSON.parse(rawText);
   } catch {
-    return [];
+    return { ok: false };
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
   const doc = parsed as { readonly version?: unknown; readonly hosts?: unknown };
-  if (doc.version !== 1 || !Array.isArray(doc.hosts)) return [];
+  if (doc.version !== 1 || !Array.isArray(doc.hosts)) return { ok: false };
 
   const seenOrigins = new Set<string>();
   const valid: ValidatedKnownRemoteHost[] = [];
@@ -164,7 +184,7 @@ function parseValidatedKnownHosts(
       fingerprint,
     });
   }
-  return valid;
+  return { ok: true, hosts: valid };
 }
 
 /**
@@ -278,9 +298,69 @@ export async function migrateLegacyPairingCookies(
     return { status: "abandoned", attempts: existingMarker.attempts ?? MAX_CONSECUTIVE_FAILURES };
   }
 
-  // 2. `known-hosts.json`에 유효한 원격 호스트가 하나도 없으면 옛 쿠키 저장소를 열지 않는다(키체인 미접촉).
-  const knownHosts = parseValidatedKnownHosts(fileSystem, options.knownHostsPath);
+  const currentMs = now();
+  const timestamp = new Date(currentMs).toISOString();
+
+  const recordFailureAttempt = (
+    inspectedHosts: number,
+    failedHosts: number,
+    migratedIds: readonly string[],
+    reason: "known-hosts" | "hosts",
+  ): LegacyPairingCookieMigrationResult => {
+    const attempts = (existingMarker?.attempts ?? 0) + 1;
+    const nextStatus = attempts >= MAX_CONSECUTIVE_FAILURES ? "abandoned" : "failed";
+    try {
+      writeMarkerAtomic(fileSystem, markerPath, {
+        schemaVersion: 1,
+        status: nextStatus,
+        updatedAt: timestamp,
+        attempts,
+        inspectedHosts,
+        migratedCount: migratedIds.length,
+      });
+    } catch {
+      options.log?.("legacy-cookie-migration marker write failed");
+    }
+    if (reason === "known-hosts") {
+      options.log?.(`legacy-cookie-migration known-hosts read/parse ${nextStatus} attempts=${attempts}`);
+    } else {
+      options.log?.(
+        `legacy-cookie-migration ${nextStatus} attempts=${attempts} failedHosts=${failedHosts} migrated=${migratedIds.length}`,
+      );
+    }
+    if (nextStatus === "abandoned") {
+      return { status: "abandoned", attempts };
+    }
+    return {
+      status: "failed",
+      attempts,
+      failedHosts,
+      migratedCount: migratedIds.length,
+      migratedIds,
+    };
+  };
+
+  // 2. `known-hosts.json`을 읽고 검사한다.
+  //    - 읽기·해석 실패는 "원격 없음"으로 치지 않고 실패 시도로 센다(3회 연속 실패 시 abandoned).
+  //    - 파일이 없거나 유효한 원격 호스트가 0개면 옛 쿠키 저장소를 열지 않고(키체인 미접촉) completed 표식을 남긴다.
+  const knownHostsLoad = loadValidatedKnownHosts(fileSystem, options.knownHostsPath);
+  if (!knownHostsLoad.ok) {
+    return recordFailureAttempt(0, 0, [], "known-hosts");
+  }
+  const knownHosts = knownHostsLoad.hosts;
   if (knownHosts.length === 0) {
+    try {
+      writeMarkerAtomic(fileSystem, markerPath, {
+        schemaVersion: 1,
+        status: "completed",
+        updatedAt: timestamp,
+        inspectedHosts: 0,
+        migratedCount: 0,
+      });
+    } catch {
+      options.log?.("legacy-cookie-migration marker write failed");
+    }
+    options.log?.("legacy-cookie-migration completed inspected=0 migrated=0 ids=none");
     return { status: "no_known_hosts" };
   }
 
@@ -293,7 +373,6 @@ export async function migrateLegacyPairingCookies(
 
   const migratedIds: string[] = [];
   let failedHosts = 0;
-  const currentMs = now();
 
   // 3. 일치하는 원격 호스트에 한해 읽기 전용으로 옛 페어링 쿠키만 조회한다.
   for (const { host, entry } of matched) {
@@ -308,48 +387,27 @@ export async function migrateLegacyPairingCookies(
     }
     const pairingCookie = selectLegacyPairingCookie(legacyCookies, host, currentMs);
     if (!pairingCookie) continue;
-    const imported = await options.registry.importLegacyPairingCookie({
-      id: entry.id,
-      expectedFingerprint: host.fingerprint,
-      name: pairingCookie.name,
-      value: pairingCookie.value,
-      expiresAtMs: pairingCookie.expiresAtMs,
-    });
+    let imported: boolean;
+    try {
+      imported = await options.registry.importLegacyPairingCookie({
+        id: entry.id,
+        expectedFingerprint: host.fingerprint,
+        name: pairingCookie.name,
+        value: pairingCookie.value,
+        expiresAtMs: pairingCookie.expiresAtMs,
+      });
+    } catch {
+      failedHosts += 1;
+      options.log?.(`legacy-cookie-migration persist failed id=${entry.id}`);
+      continue;
+    }
     if (imported) {
       migratedIds.push(entry.id);
     }
   }
 
-  const timestamp = new Date(currentMs).toISOString();
-
   if (failedHosts > 0) {
-    const attempts = (existingMarker?.attempts ?? 0) + 1;
-    const nextStatus = attempts >= MAX_CONSECUTIVE_FAILURES ? "abandoned" : "failed";
-    try {
-      writeMarkerAtomic(fileSystem, markerPath, {
-        schemaVersion: 1,
-        status: nextStatus,
-        updatedAt: timestamp,
-        attempts,
-        inspectedHosts: matched.length,
-        migratedCount: migratedIds.length,
-      });
-    } catch {
-      options.log?.("legacy-cookie-migration marker write failed");
-    }
-    options.log?.(
-      `legacy-cookie-migration ${nextStatus} attempts=${attempts} failedHosts=${failedHosts} migrated=${migratedIds.length}`,
-    );
-    if (nextStatus === "abandoned") {
-      return { status: "abandoned", attempts };
-    }
-    return {
-      status: "failed",
-      attempts,
-      failedHosts,
-      migratedCount: migratedIds.length,
-      migratedIds,
-    };
+    return recordFailureAttempt(matched.length, failedHosts, migratedIds, "hosts");
   }
 
   // 4. 모든 대상 호스트를 정상 확인했으므로 완료 표식을 남겨 다음 기동부터 건너뛴다.

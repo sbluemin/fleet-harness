@@ -259,6 +259,7 @@ export interface ConnectionRegistry {
    * - `fleet_console_pairing_<port>` 이름만 허용하며 세션 쿠키(`fleet_console_session_*`)·타 쿠키는 거절한다.
    * - `expectedFingerprint`가 명부 항목의 SHA-256 지문과 정확히 일치할 때만 저장한다.
    * - 이미 같은 이름의 쿠키가 있으면 덮어쓰지 않고 `false`를 돌려준다.
+   * - 디스크 저장(`persistCookiesStrict`)이 실패하면 메모리 변경을 되돌리고 고정 오류를 던진다.
    */
   importLegacyPairingCookie(input: LegacyPairingCookieImportInput): Promise<boolean>;
   /**
@@ -1492,7 +1493,13 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           secure: true,
           httpOnly: true,
         });
-        persistCookies();
+        try {
+          persistCookiesStrict();
+        } catch {
+          entry.cookies.delete(expectedName);
+          options.log?.("connection-registry cookie save failed");
+          throw new Error("legacy_pairing_cookie_persist_failed");
+        }
         return true;
       });
     },

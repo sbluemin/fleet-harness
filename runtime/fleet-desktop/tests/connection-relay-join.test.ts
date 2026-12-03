@@ -2819,13 +2819,8 @@ describe("legacy remote pairing cookie migration (Admiral 5 checkpoints)", () =>
     expect(reloaded?.label).toBe("Studio Re-Added");
   });
 
-  it("never opens legacy cookies or safeStorage when known-hosts.json has no valid remotes, and abandons after 3 failures without leaking error details", async () => {
+  it("stamps completed on 0 remotes (0 legacy reads on next boot), counts known-hosts parse errors and strict cookie persist failures toward 3-attempt abandon without leaking secrets", async () => {
     const dir = makeTempDir();
-    const userDataDir = path.join(dir, "userData");
-    const statePath = path.join(userDataDir, "desktop-connections.json");
-    const cookiesPath = path.join(userDataDir, "desktop-relay-cookies.json");
-    const knownHostsPath = path.join(dir, "console", "remote", "known-hosts.json");
-    fs.mkdirSync(userDataDir, { recursive: true });
 
     let safeStorageCalls = 0;
     const spySafeStorage: SafeStorageLike = {
@@ -2839,22 +2834,63 @@ describe("legacy remote pairing cookie migration (Admiral 5 checkpoints)", () =>
       return [];
     };
 
-    // Checkpoint 5a: Absent known-hosts.json -> 0 cookies.get calls, 0 safeStorage calls.
+    // (c-1) Absent known-hosts.json (0 remotes) -> stamps completed marker (0600), 0 legacy reads, 0 safeStorage;
+    // even after a remote is later added in the new shell, next boot returns already_completed with 0 readLegacyCookies calls.
+    const userDataAbsent = path.join(dir, "ud-absent");
+    const absentKnownHosts = path.join(dir, "console-absent", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataAbsent, { recursive: true });
     const regAbsent = createConnectionRegistry({
-      statePath,
-      cookiesPath,
-      knownHostsPath,
+      statePath: path.join(userDataAbsent, "desktop-connections.json"),
+      cookiesPath: path.join(userDataAbsent, "desktop-relay-cookies.json"),
+      knownHostsPath: absentKnownHosts,
       cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
     });
     expect(
-      await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regAbsent, readLegacyCookies: spyReadLegacy }),
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataAbsent,
+        knownHostsPath: absentKnownHosts,
+        registry: regAbsent,
+        readLegacyCookies: spyReadLegacy,
+      }),
     ).toEqual({ status: "no_known_hosts" });
     expect(legacyReadCalls).toBe(0);
     expect(safeStorageCalls).toBe(0);
+    const absentMarkerPath = path.join(userDataAbsent, "desktop-legacy-cookie-migration.json");
+    expect(JSON.parse(fs.readFileSync(absentMarkerPath, "utf8")).status).toBe("completed");
+    if (process.platform !== "win32") {
+      expect(fs.statSync(absentMarkerPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
 
-    // Checkpoint 5b: Empty / invalid-only known-hosts.json -> still 0 cookies.get calls, 0 safeStorage calls.
-    fs.mkdirSync(path.dirname(knownHostsPath), { recursive: true });
-    fs.writeFileSync(knownHostsPath, JSON.stringify({
+    // Next boot after user adds a remote in the new shell -> already_completed, readLegacyCookies still 0.
+    fs.mkdirSync(path.dirname(absentKnownHosts), { recursive: true });
+    fs.writeFileSync(absentKnownHosts, JSON.stringify({
+      version: 1,
+      hosts: [{ id: "new-remote", label: "New", origin: "https://new-remote.local:8443", hostname: "new-remote.local", port: 8443, fingerprint: FP_A }],
+    }), "utf8");
+    const regAbsentBoot2 = createConnectionRegistry({
+      statePath: path.join(userDataAbsent, "desktop-connections.json"),
+      cookiesPath: path.join(userDataAbsent, "desktop-relay-cookies.json"),
+      knownHostsPath: absentKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    expect(
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataAbsent,
+        knownHostsPath: absentKnownHosts,
+        registry: regAbsentBoot2,
+        readLegacyCookies: spyReadLegacy,
+      }),
+    ).toEqual({ status: "already_completed" });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+
+    // (c-2) Valid known-hosts.json with 0 valid remotes -> stamps completed, 0 legacy reads, 0 safeStorage;
+    // next boot returns already_completed with 0 legacy reads.
+    const userDataEmpty = path.join(dir, "ud-empty");
+    const emptyKnownHosts = path.join(dir, "console-empty", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataEmpty, { recursive: true });
+    fs.mkdirSync(path.dirname(emptyKnownHosts), { recursive: true });
+    fs.writeFileSync(emptyKnownHosts, JSON.stringify({
       version: 1,
       hosts: [
         { id: "loopback", label: "Local", origin: "http://127.0.0.1:4173", hostname: "127.0.0.1", port: 4173, fingerprint: FP_A },
@@ -2862,38 +2898,167 @@ describe("legacy remote pairing cookie migration (Admiral 5 checkpoints)", () =>
       ],
     }), "utf8");
     const regInvalid = createConnectionRegistry({
-      statePath,
-      cookiesPath,
-      knownHostsPath,
+      statePath: path.join(userDataEmpty, "desktop-connections.json"),
+      cookiesPath: path.join(userDataEmpty, "desktop-relay-cookies.json"),
+      knownHostsPath: emptyKnownHosts,
       cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
     });
     expect(
-      await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regInvalid, readLegacyCookies: spyReadLegacy }),
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataEmpty,
+        knownHostsPath: emptyKnownHosts,
+        registry: regInvalid,
+        readLegacyCookies: spyReadLegacy,
+      }),
     ).toEqual({ status: "no_known_hosts" });
+    expect(JSON.parse(fs.readFileSync(path.join(userDataEmpty, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("completed");
+    expect(
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataEmpty,
+        knownHostsPath: emptyKnownHosts,
+        registry: regInvalid,
+        readLegacyCookies: spyReadLegacy,
+      }),
+    ).toEqual({ status: "already_completed" });
     expect(legacyReadCalls).toBe(0);
     expect(safeStorageCalls).toBe(0);
 
-    // Failure redaction + abandon after 3 consecutive read failures.
-    fs.writeFileSync(knownHostsPath, JSON.stringify({
+    // (c-3) Corrupted/unparseable known-hosts.json is counted as a failure attempt (NOT no_known_hosts/completed),
+    // abandons after 3 consecutive failures, and never touches readLegacyCookies or safeStorage.
+    const userDataCorrupt = path.join(dir, "ud-corrupt");
+    const corruptKnownHosts = path.join(dir, "console-corrupt", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataCorrupt, { recursive: true });
+    fs.mkdirSync(path.dirname(corruptKnownHosts), { recursive: true });
+    fs.writeFileSync(corruptKnownHosts, "{not-valid-json", "utf8");
+    const regCorrupt = createConnectionRegistry({
+      statePath: path.join(userDataCorrupt, "desktop-connections.json"),
+      cookiesPath: path.join(userDataCorrupt, "desktop-relay-cookies.json"),
+      knownHostsPath: corruptKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    const corruptLogs: string[] = [];
+    expect(
+      (await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) })).status,
+    ).toBe("failed");
+    expect(JSON.parse(fs.readFileSync(path.join(userDataCorrupt, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("failed");
+    expect(
+      (await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) })).status,
+    ).toBe("failed");
+    expect(
+      await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) }),
+    ).toEqual({ status: "abandoned", attempts: 3 });
+    expect(
+      await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) }),
+    ).toEqual({ status: "abandoned", attempts: 3 });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+    expect(corruptLogs.join("\n")).not.toContain("{not-valid-json");
+
+    // (a) Strict cookie persistence: if saving desktop-relay-cookies.json fails, importLegacyPairingCookie rolls back
+    // memory & throws; migrateLegacyPairingCookies counts failedHosts (NOT completed!), retries on next boot,
+    // and abandons after 3 consecutive failures without leaking raw secrets.
+    const userDataPersistFail = path.join(dir, "ud-persist-fail");
+    const persistKnownHosts = path.join(dir, "console-persist", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataPersistFail, { recursive: true });
+    fs.mkdirSync(path.dirname(persistKnownHosts), { recursive: true });
+    fs.writeFileSync(persistKnownHosts, JSON.stringify({
+      version: 1,
+      hosts: [
+        { id: "persist-host", label: "Persist", origin: "https://persist.local:8443", hostname: "persist.local", port: 8443, fingerprint: FP_A },
+      ],
+    }), "utf8");
+    const futureEpochSec = Math.floor(Date.now() / 1000) + 86_400;
+    const PERSIST_SECRET = "STRICT_PERSIST_SECRET_99";
+    let failEncrypt = true;
+    const flakyCipher: SafeStorageLike = {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => {
+        if (failEncrypt) throw new Error(`DISK_OR_KEYCHAIN_ERR:${s}`);
+        return Buffer.from(s, "utf8");
+      },
+      decryptString: (b) => b.toString("utf8"),
+    };
+    const persistLogs: string[] = [];
+    const regPersistFail = createConnectionRegistry({
+      statePath: path.join(userDataPersistFail, "desktop-connections.json"),
+      cookiesPath: path.join(userDataPersistFail, "desktop-relay-cookies.json"),
+      knownHostsPath: persistKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(flakyCipher),
+      log: (m) => persistLogs.push(m),
+    });
+    const readPersistCookie = async (): Promise<readonly LegacyCookieLike[]> => [
+      { name: "fleet_console_pairing_8443", value: PERSIST_SECRET, secure: true, hostOnly: true, path: "/", domain: "persist.local", expirationDate: futureEpochSec },
+    ];
+    const p1 = await migrateLegacyPairingCookies({
+      userDataDir: userDataPersistFail,
+      knownHostsPath: persistKnownHosts,
+      registry: regPersistFail,
+      readLegacyCookies: readPersistCookie,
+      log: (m) => persistLogs.push(m),
+    });
+    expect(p1).toEqual({ status: "failed", attempts: 1, failedHosts: 1, migratedCount: 0, migratedIds: [] });
+    // Cookie was rolled back in memory and marker is failed (NOT completed).
+    expect(regPersistFail.snapshotRequestCredentials("persist-host")?.cookieHeader).toBeNull();
+    expect(JSON.parse(fs.readFileSync(path.join(userDataPersistFail, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("failed");
+    expect(persistLogs.join("\n")).not.toContain(PERSIST_SECRET);
+    expect(persistLogs.join("\n")).not.toContain("DISK_OR_KEYCHAIN_ERR");
+
+    // Attempt 2 recovers when persistence succeeds -> cookie persisted and marker stamped completed.
+    failEncrypt = false;
+    const p2 = await migrateLegacyPairingCookies({
+      userDataDir: userDataPersistFail,
+      knownHostsPath: persistKnownHosts,
+      registry: regPersistFail,
+      readLegacyCookies: readPersistCookie,
+      log: (m) => persistLogs.push(m),
+    });
+    expect(p2).toEqual({ status: "migrated", inspectedHosts: 1, migratedCount: 1, migratedIds: ["persist-host"] });
+    expect(regPersistFail.snapshotRequestCredentials("persist-host")?.cookieHeader).toBe(`fleet_console_pairing_8443=${PERSIST_SECRET}`);
+    expect(JSON.parse(fs.readFileSync(path.join(userDataPersistFail, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("completed");
+
+    // 3 consecutive persist failures -> abandoned on 3rd boot.
+    const userDataPersistAbandon = path.join(dir, "ud-persist-abandon");
+    fs.mkdirSync(userDataPersistAbandon, { recursive: true });
+    failEncrypt = true;
+    const regPersistAbandon = createConnectionRegistry({
+      statePath: path.join(userDataPersistAbandon, "desktop-connections.json"),
+      cookiesPath: path.join(userDataPersistAbandon, "desktop-relay-cookies.json"),
+      knownHostsPath: persistKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(flakyCipher),
+    });
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataPersistAbandon, knownHostsPath: persistKnownHosts, registry: regPersistAbandon, readLegacyCookies: readPersistCookie })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataPersistAbandon, knownHostsPath: persistKnownHosts, registry: regPersistAbandon, readLegacyCookies: readPersistCookie })).status).toBe("failed");
+    expect(await migrateLegacyPairingCookies({ userDataDir: userDataPersistAbandon, knownHostsPath: persistKnownHosts, registry: regPersistAbandon, readLegacyCookies: readPersistCookie })).toEqual({ status: "abandoned", attempts: 3 });
+
+    // Read failure redaction + abandon after 3 consecutive read failures.
+    const userDataReadFail = path.join(dir, "ud-read-fail");
+    const readFailKnownHosts = path.join(dir, "console-read-fail", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataReadFail, { recursive: true });
+    fs.mkdirSync(path.dirname(readFailKnownHosts), { recursive: true });
+    fs.writeFileSync(readFailKnownHosts, JSON.stringify({
       version: 1,
       hosts: [
         { id: "err-host", label: "Err", origin: "https://err.local:8443", hostname: "err.local", port: 8443, fingerprint: FP_A },
       ],
     }), "utf8");
-    const regErr = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    const regErr = createConnectionRegistry({
+      statePath: path.join(userDataReadFail, "desktop-connections.json"),
+      cookiesPath: path.join(userDataReadFail, "desktop-relay-cookies.json"),
+      knownHostsPath: readFailKnownHosts,
+    });
     const logs: string[] = [];
     let failCalls = 0;
     const failingRead = async (): Promise<readonly LegacyCookieLike[]> => {
       failCalls += 1;
       throw new Error("OSCrypt failed with RAW_SECRET_IN_ERROR_42");
     };
-    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
-    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
-    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
     expect(failCalls).toBe(3);
 
     // 4th boot skips immediately without calling readLegacyCookies again.
-    expect((await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
     expect(failCalls).toBe(3);
     expect(logs.join("\n")).not.toContain("RAW_SECRET_IN_ERROR_42");
     expect(logs.join("\n")).not.toContain("err.local");
