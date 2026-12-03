@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
 import type { Translate } from "@fleet-console/i18n";
 import type { ComposerMessageKey } from "./messages.js";
@@ -243,14 +244,12 @@ export const ComposerImageEditor = forwardRef<ComposerImageEditorHandle, Compose
     onDirty(dirty);
   }, [dirty, onDirty]);
 
-  useEffect(() => {
-    if (!menu) return;
-    const close = (event: PointerEvent) => {
-      if (!toolsRef.current?.contains(event.target as Node)) setMenu(null);
-    };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [menu]);
+  usePopupDismiss({
+    open: menu !== null,
+    surfaceRef: toolsRef,
+    outsidePolicy: "topmost",
+    onDismiss: () => setMenu(null),
+  });
 
   useEffect(() => { if (textDraft) textRef.current?.focus(); }, [textDraft]);
   useEffect(() => { toolsRef.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus(); }, []);

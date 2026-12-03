@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import type { SidebarFooterEntryContext, SidebarFooterEntryDescriptor } from "../../shared/surface-contracts.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
@@ -9,7 +10,7 @@ import type { ConsoleState } from "../../../../core/client/src/integration/types
 import { ConsoleHelpMenu, useSideSubmenuGroup, useStandingAway } from "../../../../core/client/src/chrome/components/command-band-system-cluster.js";
 import { ConsoleUpdateNotice } from "../../../../core/client/src/chrome/components/update-notice-bubble.js";
 import { SettingsButton } from "../../../../core/client/src/chrome/toolbar/settings-button.js";
-import { useMenuButtonKeyboard } from "../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
+import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { ArchiveMenuItem } from "../archive/archive-entry.js";
 import { DESKTOP_BRAND_MARK_ATTRIBUTE } from "@fleet-console/protocol/desktop/brand";
 import "./conversation-dock.css";
@@ -80,7 +81,53 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
   useViewportFit(menuRef, open);
   const name = state.consoleName || window.location.hostname;
   const label = t("chrome.system.menu");
-  useMenuButtonKeyboard(rootRef, triggerRef, menuRef, open, setOpen, true);
+  const dockAnchorRefs = useMemo(() => [rootRef] as const, []);
+  usePopupDismiss({
+    open,
+    surfaceRef: menuRef,
+    anchorRefs: dockAnchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason, event) => {
+      if (reason === "outside") {
+        const target = event?.target instanceof Element ? event.target : null;
+        if (target?.closest('[role="dialog"], [role="alertdialog"]')) return;
+      }
+      setOpen(false);
+      if (reason === "escape") triggerRef.current?.focus({ preventScroll: true });
+    },
+  });
+  useEffect(() => {
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR)?.focus();
+    });
+    const doc = getOwnerDocument(menuRef.current) ?? document;
+    const handleKey = (event: KeyboardEvent) => {
+      if (menuRef.current?.querySelector('[aria-expanded="true"]') || (event.target instanceof Node && !rootRef.current?.contains(event.target))) return;
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      const target = event.target;
+      if (
+        target instanceof Element
+        && menuRef.current?.contains(target) === true
+        && target.closest(ENABLED_MENU_ITEM_SELECTOR) === null
+      ) return;
+      const items = [...(menuRef.current?.querySelectorAll<HTMLElement>(ENABLED_MENU_ITEM_SELECTOR) ?? [])];
+      if (items.length === 0) return;
+      event.preventDefault();
+      const currentIndex = items.findIndex((item) => item === doc.activeElement);
+      const nextIndex = event.key === "Home" || (event.key === "ArrowDown" && currentIndex === items.length - 1)
+        ? 0
+        : event.key === "End" || (event.key === "ArrowUp" && currentIndex <= 0)
+          ? items.length - 1
+          : event.key === "ArrowDown" ? currentIndex + 1 : currentIndex - 1;
+      items[nextIndex]?.focus();
+    };
+    doc.addEventListener("keydown", handleKey);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      doc.removeEventListener("keydown", handleKey);
+    };
+  }, [open]);
   // 집에서 잘 붙어 있는 상태는 말할 것이 없다. 초록 점은 다른 호스트에 서 있을 때(호스트 칩의 is-away와 같은 판정)만,
   // 끊김·재연결 점은 어디서든 그대로 낸다.
   const standingAway = useStandingAway();

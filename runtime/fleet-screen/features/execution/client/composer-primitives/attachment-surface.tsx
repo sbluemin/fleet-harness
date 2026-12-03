@@ -118,6 +118,7 @@ export function ComposerAttachmentViewer({
     dismissOnOutsidePointer: false,
     dismissOnEscape: true,
     onDismiss: (reason, event) => {
+      if (reason === "blur") { onClose(); return; }
       if (editing && reason === "escape" && event && (editorRef.current?.keydown(event as KeyboardEvent) ?? "none") !== "none") return;
       if (confirmAfter) { setConfirmAfter(null); return; }
       if (editing) { requestLeave("edit"); return; }
