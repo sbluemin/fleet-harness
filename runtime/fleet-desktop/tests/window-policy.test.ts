@@ -89,8 +89,11 @@ describe("secure window policy", () => {
     expect(navigate(`${DESKTOP_APP_ORIGIN}/index.html`)).not.toHaveBeenCalled();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/objectives/123`)).not.toHaveBeenCalled();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/settings`)).not.toHaveBeenCalled();
-    expect(navigate(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).not.toHaveBeenCalled();
-    expect(navigate(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).not.toHaveBeenCalled();
+    // Main window policy rejects cross-role documents (/browser-window.html, /popup.html)
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).toHaveBeenCalledOnce();
+    expect(navigate(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).toHaveBeenCalledOnce();
+    expect(frameNavigate(`${DESKTOP_APP_ORIGIN}/browser-window.html`, true)).toHaveBeenCalledOnce();
+    expect(redirect(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`, true)).toHaveBeenCalledOnce();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toHaveBeenCalledOnce();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/chrome-frames/home/global?tabId=t1&ticket=a`)).toHaveBeenCalledOnce();
     expect(navigate(`${DESKTOP_APP_ORIGIN}/assets/index.js`)).toHaveBeenCalledOnce();
@@ -152,5 +155,24 @@ describe("secure window policy", () => {
     request(contents, "geolocation", callback, { requestingUrl: appUrl, isMainFrame: true });
     expect(callback).toHaveBeenLastCalledWith(false);
     expect(denied).toContainEqual(["geolocation", "request"]);
+
+    // 4. Detached window role allows /browser-window.html only and rejects main/popup/relay paths.
+    const detachedListeners = new Map<string, (...args: never[]) => unknown>();
+    const detachedContents = {
+      on: vi.fn((name: string, listener: (...args: never[]) => unknown) => detachedListeners.set(name, listener)),
+      setWindowOpenHandler: vi.fn(),
+      session: { setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() },
+    };
+    applyOwnScreenWindowPolicy(detachedContents as never, { role: "detached" });
+    const detachedNav = (url: string) => {
+      const preventDefault = vi.fn();
+      (detachedListeners.get("will-navigate") as (event: { preventDefault(): void }, target: string) => void)({ preventDefault }, url);
+      return preventDefault;
+    };
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/browser-window.html`)).not.toHaveBeenCalled();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/index.html`)).toHaveBeenCalledOnce();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/objectives`)).toHaveBeenCalledOnce();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`)).toHaveBeenCalledOnce();
+    expect(detachedNav(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/evil`)).toHaveBeenCalledOnce();
   });
 });

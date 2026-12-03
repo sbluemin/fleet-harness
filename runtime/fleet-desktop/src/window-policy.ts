@@ -117,6 +117,8 @@ export function createSecureShellWindow(
 }
 
 export interface OwnScreenWindowPolicyOptions {
+  /** 창 역할(`"main"` 주 화면 창 또는 `"detached"` 떼어낸 브라우저 창). 기본값 `"main"`. */
+  readonly role?: "main" | "detached";
   /**
    * 팝업 층 구현안이 `window.open`을 쓰기로 확정되면 이 한 곳에서만 허용 대상을 연다.
    * null 또는 미지정이면 모든 `window.open`을 거절한다.
@@ -130,7 +132,7 @@ export interface OwnScreenWindowPolicyOptions {
 /**
  * `--own-screen` 화면 문서(`fleet-desktop://app`) 전용 항해·팝업·권한 울타리.
  *
- * - 항해는 `fleet-desktop://app` 안으로만 가둔다.
+ * - 항해는 창 역할(`"main"` 또는 `"detached"`)에 맞는 `fleet-desktop://app` 문서 경로로만 가둔다.
  * - `window.open`은 기본적으로 모두 거절하며, 팝업 층 허용이 필요하면 `allowPopupWindowOpen`
  *   한 곳에서만 제어한다.
  * - 권한은 자기 문서의 `clipboard-sanitized-write`·`local-fonts`(mainFrame), 그리고 캡처 예약이
@@ -140,13 +142,14 @@ export function applyOwnScreenWindowPolicy(
   contents: WebContents,
   options: OwnScreenWindowPolicyOptions = {},
 ): void {
+  const documentKind = options.role ?? "main";
   contents.on("will-navigate", (event, url) => {
-    if (!isAllowedDesktopDocumentUrl(url)) {
+    if (!isAllowedDesktopDocumentUrl(url, documentKind)) {
       event.preventDefault();
     }
   });
   contents.on("will-frame-navigate", (details) => {
-    if (!details.isMainFrame || !isAllowedDesktopDocumentUrl(details.url)) {
+    if (!details.isMainFrame || !isAllowedDesktopDocumentUrl(details.url, documentKind)) {
       details.preventDefault();
     }
   });
@@ -154,7 +157,7 @@ export function applyOwnScreenWindowPolicy(
     const mainFrame = typeof isMainFrame === "boolean"
       ? isMainFrame
       : (event as { readonly isMainFrame?: boolean }).isMainFrame !== false;
-    if (!mainFrame || !isAllowedDesktopDocumentUrl(url)) {
+    if (!mainFrame || !isAllowedDesktopDocumentUrl(url, documentKind)) {
       event.preventDefault();
     }
   });
@@ -165,11 +168,12 @@ export function applyOwnScreenWindowPolicy(
   });
 
   const permitsClipboardWrite = (permission: string, requestingUrl: string): boolean =>
-    permission === "clipboard-sanitized-write" && isAllowedDesktopDocumentUrl(requestingUrl);
+    permission === "clipboard-sanitized-write" && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
   const permitsLocalFonts = (permission: string, requestingUrl: string): boolean =>
-    permission === "local-fonts" && isAllowedDesktopDocumentUrl(requestingUrl);
+    permission === "local-fonts" && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
   const permitsDisplayCapture = (permission: string, requestingUrl: string): boolean =>
     permission === "display-capture"
+    && documentKind === "main"
     && isAllowedDesktopDocumentUrl(requestingUrl, "main")
     && options.isCaptureReservationActive?.() === true;
 

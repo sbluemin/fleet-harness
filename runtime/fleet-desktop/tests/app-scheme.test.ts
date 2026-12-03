@@ -1,21 +1,26 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
 import type { WebContents } from "electron";
+import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ALLOWED_MAIN_SCREEN_SPA_ROUTES,
   DESKTOP_APP_CSP,
   DESKTOP_APP_ORIGIN,
   DESKTOP_APP_PRIVILEGED_SCHEME,
   DESKTOP_APP_SCHEME,
   DESKTOP_DETACHED_WINDOW_PARTITION,
+  DESKTOP_SCREEN_ENTRY_URL,
   createDesktopAppProtocolHandler,
   createDetachedWindowAppProtocolHandler,
   installDetachedWindowRequestGate,
   installScreenSessionRequestGate,
+  isAllowedDesktopDocumentUrl,
   isAllowedDesktopScreenUrl,
   isAllowedPublicReadRequest,
   isAllowedScreenRequestUrl,
@@ -26,6 +31,7 @@ import {
   validateRelayContractPath,
   type ScreenRequestGateSession,
 } from "../src/app-scheme.js";
+import { DESKTOP_BROWSER_WINDOW_URL } from "../src/page-slot-controller.js";
 import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
 
 const tempDirs: string[] = [];
@@ -496,5 +502,209 @@ describe("own-screen window policy", () => {
     expect(check(fakeContents, "display-capture", `${DESKTOP_APP_ORIGIN}/index.html`, true)).toBe(true);
     expect(req(fakeContents, "media", `${DESKTOP_APP_ORIGIN}/index.html`, true, [])).toBe(true);
     expect(req(fakeContents, "media", `${DESKTOP_APP_ORIGIN}/index.html`, false, [])).toBe(false);
+  });
+});
+
+function readFleetScreenRouteContract(): {
+  readonly screenRouteMap: Readonly<Record<string, string>>;
+  readonly allScreenRoutePaths: readonly string[];
+  readonly routeElementPaths: readonly string[];
+  readonly rootRedirectTargets: readonly string[];
+  readonly wildcardRedirectTargets: readonly string[];
+  readonly defaultServerRoutePathname: string;
+} {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const fleetScreenRoot = path.resolve(testDir, "../../fleet-screen");
+  const appPath = path.join(fleetScreenRoot, "core/client/src/app/app.tsx");
+  const serverRoutePath = path.join(fleetScreenRoot, "core/client/src/runtime/server-route.ts");
+
+  const appSource = ts.createSourceFile(appPath, fs.readFileSync(appPath, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const screenRouteMap: Record<string, string> = {};
+  let allRoutesUsesObjectValues = false;
+
+  const unwrapExpression = (expr: ts.Expression): ts.Expression => {
+    let cur = expr;
+    while (ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur) || ts.isParenthesizedExpression(cur)) {
+      cur = cur.expression;
+    }
+    return cur;
+  };
+
+  const resolveRouteString = (node: ts.Node | undefined): string | null => {
+    if (!node) return null;
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+    if (ts.isJsxExpression(node) && node.expression) return resolveRouteString(node.expression);
+    if (ts.isExpression(node)) {
+      const inner = unwrapExpression(node);
+      if (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) return inner.text;
+      if (
+        ts.isPropertyAccessExpression(inner)
+        && ts.isIdentifier(inner.expression)
+        && inner.expression.text === "SCREEN_ROUTE_PATHS"
+      ) {
+        return screenRouteMap[inner.name.text] ?? null;
+      }
+    }
+    return null;
+  };
+
+  const scanDeclarations = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (node.name.text === "SCREEN_ROUTE_PATHS") {
+        const obj = unwrapExpression(node.initializer);
+        if (ts.isObjectLiteralExpression(obj)) {
+          for (const prop of obj.properties) {
+            if (ts.isPropertyAssignment(prop) && (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) {
+              const value = unwrapExpression(prop.initializer);
+              if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) {
+                screenRouteMap[prop.name.text] = value.text;
+              }
+            }
+          }
+        }
+      } else if (node.name.text === "ALL_SCREEN_ROUTE_PATHS") {
+        const call = unwrapExpression(node.initializer);
+        if (
+          ts.isCallExpression(call)
+          && ts.isPropertyAccessExpression(call.expression)
+          && ts.isIdentifier(call.expression.expression)
+          && call.expression.expression.text === "Object"
+          && call.expression.name.text === "values"
+          && call.arguments.length === 1
+          && ts.isIdentifier(call.arguments[0]!)
+          && call.arguments[0]!.text === "SCREEN_ROUTE_PATHS"
+        ) {
+          allRoutesUsesObjectValues = true;
+        }
+      }
+    }
+    ts.forEachChild(node, scanDeclarations);
+  };
+  scanDeclarations(appSource);
+
+  expect(Object.keys(screenRouteMap).length).toBeGreaterThan(0);
+  expect(allRoutesUsesObjectValues).toBe(true);
+
+  const routeElementPaths: string[] = [];
+  const rootRedirectTargets: string[] = [];
+  const wildcardRedirectTargets: string[] = [];
+
+  const findNavigateTargets = (node: ts.Node, out: string[]): void => {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      if (ts.isIdentifier(node.tagName) && node.tagName.text === "Navigate") {
+        for (const attr of node.attributes.properties) {
+          if (ts.isJsxAttribute(attr) && ts.isIdentifier(attr.name) && attr.name.text === "to" && attr.initializer) {
+            const target = resolveRouteString(attr.initializer);
+            if (target !== null) out.push(target);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, (child) => findNavigateTargets(child, out));
+  };
+
+  const scanRoutes = (node: ts.Node): void => {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      if (ts.isIdentifier(node.tagName) && node.tagName.text === "Route") {
+        let routePath: string | null = null;
+        let elementInit: ts.JsxAttributeValue | undefined;
+        for (const attr of node.attributes.properties) {
+          if (!ts.isJsxAttribute(attr) || !ts.isIdentifier(attr.name)) continue;
+          if (attr.name.text === "path" && attr.initializer) routePath = resolveRouteString(attr.initializer);
+          if (attr.name.text === "element") elementInit = attr.initializer;
+        }
+        if (routePath !== null) {
+          routeElementPaths.push(routePath);
+          if (elementInit) {
+            if (routePath === "/") findNavigateTargets(elementInit, rootRedirectTargets);
+            if (routePath === "*") findNavigateTargets(elementInit, wildcardRedirectTargets);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, scanRoutes);
+  };
+  scanRoutes(appSource);
+
+  const serverRouteSource = ts.createSourceFile(
+    serverRoutePath,
+    fs.readFileSync(serverRoutePath, "utf8"),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  let defaultServerRoutePathname = "";
+  const scanServerRoute = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "DEFAULT_SERVER_ROUTE" && node.initializer) {
+      const obj = unwrapExpression(node.initializer);
+      if (ts.isObjectLiteralExpression(obj)) {
+        for (const prop of obj.properties) {
+          if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === "pathname") {
+            const val = unwrapExpression(prop.initializer);
+            if (ts.isStringLiteral(val) || ts.isNoSubstitutionTemplateLiteral(val)) {
+              defaultServerRoutePathname = val.text;
+            }
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, scanServerRoute);
+  };
+  scanServerRoute(serverRouteSource);
+
+  return {
+    screenRouteMap,
+    allScreenRoutePaths: Object.values(screenRouteMap),
+    routeElementPaths,
+    rootRedirectTargets,
+    wildcardRedirectTargets,
+    defaultServerRoutePathname,
+  };
+}
+
+describe("fleet-screen route & desktop entry URL allowlist drift guard", () => {
+  it("accepts every fleet-screen ALL_SCREEN_ROUTE_PATHS entry, subpath, root/wildcard redirect target, restored default route, and desktop entry URL", () => {
+    const contract = readFleetScreenRouteContract();
+
+    // Desktop main & detached startup entry URLs loaded by src/main.ts
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_SCREEN_ENTRY_URL, "main")).toBe(true);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_SCREEN_ENTRY_URL, "detached")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_BROWSER_WINDOW_URL, "detached")).toBe(true);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_BROWSER_WINDOW_URL, "main")).toBe(false);
+
+    // Every ALL_SCREEN_ROUTE_PATHS entry must be allowed for "main" (exact, with query/hash, and subpaths)
+    expect(contract.allScreenRoutePaths.length).toBeGreaterThan(0);
+    for (const routePath of contract.allScreenRoutePaths) {
+      expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${routePath}`, "main")).toBe(true);
+      expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${routePath}?op=obj-1&section=general#top`, "main")).toBe(true);
+      if (routePath !== "/") {
+        expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${routePath}/item-123`, "main")).toBe(true);
+        expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${routePath}/nested/view?tab=2#h`, "main")).toBe(true);
+      }
+    }
+
+    // Keep ALLOWED_MAIN_SCREEN_SPA_ROUTES in exact sync with fleet-screen's non-root routes
+    const nonRootScreenRoutes = contract.allScreenRoutePaths.filter((p) => p !== "/").sort();
+    expect([...ALLOWED_MAIN_SCREEN_SPA_ROUTES].sort()).toEqual(nonRootScreenRoutes);
+
+    // Every concrete <Route path=...> declared in app.tsx must also be allowed for "main"
+    const concreteRoutePaths = contract.routeElementPaths.filter((p) => p !== "*");
+    expect(concreteRoutePaths.length).toBeGreaterThan(0);
+    for (const routePath of concreteRoutePaths) {
+      expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${routePath}`, "main")).toBe(true);
+    }
+
+    // Root ("/") and wildcard ("*") <Navigate to=...> redirect targets must be allowed for "main"
+    expect(contract.rootRedirectTargets.length).toBeGreaterThan(0);
+    expect(contract.wildcardRedirectTargets.length).toBeGreaterThan(0);
+    for (const target of [...contract.rootRedirectTargets, ...contract.wildcardRedirectTargets]) {
+      expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${target}`, "main")).toBe(true);
+      expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${target}/sample`, "main")).toBe(true);
+    }
+
+    // Default restored server route in fleet-screen server-route.ts must be allowed for "main"
+    expect(contract.defaultServerRoutePathname).toMatch(/^\//u);
+    expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${contract.defaultServerRoutePathname}`, "main")).toBe(true);
+    expect(isAllowedDesktopDocumentUrl(`${DESKTOP_APP_ORIGIN}${contract.defaultServerRoutePathname}?op=restored`, "main")).toBe(true);
   });
 });

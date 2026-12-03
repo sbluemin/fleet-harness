@@ -1213,6 +1213,7 @@ async function boot(): Promise<void> {
             log: (message) => logger.info(message),
           });
           applyOwnScreenWindowPolicy(detachedShell.consoleContents, {
+            role: "detached",
             allowPopupWindowOpen: (details) => detachedPool.handleWindowOpen(details),
             onPermissionDenied: (permission, phase) =>
               logger.info(`own-screen detached permission ${phase} denied permission=${permission}`),
@@ -1697,6 +1698,7 @@ async function boot(): Promise<void> {
         });
         unregisterMainPopupPool = ownScreenPopupPools.register(ownScreenMainWindowId, ownScreenMainPopupPool);
         applyOwnScreenWindowPolicy(createdWindow.consoleContents, {
+          role: "main",
           allowPopupWindowOpen: (details) => ownScreenMainPopupPool?.handleWindowOpen(details) ?? null,
           isCaptureReservationActive: () => ownScreenComputerCapture.isReservationActive(),
           onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
