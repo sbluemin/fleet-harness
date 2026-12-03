@@ -256,19 +256,21 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
     surfaceRef: cardRef,
     dismissOnOutsidePointer: false,
     outsidePolicy: "topmost",
-    onDismiss: (_reason, event) => {
-      const target = event?.target instanceof HTMLElement ? event.target : null;
-      if (opFlagFormOpen && target && target === opFlagInputRef.current) {
-        setOpFlagFormOpen(false);
-        return;
-      }
-      if (
-        target
-        && cardRef.current?.contains(target)
-        && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
-      ) {
-        target.blur();
-        return;
+    onDismiss: (reason, event) => {
+      if (reason === "escape") {
+        const target = event?.target instanceof HTMLElement ? event.target : null;
+        if (opFlagFormOpen && target && target === opFlagInputRef.current) {
+          setOpFlagFormOpen(false);
+          return;
+        }
+        if (
+          target
+          && cardRef.current?.contains(target)
+          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+        ) {
+          target.blur();
+          return;
+        }
       }
       onClose();
     },

@@ -1,5 +1,6 @@
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import "../the-world.css";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -306,6 +307,88 @@ function findDistrictInVillages(
   }
   return null;
 }
+
+export interface WorldPondCardProps {
+  readonly open: boolean;
+  readonly releasedFishIds: readonly string[];
+  readonly locale: ConsoleLocale | undefined;
+  readonly onOpenCodex: () => void;
+  readonly onClose: () => void;
+}
+
+export const WorldPondCard = memo(function WorldPondCard({
+  open,
+  releasedFishIds,
+  locale,
+  onOpenCodex,
+  onClose,
+}: WorldPondCardProps) {
+  const t = getWorldT(locale);
+  const cardRef = useRef<HTMLElement | null>(null);
+
+  usePopupDismiss({
+    open,
+    surfaceRef: cardRef,
+    dismissOnOutsidePointer: false,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
+
+  if (!open) return null;
+
+  return (
+    <section
+      ref={cardRef}
+      className="the-world-pond-card"
+      role="dialog"
+      aria-label={t("theWorld.pond.aria")}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="the-world-pond-card-head">
+        <span className="the-world-fish-catch-kicker">
+          <WorldIcon name="sparkle" size={14} tone="teal" />
+          <span>{t("theWorld.pond.title")}</span>
+        </span>
+        <span className="the-world-fish-rarity is-rare">
+          {t("theWorld.pond.count", { count: releasedFishIds.length })}
+        </span>
+      </div>
+      {releasedFishIds.length === 0 ? (
+        <p className="the-world-fish-catch-desc">{t("theWorld.pond.empty")}</p>
+      ) : (
+        <div className="the-world-pond-species-list">
+          {releasedFishIds.map((fid) => {
+            const titleKey = FISH_TITLE_KEYS[fid as WorldFishId];
+            return (
+              <span key={fid} className="the-world-pond-species-chip">
+                <WorldIcon name="sparkle" size={11} tone="teal" />
+                <span>{titleKey ? t(titleKey) : fid}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+      <div className="the-world-pond-card-actions">
+        <button
+          type="button"
+          className="the-world-fishing-hud-btn"
+          onClick={onOpenCodex}
+        >
+          <WorldIcon name="trophy" size={11} tone="amber" />
+          <span>{t("theWorld.pond.openCodex")}</span>
+        </button>
+        <button
+          type="button"
+          className="the-world-fishing-hud-btn"
+          onClick={onClose}
+        >
+          <WorldIcon name="close" size={11} />
+          <span>{t("theWorld.pond.close")}</span>
+        </button>
+      </div>
+    </section>
+  );
+});
 
 export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps }) {
   const store = useWorldStore();
@@ -3687,57 +3770,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               </div>
             </section>
           ) : null}
-          {pondViewOpen && !store.photoMode && !store.cinemaMode && !anyModalOpen ? (
-            <section
-              className="the-world-pond-card"
-              role="dialog"
-              aria-label={t("theWorld.pond.aria")}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <div className="the-world-pond-card-head">
-                <span className="the-world-fish-catch-kicker">
-                  <WorldIcon name="sparkle" size={14} tone="teal" />
-                  <span>{t("theWorld.pond.title")}</span>
-                </span>
-                <span className="the-world-fish-rarity is-rare">
-                  {t("theWorld.pond.count", { count: releasedFishIds.length })}
-                </span>
-              </div>
-              {releasedFishIds.length === 0 ? (
-                <p className="the-world-fish-catch-desc">{t("theWorld.pond.empty")}</p>
-              ) : (
-                <div className="the-world-pond-species-list">
-                  {releasedFishIds.map((fid) => {
-                    const titleKey = FISH_TITLE_KEYS[fid as WorldFishId];
-                    return (
-                      <span key={fid} className="the-world-pond-species-chip">
-                        <WorldIcon name="sparkle" size={11} tone="teal" />
-                        <span>{titleKey ? t(titleKey) : fid}</span>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-              <div className="the-world-pond-card-actions">
-                <button
-                  type="button"
-                  className="the-world-fishing-hud-btn"
-                  onClick={handleOpenCodexFromPond}
-                >
-                  <WorldIcon name="trophy" size={11} tone="amber" />
-                  <span>{t("theWorld.pond.openCodex")}</span>
-                </button>
-                <button
-                  type="button"
-                  className="the-world-fishing-hud-btn"
-                  onClick={handleClosePondView}
-                >
-                  <WorldIcon name="close" size={11} />
-                  <span>{t("theWorld.pond.close")}</span>
-                </button>
-              </div>
-            </section>
-          ) : null}
+          <WorldPondCard
+            open={pondViewOpen && !store.photoMode && !store.cinemaMode && !anyModalOpen}
+            releasedFishIds={releasedFishIds}
+            locale={locale}
+            onOpenCodex={handleOpenCodexFromPond}
+            onClose={handleClosePondView}
+          />
           {store.sittingAtCampfire && !store.photoMode && !anyModalOpen ? (
             <button
               type="button"

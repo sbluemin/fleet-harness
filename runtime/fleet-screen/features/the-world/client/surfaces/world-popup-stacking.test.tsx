@@ -3,7 +3,14 @@
 import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PopupLayerProvider, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import {
+  PopupLayerProvider,
+  PopupPortal,
+  usePopupDismiss,
+  usePopupLayer,
+  usePopupLayerId,
+  type PopupLayerController,
+} from "@fleet-console/ui/popup-layer";
 import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import type {
@@ -13,7 +20,21 @@ import type {
   WorldSnapshot,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
-import { activateChat, closeActorInteraction, closeAllHudPopovers, deactivateChat, getWorldStoreSnapshot, openActorRadialMenu } from "../world-store.js";
+import {
+  activateChat,
+  closeActorInteraction,
+  closeAllHudPopovers,
+  deactivateChat,
+  enterTheWorld,
+  exitTheWorld,
+  getWorldStoreSnapshot,
+  openActorPanel,
+  openActorRadialMenu,
+  setFocusTimerOpen,
+  setOverviewMode,
+  setToolsMenuOpen,
+  useWorldStore,
+} from "../world-store.js";
 import { useWorldShortcuts } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldChatLog } from "./world-chat-log.js";
@@ -23,8 +44,11 @@ import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
 import { WorldEmoteWheel } from "./world-emote-wheel.js";
 import { WorldHud } from "./world-hud.js";
 import { WorldMailbox } from "./world-mailbox.js";
+import { WorldPanelModal } from "./world-panel-modal.js";
+import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
+import { WorldPondCard } from "./world-stage.js";
 import { WorldWarRoom } from "./world-war-room.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,6 +68,9 @@ afterEach(() => {
   deactivateChat();
   closeAllHudPopovers();
   closeActorInteraction();
+  setFocusTimerOpen(false);
+  setOverviewMode(false);
+  exitTheWorld({ reducedMotion: true });
   document.documentElement.removeAttribute("data-modal-open");
   while (cleanups.length > 0) cleanups.pop()?.();
   vi.restoreAllMocks();
@@ -92,13 +119,30 @@ function setupHost(withProvider: boolean) {
   document.body.append(mountNode);
   root = createRoot(mountNode);
 
+  let currentController: PopupLayerController | null = null;
+  const handleController = (ctrl: PopupLayerController | null) => {
+    currentController = ctrl;
+  };
+  function ControllerCapture({ children }: { readonly children: React.ReactNode }) {
+    currentController = usePopupLayer();
+    return <>{children}</>;
+  }
+
   const wrap = (node: React.ReactNode) =>
     withProvider
-      ? <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>{node}</PopupLayerProvider>
-      : node;
+      ? (
+        <PopupLayerProvider
+          slot={fake.slots.popups}
+          screenRoot={mountNode}
+          onController={handleController}
+        >
+          {node}
+        </PopupLayerProvider>
+      )
+      : <ControllerCapture>{node}</ControllerCapture>;
 
   const hostContainer = withProvider ? popupHost : document.body;
-  return { fake, wrap, hostContainer, flushRaf };
+  return { fake, wrap, hostContainer, flushRaf, getController: () => currentController };
 }
 
 function pointerDown(target: Element) {
@@ -252,6 +296,22 @@ const SAMPLE_QUEST_DATA: WorldQuestBoardData = {
 function createStubDeps(): TheWorldClientDeps {
   return {
     commodore: { language: () => "en" },
+    isReducedMotion: () => true,
+    openApprovals: vi.fn(),
+    openCommodoreInConsole: vi.fn(),
+    openObjectiveInConsole: vi.fn(),
+    renderActorConversation: () => (
+      <div className="stub-drawer-chat">
+        <input type="text" className="stub-drawer-input" aria-label="Drawer message" />
+      </div>
+    ),
+    renderCommodoreAsks: () => (
+      <div className="stub-quest-asks">
+        <input type="text" className="stub-quest-input" aria-label="Quest reply" />
+      </div>
+    ),
+    renderCommodorePanel: () => <div className="stub-commodore-panel" />,
+    renderObjectivePanel: () => <div className="stub-objective-panel" />,
     sendMessageToCommodore: vi.fn(async () => ({ ok: true })),
     sendMessageToObjective: vi.fn(async () => ({ ok: true })),
     useWorldChatFeed: () => [],
@@ -734,6 +794,450 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       // Now radial menu is topmost: Escape closes it.
       pressKey(document, "Escape");
       expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+    });
+
+    it(`registers WorldPanelModal and WorldPondCard for 1-layer Escape LIFO, camera Escape order, and dismissAllLayers (${mode})`, () => {
+      const { wrap, getController } = setupHost(withProvider);
+      const deps = createStubDeps();
+
+      // 1. WorldPanelModal: single Escape closes, input Escape blurs first, stacked external/HUD layers close top-down,
+      //    overview camera stays open until drawer closes, and dismissAllLayers closes even when input is focused.
+      function PanelModalHarness() {
+        const store = useWorldStore();
+        const rootRef = useRef<HTMLDivElement | null>(null);
+        const falseRef = useRef(false);
+        const [externalOpen, setExternalOpen] = useState(false);
+        useWorldShortcuts({
+          rootRef,
+          controlsGuideOpenRef: falseRef,
+          fastTravelOpenRef: falseRef,
+          pondViewOpenRef: falseRef,
+          nearMailboxRef: falseRef,
+          nearParadeBellRef: falseRef,
+          nearCampfireRef: falseRef,
+          nearPondRef: falseRef,
+          nearFishingWaterRef: falseRef,
+          onToggleControlsGuide: vi.fn(),
+          onCloseControlsGuide: vi.fn(),
+          onToggleFastTravel: vi.fn(),
+          onCloseFastTravel: vi.fn(),
+          onTogglePondView: vi.fn(),
+          onClosePondView: vi.fn(),
+          onToggleDebugPanel: vi.fn(),
+          onFocusNextUrgentActor: vi.fn(),
+          onOpenMailbox: vi.fn(),
+          onRingParadeBell: vi.fn(),
+          onStartFishing: vi.fn(),
+          onReelFishing: vi.fn(),
+          onCancelFishing: vi.fn(),
+        });
+        return (
+          <div ref={rootRef} className="the-world-root">
+            <div className="world-meadow-canvas" />
+            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
+            <WorldHud
+              snapshot={SAMPLE_SNAPSHOT}
+              locale="en"
+              reducedMotion
+              toastMessage={null}
+              hideBottom
+              onCreateCommodore={vi.fn()}
+              onStatusBanner={vi.fn()}
+            />
+            {store.interactionMode === "chat" ? (
+              <WorldPanelModal
+                actor={SAMPLE_ACTOR}
+                actors={[SAMPLE_ACTOR]}
+                mode="chat"
+                inspectedObjectiveId={null}
+                deps={deps}
+              />
+            ) : null}
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+
+      // Open single panel modal -> outside canvas click keeps it open; 1x Escape closes it.
+      act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
+      act(() => { root!.render(wrap(<PanelModalHarness />)); });
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+      pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+      expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+
+      // Editable input inside drawer: 1st Escape blurs only, 2nd Escape closes drawer (canary parity).
+      act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
+      const drawerInput = mountNode!.querySelector<HTMLInputElement>(".stub-drawer-input")!;
+      expect(drawerInput).not.toBeNull();
+      act(() => { drawerInput.focus(); });
+      expect(document.activeElement).toBe(drawerInput);
+      pressKey(drawerInput, "Escape");
+      expect(document.activeElement).not.toBe(drawerInput);
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+
+      // Stacked with external blocking modal (Settings) -> 1st Escape closes external modal only, 2nd closes drawer.
+      act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+
+      // Stacked with WorldHud tools popover on top of drawer -> 1st Escape closes tools popover only, 2nd closes drawer.
+      act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
+      act(() => { setToolsMenuOpen(true); });
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+
+      // Escape precedence against underlying TheWorld shortcut state: while focusTimerOpen + WorldPanelModal
+      // are both open, 1st Escape closes ONLY WorldPanelModal, 2nd Escape closes focusTimerOpen (canary parity).
+      vi.useFakeTimers();
+      try {
+        act(() => { enterTheWorld({ reducedMotion: true }); });
+        act(() => { vi.advanceTimersByTime(200); });
+        expect(getWorldStoreSnapshot().lifecycle).toBe("open");
+        act(() => {
+          setFocusTimerOpen(true);
+          openActorPanel(SAMPLE_ACTOR.id, "chat", null);
+        });
+        expect(getWorldStoreSnapshot().focusTimerOpen).toBe(true);
+        expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+
+        pressKey(document, "Escape");
+        expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+        expect(getWorldStoreSnapshot().focusTimerOpen).toBe(true);
+
+        pressKey(document, "Escape");
+        expect(getWorldStoreSnapshot().focusTimerOpen).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // dismissAllLayers() closes WorldPanelModal immediately even while drawer input is focused.
+      act(() => { openActorPanel(SAMPLE_ACTOR.id, "chat", null); });
+      const focusedInput = mountNode!.querySelector<HTMLInputElement>(".stub-drawer-input")!;
+      act(() => { focusedInput.focus(); });
+      expect(getController()).not.toBeNull();
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+      expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+
+      // 2. WorldPondCard: single Escape closes, outside click stays open, stacked external modal LIFO, dismissAllLayers closes.
+      const onPondClose = vi.fn();
+      function PondHarness() {
+        const [pondOpen, setPondOpen] = useState(true);
+        const [externalOpen, setExternalOpen] = useState(false);
+        return (
+          <div className="the-world-root">
+            <div className="world-meadow-canvas" />
+            <button type="button" className="open-pond" onClick={() => setPondOpen(true)}>Open Pond</button>
+            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
+            <WorldPondCard
+              open={pondOpen}
+              releasedFishIds={["golden_koi"]}
+              locale="en"
+              onOpenCodex={vi.fn()}
+              onClose={() => {
+                onPondClose();
+                setPondOpen(false);
+              }}
+            />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+
+      act(() => { root!.render(wrap(<PondHarness />)); });
+      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
+      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(onPondClose).toHaveBeenCalledTimes(1);
+
+      // Reopen + external modal stacked -> 2x Escape closes top-down.
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+
+      // Reopen + dismissAllLayers() closes pond card.
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
+      expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+    });
+
+    it(`closes representative TheWorld surfaces on dismissAllLayers and preserves 1-layer/2-layer Escape LIFO (${mode})`, () => {
+      const { wrap, flushRaf, getController } = setupHost(withProvider);
+      const deps = createStubDeps();
+
+      // 1. WorldControlsGuide: single Escape (empty query), dismissAllLayers even with non-empty query.
+      function GuideDismissHarness() {
+        const [open, setOpen] = useState(true);
+        return (
+          <div className="the-world-root">
+            <button type="button" className="reopen" onClick={() => setOpen(true)}>Reopen</button>
+            <WorldControlsGuide open={open} locale="en" onClose={() => setOpen(false)} />
+          </div>
+        );
+      }
+      act(() => { root!.render(wrap(<GuideDismissHarness />)); });
+      expect(mountNode!.querySelector(".the-world-guide-modal")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
+      const guideSearch = mountNode!.querySelector<HTMLInputElement>(".the-world-guide-search-input")!;
+      setInputValue(guideSearch, "walk");
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(mountNode!.querySelector(".the-world-guide-modal")).toBeNull();
+
+      // 2. WorldQuestBoardModal: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
+      function QuestBoardHarness() {
+        const [open, setOpen] = useState(true);
+        const [externalOpen, setExternalOpen] = useState(false);
+        return (
+          <div className="the-world-root">
+            <button type="button" className="reopen" onClick={() => setOpen(true)}>Reopen</button>
+            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
+            {open ? (
+              <WorldQuestBoardModal
+                data={SAMPLE_QUEST_DATA}
+                actors={[SAMPLE_ACTOR]}
+                villages={[SAMPLE_VILLAGE]}
+                deps={deps}
+                onClose={() => setOpen(false)}
+                onVisitCommodore={vi.fn()}
+                onOpenDialogue={vi.fn()}
+                onInspectObjective={vi.fn()}
+              />
+            ) : null}
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+      act(() => { root!.render(wrap(<QuestBoardHarness />)); });
+      expect(mountNode!.querySelector(".the-world-quest-board")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-quest-board")).toBeNull();
+
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-quest-board")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-quest-board")).toBeNull();
+
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
+      const questInput = mountNode!.querySelector<HTMLInputElement>(".stub-quest-input");
+      if (questInput) {
+        act(() => { questInput.focus(); });
+      }
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(mountNode!.querySelector(".the-world-quest-board")).toBeNull();
+
+      // 3. WorldMailbox: single Escape, 2-layer LIFO with external modal, dismissAllLayers with focused input.
+      function MailboxDismissHarness() {
+        const [open, setOpen] = useState(true);
+        const [externalOpen, setExternalOpen] = useState(false);
+        return (
+          <div className="the-world-root">
+            <button type="button" className="reopen" onClick={() => setOpen(true)}>Reopen</button>
+            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
+            <WorldMailbox
+              open={open}
+              locale="en"
+              questData={SAMPLE_QUEST_DATA}
+              snapshot={SAMPLE_SNAPSHOT}
+              onClose={() => setOpen(false)}
+            />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+      act(() => { root!.render(wrap(<MailboxDismissHarness />)); });
+      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
+      const mailInput = mountNode!.querySelector<HTMLInputElement>(".the-world-mailbox-modal input")!;
+      act(() => { mailInput.focus(); });
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
+
+      // 4. WorldHud Fast Travel & Tools popover: single Escape, 2-layer LIFO, overviewMode camera Escape order, dismissAllLayers.
+      function HudPopoversHarness() {
+        const rootRef = useRef<HTMLDivElement | null>(null);
+        const falseRef = useRef(false);
+        const [fastTravelOpen, setFastTravelOpen] = useState(true);
+        const [externalOpen, setExternalOpen] = useState(false);
+        useWorldShortcuts({
+          rootRef,
+          controlsGuideOpenRef: falseRef,
+          fastTravelOpenRef: falseRef,
+          pondViewOpenRef: falseRef,
+          nearMailboxRef: falseRef,
+          nearParadeBellRef: falseRef,
+          nearCampfireRef: falseRef,
+          nearPondRef: falseRef,
+          nearFishingWaterRef: falseRef,
+          onToggleControlsGuide: vi.fn(),
+          onCloseControlsGuide: vi.fn(),
+          onToggleFastTravel: () => setFastTravelOpen((prev) => !prev),
+          onCloseFastTravel: () => setFastTravelOpen(false),
+          onTogglePondView: vi.fn(),
+          onClosePondView: vi.fn(),
+          onToggleDebugPanel: vi.fn(),
+          onFocusNextUrgentActor: vi.fn(),
+          onOpenMailbox: vi.fn(),
+          onRingParadeBell: vi.fn(),
+          onStartFishing: vi.fn(),
+          onReelFishing: vi.fn(),
+          onCancelFishing: vi.fn(),
+        });
+        return (
+          <div ref={rootRef} className="the-world-root">
+            <button type="button" className="open-ft" onClick={() => setFastTravelOpen(true)}>FT</button>
+            <button type="button" className="open-ext" onClick={() => setExternalOpen(true)}>Ext</button>
+            <WorldHud
+              snapshot={SAMPLE_SNAPSHOT}
+              locale="en"
+              reducedMotion
+              toastMessage={null}
+              hideBottom
+              onCreateCommodore={vi.fn()}
+              onStatusBanner={vi.fn()}
+              fastTravelOpen={fastTravelOpen}
+              onToggleFastTravel={() => setFastTravelOpen((prev) => !prev)}
+            />
+            <ExternalBlockingModal open={externalOpen} onClose={() => setExternalOpen(false)} />
+          </div>
+        );
+      }
+
+      act(() => { root!.render(wrap(<HudPopoversHarness />)); });
+      flushRaf();
+      // Fast travel with non-empty query closes immediately on dismissAllLayers().
+      const ftInput = mountNode!.querySelector<HTMLInputElement>(".the-world-fast-travel-search input")!;
+      setInputValue(ftInput, "alpha");
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(mountNode!.querySelector(".the-world-fast-travel-popover")).toBeNull();
+
+      // Fast travel while overviewMode is active: 1st Escape closes fast travel only, 2nd exits overviewMode.
+      vi.useFakeTimers();
+      try {
+        act(() => { enterTheWorld({ reducedMotion: true }); });
+        act(() => { vi.advanceTimersByTime(200); });
+        act(() => { setOverviewMode(true); });
+        act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ft")!.click(); });
+        expect(mountNode!.querySelector(".the-world-fast-travel-popover")).not.toBeNull();
+        expect(getWorldStoreSnapshot().overviewMode).toBe(true);
+
+        pressKey(document, "Escape");
+        expect(mountNode!.querySelector(".the-world-fast-travel-popover")).toBeNull();
+        expect(getWorldStoreSnapshot().overviewMode).toBe(true);
+
+        pressKey(document, "Escape");
+        expect(getWorldStoreSnapshot().overviewMode).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // Tools popover: single Escape closes, stacked external modal 2x Escape LIFO, dismissAllLayers closes.
+      act(() => { setToolsMenuOpen(true); });
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
+
+      act(() => { setToolsMenuOpen(true); });
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-ext")!.click(); });
+      expect(document.querySelector(".external-modal-dialog")).not.toBeNull();
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(document.querySelector(".external-modal-dialog")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      pressKey(document, "Escape");
+      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+
+      act(() => { setToolsMenuOpen(true); });
+      expect(mountNode!.querySelector(".the-world-tools-popover")).not.toBeNull();
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
+      expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
+
+      // 5. WorldWarRoom with focused non-empty broadcast draft closes immediately on dismissAllLayers().
+      function WarRoomDismissHarness() {
+        const [open, setOpen] = useState(true);
+        if (!open) return null;
+        return (
+          <WorldWarRoom
+            snapshot={SAMPLE_SNAPSHOT}
+            locale="en"
+            onClose={() => setOpen(false)}
+            onRallyAll={vi.fn()}
+            onVisitVillage={vi.fn()}
+            onBroadcastAll={vi.fn(async () => 1)}
+          />
+        );
+      }
+      act(() => { root!.render(wrap(<WarRoomDismissHarness />)); });
+      const wrInput = mountNode!.querySelector<HTMLInputElement>(".the-world-war-room input")!;
+      setInputValue(wrInput, "All hands");
+      act(() => { wrInput.focus(); });
+      act(() => { getController()!.dismissAllLayers(); });
+      expect(mountNode!.querySelector(".the-world-war-room")).toBeNull();
+
+      // 6. WorldChatLog search bar with focused non-empty query closes immediately on dismissAllLayers() without refocusing composer.
+      act(() => { activateChat(); });
+      act(() => {
+        root!.render(wrap(
+          <div className="the-world-root">
+            <WorldChatLog actors={[SAMPLE_ACTOR]} feed={[]} deps={deps} onStatusBanner={vi.fn()} />
+          </div>,
+        ));
+      });
+      flushRaf();
+      pressKey(document, "f", { code: "KeyF", ctrlKey: true });
+      flushRaf();
+      const chatSearch = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-search-input")!;
+      setInputValue(chatSearch, "hello");
+      act(() => { chatSearch.focus(); });
+      act(() => { getController()!.dismissAllLayers(); });
+      flushRaf();
+      expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
+      const chatComposer = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
+      expect(document.activeElement).not.toBe(chatComposer);
     });
   }
 });
