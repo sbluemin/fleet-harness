@@ -281,6 +281,37 @@ body {
   letter-spacing: -0.005em;
 }
 
+.retry-button {
+  margin-top: 8px;
+  padding: 7px 16px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 7px;
+  background: var(--ink-deep);
+  color: var(--ink-pearl);
+  font: 500 calc(var(--font-ui-size) * 12.5 / 14)/1.2 var(--font-ui);
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+.retry-button:hover:not(:disabled) {
+  background: var(--ink-veil);
+  border-color: var(--ink-rim);
+}
+.retry-button:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+.retry-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.retry-button[hidden],
+.is-handoff .retry-button,
+.is-farewell .retry-button {
+  display: none;
+}
+
 .entry-footer {
   position: fixed;
   left: 0;
