@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/ui",
-  "version": "1.324.0",
+  "version": "1.325.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -19,10 +19,6 @@
     "./store": {
       "types": "./store.ts",
       "default": "./store.ts"
-    },
-    "./native-view": {
-      "types": "./native-view.ts",
-      "default": "./native-view.ts"
     },
     "./glance-kit": {
       "types": "./glance-kit.ts",

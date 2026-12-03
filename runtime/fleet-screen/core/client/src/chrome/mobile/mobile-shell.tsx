@@ -11,6 +11,7 @@ import type { createHostCapabilities } from "../../integration/feature-capabilit
 import { useT } from "../../i18n/index.js";
 import { selectNestedBody, focusObjective } from "../../integration/store.js";
 import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
 import { useCommandBoardEnabled, useCommandBoardSettingKnown } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
@@ -65,8 +66,17 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   // 심리스 콘솔 도착(계약 6절·r1) — 문서 적재 때 실려 온 사령관(·목표)을 한 번 연다.
   useMobileConsoleArrival();
   const seamless = useMobileConsolesSeamless();
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const [trackedServerKey, setTrackedServerKey] = useState(activeServerKey);
   const [selectedObjectiveId, setSelectedObjectiveId] = useState(() => readMobileObjectiveId());
-  const selectedObjective = objectiveRecords.find((objectiveRecord) => objectiveRecord.id === selectedObjectiveId) ?? null;
+  const effectiveSelectedObjectiveId = trackedServerKey === activeServerKey ? selectedObjectiveId : readMobileObjectiveId();
+  if (trackedServerKey !== activeServerKey) {
+    setTrackedServerKey(activeServerKey);
+    if (selectedObjectiveId !== effectiveSelectedObjectiveId) {
+      setSelectedObjectiveId(effectiveSelectedObjectiveId);
+    }
+  }
+  const selectedObjective = objectiveRecords.find((objectiveRecord) => objectiveRecord.id === effectiveSelectedObjectiveId) ?? null;
   // 지휘관 화면은 고른 구성원의 본문을 보인다 — 데스크톱 지휘관 패널과 같은 원천(코어의 부모 관계 + 본문 선택)이다.
   const chosenBody = selectedObjective ? consoleState.nestedBodySelection[selectedObjective.id] : undefined;
   const bodyNode = chosenBody && selectedObjective
@@ -86,13 +96,13 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   // 주소의 `?op=`가 없는 Objective을 가리키면 목록으로 돌린다 — 단 Objective 목록이 아직 오기 전이면 새로고침이 보던 대화를 잃지 않게 기다린다.
   const objectiveRecordsHydrated = consoleState.objectiveRecordsHydrated;
   useEffect(() => {
-    if (selectedObjectiveId === null || selectedObjective || !objectiveRecordsHydrated) return;
+    if (effectiveSelectedObjectiveId === null || selectedObjective || !objectiveRecordsHydrated) return;
     // 그 대화의 정보 화면이 서 있었으면(완료로 지휘관이 보관됨 등) 함께 접는다 — 주소에 `?dest=info`가 남으면 다음 뒤로가 아무 일 없이 소모된다.
     if (getMobileDestination().kind === "info") setMobileDestination({ kind: "home" });
     replaceMobileObjectiveId(null);
     setSelectedObjectiveId(null);
     onSelectObjective(null);
-  }, [onSelectObjective, objectiveRecordsHydrated, selectedObjective, selectedObjectiveId]);
+  }, [onSelectObjective, objectiveRecordsHydrated, selectedObjective, effectiveSelectedObjectiveId]);
 
   useEffect(() => {
     if (!selectedObjective) return;
@@ -120,23 +130,24 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
 
   let content;
   if (destination.kind === "attention") {
-    content = <MobileAttentionScreen />;
+    content = <MobileAttentionScreen key={activeServerKey} />;
   } else if (destination.kind === "command-board") {
-    content = <MobileCommandBoardScreen commodoreId={destination.commodoreId ?? null} />;
+    content = <MobileCommandBoardScreen key={activeServerKey} commodoreId={destination.commodoreId ?? null} />;
   } else if (destination.kind === "archive") {
-    content = <MobileArchiveScreen state={consoleState} />;
+    content = <MobileArchiveScreen key={activeServerKey} state={consoleState} />;
   } else if (destination.kind === "search") {
-    content = <MobileSearchScreen state={consoleState} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />;
+    content = <MobileSearchScreen key={`${activeServerKey}:${destination.scope ?? "all"}`} state={consoleState} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />;
   } else if (destination.kind === "plugins") {
-    content = <MobileTools theme={theme} language={language} />;
+    content = <MobileTools key={activeServerKey} theme={theme} language={language} />;
   } else if (destination.kind === "plugin") {
-    // 목적지마다 화면을 새로 세운다 — 앞 목적지의 막대 깊이·history 항목을 다음 목적지가 물려받지 않게(떠나는 막대가 자기 항목을 걷는다).
-    content = <MobilePluginScreen key={destination.entryId} entryId={destination.entryId} theme={theme} language={language} />;
+    // 목적지·서버마다 화면을 새로 세운다 — 앞 목적지나 이전 서버의 막대 깊이·history·페인 상태를 물려받지 않게.
+    content = <MobilePluginScreen key={`${activeServerKey}:${destination.entryId}`} entryId={destination.entryId} theme={theme} language={language} />;
   } else if (selectedObjective) {
     const infoOpen = destination.kind === "info";
     content = (
       <>
         <MobileSessionView
+          key={`${activeServerKey}:${selectedObjective.id}`}
           objectiveRecord={selectedObjective}
           theme={theme}
           language={language}
@@ -151,7 +162,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
           covered={infoOpen}
         />
         {/* 대화 정보는 대화 화면 위에 선다 — 아래 본문은 내려가지 않아 PTY 크기와 ⋮ 항목이 그대로다. */}
-        {infoOpen ? <MobileConversationInfo objectiveRecord={selectedObjective} bodyOwner={bodyNode ?? selectedObjective} onArchive={() => { rememberArchivedTitle(selectedObjective.id, selectedObjective.title); closeObjective(selectedObjective.id); }} /> : null}
+        {infoOpen ? <MobileConversationInfo key={`${activeServerKey}:${selectedObjective.id}`} objectiveRecord={selectedObjective} bodyOwner={bodyNode ?? selectedObjective} onArchive={() => { rememberArchivedTitle(selectedObjective.id, selectedObjective.title); closeObjective(selectedObjective.id); }} /> : null}
       </>
     );
   } else {

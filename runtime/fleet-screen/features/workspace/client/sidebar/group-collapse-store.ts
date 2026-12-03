@@ -1,3 +1,5 @@
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+
 /**
  * 그룹 접힘(대화 순환 순서가 읽는다).
  * 영속 키는 예전 캔버스 저장(`fleet-console.canvas.<theaterId>`)을 유지하고,
@@ -14,6 +16,9 @@ export interface GroupCollapseSlice {
 }
 
 const EMPTY_SLICE: GroupCollapseSlice = { collapsedGroups: [] };
+
+// 메모리 캐시는 없으나 분류표 `(다)` 등록 규칙에 맞춰 연결 전환 훅을 걸어 두고, 배치 4c에서 `serverStore.storage`로 분리한다.
+registerConnectionSwitchReset("workspace:group-collapse", () => undefined);
 
 /** Theater마다 분리된 표시 상태를 읽는다. */
 export function getTheaterGroupCollapse(theaterId: string): GroupCollapseSlice { return readSlice(theaterId); }

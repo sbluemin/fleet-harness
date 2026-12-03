@@ -7,7 +7,7 @@ import {
   LinkOpenCard,
   type LinkOpenAt,
 } from "../../../browser/client/link-open-card.js";
-import { isDesktopShell } from "../../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
 import { httpLinkHref } from "../terminal/shared/terminal-options.js";
 import { gestureFromEvent, openInDefaultOsBrowser, type OpenLinkGesture } from "@fleet-console/link/core";
 
@@ -52,7 +52,8 @@ export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice 
   canOfferRef.current = viewer || engine === null || engine.available;
   const choose = React.useCallback((url: string, at: LinkOpenAt) => {
     // 보기 전용 화면은 카드를 세워 세션 브라우저를 막고 기본 브라우저만 남긴다.
-    if (!viewer && (!isDesktopShell() || !canOfferRef.current)) return false;
+    const hasEmbeddedPages = (getTransitionalSlots()?.pages ?? null) !== null;
+    if (!viewer && (!hasEmbeddedPages || !canOfferRef.current)) return false;
     setPending({ url, at });
     return true;
   }, [viewer]);
@@ -78,7 +79,8 @@ export function useShellLinkChoice(_language: ObjectiveRenderContext["language"]
   const canOfferRef = React.useRef(true);
   canOfferRef.current = engine === null || engine.available;
   const choose = React.useCallback((url: string, _at: LinkOpenAt) => {
-    if (!isDesktopShell() || !canOfferRef.current) return false;
+    const hasWindowShell = (getTransitionalSlots()?.shell.window ?? null) !== null;
+    if (!hasWindowShell || !canOfferRef.current) return false;
     openInDefaultOsBrowser(url);
     return true;
   }, []);
@@ -108,7 +110,7 @@ export function openObjectiveLink(
     openInDefaultOsBrowser(url);
     return true;
   }
-  if (!isDesktopShell()) return false;
+  if ((getTransitionalSlots()?.pages ?? null) === null) return false;
   if (!availability.canOffer) return false;
   if (gesture === "click") return false;
   if (gesture === "background" || gesture === "companion") {
@@ -129,7 +131,7 @@ export function openShellLink(url: string, gesture: OpenLinkGesture, availabilit
     openInDefaultOsBrowser(url);
     return true;
   }
-  if (!isDesktopShell()) return false;
+  if ((getTransitionalSlots()?.shell.window ?? null) === null) return false;
   if (!availability.canOffer) return false;
   if (gesture === "click") return false;
   openInDefaultOsBrowser(url);

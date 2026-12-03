@@ -1,4 +1,5 @@
 import { useStoreSnapshot } from "@fleet-console/ui/store";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 import type { AgentClientState, AgentCliMetadata, SessionInfo, SessionStep, TurnState } from "./types.js";
 
@@ -91,6 +92,24 @@ function emit(): void {
 
 const steps = new Map<string, SessionStep>();
 const stepListeners = new Map<string, Set<Listener>>();
+
+registerConnectionSwitchReset("execution:agent", () => {
+  const affectedSteps = [...steps.keys()];
+  steps.clear();
+  state = {
+    connection: "connecting",
+    connectionError: null,
+    agentClis: [],
+    sessions: {},
+    sessionOrder: [],
+    activeTerminalSessionId: null,
+    turnState: {},
+  };
+  emit();
+  for (const sessionId of affectedSteps) {
+    for (const listener of [...(stepListeners.get(sessionId) ?? [])]) listener();
+  }
+});
 
 function setSessionStep(sessionId: string, step: SessionStep | undefined): void {
   if (steps.get(sessionId) === step) return;

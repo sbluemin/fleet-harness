@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { renderMarkdown } from "@fleet-console/markdown/core";
-import { installDiagramHydrator } from "@fleet-console/markdown/mermaid";
+import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/markdown/mermaid";
 import "@fleet-console/markdown/styles.css";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ObjectiveResult, PrObservation } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -220,7 +220,10 @@ export function EvidenceTextContent({ t, src, name, plain = false }: { readonly 
       reset: t("objectives.results.diagram.reset"),
       resetAria: t("objectives.results.diagram.resetAria"),
     });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      releaseDiagramHydrator(root);
+    };
   }, [html, t]);
   const onCopy = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action="copy-code"]');

@@ -1,3 +1,4 @@
+import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { useEffect, type RefObject } from "react";
 
 import {
@@ -95,10 +96,19 @@ const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   ".group-context-menu-overlay:not([hidden])",
 ].join(", ");
 
-function hasExternalConsoleSurface(rootEl: HTMLElement | null): boolean {
-  return Array.from(document.querySelectorAll(EXTERNAL_CONSOLE_SURFACE_SELECTOR)).some(
-    (el) => !rootEl?.contains(el),
-  );
+function hasExternalConsoleSurface(rootEl: HTMLElement | null, popupDoc: Document | null): boolean {
+  if (document.documentElement.hasAttribute("data-modal-open")) return true;
+  if (
+    Array.from(document.querySelectorAll(EXTERNAL_CONSOLE_SURFACE_SELECTOR)).some(
+      (el) => !rootEl?.contains(el),
+    )
+  ) {
+    return true;
+  }
+  if (popupDoc && popupDoc !== document && popupDoc.querySelector(EXTERNAL_CONSOLE_SURFACE_SELECTOR) !== null) {
+    return true;
+  }
+  return false;
 }
 
 function blurStrandedHudControl(rootEl: HTMLElement | null): void {
@@ -139,14 +149,16 @@ export function useWorldShortcuts({
   onStepCinemaSpotlight,
   onToggleCinemaPaused,
 }: UseWorldShortcutsOptions): void {
+  const popupLayer = usePopupLayer();
   useEffect(() => {
+    const popupDoc = () => popupLayer?.getPopupDocument() ?? null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLElement) {
         const tag = event.target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) {
           if (event.key === "Escape") {
             if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-            if (hasExternalConsoleSurface(rootRef.current)) return;
+            if (hasExternalConsoleSurface(rootRef.current, popupDoc())) return;
             event.preventDefault();
             event.stopPropagation();
             const inDrawerOrInspector = Boolean(
@@ -177,7 +189,8 @@ export function useWorldShortcuts({
 
       const snap = getWorldStoreSnapshot();
       if (snap.lifecycle !== "open") return;
-      if (hasExternalConsoleSurface(rootRef.current)) return;
+      if (event.defaultPrevented) return;
+      if (hasExternalConsoleSurface(rootRef.current, popupDoc())) return;
       if ((event.isComposing || event.keyCode === 229) && event.key !== "Escape") return;
 
       const guideOpen = controlsGuideOpenRef.current;
@@ -559,7 +572,7 @@ export function useWorldShortcuts({
       if (event.key === "Escape") {
         // 더 월드 바깥의 콘솔 전역 모달·승인 팝오버(승인 목록·폴더 선택·새 사령관 모달 등)가 열려 있을 때만 양보한다.
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-        if (hasExternalConsoleSurface(rootRef.current)) return;
+        if (hasExternalConsoleSurface(rootRef.current, popupDoc())) return;
         event.preventDefault();
         event.stopPropagation();
         if (pondViewOpenRef.current) {
@@ -651,6 +664,7 @@ export function useWorldShortcuts({
     onToggleFastTravel,
     onTogglePondView,
     pondViewOpenRef,
+    popupLayer,
     rootRef,
   ]);
 }

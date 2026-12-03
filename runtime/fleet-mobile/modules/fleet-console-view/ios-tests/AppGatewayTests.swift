@@ -21,6 +21,15 @@ final class AppGatewayTests: XCTestCase {
     if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
   }
 
+  /// 전역 제한 스레드 풀(wq_max_constrained_threads)에 블로킹 세마포어·동기 HTTP 대기를
+  /// 쌓지 않도록 전용 직렬(overcommit) 큐에서 실행한다.
+  private static func runBlocking(_ label: String = "worker", _ body: @escaping () -> Void) {
+    DispatchQueue(label: "fleet-test.\(label).\(UUID().uuidString)").async(execute: body)
+  }
+
+  /// 지연 응답 타이머용 전용 직렬(overcommit) 큐.
+  private static let timerQueue = DispatchQueue(label: "fleet-test.timers")
+
   private func makeAssets() -> AppAssetBundle {
     AppAssetBundle.inMemory(entry: "/console/index.html", files: [
       (path: "/console/index.html", mime: "text/html; charset=utf-8", data: Data("<!doctype html><div id=app>Fleet</div>".utf8)),
@@ -289,7 +298,7 @@ final class AppGatewayTests: XCTestCase {
         return
       }
       if req.target == "/api/v1/slow-head" {
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(1500)) {
+        Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(1500)) {
           let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: slow-arrived\n\n"
           conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
         }
@@ -580,7 +589,7 @@ final class AppGatewayTests: XCTestCase {
         joinCalls += 1
         let mode = joinMode
         lock.unlock()
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(150)) {
+        Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(150)) {
           if mode == "empty204" {
             ScriptableTlsServer.sendSimple(
               conn, status: 204, body: Data(),
@@ -652,7 +661,7 @@ final class AppGatewayTests: XCTestCase {
     var attachBodies: [String] = []
     for _ in 0..<8 {
       group.enter()
-      DispatchQueue.global().async {
+      Self.runBlocking("single-flight-attach") {
         defer { group.leave() }
         if let r = try? client.http(method: "POST", path: "/app/v1/servers/\(serverId)/attach") {
           resLock.lock(); attachBodies.append(r.bodyString); resLock.unlock()
@@ -790,7 +799,7 @@ final class AppGatewayTests: XCTestCase {
         conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
         return
       }
-      DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(300)) {
+      Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(300)) {
         ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
       }
     }
@@ -809,7 +818,7 @@ final class AppGatewayTests: XCTestCase {
     var busyErrors = 0
     for n in 0..<20 {
       directGroup.enter()
-      DispatchQueue.global().async {
+      Self.runBlocking("direct-16-burst") {
         defer { directGroup.leave() }
         if let resp = try? client.http(method: "GET", path: "/s/\(recDirect.id)/api/v1/slow?n=\(n)") {
           directLock.lock()
@@ -1283,7 +1292,7 @@ final class AppGatewayTests: XCTestCase {
         conn.send(content: Data(head.utf8), completion: .contentProcessed { err in
           guard err == nil else { conn.cancel(); return }
           // 서버 -> 클라이언트 300개 동시 송신
-          DispatchQueue.global().async {
+          Self.runBlocking("ws-s2c") {
             for i in 0..<messageCount {
               let msg = Data("S2C:\(String(format: "%04d", i)):payload\n".utf8)
               let sem = DispatchSemaphore(value: 0)
@@ -1312,7 +1321,7 @@ final class AppGatewayTests: XCTestCase {
       }
       // 느린 join (1.2초 지연) -> 저장소 쓰기와 로컬 제어가 망 대기 뒤에 서지 않는지 검증용
       if req.target == "/api/v1/join" {
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(1200)) {
+        Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(1200)) {
           ScriptableTlsServer.sendSimple(
             conn, status: 200, contentType: "application/json",
             body: Data(#"{"access":"full"}"#.utf8),
@@ -1342,7 +1351,7 @@ final class AppGatewayTests: XCTestCase {
       expectedC2S += "C2S:\(String(format: "%04d", i)):payload\n"
     }
     let expectedS2CBytes = expectedS2C.utf8.count
-    DispatchQueue.global().async {
+    Self.runBlocking("ws-c-read") {
       while clientReceived.count < expectedS2CBytes {
         guard let chunk = try? ws.readChunk(maxLength: 8192), !chunk.isEmpty else { break }
         clientReceived.append(contentsOf: chunk)
@@ -1378,7 +1387,7 @@ final class AppGatewayTests: XCTestCase {
 
     // 3. 저장소 쓰기와 로컬 제어 경로가 느린 망 대기(1.2s add/attach) 뒤에 줄 서지 않는다.
     let slowJoinDone = expectation(description: "slow attach completed")
-    DispatchQueue.global().async {
+    Self.runBlocking("slow-attach") {
       _ = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/attach")
       slowJoinDone.fulfill()
     }
@@ -1509,7 +1518,7 @@ final class AppGatewayTests: XCTestCase {
       }
 
       if tok == "tok_slow_1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" {
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(300)) {
+        Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(300)) {
           finishJoin()
           ScriptableTlsServer.sendSimple(
             conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
@@ -1533,7 +1542,7 @@ final class AppGatewayTests: XCTestCase {
         return
       }
       if tok == "tok_fail_slow_CCCCCCCCCCCCCCCCCCCCCCCCCCCCC" {
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) {
+        Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(250)) {
           finishJoin()
           ScriptableTlsServer.sendSimple(
             conn, status: 401, contentType: "application/json", body: Data(#"{"error":"invalid_token"}"#.utf8),
@@ -1567,7 +1576,7 @@ final class AppGatewayTests: XCTestCase {
         return
       }
       if tok == "tok_block_600ms_FFFFFFFFFFFFFFFFFFFFFFFFFFF" {
-        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(600)) {
+        Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(600)) {
           finishJoin()
           ScriptableTlsServer.sendSimple(
             conn, status: 200, contentType: "application/json", body: Data(#"{"access":"full"}"#.utf8),
@@ -1579,7 +1588,7 @@ final class AppGatewayTests: XCTestCase {
         return
       }
       // token == nil (attach): 느린 401 + 페어링 쿠키 삭제 Set-Cookie
-      DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(300)) {
+      Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(300)) {
         finishJoin()
         ScriptableTlsServer.sendSimple(
           conn, status: 401, contentType: "application/json", body: Data(#"{"error":"unauthorized"}"#.utf8),
@@ -1614,13 +1623,13 @@ final class AppGatewayTests: XCTestCase {
     var res1: AppControlHandler.AddResult?
     var res2: AppControlHandler.AddResult?
     gA.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("origin-a1") {
       res1 = ctrl.addAccessLink(linkSlow1)
       gA.leave()
     }
     XCTAssertEqual(entered1.wait(timeout: .now() + .seconds(2)), .success)
     gA.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("origin-a2") {
       res2 = ctrl.addAccessLink(linkFast2)
       gA.leave()
     }
@@ -1647,10 +1656,10 @@ final class AppGatewayTests: XCTestCase {
     var rFail: AppControlHandler.AddResult?
     var rGood: AppControlHandler.AddResult?
     gB1.enter()
-    DispatchQueue.global().async { rFail = ctrl.addAccessLink(linkFailSlow); gB1.leave() }
+    Self.runBlocking("origin-b1-fail") { rFail = ctrl.addAccessLink(linkFailSlow); gB1.leave() }
     XCTAssertEqual(enteredB1.wait(timeout: .now() + .seconds(2)), .success)
     gB1.enter()
-    DispatchQueue.global().async { rGood = ctrl.addAccessLink(linkGood); gB1.leave() }
+    Self.runBlocking("origin-b1-good") { rGood = ctrl.addAccessLink(linkGood); gB1.leave() }
     XCTAssertEqual(gB1.wait(timeout: .now() + .seconds(5)), .success)
     if case .failed(let reason, _) = rFail { XCTAssertEqual(reason, "remote_link_rejected") } else { XCTFail("rFail should fail") }
     if case .ok = rGood {} else { XCTFail("rGood should succeed") }
@@ -1661,10 +1670,10 @@ final class AppGatewayTests: XCTestCase {
     lock.lock(); attachFirstEntered = enteredB2; lock.unlock()
     let gB2 = DispatchGroup()
     gB2.enter()
-    DispatchQueue.global().async { _ = ctrl.addAccessLink(linkSlow1); gB2.leave() }
+    Self.runBlocking("origin-b2-ok") { _ = ctrl.addAccessLink(linkSlow1); gB2.leave() }
     XCTAssertEqual(enteredB2.wait(timeout: .now() + .seconds(2)), .success)
     gB2.enter()
-    DispatchQueue.global().async { _ = ctrl.addAccessLink(linkFailSlow); gB2.leave() }
+    Self.runBlocking("origin-b2-fail") { _ = ctrl.addAccessLink(linkFailSlow); gB2.leave() }
     XCTAssertEqual(gB2.wait(timeout: .now() + .seconds(5)), .success)
     XCTAssertEqual(try jar.readPairing(originA, serverA.port), "fleet_console_pairing_\(serverA.port)=pair-1")
 
@@ -1679,13 +1688,13 @@ final class AppGatewayTests: XCTestCase {
     var attachResp: ClientHttpResponse?
     var addAfterAttach: AppControlHandler.AddResult?
     gC.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("origin-c-attach") {
       attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(targetIdA)/attach")
       gC.leave()
     }
     XCTAssertEqual(enteredC.wait(timeout: .now() + .seconds(2)), .success)
     gC.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("origin-c-add") {
       addAfterAttach = ctrl.addAccessLink(linkRepaired)
       gC.leave()
     }
@@ -1708,7 +1717,7 @@ final class AppGatewayTests: XCTestCase {
     lock.lock(); attachFirstEntered = enteredD; lock.unlock()
 
     let holdDone = expectation(description: "serverA slow join finished")
-    DispatchQueue.global().async {
+    Self.runBlocking("origin-d-hold") {
       _ = ctrl.addAccessLink(linkHoldA)
       holdDone.fulfill()
     }
@@ -1719,6 +1728,109 @@ final class AppGatewayTests: XCTestCase {
     if case .ok = resB {} else { XCTFail("serverB add should succeed") }
     XCTAssertLessThan(bMs, 350, "다른 출처(serverB)의 join이 serverA의 600ms 대기를 기다리면 안 된다 (실측 \(bMs)ms)")
     wait(for: [holdDone], timeout: 5.0)
+  }
+
+  /// 직렬 localControlQueue 전환 검증: 서로 다른 두 출처의 HTTP attach는 서로 기다리지 않고 병렬로 끝나며,
+  /// 같은 출처의 attach·reopen은 originJoinQueue에서 한 번에 하나씩 순서대로 실행된다.
+  func testConcurrentHttpAttachAcrossDifferentOriginsDoesNotSerializeWhileSameOriginQueues() throws {
+    let lock = NSLock()
+    var activeOnA = 0
+    var peakOnA = 0
+    let aEntered = DispatchSemaphore(value: 0)
+    let aRelease = DispatchSemaphore(value: 0)
+    var holdNextOnA = true
+
+    let serverA = try ScriptableTlsServer { req, conn in
+      guard req.target == "/api/v1/join" else {
+        ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+        return
+      }
+      lock.lock()
+      activeOnA += 1
+      if activeOnA > peakOnA { peakOnA = activeOnA }
+      let shouldHold = holdNextOnA
+      holdNextOnA = false
+      lock.unlock()
+
+      Self.runBlocking("cross-origin-srvA") {
+        if shouldHold {
+          aEntered.signal()
+          _ = aRelease.wait(timeout: .now() + .seconds(5))
+        }
+        lock.lock(); activeOnA -= 1; lock.unlock()
+        ScriptableTlsServer.sendSimple(
+          conn, status: 200, contentType: "application/json",
+          body: Data(#"{"access":"full"}"#.utf8),
+          extraHeaders: [
+            "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-a; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+            "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-a; HttpOnly; Secure; SameSite=Strict; Path=/",
+          ]
+        )
+      }
+    }
+    let serverB = try ScriptableTlsServer { req, conn in
+      guard req.target == "/api/v1/join" else {
+        ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+        return
+      }
+      ScriptableTlsServer.sendSimple(
+        conn, status: 200, contentType: "application/json",
+        body: Data(#"{"access":"monitoring"}"#.utf8),
+        extraHeaders: [
+          "Set-Cookie: fleet_console_pairing_\(req.serverPort)=pair-b; Max-Age=31536000; HttpOnly; Secure; SameSite=Strict; Path=/",
+          "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-b; HttpOnly; Secure; SameSite=Strict; Path=/",
+        ]
+      )
+    }
+    defer { serverA.stop(); serverB.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let recA = try registerServer(serverA, in: store, jar: jar, label: "OriginA")
+    let recB = try registerServer(serverB, in: store, jar: jar, label: "OriginB")
+    let client = TestTlsClient(gateway: gw)
+
+    // 1. serverA의 HTTP attach가 원격 join 응답 대기 중일 때, serverB의 HTTP attach는 즉시 완료돼야 한다.
+    let gA = DispatchGroup()
+    var attachAResp: ClientHttpResponse?
+    var reopenAResp: ClientHttpResponse?
+    var reopenACompletedAfterRelease = false
+    let releaseSent = Atomic(false)
+
+    gA.enter()
+    Self.runBlocking("cross-origin-attachA") {
+      attachAResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recA.id)/attach")
+      gA.leave()
+    }
+    XCTAssertEqual(aEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    // 같은 출처(serverA)의 reopen을 뒤에 줄 세운다 — attachA가 끝나기 전에는 끝나면 안 된다.
+    gA.enter()
+    Self.runBlocking("cross-origin-reopenA") {
+      reopenAResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen")
+      reopenACompletedAfterRelease = releaseSent.get()
+      gA.leave()
+    }
+
+    // 다른 출처(serverB)의 HTTP attach는 serverA 대기를 전혀 기다리지 않고 350ms 안에 끝나야 한다.
+    let tB = DispatchTime.now()
+    let attachBResp = try client.http(method: "POST", path: "/app/v1/servers/\(recB.id)/attach")
+    let bMs = Int((DispatchTime.now().uptimeNanoseconds - tB.uptimeNanoseconds) / 1_000_000)
+    XCTAssertEqual(attachBResp.status, 200)
+    XCTAssertEqual(attachBResp.bodyString, #"{"access":"monitoring","ok":true}"#)
+    XCTAssertLessThan(bMs, 350, "서로 다른 출처의 HTTP attach가 대기 중인 다른 출처를 기다리면 안 된다 (실측 \(bMs)ms)")
+
+    // 이제 serverA의 첫 attach를 풀어 같은 출처 대기열(attachA -> reopenA) 완료 및 최대 동시 1을 확인한다.
+    _ = releaseSent.compareAndSet(expected: false, new: true)
+    aRelease.signal()
+    XCTAssertEqual(gA.wait(timeout: .now() + .seconds(5)), .success)
+    XCTAssertEqual(attachAResp?.status, 200)
+    XCTAssertEqual(attachAResp?.bodyString, #"{"access":"full","ok":true}"#)
+    XCTAssertEqual(reopenAResp?.status, 200)
+    XCTAssertEqual(reopenAResp?.bodyString, #"{"access":"full","ok":true}"#)
+    XCTAssertTrue(reopenACompletedAfterRelease, "같은 출처의 reopen은 선행 attach가 끝난 뒤 완료돼야 한다")
+    lock.lock(); let observedPeak = peakOnA; lock.unlock()
+    XCTAssertEqual(observedPeak, 1, "같은 출처(serverA)의 join 동시 실행 수는 1이어야 한다")
   }
 
   /// 규격 5.1절 "자격의 순서: 줄 세우기와 쿠키 세대" 4번 시험 (가)-(라).
@@ -1753,7 +1865,7 @@ final class AppGatewayTests: XCTestCase {
         let entered = slowRelayEntered
         let release = slowRelayRelease
         lock.unlock()
-        DispatchQueue.global().async {
+        Self.runBlocking("gen-slow-relay") {
           entered?.signal()
           _ = release?.wait(timeout: .now() + .seconds(5))
           // 늦은 응답: 페어링 쿠키 삭제 + 옛 세션 갱신을 실어 보낸다(새 페어링 쿠키를 덮으면 안 된다).
@@ -1773,7 +1885,7 @@ final class AppGatewayTests: XCTestCase {
         let entered = slowChannelEntered
         let release = slowChannelRelease
         lock.unlock()
-        DispatchQueue.global().async {
+        Self.runBlocking("gen-slow-ch") {
           entered?.signal()
           _ = release?.wait(timeout: .now() + .seconds(5))
           let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
@@ -1820,7 +1932,7 @@ final class AppGatewayTests: XCTestCase {
         }
 
         // token == nil (attach 또는 reopen)
-        DispatchQueue.global().async {
+        Self.runBlocking("gen-slow-attach") {
           attachEntered?.signal()
           _ = attachRelease?.wait(timeout: .now() + .seconds(5))
           ScriptableTlsServer.sendSimple(
@@ -1865,7 +1977,7 @@ final class AppGatewayTests: XCTestCase {
     let lateRelayGroup = DispatchGroup()
     var lateRelayResp: ClientHttpResponse?
     lateRelayGroup.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("gen-late-relay-cli") {
       lateRelayResp = try? client.http(method: "GET", path: "/s/\(rec.id)/api/v1/slow-relay")
       lateRelayGroup.leave()
     }
@@ -1922,7 +2034,7 @@ final class AppGatewayTests: XCTestCase {
     let gLa = DispatchGroup()
     var attachWhileClosedResp: ClientHttpResponse?
     gLa.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("gen-la-attach") {
       attachWhileClosedResp = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/attach")
       gLa.leave()
     }
@@ -1960,7 +2072,7 @@ final class AppGatewayTests: XCTestCase {
     var attachRespDa: ClientHttpResponse?
     var reopenRespDa: ClientHttpResponse?
     gDa.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("gen-da-attach") {
       attachRespDa = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/attach")
       gDa.leave()
     }
@@ -1972,7 +2084,7 @@ final class AppGatewayTests: XCTestCase {
 
     // 같은 시점에 reopen 호출 -> attach 비행에 편승하지 않고 originJoinQueue 뒤에 줄 서서 자기 join을 보낸다.
     gDa.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("gen-da-reopen") {
       reopenRespDa = try? client.http(method: "POST", path: "/app/v1/servers/\(rec.id)/reopen")
       gDa.leave()
     }
@@ -2020,7 +2132,7 @@ final class AppGatewayTests: XCTestCase {
         let release = holdRelease
         let pairVal = nextJoinPair
         lock.unlock()
-        DispatchQueue.global().async {
+        Self.runBlocking("mabasa-srv-join") {
           if let entered, let release {
             entered.signal()
             _ = release.wait(timeout: .now() + .seconds(5))
@@ -2059,14 +2171,14 @@ final class AppGatewayTests: XCTestCase {
     var attachResp: ClientHttpResponse?
     var deleteResp1: ClientHttpResponse?
     gMa1.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-ma1-attach") {
       attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recAttach.id)/attach")
       gMa1.leave()
     }
     XCTAssertEqual(ma1Entered.wait(timeout: .now() + .seconds(3)), .success)
 
     gMa1.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-ma1-delete") {
       deleteResp1 = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recAttach.id)")
       gMa1.leave()
     }
@@ -2095,14 +2207,14 @@ final class AppGatewayTests: XCTestCase {
     var reopenResp: ClientHttpResponse?
     var deleteResp2: ClientHttpResponse?
     gMa2.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-ma2-reopen") {
       reopenResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recReopen.id)/reopen")
       gMa2.leave()
     }
     XCTAssertEqual(ma2Entered.wait(timeout: .now() + .seconds(3)), .success)
 
     gMa2.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-ma2-delete") {
       deleteResp2 = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recReopen.id)")
       gMa2.leave()
     }
@@ -2138,7 +2250,7 @@ final class AppGatewayTests: XCTestCase {
     var baDeleteResp: ClientHttpResponse?
     var baAddResp: ClientHttpResponse?
     gBa.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-ba-attach") {
       baAttachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recBa.id)/attach")
       gBa.leave()
     }
@@ -2146,7 +2258,7 @@ final class AppGatewayTests: XCTestCase {
 
     // DELETE가 출처 줄에 먼저 들어가고, 이어서 같은 출처의 ADD가 줄에 선다.
     gBa.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-ba-delete") {
       baDeleteResp = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recBa.id)")
       gBa.leave()
     }
@@ -2157,7 +2269,7 @@ final class AppGatewayTests: XCTestCase {
     holdRelease = nil
     lock.unlock()
     gBa.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-ba-add") {
       baAddResp = try? client.http(method: "POST", path: "/app/v1/servers", body: addBody)
       gBa.leave()
     }
@@ -2201,7 +2313,7 @@ final class AppGatewayTests: XCTestCase {
     let gSa = DispatchGroup()
     var saResp: ClientHttpResponse?
     gSa.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("mabasa-sa-add") {
       saResp = try? client.http(method: "POST", path: "/app/v1/servers", body: saBody)
       gSa.leave()
     }
@@ -2243,7 +2355,7 @@ final class AppGatewayTests: XCTestCase {
       lock.unlock()
 
       if shouldReplyAdd {
-        DispatchQueue.global().async {
+        Self.runBlocking("hung-srv-add") {
           entered?.signal()
           _ = release?.wait(timeout: .now() + .seconds(5))
           ScriptableTlsServer.sendSimple(
@@ -2280,7 +2392,7 @@ final class AppGatewayTests: XCTestCase {
     let attachDone = DispatchGroup()
     var attachResp: ClientHttpResponse?
     attachDone.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("hung-attach-cli") {
       attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recAttach.id)/attach", timeoutMs: 12_000)
       attachDone.leave()
     }
@@ -2310,7 +2422,7 @@ final class AppGatewayTests: XCTestCase {
     let reopenDone = DispatchGroup()
     var reopenResp: ClientHttpResponse?
     reopenDone.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("hung-reopen-cli") {
       reopenResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recReopen.id)/reopen", timeoutMs: 12_000)
       reopenDone.leave()
     }
@@ -2357,7 +2469,7 @@ final class AppGatewayTests: XCTestCase {
     var delAfterAddMs = 0
 
     addGroup.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("hung-add-cli") {
       addResp = try? client.http(method: "POST", path: "/app/v1/servers", body: addBody, timeoutMs: 12_000)
       addGroup.leave()
     }
@@ -2365,7 +2477,7 @@ final class AppGatewayTests: XCTestCase {
 
     let tDelAdd = DispatchTime.now()
     addGroup.enter()
-    DispatchQueue.global().async {
+    Self.runBlocking("hung-del-after-add") {
       delAfterAddResp = try? client.http(method: "DELETE", path: "/app/v1/servers/\(recForAdd.id)", timeoutMs: 12_000)
       delAfterAddMs = Int((DispatchTime.now().uptimeNanoseconds - tDelAdd.uptimeNanoseconds) / 1_000_000)
       addGroup.leave()
@@ -2435,6 +2547,69 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertTrue(sawTwoKeepalives, "묶음 스트림은 주석 줄(:keepalive)을 주기적으로 내려보내야 한다")
     let allEvents = mux.events()
     XCTAssertEqual(allEvents.map(\.event), ["hello"], "keepalive 주석은 어떤 SSE 사건(event:/data:)으로도 내려가면 안 된다: \(allEvents)")
+  }
+
+  /// 요청 없이 TLS 연결만 유지하는 유휴 클라이언트들과 응답 없는 원격 서버가 동시에 있어도
+  /// 새 연결 수락·정적 자산·다른 서버 중계·잊기 제어가 막히지 않고 즉시 완료된다.
+  func testNewConnectionsSucceedImmediatelyDespiteSilentIdleClientsAndHungUpstreamServer() throws {
+    let lock = NSLock()
+    var heldConns: [NWConnection] = []
+    let hungEntered = DispatchSemaphore(value: 0)
+
+    let hungServer = try ScriptableTlsServer { req, conn in
+      if req.target == "/api/v1/join" {
+        lock.lock(); heldConns.append(conn); lock.unlock()
+        hungEntered.signal()
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
+    }
+    let fastServer = try ScriptableTlsServer { _, conn in
+      ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "application/json", body: Data(#"{"ok":true}"#.utf8))
+    }
+    defer {
+      lock.lock(); let cs = heldConns; heldConns.removeAll(); lock.unlock()
+      cs.forEach { $0.cancel() }
+      hungServer.stop()
+      fastServer.stop()
+    }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let recHung = try registerServer(hungServer, in: store, jar: jar, label: "HungServer")
+    let recFast = try registerServer(fastServer, in: store, jar: jar, label: "FastServer")
+    let client = TestTlsClient(gateway: gw)
+
+    // 1. TLS 핸드셰이크만 마치고 바이트를 전혀 보내지 않는 유휴 클라이언트 8개를 열어 둔다.
+    var silentConns: [NWConnection] = []
+    defer { silentConns.forEach { $0.cancel() } }
+    for _ in 0..<8 {
+      silentConns.append(try client.openSilentConnection())
+    }
+
+    // 2. 동시에 응답 없는 원격 서버에 attach를 걸어 둔다.
+    let attachDone = DispatchGroup()
+    var attachResp: ClientHttpResponse?
+    attachDone.enter()
+    Self.runBlocking("idle-and-hung-attach") {
+      attachResp = try? client.http(method: "POST", path: "/app/v1/servers/\(recHung.id)/attach", timeoutMs: 12_000)
+      attachDone.leave()
+    }
+    XCTAssertEqual(hungEntered.wait(timeout: .now() + .seconds(3)), .success)
+
+    // 3. 유휴 클라이언트 8개와 걸린 attach가 모두 살아 있는 상태에서 새 연결들이 즉시 맺어지고 응답해야 한다.
+    let t0 = DispatchTime.now()
+    let consoleResp = try client.http(method: "GET", path: "/console/")
+    let fastResp = try client.http(method: "GET", path: "/s/\(recFast.id)/api/v1/ping")
+    let delResp = try client.http(method: "DELETE", path: "/app/v1/servers/\(recHung.id)")
+    let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1_000_000)
+
+    XCTAssertEqual(consoleResp.status, 200)
+    XCTAssertEqual(fastResp.status, 200)
+    XCTAssertEqual(delResp.status, 204)
+    XCTAssertLessThan(elapsedMs, 1_000, "유휴 클라이언트·응답 없는 서버가 있어도 새 연결은 즉시 완료돼야 한다 (실측 \(elapsedMs)ms)")
+    XCTAssertEqual(attachDone.wait(timeout: .now() + .seconds(3)), .success)
+    XCTAssertEqual(attachResp?.status, 404)
   }
 
   // MARK: - Utilities
@@ -2619,6 +2794,10 @@ private final class TestTlsClient {
 
   init(gateway: AppGateway) { self.gateway = gateway }
 
+  func openSilentConnection() throws -> NWConnection {
+    try connect()
+  }
+
   private func connect() throws -> NWConnection {
     let tls = NWProtocolTLS.Options()
     let opts = tls.securityProtocolOptions
@@ -2629,10 +2808,15 @@ private final class TestTlsClient {
       let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first
       complete(leaf != nil && LocalCertificatePolicy.matches(leaf!, cert, host))
     }, queue)
-    let conn = NWConnection(host: NWEndpoint.Host(gateway.host), port: NWEndpoint.Port(rawValue: UInt16(gateway.port))!, using: NWParameters(tls: tls))
+    let params = NWParameters(tls: tls)
+    // 같은 프로세스 리스너와 내부 포트 캐시 충돌(POSIX 48 EADDRINUSE)을 피하도록 루프백 임시 포트를 명시한다.
+    params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(gateway.host), port: .any)
+    let conn = NWConnection(host: NWEndpoint.Host(gateway.host), port: NWEndpoint.Port(rawValue: UInt16(gateway.port))!, using: params)
     let ready = DispatchSemaphore(value: 0)
     var ok = false
+    var lastState = "none"
     conn.stateUpdateHandler = { state in
+      lastState = "\(state)"
       switch state {
       case .ready: ok = true; ready.signal()
       case .failed, .cancelled: ready.signal()
@@ -2642,7 +2826,7 @@ private final class TestTlsClient {
     conn.start(queue: queue)
     _ = ready.wait(timeout: .now() + .seconds(5))
     conn.stateUpdateHandler = nil
-    guard ok else { conn.cancel(); throw ConnectionFailure("test_client_connect_failed") }
+    guard ok else { conn.cancel(); throw ConnectionFailure("test_client_connect_failed:\(lastState)") }
     return conn
   }
 

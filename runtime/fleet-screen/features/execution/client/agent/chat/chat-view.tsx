@@ -65,6 +65,8 @@ import { LiveSpeakerMark, SpeakerMark, SpeakerName } from "./group/speaker-mark.
 import { getGroupT } from "./group/group-chat-i18n.js";
 import { isGroupConversationRoot, subscribeGroupClusters } from "./group-timeline-store.js";
 import { getState as getConsoleState, subscribe as subscribeConsoleState } from "../../../../../core/client/src/integration/store.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../core/client/src/runtime/scroll-memory.js";
 import type { ConversationSpeaker } from "../../../shared/conversation/types.js";
 import "@fleet-console/markdown/styles.css";
 import "./chat.css";
@@ -137,10 +139,12 @@ export function AgentChatView({
   // 생성형 UI(OpenUI 펜스)는 목표의 지휘관 답에서만 그린다 — 그룹 대화 말풍선과 같은 말이 지휘관 채팅(모바일)·원장에서 다르게 보이지
   // 않게. 구성원(하위 Objective)과 일반 Objective 채팅은 목표 대화의 뿌리가 아니므로 코드 블록 그대로다.
   const objectiveCommander = useObjectiveCommander(context.objectiveId) && !isMember;
+  const activeServer = useOptionalActiveServerStore();
   // 답 단추(OpenUI)는 사람이 누를 때 이 Objective의 기존 메시지 API로 보낸다. 입력창 초안은 건드리지 않고, 원장은 읽기 전용이다.
   const objectiveId = context.objectiveId;
+  const scrollKey = `agent-chat:${objectiveId}`;
   const sendOpenUI = React.useCallback((text: string) => { void messageAgentSession(objectiveId, text).catch(() => {}); }, [objectiveId]);
-  const draftOpenUI = React.useCallback((text: string) => { getComposerDraft(objectiveId).setText(text); }, [objectiveId]);
+  const draftOpenUI = React.useCallback((text: string) => { getComposerDraft(objectiveId, activeServer ?? undefined).setText(text); }, [objectiveId, activeServer]);
   const openUISend = objectiveCommander && !commanderLedger ? sendOpenUI : undefined;
   const openUIDraft = objectiveCommander && !commanderLedger ? draftOpenUI : undefined;
   // 대화 중심 화면의 1:1 대화 — 목표가 아닌 일반 채팅은 그룹 대화와 같은 문법(말풍선·캡슐 입력)으로 선다(지휘관은 구성원이
@@ -232,6 +236,11 @@ export function AgentChatView({
   // 쓴다. 스트림 성장에 거리를 고정하면 읽던 줄이 밑으로 끌려간다.
   const nearBottomRef = React.useRef(true);
   const bottomDistanceRef = React.useRef<number | null>(null);
+  const scrollBindingId = activeServer ? `${activeServer.id}\0${scrollKey}` : null;
+  const appliedScrollBindingRef = React.useRef<string | null>(null);
+  const pendingScrollRestoreRef = React.useRef<ScrollSnapshot | null>(null);
+  const scrollReadyRef = React.useRef(false);
+  scrollReadyRef.current = !state.snapshotting && !state.replaying && turns.length > 0;
   // 프로그램적 복원이 낳은 scroll 이벤트는 사용자 의도가 아니다. 이것을 걸러내지 않으면 복원 자체가
   // 팔로우 상태를 뒤집어, 한 번 튄 스크롤이 영영 바닥으로 돌아오지 못한다.
   const suppressScrollRef = React.useRef(0);
@@ -296,15 +305,64 @@ export function AgentChatView({
     else restorePlace();
   }, [restoreFollow, restorePlace]);
 
+  const tryApplyPendingScrollRestore = React.useCallback((): boolean => {
+    const pending = pendingScrollRestoreRef.current;
+    const log = logRef.current;
+    if (!pending || !log || log.clientHeight === 0 || !scrollReadyRef.current) return false;
+    if (pending.following) {
+      nearBottomRef.current = true;
+      bottomDistanceRef.current = null;
+      setFollowing(true);
+      applyScrollTop(log.scrollHeight);
+      pendingScrollRestoreRef.current = null;
+      return true;
+    }
+    const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+    const targetTop = Math.min(maxScroll, Math.max(0, pending.scrollTop));
+    nearBottomRef.current = false;
+    bottomDistanceRef.current = Math.max(0, maxScroll - targetTop);
+    setFollowing(false);
+    suppressScrollRef.current += 1;
+    restoreElementScrollSnapshot(log, pending);
+    requestAnimationFrame(() => {
+      suppressScrollRef.current = Math.max(0, suppressScrollRef.current - 1);
+    });
+    if (maxScroll >= pending.scrollTop || pending.scrollTop === 0) {
+      pendingScrollRestoreRef.current = null;
+    }
+    return true;
+  }, [applyScrollTop]);
+
+  // 서버 전환 복귀 시 저장된 스크롤 위치(`core:scroll-memory`)를 첫 페인트 전에 복원한다.
+  React.useLayoutEffect(() => {
+    if (appliedScrollBindingRef.current !== scrollBindingId) {
+      appliedScrollBindingRef.current = scrollBindingId;
+      const saved = activeServer ? getServerScrollMemory(activeServer).read(scrollKey) : null;
+      if (saved) {
+        pendingScrollRestoreRef.current = saved;
+        nearBottomRef.current = saved.following;
+        bottomDistanceRef.current = saved.following ? null : saved.bottomDistance;
+        setFollowing(saved.following);
+      } else {
+        pendingScrollRestoreRef.current = null;
+        nearBottomRef.current = true;
+        bottomDistanceRef.current = null;
+        setFollowing(true);
+      }
+    }
+    tryApplyPendingScrollRestore();
+  }, [activeServer, scrollKey, scrollBindingId, state.snapshotting, state.replaying, turns.length, tryApplyPendingScrollRestore]);
+
   // 스트림 성장은 팔로우일 때만 바닥으로 간다. 언핀이면 scrollTop 을 그대로 둔다.
   // 다만 그때의 바닥 거리를 갱신하지 않으면, 이후 리사이즈가 성장 전 거리로
   // restorePlace 를 돌려 읽던 줄을 꼬리 쪽으로 끌어올린다.
   const followContentGrowth = React.useCallback(() => {
+    if (tryApplyPendingScrollRestore()) return;
     restoreFollow();
     const log = logRef.current;
     if (!log || nearBottomRef.current || log.clientHeight === 0) return;
     bottomDistanceRef.current = Math.max(0, log.scrollHeight - log.scrollTop - log.clientHeight);
-  }, [restoreFollow]);
+  }, [restoreFollow, tryApplyPendingScrollRestore]);
   React.useLayoutEffect(followContentGrowth, [followContentGrowth, scrollSignal, working, state.turns.length]);
 
   // 마크다운은 델타를 받은 뒤 따로 그려지므로, 상태 신호가 아니라 실제 내용 높이도 따른다.
@@ -479,22 +537,40 @@ export function AgentChatView({
     if (suppressScrollRef.current > 0) return;
     // 크기를 잃은 순간(패널이 접혔거나 아직 배치 전)의 값으로는 의도를 읽을 수 없다.
     if (log.clientHeight === 0) return;
+    pendingScrollRestoreRef.current = null;
     const distance = log.scrollHeight - log.scrollTop - log.clientHeight;
     const atBottom = distance < 80;
     nearBottomRef.current = atBottom;
     bottomDistanceRef.current = atBottom ? null : distance;
     setFollowing(atBottom);
     if (atBottom) setUnseenTurns(0);
-  }, []);
+    if (activeServer && (log.scrollHeight > log.clientHeight || log.scrollTop > 0)) {
+      getServerScrollMemory(activeServer).save(scrollKey, {
+        scrollTop: Math.max(0, log.scrollTop),
+        following: atBottom,
+        bottomDistance: atBottom ? 0 : Math.max(0, distance),
+      });
+    }
+  }, [activeServer, scrollKey]);
 
   const handleFollow = React.useCallback(() => {
+    pendingScrollRestoreRef.current = null;
     nearBottomRef.current = true;
     bottomDistanceRef.current = null;
     setFollowing(true);
     setUnseenTurns(0);
     const log = logRef.current;
-    if (log) applyScrollTop(log.scrollHeight);
-  }, [applyScrollTop]);
+    if (log) {
+      applyScrollTop(log.scrollHeight);
+      if (activeServer) {
+        getServerScrollMemory(activeServer).save(scrollKey, {
+          scrollTop: Math.max(0, log.scrollHeight - log.clientHeight),
+          following: true,
+          bottomDistance: 0,
+        });
+      }
+    }
+  }, [activeServer, applyScrollTop, scrollKey]);
 
 
   const timeFormat = React.useMemo(

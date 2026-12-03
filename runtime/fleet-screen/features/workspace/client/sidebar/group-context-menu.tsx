@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
   getOwnerWindow,
@@ -103,19 +104,21 @@ export function GroupContextMenu(props: GroupContextMenuProps) {
     const card = cardRef.current;
     if (!card) return;
     const win = getOwnerWindow(card) ?? window;
+    const area = getConsoleAreaRect(win);
+    const origin = getFixedOrigin(card);
     const width = card.offsetWidth;
     const height = card.offsetHeight;
     const rawLeft = align === "end" ? anchor.right - width : anchor.left;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rawLeft, win.innerWidth - width - VIEWPORT_MARGIN));
+    const winLeft = Math.max(area.left + VIEWPORT_MARGIN, Math.min(rawLeft, area.right - width - VIEWPORT_MARGIN));
     const below = anchor.bottom + POPOVER_GAP;
     const above = anchor.top - POPOVER_GAP - height;
-    // 아래가 맞으면 아래, 아니면 위. 양쪽 다 모자라면 뷰포트 안으로 밀어 넣는다 — 잘리는 것보다 겹치는 편이 낫다.
-    const top = below + height + VIEWPORT_MARGIN <= win.innerHeight
+    // 아래가 맞으면 아래, 아니면 위. 양쪽 다 모자라면 Console 영역 안으로 밀어 넣는다 — 잘리는 것보다 겹치는 편이 낫다.
+    const winTop = below + height + VIEWPORT_MARGIN <= area.bottom
       ? below
-      : above >= VIEWPORT_MARGIN
+      : above >= area.top + VIEWPORT_MARGIN
         ? above
-        : Math.max(VIEWPORT_MARGIN, win.innerHeight - height - VIEWPORT_MARGIN);
-    setStyle({ position: "fixed", left, top: Math.round(top) });
+        : Math.max(area.top + VIEWPORT_MARGIN, area.bottom - height - VIEWPORT_MARGIN);
+    setStyle({ position: "fixed", left: winLeft - origin.x, top: Math.round(winTop - origin.y) });
   }, [align, anchor]);
 
   useEffect(() => {
@@ -138,7 +141,7 @@ export function GroupContextMenu(props: GroupContextMenuProps) {
 
   return (
     <PopupPortal open layerId={layerId} mode="modal">
-      <div className="group-context-menu-overlay" data-native-browser-transparent data-keep-objective-active role="presentation" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="group-context-menu-overlay" data-keep-objective-active role="presentation" onPointerDown={(e) => e.stopPropagation()}>
         <div
           ref={cardRef}
           className="group-context-menu-card"

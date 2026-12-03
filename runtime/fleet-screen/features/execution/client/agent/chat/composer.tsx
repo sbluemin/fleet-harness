@@ -26,6 +26,7 @@ import type { ChatConsoleCommand } from "./composer-deck.js";
 import { fetchAgentCliStatus, readAgentChatCatalog } from "../api.js";
 import { CommodoreCliGate, cliGateBlocks, useCliStatusProbe } from "../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../commodore/client/i18n/index.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { getComposerDraft } from "../../objective-view-state.js";
 import { claimComposerKeyboardFocus } from "./composer-keyboard-focus.js";
 import { drainComposerInbox, subscribeComposerInbox } from "./composer-inbox.js";
@@ -218,8 +219,9 @@ export function AgentChatComposer({
   useConversationDockHeight(composerRef);
   const widthChoices = useDistinctChatWidths(composerRef);
   const widthCollapsed = widthChoices.length < 2;
+  const activeServer = useOptionalActiveServerStore();
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
-  const draftState = getComposerDraft(context.objectiveId);
+  const draftState = getComposerDraft(context.objectiveId, activeServer ?? undefined);
   const { text: draft, attachments, attachmentNotice, quotes, sending, sentEpoch, failed } = React.useSyncExternalStore(draftState.subscribe, draftState.read, draftState.read);
   const setDraft = draftState.setText;
   const [queueRejection, setQueueRejection] = React.useState<QueueRejection | null>(null);
@@ -442,14 +444,14 @@ export function AgentChatComposer({
   // 수신함 — Objective Browser 가 맡긴 스크린샷을 붙여넣기와 같은 길로 이 컴포저에 세운다. 보내지는 않는다.
   React.useEffect(() => {
     const take = () => {
-      const entries = drainComposerInbox(context.objectiveId);
+      const entries = drainComposerInbox(context.objectiveId, activeServer ?? undefined);
       if (entries.length === 0) return;
       addFiles(entries.flatMap((entry) => entry.files));
       inputRef.current?.focus();
     };
     take();
-    return subscribeComposerInbox(context.objectiveId, take);
-  }, [context.objectiveId, addFiles]);
+    return subscribeComposerInbox(context.objectiveId, take, activeServer ?? undefined);
+  }, [context.objectiveId, addFiles, activeServer]);
 
   // 다른 표면(파일 문서)이 인용을 붙이면 커서가 이 입력창으로 온다 — 다음 할 일은 지시를 쓰는 것이다. 처음 서는 순간의
   // 이미 있던 칩은 초점을 가져가지 않는다.

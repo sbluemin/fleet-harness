@@ -451,10 +451,16 @@ public final class AppGateway: @unchecked Sendable {
 
   /// 모든 NWConnection 비동기 콜백이 도는 단일 직렬 I/O 큐(스레드 고갈 원천 차단).
   let ioQueue = DispatchQueue(label: "fleet-mobile-app-gateway-io")
-  /// 망을 기다리는 제어 경로(add/attach/reopen)와 정적 자산 읽기가 도는 별도 큐.
-  let controlQueue = DispatchQueue(label: "fleet-mobile-app-gateway-control", attributes: .concurrent)
-  /// 망을 기다리지 않는 로컬 제어 경로(close/delete/rename/scan) 전용 큐.
-  let localControlQueue = DispatchQueue(label: "fleet-mobile-app-gateway-local-control", attributes: .concurrent)
+  /// OS 딥링크 순서 처리를 위한 전용 직렬 큐(전역 제한 스레드 풀 밖에서 실행).
+  let controlQueue = DispatchQueue(label: "fleet-mobile-app-gateway-control")
+  /// `/app/v1/` 로컬 제어와 출처별 직렬 join 큐 인계 전용 직렬 큐(전역 제한 풀 굶김 차단).
+  let localControlQueue = DispatchQueue(label: "fleet-mobile-app-gateway-local-control")
+  /// `/console/` 정적 자산 읽기 전용 유한 직렬 큐 풀(폭 4, 전역 제한 풀·망 join과 분리).
+  private let assetQueues: [DispatchQueue] = (0..<4).map {
+    DispatchQueue(label: "fleet-mobile-app-gateway-assets.\($0)")
+  }
+  private let assetQueueLock = NSLock()
+  private var assetQueueCursor = 0
   private let acceptQueue = DispatchQueue(label: "fleet-mobile-app-gateway-accept")
 
   private var listener: NWListener?
@@ -711,55 +717,64 @@ public final class AppGateway: @unchecked Sendable {
     allClients[key] = connection
     stateLock.unlock()
 
+    // 수락 직후 acceptQueue에서 바로 connection.start를 호출해 새 연결의 TCP/TLS 수락이
+    // ioQueue의 다른 작업 뒤에서 기다리지 않게 한다. AsyncByteStream과 머리 읽기는 ioQueue에 가둔다.
     connection.start(queue: ioQueue)
-    let client = AsyncByteStream(connection: connection, queue: ioQueue)
     let startedNs = DispatchTime.now().uptimeNanoseconds
 
-    let releaseClient: () -> Void = { [weak self] in
-      self?.stateLock.lock()
-      self?.allClients.removeValue(forKey: key)
-      self?.stateLock.unlock()
-    }
+    ioQueue.async { [weak self] in
+      guard let self, self.running.get() else {
+        connection.cancel()
+        return
+      }
+      let client = AsyncByteStream(connection: connection, queue: self.ioQueue)
 
-    client.readHttpHead(timeoutMs: Self.clientHeadTimeoutMs) { [weak self] result in
-      guard let self else { client.close(); releaseClient(); return }
-      let request: HttpRequest
-      do {
-        let lines = try result.get()
-        request = try HttpCodec.parseRequestLines(lines)
-      } catch {
-        // 빈 preconnect/TLS 탐색 소켓(eof)은 불필요한 400 로그를 남기지 않고 조용히 닫는다.
-        if (error as? HttpCodecError)?.reason == "eof" {
-          client.close()
-          releaseClient()
+      let releaseClient: () -> Void = { [weak self] in
+        self?.stateLock.lock()
+        self?.allClients.removeValue(forKey: key)
+        self?.stateLock.unlock()
+      }
+
+      client.readHttpHead(timeoutMs: Self.clientHeadTimeoutMs) { [weak self] result in
+        guard let self else { client.close(); releaseClient(); return }
+        let request: HttpRequest
+        do {
+          let lines = try result.get()
+          request = try HttpCodec.parseRequestLines(lines)
+        } catch {
+          // 빈 preconnect/TLS 탐색 소켓(eof)은 불필요한 400 로그를 남기지 않고 조용히 닫는다.
+          if (error as? HttpCodecError)?.reason == "eof" {
+            client.close()
+            releaseClient()
+            return
+          }
+          FleetLog.gwOther(method: "UNKNOWN", status: 400, ms: Self.elapsedMs(since: startedNs))
+          self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
           return
         }
-        FleetLog.gwOther(method: "UNKNOWN", status: 400, ms: Self.elapsedMs(since: startedNs))
-        self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
-        return
-      }
 
-      // 규격 2절 불변식 4: 정확한 Host + 앱 쿠키 문
-      let expectedHost = "\(self.host):\(self.port)"
-      guard request.host == expectedHost, request.hasCookie(Self.cookieName, self.secret) else {
-        FleetLog.gwOther(method: request.method, status: 403, ms: Self.elapsedMs(since: startedNs))
-        self.finishClient(client, data: HttpWire.plainResponse(status: 403, reason: "Forbidden", text: "Forbidden\n"), release: releaseClient)
-        return
-      }
+        // 규격 2절 불변식 4: 정확한 Host + 앱 쿠키 문
+        let expectedHost = "\(self.host):\(self.port)"
+        guard request.host == expectedHost, request.hasCookie(Self.cookieName, self.secret) else {
+          FleetLog.gwOther(method: request.method, status: 403, ms: Self.elapsedMs(since: startedNs))
+          self.finishClient(client, data: HttpWire.plainResponse(status: 403, reason: "Forbidden", text: "Forbidden\n"), release: releaseClient)
+          return
+        }
 
-      if request.method == "CONNECT" || request.target.hasPrefix("http://") || request.target.hasPrefix("https://")
-        || !request.target.hasPrefix("/") || request.target.hasPrefix("//") {
-        FleetLog.gwOther(method: request.method, status: 400, ms: Self.elapsedMs(since: startedNs))
-        self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
-        return
-      }
+        if request.method == "CONNECT" || request.target.hasPrefix("http://") || request.target.hasPrefix("https://")
+          || !request.target.hasPrefix("/") || request.target.hasPrefix("//") {
+          FleetLog.gwOther(method: request.method, status: 400, ms: Self.elapsedMs(since: startedNs))
+          self.finishClient(client, data: HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), release: releaseClient)
+          return
+        }
 
-      let route = AppGatewayRouter.route(
-        method: request.method,
-        rawTarget: request.target,
-        knownStaticPaths: Set(self.assets.byPath.keys)
-      )
-      self.dispatch(route: route, request: request, client: client, startedNs: startedNs, releaseClient: releaseClient)
+        let route = AppGatewayRouter.route(
+          method: request.method,
+          rawTarget: request.target,
+          knownStaticPaths: Set(self.assets.byPath.keys)
+        )
+        self.dispatch(route: route, request: request, client: client, startedNs: startedNs, releaseClient: releaseClient)
+      }
     }
   }
 
@@ -857,7 +872,7 @@ public final class AppGateway: @unchecked Sendable {
         return
       }
       readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { body in
-        self.controlQueue.async {
+        self.localControlQueue.async {
           ctrl.handleAddServer(body: body) { responseData, status in
             self.ioQueue.async {
               self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
@@ -912,7 +927,7 @@ public final class AppGateway: @unchecked Sendable {
         return
       }
       readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { _ in
-        self.controlQueue.async {
+        self.localControlQueue.async {
           ctrl.handleAttachServer(id: id) { responseData, status in
             self.ioQueue.async {
               self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
@@ -931,7 +946,7 @@ public final class AppGateway: @unchecked Sendable {
         return
       }
       readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { _ in
-        self.controlQueue.async {
+        self.localControlQueue.async {
           ctrl.handleReopenServer(id: id) { responseData, status in
             self.ioQueue.async {
               self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
@@ -999,6 +1014,14 @@ public final class AppGateway: @unchecked Sendable {
 
   // MARK: - Route 1: /console/...
 
+  private func nextAssetQueue() -> DispatchQueue {
+    assetQueueLock.lock()
+    let q = assetQueues[assetQueueCursor]
+    assetQueueCursor = (assetQueueCursor + 1) % assetQueues.count
+    assetQueueLock.unlock()
+    return q
+  }
+
   private func serveStatic(
     path: String,
     method: String,
@@ -1019,7 +1042,7 @@ public final class AppGateway: @unchecked Sendable {
       finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
       return
     }
-    controlQueue.async { [weak self] in
+    nextAssetQueue().async { [weak self] in
       guard let self else { return }
       let bytes = try? self.assets.readBytes(entry)
       self.ioQueue.async {

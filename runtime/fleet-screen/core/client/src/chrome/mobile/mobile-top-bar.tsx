@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { useT } from "../../i18n/index.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
@@ -17,7 +18,9 @@ export function MobileTopBar() {
   const t = useT();
   const claimed = useMobileBar();
   const bar = claimed ?? DEFAULT_BAR;
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => { setMenuOpen(false); }, [activeServerKey]);
   // 열린 ⋮ 메뉴는 뒤로가 가장 먼저 닫는 겹침이다.
   useEffect(() => (menuOpen ? pushBackLayer(() => setMenuOpen(false)) : undefined), [menuOpen]);
   if (bar.hidden) return null;

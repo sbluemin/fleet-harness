@@ -1,5 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useRef, useState } from "react";
 
 import type { WorldActorSpec, WorldDistrictSpec, WorldVillageSpec } from "../../shared/world-types.js";
@@ -117,17 +118,18 @@ export const WorldSkyCommand = memo(function WorldSkyCommand({
     return () => window.cancelAnimationFrame(raf);
   }, [flagFormOpen]);
 
-  useEffect(() => {
-    if (!quickMenu) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (popoverRef.current && event.target instanceof Node && popoverRef.current.contains(event.target)) {
+  usePopupDismiss({
+    open: Boolean(overviewMode && quickMenu),
+    surfaceRef: popoverRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "escape" && flagFormOpen) {
+        setFlagFormOpen(false);
         return;
       }
       onCloseQuickMenu();
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    return () => window.removeEventListener("pointerdown", onPointerDown, true);
-  }, [onCloseQuickMenu, quickMenu]);
+    },
+  });
 
   if (!overviewMode) return null;
 

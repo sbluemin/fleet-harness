@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify";
 
 import { decodeMermaidSource } from "@fleet-console/markdown/core";
+import { getConsoleAreaPopupRoot, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 
 interface MermaidApi {
   initialize(config: Record<string, unknown>): void;
@@ -30,6 +31,7 @@ interface ActiveLightbox {
   inertStates: InertState[];
   onClick: (event: Event) => void;
   onKeyDown: (event: KeyboardEvent) => void;
+  onBackdropWheel: (event: Event) => void;
   cleanupPanZoom: () => void;
   onCancel?: (event: Event) => void;
 }
@@ -131,7 +133,7 @@ let fontsObserverInstalled = false;
 // root별로 hydrator를 1회만 설치한다. navigator 컨테이너와 reader 컨테이너는 rail 재개편으로
 // 분리된 별도 DOM 트리이므로, 단일 전역 플래그로는 먼저 마운트된 navigator root가 플래그를
 // 소진해 정작 diagram을 가진 reader root에 MutationObserver가 붙지 못한다(=mermaid가 pending에 정지).
-const hydratedRoots = new WeakSet<ParentNode>();
+const hydratedRoots = new WeakMap<ParentNode, MutationObserver>();
 let renderCounter = 0;
 let lightboxCounter = 0;
 let activeLightbox: ActiveLightbox | null = null;
@@ -167,13 +169,11 @@ export function installDiagramHydrator(root: ParentNode, labels?: DiagramHydrato
         delete block.dataset.diagramState;
         delete block.dataset.diagramHydrating;
       }
-      void document.fonts.ready.then(() => scan(document));
+      void (document.fonts?.ready ?? Promise.resolve()).then(() => scan(document));
     }).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "data-theme", "data-view-mode", "data-mobile-scheme"] });
   }
   if (labels) diagramLabels = { ...DEFAULT_DIAGRAM_LABELS, ...labels };
   if (hydratedRoots.has(root)) return;
-  hydratedRoots.add(root);
-  scan(root);
   const target = root instanceof Node ? root : document.body;
   const observer = new MutationObserver((mutations) => {
     let needsScan = false;
@@ -191,7 +191,20 @@ export function installDiagramHydrator(root: ParentNode, labels?: DiagramHydrato
     }
     if (needsScan) scan(root);
   });
+  hydratedRoots.set(root, observer);
   observer.observe(target, { childList: true, subtree: true });
+  scan(root);
+}
+
+/** 호스트 언마운트 때 root의 다이어그램 MutationObserver를 해제한다. */
+export function releaseDiagramHydrator(root: ParentNode): void {
+  const observer = hydratedRoots.get(root);
+  if (!observer) return;
+  observer.disconnect();
+  hydratedRoots.delete(root);
+  if (activeLightbox && (root === document || (root instanceof Node && root.contains(activeLightbox.trigger)))) {
+    closeActiveLightbox(false);
+  }
 }
 
 function scan(root: ParentNode): void {
@@ -477,7 +490,10 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   if (!sourceSvg) return;
   closeActiveLightbox(false);
 
-  const supportsNativeDialog = typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal === "function";
+  const consolePopupRoot = getConsoleAreaPopupRoot();
+  const supportsNativeDialog = consolePopupRoot === null
+    && typeof HTMLDialogElement !== "undefined"
+    && typeof HTMLDialogElement.prototype.showModal === "function";
   const dialog = document.createElement(supportsNativeDialog ? "dialog" : "div");
   const lightboxId = ++lightboxCounter;
   const titleId = `diagram-lightbox-title-${lightboxId}`;
@@ -487,6 +503,7 @@ function openDiagramLightbox(trigger: HTMLElement): void {
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
     dialog.tabIndex = -1;
+    if (consolePopupRoot) dialog.style.pointerEvents = "auto";
   }
 
   const frame = document.createElement("div");
@@ -528,27 +545,31 @@ function openDiagramLightbox(trigger: HTMLElement): void {
   header.append(title, controls, closeButton);
   frame.append(header, viewport);
   dialog.append(frame);
-  document.body.append(dialog);
+  (consolePopupRoot ?? document.body).append(dialog);
   const panZoom = new PanZoomController(viewport, clonedSvg, zoomReadout, inlineBaseSize);
   zoomOutButton.addEventListener("click", () => panZoom.zoomOut());
   zoomInButton.addEventListener("click", () => panZoom.zoomIn());
   fitButton.addEventListener("click", () => panZoom.fit());
   resetButton.addEventListener("click", () => panZoom.reset());
 
-  const inertStates = applyBackgroundInert(dialog);
+  const inertStates = applyBackgroundInert(dialog, consolePopupRoot);
   const onClick = (event: Event) => {
     if (event.target === dialog || event.target === closeButton) closeActiveLightbox(true);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       closeActiveLightbox(true);
       return;
     }
     if (panZoom.handleKeyboard(event)) return;
     if (event.key === "Tab") trapLightboxFocus(event, dialog);
   };
-  const active: ActiveLightbox = { dialog, trigger, inertStates, onClick, onKeyDown, cleanupPanZoom: () => panZoom.destroy() };
+  const onBackdropWheel = (event: Event) => {
+    if (event.target === dialog) event.preventDefault();
+  };
+  const active: ActiveLightbox = { dialog, trigger, inertStates, onClick, onKeyDown, onBackdropWheel, cleanupPanZoom: () => panZoom.destroy() };
   if (supportsNativeDialog) {
     active.onCancel = (event: Event) => {
       event.preventDefault();
@@ -558,6 +579,7 @@ function openDiagramLightbox(trigger: HTMLElement): void {
     (dialog as HTMLDialogElement).showModal();
   }
   dialog.addEventListener("click", onClick);
+  dialog.addEventListener("wheel", onBackdropWheel, { passive: false });
   document.addEventListener("keydown", onKeyDown, true);
   activeLightbox = active;
   panZoom.fit();
@@ -580,6 +602,7 @@ class PanZoomController {
   private dragStart: { x: number; y: number; scrollLeft: number; scrollTop: number; pointerId: number } | null = null;
   private pinchStart: { distance: number; zoomIndex: number } | null = null;
   private readonly pointers = new Map<number, PointerEvent>();
+  private readonly unsubscribeResize: () => void;
 
   constructor(
     private readonly viewport: HTMLElement,
@@ -595,7 +618,7 @@ class PanZoomController {
     viewport.addEventListener("pointercancel", this.onPointerEnd);
     viewport.addEventListener("wheel", this.onWheel, { passive: false });
     viewport.addEventListener("dblclick", this.onDoubleClick);
-    window.addEventListener("resize", this.onResize);
+    this.unsubscribeResize = subscribeConsoleAreaResize(this.onResize);
   }
 
   destroy(): void {
@@ -605,7 +628,7 @@ class PanZoomController {
     this.viewport.removeEventListener("pointercancel", this.onPointerEnd);
     this.viewport.removeEventListener("wheel", this.onWheel);
     this.viewport.removeEventListener("dblclick", this.onDoubleClick);
-    window.removeEventListener("resize", this.onResize);
+    this.unsubscribeResize();
     this.pointers.clear();
   }
 
@@ -812,6 +835,7 @@ function closeActiveLightbox(restoreFocus: boolean): void {
   const active = activeLightbox;
   if (!active) return;
   active.dialog.removeEventListener("click", active.onClick);
+  active.dialog.removeEventListener("wheel", active.onBackdropWheel);
   document.removeEventListener("keydown", active.onKeyDown, true);
   if (active.onCancel) active.dialog.removeEventListener("cancel", active.onCancel);
   active.cleanupPanZoom();
@@ -822,10 +846,12 @@ function closeActiveLightbox(restoreFocus: boolean): void {
   if (restoreFocus && active.trigger.isConnected) active.trigger.focus();
 }
 
-function applyBackgroundInert(dialog: HTMLElement): InertState[] {
+function applyBackgroundInert(dialog: HTMLElement, consolePopupRoot: HTMLElement | null): InertState[] {
   const states: InertState[] = [];
-  for (const child of Array.from(document.body.children)) {
-    if (!(child instanceof HTMLElement) || child === dialog) continue;
+  const hostParent = consolePopupRoot?.parentElement ?? document.body;
+  const keepActive = consolePopupRoot ?? dialog;
+  for (const child of Array.from(hostParent.children)) {
+    if (!(child instanceof HTMLElement) || child === keepActive) continue;
     states.push({ element: child, ariaHidden: child.getAttribute("aria-hidden"), inert: child.inert });
     child.inert = true;
     child.setAttribute("aria-hidden", "true");
@@ -854,10 +880,12 @@ function trapLightboxFocus(event: KeyboardEvent, dialog: HTMLElement): void {
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
   if (!first || !last) return;
-  if (event.shiftKey && document.activeElement === first) {
+  const active = document.activeElement;
+  const outside = !dialog.contains(active) || active === dialog;
+  if (event.shiftKey && (outside || active === first)) {
     event.preventDefault();
     last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
+  } else if (!event.shiftKey && (outside || active === last)) {
     event.preventDefault();
     first.focus();
   }

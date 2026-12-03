@@ -126,7 +126,16 @@ describe("startAgentConnection stream lifecycle", () => {
     await vi.waitFor(() => expect(holdSecondResync).not.toBeNull());
     const hydrationsBeforeSwitch = hydrations.length;
 
-    const connB = createFakeServerConnection({ id: "srv-b", kind: "remote", status: "open" });
+    const connB = createFakeServerConnection({
+      id: "srv-b",
+      kind: "remote",
+      status: "open",
+      onRequest: (path) => {
+        if (path === "/api/v1/agent/state") return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+        if (path === "/api/v1/agent/sessions") return new Response(JSON.stringify({ sessions: [] }), { status: 200 });
+        return new Response(null, { status: 404 });
+      },
+    });
     const storeB = createServerStore({ connection: connB, screenStorage: testStorage!.storage });
     const unbindB = bindTransitionalServer(storeB);
     cleanups.push(() => { unbindB(); storeB.dispose(); });
@@ -137,6 +146,127 @@ describe("startAgentConnection stream lifecycle", () => {
     expect(getAgentState().connectionError).toBeNull();
     expect(hydrations.slice(hydrationsBeforeSwitch).every((entry) => entry.error === undefined)).toBe(true);
     expect(connA.openStreams.size).toBe(0);
+
+    dispose();
+  });
+
+  it("reopens /api/v1/agent/events across A -> B -> A within the 2-stream budget and stays silent on closed servers until open", async () => {
+    const makeAgentServer = (id: string, kind: "home" | "remote", status: "open" | "closed", sessionId: string) => {
+      let stateCalls = 0;
+      let sessionCalls = 0;
+      const conn = createFakeServerConnection({
+        id,
+        kind,
+        status,
+        onRequest: (path) => {
+          if (path === "/api/v1/agent/state") {
+            stateCalls += 1;
+            return new Response(JSON.stringify({ agentClis: [] }), { status: 200 });
+          }
+          if (path === "/api/v1/agent/sessions") {
+            sessionCalls += 1;
+            return new Response(JSON.stringify({
+              sessions: [{
+                sessionId,
+                terminalSessionId: sessionId,
+                cwdLabel: id,
+                status: "live",
+                turnState: "idle",
+                createdAt: 100,
+              }],
+            }), { status: 200 });
+          }
+          return new Response(null, { status: 404 });
+        },
+      });
+      const store = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
+      cleanups.push(() => store.dispose());
+      return {
+        conn,
+        store,
+        get stateCalls() { return stateCalls; },
+        get sessionCalls() { return sessionCalls; },
+      };
+    };
+
+    const serverA = makeAgentServer("srv-a", "home", "open", "op-alpha");
+    const serverB = makeAgentServer("srv-b", "remote", "open", "op-beta");
+    const serverClosed = makeAgentServer("srv-closed", "remote", "closed", "op-closed");
+
+    // Simulate background /api/v1/objectives/events already occupying slot 1 of the 2-stream budget on A & B.
+    const objStreamA = serverA.store.events("/api/v1/objectives/events");
+    const objStreamB = serverB.store.events("/api/v1/objectives/events");
+    cleanups.push(() => { objStreamA.close(); objStreamB.close(); });
+
+    let unbind = bindTransitionalServer(serverA.store);
+    cleanups.push(() => unbind());
+
+    const { runtime, states } = createRuntimeSpy();
+    const notifications = { emit: vi.fn(), dismiss: vi.fn() };
+    const dispose = startAgentConnection({
+      objectiveRecords: { getObjectiveRecords: () => [] } as never,
+      notifications,
+      runtime,
+      refreshObjectiveRecords: vi.fn(),
+    });
+    cleanups.push(dispose);
+
+    // 1. On Server A: 2 streams open (objectives/events + agent/events), snapshots synced.
+    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+    expect(serverA.conn.openStreams.size).toBe(2);
+    expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(serverB.conn.openStreams.size).toBe(1);
+    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
+    expect(getAgentState().sessions["op-alpha"]).toBeDefined();
+
+    // 2. Switch A -> B via bindTransitionalServer (subscribeTransitionalServer "switch"):
+    //    A closes agent/events (1 stream left), B opens agent/events (2 streams total) and resyncs.
+    unbind();
+    unbind = bindTransitionalServer(serverB.store);
+
+    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(serverA.conn.openStreams.size).toBe(1);
+    expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+    expect(serverB.conn.openStreams.size).toBe(2);
+    await vi.waitFor(() => expect(serverB.sessionCalls).toBe(1));
+    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
+
+    serverB.conn.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({
+      session: { sessionId: "op-beta", terminalSessionId: "op-beta", cwdLabel: "srv-b", status: "live", turnState: "running", createdAt: 200 },
+      reason: "permission_prompt",
+    }));
+    expect(states.get("op-beta")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
+
+    // 3. Switch B -> A: B closes agent/events (1 stream left), A REOPENS agent/events (2 streams total) and receives live events again!
+    unbind();
+    unbind = bindTransitionalServer(serverA.store);
+
+    expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(serverB.conn.openStreams.size).toBe(1);
+    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+    expect(serverA.conn.openStreams.size).toBe(2);
+    await vi.waitFor(() => expect(serverA.sessionCalls).toBe(2));
+    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
+
+    serverA.conn.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({
+      session: { sessionId: "op-alpha", terminalSessionId: "op-alpha", cwdLabel: "srv-a", status: "live", turnState: "running", createdAt: 300 },
+      reason: "permission_prompt",
+    }));
+    expect(states.get("op-alpha")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
+
+    // 4. Switch A -> Closed Server C: 0 SSE opens and 0 HTTP calls while closed; opens automatically on "reopened" when status becomes open.
+    unbind();
+    unbind = bindTransitionalServer(serverClosed.store);
+
+    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(serverClosed.conn.openStreams.size).toBe(0);
+    expect(serverClosed.stateCalls).toBe(0);
+    expect(serverClosed.sessionCalls).toBe(0);
+
+    serverClosed.conn.status.set("open");
+    expect(serverClosed.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+    await vi.waitFor(() => expect(serverClosed.sessionCalls).toBe(1));
+    await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
 
     dispose();
   });

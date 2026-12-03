@@ -8,6 +8,7 @@ import { forgetReportedMobileChrome, forgetReportedMobileEdge, reportMobileEdge 
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";
+import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { MobileAttentionProvider } from "./mobile-attention.js";
 import { mobileHomeCommodoreId, useMobileAttention, useMobileDestinationBindings } from "./mobile-destinations.js";
@@ -68,17 +69,20 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   }, [bindings, destination, destinationIds]);
 
   // 다른 화면에서 /objectives로 돌아오는 길이 도구·목적지 상태를 붙들고 있지 않게: 라우트가 홈이 아니면 홈으로 되돌려 둔다.
+  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const path = location.pathname.replace(/\/+$/, "");
   useEffect(() => { if (path === "/settings") setMobileDestination({ kind: "home" }); }, [path]);
   // 프로필 시트의 행으로 연 설정 상세(`/settings`)를 어떤 뒤로(브라우저·제스처·‹·브리지)로 떠나든 그 시트로 돌아온다 — 행이 시트의 history 항목을
   // 상세로 바꿔 쓰므로(S-51, 항목이 늘지 않는다) 브라우저 뒤로는 시트 없는 홈에 닿는다. ‹·브리지는 이미 시트를 열었으면 다시 열지 않는다.
-  const routeRef = useRef({ path, profileDetail: false });
+  const routeRef = useRef({ serverKey: activeServerKey, path, profileDetail: false });
   const profileDetail = path === "/settings" && (location.state as { readonly mobileProfileReturn?: true } | null)?.mobileProfileReturn === true;
   useEffect(() => {
     const previous = routeRef.current;
-    routeRef.current = { path, profileDetail };
-    if (previous.profileDetail && path === "/objectives" && getMobileSheetStack().length === 0) pushMobileSheet({ kind: "profile" });
-  }, [path, profileDetail]);
+    routeRef.current = { serverKey: activeServerKey, path, profileDetail };
+    if (previous.serverKey === activeServerKey && previous.profileDetail && path === "/objectives" && getMobileSheetStack().length === 0) {
+      pushMobileSheet({ kind: "profile" });
+    }
+  }, [activeServerKey, path, profileDetail]);
   // 라우트 이동(replace)이 주소의 `?dest=`를 지울 수 있다 — 라우트가 정착한 뒤 목적지를 주소에 다시 적는다(새로고침 복원용).
   useEffect(() => { syncMobileDestinationUrl(); }, [path, destination]);
 
@@ -156,6 +160,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
         </div>
         {children}
         <MobileRequestBanner
+          key={activeServerKey}
           state={state}
           viewingObjectiveId={path === "/objectives" && (destination.kind === "home" || destination.kind === "info") ? state.activeObjectiveId : null}
           onOpen={openObjective}

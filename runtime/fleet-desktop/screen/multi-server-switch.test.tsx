@@ -568,12 +568,13 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     }
   });
 
-  // 화면·웹 인계 12 뒤 복구: 인계 10에서 `startAgentConnection` (`runtime/fleet-screen/features/execution/client/agent/connection.ts:43`)가
-  // `/api/v1/agent/events`를 `transitional/index.ts`의 `serverEvents()`로 옮겼고, 서버 전환 시 `bindTransitionalServer`
-  // (`runtime/fleet-screen/core/client/src/runtime/transitional/index.ts:48-51,92-97`)와 cleanup (`connection.ts:142`)가
-  // 떠난 서버의 `/api/v1/agent/events` 스트림을 닫는다(서버별 스토어 분리는 인계 12 예정).
-  // 데스크톱 `ServerConnection` 자체의 스트림 유지 단언은 위 1번 시험에서 계속 실행한다.
-  it.skip("keeps fleet-screen's own /api/v1/agent/events stream open on the departed server across switches (restore after screen-web hand-over 12)", async () => {
+  // Restored after screen-web hand-overs 13-14 (per-server `core:sse` retention and
+  // transitional active-server resubscription):
+  // - `/api/v1/objectives/events` is owned per-server via `ServerStore.retain("core:sse")` and
+  //   stays open on departed servers across switches (1-stream-per-connection budget).
+  // - `/api/v1/agent/events` follows the active server via `subscribeTransitionalServer`, opens on
+  //   the target server on A -> B, and is open again on A after B -> A.
+  it("keeps fleet-screen's per-server /api/v1/objectives/events open across switches and reopens /api/v1/agent/events across A -> B -> A", async () => {
     const records: BridgeConnectionRecord[] = [
       { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
       { id: "remote-a", kind: "remote", label: "Studio Remote", closed: false, requiresJoin: true },
@@ -599,18 +600,54 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         () =>
           findServerChip(rootEl, "This Mac")?.dataset.status === "open"
           && findServerChip(rootEl, "Studio Remote")?.dataset.status === "open"
-          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events"),
+          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events" && !s.isClosed())
+          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events" && !s.isClosed()),
         4_000,
-        "home agent SSE opened by fleet-screen",
+        "home objectives & agent SSE opened by fleet-screen",
       );
-      const screenAgentSse = harness.sseStreams.find(
-        (s) => s.connectionId === "home" && s.path === "/api/v1/agent/events",
+      const homeObjectivesSse = harness.sseStreams.find(
+        (s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events",
       )!;
+
+      // Switch A -> B (`home` -> `remote-a`): `home` keeps its per-server `/api/v1/objectives/events` open while `remote-a` opens both streams.
       await act(async () => {
         findServerChip(rootEl, "Studio Remote")!.querySelector<HTMLButtonElement>(".screen-server-chip-main")!.click();
         await flush(30);
       });
-      expect(screenAgentSse.isClosed()).toBe(false);
+      await waitUntil(
+        () =>
+          harness.sseStreams.some((s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events" && !s.isClosed())
+          && harness.sseStreams.some((s) => s.connectionId === "remote-a" && s.path === "/api/v1/agent/events" && !s.isClosed()),
+        4_000,
+        "remote-a objectives & agent SSE opened after A -> B switch",
+      );
+      const remoteObjectivesSse = harness.sseStreams.find(
+        (s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events",
+      )!;
+      expect(homeObjectivesSse.isClosed()).toBe(false);
+      expect(
+        harness.sseStreams.filter((s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events"),
+      ).toHaveLength(1);
+
+      // Switch B -> A (`remote-a` -> `home`): both servers retain their `/api/v1/objectives/events` stream without reconnect,
+      // and `home` reopens `/api/v1/agent/events`.
+      await act(async () => {
+        findServerChip(rootEl, "This Mac")!.querySelector<HTMLButtonElement>(".screen-server-chip-main")!.click();
+        await flush(30);
+      });
+      await waitUntil(
+        () => harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events" && !s.isClosed()),
+        4_000,
+        "home agent SSE reopened after B -> A switch",
+      );
+      expect(homeObjectivesSse.isClosed()).toBe(false);
+      expect(remoteObjectivesSse.isClosed()).toBe(false);
+      expect(
+        harness.sseStreams.filter((s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events"),
+      ).toHaveLength(1);
+      expect(
+        harness.sseStreams.filter((s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events"),
+      ).toHaveLength(1);
     } finally {
       await act(async () => {
         screenHandle.unmount();

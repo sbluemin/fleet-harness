@@ -1,8 +1,9 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 
 import { AttachImageIcon } from "../../execution/client/composer-primitives/icons.js";
 import type { Translate } from "@fleet-console/i18n";
+import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import { PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
@@ -84,22 +85,25 @@ export function AttachButton({ objective, t, upload, sending }: {
   useLayoutEffect(() => {
     if (!open) return;
     const rect = buttonRef.current?.getBoundingClientRect();
-    if (rect) setAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+    if (!rect) return;
+    const area = getConsoleAreaRect();
+    const portalTarget = getConsoleAreaPopupRoot() ?? document.body;
+    const origin = getFixedOrigin(portalTarget);
+    setAnchor({ top: rect.bottom + 6 - origin.y, right: Math.max(8, area.right - rect.right) });
   }, [open]);
   return (
     <span className="objectives-att-slot" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <button ref={buttonRef} type="button" className="objectives-att-add" aria-label={label} aria-describedby={tipId} disabled={sending > 0 || full}
+      <button ref={buttonRef} type="button" className="objectives-att-add" aria-label={label} aria-describedby={open && anchor !== null ? tipId : undefined} disabled={sending > 0 || full}
         onClick={() => { setOpen(false); inputRef.current?.click(); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}>
         {sending > 0 ? <i className="objectives-att-spin" aria-hidden="true" /> : <AttachImageIcon />}
       </button>
       <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={(event) => { const files = imageFiles(event.target.files); event.target.value = ""; if (files.length) void upload(files); }} />
-      {createPortal(
-        <span className="objectives-att-tip" role="tooltip" id={tipId} hidden={!open || anchor === null} style={anchor ? { top: anchor.top, right: anchor.right } : undefined}>
+      <PopupPortal open={open && anchor !== null} mode="passive">
+        <span className="objectives-att-tip" role="tooltip" id={tipId} style={anchor ? { top: anchor.top, right: anchor.right } : undefined}>
           <b>{label}</b>
           {full ? t("objectives.att.errCount") : t("objectives.att.hint")}
-        </span>,
-        document.body,
-      )}
+        </span>
+      </PopupPortal>
     </span>
   );
 }

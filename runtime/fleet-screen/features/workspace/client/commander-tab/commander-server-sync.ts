@@ -34,6 +34,8 @@ export interface ServerSyncedValue<T> {
   get(): T;
   set(next: T): void;
   subscribe(listener: () => void): () => void;
+  /** 활성 서버 전환 시 메모리 동기화 상태를 기본값으로 되돌리고 진행 중 쓰기 롤백을 무효화한다. */
+  reset(): void;
 }
 
 /** 서버가 마지막으로 확정해 준 값. loaded가 거짓이면 아직 받은 적 없다. 값 null은 키 없음이다. */
@@ -63,13 +65,15 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
   /** 서버에 아직 확정되지 않은 최근 의도. 비행 중에만 선다. */
   let pending: T | null = null;
   let inflight = false;
+  let generation = 0;
   const listeners = new Set<() => void>();
 
   function emit(): void {
     for (const listener of listeners) listener();
   }
 
-  function finishPersist(target: T, ok: boolean): void {
+  function finishPersist(target: T, ok: boolean, capturedGeneration: number): void {
+    if (capturedGeneration !== generation) return;
     inflight = false;
     if (pending !== null && !equal(pending, target)) {
       // 그 사이 새 의도가 들어왔다 — 성공 여부와 무관하게 그것을 보낸다(직렬화).
@@ -96,16 +100,17 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
   function persist(): void {
     if (inflight || pending === null) return;
     const target = pending;
+    const capturedGeneration = generation;
     inflight = true;
     try {
       // field와 target의 짝은 이 값의 주인이 묶는다 — store 제네릭은 필드 리터럴에서만 좁혀진다.
       const result = setGlobalSettingsField(field, target as GlobalSettingsState[GlobalSettingsField]);
       result.then(
-        (saved) => finishPersist(target, saved),
-        () => finishPersist(target, false),
+        (saved) => finishPersist(target, saved, capturedGeneration),
+        () => finishPersist(target, false, capturedGeneration),
       );
     } catch {
-      finishPersist(target, false);
+      finishPersist(target, false, capturedGeneration);
     }
   }
 
@@ -165,6 +170,17 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
       return () => {
         listeners.delete(listener);
       };
+    },
+    reset(): void {
+      generation += 1;
+      serverSynced = false;
+      migrated = false;
+      pending = null;
+      inflight = false;
+      if (!equal(current, defaultValue)) {
+        current = defaultValue;
+        emit();
+      }
     },
   };
 }

@@ -43,8 +43,22 @@ export function useServerRegistry(): ServerStoreRegistry {
   return useScreenRuntime().servers;
 }
 
+export function useOptionalServerRegistry(): ServerStoreRegistry | null {
+  return useContext(ScreenRuntimeContext)?.servers ?? null;
+}
+
+const NOOP_SUBSCRIBE = () => () => undefined;
+
 export function useSlotValue<T>(slotValue: SlotValue<T>): T {
   return useSyncExternalStore(slotValue.subscribe, slotValue.get, slotValue.get);
+}
+
+export function useOptionalSlotValue<T>(slotValue: SlotValue<T> | null, fallback: T): T {
+  return useSyncExternalStore(
+    slotValue ? slotValue.subscribe : NOOP_SUBSCRIBE,
+    () => (slotValue ? slotValue.get() : fallback),
+    () => fallback,
+  );
 }
 
 export function useScreenViewMode(): ViewModeSnapshot {
@@ -61,6 +75,13 @@ export function useActiveServerStore(): ServerStore | null {
   const { servers } = useScreenRuntime();
   const activeId = useSlotValue(servers.activeId);
   return activeId === null ? null : servers.get(activeId);
+}
+
+/** `ScreenRuntimeProvider` 밖(단독 `App` 시험)에서도 안전하게 활성 `ServerStore`를 읽는다. */
+export function useOptionalActiveServerStore(): ServerStore | null {
+  const runtime = useContext(ScreenRuntimeContext);
+  const activeId = useOptionalSlotValue(runtime?.servers.activeId ?? null, null);
+  return runtime && activeId !== null ? runtime.servers.get(activeId) : null;
 }
 
 export function useActiveConnection(): ServerConnection | null {

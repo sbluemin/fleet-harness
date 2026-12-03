@@ -1,8 +1,16 @@
 import * as React from "react";
-import { createPortal } from "react-dom";
 
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { canonicalModelId, findRosterRow, resolveRosterCoordinate, type ModelRoster, type ModelRosterRow } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import {
+  PopupPortal,
+  getOwnerDocument,
+  isDomElement,
+  isDomNode,
+  usePopupDismiss,
+  usePopupLayerId,
+} from "@fleet-console/ui/popup-layer";
 import { useMobileSettingsHost, MobileSettingsRowLabelContext, type MobileCoordinateChoiceProps } from "../../../settings/client/mobile-host.js";
 import { EffortTrack, resolveRowEffort } from "../../../execution/client/composer-primitives/effort-track.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, removedLaunchProviderName, type LaunchProviderGlyphId } from "./launch-provider-glyphs.js";
@@ -377,6 +385,7 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
   const groupItemRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const focusIntent = React.useRef<"first" | "last" | null>(null);
   const subFocusIntent = React.useRef<boolean>(false);
+  const layerId = usePopupLayerId();
   const [pos, setPos] = React.useState<React.CSSProperties>({});
   const [subPos, setSubPos] = React.useState<React.CSSProperties>({});
   const menuWidth = props.menuWidth;
@@ -398,12 +407,14 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
 
   React.useLayoutEffect(() => {
     if (!open || !triggerRef.current || !menuRef.current) return;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(menuRef.current);
     const rect = triggerRef.current.getBoundingClientRect();
     const width = menuRef.current.getBoundingClientRect().width;
-    const left = Math.max(MENU_MARGIN, Math.min(rect.left, window.innerWidth - width - MENU_MARGIN));
+    const left = Math.max(area.left + MENU_MARGIN, Math.min(rect.left, area.right - width - MENU_MARGIN)) - origin.x;
     const below = rect.bottom + 6;
     const height = menuRef.current?.offsetHeight ?? 320;
-    const top = below + height > window.innerHeight - MENU_MARGIN ? Math.max(MENU_MARGIN, rect.top - height - 6) : below;
+    const top = (below + height > area.bottom - MENU_MARGIN ? Math.max(area.top + MENU_MARGIN, rect.top - height - 6) : below) - origin.y;
     setPos({ left, top });
   }, [open, groups.length, activeModel, focused, menuWidth, footer]);
 
@@ -414,6 +425,8 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
 
   React.useLayoutEffect(() => {
     if (!open || showTrack || !hoveredGroup || !menuRef.current || !subMenuRef.current) return;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(subMenuRef.current);
     const menuRect = menuRef.current.getBoundingClientRect();
     const rowEl = groupItemRefs.current.get(hoveredGroup.id);
     const rowRect = rowEl ? rowEl.getBoundingClientRect() : menuRect;
@@ -422,12 +435,12 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
     const height = subMenuRef.current.offsetHeight || subRect.height || 180;
     const gap = 4;
     const rightLeft = menuRect.right + gap;
-    const left = rightLeft + width <= window.innerWidth - MENU_MARGIN
+    const winLeft = rightLeft + width <= area.right - MENU_MARGIN
       ? rightLeft
-      : Math.max(MENU_MARGIN, menuRect.left - width - gap);
+      : Math.max(area.left + MENU_MARGIN, menuRect.left - width - gap);
     const idealTop = rowRect.top - 6;
-    const top = Math.max(MENU_MARGIN, Math.min(idealTop, window.innerHeight - height - MENU_MARGIN));
-    setSubPos({ left, top });
+    const winTop = Math.max(area.top + MENU_MARGIN, Math.min(idealTop, area.bottom - height - MENU_MARGIN));
+    setSubPos({ left: winLeft - origin.x, top: winTop - origin.y });
   }, [open, showTrack, hoveredGroup, pos]);
 
   React.useLayoutEffect(() => {
@@ -445,22 +458,27 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
     target?.focus();
   }, [open, focused, groups.length]);
 
+  usePopupDismiss({
+    open,
+    layerId,
+    surfaceRef: menuRef,
+    anchorRefs: [triggerRef, subMenuRef],
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => closeMenuRef.current(reason === "escape" ? "cancel" : "commit", reason === "escape"),
+  });
+
   React.useEffect(() => {
     if (!open) return;
-    const onDown = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!menuRef.current?.contains(target) && !subMenuRef.current?.contains(target) && !triggerRef.current?.contains(target)) {
-        closeMenuRef.current("commit");
-      }
-    };
+    const ownerDoc = getOwnerDocument(menuRef.current) ?? document;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenuRef.current("cancel", true); return; }
-      if (!(event.target instanceof Node)) return;
+      if (!isDomNode(event.target)) return;
       const inMain = menuRef.current?.contains(event.target) ?? false;
       const inSub = subMenuRef.current?.contains(event.target) ?? false;
       if (!inMain && !inSub) return;
       // 캔버스가 window keydown에서 Space를 삼켜 button의 keyup 클릭이 사라진다 — 체크 항목만 여기서 한 번 누른다.
-      if (!event.repeat && (event.key === " " || event.code === "Space") && event.target instanceof Element) {
+      if (!event.repeat && (event.key === " " || event.code === "Space") && isDomElement(event.target)) {
         const check = event.target.closest<HTMLButtonElement>("[role='menuitemcheckbox']");
         if (check) { event.preventDefault(); event.stopPropagation(); check.click(); return; }
       }
@@ -495,9 +513,8 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
         closeMenuRef.current("commit", true);
       }
     };
-    document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown, true); document.removeEventListener("keydown", onKey); };
+    ownerDoc.addEventListener("keydown", onKey);
+    return () => { ownerDoc.removeEventListener("keydown", onKey); };
   }, [open, hoveredGroupId, focusSubMenu]);
 
   const variant = trigger?.variant ?? (trigger?.node ? "glyph" : "inline");
@@ -555,22 +572,18 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
       >
         {trigger?.node ?? text}
       </button>
-      {/* body 포털 — 확대 표면은 transform 조상이라 fixed가 그 안에 갇히고 overflow에 잘린다. */}
-      {open ? createPortal(
+      {/* 팝업 층 포털 — 확대 표면은 transform 조상이라 fixed가 그 안에 갇히고 overflow에 잘린다. */}
+      <PopupPortal open={open} layerId={layerId} mode="modal">
         <>
           <div
-            data-covers-native-view=""
             ref={menuRef}
             className={["fc-coord-menu", showTrack ? "is-focused" : "", props.menuClassName ?? ""].filter(Boolean).join(" ")}
             role="menu"
             aria-label={labels.menu}
             style={{ ...pos, minWidth: menuWidth }}
-            // 메뉴는 body 포털이지만 React 이벤트는 컴포넌트 트리를 따라 선택기를 품은 서랍·패널·시트로 올라간다. 그쪽의 Esc 닫기가
-            // 문서 리스너보다 먼저 돌므로, 메뉴 안의 키는 여기서 먼저 처리하고 멈춘다 — Esc는 메뉴만 취소해 닫는다. 강도 트랙에서의
-            // Tab은 목록 항목의 경계 Tab처럼 지금 미리보기 좌표로 한 번 확정하고 닫는다(Shift+Tab도 같다).
+            // 강도 트랙에서의 Tab은 목록 항목의 경계 Tab처럼 지금 미리보기 좌표로 한 번 확정하고 닫는다(Shift+Tab도 같다).
             onKeyDown={(event) => {
-              if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenu("cancel", true); return; }
-              if (event.key === "Tab" && event.target instanceof Element && event.target.closest(".effort-track")) {
+              if (event.key === "Tab" && isDomElement(event.target) && event.target.closest(".effort-track")) {
                 event.stopPropagation();
                 closeMenu("commit", true);
               }
@@ -678,9 +691,6 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
               role="menu"
               aria-label={hoveredGroup.id === OFF_GROUP_ID ? hoveredGroup.label : (launchProviderFromGroupId(hoveredGroup.id) ? launchProviderCaption(launchProviderFromGroupId(hoveredGroup.id)!) : hoveredGroup.label)}
               style={subPos}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeMenu("cancel", true); }
-              }}
             >
               {hoveredGroup.id === OFF_GROUP_ID && display.removedProvider && labels.chooseAnotherModel ? (
                 <p className="fc-coord-menu-caption fc-coord-menu-note">{labels.chooseAnotherModel}</p>
@@ -699,9 +709,8 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
               </div>
             </div>
           ) : null}
-        </>,
-        document.body,
-      ) : null}
+        </>
+      </PopupPortal>
     </>
   );
 }
