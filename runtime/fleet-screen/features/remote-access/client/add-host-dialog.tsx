@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
 import { CONSOLE_WSL_CAPABILITY } from "@fleet-console/protocol/desktop/console-section";
 
@@ -9,7 +9,6 @@ import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.j
 import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
 import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { AddWslConsole } from "./add-wsl-console.js";
-import { useModalCardKeys } from "./modal-card-keys.js";
 import { addRemoteHost } from "./remote-hosts.js";
 
 type AddHostError =
@@ -33,6 +32,7 @@ export function AddHostDialog({ onClose, openerRef }: {
   readonly openerRef?: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
+  const layerId = usePopupLayerId();
   const runtime = useOptionalScreenRuntime();
   const manage = runtime?.slots.connections.manage ?? null;
   const managed = runtime?.slots.shell.managed ?? null;
@@ -62,24 +62,40 @@ export function AddHostDialog({ onClose, openerRef }: {
     // 모든 응답이 버려진다 — 성공해도 창이 닫히지 않고 실패해도 "확인 중…"에 멈춘다.
     aliveRef.current = true;
     abortRef.current = new AbortController();
-    const shell = document.querySelector<HTMLElement>(".console-shell");
-    if (shell) shell.inert = true;
-    inputRef.current?.focus();
     return () => {
       aliveRef.current = false;
       abortRef.current?.abort();
-      // 순서가 계약이다 — inert를 먼저 풀지 않으면 focus()가 조용히 아무 일도 하지 않고,
-      // 브라우저가 근처의 다른 버튼을 골라 준다(실측으로 잡힌 결함).
-      if (shell) shell.inert = false;
-      openerRef?.current?.focus();
     };
-  }, [openerRef]);
+  }, []);
 
-  /**
-   * 키는 document에서 받는다 — 포커스가 카드 밖으로 옮겨져도 Escape·Tab 덫이 살아 있어야 한다.
-   * 계약은 `modal-card-keys` 하나가 갖는다.
-   */
-  useModalCardKeys(cardRef, onClose);
+  // 순서가 계약이다 — inert 해제를 `usePopupFocus`보다 앞선 layout effect에 두어
+  // 닫힐 때 `.console-shell.inert`를 먼저 푼 뒤 `openerRef` 포커스 복원이 실행되게 한다.
+  useLayoutEffect(() => {
+    const consoleShell = document.querySelector<HTMLElement>(".console-shell");
+    const previousInert = consoleShell?.inert ?? false;
+    if (consoleShell) consoleShell.inert = true;
+    return () => {
+      if (consoleShell) consoleShell.inert = previousInert;
+    };
+  }, []);
+
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: cardRef,
+    outsidePolicy: "topmost",
+    onDismiss: onClose,
+  });
+
+  usePopupFocus({
+    open: true,
+    layerId,
+    containerRef: cardRef,
+    initialFocusRef: inputRef,
+    returnFocusRef: openerRef,
+    trapTab: true,
+    restoreFocus: true,
+  });
 
   // 실패 후 포커스는 렌더가 끝난 뒤에야 돌려줄 수 있다 — 비활성 입력은 포커스를 받지 않으므로
   // 같은 호출 안에서 focus()를 불러도 아무 일이 일어나지 않는다.
@@ -167,16 +183,17 @@ export function AddHostDialog({ onClose, openerRef }: {
     return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
   })();
 
-  return createPortal(
-    <div className="add-host-overlay" role="presentation">
-      <button type="button" className="add-host-scrim" aria-label={t("common.close")} onClick={onClose} />
-      <div
-        ref={cardRef}
-        className="add-host-card"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("chrome.hosts.addTitle")}
-      >
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="add-host-overlay" role="presentation">
+        <div className="add-host-scrim" role="presentation" aria-hidden="true" />
+        <div
+          ref={cardRef}
+          className="add-host-card"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("chrome.hosts.addTitle")}
+        >
         <div className="add-host-head">
           <h2 className="add-host-title">{t("chrome.hosts.addTitle")}</h2>
           <button type="button" className="add-host-close" onClick={onClose} aria-label={t("common.close")}>×</button>
@@ -227,8 +244,8 @@ export function AddHostDialog({ onClose, openerRef }: {
         ) : null}
         {wsl ? <AddWslConsole onAdded={onClose} /> : null}
       </div>
-    </div>,
-    document.body,
+      </div>
+    </PopupPortal>
   );
 }
 
