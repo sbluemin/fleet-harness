@@ -251,7 +251,8 @@ describe("contextBreakdownOf provenance", () => {
       fs.mkdirSync(path.join(theaterSingle, ".git", "worktrees", "wt1"), { recursive: true });
       fs.mkdirSync(path.join(worktreeDir, ".claude", "skills", "pr-check"), { recursive: true });
       fs.writeFileSync(path.join(worktreeDir, ".git"), `gitdir: ${path.join(theaterSingle, ".git", "worktrees", "wt1")}\n`);
-      fs.writeFileSync(path.join(theaterA, ".mcp.json"), JSON.stringify({ mcpServers: { storybook: { command: "npx", args: ["storybook"] } } }));
+      fs.writeFileSync(path.join(theaterA, ".mcp.json"), JSON.stringify({ mcpServers: { storybook: { command: "npx", args: ["storybook"] }, database: { command: "npx", args: ["db-a"] } } }));
+      fs.writeFileSync(path.join(theaterB, ".mcp.json"), JSON.stringify({ mcpServers: { database: { command: "npx", args: ["db-b"] } } }));
       fs.mkdirSync(path.join(fleetPluginDir, ".claude-plugin"), { recursive: true });
       fs.writeFileSync(path.join(fleetPluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agent-browser" }));
       fs.mkdirSync(path.join(homeDir, "plugins", "super-review"), { recursive: true });
@@ -320,6 +321,32 @@ describe("contextBreakdownOf provenance", () => {
       const serialized = JSON.stringify({ mcpTools: breakdown.mcpTools, skills: breakdown.skills });
       expect(serialized).not.toContain(tmp);
       expect(serialized).not.toContain("home-skills");
+
+      // 둘 이상의 작전 구역이 같은 MCP 서버 이름(`database`)을 선언할 때:
+      // 활성 세션의 작전 구역(`theaterB`)이 우선하고, 활성 프로젝트에 없는 모호한 충돌은 임의의 작전 구역을 붙이지 않는다.
+      const activeBeta = contextBreakdownOf(
+        {
+          usedTokens: 1_000,
+          windowTokens: 500_000,
+          breakdown: [{ label: "MCP tools", tokens: 1_000 }],
+          mcpTools: [{ name: "mcp__database__query", server: "database", tokens: 500 }],
+        },
+        undefined,
+        { theaterDirs: [theaterA, theaterB], cwd: theaterB, readsUserClaudeHome: true },
+      );
+      expect(activeBeta.mcpTools[0]).toMatchObject({ origin: "project", groupLabel: "team-b/app · database" });
+
+      const ambiguousOther = contextBreakdownOf(
+        {
+          usedTokens: 1_000,
+          windowTokens: 500_000,
+          breakdown: [{ label: "MCP tools", tokens: 1_000 }],
+          mcpTools: [{ name: "mcp__database__query", server: "database", tokens: 500 }],
+        },
+        undefined,
+        { theaterDirs: [theaterA, theaterB], cwd: path.join(tmp, "objectives"), ignoreCwdAsProject: true, readsUserClaudeHome: true },
+      );
+      expect(ambiguousOther.mcpTools[0]).toMatchObject({ origin: "project", groupLabel: "database" });
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

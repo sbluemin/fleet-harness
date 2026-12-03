@@ -200,7 +200,7 @@ interface ResolvedProvenance {
   readonly homePluginSet: ReadonlySet<string>;
   readonly homePlugins: readonly string[];
   readonly homePluginMcpMap: ReadonlyMap<string, { readonly plugin: string; readonly server: string }>;
-  readonly projectMcpMap: ReadonlyMap<string, { readonly projectLabel: string; readonly server: string }>;
+  readonly projectMcpMap: ReadonlyMap<string, { readonly projectLabel?: string; readonly server: string }>;
   readonly homeSkillsPlugin?: string;
   readonly claudeHomeDir?: string;
   readonly projects: readonly ProjectRootEntry[];
@@ -316,13 +316,39 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
     if (matched) projectAliases.push({ root: cwdCanon, label: matched.label });
   }
 
-  const projectMcpMap = new Map<string, { readonly projectLabel: string; readonly server: string }>();
+  const projectMcpMap = new Map<string, { readonly projectLabel?: string; readonly server: string }>();
   if (readsUserClaudeHome) {
-    for (const entry of [...projectAliases, ...projects]) {
+    // 현재 세션의 활성 프로젝트(`cwd` 및 그 소속 작전 구역)의 `.mcp.json`을 최우선으로 판별한다.
+    const activeEntries: ProjectRootEntry[] = [];
+    if (cwdCanon) {
+      const activeProject = projects.find((entry) => entry.root === (cwdMatchedRoot ?? cwdCanon));
+      if (activeProject) {
+        activeEntries.push({ root: cwdCanon, label: activeProject.label });
+        if (cwdCanon !== activeProject.root) activeEntries.push(activeProject);
+      }
+    }
+    const activeRoots = new Set(activeEntries.map((entry) => entry.root));
+    for (const entry of activeEntries) {
       for (const server of readProjectMcpKeys(entry.root)) {
         const key = normalizeMcpServerName(server);
         if (!projectMcpMap.has(key)) projectMcpMap.set(key, { projectLabel: entry.label, server });
       }
+    }
+    // 활성 프로젝트에 없는 서버는 나머지 작전 구역 중 단 하나에만 선언된 경우 그 작전 구역을 붙이고, 둘 이상에 겹치면 임의의 작전 구역을 붙이지 않는다.
+    const otherCandidates = new Map<string, { readonly server: string; readonly labels: Set<string> }>();
+    for (const entry of projects) {
+      if (activeRoots.has(entry.root)) continue;
+      for (const server of readProjectMcpKeys(entry.root)) {
+        const key = normalizeMcpServerName(server);
+        if (projectMcpMap.has(key)) continue;
+        const held = otherCandidates.get(key);
+        if (held) held.labels.add(entry.label);
+        else otherCandidates.set(key, { server, labels: new Set([entry.label]) });
+      }
+    }
+    for (const [key, candidate] of otherCandidates) {
+      const projectLabel = candidate.labels.size === 1 ? [...candidate.labels][0] : undefined;
+      projectMcpMap.set(key, { ...(projectLabel ? { projectLabel } : {}), server: candidate.server });
     }
   }
 
@@ -408,7 +434,7 @@ function classifyMcpTool(
   }
   const projectMcp = resolved.projectMcpMap.get(norm);
   if (projectMcp) {
-    return { ...base, origin: "project", groupLabel: `${projectMcp.projectLabel} · ${projectMcp.server}` };
+    return { ...base, origin: "project", groupLabel: projectMcp.projectLabel ? `${projectMcp.projectLabel} · ${projectMcp.server}` : projectMcp.server };
   }
   const homeMcp = resolved.homeMcpMap.get(norm);
   if (homeMcp) {
