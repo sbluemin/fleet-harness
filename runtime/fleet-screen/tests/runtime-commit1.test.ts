@@ -19,10 +19,12 @@ import {
   ConnectionUnavailableError,
   EventStreamLimitError,
   MonitoringReadOnlyError,
+  ScreenStorageNotBoundError,
   createLayoutPolicyStore,
   createScreenStorage,
   createServerStore,
   createServerStoreRegistry,
+  getScreenStorage,
   isConnectionClosedError,
   isConnectionStoppedError,
   isSocketOpenError,
@@ -33,9 +35,7 @@ import {
   usesWindowsSelectionCopy,
 } from "../index.js";
 import {
-  TransitionalStorageNotBoundError,
   bindTransitionalServer,
-  getTransitionalStorage,
   serverEvents,
   serverRequest,
   serverSocket,
@@ -502,12 +502,12 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(conn.reopenCalls).toBe(2);
     expect(conn.status.get()).toBe("connecting");
 
-    // Transitional storage throws before bindTestStorage / mountScreen
-    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+    // Screen storage throws before bindTestStorage / mountScreen
+    expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
     const bound = bindTestStorage({ initial: { "fleet-console.locale": "ko" } });
-    expect(getTransitionalStorage().device.get("fleet-console.locale")).toBe("ko");
+    expect(getScreenStorage().device.get("fleet-console.locale")).toBe("ko");
     bound.unbind();
-    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+    expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
 
     store.dispose();
     storage.dispose();

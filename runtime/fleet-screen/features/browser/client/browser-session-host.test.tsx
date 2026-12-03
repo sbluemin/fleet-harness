@@ -18,16 +18,14 @@ vi.mock("./browser-engine.js", () => ({
 }));
 
 import {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
   bindTestStorage,
   createFakeScreenSlots,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import {
-  bindTransitionalServer,
-  bindTransitionalSlots,
-} from "../../../core/client/src/runtime/transitional/index.js";
 import { setState } from "../../../core/client/src/integration/store.js";
 import { createBrowserPageSurface } from "./browser-page-slot.js";
 import { BrowserSessionHost } from "./browser-session-host.js";
@@ -61,8 +59,8 @@ function setupBoundEnv(activeId: string | null) {
   const conn = createFakeServerConnection({ id: "srv-home", kind: "home", status: "open" });
   const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
   cleanups.push(() => server.dispose());
-  cleanups.push(bindTransitionalSlots(fake.slots));
-  cleanups.push(bindTransitionalServer(server));
+  cleanups.push(bindScreenSlotsForTest(fake.slots));
+  cleanups.push(bindActiveServerForTest(server));
   setState({ objectiveRecords: [{ id: "one" }, { id: "two" }] as never, activeObjectiveId: activeId });
   return { fake, surface: createBrowserPageSurface("srv-home") };
 }

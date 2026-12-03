@@ -30,10 +30,15 @@ import type { ServerIdentityTone } from "./server-store.js";
 import { assertValidAppearanceColors } from "./appearance-color.js";
 import { bindScreenSlotsForTest, bindScreenStorageForTest } from "./screen-runtime.js";
 import { createScreenStorage, type ScreenStorage } from "./screen-storage.js";
-import { bindActiveServerForTest } from "./server-bucket.js";
+import { bindActiveServerForTest, notifyActiveServerSwitchForTest } from "./server-bucket.js";
 import { bindTransitionalStorage } from "./transitional/index.js";
 
-export { bindActiveServerForTest, bindScreenSlotsForTest, bindScreenStorageForTest };
+export {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
+  bindScreenStorageForTest,
+  notifyActiveServerSwitchForTest,
+};
 
 export interface FakeSlotValue<T> extends SlotValue<T> {
   set(next: T): void;

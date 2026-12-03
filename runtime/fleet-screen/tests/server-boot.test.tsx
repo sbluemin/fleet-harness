@@ -46,12 +46,10 @@ import {
   getActiveServer,
   subscribeActiveServer,
 } from "../core/client/src/runtime/server-bucket.js";
-import { ConnectionSwitchedError, createServerStore } from "../core/client/src/runtime/server-store.js";
+import { ConnectionSwitchedError, createServerStore, isNoActiveConnectionError } from "../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
 import {
   bindTransitionalServer,
-  getTransitionalServer,
-  isNoActiveConnectionError,
   serverEvents,
   serverRequest,
   subscribeTransitionalServer,
@@ -426,7 +424,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     try {
       act(() => { activeHandle = mountScreen(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      const storeA = getTransitionalServer()!;
+      const storeA = getActiveServer()!;
       expect(storeA.id).toBe("srv-late-a");
       expect(resolveAlphaRecords).toBeTypeOf("function");
       expect(resolveAlphaGroups).toBeTypeOf("function");
@@ -457,7 +455,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(betaBtn).not.toBeNull();
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      const storeB = getTransitionalServer()!;
+      const storeB = getActiveServer()!;
       expect(storeB.id).toBe("srv-late-b");
 
       // 1) In-flight request (before headers) IS aborted on switch even without AbortSignal.any
@@ -672,7 +670,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(root.querySelector(".screen-stop-overlay")).toBeNull();
-      expect(getTransitionalServer()?.id).toBe("srv-ov-b");
+      expect(getActiveServer()?.id).toBe("srv-ov-b");
     } finally {
       if (activeHandle) {
         const handle = activeHandle;
@@ -910,7 +908,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(window.location.search).toBe("");
 
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-      expect(getTransitionalServer()?.id).toBe("srv-route-b");
+      expect(getActiveServer()?.id).toBe("srv-route-b");
       // <App /> stays mounted (0 remounts)
       expect(root.querySelector(".console-shell")).toBe(initialShell);
 

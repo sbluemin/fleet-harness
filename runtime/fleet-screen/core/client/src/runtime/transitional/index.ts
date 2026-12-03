@@ -1,13 +1,18 @@
 import type { OpenedSocket, ScreenSlots, ServerEventStream, SocketLike } from "../../../../../slots/index.js";
 import {
   ScreenStorageNotBoundError,
+  getScreenSlots,
+  getScreenStorage,
+  hasScreenStorage,
   isScreenStorageNotBoundError,
   syncTransitionalTestFallbackSlots,
   syncTransitionalTestFallbackStorage,
 } from "../screen-runtime.js";
 import type { ScreenStorage } from "../screen-storage.js";
 import {
+  getActiveServer,
   notifyTransitionalTestFallbackServer,
+  subscribeActiveServer,
   syncTransitionalTestFallbackServer,
 } from "../server-bucket.js";
 import {
@@ -40,9 +45,23 @@ let activeStorage: ScreenStorage | null = null;
 let currentGeneration = 0;
 let generationAbort = new AbortController();
 let activeStatusUnsub: (() => void) | null = null;
+let inTransitionalBind = false;
 const generationStreams = new Set<ServerEventStream>();
 const generationSockets = new Set<SocketLike>();
 const activeServerListeners = new Set<TransitionalServerListener>();
+
+// M4 4차-3 임시 브리지: 시험이 정식 `bindActiveServerForTest`로 먼저 이관된 상태에서
+// 미이관 기능 A·B 코드가 `serverRequest`·`serverSocket`을 부를 때도 전환 세대 중단을 유지한다.
+// (4차-4 `runtime/transitional/` 폴더 삭제 시 함께 제거된다.)
+subscribeActiveServer((_next, reason, previous) => {
+  if (inTransitionalBind || reason !== "switch" || activeStore !== null) return;
+  currentGeneration += 1;
+  closeGenerationTransports(previous?.id ?? null);
+}, { immediate: false });
+
+function currentTransitionalStore(): ServerStore | null {
+  return activeStore ?? getActiveServer();
+}
 
 /**
  * 과도기 창구에 묶인 활성 서버가 바뀌거나(`"switch"`), 멈춰 있던 활성 서버가 다시 열릴 때(`"reopened"`) 알린다.
@@ -218,9 +237,14 @@ export function bindTransitionalServer(
   closeGenerationTransports(prevId);
   activeStore = store;
   attachActiveStatusWatcher(store);
-  syncTransitionalTestFallbackServer(store);
-  if (options?.deferNotify !== true) {
-    notifyTransitionalServerListeners("switch");
+  inTransitionalBind = true;
+  try {
+    syncTransitionalTestFallbackServer(store);
+    if (options?.deferNotify !== true) {
+      notifyTransitionalServerListeners("switch");
+    }
+  } finally {
+    inTransitionalBind = false;
   }
   return () => {
     if (currentGeneration !== boundGeneration) return;
@@ -228,13 +252,18 @@ export function bindTransitionalServer(
     closeGenerationTransports(activeStore?.id ?? null);
     activeStore = null;
     attachActiveStatusWatcher(null);
-    syncTransitionalTestFallbackServer(null);
-    notifyTransitionalServerListeners("switch");
+    inTransitionalBind = true;
+    try {
+      syncTransitionalTestFallbackServer(null);
+      notifyTransitionalServerListeners("switch");
+    } finally {
+      inTransitionalBind = false;
+    }
   };
 }
 
 export function getTransitionalServer(): ServerStore | null {
-  return activeStore;
+  return currentTransitionalStore();
 }
 
 export function getTransitionalGeneration(): number {
@@ -248,7 +277,7 @@ export function getTransitionalGeneration(): number {
  * - `403 monitoring_read_only`는 `ServerStore.request`가 중앙 처리한다.
  */
 export async function serverRequest(path: string, init?: RequestInit): Promise<Response> {
-  const store = activeStore;
+  const store = currentTransitionalStore();
   if (!store) throw new NoActiveConnectionError();
   const generation = currentGeneration;
   const { signal, cleanup } = mergeSignal(generationAbort.signal, init?.signal);
@@ -273,7 +302,7 @@ export async function serverRequest(path: string, init?: RequestInit): Promise<R
  * 서버가 바뀌거나 연결이 정지하면 자동으로 닫힌다.
  */
 export function serverEvents(path: string): ServerEventStream {
-  const store = activeStore;
+  const store = currentTransitionalStore();
   if (!store) throw new NoActiveConnectionError();
   const generation = currentGeneration;
   const stream = store.events(path);
@@ -316,7 +345,7 @@ export async function serverSocket(
   kind: "terminal" | "chat",
   fields: Readonly<Record<string, string>>,
 ): Promise<OpenedSocket> {
-  const store = activeStore;
+  const store = currentTransitionalStore();
   if (!store) throw new NoActiveConnectionError();
   const generation = currentGeneration;
   const opened = await store.socket(kind, fields);
@@ -333,7 +362,7 @@ export async function serverSocket(
 
 /** `<img>`·다운로드용 직접 열기 주소를 만든다. */
 export function serverMediaUrl(path: string): string {
-  const store = activeStore;
+  const store = currentTransitionalStore();
   if (!store) throw new NoActiveConnectionError();
   return store.mediaUrl(path);
 }
@@ -351,7 +380,7 @@ export function bindTransitionalSlots(slots: ScreenSlots | null): () => void {
 }
 
 export function getTransitionalSlots(): ScreenSlots | null {
-  return activeSlots;
+  return activeSlots ?? getScreenSlots();
 }
 
 /** `mountScreen`이 단일 `ScreenStorage`를 과도기 모듈 스토어에 연결한다(임무 #22에서 삭제). */
@@ -367,7 +396,7 @@ export function bindTransitionalStorage(storage: ScreenStorage | null): () => vo
 }
 
 export function hasTransitionalStorage(): boolean {
-  return activeStorage !== null;
+  return activeStorage !== null || hasScreenStorage();
 }
 
 /**
@@ -376,6 +405,5 @@ export function hasTransitionalStorage(): boolean {
  * `mountScreen` 없이 화면 모듈을 부르는 단위 시험은 `@fleet-console/screen/testing`의 `bindTestStorage()`로 명시적으로 묶는다.
  */
 export function getTransitionalStorage(): ScreenStorage {
-  if (!activeStorage) throw new ScreenStorageNotBoundError();
-  return activeStorage;
+  return activeStorage ?? getScreenStorage();
 }

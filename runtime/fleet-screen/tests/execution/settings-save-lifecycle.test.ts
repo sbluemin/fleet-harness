@@ -16,13 +16,12 @@ const response = (state: SystemPromptSettingsState) => new Response(JSON.stringi
 const cleanups: Array<() => void> = [];
 
 async function bindFreshServer(onRequest: (path: string, init?: RequestInit) => Response | Promise<Response>) {
-  const { bindTestStorage, createFakeServerConnection } = await import("../../core/client/src/runtime/fake-slots.js");
+  const { bindActiveServerForTest, bindTestStorage, createFakeServerConnection } = await import("../../core/client/src/runtime/fake-slots.js");
   const { createServerStore } = await import("../../core/client/src/runtime/server-store.js");
-  const { bindTransitionalServer } = await import("../../core/client/src/runtime/transitional/index.js");
   const testStorage = bindTestStorage();
   const conn = createFakeServerConnection({ id: "srv-exec-settings", kind: "home", status: "open", onRequest });
   const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
-  const unbindServer = bindTransitionalServer(server);
+  const unbindServer = bindActiveServerForTest(server);
   cleanups.push(() => {
     unbindServer();
     server.dispose();

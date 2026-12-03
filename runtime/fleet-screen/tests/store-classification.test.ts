@@ -58,7 +58,12 @@ import {
 } from "../core/client/src/integration/store.js";
 import { observeConsoleVersion } from "../core/client/src/integration/console-version.js";
 import { ensureTheaterMetrics, readTheaterMetrics } from "../core/client/src/integration/world-bridge.js";
-import { createFakeDeviceStorage, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import {
+  bindActiveServerForTest,
+  bindScreenStorageForTest,
+  createFakeDeviceStorage,
+  createFakeServerConnection,
+} from "../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { getServerScrollMemory } from "../core/client/src/runtime/scroll-memory.js";
 import {
@@ -74,7 +79,6 @@ import {
   registerConnectionSwitchReset,
   resetUnmigratedStoresForConnectionSwitch,
 } from "../core/client/src/runtime/store-classification.js";
-import { bindTransitionalServer, bindTransitionalStorage } from "../core/client/src/runtime/transitional/index.js";
 
 const SCREEN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -95,8 +99,8 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     __resetPaneStoreForTests();
     resetRailStoreHydration();
     resetMobileStoreSession();
-    bindTransitionalServer(null)();
-    bindTransitionalStorage(null)();
+    bindActiveServerForTest(null);
+    bindScreenStorageForTest(null);
     vi.useRealTimers();
   });
 
@@ -141,7 +145,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
 
   it("isolates all core (ê°€) per-server stores across A <-> B switch and synchronously resets (ë‹¤) registered stores", async () => {
     const storage = createScreenStorage({ backend: createFakeDeviceStorage() });
-    const unbindStorage = bindTransitionalStorage(storage);
+    const unbindStorage = bindScreenStorageForTest(storage);
 
     const connA = createFakeServerConnection({
       id: "srv-a",
@@ -195,7 +199,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     });
 
     const switchTo = (next: typeof storeA): void => {
-      bindTransitionalServer(next);
+      bindActiveServerForTest(next);
       resetUnmigratedStoresForConnectionSwitch();
       notifyConsoleStoreActiveServerChanged();
       notifyObjectiveArchiveActiveServerChanged();
@@ -207,7 +211,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     };
 
     // Populate Server A across every core (ê°€) store
-    bindTransitionalServer(storeA);
+    bindActiveServerForTest(storeA);
     applyObjectiveUpdate({
       id: "obj-a1",
       commodoreId: "c-a",

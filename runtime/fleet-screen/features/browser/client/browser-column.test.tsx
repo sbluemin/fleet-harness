@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  bindActiveServerForTest,
+  bindScreenSlotsForTest,
   bindTestStorage,
   createFakePageSlot,
   createFakeScreenSlots,
@@ -12,10 +14,6 @@ import {
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { BROWSER_COLUMN_WIDTH_KEY, type KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import {
-  bindTransitionalServer,
-  bindTransitionalSlots,
-} from "../../../core/client/src/runtime/transitional/index.js";
 import { BrowserColumn, BrowserColumnHost } from "./browser-column.js";
 import {
   BROWSER_COLUMN_DIVIDER_PX,
@@ -234,11 +232,11 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     const conn = createFakeServerConnection({ id: "srv-home", kind: "home", status: "open" });
     const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
     cleanups.push(() => server.dispose());
-    cleanups.push(bindTransitionalServer(server));
+    cleanups.push(bindActiveServerForTest(server));
 
     // 1. Web/Mobile (`pages === null`): renders nothing, attaches no listeners, viewer shell is false.
     const webFake = createFakeScreenSlots({ withPages: false });
-    const unbindWebSlots = bindTransitionalSlots(webFake.slots);
+    const unbindWebSlots = bindScreenSlotsForTest(webFake.slots);
     cleanups.push(unbindWebSlots);
 
     let observedSurface: ReturnType<typeof useBrowserSurface> = null;
@@ -267,7 +265,7 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     unbindWebSlots();
 
     const desktopFake = createFakeScreenSlots({ withPages: true });
-    cleanups.push(bindTransitionalSlots(desktopFake.slots));
+    cleanups.push(bindScreenSlotsForTest(desktopFake.slots));
     const node = mount(createElement(Probe));
     expect(observedViewerShell).toBe(true);
     expect(observedSurface).toBeNull();
@@ -307,10 +305,10 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     const conn = createFakeServerConnection({ id: "srv-home", kind: "home", status: "open" });
     const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
     cleanups.push(() => server.dispose());
-    cleanups.push(bindTransitionalServer(server));
+    cleanups.push(bindActiveServerForTest(server));
 
     const desktopFake = createFakeScreenSlots({ withPages: true });
-    cleanups.push(bindTransitionalSlots(desktopFake.slots));
+    cleanups.push(bindScreenSlotsForTest(desktopFake.slots));
     const activeSurface = createBrowserPageSurface("srv-home");
 
     let observedSurface: ReturnType<typeof useBrowserSurface> = null;

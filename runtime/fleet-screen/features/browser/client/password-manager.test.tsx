@@ -4,12 +4,12 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { PasswordManagerCard } from "./password-manager.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,7 +63,7 @@ function mount(requestHandler: (path: string, init?: RequestInit) => Promise<Res
   });
   const server = createServerStore({ connection: conn, screenStorage: testStorage!.storage });
   cleanups.push(() => server.dispose());
-  cleanups.push(bindTransitionalServer(server));
+  cleanups.push(bindActiveServerForTest(server));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
