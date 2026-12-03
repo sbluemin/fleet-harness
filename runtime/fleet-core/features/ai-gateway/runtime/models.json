@@ -354,13 +354,13 @@
       "name": "Antigravity",
       "runtime": "antigravity",
       "defaultModel": "gemini-4-neon",
-      "source": "Served by the installed Antigravity CLI (`agy acp`, the account the Antigravity app is signed in to), not by the gateway: discovery never advertises these entries and the router refuses them. Lineup from `agy models` on agy 1.5.21 (2026-12-01): its rung ids (`gemini-4-neon-high`, `claude-opus-5-5-medium`) are availableModels spellings, not selectable values. Each entry's modelId is the session/new `configOptions.model` value and its effort levels are that model's `thought_level` options, read from a live session/new and set_config_option on agy 1.5.21 (2026-12-01): Neon and Hydrogen low/medium/high/xhigh, Carbon and both Claude models low/medium/high, the three Orchestrators no thought_level at all. Each ladder's `default` is the `thought_level` currentValue agy reported for that model (Gemini 4 high, Claude medium); agy keeps the previous level across a model switch, so the launch always states it. The three Orchestrators (gemini-pro-orchestrator-neon, gemini-pro-orchestrator, gemini-pro-orchestrator-argon) are included without an effort ladder or intelligence score (the person's decision, 2026-12-01). A value outside a model's options is refused with -32602, so these ladders are exactly what the runtime accepts. The Gemini 4 context window is the 1,048,576 `usage_update` size measured on agy 1.5.20; the Claude and Orchestrator windows were not measured and are not declared. Intelligence scores are the same Artificial Analysis records the `gemini` and `claude` providers cite for the same models, limited to the levels agy offers; the Orchestrators have no published score. Usage limits are not read.",
+      "source": "Served by the installed Antigravity CLI (`agy acp`, the account the Antigravity app is signed in to), not by the gateway: discovery never advertises these entries and the router refuses them. Lineup from `agy models` on agy 1.5.21 (2026-12-01): its rung ids (`gemini-4-neon-high`, `claude-opus-5-5-medium`) are availableModels spellings, not selectable values. Each entry's modelId is the session/new `configOptions.model` value and its effort levels are that model's `thought_level` options, read from a live session/new and set_config_option on agy 1.5.21 (2026-12-01): Neon and Hydrogen low/medium/high/xhigh, Carbon and both Claude models low/medium/high, the three Orchestrators no thought_level at all. Each ladder's `default` is the `thought_level` currentValue agy reported for that model (Gemini 4 high, Claude medium); agy keeps the previous level across a model switch, so the launch always states it. The three Orchestrators (gemini-pro-orchestrator-neon, gemini-pro-orchestrator, gemini-pro-orchestrator-argon) are included without an effort ladder or intelligence score (the person's decision, 2026-12-01). A value outside a model's options is refused with -32602, so these ladders are exactly what the runtime accepts. The user reported a 500k context window for Gemini 4 on 2026-12-03; this value was not independently measured. The Claude and Orchestrator windows were not measured and are not declared. Intelligence scores are the same Artificial Analysis records the `gemini` and `claude` providers cite for the same models, limited to the levels agy offers; the Orchestrators have no published score. Usage limits are not read.",
       "models": [
         {
           "modelId": "gemini-4-neon",
           "name": "Gemini-4-Neon",
           "description": "General-purpose coding and reasoning model.",
-          "contextWindow": 1048576,
+          "contextWindow": 500000,
           "effort": {
             "supported": true,
             "levels": [
@@ -386,7 +386,7 @@
           "modelId": "gemini-4-carbon",
           "name": "Gemini-4-Carbon",
           "description": "General-purpose coding and reasoning model.",
-          "contextWindow": 1048576,
+          "contextWindow": 500000,
           "effort": {
             "supported": true,
             "levels": [
@@ -410,7 +410,7 @@
           "modelId": "gemini-4-hydrogen",
           "name": "Gemini-4-Hydrogen",
           "description": "General-purpose coding and reasoning model.",
-          "contextWindow": 1048576,
+          "contextWindow": 500000,
           "effort": {
             "supported": true,
             "levels": [
