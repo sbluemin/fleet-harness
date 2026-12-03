@@ -302,15 +302,28 @@ describe("compat/desktop-legacy", () => {
       detail: {
         v: 1,
         entries: [
-          { id: "home-entry", home: true },
-          { id: "wsl-ubuntu", management: "managed" },
+          { id: "home-entry", home: true, lifecycle: "running", actions: ["restart"] },
+          { id: "wsl-ubuntu", management: "this-desktop", lifecycle: "stopped", actions: ["start"] },
+          { id: "remote", kind: "remote" },
         ],
       },
     });
     expect(slots.shell.managed?.targets.get()).toEqual(["home", "wsl-ubuntu"]);
+    const controls = slots.shell.managed!;
+    expect([...controls.states.get()]).toEqual([
+      ["home", { lifecycle: "running", actions: ["restart"] }],
+      ["wsl-ubuntu", { lifecycle: "stopped", actions: ["start"] }],
+    ]);
     await slots.shell.managed?.run("home", "restart");
     expect(navigated[0]).toContain("desktop-surface=console-section-command");
     expect(decodeURIComponent(navigated[0] ?? "")).toContain("\"home-entry\"");
+
+    await controls.run("wsl-ubuntu", "start");
+    expect(decodeURIComponent(navigated[1] ?? "")).toContain(JSON.stringify({ lifecycle: { id: "wsl-ubuntu", action: "start" } }));
+    dom.win.dispatch("fleet:console-section-state", { detail: { v: 1, entries: [
+      { id: "home-entry", home: true, lifecycle: "starting", actions: [] },
+    ] } });
+    expect([...controls.states.get()]).toEqual([["home", { lifecycle: "starting", actions: [] }]]);
 
     // captureWindow translates screen_recording_permission_required → "screen-recording-permission".
     const capture = await slots.shell.managed?.captureWindow?.("home", "win-1");
