@@ -632,19 +632,44 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi(600);
 
-    const notice = root.querySelector<HTMLElement>(`.unified-machine-notice[data-console-id="${WSL_MACHINE_ID}"]`);
-    expect(notice).not.toBeNull();
-    // Stopped managed WSL shows only Start (no Switch here / Restart / Stop / New commodore starter).
-    const buttons = [...notice!.querySelectorAll<HTMLButtonElement>("button")];
-    const startBtn = buttons.find((b) => b.textContent?.trim() === "Start");
-    expect(startBtn).not.toBeUndefined();
-    expect(buttons.some((b) => /restart|stop|switch|reconnect|forget/i.test(b.textContent ?? ""))).toBe(false);
-    expect(notice!.textContent).not.toContain("No commodores");
+    const notice = () => root.querySelector<HTMLElement>(`.unified-machine-notice[data-console-id="${WSL_MACHINE_ID}"]`);
+    expect(notice()).not.toBeNull();
+    // Stopped managed WSL shows only Start in its actions (no Switch here / Restart / Stop / New commodore starter).
+    const actionButtons = () => [...notice()!.querySelectorAll<HTMLButtonElement>(".unified-machine-notice-actions button")];
+    expect(actionButtons().map((b) => b.textContent?.trim())).toEqual(["Start"]);
+    expect(notice()!.textContent).not.toContain("No commodores");
     expect(root.querySelector('[data-testid="side-bar-starter"]')).toBeNull();
+    expect(root.querySelector(".side-bar-starter-primary")).toBeNull();
 
-    act(() => { startBtn!.click(); });
+    // Switching to the stopped managed WSL keeps the notice visible while active, hides New-commodore guidance, and lets Start run.
+    const switchBtn = notice()!.querySelector<HTMLButtonElement>(`[data-server-switch="${WSL_CONNECTION_ID}"]`);
+    expect(switchBtn).not.toBeNull();
+    act(() => { switchBtn!.click(); });
+    await flushUi(400);
+    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe(WSL_CONNECTION_ID);
+    expect(notice()).not.toBeNull();
+    expect(notice()!.dataset.lifecycle).toBe("stopped");
+    expect(notice()!.textContent?.toLowerCase()).toContain("stopped");
+    expect(actionButtons().map((b) => b.textContent?.trim())).toEqual(["Start"]);
+    expect(root.querySelector('[data-testid="side-bar-starter"]')).toBeNull();
+    expect(root.querySelector(".side-bar-starter-primary")).toBeNull();
+
+    act(() => { actionButtons().find((b) => b.textContent?.trim() === "Start")!.click(); });
     await flushUi(100);
     expect(bundle.managed!.runCalls).toEqual([{ target: WSL_CONNECTION_ID, action: "start" }]);
+
+    // Once managed lifecycle transitions to running while transport is still unavailable, active notice swaps to Restart/Stop.
+    act(() => {
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", actions: ["restart", "stop"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
+      ]);
+    });
+    await flushUi(100);
+    expect(notice()).not.toBeNull();
+    expect(notice()!.dataset.lifecycle).toBe("running");
+    expect(notice()!.textContent?.toLowerCase()).not.toContain("stopped");
+    expect(actionButtons().map((b) => b.textContent?.trim())).toEqual(["Restart", "Stop"]);
 
     // Also verify UnifiedMachineCard on a managed WSL row uses managed lifecycle/actions (not connection status).
     act(() => { activeHandle!.unmount(); activeHandle = null; });

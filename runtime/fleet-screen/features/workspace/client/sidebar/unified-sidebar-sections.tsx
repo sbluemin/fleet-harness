@@ -1010,7 +1010,20 @@ function ScreenMachineNoticeRow({ store, consoleId, hasSavedRows, isActive, isHo
         data-connection-status={connStatus}
         data-lifecycle={managed.lifecycle ?? undefined}
       >
-        <p><b>{label}</b>{" · "}{t(managed.statusLabel)}</p>
+        <p>
+          {!isActive && runtime ? (
+            <button
+              type="button"
+              className="unified-machine-notice-title"
+              data-server-switch={store.id}
+              onClick={() => runtime.servers.select(store.id)}
+            >
+              <b>{label}</b>
+            </button>
+          ) : <b>{label}</b>}
+          {" · "}
+          {t(managed.statusLabel)}
+        </p>
         {shellManaged !== null && managed.actions.length > 0 ? (
           <div className="unified-machine-notice-actions">
             {managed.actions.map((action) => (
