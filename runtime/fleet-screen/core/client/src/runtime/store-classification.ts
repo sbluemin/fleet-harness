@@ -132,7 +132,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/workspace/client/conversation/context-rail/mobile.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:mobile-context-rail') 등록" },
   { path: "features/workspace/client/conversation/conversation-slots.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:conversation-slots') 등록(거울 3종만 초기화)" },
   { path: "features/workspace/client/sidebar/remote-sidebar-store.ts", category: "reset-on-switch", owner: "feature-a", note: "M2 새 사이드바 통합 후 삭제 예정 · registerConnectionSwitchReset('workspace:remote-sidebar') 등록" },
-  { path: "features/workspace/client/sidebar/unified-sidebar.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('workspace:unified-sidebar') 등록" },
+  { path: "features/workspace/client/sidebar/unified-sidebar.ts", category: "per-server", owner: "feature-a", retainKey: "workspace:unified-sidebar", note: "homeStore.retain('workspace:unified-sidebar') 다중 서버 통합 배치 컨트롤러" },
 
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },

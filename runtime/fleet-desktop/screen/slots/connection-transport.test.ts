@@ -987,4 +987,30 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       vi.useRealTimers();
     }
   });
+
+  it("forwards optional BridgeConnectionRecord.machineId onto ServerConnection and stays backward-compatible when omitted", () => {
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        connections: {
+          all: [
+            { id: "home", machineId: "home", kind: "home", label: "Home", closed: true, requiresJoin: false },
+            { id: "wsl-7f49db58-abcd", machineId: "7f49db58-abcd", kind: "remote", label: "Ubuntu", closed: true, requiresJoin: false },
+            { id: "legacy-no-machine-id", kind: "remote", label: "Old Runtime", closed: true, requiresJoin: true },
+          ],
+          homeId: "home",
+          preferredId: "home",
+        },
+      },
+    });
+    const fetchMock = vi.fn(async () => makeJsonResponse(CONTRACT_OK, 200));
+    const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock });
+    try {
+      const byId = new Map(slot.all.get().map((conn) => [conn.id, conn]));
+      expect(byId.get("home")?.machineId).toBe("home");
+      expect(byId.get("wsl-7f49db58-abcd")?.machineId).toBe("7f49db58-abcd");
+      expect(byId.get("legacy-no-machine-id")?.machineId).toBeUndefined();
+    } finally {
+      dispose();
+    }
+  });
 });

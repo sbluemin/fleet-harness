@@ -140,6 +140,8 @@ export interface ConnectionTransport {
 export interface CreateConnectionOptions {
   /** `ServerConnection.id`, issued by the runtime. */
   readonly id: string;
+  /** Optional `ServerConnection.machineId` shared with the home Console's unified sidebar layout. */
+  readonly machineId?: string;
   readonly kind: ServerConnection["kind"];
   /** Display values the runtime owns. The shared part passes them through untouched. */
   readonly label: ServerConnection["label"];

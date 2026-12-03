@@ -498,4 +498,72 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     storeLegacy.dispose();
     storage.dispose();
   });
+
+  it("core:attention dispatches leading-edge console-roster refresh immediately on SSE run events while coalescing bursts within 500ms", async () => {
+    vi.useFakeTimers();
+    const storage = createScreenStorage({ backend: null });
+    let currentRun: "quiet" | "working" = "quiet";
+    const conn = createFakeServerConnection({
+      id: "srv-throttle",
+      kind: "remote",
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath === CONSOLE_ROSTER_PATH) {
+          return new Response(JSON.stringify({
+            v: 1,
+            more: 0,
+            sections: [],
+            commodores: [{ id: "comm-1", name: "Remote Alpha", look: null, run: currentRun }],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      },
+    });
+    const store = createServerStore({ connection: conn, screenStorage: storage });
+    const rosterCount = () => conn.requests.filter((r) => r.path === CONSOLE_ROSTER_PATH).length;
+
+    try {
+      const stop = startServerAttention(store, { isActive: () => false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rosterCount()).toBe(1);
+      expect(getServerAttentionSnapshot(store).roster?.commodores[0]?.run).toBe("quiet");
+
+      // After 500ms quiet period, a commodore run SSE event triggers an immediate (0ms) leading-edge refresh.
+      await vi.advanceTimersByTimeAsync(500);
+      currentRun = "working";
+      conn.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "run", commodoreId: "comm-1", run: { phase: "running" } }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rosterCount()).toBe(2);
+      expect(getServerAttentionSnapshot(store).roster?.commodores[0]?.run).toBe("working");
+      expect(getServerAttentionSnapshot(store).working).toBe(1);
+
+      // Burst of 5 SSE events within the 500ms cooldown must NOT issue extra immediate GETs.
+      currentRun = "quiet";
+      for (const offsetMs of [50, 50, 50, 50, 50]) {
+        await vi.advanceTimersByTimeAsync(offsetMs);
+        conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({ objectiveRecord: { id: "obj-1" } }));
+      }
+      expect(rosterCount()).toBe(2);
+
+      // At 500ms from the leading trigger, strictly 1 trailing GET coalesces the burst and lands the final state.
+      await vi.advanceTimersByTimeAsync(250);
+      expect(rosterCount()).toBe(3);
+      expect(getServerAttentionSnapshot(store).roster?.commodores[0]?.run).toBe("quiet");
+      expect(getServerAttentionSnapshot(store).working).toBe(0);
+
+      // Another quiet 500ms later, turn start fires immediately (0ms) again.
+      await vi.advanceTimersByTimeAsync(500);
+      currentRun = "working";
+      conn.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "run", commodoreId: "comm-1", run: { phase: "running" } }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rosterCount()).toBe(4);
+      expect(getServerAttentionSnapshot(store).roster?.commodores[0]?.run).toBe("working");
+
+      stop();
+    } finally {
+      store.dispose();
+      storage.dispose();
+      vi.useRealTimers();
+    }
+  });
 });

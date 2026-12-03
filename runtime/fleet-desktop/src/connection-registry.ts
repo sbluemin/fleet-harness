@@ -29,6 +29,8 @@ const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/gu;
 /** 문서(렌더러)에 노출할 수 있는 유일한 연결 표현. 비밀·주소·지문 없음. */
 export interface ConnectionProjection {
   readonly id: string;
+  /** 집 Console 통합 사이드바(`unifiedSidebar`)와 공유하는 안정 기계 id(집 `"home"`, 원격 `knownHostId`, 관리 WSL `managedKey`, 그 외 `id`). */
+  readonly machineId: string;
   readonly kind: "home" | "remote";
   readonly label: string;
   readonly closed: boolean;
@@ -470,9 +472,17 @@ function toRegistered(entry: InternalEntry): RegisteredConnection {
   };
 }
 
+function resolveMachineId(entry: InternalEntry): string {
+  if (entry.kind === "home") return HOME_CONNECTION_ID;
+  if (entry.knownHostId) return entry.knownHostId;
+  if (entry.managedKey) return entry.managedKey;
+  return entry.id;
+}
+
 function toProjection(entry: InternalEntry): ConnectionProjection {
   return {
     id: entry.id,
+    machineId: resolveMachineId(entry),
     kind: entry.kind,
     label: entry.label,
     closed: entry.closed,

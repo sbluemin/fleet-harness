@@ -1311,6 +1311,7 @@ export const createConnection: CreateConnection = (
 
   return {
     id: options.id,
+    ...(options.machineId !== undefined ? { machineId: options.machineId } : {}),
     kind: options.kind,
     label: options.label,
     detail: options.detail,

@@ -16,6 +16,8 @@ import { useViewMode } from "../../../core/client/src/integration/view-mode-stor
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory, runAfterOverlayRelease } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { refreshServerAttentionRoster } from "../../../core/client/src/runtime/server-attention.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { openTheaterInbox } from "../../workspace/client/theater-inbox/store.js";
 import { openCommodoreConversation } from "./commodore-conversation.js";
@@ -58,6 +60,11 @@ export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => voi
   const [targetId, setTargetId] = useState<string>(UNIFIED_SIDEBAR_HOME);
   const unified = useUnifiedSidebar();
   const consoles = useConsoleSections();
+  const activeServer = useOptionalActiveServerStore();
+  const slots = useOptionalScreenSlots();
+  const standingOnOther = activeServer !== null && slots?.connections.home !== null && slots !== null
+    ? activeServer.id !== slots.connections.home.id
+    : consoles.active?.home === false;
   // 페어링된 다른 머신이 있을 때만 맨 위에 「만들 머신」이 선다. 없으면 아래 기존 흐름과 완전히 같다.
   const otherMachines = unified.active ? unified.machines.filter((machine) => !machine.home) : [];
   const blockedReason = (consoleId: string): UnifiedCreateReason | null => {
@@ -112,7 +119,7 @@ export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => voi
     setCreateReason(null);
     // 다른 머신 — 창을 넘기지 않고 셸에 만든다. 고른 아바타도 함께 보낸다.
     // 집을 골랐어도 지금 다른 머신 콘솔에 서 있으면 셸에 만든다. 집에 서 있을 때의 집 만들기는 아래 기존 흐름 그대로다.
-    if (otherMachines.length > 0 && (targetId !== UNIFIED_SIDEBAR_HOME || consoles.active?.home === false)) {
+    if (otherMachines.length > 0 && (targetId !== UNIFIED_SIDEBAR_HOME || standingOnOther)) {
       if (blockedReason(targetId) !== null) { setBusy(false); return; }
       try {
         const result = await unified.createCommodore({ consoleId: targetId, alias, look: { base, tone } });
@@ -144,6 +151,7 @@ export function CommodoreCreateDialog({ onClose }: { readonly onClose: () => voi
       if (originServer !== null && getActiveServer() !== originServer) return;
       if (!saved) { setFailed(true); return; }
       await refreshCommodoreList(originServer);
+      if (originServer !== null) refreshServerAttentionRoster(originServer);
       if (originServer !== null && getActiveServer() !== originServer) return;
       // 시트의 history 항목을 먼저 걷고 나서 이동한다 — 걷기 전에 이동하면 새 위치가 걷히는 항목에 쓰여 사라진다.
       const id = historyRef.current;

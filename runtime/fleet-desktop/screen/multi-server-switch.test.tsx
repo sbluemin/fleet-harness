@@ -209,12 +209,18 @@ function createMultiServerFetchHarness(initialServers: Record<string, Partial<Se
   };
 }
 
-function findServerSection(root: HTMLElement, label: string): HTMLElement | null {
-  for (const section of root.querySelectorAll<HTMLElement>("[data-server-section]")) {
-    if (section.querySelector(".side-console-name b")?.textContent?.trim() === label) {
-      return section;
+function findServerNotice(root: HTMLElement, label: string): HTMLElement | null {
+  for (const notice of root.querySelectorAll<HTMLElement>(".unified-machine-notice")) {
+    if (notice.querySelector("b")?.textContent?.trim() === label) {
+      return notice;
     }
   }
+  return null;
+}
+
+function findActiveSidebar(root: HTMLElement, label: string): HTMLElement | null {
+  const aside = root.querySelector<HTMLElement>("aside.objective-records-side-bar[data-active-server-label]");
+  if (aside?.dataset.activeServerLabel === label) return aside;
   return null;
 }
 
@@ -228,25 +234,24 @@ function findStoppedSwitchBtn(root: HTMLElement, label: string): HTMLButtonEleme
 }
 
 function getServerStatus(root: HTMLElement, label: string): string | null {
-  const section = findServerSection(root, label);
-  if (section) {
-    return section.dataset.status ?? section.querySelector<HTMLElement>(".side-console-head")?.dataset.status ?? null;
+  const notice = findServerNotice(root, label);
+  if (notice) {
+    return notice.dataset.connectionStatus ?? null;
+  }
+  const activeSidebar = findActiveSidebar(root, label);
+  if (activeSidebar) {
+    return activeSidebar.dataset.activeServerStatus ?? null;
   }
   return findStoppedSwitchBtn(root, label)?.dataset.status ?? null;
 }
 
 function isServerActive(root: HTMLElement, label: string): boolean {
-  const section = findServerSection(root, label);
-  if (!section) return false;
-  return (
-    section.classList.contains("is-active-server")
-    && section.querySelector<HTMLButtonElement>(".side-console-toggle")?.getAttribute("aria-current") === "true"
-  );
+  return findActiveSidebar(root, label) !== null;
 }
 
 function clickServerSwitch(root: HTMLElement, label: string): void {
-  const section = findServerSection(root, label);
-  const btn = section?.querySelector<HTMLButtonElement>("[data-server-switch]")
+  const notice = findServerNotice(root, label);
+  const btn = notice?.querySelector<HTMLButtonElement>("[data-server-switch]")
     ?? findStoppedSwitchBtn(root, label);
   expect(btn, `Server switch button for "${label}" should be present`).not.toBeNull();
   btn!.click();
@@ -319,27 +324,28 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     let screen!: ReturnType<typeof mountScreen>;
     try {
       await act(async () => { screen = mountScreen(rootEl, desktop.slots); });
-      await waitUntil(() => !!findServerSection(rootEl, "Ubuntu"));
+      await waitUntil(() => !!findServerNotice(rootEl, "Ubuntu"));
       await act(async () => {
         await fake.bridge.shell.managedWslAdd({ distro: "Ubuntu" });
         clickServerSwitch(rootEl, "Ubuntu");
         await flush();
       });
-      const section = findServerSection(rootEl, "Ubuntu")!;
-      const more = section.querySelector<HTMLButtonElement>("[aria-haspopup=menu]")!;
-      await act(async () => { more.click(); });
-      const items = () => [...document.querySelectorAll<HTMLButtonElement>(".side-server-menu [role=menuitem]")];
+      expect(isServerActive(rootEl, "Ubuntu")).toBe(true);
+      expect(rootEl.querySelector("[data-server-section]")).toBeNull();
+      const notice = () => findServerNotice(rootEl, "Ubuntu")!;
+      const items = () => [...notice().querySelectorAll<HTMLButtonElement>(".unified-machine-notice-actions button")];
       const actions = () => items().map(button => button.textContent?.trim());
-      expect.soft(section.querySelector(".side-console-status")?.textContent?.toLowerCase()).toBe("stopped");
-      expect.soft(section.querySelector(".side-bar-starter-primary")).toBeNull();
+      expect.soft(notice().dataset.lifecycle).toBe("stopped");
+      expect.soft(notice().querySelector("p")?.textContent?.toLowerCase()).toContain("stopped");
+      expect.soft(rootEl.querySelector(".side-bar-starter-primary")).toBeNull();
       expect.soft(actions()).not.toContain("Restart");
       expect.soft(actions()).not.toContain("Stop");
       expect(actions()).toContain("Start");
       await act(async () => { items().find(button => button.textContent === "Start")!.click(); });
       expect(fake.calls).toContainEqual(expect.objectContaining({ action: "shell.managedRun", args: { target: id, action: "start" } }));
       // Running management state, same unavailable transport: no longer stopped.
-      expect(section.querySelector(".side-console-status")?.textContent?.toLowerCase()).not.toBe("stopped");
-      await act(async () => { more.click(); });
+      expect(notice().dataset.lifecycle).not.toBe("stopped");
+      expect(notice().querySelector("p")?.textContent?.toLowerCase()).not.toContain("stopped");
       expect(actions()).toEqual(expect.arrayContaining(["Restart", "Stop"]));
       expect(actions()).not.toContain("Start");
     } finally {
@@ -536,8 +542,8 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       });
       expect(isServerActive(rootEl, "Home Mac")).toBe(true);
 
-      const reconnectBtn = findServerSection(rootEl, "Closed Server")!
-        .querySelector<HTMLButtonElement>(".side-console-enter:not([data-server-switch])")!;
+      const reconnectBtn = findServerNotice(rootEl, "Closed Server")!
+        .querySelector<HTMLButtonElement>('[data-server-action="reconnect"]')!;
       expect(reconnectBtn).not.toBeNull();
       await act(async () => {
         reconnectBtn.click();
@@ -549,7 +555,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       // Unauthorized server exposes its re-pair action in the sidebar; re-pairing via manage.add (same id)
       // preserves ServerConnection identity and recovers to open without disturbing home.
       expect(
-        findServerSection(rootEl, "Revoked Server")!.querySelector<HTMLButtonElement>(".side-console-enter:not([data-server-switch])"),
+        findServerNotice(rootEl, "Revoked Server")!.querySelector<HTMLButtonElement>('[data-server-action="repair"]'),
       ).not.toBeNull();
       const unauthConnBefore = slotsHandle.slots.connections.all.get().find((c) => c.id === "remote-unauth")!;
       unauthPaired = true;
@@ -635,15 +641,15 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         await slotsHandle.slots.connections.manage!.forget("remote-old");
         await flush(20);
       });
-      expect(findServerSection(rootEl, "Upgraded Studio")).toBeNull();
+      expect(findServerNotice(rootEl, "Upgraded Studio")).toBeNull();
       expect(fake.canceledRelayIds).toContain(oldSseHandle.relayId);
       expect(slotsHandle.slots.shell.storage!.get("c:remote-old:pane")).toBeNull();
       expect(slotsHandle.slots.shell.storage!.get("fleet-console.theme-hint")).toBe("dark");
       expect(slotsHandle.slots.connections.all.get().find((c) => c.id === "home")).toBe(homeConnBefore);
       expect(homeConnBefore.status.get()).toBe("open");
-      // With only 1 server left, the sidebar exits multi-server section mode (`hasMultiServer === false`)
-      // (`runtime/fleet-screen/features/workspace/client/sidebar/objective-records-side-bar.tsx:955`).
+      // Unified Desktop sidebar never renders server headers and drops the forgotten server's notice.
       expect(rootEl.querySelector("[data-server-section]")).toBeNull();
+      expect(rootEl.querySelector('.unified-machine-notice[data-server-id="remote-old"]')).toBeNull();
     } finally {
       await act(async () => {
         screenHandle.unmount();

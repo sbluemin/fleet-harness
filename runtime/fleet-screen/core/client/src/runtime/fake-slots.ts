@@ -200,6 +200,7 @@ export interface FakeOpenedSocket extends OpenedSocket {
 
 export interface FakeServerConnectionOptions {
   readonly id?: string;
+  readonly machineId?: string;
   readonly kind?: "home" | "remote";
   readonly label?: string;
   readonly detail?: string | null;
@@ -281,6 +282,7 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
 
   return {
     id,
+    ...(options.machineId !== undefined ? { machineId: options.machineId } : {}),
     kind,
     label,
     detail,
