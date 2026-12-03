@@ -252,22 +252,38 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
       log: (msg) => logs.push(msg),
     });
 
-    // SPA routes on registered mainFrame are authorized by frame identity, not pathname allowlist.
+    // SPA routes on registered mainFrame are authorized; non-document app paths (/s/, /chrome-frames/, /popup.html) are rejected.
     const appDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/objectives`);
+    const relayPathDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/evil.html`);
+    const chromeFramesDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/chrome-frames/conn-1/s1?tabId=t1&ticket=a`);
+    const popupSlotDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`);
+    const detachedWrongPathDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
     const otherDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
     const wrongOriginDoc = createFakeWebContents("https://evil.example/index.html", "https://evil.example");
     const subframe: BridgeSenderFrame = { url: `${DESKTOP_APP_ORIGIN}/index.html`, origin: DESKTOP_APP_ORIGIN, send: vi.fn() };
 
     bridge.attach(appDoc.contents, { role: "main" });
+    bridge.attach(relayPathDoc.contents, { role: "main" });
+    bridge.attach(chromeFramesDoc.contents, { role: "main" });
+    bridge.attach(popupSlotDoc.contents, { role: "main" });
+    bridge.attach(detachedWrongPathDoc.contents, { role: "detached", surface: { connectionId: "conn-1", surfaceId: "s1" } });
     bridge.attach(wrongOriginDoc.contents, { role: "main" });
 
     // Valid SPA route succeeds
     expect(ipc.sendSyncBootstrap(appDoc.contents, appDoc.mainFrame)).toEqual(makeStubBootstrap());
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.signalReady", {})).resolves.toEqual({ ok: true });
 
-    // 1. Unregistered contents & subframe rejected
+    // 1. Unregistered contents, subframe, and non-app-document paths (/s/, /chrome-frames/, /popup.html, role mismatch) rejected
     expect(ipc.sendSyncBootstrap(otherDoc.contents, otherDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(relayPathDoc.contents, relayPathDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(chromeFramesDoc.contents, chromeFramesDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(popupSlotDoc.contents, popupSlotDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(detachedWrongPathDoc.contents, detachedWrongPathDoc.mainFrame)).toBeNull();
     await expect(ipc.invokeCall(otherDoc.contents, otherDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(relayPathDoc.contents, relayPathDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chromeFramesDoc.contents, chromeFramesDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(popupSlotDoc.contents, popupSlotDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(detachedWrongPathDoc.contents, detachedWrongPathDoc.mainFrame, "shell.windowClose", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(appDoc.contents, subframe, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
 
     // 2. Non-app origin rejected
@@ -296,11 +312,14 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
     clockMs += 1000;
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).resolves.toEqual({ ok: true });
 
-    // Push events only reach live mainFrame with exact fleet-desktop://app origin
+    // Push events only reach live mainFrame on an authorized app document path (never /s/ or wrong origin)
     bridge.emit("shell.windowStateChanged", { fullscreen: true, maximized: false, focused: true });
     expect(appDoc.sent).toEqual([
       { channel: BRIDGE_EVENT_CHANNEL, payload: { topic: "shell.windowStateChanged", payload: { fullscreen: true, maximized: false, focused: true } } },
     ]);
+    expect(relayPathDoc.sent).toEqual([]);
+    expect(chromeFramesDoc.sent).toEqual([]);
+    expect(popupSlotDoc.sent).toEqual([]);
     expect(wrongOriginDoc.sent).toEqual([]);
 
     bridge.dispose();

@@ -241,7 +241,7 @@ describe("main-process RemoteFrameHub (ticket-bound app-scheme binary frame stre
     expect(response.headers.get("content-type")).toBe(REMOTE_FRAME_STREAM_CONTENT_TYPE);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'");
+    expect(response.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
     expect(response.headers.get(CHROME_FRAME_TAB_HEADER)).toBe("tab-1");
     expect(hub.stats().activeStreams).toBe(1);
 

@@ -1,7 +1,7 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 import type { BaseWindow, BaseWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
-import { isAllowedDesktopScreenUrl, isDesktopAppOrigin } from "./app-scheme.js";
+import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
 import { createDesktopShellWindow, createDesktopViewStack, type DesktopShellWindow } from "./shell-window.js";
 import { DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from "./window-state.js";
@@ -141,7 +141,20 @@ export function applyOwnScreenWindowPolicy(
   options: OwnScreenWindowPolicyOptions = {},
 ): void {
   contents.on("will-navigate", (event, url) => {
-    if (!isAllowedDesktopScreenUrl(url)) {
+    if (!isAllowedDesktopDocumentUrl(url)) {
+      event.preventDefault();
+    }
+  });
+  contents.on("will-frame-navigate", (details) => {
+    if (!details.isMainFrame || !isAllowedDesktopDocumentUrl(details.url)) {
+      details.preventDefault();
+    }
+  });
+  contents.on("will-redirect", (event, url, _isInPlace, isMainFrame) => {
+    const mainFrame = typeof isMainFrame === "boolean"
+      ? isMainFrame
+      : (event as { readonly isMainFrame?: boolean }).isMainFrame !== false;
+    if (!mainFrame || !isAllowedDesktopDocumentUrl(url)) {
       event.preventDefault();
     }
   });
@@ -152,12 +165,12 @@ export function applyOwnScreenWindowPolicy(
   });
 
   const permitsClipboardWrite = (permission: string, requestingUrl: string): boolean =>
-    permission === "clipboard-sanitized-write" && isDesktopAppOrigin(requestingUrl);
+    permission === "clipboard-sanitized-write" && isAllowedDesktopDocumentUrl(requestingUrl);
   const permitsLocalFonts = (permission: string, requestingUrl: string): boolean =>
-    permission === "local-fonts" && isDesktopAppOrigin(requestingUrl);
+    permission === "local-fonts" && isAllowedDesktopDocumentUrl(requestingUrl);
   const permitsDisplayCapture = (permission: string, requestingUrl: string): boolean =>
     permission === "display-capture"
-    && isDesktopAppOrigin(requestingUrl)
+    && isAllowedDesktopDocumentUrl(requestingUrl, "main")
     && options.isCaptureReservationActive?.() === true;
 
   const reportedDenials = new Set<string>();

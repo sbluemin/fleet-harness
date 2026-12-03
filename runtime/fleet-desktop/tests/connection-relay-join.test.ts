@@ -31,6 +31,7 @@ import {
 import {
   RELAY_ERROR_HEADER,
   RELAY_REQUEST_ID_HEADER,
+  RELAY_RESPONSE_CSP,
   RelayPinMismatchError,
   createConnectionRelay,
   type HomeRelayLifecycleEvent,
@@ -560,19 +561,46 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
         auth: req.headers.authorization,
       });
       if (req.url === "/api/v1/spoof") {
-        // Malicious upstream tries to forge X-Fleet-Relay-Error and leak Set-Cookie.
+        // Malicious upstream tries to forge X-Fleet-Relay-Error, weaken CSP, escalate headers, and leak Set-Cookie.
         res.writeHead(200, {
           "Content-Type": "application/json",
           "X-Fleet-Relay-Error": "pairing-needed",
+          "Content-Security-Policy": "script-src 'unsafe-inline' *",
+          "Content-Security-Policy-Report-Only": "default-src *",
+          "X-Content-Type-Options": "invalid",
+          "Service-Worker-Allowed": "/",
+          "Clear-Site-Data": '"storage"',
+          Refresh: "0; url=/index.html",
+          Link: '</assets/app.js>; rel=preload; as=script',
           "Set-Cookie": `fleet_console_session_${serverA.port}=sess-from-a; HttpOnly; Secure`,
         });
         res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === "/api/v1/image.png") {
+        res.writeHead(200, {
+          "Content-Type": "image/png",
+          "Content-Security-Policy": "default-src *",
+        });
+        res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        return;
+      }
+      if (req.url === "/api/v1/download") {
+        res.writeHead(200, {
+          "Content-Type": "application/octet-stream",
+          "Content-Disposition": 'attachment; filename="report.bin"',
+          "Content-Security-Policy": "default-src *",
+        });
+        res.end(Buffer.from("bin-payload"));
         return;
       }
       if (req.url === "/api/v1/reclaim-me") {
         res.writeHead(401, {
           "Content-Type": "application/json",
           "X-Fleet-Relay-Error": "unreachable",
+          "Content-Security-Policy": "script-src *",
+          "Service-Worker-Allowed": "/",
+          Refresh: "0; url=/s/evil",
         });
         res.end(JSON.stringify({ error: "unauthorized", reason: "operator_future_reason" }));
         return;
@@ -689,7 +717,7 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       },
     ]);
 
-    // 5. Upstream spoofed X-Fleet-Relay-Error and Set-Cookie are stripped; server Origin sent, X-Fleet-Relay-Request-Id stripped
+    // 5. Upstream spoofed X-Fleet-Relay-Error, Set-Cookie, CSP, and privilege-escalating headers are stripped/overwritten
     const spoofRes = await appHandler(
       new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/spoof`, {
         headers: { [RELAY_REQUEST_ID_HEADER]: "req-spoof-1", Origin: DESKTOP_APP_ORIGIN, Authorization: "Bearer forged" },
@@ -698,16 +726,49 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     expect(spoofRes.status).toBe(200);
     expect(spoofRes.headers.get(RELAY_ERROR_HEADER)).toBeNull();
     expect(spoofRes.headers.get("set-cookie")).toBeNull();
+    expect(spoofRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(spoofRes.headers.get("content-security-policy-report-only")).toBeNull();
+    expect(spoofRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(spoofRes.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(spoofRes.headers.get("service-worker-allowed")).toBeNull();
+    expect(spoofRes.headers.get("clear-site-data")).toBeNull();
+    expect(spoofRes.headers.get("refresh")).toBeNull();
+    expect(spoofRes.headers.get("link")).toBeNull();
+    expect(spoofRes.headers.get("content-type")).toBe("application/json");
     expect(observedA[0]).toMatchObject({
       url: "/api/v1/spoof",
       origin: serverA.origin,
       relayHeader: undefined,
       auth: undefined,
     });
+    // Sandbox CSP + nosniff preserve image & attachment download responses, while forbidden Sec-Fetch-Dest is rejected
+    const imgRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/image.png`, { headers: { "Sec-Fetch-Dest": "image" } }),
+    );
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.headers.get("content-type")).toBe("image/png");
+    expect(imgRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(imgRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(Buffer.from(await imgRes.arrayBuffer())).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const dlRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/download`));
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get("content-disposition")).toBe('attachment; filename="report.bin"');
+    expect(dlRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(await dlRes.text()).toBe("bin-payload");
+
+    for (const badDest of ["document", "iframe", "script", "worker", "object", "style"]) {
+      const blocked = await appHandler(
+        new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`, { headers: { "Sec-Fetch-Dest": badDest } }),
+      );
+      expect(blocked.status, `Sec-Fetch-Dest=${badDest}`).toBe(403);
+      expect(blocked.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    }
+
     // Absorbed Set-Cookie is sent on the next request to serverA
     const nextRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
     expect(nextRes.status).toBe(200);
-    expect(observedA[1]?.cookie).toContain(`fleet_console_session_${serverA.port}=sess-from-a`);
+    expect(observedA.at(-1)?.cookie).toContain(`fleet_console_session_${serverA.port}=sess-from-a`);
 
     // 6. Sibling port on 127.0.0.1 with different cert (serverB) works independently with zero cert-cache collision
     expect(unapproved.id).toBe(connB.id);
@@ -734,10 +795,14 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     const stillOkA = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
     expect(stillOkA.status).toBe(200);
 
-    // 8. 401 with ANY non-empty reason (even unknown future reason) strips spoof header, persists closed=true, and blocks subsequent calls with 0 hits
+    // 8. 401 with ANY non-empty reason (even unknown future reason) strips spoof/CSP/escalation headers, persists closed=true, and blocks subsequent calls with 0 hits
     const reclaimRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/reclaim-me`));
     expect(reclaimRes.status).toBe(401);
     expect(reclaimRes.headers.get(RELAY_ERROR_HEADER)).toBeNull();
+    expect(reclaimRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(reclaimRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(reclaimRes.headers.get("service-worker-allowed")).toBeNull();
+    expect(reclaimRes.headers.get("refresh")).toBeNull();
     expect(await reclaimRes.json()).toEqual({ error: "unauthorized", reason: "operator_future_reason" });
     expect(registry.get(connA.id)?.closed).toBe(true);
 
@@ -745,6 +810,8 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     const blockedClosed = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
     expect(blockedClosed.status).toBe(502);
     expect(blockedClosed.headers.get(RELAY_ERROR_HEADER)).toBe("closed");
+    expect(blockedClosed.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(blockedClosed.headers.get("x-content-type-options")).toBe("nosniff");
     expect(observedA.length).toBe(hitsAfterClose);
   });
 
@@ -780,6 +847,9 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       }),
     );
     expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(response.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     const reader = response.body!.getReader();
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toContain("data: one");
