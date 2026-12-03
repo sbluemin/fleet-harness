@@ -65,6 +65,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/browser/client/browser-surface.ts", category: "per-server", owner: "feature-b", retainKey: "browser-surface" },
   { path: "features/commodore/client/commodore-inbox-section.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:drafts" },
   { path: "features/commodore/client/commodore-list.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:list" },
+  { path: "features/commodore/client/commodore-plugins.tsx", category: "per-server", owner: "feature-b", retainKey: "commodore:plugins-catalog" },
   { path: "features/commodore/client/commodore-state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:state" },
   { path: "features/commodore/client/taskforce/state.ts", category: "per-server", owner: "feature-b", retainKey: "commodore:taskforces" },
   { path: "features/settings/client/execution-settings.ts", category: "per-server", owner: "feature-b", retainKey: "settings:execution" },
