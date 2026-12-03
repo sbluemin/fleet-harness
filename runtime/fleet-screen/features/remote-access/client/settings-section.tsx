@@ -6,9 +6,10 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { renderMessage, useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
-import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalServerStores, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalServerStores, useOptionalSlotValue, useSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { serverStatusMessageKey } from "../../../core/client/src/runtime/server-navigation.js";
 import { resolveServerMark, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import type { ConnectionStatus } from "../../../slots/index.js";
 import { AddHostDialog } from "./add-host-dialog.js";
 import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, buildRemoteEndpointPresentation, generateRemoteAutoPort, isCommittableRemotePortDraft, isValidRemoteAdvertisedHost, isValidRemoteListenAddress, isWarnableLocalPort, remoteAccessStateEquals, remoteEndpointImpact, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessPort, type RemoteAccessState, type RemoteAccessStatus, type RemoteEndpointRequirement, type RemoteForwardRule } from "./contracts.js";
 import { PairDeviceDialog } from "./pair-device-dialog.js";
@@ -29,6 +30,24 @@ const ROTATE_ARM_TIMEOUT_MS = 5_000;
 /** README와 같은 최신 Desktop 아티팩트 진입점 — bare /releases가 아니라 latest로 바로 보낸다. */
 const FLEET_DESKTOP_RELEASES_URL = "https://github.com/sbluemin/fleet-harness/releases/latest";
 const EMPTY_PORT_DRAFTS: PortDrafts = { listenPort: null, advertisedPort: null };
+const EMPTY_MANAGED_TARGETS: readonly string[] = [];
+
+/** "다른 Console에 접속" 목록에는 이 기기(home)와 로컬 관리 콘솔(WSL 등)을 뺀 원격 콘솔만 담는다. */
+function useRemoteHostStores(): readonly ServerStore[] {
+  const runtime = useOptionalScreenRuntime();
+  const serverStores = useOptionalServerStores();
+  const managedTargets = useOptionalSlotValue(runtime?.slots.shell.managed?.targets ?? null, EMPTY_MANAGED_TARGETS);
+  return serverStores.filter((store) => store.connection.kind !== "home" && !managedTargets.includes(store.id));
+}
+
+function remoteHostStatusKey(status: ConnectionStatus): CoreMessageKey {
+  switch (status) {
+    case "open": return "settings.remote.hosts.reachable";
+    case "reconnecting": return "settings.remote.hosts.unreachable";
+    case "connecting": return "settings.remote.hosts.checking";
+    default: return serverStatusMessageKey(status);
+  }
+}
 
 export function RemoteAccessSection({ remote, saving }: { readonly remote: RemoteAccessState; readonly saving: boolean }) {
   // 폰은 SDK 설정 키트로 읽는다: 토글 행 + 「세부 설정」 하위 화면 행(요약 줄이 수신 상태, 화면은 아래 데스크톱 섹션 그대로).
@@ -55,6 +74,7 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
   const t = useT();
   const runtime = useOptionalScreenRuntime();
   const serverStores = useOptionalServerStores();
+  const remoteStores = useRemoteHostStores();
   const useSlotServers = runtime !== null && (runtime.slots.connections.manage !== null || serverStores.length > 1);
   const hosts = useRemoteHosts();
   const { status, refresh } = useRemoteAccessStatus(remote);
@@ -166,8 +186,8 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
             onClick={() => setSubTab("connect")}
           >
             <span>{t("settings.remote.tab.connect")}</span>
-            {(useSlotServers ? serverStores.length : hosts.length) > 0 ? (
-              <span className="remote-subtab-count">{useSlotServers ? serverStores.length : hosts.length}</span>
+            {(useSlotServers ? remoteStores.length : hosts.length) > 0 ? (
+              <span className="remote-subtab-count">{useSlotServers ? remoteStores.length : hosts.length}</span>
             ) : null}
           </button>
         </div>
@@ -273,6 +293,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
   const t = useT();
   const runtime = useOptionalScreenRuntime();
   const serverStores = useOptionalServerStores();
+  const remoteStores = useRemoteHostStores();
   const activeStore = useOptionalActiveServerStore();
   const manage = runtime?.slots.connections.manage ?? null;
   const useSlotServers = runtime !== null && (manage !== null || serverStores.length > 1);
@@ -316,11 +337,11 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
 
       <div className="remote-card">
         {useSlotServers ? (
-          serverStores.length === 0 ? (
+          remoteStores.length === 0 ? (
             <p className="remote-hosts-empty">{t("settings.remote.hosts.empty")}</p>
           ) : (
             <ul className="remote-hosts">
-              {serverStores.map((store) => (
+              {remoteStores.map((store) => (
                 <ManagedServerHostRow key={store.id} store={store} isActive={activeStore?.id === store.id} />
               ))}
             </ul>
@@ -363,7 +384,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
     setDraft(label);
   }, [label]);
 
-  const statusText = t(serverStatusMessageKey(status));
+  const statusText = t(remoteHostStatusKey(status));
   const detailParts = [
     ...(detail ? [detail] : []),
     statusText,
@@ -372,6 +393,7 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
   const canRename = manage !== null;
   const canForget = manage !== null && store.connection.kind !== "home";
   const needsReopen = status === "closed" || status === "incompatible";
+  const openDisabled = busy || status === "reconnecting" || status === "connecting";
 
   return (
     <li className="remote-host is-slot-server" data-server-id={store.id} data-status={status}>
@@ -405,13 +427,13 @@ function ManagedServerHostRow({ store, isActive }: { readonly store: ServerStore
         <button
           type="button"
           className="remote-host-open"
-          disabled={busy}
+          disabled={openDisabled}
           onClick={() => {
             if (needsReopen) store.connection.reopen();
             runtime?.servers.select(store.id);
           }}
         >
-          {needsReopen ? t("screen.servers.reconnect") : t("screen.servers.switchHere")}
+          {needsReopen ? t("screen.servers.reconnect") : t("settings.remote.hosts.open")}
         </button>
       )}
       {canForget ? (
