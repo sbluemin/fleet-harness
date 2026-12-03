@@ -4,7 +4,7 @@ import { uploadComposerAttachment, discardComposerAttachment } from "../../execu
 import { createConversationStream } from "../../execution/shared/conversation/stream.js";
 import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 import type { AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
@@ -18,7 +18,7 @@ import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreTranscr
 import type { CommodoreCliStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { post } from "./request.js";
 import { publishCommodoreLifecycle, wasCommodoreRemoved } from "./commodore-delete-events.js";
-import { readCommodoreList, refreshCommodoreList, subscribeCommodoreList } from "./commodore-list.js";
+import { readCommodoreList, refreshCommodoreList, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
 import { clampCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 import type { getT } from "./i18n/index.js";
 export { askObjectiveTitle } from "../shared/contracts/client-helpers.js";
@@ -89,6 +89,10 @@ interface CommodoreStateBucket {
   /** 소유 UUID → 그 사령관의 화면 상태. */
   readonly theaters: Map<string, TheaterCommodore>;
   readonly loading: Map<string, Promise<void>>;
+  /** 비행 중 force(사건·재연결) 요청을 겹쳐 쏘지 않고 끝난 뒤 1회만 다시 읽기 위한 대기 집합. */
+  readonly reloadPending: Set<string>;
+  /** 같은 전환 세대 안에서 이미 시작·완료된 사령관 상태 조회 세대 — 첫 페인트 뒤 재연결 알림의 중복 조회를 막는다. */
+  readonly loadedSwitchEpoch: Map<string, number>;
   readonly loadedTranscriptLru: string[];
   readonly memories: Map<string, CommodoreMemoryView>;
   readonly memoryRequests: Map<string, number>;
@@ -103,6 +107,8 @@ interface CommodoreStateBucket {
   mobileTab: CommodoreMobileTab;
   mobilePanelSequence: number;
   mobilePanelRequest: string | null;
+  reconnectGeneration: number;
+  reconnectedSwitchEpoch: number;
   lastRegisteredIds: string;
   lastNamesKey: string;
   readonly listeners: Set<() => void>;
@@ -113,6 +119,8 @@ function createCommodoreStateBucket(): CommodoreStateBucket {
   return {
     theaters: new Map(),
     loading: new Map(),
+    reloadPending: new Set(),
+    loadedSwitchEpoch: new Map(),
     loadedTranscriptLru: [],
     memories: new Map(),
     memoryRequests: new Map(),
@@ -124,6 +132,8 @@ function createCommodoreStateBucket(): CommodoreStateBucket {
     mobileTab: "sessions",
     mobilePanelSequence: 0,
     mobilePanelRequest: null,
+    reconnectGeneration: 0,
+    reconnectedSwitchEpoch: -1,
     lastRegisteredIds: "",
     lastNamesKey: "",
     listeners: new Set(),
@@ -134,12 +144,16 @@ function createCommodoreStateBucket(): CommodoreStateBucket {
 function clearBucketData(bucket: CommodoreStateBucket): void {
   bucket.theaters.clear();
   bucket.loading.clear();
+  bucket.reloadPending.clear();
+  bucket.loadedSwitchEpoch.clear();
   bucket.memories.clear();
   bucket.memoryRequests.clear();
   bucket.openAskMemo.clear();
   bucket.loadedTranscriptLru.length = 0;
   bucket.peekCommodore = null;
   bucket.mobilePanelRequest = null;
+  bucket.reconnectGeneration += 1;
+  bucket.reconnectedSwitchEpoch = -1;
   bucket.lastRegisteredIds = "";
   bucket.lastNamesKey = "";
 }
@@ -170,6 +184,7 @@ const buckets = createServerBucket<CommodoreStateBucket>({
 });
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
+let stateSwitchEpoch = 0;
 
 function ensureConsoleSwitchWatcher(): void {
   if (consoleWatcherInstalled) return;
@@ -390,6 +405,9 @@ interface TaggedCommodoreEvent {
 export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
   installed = ctx;
   syncActiveServerBucketMetadata(true);
+  const offSwitch = subscribeActiveServer((_store, reason) => {
+    if (reason === "switch") stateSwitchEpoch += 1;
+  }, { immediate: false });
   const offConsole = subscribeCommodoreList(() => {
     const { bucket, server } = resolveBucket();
     if (bucket.disposed) return;
@@ -435,7 +453,12 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       return;
     }
     if (!current?.view) {
-      if (canFetchForServer(server)) void loadCommodore(commodoreId, true);
+      // 첫 `POST /commodore/state`에 실은 `language`를 서버가 응답 직전 `state(change:"language")`로 브로드캐스트한다.
+      // 같은 비행이 이미 진행 중이면 그 응답에 이미 최신 언어가 실려 오므로 force 재요청을 예약하지 않고 합류만 한다.
+      if (canFetchForServer(server)) {
+        const forceReload = !(event.op === "state" && event.change === "language" && bucket.loading.has(commodoreId));
+        void loadCommodore(commodoreId, forceReload);
+      }
       return;
     }
     if (event.op === "state") {
@@ -481,16 +504,56 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     if (event.op === "live" && !bucket.theaters.get(event.commodoreId)?.transcriptLoaded) return;
     stream.push({ server, event });
   });
-  // 단절 중의 사건은 다시 오지 않는다 — 읽어 둔 Theater 를 처음부터 다시 읽는다.
+  // 단절 중의 사건은 다시 오지 않는다 — 목록 갱신이 진행 중이면 먼저 끝난 뒤 살아 있는 사령관만 다시 읽는다.
   const offReconnect = ctx.consoleEvents.onReconnect?.(() => {
     stream.flush();
     const { bucket, server } = resolveBucket();
     if (bucket.disposed || !canFetchForServer(server)) return;
+    const gen = ++bucket.reconnectGeneration;
+    const reconnectSwitchEpoch = stateSwitchEpoch;
+    const isFirstReconnectInSwitch = reconnectSwitchEpoch > 0 && bucket.reconnectedSwitchEpoch !== reconnectSwitchEpoch;
+    bucket.reconnectedSwitchEpoch = reconnectSwitchEpoch;
+    const cachedViewIds = new Set<string>();
+    const cachedTranscriptIds = new Set<string>();
     for (const [theaterId, current] of bucket.theaters) {
-      if (current.view) void loadCommodore(theaterId, true);
-      if (current.transcriptLoaded) void loadTranscript(theaterId, { reset: true });
+      if (current.view) cachedViewIds.add(theaterId);
+      if (current.transcriptLoaded) cachedTranscriptIds.add(theaterId);
     }
-    for (const theaterId of bucket.memories.keys()) void loadCommodoreMemory(theaterId);
+    const cachedMemoryIds = new Set<string>(bucket.memories.keys());
+    void waitForInflightCommodoreListRefresh(server).then((listRefreshed) => {
+      if (bucket.disposed || gen !== bucket.reconnectGeneration || !canFetchForServer(server)) return;
+      let liveIds: ReadonlySet<string> | null = null;
+      if (listRefreshed) {
+        liveIds = new Set(readCommodoreList(server).map((row) => row.commodoreId));
+        let pruned = false;
+        for (const theaterId of [...bucket.theaters.keys()]) {
+          if (!liveIds.has(theaterId)) {
+            pruneMissingCommodoreInBucket(bucket, server, theaterId, false);
+            pruned = true;
+          }
+        }
+        for (const theaterId of [...bucket.memories.keys()]) {
+          if (!liveIds.has(theaterId)) {
+            pruneMissingCommodoreInBucket(bucket, server, theaterId, false);
+            pruned = true;
+          }
+        }
+        if (pruned) emitBucket(bucket, server);
+      }
+      for (const theaterId of cachedViewIds) {
+        if (liveIds && !liveIds.has(theaterId)) continue;
+        if (isFirstReconnectInSwitch && bucket.loadedSwitchEpoch.get(theaterId) === reconnectSwitchEpoch) continue;
+        if (bucket.theaters.get(theaterId)?.view) void loadCommodore(theaterId, true);
+      }
+      for (const theaterId of cachedTranscriptIds) {
+        if (liveIds && !liveIds.has(theaterId)) continue;
+        if (bucket.theaters.get(theaterId)?.transcriptLoaded) void loadTranscript(theaterId, { reset: true });
+      }
+      for (const theaterId of cachedMemoryIds) {
+        if (liveIds && !liveIds.has(theaterId)) continue;
+        if (bucket.memories.has(theaterId)) void loadCommodoreMemory(theaterId);
+      }
+    });
   });
   const offExperiments = ctx.experiments.subscribe(() => {
     const { bucket, server } = resolveBucket();
@@ -511,6 +574,7 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
     emitBucket(bucket, server);
   });
   return () => {
+    offSwitch();
     offConsole();
     offEvents();
     stream.dispose();
@@ -536,19 +600,38 @@ export function resetCommodoreState(): void {
   emitBucket(bucket, server);
 }
 
+function isMissingCommodoreError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const status = (error as { readonly status?: unknown }).status;
+  return status === 404 || error.message === "unknown_commodore";
+}
+
+/** 서버별 버킷에서만 사라진 사령관을 정리한다 — 전역 `removed`를 오염시키지 않아 복제 서버의 동일 UUID에 영향이 없다. */
+function pruneMissingCommodoreInBucket(
+  bucket: CommodoreStateBucket,
+  server: ServerStore | null,
+  commodoreId: string,
+  emit = true,
+): void {
+  bucket.theaters.delete(commodoreId);
+  bucket.loading.delete(commodoreId);
+  bucket.reloadPending.delete(commodoreId);
+  bucket.loadedSwitchEpoch.delete(commodoreId);
+  bucket.memories.delete(commodoreId);
+  bucket.memoryRequests.delete(commodoreId);
+  bucket.openAskMemo.delete(commodoreId);
+  removeFromTranscriptLru(bucket, commodoreId);
+  if (bucket.peekCommodore === commodoreId) bucket.peekCommodore = null;
+  if (emit) emitBucket(bucket, server);
+}
+
 function forgetCommodoreInBucket(
   bucket: CommodoreStateBucket,
   server: ServerStore | null,
   commodoreId: string,
   theaterIds: readonly string[] = [],
 ): void {
-  bucket.theaters.delete(commodoreId);
-  bucket.loading.delete(commodoreId);
-  bucket.memories.delete(commodoreId);
-  bucket.memoryRequests.delete(commodoreId);
-  bucket.openAskMemo.delete(commodoreId);
-  removeFromTranscriptLru(bucket, commodoreId);
-  if (bucket.peekCommodore === commodoreId) bucket.peekCommodore = null;
+  pruneMissingCommodoreInBucket(bucket, server, commodoreId, false);
   if (!wasCommodoreRemoved(commodoreId)) publishCommodoreLifecycle({ op: "removed", commodoreId, theaterIds });
   emitBucket(bucket, server);
 }
@@ -569,12 +652,41 @@ export function loadCommodore(commodoreId: string, force = false): Promise<void>
   if (!canFetchForServer(server)) return Promise.resolve();
   if (!force && bucket.theaters.get(commodoreId)?.view) return Promise.resolve();
   const inflight = bucket.loading.get(commodoreId);
-  if (inflight && !force) return inflight;
-  const request = post<CommodoreStateView>(client, "/commodore/state", withBucketLanguage(bucket, { commodoreId }))
-    .then((view) => { setTheaterInBucket(bucket, server, commodoreId, { view }); })
-    .catch(() => undefined)
-    .finally(() => { if (bucket.loading.get(commodoreId) === request) bucket.loading.delete(commodoreId); });
+  if (inflight) {
+    // 비행 중 force(사건·재연결)가 여럿 와도 겹쳐 쏘지 않고 끝난 뒤 1회만 다시 읽는다.
+    if (force) bucket.reloadPending.add(commodoreId);
+    return inflight;
+  }
+  let resolveFlight!: () => void;
+  const request = new Promise<void>((resolve) => { resolveFlight = resolve; });
+  // 동기/즉시 브로드캐스트 메아리(`change:"language"`)가 HTTP 호출 도중에 들어와도 비행 중임을 즉시 알 수 있게 먼저 등록한다.
   bucket.loading.set(commodoreId, request);
+  void (async (): Promise<void> => {
+    let nextForce = force;
+    for (;;) {
+      bucket.reloadPending.delete(commodoreId);
+      if (bucket.disposed || wasCommodoreRemoved(commodoreId) || !bucket.enabledSnapshot || !canFetchForServer(server)) return;
+      if (!nextForce && bucket.theaters.get(commodoreId)?.view) return;
+      try {
+        const startedSwitchEpoch = stateSwitchEpoch;
+        const view = await post<CommodoreStateView>(client, "/commodore/state", withBucketLanguage(bucket, { commodoreId }));
+        if (bucket.disposed || wasCommodoreRemoved(commodoreId)) return;
+        bucket.loadedSwitchEpoch.set(commodoreId, startedSwitchEpoch);
+        setTheaterInBucket(bucket, server, commodoreId, { view });
+      } catch (error) {
+        if (!bucket.disposed && isMissingCommodoreError(error)) {
+          pruneMissingCommodoreInBucket(bucket, server, commodoreId, true);
+        }
+        return;
+      }
+      if (!bucket.reloadPending.has(commodoreId)) return;
+      nextForce = true;
+    }
+  })().finally(() => {
+    if (bucket.loading.get(commodoreId) === request) bucket.loading.delete(commodoreId);
+    bucket.reloadPending.delete(commodoreId);
+    resolveFlight();
+  });
   return request;
 }
 
@@ -593,6 +705,10 @@ export async function loadTranscript(commodoreId: string, options: { readonly ol
     );
   } catch (error) {
     if (bucket.disposed || isConnectionSwitchedError(error)) return;
+    if (isMissingCommodoreError(error)) {
+      pruneMissingCommodoreInBucket(bucket, server, commodoreId, true);
+      return;
+    }
     const code = error instanceof Error && /^[a-z0-9_]{1,64}$/.test(error.message) ? error.message : "failed";
     setTheaterInBucket(bucket, server, commodoreId, { transcriptLoaded: true, transcriptError: code });
     return;
@@ -699,6 +815,10 @@ export function loadCommodoreMemory(commodoreId: string): Promise<void> {
     .then((page) => ({ entries: page.entries, loaded: true, failed: false }) as CommodoreMemoryView | null)
     .catch((error) => {
       if (bucket.disposed || isConnectionSwitchedError(error)) return null;
+      if (isMissingCommodoreError(error)) {
+        pruneMissingCommodoreInBucket(bucket, server, commodoreId, true);
+        return null;
+      }
       return { ...(bucket.memories.get(commodoreId) ?? EMPTY_MEMORY), loaded: true, failed: true };
     })
     .then((next) => {

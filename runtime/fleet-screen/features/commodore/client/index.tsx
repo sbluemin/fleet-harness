@@ -88,15 +88,15 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
   const install = (ctx: CommodoreClientDeps): (() => void) => {
       const offRemoved = subscribeCommodoreLifecycle((event) => { if (event.op === "removed") snapshots.delete(event.commodoreId); });
       const offBoard = installCommodoreBoard(board);
-      const offState = installCommodoreState(ctx);
       const offList = installCommodoreList(ctx.consoleEvents);
+      const offState = installCommodoreState(ctx);
       const offGlobalPlugins = installGlobalPlugins(ctx.consoleEvents);
       const offPluginCatalog = installCommodorePluginCatalog(ctx.consoleEvents);
       const offConversation = connectCommodoreConversation(ctx.conversation, ctx.theaterInbox);
       const offContextRail = registerCommodoreContextRail();
       const offTaskforces = installTaskforces(ctx);
       const offTaskforceConversation = connectTaskforceConversation(ctx.conversation);
-      return () => { offRemoved(); offContextRail(); offTaskforceConversation(); offTaskforces(); offConversation(); offPluginCatalog(); offGlobalPlugins(); offList(); offState(); offBoard(); snapshots.clear(); };
+      return () => { offRemoved(); offContextRail(); offTaskforceConversation(); offTaskforces(); offConversation(); offPluginCatalog(); offGlobalPlugins(); offState(); offList(); offBoard(); snapshots.clear(); };
 
   };
   const plugin: ClientFeatureDescriptor = {
