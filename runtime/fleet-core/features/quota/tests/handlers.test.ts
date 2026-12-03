@@ -1,10 +1,22 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { QuotaRouteContext } from "../host/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import type { QuotaService } from "@fleet-console/ai-gateway";
-import { describe, expect, it, vi } from "vitest";
+import type { ProviderDto, QuotaService } from "@fleet-console/ai-gateway";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { handleConnect, handleProviderLogin, handleSummary } from "../host/handlers.js";
+import {
+  ANTIGRAVITY_CACHE_FILE_NAME,
+  createAntigravityQuotaCache,
+  createAntigravityQuotaCacheStore,
+  resolveAntigravityCacheScopeKey,
+  type AntigravityLastGood,
+  type AntigravityQuotaCacheStore,
+} from "../host/antigravity-cache.js";
+import { createQuotaFeature } from "../host/index.js";
+import { handleAntigravityRefresh, handleConnect, handleProviderLogin, handleSummary } from "../host/handlers.js";
 import { PROVIDER_ORDER_DEFAULT, sanitizeProviderOrder, shiftProviderOrder } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import type { LoginGateway, SettingsSerializer } from "../host/handlers.js";
 
@@ -166,5 +178,262 @@ describe("provider order", () => {
     ]);
     expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "claude", -1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
     expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "antigravity", 1)).toEqual([...PROVIDER_ORDER_DEFAULT]);
+  });
+});
+
+describe("antigravity manual refresh and cache separation", () => {
+  const tempDirs: string[] = [];
+  const makeTempDir = (): string => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-agy-quota-"));
+    tempDirs.push(dir);
+    return dir;
+  };
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps passive and global-force summary reads at 0 CLI calls and invokes the reader once only on explicit refresh", async () => {
+    const T = 1_760_000_000_000;
+    const dataDir = makeTempDir();
+    const store = createAntigravityQuotaCacheStore({ dataDir });
+    const scopeKey = resolveAntigravityCacheScopeKey({ platform: "darwin", homeDir: "/virtual/alice", env: {} });
+    const readUsage = vi.fn(async (): Promise<ProviderDto> => ({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T,
+    }));
+    const cache = createAntigravityQuotaCache({ readUsage, store, scopeKey });
+
+    for (const url of [
+      "/api/v1/quota/summary",
+      "/api/v1/quota/summary?stale=1",
+      "/api/v1/quota/summary?force=1",
+      "/api/v1/quota/summary?forceProvider=claude",
+      "/api/v1/quota/summary?forceProvider=antigravity",
+    ]) {
+      const test = harness("GET", url);
+      await handleSummary(test.req, test.res, test.ctx, test.service, cache);
+      expect(test.writes[0]?.status).toBe(200);
+      const payload = test.writes[0]?.payload as { providers: Record<string, ProviderDto> };
+      expect(payload.providers.antigravity).toEqual({ status: "ok" });
+      expect(payload.providers.antigravity?.fetchedAt).toBeUndefined();
+      expect(payload.providers.antigravity?.windows).toBeUndefined();
+      if (url.includes("forceProvider=antigravity")) {
+        expect(test.service.getSummary).toHaveBeenCalledWith({ force: false });
+      }
+    }
+    expect(readUsage).toHaveBeenCalledTimes(0);
+
+    const refresh = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    await handleAntigravityRefresh(refresh.req, refresh.res, refresh.ctx, cache);
+    expect(readUsage).toHaveBeenCalledTimes(1);
+    expect(refresh.writes).toEqual([{
+      status: 200,
+      payload: { status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: T },
+    }]);
+    expect((refresh.writes[0]?.payload as Record<string, unknown>).providers).toBeUndefined();
+
+    const afterPassive = harness("GET", "/api/v1/quota/summary");
+    await handleSummary(afterPassive.req, afterPassive.res, afterPassive.ctx, afterPassive.service, cache);
+    const afterForce = harness("GET", "/api/v1/quota/summary?force=1");
+    await handleSummary(afterForce.req, afterForce.res, afterForce.ctx, afterForce.service, cache);
+    expect(readUsage).toHaveBeenCalledTimes(1);
+    expect((afterPassive.writes[0]?.payload as { providers: { antigravity?: ProviderDto } }).providers.antigravity).toEqual({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T,
+    });
+    expect((afterForce.writes[0]?.payload as { providers: { antigravity?: ProviderDto } }).providers.antigravity).toEqual({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T,
+    });
+  });
+
+  it("enforces method, auth/origin, media-type, and empty-object JSON gates on antigravity/refresh without calling the reader", async () => {
+    const readUsage = vi.fn(async (): Promise<ProviderDto> => ({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: 1000,
+    }));
+    const cache = createAntigravityQuotaCache({ readUsage });
+
+    const wrongMethod = harness("GET", "/api/v1/quota/antigravity/refresh", {});
+    await handleAntigravityRefresh(wrongMethod.req, wrongMethod.res, wrongMethod.ctx, cache);
+    expect(wrongMethod.writes).toEqual([{ status: 405, payload: { error: "method_not_allowed" } }]);
+
+    const wrongType = harness("POST", "/api/v1/quota/antigravity/refresh", {}, "text/plain");
+    await handleAntigravityRefresh(wrongType.req, wrongType.res, wrongType.ctx, cache);
+    expect(wrongType.writes).toEqual([{ status: 415, payload: { error: "unsupported_media_type" } }]);
+
+    const unauthorized = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    (unauthorized.ctx.host.security as unknown as { isTerminalAuthorized: () => boolean }).isTerminalAuthorized = () => false;
+    await handleAntigravityRefresh(unauthorized.req, unauthorized.res, unauthorized.ctx, cache);
+    expect(unauthorized.writes).toEqual([{ status: 401, payload: { error: "unauthorized" } }]);
+
+    for (const invalidBody of [{ extra: 1 }, [], null, "bad"]) {
+      const bad = harness("POST", "/api/v1/quota/antigravity/refresh", invalidBody);
+      await handleAntigravityRefresh(bad.req, bad.res, bad.ctx, cache);
+      expect(bad.writes).toEqual([{ status: 400, payload: { error: "invalid_refresh_request" } }]);
+    }
+
+    expect(readUsage).toHaveBeenCalledTimes(0);
+  });
+
+  it("deduplicates concurrent refresh clicks with single-flight and lets passive reads proceed without waiting", async () => {
+    const T = 1_760_000_001_000;
+    let release!: (value: ProviderDto) => void;
+    const readUsage = vi.fn(() => new Promise<ProviderDto>((resolve) => {
+      release = resolve;
+    }));
+    const cache = createAntigravityQuotaCache({ readUsage });
+
+    const r1 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    const r2 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    const r3 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    const p1 = handleAntigravityRefresh(r1.req, r1.res, r1.ctx, cache);
+    const p2 = handleAntigravityRefresh(r2.req, r2.res, r2.ctx, cache);
+    const p3 = handleAntigravityRefresh(r3.req, r3.res, r3.ctx, cache);
+
+    // 진행 중에도 summary 캐시 읽기는 대기하거나 추가 CLI 호출을 만들지 않는다.
+    const duringFlight = harness("GET", "/api/v1/quota/summary");
+    await handleSummary(duringFlight.req, duringFlight.res, duringFlight.ctx, duringFlight.service, cache);
+    expect((duringFlight.writes[0]?.payload as { providers: { antigravity?: ProviderDto } }).providers.antigravity).toEqual({
+      status: "ok",
+    });
+    expect(readUsage).toHaveBeenCalledTimes(1);
+
+    release({ status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: T });
+    await Promise.all([p1, p2, p3]);
+
+    const expected = [{ status: 200, payload: { status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: T } }];
+    expect(r1.writes).toEqual(expected);
+    expect(r2.writes).toEqual(expected);
+    expect(r3.writes).toEqual(expected);
+    expect(readUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves prior windows and fetchedAt across failures and reopens, isolates scopes, and separates cache from quota.json", async () => {
+    const T1 = 1_760_000_002_000;
+    const dataDir = makeTempDir();
+    const store = createAntigravityQuotaCacheStore({ dataDir });
+    const scopeA = resolveAntigravityCacheScopeKey({ platform: "win32", homeDir: "C:\\Users\\alice", env: {} });
+    const scopeB = resolveAntigravityCacheScopeKey({ platform: "linux", homeDir: "/home/alice", env: { WSL_DISTRO_NAME: "Ubuntu" } });
+
+    const readUsage = vi.fn<() => Promise<ProviderDto>>()
+      .mockResolvedValueOnce({ status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: T1 })
+      .mockResolvedValueOnce({ status: "error", message: "Bearer secret-token /Users/alice/private alice@example.com" })
+      .mockRejectedValueOnce(new Error("spawn failed at /Users/alice/bin/agy"));
+    const cacheA = createAntigravityQuotaCache({ readUsage, store, scopeKey: scopeA });
+
+    const okRes = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    await handleAntigravityRefresh(okRes.req, okRes.res, okRes.ctx, cacheA);
+    expect(okRes.writes[0]?.payload).toEqual({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T1,
+    });
+
+    // 1차 실패(위험 문자열 포함 DTO): 안전한 코드로 치환하되 이전 windows와 fetchedAt=T1 유지.
+    const errDtoRes = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    await handleAntigravityRefresh(errDtoRes.req, errDtoRes.res, errDtoRes.ctx, cacheA);
+    expect(errDtoRes.writes[0]?.payload).toEqual({
+      status: "error",
+      message: "antigravity_refresh_failed",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T1,
+    });
+    expect(JSON.stringify(errDtoRes.writes[0]?.payload)).not.toMatch(/Bearer|secret-token|Users|alice@example\.com/);
+
+    // 2차 실패(예외): 이전 windows와 fetchedAt=T1 유지.
+    const errThrowRes = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    await handleAntigravityRefresh(errThrowRes.req, errThrowRes.res, errThrowRes.ctx, cacheA);
+    expect(errThrowRes.writes[0]?.payload).toEqual({
+      status: "error",
+      message: "antigravity_refresh_failed",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T1,
+    });
+
+    // 캐시 파일은 quota.json과 분리되며 경로·토큰·오류 문자열을 저장하지 않는다.
+    const cacheFile = path.join(dataDir, ANTIGRAVITY_CACHE_FILE_NAME);
+    expect(fs.existsSync(cacheFile)).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, "quota.json"))).toBe(false);
+    const persistedRaw = fs.readFileSync(cacheFile, "utf8");
+    expect(persistedRaw).not.toMatch(/Users|alice|Bearer|secret-token|antigravity_refresh_failed/);
+
+    // 재열기(같은 환경): 디스크에서 마지막 성공값과 T1을 CLI 0회로 복원.
+    const reopenReader = vi.fn(async (): Promise<ProviderDto> => ({ status: "error", message: "should_not_run" }));
+    const reopenedA = createAntigravityQuotaCache({ readUsage: reopenReader, store, scopeKey: scopeA });
+    const summaryA = harness("GET", "/api/v1/quota/summary");
+    await handleSummary(summaryA.req, summaryA.res, summaryA.ctx, summaryA.service, reopenedA);
+    expect(reopenReader).toHaveBeenCalledTimes(0);
+    expect((summaryA.writes[0]?.payload as { providers: { antigravity?: ProviderDto } }).providers.antigravity).toEqual({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T1,
+    });
+
+    // 다른 실행 환경(예: WSL)에서는 같은 디렉터리라도 캐시가 섞이지 않는다.
+    const reopenedB = createAntigravityQuotaCache({ readUsage: reopenReader, store, scopeKey: scopeB });
+    expect(reopenedB.read()).toEqual({ status: "ok" });
+    expect(reopenReader).toHaveBeenCalledTimes(0);
+  });
+
+  it("serializes cache persistence writes and wires the exact POST refresh route in createQuotaFeature", async () => {
+    const writeLog: number[] = [];
+    const store: AntigravityQuotaCacheStore = {
+      read: () => undefined,
+      async write(_scopeKey: string, value: AntigravityLastGood) {
+        await new Promise((resolve) => setTimeout(resolve, value.fetchedAt === 100 ? 15 : 1));
+        writeLog.push(value.fetchedAt);
+      },
+    };
+    const readUsage = vi.fn<() => Promise<ProviderDto>>()
+      .mockResolvedValueOnce({ status: "ok", windows: [{ id: "session", usedPercent: 10 }], fetchedAt: 100 })
+      .mockResolvedValueOnce({ status: "ok", windows: [{ id: "session", usedPercent: 40 }], fetchedAt: 200 });
+
+    const feature = createQuotaFeature({
+      server: { origin: () => "http://127.0.0.1:1" },
+      storage: { read: async () => ({}), write: async () => {} },
+      antigravityCache: store,
+      antigravityScopeKey: "scope-test",
+      readAntigravityUsage: readUsage,
+      http: {
+        readJsonBody: async <T = unknown>() => ({} as T),
+        writeJson: () => {},
+        securityHeaders: () => ({}),
+      },
+      security: {
+        validateHost: () => true,
+        isTerminalAuthorized: () => true,
+        isLockAuthorized: () => false,
+        isWriteAdmitted: () => true,
+        expectedOrigin: () => "http://127.0.0.1:1",
+      },
+    });
+    const refreshRoute = feature.routes.find((route) => route.path === "/api/v1/quota/antigravity/refresh");
+    expect(refreshRoute?.catalog).toEqual([{
+      method: "POST",
+      path: "/api/v1/quota/antigravity/refresh",
+      summary: "Manually refresh Antigravity CLI quota and update its cached snapshot.",
+      category: "Quota",
+      gate: "origin-write",
+      transport: "http",
+    }]);
+
+    const req = { method: "POST", url: "/api/v1/quota/antigravity/refresh", headers: { host: "localhost", "content-type": "application/json" } } as IncomingMessage;
+    const res = {} as ServerResponse;
+    expect(await refreshRoute!.handler({ req, res, pathname: "/api/v1/quota/antigravity/refresh/extra" })).toBe(false);
+    expect(readUsage).toHaveBeenCalledTimes(0);
+
+    expect(await refreshRoute!.handler({ req, res, pathname: "/api/v1/quota/antigravity/refresh" })).toBe(true);
+    expect(await refreshRoute!.handler({ req, res, pathname: "/api/v1/quota/antigravity/refresh" })).toBe(true);
+    expect(readUsage).toHaveBeenCalledTimes(2);
+    expect(writeLog).toEqual([100, 200]);
   });
 });

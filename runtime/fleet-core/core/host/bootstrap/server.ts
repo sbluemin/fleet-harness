@@ -122,6 +122,7 @@ import { readFleetConsoleRelease, type FleetConsoleRelease } from "./release.js"
 import { retireConsoleData } from "./retired-data.js";
 import { ensureConsoleServerId } from "./server-id.js";
 import { createQuotaSettingsStore } from "../../../features/quota/host/storage.js";
+import { createAntigravityQuotaCacheStore } from "../../../features/quota/host/antigravity-cache.js";
 
 export interface ConsoleServerDeps {
   readonly host?: string;
@@ -600,6 +601,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const consoleSettingsStore = createConsoleSettingsStore({ paths: durablePaths });
   let quotaMigrationReady = false;
   const quotaSettings = createQuotaSettingsStore(durablePaths.dir, () => quotaMigrationReady);
+  const antigravityQuotaCache = createAntigravityQuotaCacheStore({ dataDir: durablePaths.dir });
   const avatarStore = createAvatarStore(durablePaths.dir);
   const conversationWorkbenchStore = createConversationWorkbenchStore(durablePaths.dir);
   // Agent 실행 옵션은 Console 설정 파일의 한 섹션이다. 옛 자리(Fleet 루트의 settings.json)는
@@ -3315,6 +3317,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }
       const quotaFeature = createQuotaFeature({
         server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
+        antigravityCache: antigravityQuotaCache,
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
       });
       for (const route of quotaFeature.routes) {
