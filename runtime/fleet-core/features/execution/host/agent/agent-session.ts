@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-console/agent-runtime/canonical";
-import { contextBreakdownOf } from "./context-breakdown.js";
+import { contextBreakdownOf, type ContextProvenance } from "./context-breakdown.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE, claudeGatewayModelPolicy, compactThresholdTokens, findGatewayModel, type CompactCeiling } from "@fleet-console/ai-gateway";
 import path from "node:path";
 import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@fleet-console/agent-runtime/claude";
@@ -47,6 +47,8 @@ export interface AgentWorkspace {
   readonly env?: Readonly<Record<string, string>>;
   /** 사람이 고른 로컬 플러그인 디렉터리. 세션을 여는 순간의 목록이고, 바뀌면 다음 세션부터 실린다. */
   readonly plugins?: readonly ClaudeGatewayLocalPlugin[];
+  /** 컨텍스트 창 MCP·스킬 출처 분류용 메타(서버 전용, 브라우저 미전송). */
+  readonly contextProvenance?: ContextProvenance;
 }
 
 type PublicComputerUse = NonNullable<NonNullable<AgentSessionOptions["tools"]>["computerUse"]>;
@@ -196,6 +198,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     };
     let tail: Promise<void> = Promise.resolve();
     let pendingCancel: (() => void) | null = null;
+    let fleetMcpServers: readonly string[] = [];
+    const provenanceForContext = (): ContextProvenance => ({
+      ...options.workspace?.contextProvenance,
+      fleetMcpServers: [...(options.workspace?.contextProvenance?.fleetMcpServers ?? []), ...fleetMcpServers],
+    });
     const session: InternalAgentSession = {
       send(input) {
         // 호출자 입력을 Canonical 값으로 옮긴다. 큐 대기 중 호출자의 변경이 턴을 바꾸지 않는다.
@@ -227,7 +234,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           if (closed || active || gateway === null || !runtime?.getContextUsage) return null;
           const usage = await runtime.getContextUsage();
           if (!usage) return null;
-          if (gateway === undefined) return contextBreakdownOf(usage);
+          if (gateway === undefined) return contextBreakdownOf(usage, undefined, provenanceForContext());
           // 자식이 말한 토큰은 실제 점유다. 창과 압축 지점만 카탈로그·정책으로 붙인다.
           const ceiling = deps.compactCeiling?.() ?? null;
           const threshold = compactThresholdTokens(gateway, ceiling);
@@ -235,7 +242,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             max: gateway,
             compactAt: options.compactAt === undefined ? threshold : Math.min(options.compactAt, threshold),
             unproject: (tokens) => tokens,
-          });
+          }, provenanceForContext());
         },
         steer(input: AgentInput, id: string) {
           if (closed || !active || cancelled || !runtime?.steer) return false;
@@ -309,6 +316,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         });
         embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools });
       }
+      fleetMcpServers = [...(options.tools?.custom ?? []).map((group) => group.name), ...embeddedServers.map((server) => server.name)];
       const request: AgentRuntimeRequest = {
         model: options.model,
         ...(options.effort ? { effort: options.effort } : {}),

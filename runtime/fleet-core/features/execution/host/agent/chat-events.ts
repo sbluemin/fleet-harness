@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import type { RuntimeEvent, RuntimeHistoryEntry, RuntimeTaskStep, RuntimeTool } from "@fleet-console/agent-runtime/canonical";
 import type { ConsoleActionInput } from "@fleet-console/protocol/features/execution/shared/control";
+import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
 import { isChatCommandLane, type ChatCommandConsoleTarget } from "./chat-command-policy.js";
 import { splitQuotedPrompt, type ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
@@ -107,6 +108,12 @@ export interface AgentChatContextSlice {
   readonly source?: string;
   /** 플러그인 스킬의 플러그인 이름. */
   readonly plugin?: string;
+  /** 서버가 판별한 출처 축(원시 경로 미포함). */
+  readonly origin?: ContextRowOrigin;
+  /** 홈·프로젝트 출처 안의 세부 갈래. */
+  readonly originKind?: ContextRowOriginKind;
+  /** 사람이 읽는 묶음 표시명(작전 구역 이름·정규화한 서버/플러그인 이름 등). */
+  readonly groupLabel?: string;
 }
 
 /**

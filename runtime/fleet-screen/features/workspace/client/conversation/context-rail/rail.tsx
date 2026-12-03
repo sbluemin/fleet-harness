@@ -1,6 +1,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 
+import type { ContextRowOrigin } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { ChevronGlyph } from "../../../../../foundation/ui/react.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
@@ -561,22 +562,116 @@ function FileDetail({ sessionId, rows, state, t }: { readonly sessionId: string;
   );
 }
 
+type OriginSection = ContextRowOrigin | "other";
+type OriginIconKind = "fleet" | "plugin" | "home" | "account" | "project" | "managed" | "builtin" | "other";
+
+interface ResolvedGroupMeta {
+  readonly section: OriginSection;
+  readonly id: string;
+  readonly label: string;
+  readonly title: string;
+  readonly icon: OriginIconKind;
+  readonly hint?: string;
+}
+
+const ORIGIN_SECTION_ORDER: readonly OriginSection[] = ["fleet", "fleet_plugin", "home", "project", "managed", "builtin", "other"];
+
+const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
+  "fleet-commodore",
+  "fleet-commander",
+  "fleet-member",
+  "fleet-browser",
+  "fleet-computer-use",
+  "fleet-ai-gateway",
+]);
+
+function originSectionLabel(section: OriginSection, t: Translate): string {
+  switch (section) {
+    case "fleet": return t("conversation.rail.origin.fleet");
+    case "fleet_plugin": return t("conversation.rail.origin.fleet_plugin");
+    case "home": return t("conversation.rail.origin.home");
+    case "project": return t("conversation.rail.origin.project");
+    case "managed": return t("conversation.rail.origin.managed");
+    case "builtin": return t("conversation.rail.origin.builtin");
+    default: return t("conversation.rail.origin.other");
+  }
+}
+
+function originIconOf(section: OriginSection, originKind: ContextRailRow["originKind"]): OriginIconKind {
+  if (section === "home") {
+    if (originKind === "account") return "account";
+    if (originKind === "plugin") return "plugin";
+    return "home";
+  }
+  if (section === "fleet_plugin") return "plugin";
+  if (section === "other" && originKind === "plugin") return "plugin";
+  return section;
+}
+
+function originHintOf(section: OriginSection, originKind: ContextRailRow["originKind"], t: Translate): string | undefined {
+  if (section === "home" && originKind === "plugin") return t("conversation.rail.originHint.homePlugin");
+  if (section === "home" && originKind === "account") return t("conversation.rail.originHint.account");
+  if (section === "project" && originKind === "local") return t("conversation.rail.originHint.local");
+  return undefined;
+}
+
+/** 구버전 저널·서버 폴백용 MCP 서버 표시명 정리(`claude_ai_*`, `plugin_<X>_<X>`). */
+function fallbackMcpServerDisplay(server: string): { readonly section: OriginSection; readonly originKind?: ContextRailRow["originKind"]; readonly label: string } {
+  if (KNOWN_FLEET_MCP_SERVERS.has(server)) return { section: "fleet", label: server };
+  if (server.startsWith("claude_ai_")) {
+    const cleaned = server.slice("claude_ai_".length).replace(/_+/g, " ").trim();
+    return { section: "home", originKind: "account", label: cleaned || server };
+  }
+  if (server.startsWith("claude.ai ")) {
+    const cleaned = server.slice("claude.ai ".length).trim();
+    return { section: "home", originKind: "account", label: cleaned || server };
+  }
+  if (server.startsWith("plugin_")) {
+    const rest = server.slice("plugin_".length);
+    if (rest.length >= 3 && rest.length % 2 === 1) {
+      const mid = (rest.length - 1) / 2;
+      if (rest[mid] === "_" && rest.slice(0, mid).toLowerCase() === rest.slice(mid + 1).toLowerCase()) {
+        return { section: "other", originKind: "plugin", label: rest.slice(0, mid) };
+      }
+    }
+    return { section: "other", originKind: "plugin", label: rest || server };
+  }
+  return { section: "other", label: server };
+}
+
 function McpDetail({ sessionId, rows, state, t }: { readonly sessionId: string; readonly rows: readonly ContextRailRow[]; readonly state: ContextRailState; readonly t: Translate }) {
   return (
     <GroupedDetail
       detailKey={`${sessionId}:mcp`}
       label={t("conversation.rail.mcpTools")}
       rows={rows}
-      groupOf={(row) => { const name = row.server ?? ""; return { id: name, label: name === "" ? "—" : name }; }}
-      rowLabel={(row, group) => toolLabel(row.name, group.id)}
+      groupOf={(row): ResolvedGroupMeta => {
+        const rawServer = row.server ?? "";
+        const fallback = rawServer ? fallbackMcpServerDisplay(rawServer) : { section: "other" as const, label: "—" };
+        const section: OriginSection = row.origin ?? fallback.section;
+        const originKind = row.originKind ?? fallback.originKind;
+        const label = row.groupLabel || fallback.label || "—";
+        const hint = originHintOf(section, originKind, t);
+        const title = rawServer && rawServer !== label ? `${label} (${rawServer})` : label;
+        return {
+          section,
+          id: `${section}:${rawServer || label}`,
+          label,
+          title,
+          icon: originIconOf(section, originKind),
+          ...(hint ? { hint } : {}),
+        };
+      }}
+      rowLabel={(row) => toolLabel(row.name, row.server ?? "")}
       countTitle={(count) => t(count === 1 ? "conversation.rail.toolCount_one" : "conversation.rail.toolCount_other", { count: String(count) })}
       state={state}
+      t={t}
     />
   );
 }
 
 /**
- * 모델에게 알려 둔 스킬 목록. MCP 도구처럼 출처(플러그인 스킬은 그 플러그인, 그 밖에는 내장·사용자·프로젝트 등)마다 글리프 묶음으로 접고 편다.
+ * 모델에게 알려 둔 스킬 목록. 출처 섹션(플릿 플러그인·홈·프로젝트 등) 아래에서 묶음마다 접고 편다.
  * Skill 도구로 연 본문은 대화 몫에 들어 여기에 따로 나오지 않는다.
  */
 function SkillDetail({ sessionId, rows, state, t }: { readonly sessionId: string; readonly rows: readonly ContextRailRow[]; readonly state: ContextRailState; readonly t: Translate }) {
@@ -585,87 +680,197 @@ function SkillDetail({ sessionId, rows, state, t }: { readonly sessionId: string
       detailKey={`${sessionId}:skills`}
       label={t("conversation.rail.skills")}
       rows={rows}
-      groupOf={(row) => {
-        const label = skillSourceLabel(row, t);
-        return { id: row.plugin ? `plugin:${row.plugin}` : `source:${row.source ?? ""}`, label: label === "" ? "—" : label };
+      groupOf={(row): ResolvedGroupMeta => {
+        const { section, originKind, id, label } = resolveSkillGroup(row, t);
+        const hint = originHintOf(section, originKind, t);
+        return {
+          section,
+          id: `${section}:${id}`,
+          label: label || "—",
+          title: label || "—",
+          icon: originIconOf(section, originKind),
+          ...(hint ? { hint } : {}),
+        };
       }}
       rowLabel={(row) => row.name}
       countTitle={(count) => t(count === 1 ? "conversation.rail.skillCount_one" : "conversation.rail.skillCount_other", { count: String(count) })}
       state={state}
+      t={t}
     />
   );
 }
 
-/** vendor 출처 식별자를 사람이 읽는 말로. 플러그인 스킬은 플러그인 이름이 곧 출처이고, 모르는 식별자는 그대로 둔다. */
-function skillSourceLabel(row: ContextRailRow, t: Translate): string {
-  if (row.plugin) return row.plugin;
+/** 서버가 내려준 `origin`을 우선 쓰고, 구버전 저널·서버 응답은 `source`·`plugin`에서 안전하게 폴백한다. */
+function resolveSkillGroup(row: ContextRailRow, t: Translate): { readonly section: OriginSection; readonly originKind?: ContextRailRow["originKind"]; readonly id: string; readonly label: string } {
+  if (row.origin) {
+    if (row.origin === "home") {
+      if (row.originKind === "account") {
+        return { section: "home", originKind: "account", id: "account", label: row.groupLabel || t("conversation.rail.skillSource.syncedSkills") };
+      }
+      if (row.originKind === "plugin") {
+        const name = row.groupLabel || row.plugin || t("conversation.rail.skillSource.plugin");
+        return { section: "home", originKind: "plugin", id: `plugin:${name}`, label: name };
+      }
+      return { section: "home", originKind: "user", id: "user", label: row.groupLabel || t("conversation.rail.skillSource.userSettings") };
+    }
+    if (row.origin === "fleet_plugin") {
+      const name = row.groupLabel || row.plugin || t("conversation.rail.skillSource.plugin");
+      return { section: "fleet_plugin", originKind: "plugin", id: `plugin:${name}`, label: name };
+    }
+    if (row.origin === "project") {
+      const name = row.groupLabel || t("conversation.rail.skillSource.projectSettings");
+      return { section: "project", ...(row.originKind ? { originKind: row.originKind } : {}), id: `project:${name}:${row.originKind ?? ""}`, label: name };
+    }
+    if (row.origin === "managed") {
+      return { section: "managed", id: "managed", label: row.groupLabel || t("conversation.rail.skillSource.policySettings") };
+    }
+    if (row.origin === "builtin") {
+      return { section: "builtin", id: "builtin", label: row.groupLabel || t("conversation.rail.skillSource.builtIn") };
+    }
+    return { section: row.origin, ...(row.originKind ? { originKind: row.originKind } : {}), id: row.groupLabel || row.source || "", label: row.groupLabel || row.source || "—" };
+  }
+
+  // 하위 호환 폴백 (옛 저널/구버전 서버)
+  if (row.source === "syncedSkills") {
+    return { section: "home", originKind: "account", id: "account", label: t("conversation.rail.skillSource.syncedSkills") };
+  }
+  if (row.plugin && row.plugin.toLowerCase() === "home-skills") {
+    return { section: "home", originKind: "user", id: "user", label: t("conversation.rail.skillSource.userSettings") };
+  }
+  if (row.plugin) {
+    return { section: "other", originKind: "plugin", id: `plugin:${row.plugin}`, label: row.plugin };
+  }
   switch (row.source) {
-    case "userSettings": return t("conversation.rail.skillSource.userSettings");
-    case "projectSettings": return t("conversation.rail.skillSource.projectSettings");
-    case "localSettings": return t("conversation.rail.skillSource.localSettings");
-    case "policySettings": return t("conversation.rail.skillSource.policySettings");
+    case "userSettings": return { section: "home", originKind: "user", id: "user", label: t("conversation.rail.skillSource.userSettings") };
+    case "projectSettings": return { section: "project", id: "project", label: t("conversation.rail.skillSource.projectSettings") };
+    case "localSettings": return { section: "project", originKind: "local", id: "local", label: t("conversation.rail.skillSource.projectSettings") };
+    case "policySettings": return { section: "managed", id: "managed", label: t("conversation.rail.skillSource.policySettings") };
     case "built-in":
-    case "bundled": return t("conversation.rail.skillSource.builtIn");
-    case "plugin": return t("conversation.rail.skillSource.plugin");
-    default: return row.source ?? "";
+    case "bundled": return { section: "builtin", id: "builtin", label: t("conversation.rail.skillSource.builtIn") };
+    case "plugin": return { section: "other", originKind: "plugin", id: "plugin", label: t("conversation.rail.skillSource.plugin") };
+    default: return { section: "other", id: `source:${row.source ?? ""}`, label: row.source ?? "" };
   }
 }
 
 /**
- * 묶음이 있는 접는 줄 — 머리 줄 아래에 묶음(글리프·이름·토큰·개수)이 서고, 묶음을 펴면 그 행들이 나온다. MCP 도구는 서버로, 스킬은
- * 출처로 묶는다. 묶음과 행은 토큰이 큰 순서다.
+ * 출처 섹션이 있는 접는 줄 — 머리 줄 아래에 비어 있지 않은 출처 섹션(고정 체계 순, 소계 포함)이 서고,
+ * 각 섹션 안에서 묶음(의미 아이콘·이름·토큰·개수)을 접고 편다. 섹션 안의 묶음과 행은 토큰이 큰 순서다.
  */
-function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, state }: {
+function GroupedDetail({ detailKey, label, rows, groupOf, rowLabel, countTitle, state, t }: {
   readonly detailKey: string;
   readonly label: string;
   readonly rows: readonly ContextRailRow[];
-  readonly groupOf: (row: ContextRailRow) => { readonly id: string; readonly label: string };
-  readonly rowLabel: (row: ContextRailRow, group: { readonly id: string; readonly label: string }) => string;
+  readonly groupOf: (row: ContextRailRow) => ResolvedGroupMeta;
+  readonly rowLabel: (row: ContextRailRow) => string;
   readonly countTitle: (count: number) => string;
   readonly state: ContextRailState;
+  readonly t: Translate;
 }) {
   const spent = spentRows(rows);
   if (spent.length === 0) return null;
-  const byGroup = new Map<string, { id: string; label: string; rows: ContextRailRow[] }>();
+  const bySection = new Map<OriginSection, Map<string, ResolvedGroupMeta & { rows: ContextRailRow[] }>>();
   for (const row of spent) {
-    const group = groupOf(row);
-    const held = byGroup.get(group.id);
+    const meta = groupOf(row);
+    let groupsMap = bySection.get(meta.section);
+    if (!groupsMap) { groupsMap = new Map(); bySection.set(meta.section, groupsMap); }
+    const held = groupsMap.get(meta.id);
     if (held) held.rows.push(row);
-    else byGroup.set(group.id, { ...group, rows: [row] });
+    else groupsMap.set(meta.id, { ...meta, rows: [row] });
   }
-  const groups = [...byGroup.values()]
-    .map((group) => ({ ...group, tokens: group.rows.reduce((sum, row) => sum + row.tokens, 0) }))
-    .sort((left, right) => right.tokens - left.tokens);
+  const sections = ORIGIN_SECTION_ORDER.flatMap((origin) => {
+    const groupsMap = bySection.get(origin);
+    if (!groupsMap || groupsMap.size === 0) return [];
+    const groups = [...groupsMap.values()]
+      .map((group) => ({ ...group, tokens: group.rows.reduce((sum, row) => sum + row.tokens, 0) }))
+      .sort((left, right) => right.tokens - left.tokens);
+    const tokens = groups.reduce((sum, group) => sum + group.tokens, 0);
+    const count = groups.reduce((sum, group) => sum + group.rows.length, 0);
+    return [{ origin, groups, tokens, count }];
+  });
+  const totalTokens = sections.reduce((sum, section) => sum + section.tokens, 0);
   const open = state.details.has(detailKey);
   return (
     <div className="context-rail-detail">
-      <DetailHead open={open} label={label} tokens={groups.reduce((sum, group) => sum + group.tokens, 0)} count={spent.length} onToggle={() => toggleContextDetail(detailKey)} />
-      {open ? groups.map((group) => {
-        const groupKey = `${detailKey}:${group.id}`;
-        const groupOpen = state.details.has(groupKey);
-        return (
-          <div className="context-rail-server" key={group.id}>
-            <button type="button" className="context-rail-detail-head is-server" aria-expanded={groupOpen} onClick={() => toggleContextDetail(groupKey)}>
-              <RailChevron open={groupOpen} />
-              <span className="context-rail-server-glyph" aria-hidden="true">{serverGlyph(group.label)}</span>
-              <span className="context-rail-name" title={group.label}>{group.label}</span>
-              <span className="context-rail-tokens">{formatTokens(group.tokens)}</span>
-              <span className="context-rail-count" title={countTitle(group.rows.length)}>{group.rows.length}</span>
-            </button>
-            {groupOpen ? (
-              <ul className="context-rail-rows is-sub">
-                {group.rows.map((row) => (
-                  <li key={row.name}>
-                    <span className="context-rail-name" title={row.name}>{rowLabel(row, group)}</span>
-                    <span className="context-rail-tokens">{formatTokens(row.tokens)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+      <DetailHead open={open} label={label} tokens={totalTokens} count={spent.length} onToggle={() => toggleContextDetail(detailKey)} />
+      {open ? sections.map((section) => (
+        <div className="context-rail-origin-section" key={section.origin}>
+          <div className="context-rail-origin-head">
+            <span className="context-rail-origin-label">{originSectionLabel(section.origin, t)}</span>
+            <span className="context-rail-origin-sub">{formatTokens(section.tokens)} · {section.count}</span>
           </div>
-        );
-      }) : null}
+          {section.groups.map((group) => {
+            const groupKey = `${detailKey}:${group.id}`;
+            const groupOpen = state.details.has(groupKey);
+            return (
+              <div className="context-rail-server" key={group.id}>
+                <button type="button" className="context-rail-detail-head is-server" aria-expanded={groupOpen} onClick={() => toggleContextDetail(groupKey)}>
+                  <RailChevron open={groupOpen} />
+                  <OriginGlyph kind={group.icon} />
+                  <span className="context-rail-name" title={group.title}>{group.label}</span>
+                  {group.hint ? <span className="context-rail-origin-hint">{group.hint}</span> : null}
+                  <span className="context-rail-tokens">{formatTokens(group.tokens)}</span>
+                  <span className="context-rail-count" title={countTitle(group.rows.length)}>{group.rows.length}</span>
+                </button>
+                {groupOpen ? (
+                  <ul className="context-rail-rows is-sub">
+                    {group.rows.map((row) => (
+                      <li key={row.name}>
+                        <span className="context-rail-name" title={row.name}>{rowLabel(row)}</span>
+                        <span className="context-rail-tokens">{formatTokens(row.tokens)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )) : null}
     </div>
+  );
+}
+
+/** 출처별 의미 아이콘(13px 단색 선화). 글자 상자 대신 출처 종류를 한눈에 구분한다. */
+function OriginGlyph({ kind }: { readonly kind: OriginIconKind }) {
+  return (
+    <span className="context-rail-origin-glyph" aria-hidden="true">
+      {kind === "fleet" ? (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 2.2 13 5v6l-5 2.8L3 11V5l5-2.8Z" />
+          <path d="M8 8v5.8M8 8l5-3M8 8 3 5" />
+        </svg>
+      ) : kind === "plugin" ? (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M6.2 2.8h3.6v2a1.3 1.3 0 1 0 2.2 1h1.2v3.6h-2a1.3 1.3 0 1 0-1 2.2v1.6H6.6v-2a1.3 1.3 0 1 1-2.2-1H2.8V6.6h2a1.3 1.3 0 1 1 1.4-2.1V2.8Z" />
+        </svg>
+      ) : kind === "home" ? (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2.5 7.5 8 2.8l5.5 4.7" />
+          <path d="M4.2 6.8v6.2h7.6V6.8" />
+        </svg>
+      ) : kind === "account" ? (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4.6 12.2h7a2.6 2.6 0 0 0 .4-5.1A3.7 3.7 0 0 0 5 5.8a2.9 2.9 0 0 0-.4 6.4Z" />
+        </svg>
+      ) : kind === "project" ? (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2.2 4.4A1.2 1.2 0 0 1 3.4 3.2h3l1.3 1.5h4.9a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V4.4Z" />
+        </svg>
+      ) : kind === "managed" ? (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 2.3 12.8 4v3.8c0 3-2 5-4.8 5.9-2.8-.9-4.8-2.9-4.8-5.9V4L8 2.3Z" />
+        </svg>
+      ) : kind === "builtin" ? (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m8 2.6 5.2 2.8L8 8.2 2.8 5.4 8 2.6Z" />
+          <path d="m2.8 8.2 5.2 2.8 5.2-2.8M2.8 10.8 8 13.6l5.2-2.8" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <circle cx="8" cy="8" r="3.2" />
+        </svg>
+      )}
+    </span>
   );
 }
 
@@ -691,12 +896,6 @@ function toolLabel(name: string, server: string): string {
   if (server !== "" && name.startsWith(prefix)) return name.slice(prefix.length);
   const match = /^mcp__.+?__(.+)$/.exec(name);
   return match ? match[1]! : name;
-}
-
-/** 서버를 구분하는 글리프 — 이름의 첫 글자(영숫자). 이름이 없으면 점. */
-function serverGlyph(name: string): string {
-  const match = /[\p{L}\p{N}]/u.exec(name);
-  return match ? match[0].toUpperCase() : "·";
 }
 
 /** 원호 하나 — 눈금도 라벨도 없이 규모만 세운다. 모바일·인라인 칩이 쓴다. */

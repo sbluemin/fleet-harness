@@ -11,6 +11,7 @@ import {
   summarizeToolResult,
   tagChatOrigin,
 } from "../../features/execution/host/agent/chat-events.js";
+import { contextBreakdownOf } from "../../features/execution/host/agent/context-breakdown.js";
 import { LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX } from "../../features/execution/host/agent/launch-attachments.js";
 
 const CHAT_JOURNAL_VECTORS = JSON.parse(
@@ -232,5 +233,95 @@ describe("chat SDK job mapping", () => {
       durationMs: 40,
       stages: [{ title: "Measure", agents: [{ label: "composer-run", state: "done" }] }],
     }]);
+  });
+});
+
+describe("contextBreakdownOf provenance", () => {
+  it("classifies MCP and skill origins by Fleet, plugin, home, and theater without leaking filesystem paths", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-ctx-prov-"));
+    try {
+      const theaterA = path.join(tmp, "team-a", "app");
+      const theaterB = path.join(tmp, "team-b", "app");
+      const theaterSingle = path.join(tmp, "fleet-harness");
+      const worktreeDir = path.join(tmp, "external-wt");
+      const fleetPluginDir = path.join(tmp, "fleet-plugins", "agent-browser");
+      const homeDir = path.join(tmp, "claude-home");
+      fs.mkdirSync(path.join(theaterA, ".claude", "skills", "deploy"), { recursive: true });
+      fs.mkdirSync(path.join(theaterB, ".claude", "skills", "migrate"), { recursive: true });
+      fs.mkdirSync(path.join(theaterSingle, ".git", "worktrees", "wt1"), { recursive: true });
+      fs.mkdirSync(path.join(worktreeDir, ".claude", "skills", "pr-check"), { recursive: true });
+      fs.writeFileSync(path.join(worktreeDir, ".git"), `gitdir: ${path.join(theaterSingle, ".git", "worktrees", "wt1")}\n`);
+      fs.writeFileSync(path.join(theaterA, ".mcp.json"), JSON.stringify({ mcpServers: { storybook: { command: "npx", args: ["storybook"] } } }));
+      fs.mkdirSync(path.join(fleetPluginDir, ".claude-plugin"), { recursive: true });
+      fs.writeFileSync(path.join(fleetPluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agent-browser" }));
+      fs.mkdirSync(path.join(homeDir, "plugins", "super-review"), { recursive: true });
+
+      const breakdown = contextBreakdownOf(
+        {
+          usedTokens: 50_000,
+          windowTokens: 500_000,
+          breakdown: [{ label: "MCP tools", tokens: 45_000 }, { label: "Skills", tokens: 5_000 }],
+          mcpTools: [
+            { name: "mcp__fleet-commander__objective_read", server: "fleet-commander", tokens: 800 },
+            { name: "mcp__plugin_pdfm-mcp_pdfm-mcp__list_vms", server: "plugin_pdfm-mcp_pdfm-mcp", tokens: 1200 },
+            { name: "mcp__plugin_cloudflare_workers__docs", server: "plugin_cloudflare_workers", tokens: 600 },
+            { name: "mcp__claude_ai_Claude_Docs__search", server: "claude_ai_Claude_Docs", tokens: 400 },
+            { name: "mcp__linear__list_issues", server: "linear", tokens: 300 },
+            { name: "mcp__storybook__list", server: "storybook", tokens: 200 },
+          ],
+          skills: [
+            { name: "agent-browser", source: "plugin", plugin: "agent-browser", path: path.join(fleetPluginDir, "skills", "agent-browser", "SKILL.md"), tokens: 320 },
+            { name: "morning", source: "plugin", plugin: "home-skills", tokens: 150 },
+            { name: "docs", source: "syncedSkills", tokens: 340 },
+            { name: "pr-audit", source: "plugin", plugin: "super-review", path: path.join(homeDir, "plugins", "super-review", "SKILL.md"), tokens: 180 },
+            { name: "deploy", source: "projectSettings", path: path.join(theaterA, ".claude", "skills", "deploy", "SKILL.md"), tokens: 220 },
+            { name: "migrate", source: "projectSettings", path: path.join(theaterB, ".claude", "skills", "migrate", "SKILL.md"), tokens: 210 },
+            { name: "pr-check", source: "projectSettings", path: path.join(worktreeDir, ".claude", "skills", "pr-check", "SKILL.md"), tokens: 190 },
+          ],
+        },
+        undefined,
+        {
+          fleetMcpServers: ["fleet-commander"],
+          fleetPluginDirs: [fleetPluginDir],
+          fleetPlugins: ["pdfm-mcp", "cloudflare"],
+          fleetPluginMcpServers: [
+            { plugin: "pdfm-mcp", server: "pdfm-mcp", name: "plugin:pdfm-mcp:pdfm-mcp" },
+            { plugin: "cloudflare", server: "workers", name: "plugin:cloudflare:workers" },
+          ],
+          homeMcpServers: ["linear"],
+          homePlugins: ["super-review"],
+          homeSkillsPlugin: "home-skills",
+          claudeHomeDir: homeDir,
+          theaterDirs: [theaterA, theaterB, theaterSingle],
+          cwd: worktreeDir,
+          readsUserClaudeHome: true,
+        },
+      );
+
+      expect(breakdown.mcpTools.map((row) => ({ origin: row.origin, originKind: row.originKind, groupLabel: row.groupLabel }))).toEqual([
+        { origin: "fleet", originKind: undefined, groupLabel: "fleet-commander" },
+        { origin: "fleet_plugin", originKind: "plugin", groupLabel: "pdfm-mcp" },
+        { origin: "fleet_plugin", originKind: "plugin", groupLabel: "cloudflare · workers" },
+        { origin: "home", originKind: "account", groupLabel: "Claude Docs" },
+        { origin: "home", originKind: "user", groupLabel: "linear" },
+        { origin: "project", originKind: undefined, groupLabel: "team-a/app · storybook" },
+      ]);
+
+      expect(breakdown.skills.map((row) => ({ name: row.name, origin: row.origin, originKind: row.originKind, groupLabel: row.groupLabel, plugin: row.plugin }))).toEqual([
+        { name: "agent-browser", origin: "fleet_plugin", originKind: "plugin", groupLabel: "agent-browser", plugin: "agent-browser" },
+        { name: "morning", origin: "home", originKind: "user", groupLabel: undefined, plugin: undefined },
+        { name: "docs", origin: "home", originKind: "account", groupLabel: undefined, plugin: undefined },
+        { name: "pr-audit", origin: "home", originKind: "plugin", groupLabel: "super-review", plugin: "super-review" },
+        { name: "deploy", origin: "project", originKind: undefined, groupLabel: "team-a/app", plugin: undefined },
+        { name: "migrate", origin: "project", originKind: undefined, groupLabel: "team-b/app", plugin: undefined },
+        { name: "pr-check", origin: "project", originKind: undefined, groupLabel: "fleet-harness", plugin: undefined },
+      ]);
+
+      const serialized = JSON.stringify({ mcpTools: breakdown.mcpTools, skills: breakdown.skills });
+      expect(serialized).not.toContain(tmp);
+      expect(serialized).not.toContain("home-skills");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

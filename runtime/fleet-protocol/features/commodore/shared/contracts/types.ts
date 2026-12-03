@@ -1,5 +1,6 @@
 import { AGENT_EFFORTS, type AgentEffort } from "../../../ai-gateway/shared/models.js";
 import type { ExperimentAideSelection } from "../../../settings/shared/experiments.js";
+import type { ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/shared/context-origin.js";
 
 /**
  * 사령관(Commodore) — UUID마다 하나, Console feature가 소유하는 자율 운영 상태의 브라우저 투영.
@@ -193,9 +194,9 @@ export interface CommodoreContextDetail {
   readonly reserved?: number;
   readonly slices: readonly { readonly name: string; readonly tokens: number }[];
   readonly memoryFiles: readonly { readonly name: string; readonly tokens: number }[];
-  readonly mcpTools: readonly { readonly name: string; readonly tokens: number; readonly server?: string }[];
+  readonly mcpTools: readonly { readonly name: string; readonly tokens: number; readonly server?: string; readonly origin?: ContextRowOrigin; readonly originKind?: ContextRowOriginKind; readonly groupLabel?: string }[];
   /** 모델에게 알려 둔 스킬 목록의 몫. 옛 상태에는 없다. */
-  readonly skills?: readonly { readonly name: string; readonly tokens: number; readonly source?: string; readonly plugin?: string }[];
+  readonly skills?: readonly { readonly name: string; readonly tokens: number; readonly source?: string; readonly plugin?: string; readonly origin?: ContextRowOrigin; readonly originKind?: ContextRowOriginKind; readonly groupLabel?: string }[];
 }
 
 /** 모델 창(토큰)에서 압축 지점(토큰)을 낸다. 상한 이하의 창은 덮지 않는다(`null`). */

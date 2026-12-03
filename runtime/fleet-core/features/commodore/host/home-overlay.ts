@@ -47,12 +47,27 @@ export interface HomeOverlaySkip {
   readonly reason: "fleet_precedence" | "duplicate" | "unreadable" | "unsupported" | "not_installed" | "missing" | "hooks" | "outside" | "cycle" | "name_invalid" | "reserved_placeholder" | "limit";
 }
 
+/** 사용자 Claude 홈에서 판별된 플러그인·MCP 이름 목록(값·경로·비밀 미포함). */
+export interface ClaudeHomeProvenance {
+  readonly homePlugins: readonly string[];
+  readonly homeMcpServers: readonly string[];
+  readonly homePluginMcpServers: readonly { readonly plugin: string; readonly server: string; readonly name: string }[];
+}
+
+/** 사령관 홈 오버레이가 실제로 얹은 항목의 출처 메타. */
+export interface ClaudeHomeOverlayProvenance extends ClaudeHomeProvenance {
+  /** `~/.claude/skills` 를 감싼 합성 플러그인 이름(예: `home-skills`). 홈 스킬이 없으면 생략한다. */
+  readonly homeSkillsPlugin?: string;
+}
+
 export interface ClaudeHomeOverlay {
   readonly plugins: readonly ClaudeGatewayLocalPlugin[];
   readonly mcpServers: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
   /** 홈 MCP 선언에서 옮긴 글자 그대로의 헤더·환경 값 — 선언은 `${이름}`만 들고 자식 환경에 얹는다(argv 에 싣지 않는다). */
   readonly env: Readonly<Record<string, string>>;
   readonly skipped: readonly HomeOverlaySkip[];
+  /** 컨텍스트 창 출처 표시용 메타 — 원시 경로와 비밀 값을 싣지 않는다. */
+  readonly provenance: ClaudeHomeOverlayProvenance;
   /** 세운 임시 플러그인 폴더를 지운다. 세션 폐기가 부른다. */
   release(): Promise<void>;
 }
@@ -292,7 +307,9 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
   const plugins: ClaudeGatewayLocalPlugin[] = [];
   const pluginNames = new Set(fleet.plugins.map((plugin) => fold(plugin.name)));
   const fleetSkills = fleetSkillNames(fleet.plugins);
-  const mcpCandidates: { readonly name: string; readonly config: ClaudeGatewayExternalMcpServer }[] = [];
+  const mcpCandidates: { readonly name: string; readonly config: ClaudeGatewayExternalMcpServer; readonly plugin: string; readonly server: string }[] = [];
+  const stagedHomePlugins: string[] = [];
+  let homeSkillsPlugin: string | undefined;
 
   /**
    * `source`를 `target`에 링크로 다시 세운다. 바꿀 자리가 아래에 있는 폴더와, 안에 `root` 밖으로 가는 링크를 품은 폴더
@@ -405,7 +422,8 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
       fs.mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
       fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
       plugins.push({ path: root, skipMcp: true });
-      for (const server of pluginMcpServers(dir, name, manifest)) mcpCandidates.push({ name: server.name, config: server.config });
+      stagedHomePlugins.push(name);
+      for (const server of pluginMcpServers(dir, name, manifest)) mcpCandidates.push({ name: server.name, config: server.config, plugin: name, server: server.server });
     }
   }
 
@@ -436,13 +454,14 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
     fs.mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
     fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
     plugins.push({ path: root, skipMcp: true });
+    homeSkillsPlugin = name;
   }
 
   // 사용자 범위 MCP 서버 — 전역 설정 파일의 최상위 `mcpServers`. 프로젝트별(`projects`) 선언은 읽지 않는다.
   const config = readJson(home.configFile);
   if (config === null) skipped.push({ kind: "home", name: path.basename(home.configFile), reason: "unreadable" });
   const declared = isRecord(config) && isRecord(config.mcpServers) ? config.mcpServers : {};
-  const userServers: typeof mcpCandidates = [];
+  const userServers: { readonly name: string; readonly config: ClaudeGatewayExternalMcpServer; readonly plugin?: undefined; readonly server?: undefined }[] = [];
   for (const [name, raw] of Object.entries(declared)) {
     const converted = isRecord(raw) && (raw.type === undefined || ["stdio", "http", "sse", "ws"].includes(raw.type as string)) ? externalMcpServerOf(raw) : null;
     if (!converted) { skipped.push({ kind: "mcp", name: name.slice(0, 200), reason: "unsupported" }); continue; }
@@ -455,13 +474,16 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
   const taken = new Set(fleetPrefixes);
   const mcpServers: Record<string, ClaudeGatewayExternalMcpServer> = {};
   const env: Record<string, string> = {};
+  const homeMcpServers: string[] = [];
+  const homePluginMcpServers: { readonly plugin: string; readonly server: string; readonly name: string }[] = [];
   const lift = (value: string): string => {
     if (value.includes("${")) return value;
     const key = `${LIFTED_ENV_PREFIX}${Object.keys(env).length}`;
     env[key] = value;
     return `\${${key}}`;
   };
-  for (const { name, config: server } of [...userServers, ...mcpCandidates]) {
+  for (const entry of [...userServers, ...mcpCandidates]) {
+    const { name, config: server } = entry;
     const reason = !MCP_NAME.test(name) ? "name_invalid"
       : fleetPrefixes.has(prefix(name)) ? "fleet_precedence"
         : taken.has(prefix(name)) ? "duplicate"
@@ -469,10 +491,69 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
             : placeholdersOf(server).some((key) => RESERVED_PLACEHOLDER.test(key)) ? "reserved_placeholder" : null;
     if (reason) { skipped.push({ kind: "mcp", name: name.slice(0, 200), reason }); continue; }
     taken.add(prefix(name));
+    if (entry.plugin !== undefined && entry.server !== undefined) homePluginMcpServers.push({ plugin: entry.plugin, server: entry.server, name });
+    else homeMcpServers.push(name);
     mcpServers[name] = server.type === "stdio"
       ? { ...server, ...(server.env ? { env: Object.fromEntries(Object.entries(server.env).map(([key, value]) => [key, lift(value)])) } : {}) }
       : { ...server, ...(server.headers ? { headers: Object.fromEntries(Object.entries(server.headers).map(([key, value]) => [key, lift(value)])) } : {}) };
   }
 
-  return { plugins, mcpServers, env, skipped };
+  return {
+    plugins,
+    mcpServers,
+    env,
+    skipped,
+    provenance: {
+      ...(homeSkillsPlugin ? { homeSkillsPlugin } : {}),
+      homePlugins: stagedHomePlugins,
+      homeMcpServers,
+      homePluginMcpServers,
+    },
+  };
+}
+
+/**
+ * 사람의 Claude 홈에서 켜 둔 플러그인·MCP 서버 **이름만** 읽기 전용으로 수집한다(지휘관·구성원 컨텍스트 창 출처 판별용).
+ * 값·헤더·환경·경로는 절대 반환하지 않으며, 손상되거나 없는 파일은 조용히 건너뛴다.
+ */
+export function readUserClaudeHomeProvenance(home: ClaudeHomeLocation): ClaudeHomeProvenance {
+  const homePlugins: string[] = [];
+  const homePluginMcpServers: { readonly plugin: string; readonly server: string; readonly name: string }[] = [];
+  const seenPlugins = new Set<string>();
+  const settings = readJson(path.join(home.configDir, "settings.json"));
+  const installs = readJson(path.join(home.configDir, "plugins", "installed_plugins.json"));
+  const enabled = isRecord(settings) && isRecord(settings.enabledPlugins)
+    ? Object.entries(settings.enabledPlugins).filter(([, on]) => on === true).map(([id]) => id)
+    : [];
+  if (enabled.length && isRecord(installs) && installs.version === INSTALL_SCHEMA_VERSION && isRecord(installs.plugins)) {
+    const records = installs.plugins;
+    let count = 0;
+    for (const id of enabled) {
+      const [plugin, marketplace, ...rest] = id.split("@");
+      if (!plugin || !marketplace || rest.length || !segment.test(plugin) || !segment.test(marketplace)) continue;
+      if (++count > MAX_PLUGINS) break;
+      const record = (Array.isArray(records[id]) ? records[id] as unknown[] : [])
+        .find((row): row is Record<string, unknown> => isRecord(row) && row.scope === "user" && typeof row.installPath === "string" && path.isAbsolute(row.installPath));
+      if (!record) continue;
+      const dir = record.installPath as string;
+      if (!isDirectory(dir)) continue;
+      const manifestFile = path.join(dir, ".claude-plugin", "plugin.json");
+      const manifestInside = staysInside(dir, manifestFile);
+      const own = manifestInside ? manifestOf(dir) : {};
+      const name = manifestInside ? pluginNameOf(dir, plugin) : plugin;
+      if (seenPlugins.has(fold(name))) continue;
+      seenPlugins.add(fold(name));
+      homePlugins.push(name);
+      const entry = marketplaceEntry(home.configDir, plugin, marketplace);
+      const manifest: Record<string, unknown> = { ...own, name };
+      for (const key of COMPONENT_KEYS) if (entry && entry[key] !== undefined) manifest[key] = combine(manifest[key], entry[key]);
+      for (const server of pluginMcpServers(dir, name, manifest)) {
+        homePluginMcpServers.push({ plugin: name, server: server.server, name: server.name });
+      }
+    }
+  }
+  const config = readJson(home.configFile);
+  const declared = isRecord(config) && isRecord(config.mcpServers) ? config.mcpServers : {};
+  const homeMcpServers = Object.keys(declared).filter((name) => MCP_NAME.test(name)).slice(0, MAX_MCP_SERVERS);
+  return { homePlugins, homeMcpServers, homePluginMcpServers };
 }

@@ -1700,6 +1700,16 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     const chatDisableAutoMemory = readAgentSession(node)?.disableAutoMemory;
     const chatModelSpeed = readAgentSession(node)?.modelSpeed;
     const mcpTokenLabel = `chat:${node.id}`;
+    const ignoreCwdAsProject = (() => {
+      try {
+        const dataRoot = fs.realpathSync.native(ctx.host.paths.consoleDataDir);
+        const rel = path.relative(dataRoot, fs.realpathSync.native(cwd));
+        return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+      } catch {
+        const rel = path.relative(path.resolve(ctx.host.paths.consoleDataDir), path.resolve(cwd));
+        return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+      }
+    })();
     let freshConsumed = false;
     return {
       ok: true,
@@ -1733,6 +1743,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
           });
         },
         cwd,
+        ...(ignoreCwdAsProject ? { ignoreCwdAsProject: true } : {}),
         ...(sessionName ? { sessionName } : {}),
         claudeConfigDir,
         origin: sessionOrigin,
