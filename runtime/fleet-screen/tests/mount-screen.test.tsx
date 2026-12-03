@@ -251,7 +251,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(bundle.shell.locales[0]).toBe("ko");
     expect(bundle.shell.getSignalReadyCalls()).toBeGreaterThanOrEqual(1);
     expect(root.querySelector('[data-screen-state="empty"]')).not.toBeNull();
-    expect(root.textContent).toContain("연결된 Fleet 서버가 없습니다");
+    expect(root.textContent).toContain("연결된 Fleet Console이 없습니다");
     expect(document.documentElement.dataset.viewMode).toBe("mobile");
 
     unmountActive();
@@ -470,7 +470,7 @@ describe("mountScreen thin vertical slice", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(BOOT_STATUS_REVEAL_DELAY_MS); });
     expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
-    expect(root.textContent).toContain("Connecting to server");
+    expect(root.textContent).toContain("Connecting to console");
     unmountActive();
   });
 
@@ -606,7 +606,7 @@ describe("mountScreen thin vertical slice", () => {
 
     // 1) connecting (after grace delay)
     expect(root.querySelector('[data-screen-state="connecting"]')).not.toBeNull();
-    expect(root.textContent).toContain("Connecting to server");
+    expect(root.textContent).toContain("Connecting to console");
     expect(bundle.shell.titleBarBands).toContain(52);
     expect(document.documentElement.dataset.windowDrag).toBe("true");
     expect(document.documentElement.style.getPropertyValue("--titlebar-leading-width")).toBe("78px");
@@ -616,7 +616,7 @@ describe("mountScreen thin vertical slice", () => {
     act(() => { conn.status.set("incompatible"); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(root.querySelector('[data-screen-state="incompatible"]')).not.toBeNull();
-    expect(root.textContent).toContain("Update Fleet Console on this server");
+    expect(root.textContent).toContain("Update Fleet Console on that device");
     const checkAgainBtn = root.querySelector<HTMLButtonElement>('button[data-action="check-again"]');
     expect(checkAgainBtn).not.toBeNull();
     expect(checkAgainBtn!.textContent).toBe("Check again");

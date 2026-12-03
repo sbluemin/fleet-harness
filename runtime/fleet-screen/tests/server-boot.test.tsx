@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
+import { getT } from "../core/client/src/i18n/index.js";
+import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
 import { pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
@@ -630,6 +632,20 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       });
       expect(getState().objectiveRecordSearchOpen).toBe(false);
 
+      // Transition to closed while link banner is offline -> banner keeps status text but hides duplicate ReconnectButton (strictly 1 Reconnect button on screen)
+      act(() => {
+        setState({ connection: "offline", connectionLostAt: Date.now() - 15_000 });
+        connA.status.set("closed");
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      const linkBanner = root.querySelector<HTMLElement>(".console-link-banner");
+      expect(linkBanner).not.toBeNull();
+      expect(linkBanner!.querySelectorAll("button").length).toBe(0);
+      const allReconnectButtons = [...root.querySelectorAll<HTMLButtonElement>("button")]
+        .filter((btn) => btn.textContent?.trim() === "Reconnect");
+      expect(allReconnectButtons.length).toBe(1);
+      expect(root.querySelector(".screen-stop-overlay")?.contains(allReconnectButtons[0]!)).toBe(true);
+
       // Transition unauthorized -> connecting keeps overlay visible with disabled connecting button, then open lifts it
       act(() => { connA.status.set("connecting"); });
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
@@ -1194,6 +1210,115 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(getActiveServer()).toBeNull();
       expect(disposedIds).toEqual(expect.arrayContaining(["srv-late-a", "srv-late-b"]));
     } finally {
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
+  });
+
+  it("preserves canary wording keys verbatim while enforcing console-only wording (zero '서버'/'server') in new multi-console copy and add-dialog lede split", async () => {
+    const tKo = getT("ko");
+    const tEn = getT("en");
+
+    // 1) Canary keys remain verbatim in both ko and en (1-console parity)
+    expect(tKo("mobile.sheet.console.title")).toBe("Console");
+    expect(tEn("mobile.sheet.console.title")).toBe("Console");
+    expect(tKo("settings.remote.tab.connect")).toBe("다른 Console에 접속");
+    expect(tEn("settings.remote.tab.connect")).toBe("Connect to other consoles");
+    expect(tKo("chrome.hosts.add")).toBe("콘솔 추가...");
+    expect(tEn("chrome.hosts.add")).toBe("Add console...");
+    expect(tKo("chrome.hosts.addTitle")).toBe("콘솔 추가");
+    expect(tEn("chrome.hosts.addTitle")).toBe("Add a console");
+    expect(tKo("chrome.hosts.addLede")).toBe("다른 Fleet Console의 액세스 링크를 붙여넣어 주세요. 브라우저는 인증서를 대조할 수 없어서 Fleet Console 앱에서만 열려요.");
+    expect(tEn("chrome.hosts.addLede")).toBe("Paste an access link from another Fleet Console. Opening one needs the Fleet Console app; a browser cannot check its certificate.");
+    expect(tKo("settings.remote.hosts.title")).toBe("다른 콘솔");
+    expect(tEn("settings.remote.hosts.title")).toBe("Other consoles");
+
+    // 2) Every new M1/M2 screen.ts message uses 콘솔/console (0 occurrences of '서버' or 'server')
+    for (const [key, value] of Object.entries(screenKo)) {
+      expect(value, `screenKo[${key}] must not contain '서버'`).not.toContain("서버");
+    }
+    for (const [key, value] of Object.entries(screenEn)) {
+      expect(value, `screenEn[${key}] must not contain 'server'`).not.toMatch(/\bservers?\b/i);
+    }
+    expect(tKo("screen.servers.addManaged")).toBe("이 기기 콘솔 추가");
+    expect(tEn("screen.servers.addManaged")).toBe("Add local console");
+    expect(tKo("screen.servers.otherServerBadge", { count: "4" })).toBe("다른 콘솔에 확인할 일 4개");
+    expect(tEn("screen.servers.otherServerBadge", { count: "4" })).toBe("Other consoles: 4 need attention");
+
+    // 3) Wide 2+ console sidebar uses chrome.hosts.add ('콘솔 추가...') and opens AddHostDialog with screen.addDialog.lede when manage !== null
+    const okJson = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+    const makeConn = (id: string, kind: "home" | "remote", label: string) => createFakeServerConnection({
+      id,
+      kind,
+      label,
+      status: "open",
+      onRequest: (reqPath) => {
+        if (reqPath === "/api/v1/settings/global") {
+          return okJson({ consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: ["commissioning"], theme: "dark", language: "ko" });
+        }
+        if (reqPath === "/api/v1/commodore/list") return okJson({ commodores: [], order: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return okJson({ groups: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records")) return okJson({ objectiveRecords: [] });
+        return okJson({ entries: [], hasMore: false, requests: [], plugins: [], marketplaces: [], providers: {} });
+      },
+    });
+    const connA = makeConn("srv-word-a", "home", "집 Mac Studio");
+    const connB = makeConn("srv-word-b", "remote", "연구실 서버");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      withManage: true,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    const prevRangeRect = Range.prototype.getBoundingClientRect;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+
+    try {
+      await act(async () => {
+        activeHandle = mountScreen(root, bundle.slots);
+        await Promise.resolve();
+      });
+      const addRowBtn = root.querySelector<HTMLButtonElement>(".side-server-add-row");
+      expect(addRowBtn?.textContent?.trim()).toBe("콘솔 추가...");
+      act(() => { addRowBtn!.click(); });
+      await act(async () => { await Promise.resolve(); });
+      const dialog = document.body.querySelector<HTMLElement>(".add-host-card");
+      expect(dialog).not.toBeNull();
+      expect(dialog!.querySelector(".add-host-lede")?.textContent).toBe("다른 Fleet Console의 액세스 링크를 붙여넣어 연결해요.");
+      expect(dialog!.textContent).not.toContain("브라우저는 인증서를 대조할 수 없어서");
+      act(() => { dialog!.querySelector<HTMLButtonElement>(".add-host-close")?.click(); });
+    } finally {
+      if (activeHandle) {
+        const handle = activeHandle;
+        activeHandle = null;
+        act(() => { handle.unmount(); });
+      }
       if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
