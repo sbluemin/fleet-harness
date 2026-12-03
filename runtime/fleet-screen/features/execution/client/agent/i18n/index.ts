@@ -5,7 +5,7 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { createTranslator } from "@fleet-console/i18n/translate";
 import * as React from "react";
 import { LOCALE_STORAGE_KEY, type SubscribableKeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { getOptionalScreenStorage } from "../../../../../core/client/src/runtime/screen-runtime.js";
 import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
 
@@ -1213,8 +1213,7 @@ function readDocumentLang(): ConsoleLocale | null {
 }
 
 function readStoredDeviceLocale(): ConsoleLocale | null {
-  if (!hasTransitionalStorage()) return null;
-  const raw = getTransitionalStorage().device.get(LOCALE_STORAGE_KEY);
+  const raw = getOptionalScreenStorage()?.device.get(LOCALE_STORAGE_KEY) ?? null;
   return raw === "en" || raw === "ko" ? raw : null;
 }
 
@@ -1235,7 +1234,7 @@ function ensureTerminalLocaleShared(): void {
     langObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
   }
 
-  const deviceStorage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  const deviceStorage = getOptionalScreenStorage()?.device ?? null;
   if (deviceStorage !== boundDeviceStorage) {
     unsubscribeDeviceLocale?.();
     unsubscribeDeviceLocale = null;

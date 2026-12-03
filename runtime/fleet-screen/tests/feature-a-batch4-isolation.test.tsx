@@ -15,6 +15,7 @@ import {
 } from "../core/client/src/chrome/rail/rail-store.js";
 import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import {
+  bindScreenStorageForTest,
   bindTestStorage,
   createFakeDeviceStorage,
   createFakeServerConnection,
@@ -31,7 +32,6 @@ import { createServerStore, type ServerStore } from "../core/client/src/runtime/
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import {
   bindTransitionalServer,
-  bindTransitionalStorage,
   notifyTransitionalServerListeners,
 } from "../core/client/src/runtime/transitional/index.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
@@ -886,7 +886,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
   it("persists terminal renderer and inactiveFlush preferences in storage.device with exact legacy keys across server switches and reload", () => {
     const backend = createFakeDeviceStorage();
     const firstStorage = createScreenStorage({ backend });
-    const unbindFirst = bindTransitionalStorage(firstStorage);
+    const unbindFirst = bindScreenStorageForTest(firstStorage);
     cleanups.push(() => {
       unbindFirst();
       firstStorage.dispose();
@@ -924,7 +924,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     // Cold reload with a fresh ScreenStorage over the same device backend restores both keys
     firstStorage.flush();
     const reloadedStorage = createScreenStorage({ backend });
-    const unbindReloaded = bindTransitionalStorage(reloadedStorage);
+    const unbindReloaded = bindScreenStorageForTest(reloadedStorage);
     cleanups.push(() => {
       unbindReloaded();
       reloadedStorage.dispose();
