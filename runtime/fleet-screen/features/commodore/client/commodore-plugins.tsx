@@ -9,7 +9,7 @@ import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
-import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
@@ -58,6 +58,9 @@ const EMPTY_CATALOG: CatalogState = { view: null, loading: false, error: null };
 interface PluginsCatalogBucket {
   catalog: CatalogState;
   inflight: Promise<void> | null;
+  inflightSwitchEpoch: number;
+  completedSwitchEpoch: number;
+  reconnectedSwitchEpoch: number;
   generation: number;
   readonly detailCache: Map<string, PluginDetail>;
   readonly detailInflight: Map<string, { readonly generation: number; readonly promise: Promise<PluginDetail> }>;
@@ -74,6 +77,9 @@ function createPluginsCatalogBucket(): PluginsCatalogBucket {
   return {
     catalog: EMPTY_CATALOG,
     inflight: null,
+    inflightSwitchEpoch: -1,
+    completedSwitchEpoch: -1,
+    reconnectedSwitchEpoch: -1,
     generation: 0,
     detailCache: new Map(),
     detailInflight: new Map(),
@@ -91,6 +97,9 @@ function disposePluginsCatalogBucket(bucket: PluginsCatalogBucket): void {
   bucket.disposed = true;
   bucket.generation += 1;
   bucket.inflight = null;
+  bucket.inflightSwitchEpoch = -1;
+  bucket.completedSwitchEpoch = -1;
+  bucket.reconnectedSwitchEpoch = -1;
   bucket.catalog = EMPTY_CATALOG;
   bucket.detailGeneration += 1;
   bucket.detailCache.clear();
@@ -113,6 +122,8 @@ const activeDetailListeners = new Set<() => void>();
 const activeRefreshListeners = new Set<() => void>();
 /** 현재 마운트된 카탈로그 수요 수 — 전환·재연결 무효화 뒤 즉시 다시 읽을지 가른다. */
 let liveCatalogDemand = 0;
+/** 활성 서버 전환 세대 — 같은 전환 안에서 이미 시작·완료된 카탈로그 비행을 재연결 알림이 중복 발사하지 않게 가른다. */
+let catalogSwitchEpoch = 0;
 
 function resolveCatalogBucket(target?: ServerStore | null): { readonly bucket: PluginsCatalogBucket; readonly server: ServerStore | null } {
   return catalogBuckets.resolve(target);
@@ -165,11 +176,17 @@ function loadPluginCatalog(force = false, targetServer?: ServerStore | null): Pr
   if (bucket.inflight && !force) return bucket.inflight;
   if (bucket.catalog.view && !force) return Promise.resolve();
   const generation = ++bucket.generation;
+  const startedSwitchEpoch = catalogSwitchEpoch;
+  let resolvePending!: () => void;
+  const pending = new Promise<void>((resolve) => { resolvePending = resolve; });
+  bucket.inflight = pending;
+  bucket.inflightSwitchEpoch = startedSwitchEpoch;
   setCatalogInBucket(bucket, server, { loading: true });
-  const pending = postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {})
+  void postCommodorePlugins<PluginCatalogView>("/commodore/marketplaces/list", {})
     .then(
       (view) => {
         if (bucket.disposed || generation !== bucket.generation) return;
+        bucket.completedSwitchEpoch = startedSwitchEpoch;
         setCatalogInBucket(bucket, server, { view, loading: false, error: null });
       },
       (error) => {
@@ -178,9 +195,12 @@ function loadPluginCatalog(force = false, targetServer?: ServerStore | null): Pr
       },
     )
     .finally(() => {
-      if (bucket.inflight === pending) bucket.inflight = null;
+      if (bucket.inflight === pending) {
+        bucket.inflight = null;
+        bucket.inflightSwitchEpoch = -1;
+      }
+      resolvePending();
     });
-  bucket.inflight = pending;
   return pending;
 }
 async function applyCatalog(path: string, body: Record<string, unknown>): Promise<void> {
@@ -295,12 +315,26 @@ function loadPluginDetail(pluginId: string): Promise<PluginDetail> {
 
 /** 재연결·활성 서버 전환의 단일 신호로 카탈로그·상세 캐시를 무효화하고, 열린 수요가 있으면 다시 읽는다. */
 export function installCommodorePluginCatalog(events: ClientConsoleEventsCapability): () => void {
+  const offSwitch = subscribeActiveServer((_store, reason) => {
+    if (reason === "switch") catalogSwitchEpoch += 1;
+  }, { immediate: false });
   const offReconnect = events.onReconnect?.(() => {
     const { bucket, server } = resolveCatalogBucket();
     if (bucket.disposed) return;
+    invalidatePluginDetailsInBucket(bucket, server);
+    // 같은 전환 안에서 마운트된 소비자가 이미 이 서버의 새 비행을 시작·완료했다면 재연결 신호는 합류만 한다.
+    // 진짜 재연결(같은 세대의 두 번째 재연결 또는 전환 없는 재연결)에서는 항상 무효화하고 다시 읽는다.
+    const alreadyFreshInThisSwitch = catalogSwitchEpoch > 0
+      && bucket.reconnectedSwitchEpoch !== catalogSwitchEpoch
+      && (
+        (bucket.inflight !== null && bucket.inflightSwitchEpoch === catalogSwitchEpoch)
+        || bucket.completedSwitchEpoch === catalogSwitchEpoch
+      );
+    bucket.reconnectedSwitchEpoch = catalogSwitchEpoch;
+    if (alreadyFreshInThisSwitch) return;
     bucket.generation += 1;
     bucket.inflight = null;
-    invalidatePluginDetailsInBucket(bucket, server);
+    bucket.inflightSwitchEpoch = -1;
     if (liveCatalogDemand > 0 && (server === null || server.connection.status.get() === "open")) {
       emitKind(bucket, server, "catalog");
       void loadPluginCatalog(true, server);
@@ -309,13 +343,14 @@ export function installCommodorePluginCatalog(events: ClientConsoleEventsCapabil
     bucket.catalog = EMPTY_CATALOG;
     emitKind(bucket, server, "catalog");
   });
-  return () => { offReconnect?.(); };
+  return () => { offSwitch(); offReconnect?.(); };
 }
 
 /** 등록부를 읽고, 받는 중인 마켓플레이스가 있는 동안에는 몇 초마다 다시 읽는다(카탈로그에는 사건 채널이 없다). */
-function useLiveCatalog(active: boolean): CatalogState {
+function useLiveCatalog(active: boolean, options?: { readonly pollSyncing?: boolean }): CatalogState {
   const state = usePluginCatalog();
-  const syncing = state.view?.marketplaces.some((marketplace) => marketplace.status === "syncing") ?? false;
+  const pollSyncing = options?.pollSyncing !== false;
+  const syncing = pollSyncing && (state.view?.marketplaces.some((marketplace) => marketplace.status === "syncing") ?? false);
   useEffect(() => {
     if (!active) return;
     liveCatalogDemand += 1;
@@ -500,7 +535,8 @@ export function MobileGlobalPluginsRow() {
 export function GlobalPluginsEntry() {
   const t = getT(useConsoleLocale());
   const global = useGlobalPlugins();
-  const { view } = useLiveCatalog(true);
+  // 사이드바 알약은 요약 타일 이름·아이콘만 읽고 마켓플레이스 동기화 상태는 표시하지 않으므로 배경 2초 폴링을 열지 않는다.
+  const { view } = useLiveCatalog(true, { pollSyncing: false });
   const open = useGlobalPalette();
   const trigger = useRef<HTMLButtonElement>(null);
   const [tip, setTip] = useState<DOMRect | null>(null);

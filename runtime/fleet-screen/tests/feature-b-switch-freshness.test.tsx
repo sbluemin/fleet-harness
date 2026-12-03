@@ -13,7 +13,7 @@ import {
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
-import { openCommodoreMobile } from "../features/commodore/client/commodore-state.js";
+import { loadCommodore, openCommodoreMobile, readCommodore } from "../features/commodore/client/commodore-state.js";
 import { openTaskforce } from "../features/commodore/client/taskforce/taskforce.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +24,8 @@ const BETA_COMMODORE_1_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const BETA_THEATER_1_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const BETA_COMMODORE_2_ID = "12121212-1212-4121-8121-121212121212";
 const BETA_THEATER_2_ID = "34343434-3434-4343-8343-343434343434";
+const BETA_COMMODORE_DELETE_ID = "56565656-5656-4565-8565-565656565656";
+const BETA_THEATER_DELETE_ID = "78787878-7878-4787-8787-787878787878";
 
 interface MutableCommodoreSeed {
   readonly commodoreId: string;
@@ -92,7 +94,11 @@ interface MutableServerState {
     tabs: Array<{ readonly id: string }>;
   };
   taskforceEnabled: boolean;
+  taskforceUnavailable?: boolean;
   taskforces: MutableTaskforceSeed[];
+  marketplaceStatus?: "ready" | "syncing";
+  echoLanguageOnFirstState?: boolean;
+  onCommodoreStateRequest?: (commodoreId: string, buildResponse: () => Response) => Response | Promise<Response>;
   updateProgress: Record<string, unknown>;
   quotaToolbarProviders: string[];
   quotaClaudeUtilization: number;
@@ -105,6 +111,7 @@ function makeMutableServer(initial: MutableServerState): {
 } {
   const state = initial;
   const requests: string[] = [];
+  const persistedLanguageIds = new Set<string>();
 
   const toCommodoreSummary = (c: MutableCommodoreSeed) => ({
     commodoreId: c.commodoreId,
@@ -166,23 +173,17 @@ function makeMutableServer(initial: MutableServerState): {
       }
       if (reqPath === "/api/v1/commodore/state") {
         let requestedId = "";
-        try { requestedId = (JSON.parse(body) as { commodoreId?: string }).commodoreId ?? ""; } catch { /* ignore */ }
-        const found = state.commodores.find((c) => c.commodoreId === requestedId);
-        if (!found) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
-        const summary = toCommodoreSummary(found);
-        return new Response(JSON.stringify({
-          commodoreId: found.commodoreId,
-          theaterIds: [found.theaterId],
-          enabled: true,
-          active: true,
-          boardReady: true,
-          defaults: { backend: "claude", model: null, effort: null },
-          run: { phase: "idle", totals: { actions: 0 } },
-          asks: {
-            open: found.asks.length,
-            objectives: Object.fromEntries(found.asks.map((ask) => [ask.objectiveId, { title: ask.reason }])),
-          },
-          state: {
+        let requestedLanguage: string | undefined;
+        try {
+          const parsed = JSON.parse(body) as { commodoreId?: string; language?: string };
+          requestedId = parsed.commodoreId ?? "";
+          requestedLanguage = parsed.language;
+        } catch { /* ignore */ }
+        const buildResponse = () => {
+          const found = state.commodores.find((c) => c.commodoreId === requestedId);
+          if (!found) return new Response(JSON.stringify({ error: "unknown_commodore" }), { status: 404 });
+          const summary = toCommodoreSummary(found);
+          const commodoreState = {
             commodoreId: found.commodoreId,
             alias: found.alias,
             description: found.description,
@@ -190,8 +191,38 @@ function makeMutableServer(initial: MutableServerState): {
             asks: found.asks,
             theaters: summary.theaters,
             routines: [],
-          },
-        }), { status: 200 });
+            ...(requestedLanguage ? { language: requestedLanguage } : {}),
+          };
+          if (state.echoLanguageOnFirstState && requestedLanguage && !persistedLanguageIds.has(found.commodoreId)) {
+            persistedLanguageIds.add(found.commodoreId);
+            // 실제 호스트(`routes.ts:150`)처럼 200 응답 직전에 `commodore` SSE로 `change: "language"` 메아리를 쏜다.
+            connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+              op: "state",
+              commodoreId: found.commodoreId,
+              theaterIds: [found.theaterId],
+              state: commodoreState,
+              change: "language",
+            }));
+          }
+          return new Response(JSON.stringify({
+            commodoreId: found.commodoreId,
+            theaterIds: [found.theaterId],
+            enabled: true,
+            active: true,
+            boardReady: true,
+            defaults: { backend: "claude", model: null, effort: null },
+            run: { phase: "idle", totals: { actions: 0 } },
+            asks: {
+              open: found.asks.length,
+              objectives: Object.fromEntries(found.asks.map((ask) => [ask.objectiveId, { title: ask.reason }])),
+            },
+            state: commodoreState,
+          }), { status: 200 });
+        };
+        if (state.onCommodoreStateRequest) {
+          return state.onCommodoreStateRequest(requestedId, buildResponse);
+        }
+        return buildResponse();
       }
       if (reqPath === "/api/v1/commodore/transcript") {
         let requestedId = "";
@@ -224,7 +255,7 @@ function makeMutableServer(initial: MutableServerState): {
             locator: "fleet/official",
             preset: true,
             enabled: true,
-            status: "ready",
+            status: state.marketplaceStatus ?? "ready",
             pluginCount: state.catalogPlugins.length,
           }],
           plugins: [...state.catalogPlugins],
@@ -245,6 +276,9 @@ function makeMutableServer(initial: MutableServerState): {
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/taskforce/list") {
+        if (state.taskforceUnavailable) {
+          return new Response(JSON.stringify({ error: "taskforce_unavailable" }), { status: 404 });
+        }
         return new Response(JSON.stringify({
           taskforces: state.taskforces.map((tf) => ({
             id: tf.id,
@@ -927,5 +961,216 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     const quotaSummary = root.querySelector<HTMLElement>(".quota-toolbar-summary");
     expect(quotaSummary).not.toBeNull();
     expect(quotaSummary!.textContent).toContain("87%");
+  });
+
+  it("switch single-read budget (wide): marketplaces/list fires once per switch even when syncing or mounted before deferred reconnect, taskforce/list <= 1, and genuine reconnect still refreshes", async () => {
+    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-a" });
+    serverB.state.marketplaceStatus = "syncing";
+    serverB.state.taskforceUnavailable = true;
+
+    // First visit A -> B with immediate palette open (before deferred rAF reconnect): must coalesce to 1 marketplaces/list.
+    const beforeFirstVisit = serverB.connection.requests.length;
+    const switchBtn = root.querySelector<HTMLButtonElement>('[data-server-section="srv-b"] [data-server-switch="srv-b"]');
+    expect(switchBtn).not.toBeNull();
+    act(() => {
+      switchBtn!.click();
+      root.querySelector<HTMLButtonElement>(".commodore-global-pill")?.click();
+    });
+    await flushUi(400);
+    const firstVisitReqs = serverB.connection.requests.slice(beforeFirstVisit);
+    expect(firstVisitReqs.filter((r) => r.path === "/api/v1/commodore/marketplaces/list")).toHaveLength(1);
+    expect(firstVisitReqs.filter((r) => r.path === "/api/v1/taskforce/list").length).toBeLessThanOrEqual(1);
+
+    // Close palette by switching B -> A, then revisit A -> B with palette closed and marketplace still syncing.
+    await selectServer("srv-a");
+    const beforeRevisit = serverB.connection.requests.length;
+    await selectServer("srv-b");
+    // Wait past SYNC_POLL_MS (2000ms): closed GlobalPluginsEntry must NOT start background 2s polling.
+    await flushUi(2_150);
+    const revisitReqs = serverB.connection.requests.slice(beforeRevisit);
+    expect(revisitReqs.filter((r) => r.path === "/api/v1/commodore/marketplaces/list")).toHaveLength(1);
+    expect(revisitReqs.filter((r) => r.path === "/api/v1/taskforce/list").length).toBeLessThanOrEqual(1);
+
+    // Genuine SSE reconnect on the same active server B (no switch) MUST still refresh marketplaces/list once.
+    const beforeReconnect = serverB.connection.requests.length;
+    const streamB = serverB.connection.openStreams.get("/api/v1/objectives/events");
+    expect(streamB).toBeDefined();
+    act(() => {
+      streamB!.state.set("connecting");
+      streamB!.state.set("open");
+    });
+    await flushUi(300);
+    const reconnectReqs = serverB.connection.requests.slice(beforeReconnect);
+    expect(reconnectReqs.filter((r) => r.path === "/api/v1/commodore/marketplaces/list")).toHaveLength(1);
+  });
+
+  it("mutated switch echo & deleted commodore (wide): 1 commodore/list, 1 commodore/state for new commodore despite language SSE echo, 0 state calls for deleted commodore, and real SSE events still apply", async () => {
+    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+
+    // Seed a second commodore on B, refresh via switch cycle so BOTH Beta 1 and Beta Delete Me are cached in B's commodore:state bucket.
+    serverB.state.commodores.push({
+      commodoreId: BETA_COMMODORE_DELETE_ID,
+      alias: "Beta Delete Me",
+      theaterId: BETA_THEATER_DELETE_ID,
+      theaterName: "Beta Delete Pier",
+      description: "Will be deleted while viewing A",
+      asks: [],
+      transcript: [],
+    });
+    await selectServer("srv-a");
+    await selectServer("srv-b");
+    expect(readCommodore(BETA_COMMODORE_DELETE_ID).view).not.toBeNull();
+    expect(readCommodore(BETA_COMMODORE_1_ID).view).not.toBeNull();
+
+    // Switch to A, then delete Beta Delete Me and create Beta OOB Comm while B is inactive (with real host language echo).
+    await selectServer("srv-a");
+    serverB.state.commodores = serverB.state.commodores.filter((c) => c.commodoreId !== BETA_COMMODORE_DELETE_ID);
+    serverB.state.commodores.push({
+      commodoreId: BETA_COMMODORE_2_ID,
+      alias: "Beta OOB Comm",
+      theaterId: BETA_THEATER_2_ID,
+      theaterName: "Beta OOB Pier",
+      description: "Created while B was inactive",
+      asks: [],
+      transcript: [],
+    });
+    serverB.state.echoLanguageOnFirstState = true;
+
+    const beforeSwitch = serverB.connection.requests.length;
+    await selectServer("srv-b");
+    const switchReqs = serverB.connection.requests.slice(beforeSwitch);
+    const listCount = switchReqs.filter((r) => r.path === "/api/v1/commodore/list").length;
+    const stateRequestsFor = (id: string) => switchReqs.filter((r) => {
+      if (r.path !== "/api/v1/commodore/state" || typeof r.init?.body !== "string") return false;
+      try { return (JSON.parse(r.init.body) as { commodoreId?: string }).commodoreId === id; } catch { return false; }
+    });
+
+    expect(listCount).toBe(1);
+    expect(stateRequestsFor(BETA_COMMODORE_2_ID)).toHaveLength(1);
+    expect(stateRequestsFor(BETA_COMMODORE_1_ID)).toHaveLength(1);
+    expect(stateRequestsFor(BETA_COMMODORE_DELETE_ID)).toHaveLength(0);
+    expect(readCommodore(BETA_COMMODORE_DELETE_ID).view).toBeNull();
+    expect(readCommodore(BETA_COMMODORE_2_ID).view?.state.alias).toBe("Beta OOB Comm");
+
+    const activeSection = root.querySelector<HTMLElement>('[data-server-section="srv-b"].is-active-server');
+    expect(activeSection?.textContent).toContain("Beta OOB Comm");
+    expect(activeSection?.textContent).not.toContain("Beta Delete Me");
+
+    // Non-list state change ("description") must NOT trigger commodore/list; list-affecting change ("alias") MUST refresh list.
+    const beforeNonListEvent = serverB.connection.requests.length;
+    act(() => {
+      serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+        op: "state",
+        commodoreId: BETA_COMMODORE_2_ID,
+        theaterIds: [BETA_THEATER_2_ID],
+        state: {
+          commodoreId: BETA_COMMODORE_2_ID,
+          alias: "Beta OOB Comm",
+          description: "Live updated description",
+          intel: [],
+          asks: [],
+          theaters: [{ theaterId: BETA_THEATER_2_ID, name: "Beta OOB Pier", label: "Beta OOB Pier", status: "available", path: `/tmp/srv-b/${BETA_THEATER_2_ID}` }],
+          routines: [],
+        },
+        change: "description",
+      }));
+    });
+    await flushUi(200);
+    expect(serverB.connection.requests.slice(beforeNonListEvent).filter((r) => r.path === "/api/v1/commodore/list")).toHaveLength(0);
+    expect(readCommodore(BETA_COMMODORE_2_ID).view?.state.description).toBe("Live updated description");
+
+    const beforeAliasEvent = serverB.connection.requests.length;
+    serverB.state.commodores.find((c) => c.commodoreId === BETA_COMMODORE_2_ID)!.alias = "Beta Renamed Live";
+    act(() => {
+      serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+        op: "state",
+        commodoreId: BETA_COMMODORE_2_ID,
+        theaterIds: [BETA_THEATER_2_ID],
+        state: {
+          commodoreId: BETA_COMMODORE_2_ID,
+          alias: "Beta Renamed Live",
+          description: "Live updated description",
+          intel: [],
+          asks: [],
+          theaters: [{ theaterId: BETA_THEATER_2_ID, name: "Beta OOB Pier", label: "Beta OOB Pier", status: "available", path: `/tmp/srv-b/${BETA_THEATER_2_ID}` }],
+          routines: [],
+        },
+        change: "alias",
+      }));
+    });
+    await flushUi(200);
+    expect(serverB.connection.requests.slice(beforeAliasEvent).filter((r) => r.path === "/api/v1/commodore/list")).toHaveLength(1);
+    expect(activeSection?.textContent).toContain("Beta Renamed Live");
+  });
+
+  it("commodore-state coalesces multiple in-flight force reloads into one follow-up and prunes 404 unknown_commodore silently", async () => {
+    const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
+
+    // Hold the first /commodore/state flight for a newly added commodore while 3 non-language SSE events arrive.
+    serverB.state.commodores.push({
+      commodoreId: BETA_COMMODORE_2_ID,
+      alias: "Beta Coalesce Comm",
+      theaterId: BETA_THEATER_2_ID,
+      theaterName: "Beta Coalesce Pier",
+      description: "Initial flight",
+      asks: [],
+      transcript: [],
+    });
+    let releaseFirstFlight: (() => void) | null = null;
+    let stateCallsForNew = 0;
+    serverB.state.onCommodoreStateRequest = (commodoreId, buildResponse) => {
+      if (commodoreId !== BETA_COMMODORE_2_ID) return buildResponse();
+      stateCallsForNew += 1;
+      if (stateCallsForNew === 1) {
+        return new Promise<Response>((resolve) => {
+          releaseFirstFlight = () => resolve(buildResponse());
+        });
+      }
+      return buildResponse();
+    };
+
+    const firstLoadPromise = loadCommodore(BETA_COMMODORE_2_ID);
+    await flushUi(50);
+    expect(stateCallsForNew).toBe(1);
+
+    // Emit 3 distinct non-language state events while flight #1 is still pending.
+    serverB.state.commodores.find((c) => c.commodoreId === BETA_COMMODORE_2_ID)!.description = "After 3 in-flight events";
+    for (const change of ["asks", "description", "intel"] as const) {
+      act(() => {
+        serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+          op: "state",
+          commodoreId: BETA_COMMODORE_2_ID,
+          theaterIds: [BETA_THEATER_2_ID],
+          state: {
+            commodoreId: BETA_COMMODORE_2_ID,
+            alias: "Beta Coalesce Comm",
+            description: "After 3 in-flight events",
+            intel: [],
+            asks: [],
+            theaters: [],
+            routines: [],
+          },
+          change,
+        }));
+      });
+    }
+    await flushUi(100);
+    // Must NOT fire overlapping concurrent requests while flight #1 is still in flight.
+    expect(stateCallsForNew).toBe(1);
+
+    // Release flight #1: exactly 1 coalesced follow-up fetch runs (total 2, never 3 or 4) and reflects latest state.
+    act(() => { releaseFirstFlight?.(); });
+    await act(async () => { await firstLoadPromise; });
+    await flushUi(150);
+    expect(stateCallsForNew).toBe(2);
+    expect(readCommodore(BETA_COMMODORE_2_ID).view?.state.description).toBe("After 3 in-flight events");
+
+    // Defense-in-depth: direct 404 unknown_commodore silently prunes the stale bucket entry on B without affecting A.
+    serverB.state.onCommodoreStateRequest = undefined;
+    serverB.state.commodores = serverB.state.commodores.filter((c) => c.commodoreId !== BETA_COMMODORE_2_ID);
+    await act(async () => { await loadCommodore(BETA_COMMODORE_2_ID, true); });
+    expect(readCommodore(BETA_COMMODORE_2_ID).view).toBeNull();
+    await selectServer("srv-a");
+    expect(readCommodore(ALPHA_COMMODORE_ID).view?.state.alias).toBe("Alpha Commodore");
   });
 });
