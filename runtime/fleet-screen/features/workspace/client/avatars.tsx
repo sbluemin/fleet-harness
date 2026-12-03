@@ -21,7 +21,7 @@ import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { resolveObjectiveActivity, type ObjectiveMarkVisual } from "../../execution/client/objective-activity.js";
 import { useObjectiveMongleActivity } from "../../execution/client/avatar-activity.js";
-import { readCommodoreList, useCommodoreList } from "../../commodore/client/commodore-list.js";
+import { readCommodoreList, useCommodoreList, useCommodoreListLoaded } from "../../commodore/client/commodore-list.js";
 import { useCommodoreMongleActivity } from "../../commodore/client/commodore-avatar.js";
 
 /**
@@ -122,19 +122,27 @@ export function avatarClaimGroups(commodoreIds: readonly string[], state: Pick<C
   return groups.filter((group) => group.length > 0);
 }
 
+/** 전환·초기 수화 때 사령관 목록과 Objective 목록이 시차를 두고 도착하므로, 잠시 모은 뒤 한 번만 배정한다. */
+const CLAIM_SETTLE_MS = 200;
+
 /** 사이드바가 한 번 마운트한다 — Theater·Objective 이 처음 보이면 묶음째 뽑아 저장한다. 이미 저장된 키는 건드리지 않는다. */
 export function useAvatarClaims(): void {
   const state = useConsoleState();
   const commodores = useCommodoreList();
+  const commodoresLoaded = useCommodoreListLoaded();
   const book = useAvatarBook();
   const groups = useMemo(() => avatarClaimGroups(commodores.map((row) => row.commodoreId), state), [commodores, state.objectiveRecords, state.nestedObjectiveRecords]);
   const signature = groups.map((group) => group.join(",")).join("|");
   useEffect(() => {
-    if (!book) return;
+    if (!book || !commodoresLoaded || !state.objectiveRecordsHydrated) return;
     if (groups.every((group) => group.every((key) => book[key]))) return;
-    void claimMongleLooks(groups);
-    // 책이 바뀔 때마다가 아니라 묶음이 바뀌거나 책이 처음 읽혔을 때만 — 배정 응답이 다시 이 효과를 부르지 않게 한다.
-  }, [signature, book === null]);
+    // 전환 직후 아바타 책이 사령관 목록보다 먼저 도착할 때 삭제된 사령관에 헛된 PUT을 보내지 않게 목록 정착을 기다린다.
+    const timer = setTimeout(() => {
+      void claimMongleLooks(groups);
+    }, CLAIM_SETTLE_MS);
+    return () => { clearTimeout(timer); };
+    // 책이 바뀔 때마다가 아니라 묶음이 바뀌거나 수화가 끝났을 때만 — 배정 응답이 다시 이 효과를 부르지 않게 한다.
+  }, [signature, book === null, commodoresLoaded, state.objectiveRecordsHydrated]);
 }
 
 /** 편집기의 「다시 뽑기」가 피할 형제 키. */

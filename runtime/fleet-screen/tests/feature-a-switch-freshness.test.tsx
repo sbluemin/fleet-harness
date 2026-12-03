@@ -10,6 +10,7 @@ import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/feature
 import type { MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
+import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -18,9 +19,11 @@ import {
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
 import { getModelAuthStoreState } from "../features/ai-gateway/client/model-auth.js";
-import { readModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
+import { loadModelRoster, readModelRoster, refreshModelRoster } from "../features/ai-gateway/client/model-roster-store.js";
 import { openAiGatewaySettings } from "../features/ai-gateway/client/roster-fallback.js";
+import { openCommodoreConversation } from "../features/commodore/client/commodore-conversation.js";
 import { getAgentState } from "../features/execution/client/agent/store.js";
+import { fetchAgentCliStatus } from "../features/execution/client/agent/api.js";
 import { approvalItems } from "../features/execution/client/approval/store.js";
 import { getStandaloneCliState, toggleStandaloneCli } from "../features/execution/client/standalone-cli/store.js";
 import {
@@ -82,6 +85,8 @@ interface MutableServerState {
   readonly label: string;
   readonly commodoreId: string;
   readonly commodoreName: string;
+  extraCommodores?: Array<{ readonly id: string; readonly name: string }>;
+  unclaimedAvatarKeys?: Set<string>;
   readonly theaterId: string;
   objectives: MutableObjectiveSeed[];
   finishedObjectives: MutableObjectiveSeed[];
@@ -103,6 +108,7 @@ interface MutableServerState {
   commanderSortKey: "activity" | "name";
   commanderFoldDone: boolean;
   workbenchEntryId: string | null;
+  interceptRequest?: ((reqPath: string) => Promise<Response> | null) | undefined;
 }
 
 function makeObjectiveBoardItem(state: MutableServerState, seed: MutableObjectiveSeed) {
@@ -221,6 +227,8 @@ function makeMutableFakeServer(
       const method = (init?.method ?? "GET").toUpperCase();
       const body = typeof init?.body === "string" ? init.body : "";
       requests.push({ method, path: reqPath });
+      const intercepted = state.interceptRequest?.(reqPath);
+      if (intercepted) return intercepted;
 
       if (reqPath === "/api/v1/settings/global") {
         return new Response(JSON.stringify({
@@ -254,6 +262,14 @@ function makeMutableFakeServer(
         return new Response(JSON.stringify(makeQuotaSummaryPayload(state.quotaClaudeUsedPercent)), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/list") {
+        const extra = (state.extraCommodores ?? []).map((entry) => ({
+          commodoreId: entry.id,
+          alias: entry.name,
+          theaters: [],
+          run: { phase: "idle", totals: { actions: 0 } },
+          openAskCount: 0,
+        }));
+        const allIds = [state.commodoreId, ...(state.extraCommodores ?? []).map((entry) => entry.id)];
         return new Response(JSON.stringify({
           commodores: [{
             commodoreId: state.commodoreId,
@@ -266,9 +282,9 @@ function makeMutableFakeServer(
             }],
             run: { phase: "idle", totals: { actions: 0 } },
             openAskCount: 0,
-          }],
-          order: [state.commodoreId],
-          layout: { sections: [], unsectioned: [state.commodoreId] },
+          }, ...extra],
+          order: allIds,
+          layout: { sections: [], unsectioned: allIds },
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/state") {
@@ -411,23 +427,29 @@ function makeMutableFakeServer(
         }), { status: 200 });
       }
       if (reqPath === AVATARS_API_PATH) {
-        const commKey = commodoreAvatarKey(state.commodoreId);
-        const objAvatars = Object.fromEntries(
-          state.records.map((rec) => [
-            objectiveRecordAvatarKey(rec.id),
-            { base: state.avatarBase, tone: state.avatarTone, origin: state.avatarBase },
-          ]),
-        );
-        return new Response(JSON.stringify({
-          avatars: {
-            [commKey]: {
-              base: state.avatarBase,
-              tone: state.avatarTone,
-              origin: state.avatarBase,
-            },
-            ...objAvatars,
-          },
-        }), { status: 200 });
+        const unclaimed = state.unclaimedAvatarKeys ?? new Set<string>();
+        if (method === "PUT") {
+          try {
+            const parsed = JSON.parse(body) as { mode?: string; entries?: Array<{ key: string }> };
+            if (parsed.mode === "claim" && Array.isArray(parsed.entries)) {
+              for (const entry of parsed.entries) unclaimed.delete(entry.key);
+            }
+          } catch { /* ignore */ }
+        }
+        const commKeys = [
+          commodoreAvatarKey(state.commodoreId),
+          ...(state.extraCommodores ?? []).map((entry) => commodoreAvatarKey(entry.id)),
+        ];
+        const objKeys = state.records.map((rec) => objectiveRecordAvatarKey(rec.id));
+        const avatars: Record<string, { base: number; tone: MutableServerState["avatarTone"]; origin: number }> = {};
+        for (const key of [...commKeys, ...objKeys]) {
+          if (unclaimed.has(key)) continue;
+          avatars[key] = { base: state.avatarBase, tone: state.avatarTone, origin: state.avatarBase };
+        }
+        return new Response(JSON.stringify({ avatars }), { status: 200 });
+      }
+      if (reqPath === "/api/v1/agent/cli-status") {
+        return new Response(JSON.stringify({ status: "ready" }), { status: 200 });
       }
       if (reqPath === "/api/v1/agent/state") {
         return new Response(JSON.stringify({
@@ -684,7 +706,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     alphaOverrides: Partial<MutableServerState> = {},
     betaOverrides: Partial<MutableServerState> = {},
     storageExtra: Readonly<Record<string, string>> = {},
-    alphaServerOptions: { readonly autoOpenOnReopen?: boolean; readonly rejectWhileConnecting?: boolean } = {},
+    alphaServerOptions: { readonly autoOpenOnReopen?: boolean; readonly rejectWhileConnecting?: boolean; readonly layout?: "wide" | "compact" } = {},
   ) {
     const serverA = makeMutableFakeServer(createDefaultAlphaState(alphaOverrides), alphaServerOptions);
     const serverB = makeMutableFakeServer(createDefaultBetaState(betaOverrides));
@@ -692,7 +714,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       connections: [serverA.connection, serverB.connection],
       home: serverA.connection,
       withManage: true,
-      layout: "wide",
+      layout: alphaServerOptions.layout ?? "wide",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en", ...storageExtra },
     });
@@ -878,6 +900,148 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Alpha Model v2");
   });
 
+  it("switch freshness — ai-gateway:model-roster sends one request per target per switch across remount -> paint -> reconnect (both resolved and in-flight) and reloads on active-server reconnect", async () => {
+    const { serverA, serverB, shell } = await mountTwoServers();
+    // Ensure both "launch" (objective composer) and "agent" (commodore composer) targets are active.
+    act(() => {
+      openCommodoreConversation(ALPHA_COMMODORE_ID);
+    });
+    await flushUi(400);
+    await loadModelRoster("launch");
+    await loadModelRoster("agent");
+    expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Alpha Model v1");
+    expect(readModelRoster("agent")?.[0]?.rows[0]?.label).toBe("Alpha Model v1");
+
+    const countTarget = (
+      requests: ReadonlyArray<{ readonly path: string }>,
+      fromIndex: number,
+      target: "launch" | "agent",
+    ) => requests.slice(fromIndex).filter((entry) => entry.path === `${MODEL_ROSTER_PATH}?target=${target}`).length;
+    const countPath = (
+      requests: ReadonlyArray<{ readonly method: string; readonly path: string }>,
+      fromIndex: number,
+      method: string,
+      path: string,
+    ) => requests.slice(fromIndex).filter((entry) => entry.method === method && entry.path === path).length;
+
+    // Defer rAF manually so we observe the real browser order: remount fetch -> paint (rAF) -> reconnect signal (setTimeout 0).
+    const rafQueue: FrameRequestCallback[] = [];
+    let rafSeq = 1;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return ++rafSeq;
+    });
+    const flushPaint = () => {
+      act(() => {
+        for (const cb of rafQueue.splice(0)) cb(16);
+      });
+    };
+
+    const onReconnect = vi.fn();
+    const stopReconnectSpy = subscribeConsoleReconnect(onReconnect);
+    try {
+      // 1) Switch A -> B: fast remount fetch resolves BEFORE paint (rAF), then paint -> reconnect signal fires.
+      // Same switch generation must skip a 2nd fetch for already-loaded targets/avatars/approvals.
+      const betaStart = serverB.requests.length;
+      clickServerChip(root, "Beta Server");
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(root.querySelector(".console-shell")).toBe(shell);
+      // Before paint (rAF): reconnect signal has not fired yet, while remounted consumers already started their fetch.
+      expect(onReconnect).toHaveBeenCalledTimes(0);
+      expect(countPath(serverB.requests, betaStart, "GET", AVATARS_API_PATH)).toBe(1);
+      // Now paint completes (rAF) -> setTimeout(0) fires deferred switch reconnect signal once.
+      flushPaint();
+      await flushUi(100);
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+      await flushUi(300);
+
+      expect(countTarget(serverB.requests, betaStart, "launch")).toBe(1);
+      expect(countTarget(serverB.requests, betaStart, "agent")).toBe(1);
+      expect(countPath(serverB.requests, betaStart, "GET", AVATARS_API_PATH)).toBe(1);
+      expect(countPath(serverB.requests, betaStart, "POST", `/api/v1/${APPROVAL_LIST_ROUTE}`)).toBe(1);
+      expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Beta Model v1");
+      expect(readModelRoster("agent")?.[0]?.rows[0]?.label).toBe("Beta Model v1");
+
+      // 2) Return switch B -> A: hold remount fetches IN FLIGHT across paint -> reconnect signal, then resolve.
+      // Same switch generation must coalesce without marking stale so .finally() sends 0 follow-up fetches.
+      serverA.state.modelRosterLabel = "Alpha Model v2";
+      const pendingAlphaResolvers: Array<() => void> = [];
+      serverA.state.interceptRequest = (reqPath) => {
+        if (reqPath.startsWith(`${MODEL_ROSTER_PATH}?`)) {
+          return new Promise<Response>((resolve) => {
+            pendingAlphaResolvers.push(() => resolve(new Response(JSON.stringify(makeRosterPayload(serverA.state.modelRosterLabel)), { status: 200 })));
+          });
+        }
+        if (reqPath === AVATARS_API_PATH) {
+          return new Promise<Response>((resolve) => {
+            pendingAlphaResolvers.push(() => resolve(new Response(JSON.stringify({
+              avatars: {
+                [commodoreAvatarKey(serverA.state.commodoreId)]: { base: serverA.state.avatarBase, tone: serverA.state.avatarTone, origin: serverA.state.avatarBase },
+                [objectiveRecordAvatarKey(ALPHA_OBJECTIVE_ID)]: { base: serverA.state.avatarBase, tone: serverA.state.avatarTone, origin: serverA.state.avatarBase },
+              },
+            }), { status: 200 })));
+          });
+        }
+        return null;
+      };
+      const alphaStart = serverA.requests.length;
+      clickServerChip(root, "Alpha Server");
+      await act(async () => { await Promise.resolve(); });
+      expect(root.querySelector(".console-shell")).toBe(shell);
+      expect(onReconnect).toHaveBeenCalledTimes(1);
+      // Paint + deferred reconnect signal fire while remount fetches are still in flight.
+      flushPaint();
+      await flushUi(50);
+      expect(onReconnect).toHaveBeenCalledTimes(2);
+      serverA.state.interceptRequest = undefined;
+      for (const release of pendingAlphaResolvers.splice(0)) release();
+      await flushUi(400);
+
+      expect(countTarget(serverA.requests, alphaStart, "launch")).toBe(1);
+      expect(countTarget(serverA.requests, alphaStart, "agent")).toBe(1);
+      expect(countPath(serverA.requests, alphaStart, "GET", AVATARS_API_PATH)).toBe(1);
+      expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Alpha Model v2");
+      expect(readModelRoster("agent")?.[0]?.rows[0]?.label).toBe("Alpha Model v2");
+
+      // 3) Genuine active-server reconnect (cached): must reload fresh roster for both targets.
+      serverA.state.modelRosterLabel = "Alpha Model v3 Reconnect";
+      act(() => { serverA.connection.status.set("closed"); });
+      await flushUi(150);
+      act(() => { serverA.connection.status.set("open"); });
+      flushPaint();
+      await flushUi(400);
+
+      expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Alpha Model v3 Reconnect");
+      expect(readModelRoster("agent")?.[0]?.rows[0]?.label).toBe("Alpha Model v3 Reconnect");
+
+      // 4) Genuine active-server reconnect while a pre-disconnect request is in flight: must mark stale and re-fetch once finished.
+      let resolvePreDisconnect!: (response: Response) => void;
+      serverA.state.interceptRequest = (reqPath) => {
+        if (reqPath !== `${MODEL_ROSTER_PATH}?target=launch`) return null;
+        serverA.state.interceptRequest = undefined;
+        return new Promise<Response>((resolve) => {
+          resolvePreDisconnect = resolve;
+        });
+      };
+      act(() => { refreshModelRoster(); });
+      expect(resolvePreDisconnect).toBeTypeOf("function");
+
+      serverA.state.modelRosterLabel = "Alpha Model v4 Mid-Flight Reconnect";
+      act(() => { serverA.connection.status.set("closed"); });
+      await flushUi(150);
+      act(() => { serverA.connection.status.set("open"); });
+      flushPaint();
+      await flushUi(150);
+      // Resolve stale pre-disconnect response AFTER reconnect -> .finally() must trigger follow-up fetch for v4.
+      resolvePreDisconnect(new Response(JSON.stringify(makeRosterPayload("Alpha Model v3 Reconnect")), { status: 200 }));
+      await flushUi(400);
+
+      expect(readModelRoster("launch")?.[0]?.rows[0]?.label).toBe("Alpha Model v4 Mid-Flight Reconnect");
+    } finally {
+      stopReconnectSpy();
+    }
+  });
+
   it("switch freshness — execution:approvals refreshes pending approval list mutated while inactive", async () => {
     const { serverA, shell } = await mountTwoServers();
     expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]);
@@ -1033,6 +1197,174 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(root.querySelector(".conversation-pill-mark")).toBe(pillMarkBefore);
 
     expect(root.querySelector(".conversation-pill-mark.is-tone-plum")).not.toBeNull();
+  });
+
+  it("switch freshness — workspace:avatar-book sends zero PUT /api/v1/avatars on unchanged or delete-only switches and batches new claims into one PUT", async () => {
+    const ALPHA_DEL_COMMODORE_ID = "a2222222-2222-4222-8222-222222222222";
+    const ALPHA_NEW_COMMODORE_ID = "a3333333-3333-4333-8333-333333333333";
+    const { serverA, serverB, shell } = await mountTwoServers({
+      extraCommodores: [{ id: ALPHA_DEL_COMMODORE_ID, name: "Alpha Delete Target" }],
+    });
+
+    const countAvatarPuts = (requests: ReadonlyArray<{ readonly method: string; readonly path: string }>, from: number) =>
+      requests.slice(from).filter((r) => r.method === "PUT" && r.path === AVATARS_API_PATH).length;
+
+    // 1) Normal switch A -> B -> A with all avatars already claimed: 0 PUT /api/v1/avatars
+    const betaPutStart = serverB.requests.length;
+    clickServerChip(root, "Beta Server");
+    await flushUi(500);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    expect(countAvatarPuts(serverB.requests, betaPutStart)).toBe(0);
+
+    // 2) Delete a commodore on inactive A (server drops its avatar too) and delay commodore/list behind GET /avatars:
+    // useAvatarClaims must wait for commodore/list to settle instead of firing a spurious PUT for the deleted commodore.
+    serverA.state.extraCommodores = [];
+    let releaseCommodoreList!: () => void;
+    const holdCommodoreList = (target: typeof serverA) => {
+      target.state.interceptRequest = (reqPath) => {
+        if (reqPath !== "/api/v1/commodore/list") return null;
+        target.state.interceptRequest = undefined;
+        return new Promise<Response>((resolve) => {
+          releaseCommodoreList = () => {
+            const extra = (target.state.extraCommodores ?? []).map((entry) => ({
+              commodoreId: entry.id,
+              alias: entry.name,
+              theaters: [],
+              run: { phase: "idle", totals: { actions: 0 } },
+              openAskCount: 0,
+            }));
+            const allIds = [target.state.commodoreId, ...(target.state.extraCommodores ?? []).map((entry) => entry.id)];
+            resolve(new Response(JSON.stringify({
+              commodores: [{
+                commodoreId: target.state.commodoreId,
+                alias: target.state.commodoreName,
+                theaters: [{
+                  theaterId: target.state.theaterId,
+                  name: `${target.state.commodoreName} Theater`,
+                  status: "available",
+                  path: `/tmp/${target.state.id}/${target.state.theaterId}`,
+                }],
+                run: { phase: "idle", totals: { actions: 0 } },
+                openAskCount: 0,
+              }, ...extra],
+              order: allIds,
+              layout: { sections: [], unsectioned: allIds },
+            }), { status: 200 }));
+          };
+        });
+      };
+    };
+
+    holdCommodoreList(serverA);
+    const alphaDeleteSwitchStart = serverA.requests.length;
+    clickServerChip(root, "Alpha Server");
+    await flushUi(50);
+    expect(releaseCommodoreList).toBeTypeOf("function");
+    releaseCommodoreList();
+    await flushUi(500);
+    expect(countAvatarPuts(serverA.requests, alphaDeleteSwitchStart)).toBe(0);
+
+    // 3) Create a brand-new unclaimed commodore + objective while inactive and delay commodore/list by 50ms:
+    // both unclaimed keys coalesce into a single batched PUT (not 2).
+    clickServerChip(root, "Beta Server");
+    await flushUi(500);
+    serverA.state.extraCommodores = [{ id: ALPHA_NEW_COMMODORE_ID, name: "Alpha New Comm" }];
+    serverA.state.records = [
+      { id: ALPHA_OBJECTIVE_ID, title: "Alpha Objective v1" },
+      { id: ALPHA_OBJECTIVE_NEW_ID, title: "Alpha New Obj" },
+    ];
+    serverA.state.unclaimedAvatarKeys = new Set([
+      commodoreAvatarKey(ALPHA_NEW_COMMODORE_ID),
+      objectiveRecordAvatarKey(ALPHA_OBJECTIVE_NEW_ID),
+    ]);
+    holdCommodoreList(serverA);
+    const alphaCreateSwitchStart = serverA.requests.length;
+    clickServerChip(root, "Alpha Server");
+    await flushUi(50);
+    releaseCommodoreList();
+    await flushUi(500);
+    expect(countAvatarPuts(serverA.requests, alphaCreateSwitchStart)).toBe(1);
+  });
+
+  it("switch freshness — execution:agent coalesces concurrent GET /api/v1/agent/cli-status across mobile pooled composers to one request per switch", async () => {
+    const BETA_OBJECTIVE_2_ID = "f2222222-2222-4222-8222-222222222222";
+    const { serverA, serverB, bundle, shell } = await mountTwoServers(
+      {
+        objectives: [
+          { id: ALPHA_OBJECTIVE_ID, title: "Alpha Obj 1" },
+          { id: ALPHA_OBJECTIVE_NEW_ID, title: "Alpha Obj 2" },
+        ],
+        records: [
+          { id: ALPHA_OBJECTIVE_ID, title: "Alpha Obj 1" },
+          { id: ALPHA_OBJECTIVE_NEW_ID, title: "Alpha Obj 2" },
+        ],
+        sessions: [
+          { sessionId: ALPHA_OBJECTIVE_ID, cwdLabel: "alpha-1", live: true },
+          { sessionId: ALPHA_OBJECTIVE_NEW_ID, cwdLabel: "alpha-2", live: true },
+        ],
+      },
+      {
+        objectives: [
+          { id: BETA_OBJECTIVE_ID, title: "Beta Obj 1" },
+          { id: BETA_OBJECTIVE_2_ID, title: "Beta Obj 2" },
+        ],
+        records: [
+          { id: BETA_OBJECTIVE_ID, title: "Beta Obj 1" },
+          { id: BETA_OBJECTIVE_2_ID, title: "Beta Obj 2" },
+        ],
+        sessions: [
+          { sessionId: BETA_OBJECTIVE_ID, cwdLabel: "beta-1", live: true },
+          { sessionId: BETA_OBJECTIVE_2_ID, cwdLabel: "beta-2", live: true },
+        ],
+      },
+      {},
+      { layout: "compact" },
+    );
+
+    const selectServer = (id: string) => {
+      act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });
+    };
+    const countCliStatus = (requests: ReadonlyArray<{ readonly method: string; readonly path: string }>, from: number) =>
+      requests.slice(from).filter((r) => r.method === "GET" && r.path === "/api/v1/agent/cli-status").length;
+
+    // Hold GET /api/v1/agent/cli-status in flight while mobile ObjectiveBodyPool mounts 2 pooled composers on B
+    const betaResolvers: Array<() => void> = [];
+    serverB.state.interceptRequest = (reqPath) => {
+      if (reqPath !== "/api/v1/agent/cli-status") return null;
+      return new Promise<Response>((resolve) => {
+        betaResolvers.push(() => resolve(new Response(JSON.stringify({ status: "ready" }), { status: 200 })));
+      });
+    };
+    const betaStart = serverB.requests.length;
+    selectServer("srv-b");
+    await flushUi(150);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    serverB.state.interceptRequest = undefined;
+    for (const release of betaResolvers.splice(0)) release();
+    await flushUi(300);
+    expect(countCliStatus(serverB.requests, betaStart)).toBe(1);
+
+    // Return switch B -> A with 2 pooled composers on A: also 1 request
+    const alphaResolvers: Array<() => void> = [];
+    serverA.state.interceptRequest = (reqPath) => {
+      if (reqPath !== "/api/v1/agent/cli-status") return null;
+      return new Promise<Response>((resolve) => {
+        alphaResolvers.push(() => resolve(new Response(JSON.stringify({ status: "ready" }), { status: 200 })));
+      });
+    };
+    const alphaStart = serverA.requests.length;
+    selectServer("srv-a");
+    await flushUi(150);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    serverA.state.interceptRequest = undefined;
+    for (const release of alphaResolvers.splice(0)) release();
+    await flushUi(300);
+    expect(countCliStatus(serverA.requests, alphaStart)).toBe(1);
+
+    // After in-flight completes, explicit subsequent recheck still queries the server
+    const recheckStart = serverA.requests.length;
+    expect(await fetchAgentCliStatus()).toBe("ready");
+    expect(countCliStatus(serverA.requests, recheckStart)).toBe(1);
   });
 
   it("switch freshness — workspace:workbench loads Beta saved layout on first switch and refreshes mutated Alpha layout on return", async () => {
