@@ -105,6 +105,7 @@ import {
   useServerStores,
   useSlotValue,
 } from "../runtime/screen-context.js";
+import { bindScreenRuntimeHost } from "../runtime/screen-runtime.js";
 import { createScreenStorage, LOCALE_STORAGE_KEY } from "../runtime/screen-storage.js";
 import {
   createServerStoreRegistry,
@@ -993,6 +994,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   const cleanups: Array<() => void> = [];
   cleanups.push(() => activeServerController.dispose());
   cleanups.push(bindActiveServerController(activeServerController));
+  cleanups.push(bindScreenRuntimeHost({ slots, storage }));
   setPopupLayerFallbackWarning(true);
   cleanups.push(() => setPopupLayerFallbackWarning(false));
   cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));

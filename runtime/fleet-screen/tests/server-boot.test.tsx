@@ -17,6 +17,20 @@ import {
   createFakeScreenSlots,
   createFakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
+import {
+  useOptionalScreenSlots,
+  useOptionalScreenStorage,
+} from "../core/client/src/runtime/screen-context.js";
+import {
+  ScreenStorageNotBoundError,
+  bindScreenRuntimeHost,
+  bindScreenSlotsForTest,
+  bindScreenStorageForTest,
+  getScreenSlots,
+  getScreenStorage,
+  hasScreenStorage,
+  isScreenStorageNotBoundError,
+} from "../core/client/src/runtime/screen-runtime.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import {
   getServerBootState,
@@ -1322,6 +1336,105 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
       else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
       Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
+  });
+
+  it("manages mount-owned ScreenSlots/ScreenStorage lifecycles (nested mounts, out-of-order unmount, standalone test fallbacks, and ScreenStorageNotBoundError)", () => {
+    expect(getScreenSlots()).toBeNull();
+    expect(hasScreenStorage()).toBe(false);
+    expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
+    try {
+      getScreenStorage();
+    } catch (error) {
+      expect(isScreenStorageNotBoundError(error)).toBe(true);
+    }
+
+    const slotsA = createFakeScreenSlots({ connections: [], layout: "wide" }).slots;
+    const slotsB = createFakeScreenSlots({ connections: [], layout: "compact" }).slots;
+    const slotsTest = createFakeScreenSlots({ connections: [], layout: "auto" }).slots;
+    const storageA = createScreenStorage({ backend: createFakeDeviceStorage({ host: "a" }) });
+    const storageB = createScreenStorage({ backend: createFakeDeviceStorage({ host: "b" }) });
+    const storageTest = createScreenStorage({ backend: createFakeDeviceStorage({ host: "test" }) });
+
+    // Standalone React hook reactivity outside ScreenRuntimeProvider
+    let observedLayout: string | null = null;
+    let observedHost: string | null = null;
+    function Probe() {
+      const s = useOptionalScreenSlots();
+      const st = useOptionalScreenStorage();
+      observedLayout = s?.shell.layout ?? null;
+      observedHost = st?.device.get("host") ?? null;
+      return null;
+    }
+
+    const probeRoot = createRoot(root);
+    try {
+      act(() => { probeRoot.render(<Probe />); });
+      expect(observedLayout).toBeNull();
+      expect(observedHost).toBeNull();
+
+      // 1) Standalone test fallback binds and notifies React hooks
+      let unbindTestSlots!: () => void;
+      let unbindTestStorage!: () => void;
+      act(() => {
+        unbindTestSlots = bindScreenSlotsForTest(slotsTest);
+        unbindTestStorage = bindScreenStorageForTest(storageTest);
+      });
+      expect(getScreenSlots()).toBe(slotsTest);
+      expect(getScreenStorage()).toBe(storageTest);
+      expect(hasScreenStorage()).toBe(true);
+      expect(observedLayout).toBe("auto");
+      expect(observedHost).toBe("test");
+
+      // 2) Mounted host takes priority over standalone test fallbacks
+      let unbindHostA!: () => void;
+      act(() => {
+        unbindHostA = bindScreenRuntimeHost({ slots: slotsA, storage: storageA });
+      });
+      expect(getScreenSlots()).toBe(slotsA);
+      expect(getScreenStorage()).toBe(storageA);
+      expect(observedLayout).toBe("wide");
+      expect(observedHost).toBe("a");
+
+      // 3) Nested mount B overrides A; out-of-order release of A does NOT clobber active B
+      let unbindHostB!: () => void;
+      act(() => {
+        unbindHostB = bindScreenRuntimeHost({ slots: slotsB, storage: storageB });
+      });
+      expect(getScreenSlots()).toBe(slotsB);
+      expect(getScreenStorage()).toBe(storageB);
+      expect(observedLayout).toBe("compact");
+      expect(observedHost).toBe("b");
+
+      act(() => { unbindHostA(); });
+      expect(getScreenSlots()).toBe(slotsB);
+      expect(getScreenStorage()).toBe(storageB);
+
+      // Releasing B restores previous (A); then releasing A restores null -> standalone test fallbacks
+      act(() => { unbindHostB(); });
+      expect(getScreenSlots()).toBe(slotsA);
+      expect(getScreenStorage()).toBe(storageA);
+      act(() => { unbindHostA(); });
+      expect(getScreenSlots()).toBe(slotsTest);
+      expect(getScreenStorage()).toBe(storageTest);
+      expect(observedLayout).toBe("auto");
+      expect(observedHost).toBe("test");
+
+      // 4) Releasing standalone test fallbacks restores unbound state
+      act(() => {
+        unbindTestSlots();
+        unbindTestStorage();
+      });
+      expect(getScreenSlots()).toBeNull();
+      expect(hasScreenStorage()).toBe(false);
+      expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
+      expect(observedLayout).toBeNull();
+      expect(observedHost).toBeNull();
+    } finally {
+      act(() => { probeRoot.unmount(); });
+      storageA.dispose();
+      storageB.dispose();
+      storageTest.dispose();
     }
   });
 });
