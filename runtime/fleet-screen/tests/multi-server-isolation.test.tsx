@@ -761,10 +761,10 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(serverA.connection.openStreams.has("/api/v1/agent/events")).toBe(true);
   });
 
-  // Ratchet: remove `.fails` once Feature A binds in-flight attachment uploads (`uploadLaunchAttachment` / `uploadCommodoreAttachment`)
-  // to the originating `ServerStore.request` instead of transitional `serverRequest`, so switching A -> B while an upload is
-  // in-flight does not abort it via `closeGenerationTransports` (`ConnectionSwitchedError`) and lose the user's attachment on B -> A.
-  it.fails("preserves an in-flight Objective attachment upload across A -> B -> A without aborting it on switch", async () => {
+  // In-flight Objective attachment uploads are bound to the originating `ServerStore.request` instead of transitional
+  // `serverRequest`, so switching A -> B while an upload is in-flight does not abort it via `closeGenerationTransports`
+  // (`ConnectionSwitchedError`) and preserves the user's attachment on B -> A.
+  it("preserves an in-flight Objective attachment upload across A -> B -> A without aborting it on switch", async () => {
     let uploadSignal: AbortSignal | undefined;
     let releaseUpload: (() => void) | null = null;
 

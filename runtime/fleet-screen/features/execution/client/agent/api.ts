@@ -225,14 +225,23 @@ export async function readAgentChatCatalog(
   return readAgentChatCatalogPayload(payload);
 }
 
-export async function uploadLaunchAttachment(file: Blob, signal?: AbortSignal): Promise<{ readonly id: string }> {
-  const response = await serverRequest("/api/v1/agent/attachments", {
+export async function uploadLaunchAttachment(
+  file: Blob,
+  signal?: AbortSignal,
+  targetStore?: ServerStore | null,
+): Promise<{ readonly id: string }> {
+  const init: RequestInit = {
     method: "POST",
     // 서버는 라벨이 아니라 바이트로 이미지 여부를 판정한다 — Content-Type은 참고값일 뿐이다.
     headers: { "Content-Type": file.type || "application/octet-stream" },
     body: file,
     signal,
-  });
+  };
+  // 명시적 시작 서버(`targetStore`)가 있으면 그 서버 연결로 직접 보내 서버 전환(A→B)에도
+  // 진행 중인 업로드가 세대 중단(`ConnectionSwitchedError`)으로 끊기지 않고 시작 서버에 완료되게 한다.
+  const response = targetStore
+    ? await targetStore.request("/api/v1/agent/attachments", init)
+    : await serverRequest("/api/v1/agent/attachments", init);
   if (!response.ok) {
     // 서버 거절 코드를 그대로 실어 던진다 — 컴포저가 칩을 지키면서 사유를 말하려면 코드가 필요하다.
     const payload = await response.json().catch(() => null) as { readonly error?: unknown } | null;
@@ -262,8 +271,17 @@ export function agentChatAttachmentPreviewUrl(id: string, serverStore?: ServerSt
   }
 }
 
-export async function discardLaunchAttachment(id: string, signal?: AbortSignal): Promise<void> {
-  const response = await serverRequest(`/api/v1/agent/attachments/${encodeURIComponent(id)}`, { method: "DELETE", signal });
+export async function discardLaunchAttachment(
+  id: string,
+  signal?: AbortSignal,
+  targetStore?: ServerStore | null,
+): Promise<void> {
+  const path = `/api/v1/agent/attachments/${encodeURIComponent(id)}`;
+  const init: RequestInit = { method: "DELETE", signal };
+  // 명시적 시작 서버(`targetStore`)가 있으면 반드시 시작 서버로만 DELETE를 보내 다른 서버로 새지 않게 한다.
+  const response = targetStore
+    ? await targetStore.request(path, init)
+    : await serverRequest(path, init);
   await assertOk(response);
 }
 

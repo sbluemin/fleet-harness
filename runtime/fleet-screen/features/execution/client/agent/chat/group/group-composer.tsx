@@ -148,10 +148,10 @@ function getGroupDraftsBucket(targetStore?: ServerStore | null): GroupDraftsBuck
 }
 
 /** 실행 기능이 소유하는 서버별 페이지 메모리 — 대화 본문이 내려가도 초안·업로드·전송은 같은 서버·루트에 남는다. */
-function createGroupDraft() {
+function createGroupDraft(originatingStore: ServerStore | null) {
   const attachments = createComposerAttachments({
-    upload: (file) => uploadLaunchAttachment(file),
-    discard: (id) => discardLaunchAttachment(id),
+    upload: (file) => uploadLaunchAttachment(file, undefined, originatingStore),
+    discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
   });
   let current: GroupComposerDraft = { text: "", textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
   const listeners = new Set<() => void>();
@@ -171,12 +171,13 @@ function createGroupDraft() {
     },
   };
 }
-function groupDraft(rootObjectiveId: string, targetStore?: ServerStore | null) {
-  const bucket = getGroupDraftsBucket(targetStore);
+export function getGroupComposerDraft(rootObjectiveId: string, targetStore?: ServerStore | null) {
+  const { server: store, bucket } = groupDraftsBucket.resolve(targetStore);
   let draft = bucket.drafts.get(rootObjectiveId);
-  if (!draft) { draft = createGroupDraft(); bucket.drafts.set(rootObjectiveId, draft); }
+  if (!draft) { draft = createGroupDraft(store); bucket.drafts.set(rootObjectiveId, draft); }
   return draft;
 }
+const groupDraft = getGroupComposerDraft;
 function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
   const bucket = getGroupDraftsBucket(targetStore);
   const set = bucket.focusListeners.get(rootObjectiveId) ?? new Set<() => void>();
