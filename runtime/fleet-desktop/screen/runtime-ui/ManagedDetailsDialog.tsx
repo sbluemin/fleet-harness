@@ -151,7 +151,7 @@ export function ManagedDetailsDialog({
     };
     void load();
 
-    const unsub = bridge.on.managedDetailsChanged?.((ev) => {
+    const unsub = bridge.on.managedDetailsChanged((ev) => {
       if (ev.target === target && active) {
         setDetails(ev.details);
       }
@@ -159,7 +159,7 @@ export function ManagedDetailsDialog({
 
     return () => {
       active = false;
-      unsub?.();
+      unsub();
     };
   }, [bridge, target]);
 

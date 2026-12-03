@@ -63,7 +63,6 @@ const ALLOWED_BRIDGE_TOP_LEVEL_KEYS = new Set([
   "popups",
   "pages",
   "chrome",
-  "fonts",
   "updates",
   "on",
 ]);

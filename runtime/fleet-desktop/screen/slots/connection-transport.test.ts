@@ -788,7 +788,7 @@ describe("Desktop ConnectionTransport + real createConnection + ConnectionSlot i
       id: "remote-real",
     });
     expect(realAdd).toHaveBeenCalledTimes(1);
-    await expect(resolved.bridge.connections.join!({ id: "home", cause: "open" })).rejects.toThrow(
+    await expect(resolved.bridge.connections.join({ id: "home", cause: "open" })).rejects.toThrow(
       /bridge_unavailable:connections\.join/u,
     );
   });

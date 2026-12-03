@@ -380,14 +380,13 @@ describe("Diagnostic screen", () => {
       popups: "preload",
       pages: "preload",
       chrome: "preload",
-      fonts: "unavailable",
       updates: "preload",
       on: "preload",
     });
     expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "on"]);
-    expect(resolved.unavailableDomains).toEqual(["fonts"]);
+    expect(resolved.unavailableDomains).toEqual([]);
     expect(resolved.bridge.chrome).toBeDefined();
-    expect(resolved.bridge.fonts).toBeUndefined();
+    expect("fonts" in resolved.bridge).toBe(false);
 
     const slotsHandle = createDesktopScreenSlots(resolved.bridge);
     const mount = createDiagnosticMountScreen(resolved);
@@ -406,7 +405,7 @@ describe("Diagnostic screen", () => {
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
       expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,on");
-      expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("fonts");
+      expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("");
       expect(diagRoot?.getAttribute("data-missing-methods")).toBe("");
       // Preload mode NEVER renders fake-preview badge or fake-method summary.
       expect(rootEl.querySelector("[data-testid='badge-fake-count']")).toBeNull();
@@ -484,7 +483,7 @@ describe("Diagnostic screen", () => {
       /bridge_unavailable:shell\.managedWslList/u,
     );
     await expect(
-      partialResolved.bridge.chrome!.navigate({
+      partialResolved.bridge.chrome.navigate({
         surface: { connectionId: "home", surfaceId: "global" },
         url: "https://example.com",
       }),
@@ -493,7 +492,7 @@ describe("Diagnostic screen", () => {
       /bridge_unavailable:updates\.check/u,
     );
     const noopListener = vi.fn();
-    const unsubMissingTopic = partialResolved.bridge.on.managedDetailsChanged!(noopListener);
+    const unsubMissingTopic = partialResolved.bridge.on.managedDetailsChanged(noopListener);
     expect(typeof unsubMissingTopic).toBe("function");
     unsubMissingTopic();
     expect(noopListener).not.toHaveBeenCalled();
@@ -598,21 +597,40 @@ describe("Diagnostic screen", () => {
     const consumedOnMethods = PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.preloadMethod).sort();
     expect(exposedOnMethods).toEqual(consumedOnMethods);
 
-    // 4. resolveDesktopBridge binds every single preload action & event with zero missing and zero fake
+    // 4. resolveDesktopBridge binds every single preload action & event with zero missing, zero unavailable, and zero fake
     const resolved = resolveDesktopBridge({ fleetDesktop: preloadApi });
     expect(resolved.mode).toBe("preload");
     expect(resolved.fake).toBeUndefined();
     expect("fake" in resolved).toBe(false);
     expect(resolved.missingMethods).toEqual([]);
     expect(resolved.missingTopics).toEqual([]);
+    expect(resolved.unavailableDomains).toEqual([]);
     for (const domain of PRELOAD_BRIDGE_DOMAINS) {
       expect(resolved.domainSources[domain]).toBe("preload");
     }
     expect(resolved.domainSources.bootstrap).toBe("preload");
     expect(resolved.domainSources.on).toBe("preload");
 
-    // Every single method on every preload domain forwards to real ipc.invoke with exact wire action name.
+    // Exact 1:1 shape: zero extra/optional domains, methods, or topics on both preload and memory-fake bridges.
+    const fakeBridgeRecord = createMemoryDesktopBridge().bridge as unknown as Record<string, Record<string, unknown>>;
+    expect(Object.keys(fakeBridgeRecord).sort()).toEqual(["bootstrap", "on", ...PRELOAD_BRIDGE_DOMAINS].sort());
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      expect(Object.keys(fakeBridgeRecord[domain] ?? {}).sort()).toEqual([...PRELOAD_BRIDGE_METHODS[domain]].sort());
+    }
+    expect(Object.keys(fakeBridgeRecord.on ?? {}).sort()).toEqual(
+      PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.clientMethod).sort(),
+    );
+
     const bridgeRecord = resolved.bridge as unknown as Record<string, Record<string, (args?: unknown) => Promise<unknown>>>;
+    expect(Object.keys(resolved.bridge).sort()).toEqual(["bootstrap", "on", ...PRELOAD_BRIDGE_DOMAINS].sort());
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      expect(Object.keys(bridgeRecord[domain] ?? {}).sort()).toEqual([...PRELOAD_BRIDGE_METHODS[domain]].sort());
+    }
+    expect(Object.keys(resolved.bridge.on).sort()).toEqual(
+      PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.clientMethod).sort(),
+    );
+
+    // Every single method on every preload domain forwards to real ipc.invoke with exact wire action name.
     for (const domain of PRELOAD_BRIDGE_DOMAINS) {
       for (const method of PRELOAD_BRIDGE_METHODS[domain]) {
         const probe = { probe: `${domain}.${method}` };
@@ -646,5 +664,37 @@ describe("Diagnostic screen", () => {
       eventHandler!({}, { topic: wireTopic, payload: { marker: "after-unsub" } });
       expect(received).toEqual([sample]);
     }
+
+    // 5. Strict no-fake-mixing guarantee whenever window.fleetDesktop exists:
+    //    (a) Even if every domain & event topic is missing from preload, ZERO fake methods/topics are mixed in;
+    //        every single action rejects with `bridge_unavailable:<domain>.<method>` and every topic is a silent no-op.
+    const emptyPreload = resolveDesktopBridge({ fleetDesktop: { bootstrap } });
+    expect(emptyPreload.mode).toBe("preload");
+    expect(emptyPreload.fake).toBeUndefined();
+    expect("fake" in emptyPreload).toBe(false);
+    expect([...emptyPreload.unavailableDomains].sort()).toEqual([...PRELOAD_BRIDGE_DOMAINS, "on"].sort());
+    const emptyBridgeRecord = emptyPreload.bridge as unknown as Record<string, Record<string, (args?: unknown) => Promise<unknown>>>;
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      for (const method of PRELOAD_BRIDGE_METHODS[domain]) {
+        expect(emptyPreload.missingMethods).toContain(`${domain}.${method}`);
+        await expect(emptyBridgeRecord[domain]![method]!({})).rejects.toThrow(
+          new RegExp(`bridge_unavailable:${domain}\\.${method}`, "u"),
+        );
+      }
+    }
+    const emptyOnRecord = emptyPreload.bridge.on as unknown as Record<string, (listener: (payload: unknown) => void) => () => void>;
+    for (const mapping of PRELOAD_ON_TOPIC_MAPPINGS) {
+      expect(emptyPreload.missingTopics).toContain(mapping.preloadMethod);
+      const unsub = emptyOnRecord[mapping.clientMethod]!(() => {
+        throw new Error("missing preload topic must stay a silent no-op");
+      });
+      expect(typeof unsub).toBe("function");
+      unsub();
+    }
+
+    //    (b) A malformed preload object without `bootstrap` fails closed (`bridge_unavailable:bootstrap`)
+    //        instead of silently falling back to `createMemoryDesktopBridge()`.
+    expect(() => resolveDesktopBridge({ fleetDesktop: {} })).toThrow(/bridge_unavailable:bootstrap/u);
+    expect(() => resolveDesktopBridge({ fleetDesktop: "corrupt" })).toThrow(/bridge_unavailable:bootstrap/u);
   });
 });

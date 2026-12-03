@@ -7,7 +7,6 @@ import {
 } from "../chrome/index.js";
 import { createAppSchemeRemoteFrameSource } from "../chrome/remote-frame-source.js";
 import {
-  createFallbackChromeBridgeClient,
   type BridgePageBounds,
   type BridgePagePresentation,
   type BridgePageViewport,
@@ -107,7 +106,7 @@ export function createPageSlot(
   options: PageSlotOptions = {},
 ): { readonly slot: DesktopPageSlot; readonly dispose: () => void } {
   const mountChrome: MountBrowserChromeFn = options.mountBrowserChrome ?? defaultMountBrowserChrome;
-  const chromeActions: ChromeBridgeClient = bridge.chrome ?? createFallbackChromeBridgeClient();
+  const chromeActions: ChromeBridgeClient = bridge.chrome;
   // The chrome takes the contract's `PopupLayerSlot` (`root`, `hold`, `show`) as it is.
   const popupHost: PopupLayerSlot | null = options.popups ?? null;
 
@@ -151,9 +150,9 @@ export function createPageSlot(
     }
     return slot;
   };
-  const unsubChromeSnapshot = bridge.on.chromeSnapshot?.((snapshot) => {
+  const unsubChromeSnapshot = bridge.on.chromeSnapshot((snapshot) => {
     getSnapshotSlot(snapshot.surface).set(snapshot);
-  }) ?? (() => {});
+  });
 
   const hostRequestListeners = new Set<(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
   const unsubHostRequest = bridge.on.hostRequest((ev) => {
@@ -382,7 +381,7 @@ export function createPageSlot(
       });
     },
     closeWindow(surface) {
-      void bridge.pages.closeWindow?.({
+      void bridge.pages.closeWindow({
         connectionId: surface.connectionId,
         surfaceId: surface.surfaceId,
       });

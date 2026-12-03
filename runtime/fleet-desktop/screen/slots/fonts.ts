@@ -3,9 +3,9 @@ import type { FontSlot, SlotValue } from "./contract.js";
 import { createSlotValue } from "./slot-value.js";
 
 /**
- * Contract §6.5 upcoming `fonts.deviceFonts` status (Commodore Option A decision):
+ * Contract §6.5 `fonts.deviceFonts` status (Commodore Option A decision):
  * window-level `"granted"` when device font enumeration is available (`window.queryLocalFonts`
- * or `bridge.fonts.listDeviceFonts`), `"unavailable"` otherwise.
+ * or an injected provider), `"unavailable"` otherwise.
  */
 export type DeviceFontsPermissionState = "granted" | "prompt" | "denied" | "unavailable";
 
@@ -52,13 +52,13 @@ function probeMonospace(doc: Document, family: string): boolean {
 }
 
 /**
- * Document-first device font provider (`lane-design.md` §4.1 decision #2):
- * tries `window.queryLocalFonts()` first, then falls back to `bridge.fonts.listDeviceFonts()`
- * if the custom scheme does not expose the Local Font Access API.
+ * Document-level device font provider (`lane-design.md` §4.1 decision #2):
+ * enumerates local fonts directly via `window.queryLocalFonts()` (permitted for
+ * `fleet-desktop://app` main frame by `window-policy.ts`).
  * Never persists or logs the enumerated font list.
  */
 export function createDefaultDeviceFontsProvider(
-  bridge: DesktopBridgeClient,
+  _bridge: DesktopBridgeClient,
   targetWindow: LocalFontsWindow | undefined = typeof window !== "undefined" ? (window as LocalFontsWindow) : undefined,
 ): DeviceFontsProvider {
   return {
@@ -82,15 +82,7 @@ export function createDefaultDeviceFontsProvider(
             }));
           }
         } catch {
-          // Fall through to bridge fallback or null on denial/unsupported scheme.
-        }
-      }
-      if (bridge.fonts?.listDeviceFonts) {
-        try {
-          const res = await bridge.fonts.listDeviceFonts();
-          return res.fonts;
-        } catch {
-          return null;
+          // Return null on denial/unsupported scheme.
         }
       }
       return null;
@@ -104,7 +96,7 @@ export interface FontSlotOptions {
 }
 
 export function resolveDesktopDeviceFontsPermission(
-  bridge: DesktopBridgeClient,
+  _bridge: DesktopBridgeClient,
   options: FontSlotOptions = {},
 ): DeviceFontsPermissionState {
   if (options.deviceFontsProvider) return "granted";
@@ -112,7 +104,6 @@ export function resolveDesktopDeviceFontsPermission(
     ? options.targetWindow
     : typeof window !== "undefined" ? (window as LocalFontsWindow) : undefined;
   if (win && typeof win.queryLocalFonts === "function") return "granted";
-  if (typeof bridge.fonts?.listDeviceFonts === "function") return "granted";
   return "unavailable";
 }
 
@@ -130,7 +121,6 @@ export function createFontSlot(
     resolveDesktopDeviceFontsPermission(bridge, options),
   );
   const scale = createSlotValue<number>(bridge.bootstrap.fonts.scale);
-  const unsubScale = bridge.on.fontsScaleChanged(({ scale: next }) => scale.set(next));
 
   const slot: FontSlot = {
     deviceFonts,
@@ -144,8 +134,6 @@ export function createFontSlot(
   return {
     slot,
     deviceFonts,
-    dispose() {
-      unsubScale();
-    },
+    dispose() {},
   };
 }
