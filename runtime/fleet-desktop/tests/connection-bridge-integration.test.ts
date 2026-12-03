@@ -723,8 +723,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "pages.setForwardedShortcuts",
       "popups.setSlots",
       "popups.setState",
+      "shell.managedClearCapture",
       "shell.managedGetDetails",
       "shell.managedOpenLogsFolder",
+      "shell.managedPrepareCapture",
       "shell.managedRemove",
       "shell.managedRequestPermission",
       "shell.managedRun",
@@ -1125,6 +1127,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.managedRun", { target: "home", action: "restart" });
     await callAction("shell.managedGetDetails", { target: "home" });
     await callAction("shell.managedRequestPermission", { target: "home", kind: "screen-recording" });
+    await callAction("shell.managedPrepareCapture", { target: "home", windowId: "win-1" });
+    await callAction("shell.managedClearCapture", {});
     await callAction("shell.managedWslList", {});
     await callAction("shell.managedWslInspect", { distro: "Ubuntu" });
     await callAction("shell.managedWslAdd", { distro: "Ubuntu" });

@@ -9,6 +9,8 @@ import {
   type BridgeAppearanceInput,
   type BridgeConnectionRecord,
   type BridgeInsets,
+  type BridgeManagedPrepareCaptureInput,
+  type BridgeManagedPrepareCaptureResult,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type ChromeBridgeActionName,
@@ -66,10 +68,6 @@ export function toBridgeConnectionRecords(
 /** Windows WCO 캡션 버튼 3개(46×3) 폭(DIP). */
 const WINDOWS_CAPTION_BUTTONS_WIDTH_DIP = 138;
 const DEFAULT_SIGNAL_READY_TIMEOUT_MS = 3_000;
-
-export function isOwnScreenMode(_argv: readonly string[] = process.argv): boolean {
-  return true;
-}
 
 export function computeTitleBarCutouts(params: {
   readonly platform: NodeJS.Platform;
@@ -175,6 +173,11 @@ export interface OwnScreenChromePorts {
   getLatestSnapshot?(surface: ChromeSurfaceRef): ChromeSnapshot | null;
 }
 
+export interface OwnScreenCapturePort {
+  readonly prepare: (input: BridgeManagedPrepareCaptureInput) => Promise<BridgeManagedPrepareCaptureResult>;
+  readonly clear: () => { readonly ok: true };
+}
+
 export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
@@ -187,6 +190,7 @@ export interface OwnScreenControllerDeps {
   readonly connections?: OwnScreenConnectionsPorts;
   readonly updates?: OwnScreenUpdatesPort;
   readonly pages?: OwnScreenPagesPorts;
+  readonly capture?: OwnScreenCapturePort;
   /** 필수 크롬 다리 처리기 묶음(`createOwnScreenChromeController` / `createChromeBridgeHandlers`). */
   readonly chrome: OwnScreenChromePorts;
   readonly onBandChanged?: (bandHeight: number) => void;
@@ -426,6 +430,18 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         return { ok: false };
       }
       return deps.connections.managedLifecycle.requestPermission(target, kind);
+    },
+
+    "shell.managedPrepareCapture": async ({ target, windowId }) => {
+      if (!deps.capture) {
+        return { ok: false, reason: "unavailable" };
+      }
+      return deps.capture.prepare({ target, windowId });
+    },
+
+    "shell.managedClearCapture": () => {
+      deps.capture?.clear();
+      return { ok: true as const };
     },
 
     "shell.managedWslList": async () => {

@@ -44,7 +44,7 @@ import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js
 import { createConsoleRelaunchController, createDisabledNativeUpdateActions, createNoopConsoleRelaunchController, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
 import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher } from "./title-bar-overlay-refresh.js";
-import { openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
+import { createOwnScreenComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "./computer-use-host.js";
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
 import { createDesktopBrowserViews, type BrowserSurfaceHost } from "./browser-views.js";
@@ -1464,6 +1464,20 @@ async function boot(): Promise<void> {
       }
       return { surface, host };
     };
+    const ownScreenComputerCapture = createOwnScreenComputerCapture({
+      resolveManagedOrigin: (target) => {
+        const connection = ownScreenRegistry.get(target);
+        if (!connection || connection.managedKey === null || connection.requiresJoin || !connection.origin) {
+          return null;
+        }
+        return connection.origin;
+      },
+      fetch: consoleFetch,
+      ...(computerUseHelper.platformVersion === 1 && computerUseHelper.executable
+        ? { verifier: { executable: computerUseHelper.executable, env: computerUseHelper.env } }
+        : {}),
+      log: (message) => logger.info(message),
+    });
     const ownScreenController = createOwnScreenController({
       platform: process.platform,
       appVersion: app.getVersion(),
@@ -1481,6 +1495,7 @@ async function boot(): Promise<void> {
         managedLifecycle: ownScreenManagedLifecycle,
       },
       pages: ownScreenPageSlots,
+      capture: ownScreenComputerCapture,
       chrome: ownScreenChrome,
       updates: {
         state: () => (shellUpdater ? toBridgeAppUpdateState(shellUpdater.snapshot()) : { phase: "idle" }),
@@ -1551,6 +1566,7 @@ async function boot(): Promise<void> {
     });
     ownScreenExternalAddHook = (link) => ownScreenExternalAdd.enqueue(link);
     let detachScreenBridge: (() => void) | null = null;
+    let detachOwnScreenCapture: (() => void) | null = null;
     let unbindOwnScreenWindow: (() => void) | null = null;
     ownScreenDisposeHook = (): void => {
       ownScreenWslSyncHook = null;
@@ -1566,6 +1582,9 @@ async function boot(): Promise<void> {
       unsubOwnScreenRegistry();
       detachScreenBridge?.();
       detachScreenBridge = null;
+      detachOwnScreenCapture?.();
+      detachOwnScreenCapture = null;
+      ownScreenComputerCapture.dispose();
       detachMainChromeTarget?.();
       detachMainChromeTarget = null;
       unbindOwnScreenWindow?.();
@@ -1632,6 +1651,9 @@ async function boot(): Promise<void> {
           ownScreenExternalAdd.markDocumentNotReady();
           ownScreenRelay.cancelAll();
           ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
+          detachOwnScreenCapture?.();
+          detachOwnScreenCapture = null;
+          ownScreenComputerCapture.clear();
           detachScreenBridge?.();
           detachScreenBridge = null;
           detachMainChromeTarget?.();
@@ -1676,8 +1698,11 @@ async function boot(): Promise<void> {
         unregisterMainPopupPool = ownScreenPopupPools.register(ownScreenMainWindowId, ownScreenMainPopupPool);
         applyOwnScreenWindowPolicy(createdWindow.consoleContents, {
           allowPopupWindowOpen: (details) => ownScreenMainPopupPool?.handleWindowOpen(details) ?? null,
+          isCaptureReservationActive: () => ownScreenComputerCapture.isReservationActive(),
           onPermissionDenied: (permission, phase) => logger.info(`own-screen permission ${phase} denied permission=${permission}`),
         });
+        detachOwnScreenCapture?.();
+        detachOwnScreenCapture = ownScreenComputerCapture.attach(createdWindow.consoleContents);
         detachScreenBridge = screenBridge.attach(createdWindow.consoleContents, {
           role: "main",
           windowId: ownScreenMainWindowId,
@@ -1691,12 +1716,14 @@ async function boot(): Promise<void> {
         unbindOwnScreenWindow = ownScreenController.bindWindow(createdWindow, screenBridge);
         createdWindow.consoleContents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
           if (isMainFrame) {
+            ownScreenComputerCapture.clear();
             ownScreenExternalAdd.markDocumentNotReady();
             ownScreenRelay.cancelAll();
             ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
           }
         });
         createdWindow.consoleContents.on("render-process-gone", () => {
+          ownScreenComputerCapture.clear();
           ownScreenExternalAdd.markDocumentNotReady();
           ownScreenRelay.cancelAll();
           ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
