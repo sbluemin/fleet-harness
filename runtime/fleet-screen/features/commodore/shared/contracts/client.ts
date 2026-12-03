@@ -15,6 +15,8 @@ export interface CommodoreClientHost {
   revision(): number;
   /** Theater 등록 수와 독립된 사령관 UUID 목록. */
   ids(): readonly string[];
+  /** 진행 중인 사령관 목록 갱신이 끝날 때까지 기다려 최신 목록 성공 여부를 돌려준다. */
+  waitForListRefresh?(): Promise<boolean>;
   load(commodoreId: string): Promise<void>;
   open(commodoreId: string, options?: { readonly tab?: "log" | "info" | "memory" | "settings" | "goals"; readonly ask?: string; readonly revealAt?: number; readonly readOnly?: boolean; readonly objectiveId?: string; readonly mobile?: boolean }): boolean;
   language(): "en" | "ko" | undefined;

@@ -6,7 +6,8 @@ import type { ClientConversationCapability, ConversationSurfaceDescriptor } from
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getT } from "./i18n/index.js";
 import { openObjectivePopup } from "./objectives-panel.js";
-import { FRESH_SURFACE_ID, loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, finishedObjectivesFailed, finishedObjectivesLoaded, finishedObjectivesLoading, loadFinishedObjectives, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { FRESH_SURFACE_ID } from "./surface-ids.js";
+import { loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, finishedObjectivesFailed, finishedObjectivesLoaded, finishedObjectivesLoading, loadFinishedObjectives, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 /**
  * 대화 중심 화면의 「시작 전」 목표 — 지휘관 Objective 이 아직 없는 목표를 첫 메시지가 없는 대화처럼 가운데 칸에 세운다.
@@ -15,7 +16,7 @@ import { FRESH_SURFACE_ID, loadObjective, findAnyObjective, findFinishedObjectiv
  * 개시해 지휘관 Objective 이 서면 그 대화로 넘긴다(호스트의 포커스가 이 칸을 걷는다). 여닫기는 SDK 능력(`ctx.conversation`)만 쓴다.
  */
 
-// 표면 id 는 objectives-state 가 갖는다 — 다른 Theater 의 목표를 열 때 그쪽도 시작 화면을 세운다(순환 import 를 피한다).
+// 표면 id 는 리프 모듈(`surface-ids.ts`)이 갖는다 — 모듈 평가 순서와 무관하게 TDZ 를 피한다.
 export { FRESH_SURFACE_ID };
 
 let port: ClientConversationCapability | null = null;
