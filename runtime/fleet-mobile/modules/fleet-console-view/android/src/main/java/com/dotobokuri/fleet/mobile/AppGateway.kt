@@ -1166,6 +1166,7 @@ internal class AppGateway(
       Headers(listOf(
         Header("Content-Type", "application/json; charset=utf-8"),
         Header("Content-Length", bytes.size.toString()),
+        Header("Content-Security-Policy", "sandbox"),
         Header("X-Content-Type-Options", "nosniff"),
         Header("Cache-Control", "no-store"),
         Header("Connection", "close"),
@@ -1196,6 +1197,7 @@ internal class AppGateway(
         Headers(listOf(
           Header("Content-Type", "application/json; charset=utf-8"),
           Header("Content-Length", body.size.toString()),
+          Header("Content-Security-Policy", "sandbox"),
           Header("X-Content-Type-Options", "nosniff"),
           Header("X-Fleet-Gateway-Error", errorCode),
           Header("Cache-Control", "no-store"),
@@ -1217,6 +1219,7 @@ internal class AppGateway(
         Headers(listOf(
           Header("Content-Type", "text/plain; charset=utf-8"),
           Header("Content-Length", body.size.toString()),
+          Header("Content-Security-Policy", "sandbox"),
           Header("X-Content-Type-Options", "nosniff"),
           Header("Cache-Control", "no-store"),
           Header("Connection", "close"),
