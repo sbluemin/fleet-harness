@@ -249,7 +249,9 @@ export function AddManagedDialog({
                 <dd data-testid="rtui-wsl-user">{seen.user}</dd>
                 <dt>{t("wsl.runtime")}</dt>
                 <dd>
-                  {t(seen.runtime === "ready" ? "wsl.runtimeReady" : "wsl.runtimeMissing")}
+                  {seen.runtime === "ready" ? t("wsl.runtimeReady") : seen.runtimeDirectory
+                    ? t("wsl.runtimeMissingAt", { path: seen.runtimeDirectory })
+                    : t("wsl.runtimeMissing")}
                   {seen.runtime === "missing" && seen.missingTools.length > 0 ? (
                     <small className="rtui-warn" data-testid="rtui-wsl-missing-tools">
                       {t("wsl.tools", { tools: seen.missingTools.join(", ") })}

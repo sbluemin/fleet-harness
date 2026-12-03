@@ -123,6 +123,7 @@ export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): Manage
         distro: seen.distro,
         user: seen.user,
         runtime: seen.runtime,
+        runtimeDirectory: seen.runtimeDirectory,
         missingTools: seen.missingTools,
         existing: seen.existing,
         ownFleet: seen.ownFleet,

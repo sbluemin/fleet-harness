@@ -216,6 +216,7 @@
   margin: 0;
   color: var(--text-primary);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .rtui-dl small {

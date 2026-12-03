@@ -137,6 +137,7 @@ export interface BridgeWslInspection {
   readonly distro: string;
   readonly user: string;
   readonly runtime: "ready" | "missing";
+  readonly runtimeDirectory?: string;
   readonly missingTools: readonly string[];
   readonly existing: "none" | "stale" | "cli" | "this-desktop" | "other-desktop" | "unknown";
   readonly ownFleet: boolean;
