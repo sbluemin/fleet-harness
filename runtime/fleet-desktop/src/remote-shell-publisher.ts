@@ -27,6 +27,7 @@ export const DESKTOP_SHELL_CAPABILITIES: readonly string[] = [
 export type RemoteShellPublishOutcome =
   | "accepted"
   | "unauthorized"
+  | "forbidden"
   | "rejected"
   | "failed"
   | "stopped"
@@ -112,7 +113,7 @@ interface ConnectionPublishState {
   publishedHomeOrigin: string | null;
   attemptedHomeOrigin: string | null;
   failedJoinEpoch: number | null;
-  lastFailureOutcome: "unauthorized" | "rejected" | "failed" | null;
+  lastFailureOutcome: "unauthorized" | "forbidden" | "rejected" | "failed" | null;
   consecutiveFailures: number;
   nextRetryAtMs: number;
   inFlightJoinEpoch: number | null;
@@ -124,6 +125,7 @@ interface ConnectionPublishState {
 type PutStepResult =
   | { readonly kind: "accepted" }
   | { readonly kind: "unauthorized" }
+  | { readonly kind: "forbidden" }
   | { readonly kind: "bad-request" }
   | { readonly kind: "rejected" }
   | { readonly kind: "failed" }
@@ -160,7 +162,7 @@ function isEligibleRemote(connection: RegisteredConnection | null): connection i
  * - 중계(`relayHandler`)와 `shellPublishHeaders(origin, null)`을 쓰므로 원격에 락 토큰·소유자 헤더를 절대 싣지 않는다.
  * - 상류 `Origin`은 원격 리스너 출처, `User-Agent`는 Electron UA, `Cookie`는 해당 연결의 쿠키 항아리를 쓴다.
  * - 400(구 Console)이면 `capabilities`를 빼고 재시도하며, 그래도 400이면 `homeOrigin`만 보낸다.
- * - 401은 오류가 아니며 재시도 루프를 돌리지 않는다. 실패는 지수 백오프 + 같은 결과 1회 로그 규칙을 따른다.
+ * - 401·403(monitoring_read_only 등)은 해당 joinEpoch에서 끝으로 다루며 재시도 루프를 돌리지 않는다. 일시 실패는 지수 백오프 + 같은 결과 1회 로그 규칙을 따른다.
  * - 연결이 닫히거나 잊히면 즉시 게시와 타이머를 멈춘다. 로그에는 보낸 값·원문 오류·쿠키를 절대 남기지 않는다.
  */
 export function createRemoteShellPublisher(deps: RemoteShellPublisherDeps): RemoteShellPublisher {
@@ -293,6 +295,7 @@ export function createRemoteShellPublisher(deps: RemoteShellPublisherDeps): Remo
     if (disposed || signal.aborted) return { kind: "stopped" };
     if (response.ok) return { kind: "accepted" };
     if (response.status === 401) return { kind: "unauthorized" };
+    if (response.status === 403) return { kind: "forbidden" };
     if (response.status === 400) return { kind: "bad-request" };
     if (response.status === 502) {
       const relayError = response.headers.get(RELAY_ERROR_HEADER)?.trim().toLowerCase() ?? "";
@@ -420,15 +423,20 @@ export function createRemoteShellPublisher(deps: RemoteShellPublisherDeps): Remo
       return "stopped";
     }
 
-    if (result.kind === "unauthorized") {
-      // 401은 오류가 아니다(세션 만료·재기동 직후). 같은 세션의 반복 401은 한 번만 남기고 재시도 루프를 돌리지 않는다.
-      const sameOutcome = state.failedJoinEpoch === targetEpoch && state.lastFailureOutcome === "unauthorized";
+    if (result.kind === "unauthorized" || result.kind === "forbidden") {
+      // 401(세션 만료·재기동 직후)과 403(monitoring_read_only 등 쓰기 불가 세션)은 이 joinEpoch에서 끝으로 다룬다.
+      // 같은 세대에서는 재시도 루프를 돌리지 않고 한 번만 남기며, 다음 join/재join(새 세대)에서만 다시 시도한다.
+      const terminalOutcome = result.kind;
+      const sameOutcome = state.failedJoinEpoch === targetEpoch && state.lastFailureOutcome === terminalOutcome;
       state.failedJoinEpoch = targetEpoch;
-      state.lastFailureOutcome = "unauthorized";
-      if (!sameOutcome) {
-        deps.log?.(`remote-shell publish skipped id=${connectionId} reason=${reason} outcome=unauthorized`);
+      state.lastFailureOutcome = terminalOutcome;
+      if (terminalOutcome === "forbidden" && state.publishedJoinEpoch === null) {
+        state.hasAttemptedPublish = false;
       }
-      return "unauthorized";
+      if (!sameOutcome) {
+        deps.log?.(`remote-shell publish skipped id=${connectionId} reason=${reason} outcome=${terminalOutcome}`);
+      }
+      return terminalOutcome;
     }
 
     const outcome: "rejected" | "failed" = result.kind === "rejected" ? "rejected" : "failed";
@@ -506,6 +514,12 @@ export function createRemoteShellPublisher(deps: RemoteShellPublisherDeps): Remo
         }
         const targetEpoch = state.joinEpoch;
         if (state.publishedJoinEpoch === targetEpoch && state.publishedHomeOrigin === homeOrigin) {
+          continue;
+        }
+        if (
+          state.failedJoinEpoch === targetEpoch
+          && (state.lastFailureOutcome === "unauthorized" || state.lastFailureOutcome === "forbidden")
+        ) {
           continue;
         }
         if (
