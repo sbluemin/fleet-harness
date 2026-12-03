@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { AVATARS_API_PATH, fallbackMongleBase, MAX_AVATAR_CLAIMS, pickMongleBase, sanitizeAvatarBook, type AvatarBook, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isMonitoringReadOnlyError } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
@@ -20,11 +22,13 @@ const RELOAD_AFTER_MS = 60_000;
 let book: AvatarBook | null = null;
 let loadedAt = 0;
 let loading: Promise<void> | null = null;
+let reloadAfterLoading = false;
 /** 쓰기가 거절된 접속(읽기 전용 원격 등)은 이번 페이지 수명 동안 배정을 다시 시도하지 않는다. */
 let claimsRefused = false;
 let writeChain: Promise<unknown> = Promise.resolve();
 const pendingClaims = new Set<string>();
 const listeners = new Set<() => void>();
+let stopReconnect: (() => void) | null = null;
 let documentBound = false;
 let switchGeneration = 0;
 
@@ -40,6 +44,7 @@ registerConnectionSwitchReset("workspace:avatar-book", () => {
   book = null;
   loadedAt = 0;
   loading = null;
+  reloadAfterLoading = false;
   claimsRefused = false;
   pendingClaims.clear();
   writeChain = Promise.resolve();
@@ -72,10 +77,15 @@ async function readBook(response: Response): Promise<AvatarBook | null> {
 
 function load(force = false): Promise<void> {
   bindDocument();
-  if (loading) return loading;
+  const originStore = getActiveServer();
+  if (originStore !== null && !isServerBootAuthorized(originStore)) return Promise.resolve();
+  if (loading) {
+    // 연결 복귀·전환 중 재조회 신호가 진행 중인 옛 요청과 겹치면 끝난 뒤 한 번 더 읽는다.
+    if (force) reloadAfterLoading = true;
+    return loading;
+  }
   if (book && !force) return Promise.resolve();
   const capturedGeneration = switchGeneration;
-  const originStore = getActiveServer();
   let task: Promise<void> | null = null;
   task = (async () => {
     try {
@@ -84,7 +94,13 @@ function load(force = false): Promise<void> {
     } catch {
       // 읽지 못하면 키에서 정한 베이스로 그린다 — 다음 표시 때 다시 읽는다.
     } finally {
-      if (loading === task) loading = null;
+      if (loading === task) {
+        loading = null;
+        if (reloadAfterLoading && capturedGeneration === switchGeneration && originStore === getActiveServer()) {
+          reloadAfterLoading = false;
+          void load(true);
+        }
+      }
     }
   })();
   loading = task;
@@ -99,7 +115,19 @@ export async function refreshAvatarBook(): Promise<void> {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  // 전환 reset이 book을 비우므로 언마운트되지 않는 소비자를 위해 재연결 알림에서 다시 읽는다.
+  if (stopReconnect === null) {
+    stopReconnect = subscribeConsoleReconnect(() => {
+      if (listeners.size > 0) void load(true);
+    });
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && stopReconnect !== null) {
+      stopReconnect();
+      stopReconnect = null;
+    }
+  };
 }
 
 const getBook = () => book;

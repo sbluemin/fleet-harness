@@ -9,6 +9,7 @@ import {
 } from "../../../../../core/client/src/chrome/expanded-surface/store.js";
 import { adoptRailToolPanel, bindRailToolHost, type RailToolHost } from "../../../../../core/client/src/chrome/rail/rail-store.js";
 import { closePane, getPaneStoreSnapshot, openPane } from "../../../../../core/client/src/chrome/pane/pane-store.js";
+import { subscribeConsoleReconnect } from "../../../../../core/client/src/integration/objective-records-sse.js";
 import {
   bindWorkbenchSurfaceCloseNotifier,
   closeAllWorkbenchSurfaces,
@@ -99,6 +100,10 @@ export function useConversationWorkbenchHost(conversationKey: string | null, too
 
   useEffect(() => {
     loadWorkbenchLayouts();
+    // 호스트가 리마운트되지 않는 전환·재연결에서도 활성 서버의 저장 배치를 다시 읽는다.
+    const stopReconnect = subscribeConsoleReconnect(() => {
+      loadWorkbenchLayouts(undefined, { force: true });
+    });
     const releaseClose = bindWorkbenchSurfaceCloseNotifier(announceExpandedSurfacesClosed);
     for (const instance of takeUnhostedExpandedSurfaces()) {
       openWorkbenchSurface({ surfaceId: instance.surfaceId, params: instance.params });
@@ -109,6 +114,7 @@ export function useConversationWorkbenchHost(conversationKey: string | null, too
     const flush = () => flushWorkbenchSaves();
     window.addEventListener("pagehide", flush);
     return () => {
+      stopReconnect();
       window.removeEventListener("pagehide", flush);
       flushWorkbenchSaves();
       releaseTools();

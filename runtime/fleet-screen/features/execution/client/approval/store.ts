@@ -1,5 +1,5 @@
 import { APPROVAL_ANSWER_ROUTE, APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE, APPROVAL_NOTICE_CHANNEL, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
-import { subscribeConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
+import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
@@ -37,6 +37,7 @@ interface ApprovalBucket {
   /** 첫 스냅숏 이후에 새로 생긴 대기 id마다 1씩. 첫 로드에 이미 있던 요청은 세지 않는다. */
   arrival: number;
   streamed: boolean;
+  inFlight: boolean;
   fetchGeneration: number;
   readonly toastTimers: Set<ReturnType<typeof setTimeout>>;
 }
@@ -50,6 +51,7 @@ function createBucket(): ApprovalBucket {
     seen: null,
     arrival: 0,
     streamed: false,
+    inFlight: false,
     fetchGeneration: 0,
     toastTimers: new Set(),
   };
@@ -72,6 +74,7 @@ function disposeBucket(bucket: ApprovalBucket): void {
   bucket.seen = null;
   bucket.arrival = 0;
   bucket.streamed = false;
+  bucket.inFlight = false;
 }
 
 const approvalBucket = createServerBucket<ApprovalBucket>({
@@ -93,20 +96,26 @@ function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-function fetchInitialApprovalsFor(targetStore: ServerStore | null): void {
+function fetchApprovalsFor(targetStore: ServerStore | null, force = false): void {
   if (targetStore !== null && !isServerBootAuthorized(targetStore)) return;
   const bucket = getBucket(targetStore);
-  if (bucket.streamed || bucket.seen !== null) return;
+  if (!force && (bucket.streamed || bucket.seen !== null || bucket.inFlight)) return;
+  // 첫 방문 전환 직후 subscribeActive가 방금 시작한 초기 조회와 겹치지 않게 한다.
+  if (force && bucket.inFlight && bucket.seen === null && !bucket.streamed) return;
   const capturedGeneration = ++bucket.fetchGeneration;
+  bucket.inFlight = true;
   const request = requestServer(`/api/v1/${APPROVAL_LIST_ROUTE}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }, targetStore);
   void request
     .then(async (response) => {
-      if (!response.ok || bucket.streamed || capturedGeneration !== bucket.fetchGeneration) return;
+      if (!response.ok || capturedGeneration !== bucket.fetchGeneration) return;
       const payload = await response.json();
-      if (bucket.streamed || capturedGeneration !== bucket.fetchGeneration) return;
+      if (capturedGeneration !== bucket.fetchGeneration) return;
       applySnapshot(payload, targetStore);
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      if (capturedGeneration === bucket.fetchGeneration) bucket.inFlight = false;
+    });
 }
 
 approvalBucket.subscribeActive((nextStore, reason, previousStore) => {
@@ -116,7 +125,7 @@ approvalBucket.subscribeActive((nextStore, reason, previousStore) => {
     if (prevBucket) clearTransientChrome(prevBucket);
   }
   if (installed && nextStore !== null) {
-    fetchInitialApprovalsFor(nextStore);
+    fetchApprovalsFor(nextStore);
   }
   emit();
 });
@@ -229,15 +238,23 @@ export function installApprovals(): () => void {
   installed = true;
   const stopState = subscribeConsoleChannel(APPROVAL_CHANNEL, (payload) => {
     const store = getActiveServer();
-    getBucket(store).streamed = true;
+    const bucket = getBucket(store);
+    bucket.streamed = true;
+    bucket.fetchGeneration += 1;
+    bucket.inFlight = false;
     applySnapshot(payload, store);
   });
   const stopNotice = subscribeConsoleChannel(APPROVAL_NOTICE_CHANNEL, (payload) => {
     if (payload && typeof payload === "object") pushToast(payload as Partial<ApprovalRequestView>, getActiveServer());
   });
-  fetchInitialApprovalsFor(getActiveServer());
+  // 비활성·단절 중 전역 채널에서 놓친 승인 변경을 재연결 알림 한 길로 다시 맞춘다.
+  const stopReconnect = subscribeConsoleReconnect(() => {
+    fetchApprovalsFor(getActiveServer(), true);
+  });
+  fetchApprovalsFor(getActiveServer());
   return () => {
     installed = false;
+    stopReconnect();
     stopState();
     stopNotice();
   };
