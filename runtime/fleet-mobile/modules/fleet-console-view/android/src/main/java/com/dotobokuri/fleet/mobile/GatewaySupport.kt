@@ -164,6 +164,27 @@ internal object GatewayPolicy {
   private val fixedHopByHop = setOf(
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade",
   )
+  private val refusedFetchDestinations = setOf(
+    "document", "iframe", "frame", "embed", "object",
+    "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest",
+  )
+
+  /**
+   * Spec §3.x (3): refuse browser navigation, embedded document, and active/document-bound
+   * subresource requests (matching Desktop) on `/s/` and `/app/v1/` before touching any remote
+   * server or control action. Requests without Fetch Metadata headers pass through and remain
+   * defended by entry CSP and relayed `sandbox` + `nosniff`.
+   */
+  fun isNavigationOrEmbeddedDocumentRequest(headers: Headers): Boolean {
+    if (headers.values("Sec-Fetch-Mode").any { raw ->
+        raw.split(',').any { it.trim().equals("navigate", ignoreCase = true) }
+      }) {
+      return true
+    }
+    return headers.values("Sec-Fetch-Dest").any { raw ->
+      raw.split(',').any { it.trim().lowercase(Locale.ROOT) in refusedFetchDestinations }
+    }
+  }
 
   fun rewriteRequestHeaders(
     headers: Headers,
@@ -193,7 +214,8 @@ internal object GatewayPolicy {
 
   fun rewriteResponseHeaders(headers: Headers, remoteOrigin: String, localOrigin: String, websocket: Boolean): Headers {
     val nominated = connectionNominations(headers)
-    val omitted = fixedHopByHop + nominated + setOf("set-cookie", "transfer-encoding")
+    val omitted = fixedHopByHop + nominated + setOf("set-cookie", "transfer-encoding") +
+      if (websocket) emptySet() else setOf("x-content-type-options")
     val result = headers.entries.filterNot { it.name.lowercase(Locale.ROOT) in omitted }.map { header ->
       when {
         header.name.equals("Location", true) -> Header(header.name, rewriteLocation(header.value, remoteOrigin, localOrigin))
@@ -208,6 +230,12 @@ internal object GatewayPolicy {
       result += Header("Connection", "Upgrade")
       result += Header("Upgrade", "websocket")
     } else {
+      // Spec §3.x (2): append an independent `sandbox` CSP header (intersected with any server CSP,
+      // so upstream cannot relax it) and enforce a single `X-Content-Type-Options: nosniff`.
+      if (result.none { it.name.equals("Content-Security-Policy", true) && it.value.trim().equals("sandbox", ignoreCase = true) }) {
+        result += Header("Content-Security-Policy", "sandbox")
+      }
+      result += Header("X-Content-Type-Options", "nosniff")
       if (headers.containsToken("Transfer-Encoding", "chunked")) result += Header("Transfer-Encoding", "chunked")
       result += Header("Connection", "close")
     }

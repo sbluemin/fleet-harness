@@ -536,8 +536,23 @@ internal class AppGateway(
     val pathOnly = request.target.substringBefore('?')
     when {
       pathOnly == "/console" || pathOnly.startsWith("/console/") -> handleStatic(request, output, startNs)
-      pathOnly.startsWith("/s/") -> handleRelay(client, input, output, request, startNs)
-      pathOnly.startsWith("/app/v1/") -> handleControl(client, input, output, request, pathOnly, startNs)
+      pathOnly.startsWith("/s/") -> {
+        if (GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(request.headers)) {
+          val rawId = pathOnly.removePrefix("/s/").substringBefore('/')
+          writeGatewayError(output, 403, "Forbidden", "navigation_refused")
+          logRelay(if (rawId.isNotEmpty()) rawId else "invalid", request.method, 403, startNs, "navigation_refused")
+        } else {
+          handleRelay(client, input, output, request, startNs)
+        }
+      }
+      pathOnly.startsWith("/app/v1/") -> {
+        if (GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(request.headers)) {
+          writeGatewayError(output, 403, "Forbidden", "navigation_refused")
+          logLocal("app", request.method, 403, startNs)
+        } else {
+          handleControl(client, input, output, request, pathOnly, startNs)
+        }
+      }
       else -> {
         writePlainError(output, 404, "Not Found")
         logLocal("other", request.method, 404, startNs)
@@ -568,10 +583,7 @@ internal class AppGateway(
         Header("Connection", "close"),
       )
       if (resolved.isEntryDocument) {
-        headers += Header(
-          "Content-Security-Policy",
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://$authority wss://$authority; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
-        )
+        headers += Header("Content-Security-Policy", entryDocumentCsp(authority))
       }
       HttpCodec.writeHead(output, "HTTP/1.1 200 OK", Headers(headers))
       if (request.method != "HEAD") output.write(resolved.bytes)
@@ -1154,6 +1166,7 @@ internal class AppGateway(
       Headers(listOf(
         Header("Content-Type", "application/json; charset=utf-8"),
         Header("Content-Length", bytes.size.toString()),
+        Header("Content-Security-Policy", "sandbox"),
         Header("X-Content-Type-Options", "nosniff"),
         Header("Cache-Control", "no-store"),
         Header("Connection", "close"),
@@ -1184,6 +1197,7 @@ internal class AppGateway(
         Headers(listOf(
           Header("Content-Type", "application/json; charset=utf-8"),
           Header("Content-Length", body.size.toString()),
+          Header("Content-Security-Policy", "sandbox"),
           Header("X-Content-Type-Options", "nosniff"),
           Header("X-Fleet-Gateway-Error", errorCode),
           Header("Cache-Control", "no-store"),
@@ -1205,6 +1219,7 @@ internal class AppGateway(
         Headers(listOf(
           Header("Content-Type", "text/plain; charset=utf-8"),
           Header("Content-Length", body.size.toString()),
+          Header("Content-Security-Policy", "sandbox"),
           Header("X-Content-Type-Options", "nosniff"),
           Header("Cache-Control", "no-store"),
           Header("Connection", "close"),
@@ -1271,6 +1286,20 @@ internal class AppGateway(
 
     fun sanitizeConnectionId(raw: String): String =
       if (SAFE_ID_REGEX.matches(raw)) raw else "invalid"
+
+    /** Spec §3.x (1): lock scripts to `/console/`, refuse framing and form submissions from the entry doc. */
+    internal fun entryDocumentCsp(authority: String): String =
+      "default-src 'self'; " +
+        "script-src https://$authority/console/; " +
+        "style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: blob:; " +
+        "font-src 'self' data:; " +
+        "connect-src 'self' https://$authority wss://$authority; " +
+        "frame-src 'none'; " +
+        "frame-ancestors 'none'; " +
+        "object-src 'none'; " +
+        "base-uri 'none'; " +
+        "form-action 'none'"
 
     private fun sanitizeMethod(raw: String): String =
       if (SAFE_METHOD_REGEX.matches(raw)) raw else "INVALID"
