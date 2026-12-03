@@ -900,13 +900,17 @@ async function boot(): Promise<void> {
       log: (message) => logger.info(message),
     });
     // 옛 셸이 session.defaultSession에 남긴 원격 페어링 쿠키를 한 번만 새 연결 쿠키 저장소로 넘긴다(옛 저장소는 읽기만).
-    await migrateLegacyPairingCookies({
-      userDataDir: app.getPath("userData"),
-      knownHostsPath: ownScreenKnownHostsPath,
-      registry: ownScreenRegistry,
-      readLegacyCookies: (origin) => consoleSession.cookies.get({ url: origin }),
-      log: (message) => logger.info(message),
-    });
+    try {
+      await migrateLegacyPairingCookies({
+        userDataDir: app.getPath("userData"),
+        knownHostsPath: ownScreenKnownHostsPath,
+        registry: ownScreenRegistry,
+        readLegacyCookies: (origin) => consoleSession.cookies.get({ url: origin }),
+        log: (message) => logger.info(message),
+      });
+    } catch {
+      logger.info("legacy-cookie-migration failed unexpectedly; continuing startup");
+    }
     const ownScreenSession = session.fromPartition(DESKTOP_SCREEN_PARTITION);
     let ownScreenHomeRepublisher: HomeShellRepublisher | null = null;
     const ownScreenRelay = createConnectionRelay({
