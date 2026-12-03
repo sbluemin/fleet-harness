@@ -86,7 +86,7 @@ import { createConnectionRelay } from "./connection-relay.js";
 import { createConnectionSocketRelay } from "./connection-socket-relay.js";
 import { createDeviceStorage } from "./device-storage.js";
 import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-shell-republisher.js";
-import { migrateLegacyDeviceStorage } from "./legacy-migration/index.js";
+import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
 import { createOwnScreenController, isOwnScreenMode, toBridgeConnectionRecords } from "./own-screen-controller.js";
 import {
@@ -1377,16 +1377,26 @@ async function boot(): Promise<void> {
     const ownScreenDeviceStorage = ownScreenMode
       ? createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json"))
       : null;
+    const ownScreenKnownHostsPath = path.join(environment.dataDir, "remote", "known-hosts.json");
     const ownScreenRegistry = ownScreenMode
       ? createConnectionRegistry({
         statePath: path.join(app.getPath("userData"), "desktop-connections.json"),
         cookiesPath: path.join(app.getPath("userData"), "desktop-relay-cookies.json"),
-        knownHostsPath: path.join(os.homedir(), ".fleet", "console", "remote", "known-hosts.json"),
+        knownHostsPath: ownScreenKnownHostsPath,
         cookieCipher: createSafeStorageCookieCipher(safeStorage),
         pins: remotePins,
         log: (message) => logger.info(message),
       })
       : null;
+    if (ownScreenRegistry) {
+      await migrateLegacyPairingCookies({
+        userDataDir: app.getPath("userData"),
+        knownHostsPath: ownScreenKnownHostsPath,
+        registry: ownScreenRegistry,
+        readLegacyCookies: (origin) => consoleSession.cookies.get({ url: origin }),
+        log: (message) => logger.info(message),
+      });
+    }
     const ownScreenSession = ownScreenMode ? session.fromPartition(DESKTOP_SCREEN_PARTITION) : null;
     let ownScreenHomeRepublisher: HomeShellRepublisher | null = null;
     const ownScreenRelay = ownScreenRegistry && ownScreenSession

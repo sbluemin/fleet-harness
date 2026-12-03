@@ -194,6 +194,16 @@ export type CommitRemotePairingResult =
   | { readonly ok: true; readonly connection: RegisteredConnection; readonly repaired: boolean }
   | { readonly ok: false; readonly reason: "remote_link_cookie_failed" | "remote_target_persist_failed" };
 
+export interface LegacyPairingCookieImportInput {
+  readonly id: string;
+  /** `known-hosts.json`에 저장된 정규화 전/후 SHA-256 지문. 명부 항목의 지문과 일치해야만 수락한다. */
+  readonly expectedFingerprint: string;
+  /** 반드시 `fleet_console_pairing_<port>` 형식이어야 하며 세션 쿠키나 형제 포트 쿠키는 거절한다. */
+  readonly name: string;
+  readonly value: string;
+  readonly expiresAtMs: number | null;
+}
+
 export interface ConnectionRegistry {
   /** 문서(렌더러)에 내려 줄 안전한 목록 투영. */
   listProjections(): readonly ConnectionProjection[];
@@ -245,6 +255,13 @@ export interface ConnectionRegistry {
   /** 구 셸 세션 등에서 1회성으로 기존 페어링·세션 쿠키를 채워 넣는다(이미 쿠키가 있으면 건드리지 않음). */
   seedCookiesIfEmpty(id: string, cookies: readonly { readonly name: string; readonly value: string }[]): Promise<boolean>;
   /**
+   * 구 셸(`session.defaultSession`)의 페어링 쿠키 1건을 지문·포트 바인딩 검증 후 1회성으로 가져온다.
+   * - `fleet_console_pairing_<port>` 이름만 허용하며 세션 쿠키(`fleet_console_session_*`)·타 쿠키는 거절한다.
+   * - `expectedFingerprint`가 명부 항목의 SHA-256 지문과 정확히 일치할 때만 저장한다.
+   * - 이미 같은 이름의 쿠키가 있으면 덮어쓰지 않고 `false`를 돌려준다.
+   */
+  importLegacyPairingCookie(input: LegacyPairingCookieImportInput): Promise<boolean>;
+  /**
    * join 성공 시 새 쿠키를 저장하고 `cookieGeneration`을 1 올린다.
    * - `rejectIfClosed: true`이면 잠금 안에서 `closed === true`인 경우 쿠키를 커밋하지 않고 `{ committed: false, closed: true }`를 돌려준다.
    * - `clearClosed: true`이면 같은 잠금 안에서 `closed = false`를 응답 반환 전에 원자적으로 해제한다.
@@ -295,6 +312,11 @@ interface PersistedRegistryFile {
   readonly idByOrigin: Readonly<Record<string, string>>;
   readonly idByManagedKey: Readonly<Record<string, string>>;
   readonly connections: readonly PersistedConnectionMeta[];
+  /**
+   * 새 셸에서 사용자가 잊은 원격 출처 목록. 읽기 전용 `known-hosts.json`을 수정하지 않고도
+   * 다음 기동 때 잊은 서버가 되살아나지 않게 막는다(사용자가 다시 추가하면 해제된다).
+   */
+  readonly forgottenKnownOrigins?: readonly string[];
 }
 
 interface PersistedCookieBucketV2 {
@@ -483,6 +505,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
   const entries = new Map<string, InternalEntry>();
   const idByOrigin = new Map<string, string>();
   const idByManagedKey = new Map<string, string>();
+  const forgottenKnownOrigins = new Set<string>();
   const cookieLocks = new Map<string, Promise<void>>();
   const listeners = new Set<() => void>();
   let preferredConnectionId: string | null = null;
@@ -530,6 +553,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           managedKey: e.managedKey,
           knownHostId: e.knownHostId,
         })),
+      ...(forgottenKnownOrigins.size > 0 ? { forgottenKnownOrigins: [...forgottenKnownOrigins] } : {}),
     };
     writeAtomicJson(fileSystem, options.statePath, payload);
   };
@@ -667,6 +691,13 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
             for (const [key, id] of Object.entries(parsed.idByManagedKey)) {
               if (typeof key === "string" && isValidConnectionId(id) && id !== HOME_CONNECTION_ID) {
                 idByManagedKey.set(key, id);
+              }
+            }
+          }
+          if (Array.isArray(parsed.forgottenKnownOrigins)) {
+            for (const origin of parsed.forgottenKnownOrigins) {
+              if (typeof origin === "string" && origin.length > 0) {
+                forgottenKnownOrigins.add(origin);
               }
             }
           }
@@ -812,6 +843,13 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
     for (const raw of hosts) {
       if (!raw || typeof raw !== "object") continue;
       if (typeof raw.origin !== "string" || !isRemoteConsoleOrigin(raw.origin)) continue;
+      let normalizedOrigin = raw.origin;
+      try {
+        normalizedOrigin = new URL(raw.origin).origin;
+      } catch {
+        continue;
+      }
+      if (forgottenKnownOrigins.has(raw.origin) || forgottenKnownOrigins.has(normalizedOrigin)) continue;
       const parsed = parseOriginHostPort(raw.origin);
       if (!parsed) continue;
       const fp = typeof raw.fingerprint === "string" ? normalizeFingerprint(raw.fingerprint) : "";
@@ -819,6 +857,14 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
 
       const existingByOrigin = [...entries.values()].find((e) => e.origin === raw.origin && e.kind === "remote");
       if (existingByOrigin) {
+        // 기동 시 읽기 전용 `known-hosts.json`을 읽을 때는 이미 새 셸 상태 파일에 저장된
+        // 지문·이름(재페어링·이름 변경 결과)을 옛 값으로 덮어쓰지 않는다.
+        if (!emitAndSave) {
+          if (existingByOrigin.knownHostId === null && typeof raw.id === "string" && raw.id.length > 0) {
+            existingByOrigin.knownHostId = raw.id;
+          }
+          continue;
+        }
         const nextLabel = sanitizeLabel(typeof raw.label === "string" ? raw.label : "", existingByOrigin.label);
         if (
           existingByOrigin.fingerprint !== fp
@@ -1075,6 +1121,12 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         throw new Error("connection_registry_invalid_fingerprint");
       }
       const approved = input.approved !== false;
+      forgottenKnownOrigins.delete(input.origin);
+      try {
+        forgottenKnownOrigins.delete(new URL(input.origin).origin);
+      } catch {
+        // already validated above
+      }
 
       const existing = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
       if (existing) {
@@ -1177,6 +1229,14 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         const existing = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
         const hadIdByOrigin = idByOrigin.has(input.origin);
         const prevIdByOrigin = idByOrigin.get(input.origin);
+        const normalizedOrigin = new URL(input.origin).origin;
+        const forgottenKeysRemoved: string[] = [];
+        for (const candidate of new Set([input.origin, normalizedOrigin])) {
+          if (forgottenKnownOrigins.delete(candidate)) forgottenKeysRemoved.push(candidate);
+        }
+        const restoreForgotten = (): void => {
+          for (const key of forgottenKeysRemoved) forgottenKnownOrigins.add(key);
+        };
 
         if (existing) {
           // 기존 항목 스냅샷(저장 실패 시 완전 롤백용)
@@ -1222,6 +1282,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
             existing.cookieGeneration = snapshot.cookieGeneration;
             existing.cookies.clear();
             for (const [k, v] of snapshot.cookies.entries()) existing.cookies.set(k, v);
+            restoreForgotten();
             if (stateWritten) {
               try { persistStateStrict(); } catch { /* best-effort rollback */ }
             }
@@ -1269,6 +1330,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           entries.delete(id);
           if (hadIdByOrigin && prevIdByOrigin !== undefined) idByOrigin.set(input.origin, prevIdByOrigin);
           else idByOrigin.delete(input.origin);
+          restoreForgotten();
           if (stateWritten) {
             try { persistStateStrict(); } catch { /* best-effort rollback */ }
           }
@@ -1302,6 +1364,12 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       entries.delete(id);
       if (entry.origin) {
         options.pins?.unpin(entry.origin);
+        forgottenKnownOrigins.add(entry.origin);
+        try {
+          forgottenKnownOrigins.add(new URL(entry.origin).origin);
+        } catch {
+          // best effort
+        }
       }
       if (preferredConnectionId === id) {
         preferredConnectionId = entries.has(HOME_CONNECTION_ID) ? HOME_CONNECTION_ID : null;
@@ -1381,6 +1449,51 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         }
         if (added) persistCookies();
         return added;
+      });
+    },
+
+    async importLegacyPairingCookie(input: LegacyPairingCookieImportInput): Promise<boolean> {
+      return withCookieLock(input.id, () => {
+        const entry = entries.get(input.id);
+        if (
+          !entry
+          || entry.kind !== "remote"
+          || !entry.requiresJoin
+          || !entry.approved
+          || !entry.origin
+          || !isRemoteConsoleOrigin(entry.origin)
+          || entry.port === null
+          || !entry.fingerprint
+        ) {
+          return false;
+        }
+        let expectedFp: string;
+        try {
+          expectedFp = normalizeFingerprint(input.expectedFingerprint);
+        } catch {
+          return false;
+        }
+        if (!SHA256_HEX_RE.test(expectedFp)) return false;
+        if (normalizeFingerprint(entry.fingerprint) !== expectedFp) return false;
+        const expectedName = `fleet_console_pairing_${entry.port}`;
+        if (input.name !== expectedName) return false;
+        if (typeof input.value !== "string" || input.value.length === 0 || /[\r\n\u0000;]/u.test(input.value)) {
+          return false;
+        }
+        if (input.expiresAtMs !== null) {
+          if (!Number.isFinite(input.expiresAtMs) || input.expiresAtMs <= now()) return false;
+        }
+        // 이미 새 셸에 해당 페어링 쿠키가 있으면 덮어쓰지 않는다.
+        if (entry.cookies.has(expectedName)) return false;
+        entry.cookies.set(expectedName, {
+          name: expectedName,
+          value: input.value,
+          expiresAtMs: input.expiresAtMs,
+          secure: true,
+          httpOnly: true,
+        });
+        persistCookies();
+        return true;
       });
     },
 
