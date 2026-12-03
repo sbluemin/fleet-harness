@@ -121,6 +121,215 @@ export interface AddressBarModel {
   readonly spacesTitle: string;
 }
 
+export type AddressBarDensity = "normal" | "compact" | "tight";
+
+export interface AddressBarOverflowLayout {
+  /** Available CSS px inside `.fc-strip-main` after reserving leading and trailing cutouts. */
+  readonly availablePx: number;
+  /** Icon/gap density selected for the current usable toolbar width. */
+  readonly density: AddressBarDensity;
+  /** True when the detach/reattach button (`↗`/`↙`) is collapsed into `⋮` (`MoreMenu`). */
+  readonly collapseDetach: boolean;
+  /** True when the spaces button (`🏠`/initial) is collapsed into `⋮` (`MoreMenu`). */
+  readonly collapseSpaces: boolean;
+  /** True when back/forward (`←`/`→`) are collapsed into `⋮` (`MoreMenu`). */
+  readonly collapseBackForward: boolean;
+  /** True when reload (`↻`) is also collapsed into `⋮` (`MoreMenu`) and URL shrinks freely. */
+  readonly collapseReload: boolean;
+  /** True when at least one toolbar control is collapsed into `⋮`. */
+  readonly hasCollapsed: boolean;
+}
+
+/**
+ * Minimum usable width inside `.fc-strip-main` (excluding cutouts) that still shows
+ * reload + URL field + `⋮` + `×` cleanly (`8 pad + 3×26 icons + 56 URL + 3×2 gaps = 148px`).
+ * Added to the Windows caption cutout (`138px`), `148 + 138 = 286px` stays strictly below
+ * both Contract §6.4 `BROWSER_COLUMN_MIN_WIDTH_PX` (`320px`) and `MIN_WINDOW_WIDTH - 604` (`296px`).
+ */
+export const ADDRESS_BAR_MIN_USABLE_WIDTH_PX = 148;
+
+export interface AddressBarOverflowInput {
+  /** Measured CSS width of `.fc-strip`. When `null` or `<= 0` (unmeasured), no controls collapse. */
+  readonly stripWidthPx: number | null;
+  readonly leadingPx: number;
+  readonly trailingPx: number;
+  readonly showNav: boolean;
+  readonly showClose: boolean;
+  readonly showViewMark: boolean;
+}
+
+const DEFAULT_OVERFLOW_LAYOUT: AddressBarOverflowLayout = {
+  availablePx: Number.POSITIVE_INFINITY,
+  density: "normal",
+  collapseDetach: false,
+  collapseSpaces: false,
+  collapseBackForward: false,
+  collapseReload: false,
+  hasCollapsed: false,
+};
+
+function requiredStripMainWidth(params: {
+  readonly iconPx: number;
+  readonly gapPx: number;
+  readonly padTotalPx: number;
+  readonly urlMinPx: number;
+  readonly viewMarkMinPx: number;
+  readonly buttonCount: number;
+  readonly showViewMark: boolean;
+}): number {
+  const itemCount = params.buttonCount + 1 /* URL */ + (params.showViewMark ? 1 : 0);
+  const gaps = Math.max(0, itemCount - 1) * params.gapPx;
+  return params.padTotalPx + params.buttonCount * params.iconPx + params.urlMinPx + (params.showViewMark ? params.viewMarkMinPx : 0) + gaps;
+}
+
+/**
+ * Computes progressive toolbar overflow for `.fc-strip-main` so controls NEVER overflow
+ * into the native leading/trailing cutout spacers at any pane or window width.
+ *
+ * Collapse priority (least critical first; `⋮` and `×` never collapse):
+ * 1. `↗`/`↙` detach/reattach
+ * 2. `🏠` spaces
+ * 3. `←`/`→` back & forward (when navigation buttons are shown)
+ * 4. `↻` reload + unrestricted URL shrink (extreme widths)
+ */
+export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): AddressBarOverflowLayout {
+  if (input.stripWidthPx === null || !Number.isFinite(input.stripWidthPx) || input.stripWidthPx <= 0) {
+    return DEFAULT_OVERFLOW_LAYOUT;
+  }
+
+  const leading = Math.max(0, input.leadingPx);
+  const trailing = Math.max(0, input.trailingPx);
+  const availablePx = Math.max(0, input.stripWidthPx - leading - trailing);
+  const navCount = input.showNav ? 3 : 0;
+  const fixedTailCount = 1 /* more */ + (input.showClose ? 1 : 0);
+  const allButtons = navCount + 2 /* detach + spaces */ + fixedTailCount;
+
+  // Normal density (30px buttons, 4px gap, 16px horizontal padding, 80px min URL)
+  const normalNeeded = requiredStripMainWidth({
+    iconPx: 30,
+    gapPx: 4,
+    padTotalPx: 16,
+    urlMinPx: 80,
+    viewMarkMinPx: 84,
+    buttonCount: allButtons,
+    showViewMark: input.showViewMark,
+  });
+  if (availablePx >= normalNeeded) {
+    return {
+      availablePx,
+      density: "normal",
+      collapseDetach: false,
+      collapseSpaces: false,
+      collapseBackForward: false,
+      collapseReload: false,
+      hasCollapsed: false,
+    };
+  }
+
+  // Compact density (28px buttons, 2px gap, 12px horizontal padding, 72px min URL)
+  const compactAllNeeded = requiredStripMainWidth({
+    iconPx: 28,
+    gapPx: 2,
+    padTotalPx: 12,
+    urlMinPx: 72,
+    viewMarkMinPx: 72,
+    buttonCount: allButtons,
+    showViewMark: input.showViewMark,
+  });
+  if (availablePx >= compactAllNeeded) {
+    return {
+      availablePx,
+      density: "compact",
+      collapseDetach: false,
+      collapseSpaces: false,
+      collapseBackForward: false,
+      collapseReload: false,
+      hasCollapsed: false,
+    };
+  }
+
+  // Tier 1: collapse detach/reattach into `⋮`
+  const compactNoDetachNeeded = requiredStripMainWidth({
+    iconPx: 28,
+    gapPx: 2,
+    padTotalPx: 12,
+    urlMinPx: 72,
+    viewMarkMinPx: 72,
+    buttonCount: allButtons - 1,
+    showViewMark: input.showViewMark,
+  });
+  if (availablePx >= compactNoDetachNeeded) {
+    return {
+      availablePx,
+      density: "compact",
+      collapseDetach: true,
+      collapseSpaces: false,
+      collapseBackForward: false,
+      collapseReload: false,
+      hasCollapsed: true,
+    };
+  }
+
+  // Tier 2 (tight density: 26px buttons, 2px gap, 8px horizontal padding, 56px min URL):
+  // collapse detach + spaces into `⋮` (covers 356px pane with 138px Windows cutout = 218px usable).
+  const tightNoDetachNoSpacesNeeded = requiredStripMainWidth({
+    iconPx: 26,
+    gapPx: 2,
+    padTotalPx: 8,
+    urlMinPx: 56,
+    viewMarkMinPx: 56,
+    buttonCount: allButtons - 2,
+    showViewMark: input.showViewMark,
+  });
+  if (availablePx >= tightNoDetachNoSpacesNeeded) {
+    return {
+      availablePx,
+      density: "tight",
+      collapseDetach: true,
+      collapseSpaces: true,
+      collapseBackForward: false,
+      collapseReload: false,
+      hasCollapsed: true,
+    };
+  }
+
+  // Tier 3: also collapse back/forward into `⋮` (covers 320px / 296px pane with 138px cutout).
+  if (input.showNav) {
+    const tightReloadOnlyNeeded = requiredStripMainWidth({
+      iconPx: 26,
+      gapPx: 2,
+      padTotalPx: 8,
+      urlMinPx: 56,
+      viewMarkMinPx: 56,
+      buttonCount: 1 /* reload */ + fixedTailCount,
+      showViewMark: input.showViewMark,
+    });
+    if (availablePx >= tightReloadOnlyNeeded) {
+      return {
+        availablePx,
+        density: "tight",
+        collapseDetach: true,
+        collapseSpaces: true,
+        collapseBackForward: true,
+        collapseReload: false,
+        hasCollapsed: true,
+      };
+    }
+  }
+
+  // Tier 4 (extreme narrow fallback): collapse reload as well and allow URL to shrink to 0
+  // so `⋮` and `×` stay visible strictly before the trailing cutout.
+  return {
+    availablePx,
+    density: "tight",
+    collapseDetach: true,
+    collapseSpaces: true,
+    collapseBackForward: input.showNav,
+    collapseReload: input.showNav,
+    hasCollapsed: true,
+  };
+}
+
 export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator, spacesOpen: boolean): AddressBarModel {
   const chrome = state.chrome;
   const tab = activeTabOf(state);

@@ -8,7 +8,7 @@ import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
 
 import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";
-import type { ConnectionRegistry, RegisteredConnection } from "./connection-registry.js";
+import { HOME_CONNECTION_ID, type ConnectionRegistry, type RegisteredConnection } from "./connection-registry.js";
 import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.js";
 
 /**
@@ -26,6 +26,12 @@ import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.
 
 export const RELAY_ERROR_HEADER = "X-Fleet-Relay-Error";
 export const RELAY_REQUEST_ID_HEADER = "X-Fleet-Relay-Request-Id";
+/**
+ * 모든 중계 응답(`/s/<connectionId>/api/v1/…`)에 강제 덮어쓰는 격리 CSP.
+ * 중계 응답이 문서로 열리더라도 불투명 출처(sandbox)와 무권한(`default-src 'none'`)으로 가두며,
+ * `fetch`, SSE(`text/event-stream`), `<img>`, 첨부 내려받기 소비에는 영향을 주지 않는다.
+ */
+export const RELAY_RESPONSE_CSP = "sandbox; default-src 'none'";
 
 export type RelayErrorReason =
   | "pairing-needed"
@@ -65,6 +71,10 @@ export interface PinnedHttpResponse {
   readonly abort: () => void;
 }
 
+export type HomeRelayLifecycleEvent =
+  | { readonly kind: "disconnected"; readonly origin: string }
+  | { readonly kind: "event-stream-opened"; readonly origin: string };
+
 export interface ConnectionRelayDeps {
   readonly registry: ConnectionRegistry;
   /**
@@ -77,6 +87,11 @@ export interface ConnectionRelayDeps {
    * 원격 중계가 TCP/TLS 연결에 실패했을 때 OS 프록시 설정 여부를 확인해 연결 id당 한 줄만 기록한다.
    */
   readonly resolveProxy?: (url: string) => Promise<string>;
+  /**
+   * 집 서버(`home`) 중계의 상류 단절과 `text/event-stream` 재개를 메인에 알린다.
+   * 셸이 시키지 않은 집 Console 재기동 뒤 `publishShellHome` 재게시의 2차 신호로 사용한다.
+   */
+  readonly onHomeRelayEvent?: (event: HomeRelayLifecycleEvent) => void;
   readonly requestTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
@@ -139,10 +154,185 @@ const STRIPPED_RESPONSE_HEADERS = new Set([
   "transfer-encoding",
   "upgrade",
   "set-cookie",
+  "content-security-policy",
+  "content-security-policy-report-only",
+  "x-content-security-policy",
+  "x-webkit-csp",
+  "x-content-type-options",
+  "referrer-policy",
+  "service-worker-allowed",
+  "clear-site-data",
+  "refresh",
+  "link",
   RELAY_ERROR_HEADER.toLowerCase(),
 ]);
 
+/**
+ * `Sec-Fetch-Dest`가 실려 온 경우(심층 방어) 중계 입구에서 즉시 거절할 문서·실행·스타일 용도.
+ * Electron 43.1.0 Chromium은 `fleet-desktop://` `protocol.handle` 요청에 `Sec-Fetch-*` 헤더를
+ * 싣지 않으므로(`null`), 실제 런타임 1차 차단은 `app-scheme.ts`의 `webRequest.onBeforeRequest`
+ * `resourceType` 관문·문서 CSP·항해 울타리가 맡고, 여기서는 헤더가 존재할 때 추가로 차단한다.
+ */
+const FORBIDDEN_RELAY_FETCH_DESTS = new Set([
+  "document",
+  "iframe",
+  "frame",
+  "fencedframe",
+  "script",
+  "worker",
+  "sharedworker",
+  "serviceworker",
+  "embed",
+  "object",
+  "style",
+  "xslt",
+  "manifest",
+]);
+
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+const DISPOSITION_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/u;
+const RFC5987_EXT_VALUE_RE = /^[a-z0-9._-]+'[a-z0-9-]*'([a-z0-9%!#$&+\-.^_`|~]+)$/iu;
+
+function encodeRfc5987Filename(name: string): string {
+  return encodeURIComponent(name).replace(/[!'()*]/gu, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function sanitizeDownloadFilename(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const normalized = raw.replace(/\\/gu, "/");
+  const segments = normalized.split("/").filter((s) => s.length > 0);
+  const base = segments.at(-1)?.trim() ?? "";
+  if (base.length === 0 || base === "." || base === ".." || DISPOSITION_CONTROL_CHAR_RE.test(base)) {
+    return null;
+  }
+  return base;
+}
+
+/**
+ * 내려받기 응답에 서버가 파일 이름을 주지 않았을 때 요청 경로에서 안전한 대체 파일 이름을 뽑는다.
+ * 공유 파일(`/api/v1/objectives/shared/file?path=…`)은 `path` 쿼리의 끝 이름을 우선 쓰고,
+ * 그 외에는 계약 경로 끝 세그먼트를 쓴다.
+ */
+export function extractDownloadFallbackFilename(contractPath: string, search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    const fromQueryPath = sanitizeDownloadFilename(params.get("path"));
+    if (fromQueryPath) return fromQueryPath;
+  } catch {
+    // ignore malformed query string
+  }
+  const rawLast = contractPath.split("/").filter((s) => s.length > 0).at(-1) ?? "";
+  if (!rawLast) return null;
+  try {
+    return sanitizeDownloadFilename(decodeURIComponent(rawLast));
+  } catch {
+    return sanitizeDownloadFilename(rawLast);
+  }
+}
+
+function splitContentDispositionParams(raw: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (inQuotes && ch === "\\") {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+      continue;
+    }
+    if (ch === ";" && !inQuotes) {
+      parts.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim().length > 0) parts.push(current.trim());
+  return parts;
+}
+
+function isSafeLegacyFilenameParamValue(value: string): boolean {
+  if (value.length === 0 || DISPOSITION_CONTROL_CHAR_RE.test(value)) return false;
+  let unquoted = value;
+  if (value.startsWith('"')) {
+    if (value.length < 2 || !value.endsWith('"')) return false;
+    unquoted = value.slice(1, -1).replace(/\\(.)/gu, "$1");
+  } else if (/[\s;"]/u.test(value)) {
+    return false;
+  }
+  const trimmed = unquoted.trim();
+  if (trimmed.length === 0 || trimmed === "." || trimmed === "..") return false;
+  if (trimmed.includes("/") || trimmed.includes("\\") || DISPOSITION_CONTROL_CHAR_RE.test(trimmed)) return false;
+  return true;
+}
+
+function isSafeExtFilenameParamValue(value: string): boolean {
+  if (value.length === 0 || DISPOSITION_CONTROL_CHAR_RE.test(value)) return false;
+  const match = RFC5987_EXT_VALUE_RE.exec(value);
+  if (!match) return false;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(match[1]!);
+  } catch {
+    return false;
+  }
+  const trimmed = decoded.trim();
+  if (trimmed.length === 0 || trimmed === "." || trimmed === "..") return false;
+  if (trimmed.includes("/") || trimmed.includes("\\") || DISPOSITION_CONTROL_CHAR_RE.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * 계약 v0.50 7절 규칙 6(내려받기 예외): 내려받기 응답의 `Content-Disposition`을 `attachment`로 강제한다.
+ * 서버가 보낸 안전한 `filename`·`filename*`(한글 UTF-8 포함) 매개변수는 보존하고,
+ * 서버가 `inline`만 보내거나 파일 이름을 빠뜨린 경우 안전한 대체 파일 이름(`filename*=UTF-8''…`)을 붙인다.
+ */
+export function forceAttachmentContentDisposition(
+  rawHeader: string | readonly string[] | undefined,
+  fallbackFilename: string | null = null,
+): string {
+  const firstRaw = Array.isArray(rawHeader)
+    ? (rawHeader.find((item) => typeof item === "string" && item.trim().length > 0) ?? "")
+    : typeof rawHeader === "string"
+      ? rawHeader
+      : "";
+  const preserved: string[] = [];
+  if (firstRaw.trim().length > 0 && !DISPOSITION_CONTROL_CHAR_RE.test(firstRaw)) {
+    const parts = splitContentDispositionParams(firstRaw);
+    for (let i = 1; i < parts.length; i += 1) {
+      const part = parts[i]!;
+      const eq = part.indexOf("=");
+      if (eq <= 0) continue;
+      const name = part.slice(0, eq).trim().toLowerCase();
+      const value = part.slice(eq + 1).trim();
+      if (name === "filename" && isSafeLegacyFilenameParamValue(value)) {
+        preserved.push(`filename=${value}`);
+      } else if (name === "filename*" && isSafeExtFilenameParamValue(value)) {
+        preserved.push(`filename*=${value}`);
+      }
+    }
+  }
+  if (preserved.length > 0) {
+    return `attachment; ${preserved.join("; ")}`;
+  }
+  const safeFallback = sanitizeDownloadFilename(fallbackFilename);
+  if (safeFallback) {
+    return `attachment; filename*=UTF-8''${encodeRfc5987Filename(safeFallback)}`;
+  }
+  return "attachment";
+}
 
 /** 중계 자신의 거절·실패 응답(HTTP 502, 빈 본문, `Cache-Control: no-store`, `X-Fleet-Relay-Error`). */
 export function createRelayErrorResponse(reason: RelayErrorReason): Response {
@@ -150,6 +340,7 @@ export function createRelayErrorResponse(reason: RelayErrorReason): Response {
     status: 502,
     headers: {
       "Cache-Control": "no-store",
+      "Content-Security-Policy": RELAY_RESPONSE_CSP,
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
       [RELAY_ERROR_HEADER]: reason,
@@ -535,11 +726,16 @@ export function readIncomingBodyCapped(stream: http.IncomingMessage, maxBytes: n
   });
 }
 
-function buildSanitizedResponseHeaders(raw: http.IncomingHttpHeaders): Headers {
+function buildSanitizedResponseHeaders(
+  raw: http.IncomingHttpHeaders,
+  options: { readonly forceAttachment?: boolean; readonly fallbackFilename?: string | null } = {},
+): Headers {
   const headers = new Headers();
   for (const [key, value] of Object.entries(raw)) {
     if (value === undefined) continue;
-    if (STRIPPED_RESPONSE_HEADERS.has(key.toLowerCase())) continue;
+    const lower = key.toLowerCase();
+    if (STRIPPED_RESPONSE_HEADERS.has(lower)) continue;
+    if (options.forceAttachment && lower === "content-disposition") continue;
     if (Array.isArray(value)) {
       for (const item of value) {
         if (typeof item === "string") headers.append(key, item);
@@ -548,6 +744,15 @@ function buildSanitizedResponseHeaders(raw: http.IncomingHttpHeaders): Headers {
       headers.set(key, value);
     }
   }
+  if (options.forceAttachment) {
+    headers.set(
+      "Content-Disposition",
+      forceAttachmentContentDisposition(raw["content-disposition"], options.fallbackFilename ?? null),
+    );
+  }
+  headers.set("Content-Security-Policy", RELAY_RESPONSE_CSP);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
   return headers;
 }
 
@@ -727,6 +932,28 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       return createRelayErrorResponse("unreachable");
     }
 
+    // 심층 방어: 문서·프레임·스크립트·워커·객체·스타일 용도의 Sec-Fetch-Dest와
+    // 내려받기 예외(GET + Sec-Fetch-Mode: navigate + Sec-Fetch-Dest: empty) 밖의 navigate 요청을 중계 입구에서 거절한다.
+    const requestMethod = (request.method || "GET").toUpperCase();
+    const fetchDest = request.headers.get("sec-fetch-dest")?.trim().toLowerCase() ?? "";
+    const fetchMode = request.headers.get("sec-fetch-mode")?.trim().toLowerCase() ?? "";
+    const isFetchMetaDownload = requestMethod === "GET" && fetchMode === "navigate" && fetchDest === "empty";
+    const isForbiddenFetchMeta =
+      (fetchDest.length > 0 && FORBIDDEN_RELAY_FETCH_DESTS.has(fetchDest))
+      || (fetchMode === "navigate" && !isFetchMetaDownload);
+    if (isForbiddenFetchMeta) {
+      return new Response("Forbidden", {
+        status: 403,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": RELAY_RESPONSE_CSP,
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+        },
+      });
+    }
+
     // 방어 심층: 계약 경로·`/api/v1/join` 거부를 중계 입구에서도 한 번 더 확인한다.
     const validated = validateRelayContractPath(target.contractPath, target.search);
     if (!validated) {
@@ -735,10 +962,27 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
           "Cache-Control": "no-store",
+          "Content-Security-Policy": RELAY_RESPONSE_CSP,
           "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
         },
       });
     }
+
+    // 계약 v0.50 7절 규칙 6(내려받기 예외): Fetch metadata(GET navigate+empty) 또는
+    // 데스크톱 앱 스킴 내려받기 쿼리(GET download=1)로 식별된 요청은 응답을 attachment로 강제한다.
+    let hasDownloadQuery = false;
+    if (requestMethod === "GET" && validated.search.length > 0) {
+      try {
+        hasDownloadQuery = new URLSearchParams(validated.search).get("download") === "1";
+      } catch {
+        hasDownloadQuery = false;
+      }
+    }
+    const forceAttachment = isFetchMetaDownload || hasDownloadQuery;
+    const downloadFallbackFilename = forceAttachment
+      ? extractDownloadFallbackFilename(validated.contractPath, validated.search)
+      : null;
 
     const connection = registry.get(target.connectionId);
     if (!connection) {
@@ -753,6 +997,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
     if (!connection.origin) {
       return createRelayErrorResponse("unreachable");
     }
+    const targetOrigin = connection.origin;
 
     const isRemote = connection.requiresJoin;
     if (isRemote) {
@@ -858,7 +1103,27 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         await registry.applyRelaySetCookies(connection.id, creds.cookieGeneration, upstream.setCookies);
       }
 
-      const responseHeaders = buildSanitizedResponseHeaders(upstream.headers);
+      const responseHeaders = buildSanitizedResponseHeaders(upstream.headers, {
+        forceAttachment,
+        fallbackFilename: downloadFallbackFilename,
+      });
+
+      const rawContentType = upstream.headers["content-type"];
+      const contentType = (
+        Array.isArray(rawContentType)
+          ? (rawContentType[0] ?? "")
+          : typeof rawContentType === "string"
+            ? rawContentType
+            : ""
+      ).trim().toLowerCase();
+      const isHomeEventStream =
+        connection.id === HOME_CONNECTION_ID &&
+        upstream.status >= 200 &&
+        upstream.status < 300 &&
+        contentType.startsWith("text/event-stream");
+      if (isHomeEventStream && !disposed) {
+        deps.onHomeRelayEvent?.({ kind: "event-stream-opened", origin: targetOrigin });
+      }
 
       // 401 응답에 사유(reason)가 실려 있으면 값이 무엇이든 메인이 직접 영속 closed를 기록한다.
       if (isRemote && upstream.status === 401 && method !== "HEAD") {
@@ -889,12 +1154,19 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       // 응답 본문 스트리밍(SSE 무버퍼 + 큰 내려받기 역압 + 소비자 취소 시 상류 소켓 즉시 파괴).
       const upstreamStream = upstream.stream;
       let streamClosed = false;
+      let clientCancelled = false;
+      const notifyHomeStreamDisconnected = (): void => {
+        if (isHomeEventStream && !disposed && !clientCancelled && !controller.signal.aborted) {
+          deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
+        }
+      };
       const bodyStream = new ReadableStream<Uint8Array>({
         start(streamController) {
           const finishClose = (): void => {
             if (streamClosed) return;
             streamClosed = true;
             cleanupTracking();
+            notifyHomeStreamDisconnected();
             try {
               streamController.close();
             } catch {
@@ -905,6 +1177,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
             if (streamClosed) return;
             streamClosed = true;
             cleanupTracking();
+            notifyHomeStreamDisconnected();
             try {
               streamController.error(err);
             } catch {
@@ -942,6 +1215,7 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
           }
         },
         cancel() {
+          clientCancelled = true;
           streamClosed = true;
           upstream.abort();
           cleanupTracking();
@@ -959,6 +1233,9 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         destroyAgentsForConnection(connection.id);
         deps.log?.(`connection-relay pin mismatch id=${connection.id}`);
         return createRelayErrorResponse("pairing-needed");
+      }
+      if (connection.id === HOME_CONNECTION_ID && !disposed && !controller.signal.aborted && !isAbortError(error)) {
+        deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
       }
       if (isRemote && !controller.signal.aborted && !isAbortError(error)) {
         noteOsProxyIfConfigured(connection.id, connection.origin);

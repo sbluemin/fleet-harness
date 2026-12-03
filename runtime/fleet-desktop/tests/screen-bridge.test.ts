@@ -24,10 +24,14 @@ import {
 } from "../bridge/index.js";
 import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
 import { DESKTOP_APP_ORIGIN, DESKTOP_SCREEN_ENTRY_URL } from "../src/app-scheme.js";
+import { createChromeBridgeHandlers } from "../src/browser-chrome-bridge/handlers.js";
 import { createDesktopState } from "../src/desktop-state.js";
 import { createDeviceStorage } from "../src/device-storage.js";
 import { createLaunchController } from "../src/launch-controller.js";
+import { createOwnScreenChromeController } from "../src/own-screen-chrome-controller.js";
 import { createOwnScreenController, type OwnScreenWindowLike } from "../src/own-screen-controller.js";
+import { createPageSlotController } from "../src/page-slot-controller.js";
+import { createPopupLayerPoolRegistry } from "../src/popup-layer-pool.js";
 import {
   bindChromeBridgeHandlersToDispatcher,
   createScreenBridge,
@@ -136,7 +140,14 @@ function makeStubBootstrap(): DesktopBootstrapData {
 }
 
 function makeStubHandlers(): DesktopBridgeHandlers {
+  const chromeStubs: Record<string, () => unknown> = {};
+  for (const spec of Object.values(CHROME_BRIDGE_ACTIONS)) {
+    chromeStubs[spec.name] = () => (spec.name === "chrome.openRemoteFrames"
+      ? { ok: true, streamUrl: "fleet-desktop://app/chrome-frames/stub" }
+      : { ok: true });
+  }
   return {
+    ...(chromeStubs as unknown as Pick<DesktopBridgeHandlers, keyof typeof CHROME_BRIDGE_ACTIONS extends never ? never : Extract<keyof DesktopBridgeHandlers, `chrome.${string}`>>),
     "shell.signalReady": () => ({ ok: true }),
     "shell.setLocale": () => ({ ok: true }),
     "shell.setAppearance": () => ({ ok: true }),
@@ -149,6 +160,8 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.titleBarSetBackdropTransparent": () => ({ ok: true }),
     "shell.managedRun": () => ({ ok: true }),
     "shell.managedRequestPermission": () => ({ ok: true }),
+    "shell.managedPrepareCapture": () => ({ ok: false, reason: "unavailable" }),
+    "shell.managedClearCapture": () => ({ ok: true }),
     "shell.managedWslList": () => ({ distros: [] }),
     "shell.managedWslInspect": () => ({ ok: false, error: "failed" }),
     "shell.managedWslAdd": () => ({ ok: false, error: "failed" }),
@@ -239,30 +252,46 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
       log: (msg) => logs.push(msg),
     });
 
-    // SPA routes on registered mainFrame are authorized by frame identity, not pathname allowlist.
+    // SPA routes on registered mainFrame are authorized; non-document app paths (/s/, /chrome-frames/, /popup.html) are rejected.
     const appDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/objectives`);
+    const relayPathDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/s/conn-1/api/v1/evil.html`);
+    const chromeFramesDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/chrome-frames/conn-1/s1?tabId=t1&ticket=a`);
+    const popupSlotDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/popup.html?slot=primary`);
+    const detachedWrongPathDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
     const otherDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
     const wrongOriginDoc = createFakeWebContents("https://evil.example/index.html", "https://evil.example");
     const subframe: BridgeSenderFrame = { url: `${DESKTOP_APP_ORIGIN}/index.html`, origin: DESKTOP_APP_ORIGIN, send: vi.fn() };
 
     bridge.attach(appDoc.contents, { role: "main" });
+    bridge.attach(relayPathDoc.contents, { role: "main" });
+    bridge.attach(chromeFramesDoc.contents, { role: "main" });
+    bridge.attach(popupSlotDoc.contents, { role: "main" });
+    bridge.attach(detachedWrongPathDoc.contents, { role: "detached", surface: { connectionId: "conn-1", surfaceId: "s1" } });
     bridge.attach(wrongOriginDoc.contents, { role: "main" });
 
     // Valid SPA route succeeds
     expect(ipc.sendSyncBootstrap(appDoc.contents, appDoc.mainFrame)).toEqual(makeStubBootstrap());
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.signalReady", {})).resolves.toEqual({ ok: true });
 
-    // 1. Unregistered contents & subframe rejected
+    // 1. Unregistered contents, subframe, and non-app-document paths (/s/, /chrome-frames/, /popup.html, role mismatch) rejected
     expect(ipc.sendSyncBootstrap(otherDoc.contents, otherDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(relayPathDoc.contents, relayPathDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(chromeFramesDoc.contents, chromeFramesDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(popupSlotDoc.contents, popupSlotDoc.mainFrame)).toBeNull();
+    expect(ipc.sendSyncBootstrap(detachedWrongPathDoc.contents, detachedWrongPathDoc.mainFrame)).toBeNull();
     await expect(ipc.invokeCall(otherDoc.contents, otherDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(relayPathDoc.contents, relayPathDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chromeFramesDoc.contents, chromeFramesDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(popupSlotDoc.contents, popupSlotDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(detachedWrongPathDoc.contents, detachedWrongPathDoc.mainFrame, "shell.windowClose", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(appDoc.contents, subframe, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
 
     // 2. Non-app origin rejected
     await expect(ipc.invokeCall(wrongOriginDoc.contents, wrongOriginDoc.mainFrame, "shell.signalReady", {})).rejects.toThrow("bridge_rejected:unauthorized_frame");
 
-    // 3. Unknown & unimplemented actions rejected
+    // 3. Unknown & unlisted actions rejected
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "connections.readCredentials", {})).rejects.toThrow("bridge_rejected:unknown_action");
-    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "chrome.navigate", {})).rejects.toThrow("bridge_rejected:unknown_action");
+    await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "chrome.unlistedAction", {})).rejects.toThrow("bridge_rejected:unknown_action");
 
     // 4. Invalid args rejected and raw argument values never logged; invalid calls still consume action budget
     const secretMarker = "SUPER_SECRET_ARG_VALUE_98765";
@@ -283,11 +312,14 @@ describe("screen bridge 5-step validator and chrome catalog compatibility", () =
     clockMs += 1000;
     await expect(ipc.invokeCall(appDoc.contents, appDoc.mainFrame, "shell.openExternal", { url: "https://example.com" })).resolves.toEqual({ ok: true });
 
-    // Push events only reach live mainFrame with exact fleet-desktop://app origin
+    // Push events only reach live mainFrame on an authorized app document path (never /s/ or wrong origin)
     bridge.emit("shell.windowStateChanged", { fullscreen: true, maximized: false, focused: true });
     expect(appDoc.sent).toEqual([
       { channel: BRIDGE_EVENT_CHANNEL, payload: { topic: "shell.windowStateChanged", payload: { fullscreen: true, maximized: false, focused: true } } },
     ]);
+    expect(relayPathDoc.sent).toEqual([]);
+    expect(chromeFramesDoc.sent).toEqual([]);
+    expect(popupSlotDoc.sent).toEqual([]);
     expect(wrongOriginDoc.sent).toEqual([]);
 
     bridge.dispose();
@@ -432,7 +464,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.isFrozen(api)).toBe(true);
     expect(Object.isFrozen(api.bootstrap)).toBe(true);
     expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
-    expect(Object.keys(api).sort()).toEqual(["bootstrap", "connections", "on", "pages", "popups", "shell", "updates"]);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "chrome", "connections", "on", "pages", "popups", "shell", "updates"]);
     expect("ipcRenderer" in api).toBe(false);
     expect("invoke" in api).toBe(false);
     expect("send" in api).toBe(false);
@@ -440,6 +472,7 @@ describe("sandboxed preload API surface", () => {
     expect("invoke" in api.connections).toBe(false);
     expect("invoke" in api.pages).toBe(false);
     expect("invoke" in api.popups).toBe(false);
+    expect("invoke" in api.chrome).toBe(false);
     expect("invoke" in api.updates).toBe(false);
 
     // Fixed methods match declared domain catalogs 1:1
@@ -447,6 +480,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.connections).sort()).toEqual(Object.keys(CONNECTIONS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.pages).sort()).toEqual(Object.keys(PAGES_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
@@ -530,6 +564,16 @@ describe("--own-screen boot sequence and home-server seam", () => {
       consoleContents: { isDestroyed: () => false, getZoomFactor: () => 1 },
     };
 
+    const publishedShellHomes: string[] = [];
+    const publishShellHome = vi.fn(async (origin: string) => {
+      publishedShellHomes.push(origin);
+      order.push(`publishShellHome:${origin}`);
+    });
+    const chromeBundle = createChromeBridgeHandlers({
+      resolver: { find: () => null },
+      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      lang: () => "en",
+    });
     const controller = createOwnScreenController({
       platform: "darwin",
       appVersion: "0.49.2",
@@ -540,6 +584,8 @@ describe("--own-screen boot sequence and home-server seam", () => {
         openedUrls.push(url);
       },
       getWindow: () => fakeWin,
+      chrome: chromeBundle,
+      publishShellHome,
     });
 
     const entryContents = {
@@ -587,6 +633,9 @@ describe("--own-screen boot sequence and home-server seam", () => {
 
     expect(loadedUrls).toEqual([DESKTOP_SCREEN_ENTRY_URL]);
     expect(controller.homeServerConnection()).toEqual({ origin: "http://127.0.0.1:4173" });
+    expect(publishShellHome).toHaveBeenCalledTimes(1);
+    expect(publishedShellHomes).toEqual(["http://127.0.0.1:4173"]);
+    expect(order.indexOf("publishShellHome:http://127.0.0.1:4173")).toBeGreaterThan(order.indexOf("handoffOrigin"));
     // Home origin MUST NOT leak into renderer bootstrap data
     expect(JSON.stringify(controller.getBootstrapData())).not.toContain("127.0.0.1");
     expect(JSON.stringify(controller.getBootstrapData())).not.toContain("4173");
@@ -611,6 +660,7 @@ describe("--own-screen boot sequence and home-server seam", () => {
       desktopState,
       openExternal: async () => undefined,
       getWindow: () => fakeWin,
+      chrome: chromeBundle,
       onAppearanceChanged: (a) => appliedAppearances.push({ background: a.background, foreground: a.foreground }),
       log: (msg) => appearanceLogs.push(msg),
     });
@@ -627,5 +677,134 @@ describe("--own-screen boot sequence and home-server seam", () => {
     appearanceController.dispose();
 
     controller.dispose();
+  });
+
+  it("enforces strict 1:1 parity between preload/api.ts (main & detached) and registered OwnScreenController + ScreenBridge main handlers with zero optional domains", async () => {
+    const dir = makeTempDir();
+    const deviceStorage = createDeviceStorage(path.join(dir, "device-storage.json"));
+    const desktopState = createDesktopState(path.join(dir, "desktop-state.json"));
+    const popupPools = createPopupLayerPoolRegistry<never>();
+    const pageSlots = createPageSlotController<never>({
+      popupPools,
+      getMainWindow: () => null,
+      events: {
+        emitViewportChanged: () => {},
+        emitPresentationChanged: () => {},
+        emitHostRequest: () => {},
+        emitAttachment: () => {},
+      },
+    });
+    const chromeController = createOwnScreenChromeController({
+      platform: "darwin",
+      lang: () => "en",
+      pageSlots,
+      getConnectionInfo: () => null,
+      fetchManagedConsole: async () => new Response(null, { status: 404 }),
+      createRemoteFetch: () => (async () => new Response(null, { status: 404 })) as typeof fetch,
+      getWindowMetrics: () => ({ zoom: 1, cutouts: null }),
+      emitHostRequest: () => {},
+      emitAttachment: () => {},
+      openExternal: () => {},
+    });
+
+    // 1. Omitting ANY single chrome action from chrome.byActionName fails loudly at startup.
+    const incompleteChrome = { ...chromeController.byActionName } as Record<string, unknown>;
+    delete incompleteChrome["chrome.navigate"];
+    expect(() =>
+      createOwnScreenController({
+        platform: "darwin",
+        appVersion: "0.49.2",
+        initialLocale: "en",
+        deviceStorage,
+        desktopState,
+        openExternal: async () => undefined,
+        getWindow: () => null,
+        pages: pageSlots,
+        chrome: { byActionName: incompleteChrome as typeof chromeController.byActionName },
+      }),
+    ).toThrow(/screen_bridge_missing_handler:chrome\.navigate/u);
+
+    // 2. Full wiring succeeds and registers EVERY action exposed by preload/api.ts (both main and detached).
+    const controller = createOwnScreenController({
+      platform: "darwin",
+      appVersion: "0.49.2",
+      initialLocale: "en",
+      deviceStorage,
+      desktopState,
+      openExternal: async () => undefined,
+      getWindow: () => null,
+      pages: pageSlots,
+      chrome: chromeController,
+    });
+    const ipc = createFakeIpcMain();
+    const bridge = createScreenBridge({
+      ipcMain: ipc.ipcMain,
+      getBootstrap: (role, caller) =>
+        role === "detached" ? controller.getDetachedBootstrapData(caller) : controller.getBootstrapData(),
+      handlers: controller.handlers,
+    });
+
+    const mainDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
+    const detachedDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
+    bridge.attach(mainDoc.contents, { role: "main", windowId: "win-main" });
+    bridge.attach(detachedDoc.contents, {
+      role: "detached",
+      windowId: "detached-1",
+      surface: { connectionId: "home", surfaceId: "global" },
+    });
+
+    const collectPreloadActionNames = async (
+      doc: ReturnType<typeof createFakeWebContents>,
+    ): Promise<string[]> => {
+      const seenActions: string[] = [];
+      const preloadIpc: PreloadIpcClient = {
+        sendSync: (channel) => {
+          expect(channel).toBe(BRIDGE_BOOTSTRAP_CHANNEL);
+          return ipc.sendSyncBootstrap(doc.contents, doc.mainFrame);
+        },
+        invoke: async (channel, action) => {
+          expect(channel).toBe(BRIDGE_CALL_CHANNEL);
+          seenActions.push(action);
+          return { ok: true };
+        },
+        on: () => undefined,
+      };
+      const api = createScreenPreloadApi(preloadIpc) as unknown as Record<string, unknown>;
+      for (const [domain, value] of Object.entries(api)) {
+        if (domain === "bootstrap" || domain === "on" || typeof value !== "object" || value === null) continue;
+        for (const fn of Object.values(value as Record<string, unknown>)) {
+          if (typeof fn === "function") {
+            await (fn as (args?: unknown) => Promise<unknown>)({});
+          }
+        }
+      }
+      return seenActions.sort();
+    };
+
+    const mainPreloadActions = await collectPreloadActionNames(mainDoc);
+    const detachedPreloadActions = await collectPreloadActionNames(detachedDoc);
+
+    // Every main preload action (including ALL 34 chrome.* actions) exists in DESKTOP_BRIDGE_ACTIONS_BY_NAME AND controller.handlers.
+    expect(mainPreloadActions).toEqual([...DESKTOP_BRIDGE_ACTIONS_BY_NAME.keys()].sort());
+    for (const actionName of mainPreloadActions) {
+      expect(typeof (controller.handlers as unknown as Record<string, unknown>)[actionName]).toBe("function");
+    }
+    expect(mainPreloadActions.filter((name) => name.startsWith("chrome.")).length).toBe(
+      Object.keys(CHROME_BRIDGE_ACTIONS).length,
+    );
+
+    // Every detached preload action exists in DESKTOP_BRIDGE_ACTIONS_BY_NAME with detachedAllowed === true AND controller.handlers.
+    expect(detachedPreloadActions.length).toBeGreaterThan(0);
+    for (const actionName of detachedPreloadActions) {
+      const spec = DESKTOP_BRIDGE_ACTIONS_BY_NAME.get(actionName as keyof DesktopBridgeHandlers);
+      expect(spec, `detached preload action ${actionName} missing from main registry`).toBeDefined();
+      expect(spec?.detachedAllowed, `detached preload action ${actionName} not detachedAllowed`).toBe(true);
+      expect(typeof (controller.handlers as unknown as Record<string, unknown>)[actionName]).toBe("function");
+    }
+
+    bridge.dispose();
+    controller.dispose();
+    chromeController.dispose();
+    pageSlots.dispose();
   });
 });

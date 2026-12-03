@@ -70,7 +70,8 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
 
   function mountHarness(initial: ChromeSnapshot, initialFrame: RemoteFramePacket | null = null) {
     const host = document.createElement("div");
-    document.body.append(host);
+    const popupRoot = document.createElement("div");
+    document.body.append(host, popupRoot);
     let snapshot = initial;
     let frame = initialFrame;
     const listeners = new Set<() => void>();
@@ -78,6 +79,14 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     const pageAreas: Array<HTMLElement | null> = [];
     const popovers: Array<ChromePopoverRequest | null> = [];
     const { actions, calls } = createMockActions();
+    const popups = {
+      root: {
+        get: () => popupRoot,
+        subscribe: () => () => undefined,
+      },
+      hold: () => () => undefined,
+      show: () => () => undefined,
+    };
 
     let handle!: ReturnType<typeof mountBrowserChrome>;
     act(() => {
@@ -88,7 +97,7 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
           return () => listeners.delete(listener);
         },
         actions,
-        popups: null,
+        popups,
         onPageAreaElement: (el) => pageAreas.push(el),
         onPopoverChange: (next) => popovers.push(next),
         remoteFrames: {
@@ -104,6 +113,7 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     const cleanup = () => {
       act(() => handle.unmount());
       host.remove();
+      popupRoot.remove();
     };
     cleanups.push(cleanup);
 
@@ -305,5 +315,139 @@ describe("Fleet Browser React chrome (mountBrowserChrome)", () => {
     h.pushFrame({ tabId: "tab-1", src: "https://untrusted.example/frame.jpg" });
     expect(h.host.querySelector("img.fc-frame")).toBeNull();
     expect(h.host.querySelector(".fc-empty-title")!.textContent).toContain("Waiting for the latest frame");
+  });
+
+  it("keeps every narrow-pane address-bar button strictly left of the Windows trailing cutout in single-server and multi-server modes", () => {
+    // Helper that computes exact flex-row horizontal geometry of `.fc-strip-main` according to chrome.css tokens,
+    // verifying no visible button can invade `[stripWidth - trailingPx, stripWidth]`.
+    const assertToolbarFitsBeforeCutout = (host: HTMLElement, stripWidth: number, trailingPx: number) => {
+      const strip = host.querySelector<HTMLElement>(".fc-strip")!;
+      const main = host.querySelector<HTMLElement>(".fc-strip-main")!;
+      const pads = Array.from(strip.querySelectorAll<HTMLElement>(":scope > .fc-pad"));
+      expect(pads).toHaveLength(2);
+      expect(pads[1]!.style.width).toBe(`${trailingPx}px`);
+
+      const density = main.getAttribute("data-density");
+      const iconPx = density === "tight" ? 26 : density === "compact" ? 28 : 30;
+      const gapPx = density === "normal" ? 4 : 2;
+      const padTotalPx = density === "tight" ? 8 : density === "compact" ? 12 : 16;
+      const urlMinPx = main.getAttribute("data-url-shrink") === "true"
+        ? 0
+        : density === "tight"
+          ? 56
+          : density === "compact"
+            ? 72
+            : 80;
+
+      const visibleButtons = Array.from(main.querySelectorAll<HTMLButtonElement>(":scope > button.fc-icon"));
+      const itemCount = visibleButtons.length + (main.querySelector(":scope > form.fc-url") ? 1 : 0);
+      const minRequiredWidth =
+        padTotalPx + visibleButtons.length * iconPx + urlMinPx + Math.max(0, itemCount - 1) * gapPx;
+      const availableBeforeCutout = stripWidth - trailingPx;
+      expect(minRequiredWidth).toBeLessThanOrEqual(availableBeforeCutout);
+    };
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    let mockStripWidth = 356;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("fc-strip")) {
+        return {
+          x: 604,
+          y: 0,
+          left: 604,
+          top: 0,
+          width: mockStripWidth,
+          height: 52,
+          right: 604 + mockStripWidth,
+          bottom: 52,
+          toJSON: () => ({}),
+        };
+      }
+      return origGetRect.call(this);
+    });
+
+    try {
+      // 1) Single-server Windows narrow pane (960x740 -> 356px pane, 138px caption cutout):
+      //    detach (↗) and spaces (🏠) collapse into ⋮ menu; ⋮ and × remain visible before x=822.
+      const singleServerNarrow = buildPreviewSnapshot({
+        mode: "managed",
+        layout: "vertical-collapsed",
+        scenario: "active",
+        surfaceMode: "pane",
+        lang: "en",
+        platform: "win32",
+        spaceId: "default",
+        activeTabId: "tab-1",
+      });
+      expect(singleServerNarrow.trailing).toBe(138);
+      const hSingle = mountHarness(singleServerNarrow);
+
+      expect(hSingle.host.querySelector(".fc-detach")).toBeNull();
+      expect(hSingle.host.querySelector(".fc-spaces-button")).toBeNull();
+      expect(hSingle.host.querySelector(".fc-more-button")).not.toBeNull();
+      expect(hSingle.host.querySelector(".fc-close-view")).not.toBeNull();
+      assertToolbarFitsBeforeCutout(hSingle.host, 356, 138);
+
+      // Opening ⋮ exposes the collapsed Spaces and Detach actions and wires them identically.
+      act(() => {
+        hSingle.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+      });
+      const overflowDetach = document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="detach"]');
+      const overflowSpaces = document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="spaces"]');
+      expect(overflowDetach).not.toBeNull();
+      expect(overflowSpaces).not.toBeNull();
+
+      act(() => {
+        overflowSpaces!.click();
+      });
+      expect(hSingle.popovers.at(-1)).toEqual({ kind: "spaces" });
+
+      // Re-open ⋮ and trigger collapsed Detach.
+      act(() => {
+        hSingle.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+      });
+      act(() => {
+        document.querySelector<HTMLButtonElement>('[data-fc-overflow-item="detach"]')!.click();
+      });
+      expect(hSingle.calls.at(-1)).toEqual({ key: "detach", args: { surface: singleServerNarrow.surface } });
+
+      // 2) Ultra-narrow pane at MIN_WINDOW_WIDTH=900 (296px pane, 138px trailing cutout):
+      //    back/forward also collapse into ⋮ while reload, URL, ⋮, and × fit before cutout.
+      mockStripWidth = 296;
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(hSingle.host.querySelector(".fc-reload")).not.toBeNull();
+      expect(hSingle.host.querySelector(".fc-more-button")).not.toBeNull();
+      expect(hSingle.host.querySelector(".fc-close-view")).not.toBeNull();
+      assertToolbarFitsBeforeCutout(hSingle.host, 296, 138);
+      act(() => {
+        hSingle.host.querySelector<HTMLButtonElement>(".fc-more-button")!.click();
+      });
+      expect(document.querySelector('[data-fc-overflow-item="back"]')).not.toBeNull();
+      expect(document.querySelector('[data-fc-overflow-item="forward"]')).not.toBeNull();
+      hSingle.unmountNow();
+
+      // 3) Multi-server narrow pane (356px):
+      //    - When top server bar clears caption cutout (trailing=0): all controls stay visible uncollapsed.
+      //    - When trailing=138 is projected (caption overlay overhang): trailing cutout is still respected.
+      mockStripWidth = 356;
+      const multiServerNoCutout = { ...singleServerNarrow, trailing: 0 };
+      const hMulti = mountHarness(multiServerNoCutout);
+      expect(hMulti.host.querySelector(".fc-detach")).not.toBeNull();
+      expect(hMulti.host.querySelector(".fc-spaces-button")).not.toBeNull();
+      expect(hMulti.host.querySelector(".fc-more-button")).not.toBeNull();
+      expect(hMulti.host.querySelector(".fc-close-view")).not.toBeNull();
+      assertToolbarFitsBeforeCutout(hMulti.host, 356, 0);
+
+      hMulti.updateSnapshot({ ...singleServerNarrow, trailing: 138 });
+      expect(hMulti.host.querySelector(".fc-detach")).toBeNull();
+      expect(hMulti.host.querySelector(".fc-spaces-button")).toBeNull();
+      expect(hMulti.host.querySelector(".fc-more-button")).not.toBeNull();
+      expect(hMulti.host.querySelector(".fc-close-view")).not.toBeNull();
+      assertToolbarFitsBeforeCutout(hMulti.host, 356, 138);
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });

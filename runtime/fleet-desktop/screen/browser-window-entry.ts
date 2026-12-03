@@ -8,7 +8,7 @@
  * - Chrome actions strictly restricted to `DETACHED_WINDOW_CHROME_ACTIONS` (`chrome.detach` blocked)
  * - Page-area bounds reporting (`pages.setBounds`)
  * - Window commands (`window.minimize`, `window.toggleMaximize`, `window.close`)
- * - Popup layer state/hit-test for detached window menus/dialogs/guard/toasts
+ * - Popup layer state/slots for detached window menus/dialogs/guard/toasts
  */
 
 import {
@@ -22,15 +22,14 @@ import {
 } from "../bridge/chrome.js";
 import {
   createBridgeRejectionError,
-  createFallbackChromeBridgeClient,
+  createBridgeUnavailableError,
+  createMemoryChromeBridgeClient,
   type BridgePageBounds,
   type BridgePlatform,
-  type BridgePopupHitTestMode,
-  type BridgePopupHitTestQuery,
-  type BridgePopupHitTestResult,
-  type BridgePopupRect,
+  type BridgePopupSetSlotsInput,
   type BridgeTitleBarCutouts,
   type BridgeUnsubscribe,
+  type PopupLayerSlotId,
 } from "./bridge-client.js";
 import {
   mountBrowserChrome as defaultMountBrowserChrome,
@@ -38,6 +37,7 @@ import {
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "./chrome/index.js";
+import { createAppSchemeRemoteFrameSource } from "./chrome/remote-frame-source.js";
 import {
   createPopupLayerSlot,
   type ChildWindowPopupBackendOptions,
@@ -83,9 +83,9 @@ export interface DetachedBrowserWindowBootstrapData {
   readonly initialSnapshot?: ChromeSnapshot;
   /** Popup layer configuration for menus/dialogs/toasts/control-guard in this detached window. */
   readonly popupLayer: {
-    readonly mode: "same-document" | "child-window";
+    readonly mode: "same-document" | "view-pool" | "child-window";
     readonly layerUrl?: string;
-    readonly hitTestModes?: readonly BridgePopupHitTestMode[];
+    readonly slots?: readonly PopupLayerSlotId[];
   };
 }
 
@@ -106,18 +106,14 @@ export interface DetachedBrowserWindowBridgeClient {
   };
   readonly popups: {
     setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
-    setInputRegions?(input: { readonly regions: readonly BridgePopupRect[] }): Promise<{ readonly ok: true }>;
-    hitTestResult?(input: BridgePopupHitTestResult): Promise<{ readonly ok: true }>;
-    setPointerPassThrough?(input: { readonly ignore: boolean }): Promise<{ readonly ok: true }>;
+    setSlots(input: BridgePopupSetSlotsInput): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     themeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): BridgeUnsubscribe;
     titleBarCutoutsChanged(listener: (payload: BridgeTitleBarCutouts) => void): BridgeUnsubscribe;
-    localeChanged?(listener: (payload: { readonly locale: string }) => void): BridgeUnsubscribe;
-    fontsScaleChanged?(listener: (payload: { readonly scale: number }) => void): BridgeUnsubscribe;
-    popupHitTestConfigChanged?(listener: (payload: { readonly modes: readonly BridgePopupHitTestMode[] }) => void): BridgeUnsubscribe;
-    popupHitTestQuery?(listener: (payload: BridgePopupHitTestQuery) => void): BridgeUnsubscribe;
+    localeChanged(listener: (payload: { readonly locale: string }) => void): BridgeUnsubscribe;
+    fontsScaleChanged(listener: (payload: { readonly scale: number }) => void): BridgeUnsubscribe;
   };
 }
 
@@ -299,7 +295,7 @@ export function mountDetachedBrowserWindow(
     if (prev.leading === leading && prev.trailing === trailing) return;
     snapshotSlot.set({ ...prev, leading, trailing });
   });
-  const unsubLocale = bridge.on.localeChanged?.(({ locale }) => {
+  const unsubLocale = bridge.on.localeChanged(({ locale }) => {
     if (!locale) return;
     doc.documentElement?.setAttribute("lang", locale);
     const nextLang = resolveChromeLang(locale);
@@ -307,10 +303,10 @@ export function mountDetachedBrowserWindow(
     if (prev.lang !== nextLang) {
       snapshotSlot.set({ ...prev, lang: nextLang });
     }
-  }) ?? (() => {});
-  const unsubFontScale = bridge.on.fontsScaleChanged?.(({ scale }) => {
+  });
+  const unsubFontScale = bridge.on.fontsScaleChanged(({ scale }) => {
     applyRootFontScale(doc, scale);
-  }) ?? (() => {});
+  });
 
   const popupsHandle = createPopupLayerSlot(bridge, {
     ...(options.popupBackend ? { backend: options.popupBackend } : {}),
@@ -401,13 +397,35 @@ export function mountDetachedBrowserWindow(
     }
   };
 
+  const ownedRemoteFrames =
+    options.remoteFrames === undefined
+      ? createAppSchemeRemoteFrameSource({
+          surface,
+          openRemoteFrames: (input) => actions.openRemoteFrames(input),
+        })
+      : null;
+  const syncOwnedRemoteTab = (snapshot: ChromeSnapshot | null): void => {
+    if (!ownedRemoteFrames) return;
+    const nextTabId =
+      snapshot?.viewOnly?.status === "connected" && snapshot.chrome?.activeTabId
+        ? snapshot.chrome.activeTabId
+        : null;
+    ownedRemoteFrames.setActiveTab(nextTabId);
+  };
+  syncOwnedRemoteTab(snapshotSlot.get());
+  const unsubOwnedRemoteFrames = ownedRemoteFrames
+    ? snapshotSlot.subscribe(() => syncOwnedRemoteTab(snapshotSlot.get()))
+    : null;
+  const remoteFrames = options.remoteFrames !== undefined ? options.remoteFrames : ownedRemoteFrames;
+
   const chromeHandle = mountChrome(host, {
     getSnapshot: () => snapshotSlot.get(),
     subscribe: (listener) => snapshotSlot.subscribe(listener),
     actions,
     popups: popupsHandle.slot,
+    chromePool: popupsHandle.chromePool,
     onPageAreaElement,
-    remoteFrames: options.remoteFrames ?? null,
+    remoteFrames,
   });
 
   return {
@@ -426,7 +444,9 @@ export function mountDetachedBrowserWindow(
       unsubCutouts();
       unsubLocale();
       unsubFontScale();
+      unsubOwnedRemoteFrames?.();
       chromeHandle.unmount();
+      ownedRemoteFrames?.dispose();
       popupsHandle.dispose();
     },
   };
@@ -449,8 +469,6 @@ export interface MemoryDetachedBrowserWindowController {
   emitCutouts(cutouts: BridgeTitleBarCutouts): void;
   emitLocale(locale: string): void;
   emitFontsScale(scale: number): void;
-  emitPopupHitTestConfig(modes: readonly BridgePopupHitTestMode[]): void;
-  emitPopupHitTestQuery(query: BridgePopupHitTestQuery): void;
 }
 
 function createEmitter<T>() {
@@ -504,7 +522,7 @@ export function createMemoryDetachedBrowserWindowBridge(
     calls.push({ action, args });
   };
 
-  const fullChrome = createFallbackChromeBridgeClient(record);
+  const fullChrome = createMemoryChromeBridgeClient(record);
   const detachedChrome: Record<string, unknown> = {};
   for (const key of Object.keys(CHROME_BRIDGE_ACTIONS) as ChromeBridgeActionKey[]) {
     if (DETACHED_WINDOW_CHROME_ACTIONS.has(CHROME_BRIDGE_ACTIONS[key].name)) {
@@ -517,8 +535,6 @@ export function createMemoryDetachedBrowserWindowBridge(
   const titleBarCutoutsChanged = createEmitter<BridgeTitleBarCutouts>();
   const localeChanged = createEmitter<{ readonly locale: string }>();
   const fontsScaleChanged = createEmitter<{ readonly scale: number }>();
-  const popupHitTestConfigChanged = createEmitter<{ readonly modes: readonly BridgePopupHitTestMode[] }>();
-  const popupHitTestQuery = createEmitter<BridgePopupHitTestQuery>();
 
   const bridge: DetachedBrowserWindowBridgeClient = {
     bootstrap,
@@ -548,16 +564,8 @@ export function createMemoryDetachedBrowserWindowBridge(
         record("popups.setState", input);
         return { ok: true };
       },
-      async setInputRegions(input) {
-        record("popups.setInputRegions", input);
-        return { ok: true };
-      },
-      async hitTestResult(input) {
-        record("popups.hitTestResult", input);
-        return { ok: true };
-      },
-      async setPointerPassThrough(input) {
-        record("popups.setPointerPassThrough", input);
+      async setSlots(input) {
+        record("popups.setSlots", input);
         return { ok: true };
       },
     },
@@ -567,8 +575,6 @@ export function createMemoryDetachedBrowserWindowBridge(
       titleBarCutoutsChanged: titleBarCutoutsChanged.subscribe,
       localeChanged: localeChanged.subscribe,
       fontsScaleChanged: fontsScaleChanged.subscribe,
-      popupHitTestConfigChanged: popupHitTestConfigChanged.subscribe,
-      popupHitTestQuery: popupHitTestQuery.subscribe,
     },
   };
 
@@ -590,13 +596,38 @@ export function createMemoryDetachedBrowserWindowBridge(
     emitFontsScale(scale) {
       fontsScaleChanged.emit({ scale });
     },
-    emitPopupHitTestConfig(modes) {
-      popupHitTestConfigChanged.emit({ modes: [...modes] });
-    },
-    emitPopupHitTestQuery(query) {
-      popupHitTestQuery.emit(query);
-    },
   };
+}
+
+export const DETACHED_PRELOAD_CHROME_METHODS: readonly DetachedChromeActionKey[] = Object.freeze(
+  (Object.keys(CHROME_BRIDGE_ACTIONS) as ChromeBridgeActionKey[]).filter((key) =>
+    DETACHED_WINDOW_CHROME_ACTIONS.has(CHROME_BRIDGE_ACTIONS[key].name),
+  ) as DetachedChromeActionKey[],
+);
+
+export const DETACHED_PRELOAD_METHODS = Object.freeze({
+  chrome: DETACHED_PRELOAD_CHROME_METHODS,
+  pages: Object.freeze(["setBounds"] as const),
+  window: Object.freeze(["minimize", "toggleMaximize", "close"] as const),
+  popups: Object.freeze(["setState", "setSlots"] as const),
+} as const);
+
+export const DETACHED_PRELOAD_ON_TOPICS: readonly (keyof DetachedBrowserWindowBridgeClient["on"])[] = Object.freeze([
+  "chromeSnapshot",
+  "themeChanged",
+  "titleBarCutoutsChanged",
+  "localeChanged",
+  "fontsScaleChanged",
+]);
+
+const DETACHED_NOOP_UNSUBSCRIBE: BridgeUnsubscribe = () => {};
+const detachedNoopSubscribe = (): BridgeUnsubscribe => DETACHED_NOOP_UNSUBSCRIBE;
+
+export interface ResolvedDetachedBrowserWindowBridge {
+  readonly mode: "preload" | "memory-fake";
+  readonly bridge: DetachedBrowserWindowBridgeClient;
+  readonly missingMethods: readonly string[];
+  readonly missingTopics: readonly string[];
 }
 
 export function isDetachedBrowserWindowBridge(value: unknown): value is DetachedBrowserWindowBridgeClient {
@@ -614,11 +645,82 @@ export function isDetachedBrowserWindowBridge(value: unknown): value is Detached
   );
 }
 
+/**
+ * Resolves `window.fleetDesktop` for `browser-window.html`.
+ *
+ * Strict separation invariant:
+ * - Returns `"memory-fake"` ONLY when `window.fleetDesktop` is completely absent (`undefined` / `null`).
+ * - Whenever `window.fleetDesktop` is present, ZERO fake methods or topics are ever mixed in:
+ *   missing methods reject with `bridge_unavailable:<domain>.<method>` and missing topics become
+ *   silent no-ops.
+ */
 export function resolveDetachedBrowserWindowBridge(
   targetWindow: { readonly fleetDesktop?: unknown } | undefined = typeof window !== "undefined" ? window : undefined,
-): { readonly mode: "preload" | "memory-fake"; readonly bridge: DetachedBrowserWindowBridgeClient } {
-  if (isDetachedBrowserWindowBridge(targetWindow?.fleetDesktop)) {
-    return { mode: "preload", bridge: targetWindow.fleetDesktop };
+): ResolvedDetachedBrowserWindowBridge {
+  const raw = targetWindow?.fleetDesktop as Record<string, unknown> | undefined | null;
+  if (raw === undefined || raw === null) {
+    return {
+      mode: "memory-fake",
+      bridge: createMemoryDetachedBrowserWindowBridge().bridge,
+      missingMethods: [],
+      missingTopics: [],
+    };
   }
-  return { mode: "memory-fake", bridge: createMemoryDetachedBrowserWindowBridge().bridge };
+  const bootstrap =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw.bootstrap as Record<string, unknown> | undefined)
+      : undefined;
+  if (!bootstrap || typeof bootstrap !== "object" || Array.isArray(bootstrap) || bootstrap.document !== "browser-window") {
+    throw createBridgeUnavailableError("bootstrap");
+  }
+
+  const missingMethods: string[] = [];
+  const missingTopics: string[] = [];
+  const getRawObj = (key: string): Record<string, unknown> | null =>
+    raw[key] && typeof raw[key] === "object" ? (raw[key] as Record<string, unknown>) : null;
+
+  const adaptDomain = (
+    domain: keyof typeof DETACHED_PRELOAD_METHODS,
+    methods: readonly string[],
+  ): Record<string, unknown> => {
+    const src = getRawObj(domain);
+    const adapted: Record<string, unknown> = {};
+    for (const method of methods) {
+      if (src && typeof src[method] === "function") {
+        adapted[method] = (src[method] as (...a: unknown[]) => unknown).bind(src);
+      } else {
+        const qualified = `${domain}.${method}`;
+        missingMethods.push(qualified);
+        adapted[method] = async () => {
+          throw createBridgeUnavailableError(qualified);
+        };
+      }
+    }
+    return adapted;
+  };
+
+  const rawOn = getRawObj("on");
+  const adaptedOn: Record<string, unknown> = {};
+  for (const topic of DETACHED_PRELOAD_ON_TOPICS) {
+    if (rawOn && typeof rawOn[topic] === "function") {
+      adaptedOn[topic] = (rawOn[topic] as (...a: unknown[]) => unknown).bind(rawOn);
+    } else {
+      missingTopics.push(topic);
+      adaptedOn[topic] = detachedNoopSubscribe;
+    }
+  }
+
+  return {
+    mode: "preload",
+    bridge: {
+      bootstrap: bootstrap as unknown as DetachedBrowserWindowBootstrapData,
+      chrome: adaptDomain("chrome", DETACHED_PRELOAD_METHODS.chrome) as unknown as DetachedChromeBridgeClient,
+      pages: adaptDomain("pages", DETACHED_PRELOAD_METHODS.pages) as unknown as DetachedBrowserWindowBridgeClient["pages"],
+      window: adaptDomain("window", DETACHED_PRELOAD_METHODS.window) as unknown as DetachedBrowserWindowBridgeClient["window"],
+      popups: adaptDomain("popups", DETACHED_PRELOAD_METHODS.popups) as unknown as DetachedBrowserWindowBridgeClient["popups"],
+      on: adaptedOn as unknown as DetachedBrowserWindowBridgeClient["on"],
+    },
+    missingMethods,
+    missingTopics,
+  };
 }

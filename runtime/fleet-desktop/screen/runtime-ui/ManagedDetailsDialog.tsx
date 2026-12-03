@@ -80,6 +80,7 @@ export interface ManagedDetailsDialogProps {
   readonly bridge: DesktopBridgeClient;
   readonly target: string;
   readonly locale: RuntimeUiLocale;
+  readonly placement?: "inline" | "popup-layer";
   readonly onClose: () => void;
 }
 
@@ -95,6 +96,7 @@ export function ManagedDetailsDialog({
   bridge,
   target,
   locale,
+  placement = "popup-layer",
   onClose,
 }: ManagedDetailsDialogProps) {
   const titleId = useId();
@@ -149,7 +151,7 @@ export function ManagedDetailsDialog({
     };
     void load();
 
-    const unsub = bridge.on.managedDetailsChanged?.((ev) => {
+    const unsub = bridge.on.managedDetailsChanged((ev) => {
       if (ev.target === target && active) {
         setDetails(ev.details);
       }
@@ -157,7 +159,7 @@ export function ManagedDetailsDialog({
 
     return () => {
       active = false;
-      unsub?.();
+      unsub();
     };
   }, [bridge, target]);
 
@@ -226,6 +228,8 @@ export function ManagedDetailsDialog({
     setBusyAction(`perm:${kind}`);
     try {
       await bridge.shell.managedRequestPermission({ target: details.target, kind });
+    } catch {
+      setActionError(t("managed.actionFailed"));
     } finally {
       setBusyAction(null);
     }
@@ -233,7 +237,11 @@ export function ManagedDetailsDialog({
 
   const handleOpenLogsFolder = async (): Promise<void> => {
     if (!bridge.shell.managedOpenLogsFolder) return;
-    await bridge.shell.managedOpenLogsFolder({ target });
+    try {
+      await bridge.shell.managedOpenLogsFolder({ target });
+    } catch {
+      setActionError(t("managed.actionFailed"));
+    }
   };
 
   const badge = details ? lifecycleBadge(details) : null;
@@ -261,7 +269,7 @@ export function ManagedDetailsDialog({
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="rtui-scrim" role="presentation" data-testid="rtui-managed-details-scrim">
+      <div className="rtui-scrim" role="presentation" data-testid="rtui-managed-details-scrim" data-placement={placement}>
         <div
           ref={cardRef}
           className="rtui-dialog"
@@ -480,19 +488,17 @@ export function ManagedDetailsDialog({
             </>
           )}
 
-          {bridge.shell.managedOpenLogsFolder ? (
-            <div className="rtui-footer">
-              <button
-                type="button"
-                className="rtui-btn"
-                disabled={busyAction !== null}
-                onClick={() => { void handleOpenLogsFolder(); }}
-                data-testid="rtui-action-open-logs"
-              >
-                {t("managed.openLogs")}
-              </button>
-            </div>
-          ) : null}
+          <div className="rtui-footer">
+            <button
+              type="button"
+              className="rtui-btn"
+              disabled={busyAction !== null}
+              onClick={() => { void handleOpenLogsFolder(); }}
+              data-testid="rtui-action-open-logs"
+            >
+              {t("managed.openLogs")}
+            </button>
+          </div>
         </div>
       </div>
 

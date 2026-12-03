@@ -1,13 +1,27 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
 
 import {
+  BRIDGE_BOOTSTRAP_CHANNEL,
+  BRIDGE_CALL_CHANNEL,
+  BRIDGE_EVENT_CHANNEL,
+  DESKTOP_BRIDGE_EVENTS,
+  type DesktopBootstrapData as RawDesktopBootstrapData,
+  type DesktopBridgeEventTopic,
+} from "../../bridge/index.js";
+import { createScreenPreloadApi, type PreloadIpcClient } from "../../preload/api.js";
+import {
   createMemoryDesktopBridge,
+  PRELOAD_BRIDGE_DOMAINS,
+  PRELOAD_BRIDGE_METHODS,
+  PRELOAD_ON_TOPIC_MAPPINGS,
   resolveDesktopBridge,
   type BridgeTitleBarCutouts,
   type DesktopPreloadApi,
 } from "../bridge-client.js";
+import { RuntimeUiHost } from "../runtime-ui/RuntimeUiHost.js";
 import { createDesktopScreenSlots } from "../slots/index.js";
 import { createDiagnosticMountScreen } from "./diagnostic-app.js";
 
@@ -39,6 +53,9 @@ describe("Diagnostic screen", () => {
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("memory-fake");
       expect(diagRoot?.getAttribute("data-home-connection-id")).toBe("home");
       expect(diagRoot?.getAttribute("data-ready-signaled")).toBe("true");
+      // Preview memory-fake mode shows the preview fake badge and fake-method summary.
+      expect(rootEl.querySelector("[data-testid='badge-fake-count']")).not.toBeNull();
+      expect(rootEl.querySelector("[data-testid='bridge-domain-details-json']")?.textContent).toContain("previewFakeMethods");
       expect(fake.calls.some((c) => c.action === "shell.signalReady")).toBe(true);
 
       // Credential & address non-leakage check passes cleanly.
@@ -81,7 +98,7 @@ describe("Diagnostic screen", () => {
     }
   });
 
-  it("adapts partial DesktopPreloadApi (bootstrap + shell + on.shell*), fills missing domains with fake, and renders domain sources", async () => {
+  it("never mixes fake methods or fake data into preload mode, hides fake UI in preload diagnostic, and surfaces missing methods as failures", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const realCalls: Array<{ readonly method: string; readonly args: unknown }> = [];
     const cutoutsListeners = new Set<(cutouts: BridgeTitleBarCutouts) => void>();
@@ -205,6 +222,14 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedOpenLogsFolder", args });
           return { ok: true };
         },
+        async managedPrepareCapture(args) {
+          realCalls.push({ method: "managedPrepareCapture", args });
+          return { ok: false, reason: "unavailable" };
+        },
+        async managedClearCapture() {
+          realCalls.push({ method: "managedClearCapture", args: {} });
+          return { ok: true };
+        },
       },
       updates: {
         async check() {
@@ -309,6 +334,15 @@ describe("Diagnostic screen", () => {
           return { ok: true };
         },
       },
+      chrome: Object.fromEntries(
+        PRELOAD_BRIDGE_METHODS.chrome.map((method) => [
+          method,
+          async (args: unknown) => {
+            realCalls.push({ method: `chrome.${method}`, args });
+            return { ok: true };
+          },
+        ]),
+      ) as unknown as DesktopPreloadApi["chrome"],
       on: {
         shellInsetsChanged: () => () => {},
         shellWindowStateChanged: () => () => {},
@@ -328,25 +362,31 @@ describe("Diagnostic screen", () => {
         pagesPresentationChanged: () => () => {},
         pagesHostRequest: () => () => {},
         pagesAttachment: () => () => {},
+        chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},
       },
     };
 
     const resolved = resolveDesktopBridge({ fleetDesktop: preloadApi });
     expect(resolved.mode).toBe("preload");
+    expect(resolved.fake).toBeUndefined();
+    expect("fake" in resolved).toBe(false);
+    expect(resolved.missingMethods).toEqual([]);
+    expect(resolved.missingTopics).toEqual([]);
     expect(resolved.domainSources).toEqual({
       bootstrap: "preload",
-      shell: "preload-partial",
+      shell: "preload",
       connections: "preload",
       popups: "preload",
       pages: "preload",
-      chrome: "fake-fallback",
-      fonts: "fake-fallback",
+      chrome: "preload",
       updates: "preload",
-      on: "preload-partial",
+      on: "preload",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "updates", "on"]);
-    expect(resolved.fakeFallbackDomains).toEqual(["chrome", "fonts"]);
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "on"]);
+    expect(resolved.unavailableDomains).toEqual([]);
+    expect(resolved.bridge.chrome).toBeDefined();
+    expect("fonts" in resolved.bridge).toBe(false);
 
     const slotsHandle = createDesktopScreenSlots(resolved.bridge);
     const mount = createDiagnosticMountScreen(resolved);
@@ -364,9 +404,13 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,updates,on");
-      expect(diagRoot?.getAttribute("data-fake-domains")).toBe("chrome,fonts");
-      expect(rootEl.querySelector("[data-testid='domain-source-shell']")?.getAttribute("data-source")).toBe("preload-partial");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,on");
+      expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("");
+      expect(diagRoot?.getAttribute("data-missing-methods")).toBe("");
+      // Preload mode NEVER renders fake-preview badge or fake-method summary.
+      expect(rootEl.querySelector("[data-testid='badge-fake-count']")).toBeNull();
+      expect(rootEl.querySelector("[data-testid='bridge-domain-details-json']")).toBeNull();
+      expect(rootEl.querySelector("[data-testid='domain-source-shell']")?.getAttribute("data-source")).toBe("preload");
       expect(rootEl.querySelector("[data-testid='domain-source-connections']")?.getAttribute("data-source")).toBe("preload");
 
       // Click real shell buttons and confirm they call the real preload API and receive shellTitleBarCutoutsChanged.
@@ -394,5 +438,263 @@ describe("Diagnostic screen", () => {
       slotsHandle.dispose();
       rootEl.remove();
     }
+
+    // Missing methods/topics in preload mode NEVER fall back to fake data:
+    // methods reject with `bridge_unavailable:*`, topics subscribe as silent no-ops,
+    // and AddManagedDialog surfaces the failure instead of fake WSL distros.
+    const partialShell = { ...preloadApi.shell } as Record<string, unknown>;
+    delete partialShell.managedWslList;
+    const partialChrome = { ...preloadApi.chrome } as Record<string, unknown>;
+    delete partialChrome.navigate;
+    const partialOn = { ...preloadApi.on } as Record<string, unknown>;
+    delete partialOn.shellManagedDetailsChanged;
+    delete partialOn.chromeSnapshot;
+
+    const partialResolved = resolveDesktopBridge({
+      fleetDesktop: {
+        ...preloadApi,
+        bootstrap: {
+          ...preloadApi.bootstrap,
+          platform: "win32",
+          managed: { ...preloadApi.bootstrap.managed, canAddManaged: true },
+        },
+        shell: partialShell,
+        chrome: partialChrome,
+        updates: undefined,
+        on: partialOn,
+      },
+    });
+    expect(partialResolved.mode).toBe("preload");
+    expect(partialResolved.fake).toBeUndefined();
+    expect("fake" in partialResolved).toBe(false);
+    expect(partialResolved.domainSources.shell).toBe("preload-partial");
+    expect(partialResolved.domainSources.chrome).toBe("preload-partial");
+    expect(partialResolved.domainSources.updates).toBe("unavailable");
+    expect(partialResolved.domainSources.on).toBe("preload-partial");
+    expect(partialResolved.missingMethods).toEqual([
+      "shell.managedWslList",
+      "chrome.navigate",
+      "updates.check",
+      "updates.download",
+      "updates.install",
+    ]);
+    expect(partialResolved.missingTopics).toEqual(["shellManagedDetailsChanged", "chromeSnapshot"]);
+    await expect(partialResolved.bridge.shell.managedWslList()).rejects.toThrow(
+      /bridge_unavailable:shell\.managedWslList/u,
+    );
+    await expect(
+      partialResolved.bridge.chrome.navigate({
+        surface: { connectionId: "home", surfaceId: "global" },
+        url: "https://example.com",
+      }),
+    ).rejects.toThrow(/bridge_unavailable:chrome\.navigate/u);
+    await expect(partialResolved.bridge.updates.check()).rejects.toThrow(
+      /bridge_unavailable:updates\.check/u,
+    );
+    const noopListener = vi.fn();
+    const unsubMissingTopic = partialResolved.bridge.on.managedDetailsChanged(noopListener);
+    expect(typeof unsubMissingTopic).toBe("function");
+    unsubMissingTopic();
+    expect(noopListener).not.toHaveBeenCalled();
+
+    // Render AddManagedDialog against the partial preload and prove it displays failure UI with zero fake distros.
+    const partialSlots = createDesktopScreenSlots(partialResolved.bridge);
+    const screenRoot = document.createElement("div");
+    const hostMount = document.createElement("div");
+    document.body.appendChild(screenRoot);
+    document.body.appendChild(hostMount);
+    const rtuiRoot = createRoot(hostMount);
+    try {
+      await act(async () => {
+        rtuiRoot.render(
+          <RuntimeUiHost
+            bridge={partialResolved.bridge}
+            popups={partialSlots.slots.popups}
+            controller={partialSlots.runtimeUi}
+            screenRoot={screenRoot}
+          />,
+        );
+      });
+      await act(async () => {
+        partialSlots.runtimeUi.openAddManaged();
+        await flushTimers(50);
+      });
+      const dialog = document.querySelector("[data-testid='rtui-add-managed-dialog']");
+      expect(dialog).not.toBeNull();
+      expect(dialog?.querySelector("[data-testid='rtui-wsl-error']")).not.toBeNull();
+      expect(dialog?.querySelector("[data-testid='rtui-wsl-list']")).toBeNull();
+      expect(dialog?.textContent ?? "").not.toContain("Ubuntu-24.04");
+      expect(dialog?.textContent ?? "").not.toContain("Debian");
+    } finally {
+      await act(async () => {
+        rtuiRoot.unmount();
+      });
+      partialSlots.dispose();
+      hostMount.remove();
+      screenRoot.remove();
+    }
+  });
+
+  it("maintains exact 1:1 parity between real preload/api.ts exposure and screen/bridge-client.ts consumption", async () => {
+    const bootstrap: RawDesktopBootstrapData = {
+      schemaVersion: 1,
+      platform: "win32",
+      appVersion: "0.50.0",
+      locale: "en",
+      storage: { entries: {}, maxBytes: 5 * 1024 * 1024 },
+      connections: { all: [], homeId: null, preferredId: null },
+      window: {
+        state: { fullscreen: false, maximized: false, focused: true },
+        insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        titleBar: {
+          supported: true,
+          supportsBackdropTransparent: false,
+          cutouts: { bandHeight: 52, leading: null, trailing: null },
+        },
+      },
+      managed: { targets: [], canAddManaged: true, canRequestPermission: false, canCaptureWindow: true },
+      pages: { viewport: null, presentations: [] },
+      fonts: { scale: 1 },
+      updates: { enabled: true, state: { phase: "idle" } },
+      popupLayer: { mode: "same-document" },
+    };
+
+    const invoked: Array<{ readonly channel: string; readonly action: string; readonly args: unknown }> = [];
+    let eventHandler: ((_event: unknown, envelope: unknown) => void) | null = null;
+    const ipc: PreloadIpcClient = {
+      sendSync(channel) {
+        expect(channel).toBe(BRIDGE_BOOTSTRAP_CHANNEL);
+        return bootstrap;
+      },
+      async invoke(channel, action, args) {
+        invoked.push({ channel, action, args });
+        return { ok: true };
+      },
+      on(channel, listener) {
+        expect(channel).toBe(BRIDGE_EVENT_CHANNEL);
+        eventHandler = listener;
+      },
+    };
+
+    const preloadApi = createScreenPreloadApi(ipc) as unknown as Record<string, Record<string, unknown>>;
+
+    // 1. Exact 1:1 domain parity
+    const exposedDomains = Object.keys(preloadApi)
+      .filter((key) => key !== "bootstrap" && key !== "on")
+      .sort();
+    expect(exposedDomains).toEqual([...PRELOAD_BRIDGE_DOMAINS].sort());
+    expect(Object.keys(PRELOAD_BRIDGE_METHODS).sort()).toEqual(exposedDomains);
+
+    // 2. Exact 1:1 method parity per domain
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      const exposedMethods = Object.keys(preloadApi[domain] ?? {}).sort();
+      const consumedMethods = [...PRELOAD_BRIDGE_METHODS[domain]].sort();
+      expect(exposedMethods, `preload domain ${domain} method mismatch`).toEqual(consumedMethods);
+    }
+
+    // 3. Exact 1:1 event subscribe topic parity
+    const exposedOnMethods = Object.keys(preloadApi.on ?? {}).sort();
+    const consumedOnMethods = PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.preloadMethod).sort();
+    expect(exposedOnMethods).toEqual(consumedOnMethods);
+
+    // 4. resolveDesktopBridge binds every single preload action & event with zero missing, zero unavailable, and zero fake
+    const resolved = resolveDesktopBridge({ fleetDesktop: preloadApi });
+    expect(resolved.mode).toBe("preload");
+    expect(resolved.fake).toBeUndefined();
+    expect("fake" in resolved).toBe(false);
+    expect(resolved.missingMethods).toEqual([]);
+    expect(resolved.missingTopics).toEqual([]);
+    expect(resolved.unavailableDomains).toEqual([]);
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      expect(resolved.domainSources[domain]).toBe("preload");
+    }
+    expect(resolved.domainSources.bootstrap).toBe("preload");
+    expect(resolved.domainSources.on).toBe("preload");
+
+    // Exact 1:1 shape: zero extra/optional domains, methods, or topics on both preload and memory-fake bridges.
+    const fakeBridgeRecord = createMemoryDesktopBridge().bridge as unknown as Record<string, Record<string, unknown>>;
+    expect(Object.keys(fakeBridgeRecord).sort()).toEqual(["bootstrap", "on", ...PRELOAD_BRIDGE_DOMAINS].sort());
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      expect(Object.keys(fakeBridgeRecord[domain] ?? {}).sort()).toEqual([...PRELOAD_BRIDGE_METHODS[domain]].sort());
+    }
+    expect(Object.keys(fakeBridgeRecord.on ?? {}).sort()).toEqual(
+      PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.clientMethod).sort(),
+    );
+
+    const bridgeRecord = resolved.bridge as unknown as Record<string, Record<string, (args?: unknown) => Promise<unknown>>>;
+    expect(Object.keys(resolved.bridge).sort()).toEqual(["bootstrap", "on", ...PRELOAD_BRIDGE_DOMAINS].sort());
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      expect(Object.keys(bridgeRecord[domain] ?? {}).sort()).toEqual([...PRELOAD_BRIDGE_METHODS[domain]].sort());
+    }
+    expect(Object.keys(resolved.bridge.on).sort()).toEqual(
+      PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.clientMethod).sort(),
+    );
+
+    // Every single method on every preload domain forwards to real ipc.invoke with exact wire action name.
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      for (const method of PRELOAD_BRIDGE_METHODS[domain]) {
+        const probe = { probe: `${domain}.${method}` };
+        await bridgeRecord[domain]![method]!(probe);
+        expect(invoked.at(-1)).toEqual({
+          channel: BRIDGE_CALL_CHANNEL,
+          action: `${domain}.${method}`,
+          args: probe,
+        });
+      }
+    }
+
+    // Every single event topic in DESKTOP_BRIDGE_EVENTS delivers payloads through resolved.bridge.on and unsubscribes cleanly.
+    const topicBySubscribeMethod = new Map<string, string>(
+      (Object.keys(DESKTOP_BRIDGE_EVENTS) as DesktopBridgeEventTopic[]).map((topic) => [
+        DESKTOP_BRIDGE_EVENTS[topic].subscribeMethod,
+        DESKTOP_BRIDGE_EVENTS[topic].topic,
+      ]),
+    );
+    expect(eventHandler).not.toBeNull();
+    const onRecord = resolved.bridge.on as unknown as Record<string, (listener: (payload: unknown) => void) => () => void>;
+    for (const mapping of PRELOAD_ON_TOPIC_MAPPINGS) {
+      const wireTopic = topicBySubscribeMethod.get(mapping.preloadMethod);
+      expect(wireTopic, `missing wire topic for ${mapping.preloadMethod}`).toBeDefined();
+      const received: unknown[] = [];
+      const unsub = onRecord[mapping.clientMethod]!((payload) => received.push(payload));
+      const sample = { marker: mapping.preloadMethod };
+      eventHandler!({}, { topic: wireTopic, payload: sample });
+      expect(received).toEqual([sample]);
+      unsub();
+      eventHandler!({}, { topic: wireTopic, payload: { marker: "after-unsub" } });
+      expect(received).toEqual([sample]);
+    }
+
+    // 5. Strict no-fake-mixing guarantee whenever window.fleetDesktop exists:
+    //    (a) Even if every domain & event topic is missing from preload, ZERO fake methods/topics are mixed in;
+    //        every single action rejects with `bridge_unavailable:<domain>.<method>` and every topic is a silent no-op.
+    const emptyPreload = resolveDesktopBridge({ fleetDesktop: { bootstrap } });
+    expect(emptyPreload.mode).toBe("preload");
+    expect(emptyPreload.fake).toBeUndefined();
+    expect("fake" in emptyPreload).toBe(false);
+    expect([...emptyPreload.unavailableDomains].sort()).toEqual([...PRELOAD_BRIDGE_DOMAINS, "on"].sort());
+    const emptyBridgeRecord = emptyPreload.bridge as unknown as Record<string, Record<string, (args?: unknown) => Promise<unknown>>>;
+    for (const domain of PRELOAD_BRIDGE_DOMAINS) {
+      for (const method of PRELOAD_BRIDGE_METHODS[domain]) {
+        expect(emptyPreload.missingMethods).toContain(`${domain}.${method}`);
+        await expect(emptyBridgeRecord[domain]![method]!({})).rejects.toThrow(
+          new RegExp(`bridge_unavailable:${domain}\\.${method}`, "u"),
+        );
+      }
+    }
+    const emptyOnRecord = emptyPreload.bridge.on as unknown as Record<string, (listener: (payload: unknown) => void) => () => void>;
+    for (const mapping of PRELOAD_ON_TOPIC_MAPPINGS) {
+      expect(emptyPreload.missingTopics).toContain(mapping.preloadMethod);
+      const unsub = emptyOnRecord[mapping.clientMethod]!(() => {
+        throw new Error("missing preload topic must stay a silent no-op");
+      });
+      expect(typeof unsub).toBe("function");
+      unsub();
+    }
+
+    //    (b) A malformed preload object without `bootstrap` fails closed (`bridge_unavailable:bootstrap`)
+    //        instead of silently falling back to `createMemoryDesktopBridge()`.
+    expect(() => resolveDesktopBridge({ fleetDesktop: {} })).toThrow(/bridge_unavailable:bootstrap/u);
+    expect(() => resolveDesktopBridge({ fleetDesktop: "corrupt" })).toThrow(/bridge_unavailable:bootstrap/u);
   });
 });

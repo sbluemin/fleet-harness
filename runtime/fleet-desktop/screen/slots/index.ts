@@ -48,7 +48,7 @@ export function createDesktopScreenSlots(
     },
   });
   const popups = createPopupLayerSlot(bridge, options.popups);
-  const pages = createPageSlot(bridge, { popups: popups.slot, ...options.pages });
+  const pages = createPageSlot(bridge, { popups: popups.slot, chromePool: popups.chromePool, ...options.pages });
   const fonts = createFontSlot(bridge, options.fonts);
   const updates = createUpdateSlot(bridge);
 

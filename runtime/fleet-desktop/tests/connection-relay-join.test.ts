@@ -21,13 +21,35 @@ import {
   type ExternalAddResult,
   type RemoteApprovalPrompt,
 } from "../src/connection-join.js";
-import { HOME_CONNECTION_ID, createConnectionRegistry } from "../src/connection-registry.js";
+import {
+  COOKIE_FILE_MODE,
+  HOME_CONNECTION_ID,
+  createConnectionRegistry,
+  createSafeStorageCookieCipher,
+  type SafeStorageLike,
+} from "../src/connection-registry.js";
 import {
   RELAY_ERROR_HEADER,
   RELAY_REQUEST_ID_HEADER,
+  RELAY_RESPONSE_CSP,
   RelayPinMismatchError,
   createConnectionRelay,
+  extractDownloadFallbackFilename,
+  forceAttachmentContentDisposition,
+  type HomeRelayLifecycleEvent,
 } from "../src/connection-relay.js";
+import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
+import {
+  DESKTOP_SHELL_CAPABILITIES,
+  DESKTOP_SHELL_PATH,
+  createRemoteShellPublisher,
+} from "../src/remote-shell-publisher.js";
+import {
+  legacyPairingCookieName,
+  migrateLegacyPairingCookies,
+  selectLegacyPairingCookie,
+  type LegacyCookieLike,
+} from "../src/legacy-migration/index.js";
 
 const FP_A = "4E65DB042A0B820A0833F016ADAD49B03D7DB5BC43100696AD023A77B647E325";
 const CERT_A = [
@@ -294,6 +316,244 @@ describe("connection registry persistence, legacy known-hosts compatibility, and
     const regV1 = createConnectionRegistry({ statePath, cookiesPath: legacyCookiesPath });
     expect(regV1.snapshotRequestCredentials(c1.id)?.cookieHeader).toContain("LEGACY_V1_COOKIE");
   });
+
+  it("defers safeStorage calls until an encrypted cookie file is read or a cookie is actually saved (0 calls without remotes)", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "desktop-connections.json");
+    const cookiesPath = path.join(dir, "desktop-relay-cookies.json");
+
+    const spyStorage: SafeStorageLike & {
+      isEncryptionAvailable: ReturnType<typeof vi.fn<() => boolean>>;
+      encryptString: ReturnType<typeof vi.fn<(plainText: string) => Buffer>>;
+      decryptString: ReturnType<typeof vi.fn<(encrypted: Buffer) => string>>;
+    } = {
+      isEncryptionAvailable: vi.fn(() => true),
+      encryptString: vi.fn((plain: string) => Buffer.from(`enc:${plain}`, "utf8")),
+      decryptString: vi.fn((buf: Buffer) => {
+        const text = buf.toString("utf8");
+        if (!text.startsWith("enc:")) throw new Error("bad_cipher");
+        return text.slice(4);
+      }),
+    };
+
+    // 1. Fresh startup with no cookie file and no remote hosts -> 0 safeStorage calls across full home-only lifecycle.
+    const regHomeOnly = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher(spyStorage),
+    });
+    regHomeOnly.registerHome({ origin: "http://127.0.0.1:41234" });
+    expect(regHomeOnly.listProjections().map((p) => p.id)).toEqual([HOME_CONNECTION_ID]);
+    regHomeOnly.setPreferredId(HOME_CONNECTION_ID);
+    regHomeOnly.syncManagedTargets([]);
+    expect(fs.existsSync(cookiesPath)).toBe(false);
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(0);
+    expect(spyStorage.encryptString).toHaveBeenCalledTimes(0);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(0);
+
+    // 2. First remote cookie save invokes safeStorage lazily for the first time.
+    const remote = regHomeOnly.upsertRemote({
+      origin: "https://127.0.0.1:44201",
+      hostname: "127.0.0.1",
+      port: 44201,
+      fingerprint: FP_A,
+      label: "Lazy Cipher Remote",
+      approved: true,
+    }).connection;
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(0);
+
+    await regHomeOnly.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_pairing_44201=LAZY_PAIR_SECRET; HttpOnly; Secure; Path=/",
+    ]);
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(1);
+    expect(spyStorage.encryptString).toHaveBeenCalledTimes(1);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(0);
+    const savedRaw = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as { encrypted: boolean; data: string };
+    expect(savedRaw.encrypted).toBe(true);
+    expect(savedRaw.data).not.toContain("LAZY_PAIR_SECRET");
+
+    // 3. Reloading with the encrypted cookie file triggers lazy decrypt.
+    spyStorage.isEncryptionAvailable.mockClear();
+    spyStorage.encryptString.mockClear();
+    spyStorage.decryptString.mockClear();
+    const regReloaded = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher(spyStorage),
+    });
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(1);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(1);
+    expect(regReloaded.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("LAZY_PAIR_SECRET");
+
+    // 4. Forgetting the last remote overwrites the cookie store with empty non-encrypted data,
+    //    and a subsequent startup again touches safeStorage 0 times.
+    regReloaded.forget(remote.id);
+    spyStorage.isEncryptionAvailable.mockClear();
+    spyStorage.encryptString.mockClear();
+    spyStorage.decryptString.mockClear();
+    const regAfterForget = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher(spyStorage),
+    });
+    expect(regAfterForget.listProjections()).toEqual([]);
+    expect(spyStorage.isEncryptionAvailable).toHaveBeenCalledTimes(0);
+    expect(spyStorage.encryptString).toHaveBeenCalledTimes(0);
+    expect(spyStorage.decryptString).toHaveBeenCalledTimes(0);
+  });
+
+  it("writes both plaintext and encrypted cookie files and temporary files with 0600 permissions on POSIX", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "desktop-connections.json");
+    const cookiesPath = path.join(dir, "desktop-relay-cookies.json");
+    const tmpPath = `${cookiesPath}.tmp`;
+    const observedTmpModes: number[] = [];
+
+    // Pre-create a loose .tmp file to prove writeAtomicJson tightens permissions before rename.
+    fs.writeFileSync(tmpPath, "stale", { encoding: "utf8", mode: 0o644 });
+    if (process.platform !== "win32") {
+      fs.chmodSync(tmpPath, 0o644);
+    }
+
+    let encryptionAvailable = false;
+    const reg = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => encryptionAvailable,
+        encryptString: (plain) => Buffer.from(`enc:${plain}`, "utf8"),
+        decryptString: (buf) => buf.toString("utf8").slice(4),
+      }),
+      fileSystem: {
+        existsSync: (p) => fs.existsSync(p),
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        mkdirSync: (p, opts) => fs.mkdirSync(p, opts),
+        writeFileSync: (p, content, opts) => fs.writeFileSync(p, content, opts),
+        chmodSync: (p, mode) => fs.chmodSync(p, mode),
+        renameSync: (oldP, newP) => {
+          if (oldP === tmpPath && process.platform !== "win32") {
+            observedTmpModes.push(fs.statSync(oldP).mode & 0o777);
+          }
+          fs.renameSync(oldP, newP);
+        },
+      },
+    });
+
+    const remote = reg.upsertRemote({
+      origin: "https://127.0.0.1:44202",
+      hostname: "127.0.0.1",
+      port: 44202,
+      fingerprint: FP_A,
+      label: "Plaintext Perm Remote",
+      approved: true,
+    }).connection;
+
+    // 1. Plaintext fallback (e.g. keyring-less Linux): must still be 0600 on both tmp and final file.
+    await reg.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_pairing_44202=PLAIN_PERM_TOKEN; HttpOnly; Secure; Path=/",
+    ]);
+    const plainJson = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as { encrypted: boolean };
+    expect(plainJson.encrypted).toBe(false);
+    if (process.platform !== "win32") {
+      expect(observedTmpModes[0]).toBe(COOKIE_FILE_MODE);
+      expect(fs.statSync(cookiesPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
+
+    // 2. Encrypted write: must also be 0600 on both tmp and final file.
+    encryptionAvailable = true;
+    await reg.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_session_44202=ENC_PERM_TOKEN; HttpOnly; Secure; Path=/",
+    ]);
+    const encJson = JSON.parse(fs.readFileSync(cookiesPath, "utf8")) as { encrypted: boolean };
+    expect(encJson.encrypted).toBe(true);
+    if (process.platform !== "win32") {
+      expect(observedTmpModes[1]).toBe(COOKIE_FILE_MODE);
+      expect(fs.statSync(cookiesPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
+  });
+
+  it("discards cookies on startup decryption failure with one value-free log line and lets the next save overwrite", async () => {
+    const dir = makeTempDir();
+    const statePath = path.join(dir, "desktop-connections.json");
+    const cookiesPath = path.join(dir, "desktop-relay-cookies.json");
+    const secretVal = "TOP_SECRET_PAIR_COOKIE_9911";
+    const cipherTag = "CIPHER_BLOB_SECRET_TAG_8822";
+
+    const regSeed = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: {
+        isAvailable: () => true,
+        encrypt: (plain) => Buffer.from(`${cipherTag}:${plain}`, "utf8").toString("base64"),
+        decrypt: (cipher) => Buffer.from(cipher, "base64").toString("utf8").slice(cipherTag.length + 1),
+      },
+    });
+    const remote = regSeed.upsertRemote({
+      origin: "https://127.0.0.1:44203",
+      hostname: "127.0.0.1",
+      port: 44203,
+      fingerprint: FP_A,
+      label: "Keychain Denied Remote",
+      approved: true,
+    }).connection;
+    await regSeed.applyRelaySetCookies(remote.id, 0, [
+      `fleet_console_pairing_44203=${secretVal}; HttpOnly; Secure; Path=/`,
+    ]);
+
+    // 1. Keychain denial / decrypt exception on startup -> discard cookies, 1 value-free log line.
+    const logsDenied: string[] = [];
+    const regDenied = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => true,
+        encryptString: (plain) => Buffer.from(`new:${plain}`, "utf8"),
+        decryptString: () => {
+          throw new Error(`Keychain denied while decrypting ${secretVal} / ${cipherTag}`);
+        },
+      }),
+      log: (msg) => logsDenied.push(msg),
+    });
+    expect(regDenied.get(remote.id)).not.toBeNull();
+    expect(regDenied.snapshotRequestCredentials(remote.id)?.cookieHeader).toBeNull();
+    expect(logsDenied).toHaveLength(1);
+    expect(logsDenied[0]).toContain("discarded");
+    expect(logsDenied[0]).not.toContain(secretVal);
+    expect(logsDenied[0]).not.toContain(cipherTag);
+
+    // 2. Encryption unavailable on startup for an encrypted cookie file -> discard cookies, 1 value-free log line.
+    const logsUnavailable: string[] = [];
+    const regUnavailable = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => false,
+        encryptString: (plain) => Buffer.from(`new:${plain}`, "utf8"),
+        decryptString: () => "",
+      }),
+      log: (msg) => logsUnavailable.push(msg),
+    });
+    expect(regUnavailable.snapshotRequestCredentials(remote.id)?.cookieHeader).toBeNull();
+    expect(logsUnavailable).toHaveLength(1);
+    expect(logsUnavailable[0]).toContain("discarded");
+    expect(logsUnavailable[0]).not.toContain(secretVal);
+
+    // 3. Re-pairing / next cookie save cleanly overwrites the unreadable cookie store and reloads intact.
+    await regDenied.applyRelaySetCookies(remote.id, 0, [
+      "fleet_console_pairing_44203=REPAIRED_COOKIE_OK; HttpOnly; Secure; Path=/",
+    ]);
+    const regRecovered = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      cookieCipher: createSafeStorageCookieCipher({
+        isEncryptionAvailable: () => true,
+        encryptString: (plain) => Buffer.from(`new:${plain}`, "utf8"),
+        decryptString: (buf) => buf.toString("utf8").slice(4),
+      }),
+    });
+    expect(regRecovered.snapshotRequestCredentials(remote.id)?.cookieHeader).toContain("REPAIRED_COOKIE_OK");
+    expect(regRecovered.snapshotRequestCredentials(remote.id)?.cookieHeader).not.toContain(secretVal);
+  });
 });
 
 describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming cancellation, and cookie generations", () => {
@@ -308,19 +568,85 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
         auth: req.headers.authorization,
       });
       if (req.url === "/api/v1/spoof") {
-        // Malicious upstream tries to forge X-Fleet-Relay-Error and leak Set-Cookie.
+        // Malicious upstream tries to forge X-Fleet-Relay-Error, weaken CSP, escalate headers, and leak Set-Cookie.
         res.writeHead(200, {
           "Content-Type": "application/json",
           "X-Fleet-Relay-Error": "pairing-needed",
+          "Content-Security-Policy": "script-src 'unsafe-inline' *",
+          "Content-Security-Policy-Report-Only": "default-src *",
+          "X-Content-Type-Options": "invalid",
+          "Service-Worker-Allowed": "/",
+          "Clear-Site-Data": '"storage"',
+          Refresh: "0; url=/index.html",
+          Link: '</assets/app.js>; rel=preload; as=script',
           "Set-Cookie": `fleet_console_session_${serverA.port}=sess-from-a; HttpOnly; Secure`,
         });
         res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.url === "/api/v1/image.png") {
+        res.writeHead(200, {
+          "Content-Type": "image/png",
+          "Content-Security-Policy": "default-src *",
+        });
+        res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        return;
+      }
+      if (req.url === "/api/v1/download") {
+        res.writeHead(200, {
+          "Content-Type": "application/octet-stream",
+          "Content-Disposition": 'attachment; filename="report.bin"',
+          "Content-Security-Policy": "default-src *",
+        });
+        res.end(Buffer.from("bin-payload"));
+        return;
+      }
+      if (req.url?.startsWith("/api/v1/objectives/shared/file")) {
+        const parsed = new URL(req.url, "https://127.0.0.1");
+        const mode = parsed.searchParams.get("mode") ?? "attachment-ko";
+        if (mode === "attachment-ko") {
+          res.writeHead(200, {
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": "attachment; filename*=UTF-8''%ED%99%88-%EB%B3%B4%EA%B3%A0%EC%84%9C.txt",
+          });
+          res.end(Buffer.from("ko-bytes"));
+          return;
+        }
+        if (mode === "inline-with-name") {
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": 'inline; filename="fallback.html"; filename*=UTF-8\'\'%ED%95%9C%EA%B8%80.html',
+          });
+          res.end(Buffer.from("<html>evil</html>"));
+          return;
+        }
+        if (mode === "inline-bare") {
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition": "inline",
+          });
+          res.end(Buffer.from("<html>bare-inline</html>"));
+          return;
+        }
+        if (mode === "no-disposition") {
+          res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end(Buffer.from("plain-body"));
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Disposition": "inline",
+        });
+        res.end(Buffer.from("preview-text"));
         return;
       }
       if (req.url === "/api/v1/reclaim-me") {
         res.writeHead(401, {
           "Content-Type": "application/json",
           "X-Fleet-Relay-Error": "unreachable",
+          "Content-Security-Policy": "script-src *",
+          "Service-Worker-Allowed": "/",
+          Refresh: "0; url=/s/evil",
         });
         res.end(JSON.stringify({ error: "unauthorized", reason: "operator_future_reason" }));
         return;
@@ -437,7 +763,7 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       },
     ]);
 
-    // 5. Upstream spoofed X-Fleet-Relay-Error and Set-Cookie are stripped; server Origin sent, X-Fleet-Relay-Request-Id stripped
+    // 5. Upstream spoofed X-Fleet-Relay-Error, Set-Cookie, CSP, and privilege-escalating headers are stripped/overwritten
     const spoofRes = await appHandler(
       new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/spoof`, {
         headers: { [RELAY_REQUEST_ID_HEADER]: "req-spoof-1", Origin: DESKTOP_APP_ORIGIN, Authorization: "Bearer forged" },
@@ -446,16 +772,133 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     expect(spoofRes.status).toBe(200);
     expect(spoofRes.headers.get(RELAY_ERROR_HEADER)).toBeNull();
     expect(spoofRes.headers.get("set-cookie")).toBeNull();
+    expect(spoofRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(spoofRes.headers.get("content-security-policy-report-only")).toBeNull();
+    expect(spoofRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(spoofRes.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(spoofRes.headers.get("service-worker-allowed")).toBeNull();
+    expect(spoofRes.headers.get("clear-site-data")).toBeNull();
+    expect(spoofRes.headers.get("refresh")).toBeNull();
+    expect(spoofRes.headers.get("link")).toBeNull();
+    expect(spoofRes.headers.get("content-type")).toBe("application/json");
     expect(observedA[0]).toMatchObject({
       url: "/api/v1/spoof",
       origin: serverA.origin,
       relayHeader: undefined,
       auth: undefined,
     });
+    // Sandbox CSP + nosniff preserve image & attachment download responses, while forbidden Sec-Fetch-Dest is rejected
+    const imgRes = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/image.png`, { headers: { "Sec-Fetch-Dest": "image" } }),
+    );
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.headers.get("content-type")).toBe("image/png");
+    expect(imgRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(imgRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(Buffer.from(await imgRes.arrayBuffer())).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const dlRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/download`));
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get("content-disposition")).toBe('attachment; filename="report.bin"');
+    expect(dlRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(await dlRes.text()).toBe("bin-payload");
+
+    // Contract v0.50 §7 Rule 6 download exception:
+    // - download=1 preserves server's Korean UTF-8 filename* and enforces attachment + sandbox + nosniff
+    const koDlRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=%ED%99%88-%EB%B3%B4%EA%B3%A0%EC%84%9C.txt&download=1&mode=attachment-ko`,
+      ),
+    );
+    expect(koDlRes.status).toBe(200);
+    expect(koDlRes.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''%ED%99%88-%EB%B3%B4%EA%B3%A0%EC%84%9C.txt",
+    );
+    expect(koDlRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(koDlRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await koDlRes.text()).toBe("ko-bytes");
+
+    // - If server answers `inline` (with or without filename) on download=1, relay forces `attachment`
+    //   preserving safe filename/filename* or falling back to `?path=` / contract path tail.
+    const forcedNamedRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=dir%2F%ED%95%9C%EA%B8%80.html&download=1&mode=inline-with-name`,
+      ),
+    );
+    expect(forcedNamedRes.status).toBe(200);
+    expect(forcedNamedRes.headers.get("content-disposition")).toBe(
+      'attachment; filename="fallback.html"; filename*=UTF-8\'\'%ED%95%9C%EA%B8%80.html',
+    );
+    expect(forcedNamedRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(forcedNamedRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const forcedBareRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=sub%2F%EA%B2%B0%EA%B3%BC.bin&download=1&mode=inline-bare`,
+      ),
+    );
+    expect(forcedBareRes.status).toBe(200);
+    expect(forcedBareRes.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''%EA%B2%B0%EA%B3%BC.bin",
+    );
+    expect(forcedBareRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(forcedBareRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    // - Fetch metadata download (GET + Sec-Fetch-Mode: navigate + Sec-Fetch-Dest: empty) passes and forces attachment
+    const fetchMetaDlRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=meta-%ED%8C%8C%EC%9D%BC.txt&mode=no-disposition`,
+        { headers: { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty" } },
+      ),
+    );
+    expect(fetchMetaDlRes.status).toBe(200);
+    expect(fetchMetaDlRes.headers.get("content-disposition")).toBe(
+      "attachment; filename*=UTF-8''meta-%ED%8C%8C%EC%9D%BC.txt",
+    );
+    expect(fetchMetaDlRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(fetchMetaDlRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    // - Non-download preview keeps server's `inline` disposition untouched
+    const previewRes = await appHandler(
+      new Request(
+        `${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/objectives/shared/file?objectiveId=o1&path=note.txt&mode=preview`,
+      ),
+    );
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.headers.get("content-disposition")).toBe("inline");
+
+    // - Unsafe path-traversal server filename falls back to safe basename; contract path tail fallback works without ?path=
+    expect(
+      forceAttachmentContentDisposition('inline; filename="../../etc/passwd"', "safe-보고.txt"),
+    ).toBe("attachment; filename*=UTF-8''safe-%EB%B3%B4%EA%B3%A0.txt");
+    expect(extractDownloadFallbackFilename("/api/v1/files/archive.tar.gz", "?download=1")).toBe("archive.tar.gz");
+
+    for (const badDest of ["document", "iframe", "script", "worker", "object", "style"]) {
+      const blocked = await appHandler(
+        new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`, { headers: { "Sec-Fetch-Dest": badDest } }),
+      );
+      expect(blocked.status, `Sec-Fetch-Dest=${badDest}`).toBe(403);
+      expect(blocked.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    }
+    // Non-GET or non-empty-dest navigate requests are refused with 403
+    const badNavPost = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`, {
+        method: "POST",
+        headers: { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "empty" },
+      }),
+    );
+    expect(badNavPost.status).toBe(403);
+    const badNavNoDest = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`, {
+        headers: { "Sec-Fetch-Mode": "navigate" },
+      }),
+    );
+    expect(badNavNoDest.status).toBe(403);
+
     // Absorbed Set-Cookie is sent on the next request to serverA
     const nextRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
     expect(nextRes.status).toBe(200);
-    expect(observedA[1]?.cookie).toContain(`fleet_console_session_${serverA.port}=sess-from-a`);
+    expect(observedA.at(-1)?.cookie).toContain(`fleet_console_session_${serverA.port}=sess-from-a`);
 
     // 6. Sibling port on 127.0.0.1 with different cert (serverB) works independently with zero cert-cache collision
     expect(unapproved.id).toBe(connB.id);
@@ -482,10 +925,14 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     const stillOkA = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
     expect(stillOkA.status).toBe(200);
 
-    // 8. 401 with ANY non-empty reason (even unknown future reason) strips spoof header, persists closed=true, and blocks subsequent calls with 0 hits
+    // 8. 401 with ANY non-empty reason (even unknown future reason) strips spoof/CSP/escalation headers, persists closed=true, and blocks subsequent calls with 0 hits
     const reclaimRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/reclaim-me`));
     expect(reclaimRes.status).toBe(401);
     expect(reclaimRes.headers.get(RELAY_ERROR_HEADER)).toBeNull();
+    expect(reclaimRes.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(reclaimRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(reclaimRes.headers.get("service-worker-allowed")).toBeNull();
+    expect(reclaimRes.headers.get("refresh")).toBeNull();
     expect(await reclaimRes.json()).toEqual({ error: "unauthorized", reason: "operator_future_reason" });
     expect(registry.get(connA.id)?.closed).toBe(true);
 
@@ -493,6 +940,8 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
     const blockedClosed = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${connA.id}/api/v1/status`));
     expect(blockedClosed.status).toBe(502);
     expect(blockedClosed.headers.get(RELAY_ERROR_HEADER)).toBe("closed");
+    expect(blockedClosed.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(blockedClosed.headers.get("x-content-type-options")).toBe("nosniff");
     expect(observedA.length).toBe(hitsAfterClose);
   });
 
@@ -528,6 +977,9 @@ describe("HTTP/SSE relay security, direct TLS pinning, spoofing strip, streaming
       }),
     );
     expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/event-stream");
+    expect(response.headers.get("content-security-policy")).toBe(RELAY_RESPONSE_CSP);
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     const reader = response.body!.getReader();
     const first = await reader.read();
     expect(new TextDecoder().decode(first.value)).toContain("data: one");
@@ -2030,5 +2482,1318 @@ describe("relay concurrency: open SSE streams do not block concurrent requests a
     const result = await runConcurrencyScenario("pinned-https");
     expect(result.elapsedMs).toBeGreaterThan(0);
     expect(result.maxInFlightPerServer.every((n) => n >= 2)).toBe(true);
+  });
+});
+
+describe("own-screen home shell republisher (main-process signals)", () => {
+  it("deduplicates boot publish, backs off and deduplicates non-accepted logs, distinguishes transient relay failures from real restarts, and republishes on same-port new-token or cross-port restart", async () => {
+    const published: string[] = [];
+    const instanceChanges: HomeInstanceChangedEvent[] = [];
+    const logs: string[] = [];
+    let currentToken = "token-v1";
+    let failCount = 0;
+    let nowMs = 1_000_000;
+
+    const republisher = createHomeShellRepublisher({
+      publishShellHome: async (origin) => {
+        published.push(origin);
+        if (failCount > 0) {
+          failCount -= 1;
+          return { outcome: "rejected", token: null };
+        }
+        return { outcome: "accepted", token: currentToken };
+      },
+      onHomeInstanceChanged: (event) => {
+        instanceChanges.push(event);
+      },
+      reconcileManagedHome: () => {},
+      debounceReconcileMs: 10,
+      failureBackoffBaseMs: 30_000,
+      failureBackoffMaxMs: 300_000,
+      now: () => nowMs,
+      log: (m) => logs.push(m),
+    });
+    cleanups.push(() => republisher.dispose());
+
+    const originA = "http://127.0.0.1:45101";
+    const originB = "http://127.0.0.1:45102";
+
+    // Boot: noteActiveOrigin publishes once; matching observeManagedHome and first SSE open do not duplicate.
+    expect(await republisher.noteActiveOrigin(originA)).toBe("accepted");
+    await republisher.observeManagedHome({ origin: originA, token: "token-v1" });
+    await republisher.onHomeEventStreamOpened(originA);
+    expect(published).toEqual([originA]);
+    expect(instanceChanges).toEqual([]);
+
+    // Same-port in-place restart / update (new lock token on same origin): notifies recovery & republishes.
+    currentToken = "token-v2";
+    await republisher.observeManagedHome({ origin: originA, token: "token-v2" });
+    expect(published).toEqual([originA, originA]);
+    expect(instanceChanges).toEqual([{ origin: originA, originChanged: false }]);
+
+    // Repeated observation of the same proven instance stays silent.
+    await republisher.observeManagedHome({ origin: originA, token: "token-v2" });
+    expect(published).toEqual([originA, originA]);
+
+    // Cross-port restart after home absence with repeated non-accepted outcomes:
+    // (a) backoff suppresses 15s repeated PUTs and logs the same (origin, outcome) only once.
+    await republisher.observeManagedHome(null);
+    currentToken = "token-v3";
+    failCount = 2;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB]);
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+    ]);
+
+    // 15s later: still inside 30s backoff window -> suppressed (no PUT, no extra log).
+    nowMs += 15_000;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB]);
+
+    // After 30s backoff elapses: retries once, fails again with same outcome -> backoff widens to 60s, log still deduplicated to 1 line!
+    nowMs += 15_000;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB, originB]);
+    expect(logs.filter((l) => l.includes("did not succeed"))).toHaveLength(1);
+
+    // 45s later: still inside 60s second backoff -> suppressed.
+    nowMs += 45_000;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB, originB]);
+
+    // After 60s backoff elapses: retries and succeeds!
+    nowMs += 15_000;
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(published).toEqual([originA, originA, originB, originB, originB]);
+
+    // (b) Single transient relay disconnect while the SAME proven (originB, token-v3) stays alive:
+    // must NOT emit a false onHomeInstanceChanged / self-recovery or duplicate PUT.
+    republisher.onHomeRelayDisconnected(originB);
+    await republisher.observeManagedHome({ origin: originB, token: "token-v3" });
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+    ]);
+    expect(published).toEqual([originA, originA, originB, originB, originB]);
+
+    // Transient SSE drop & reopen on the SAME (originB, token-v3): republishes with distinct reason, no self-recovery.
+    republisher.onHomeRelayDisconnected(originB);
+    await republisher.onHomeEventStreamOpened(originB);
+    expect(published).toEqual([originA, originA, originB, originB, originB, originB]);
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+    ]);
+    expect(logs.some((l) => l.includes("reason=relay-event-stream-reopened"))).toBe(true);
+
+    // Same-port restart where SSE reopens BEFORE observeManagedHome sees the new token:
+    // notifies onHomeInstanceChanged once, and subsequent observeManagedHome does not duplicate it.
+    currentToken = "token-v4";
+    republisher.onHomeRelayDisconnected(originB);
+    await republisher.onHomeEventStreamOpened(originB);
+    await republisher.observeManagedHome({ origin: originB, token: "token-v4" });
+    expect(published).toEqual([originA, originA, originB, originB, originB, originB, originB]);
+    expect(instanceChanges).toEqual([
+      { origin: originA, originChanged: false },
+      { origin: originB, originChanged: true },
+      { origin: originB, originChanged: false },
+    ]);
+
+    // Stale disconnect event from old originA must not flip disconnected state for originB.
+    republisher.onHomeRelayDisconnected(originA);
+    await republisher.onHomeEventStreamOpened(originB);
+    expect(published).toEqual([originA, originA, originB, originB, originB, originB, originB]);
+  });
+
+  it("republishes when relayed home SSE disconnects from upstream and reopens, but ignores client cancelRelay", async () => {
+    const activeResponses = new Set<http.ServerResponse>();
+    const sseServer = await startHttpTestServer((req, res) => {
+      if (req.url === "/api/v1/events") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.write("event: ready\ndata: ok\n\n");
+        activeResponses.add(res);
+        req.once("close", () => {
+          activeResponses.delete(res);
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const events: HomeRelayLifecycleEvent[] = [];
+    const published: string[] = [];
+    let reconciles = 0;
+
+    const republisher = createHomeShellRepublisher({
+      publishShellHome: async (origin) => {
+        published.push(origin);
+        return { outcome: "accepted", token: "token-live" };
+      },
+      onHomeInstanceChanged: () => {},
+      reconcileManagedHome: () => {
+        reconciles += 1;
+      },
+      debounceReconcileMs: 15,
+    });
+    cleanups.push(() => republisher.dispose());
+
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: sseServer.origin });
+    const relay = createConnectionRelay({
+      registry,
+      onHomeRelayEvent: (event) => {
+        events.push(event);
+        if (event.kind === "disconnected") republisher.onHomeRelayDisconnected(event.origin);
+        else void republisher.onHomeEventStreamOpened(event.origin);
+      },
+    });
+    cleanups.push(() => relay.dispose());
+    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+
+    // Initial boot publish.
+    await republisher.noteActiveOrigin(sseServer.origin);
+    expect(published).toEqual([sseServer.origin]);
+
+    // First SSE open after clean boot: event fires, republisher does not duplicate.
+    const res1 = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
+        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-1" },
+      }),
+    );
+    expect(res1.status).toBe(200);
+    const reader1 = res1.body!.getReader();
+    await reader1.read();
+    expect(events).toEqual([{ kind: "event-stream-opened", origin: sseServer.origin }]);
+    expect(published).toEqual([sseServer.origin]);
+
+    // Client-initiated cancelRelay must NOT emit a false upstream "disconnected" event.
+    expect(relay.cancelRelay("home-sse-1")).toBe(true);
+    await reader1.cancel().catch(() => {});
+    await new Promise((r) => setTimeout(r, 30));
+    expect(events.filter((e) => e.kind === "disconnected")).toHaveLength(0);
+
+    // Second SSE opens cleanly; now the upstream Console drops the stream (simulating kill/restart).
+    const res2 = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
+        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-2" },
+      }),
+    );
+    expect(res2.status).toBe(200);
+    const reader2 = res2.body!.getReader();
+    await reader2.read();
+    expect(published).toEqual([sseServer.origin]);
+
+    for (const serverRes of [...activeResponses]) {
+      serverRes.end();
+    }
+    while (!(await reader2.read()).done) {
+      // drain until EOF
+    }
+    await vi.waitFor(() => {
+      expect(events.some((e) => e.kind === "disconnected")).toBe(true);
+      expect(reconciles).toBeGreaterThanOrEqual(1);
+    }, { timeout: 2_000 });
+
+    // Reopening SSE after upstream disconnect triggers idempotent publishShellHome!
+    const res3 = await appHandler(
+      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
+        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-3" },
+      }),
+    );
+    expect(res3.status).toBe(200);
+    const reader3 = res3.body!.getReader();
+    await reader3.read();
+    await vi.waitFor(() => {
+      expect(published).toEqual([sseServer.origin, sseServer.origin]);
+    }, { timeout: 2_000 });
+
+    relay.cancelRelay("home-sse-3");
+    await reader3.cancel().catch(() => {});
+  });
+});
+
+describe("legacy remote pairing cookie migration (Admiral 5 checkpoints)", () => {
+  it("migrates only known-hosts pairing cookie bound to its fingerprint, keeps legacy storage read-only, logs zero secrets, and joins without re-pairing", async () => {
+    const PAIR_SECRET = "legacy-pairing-secret-token-xyz987";
+    const SESSION_SECRET = "legacy-session-secret-must-not-migrate";
+    const SIBLING_SECRET = "sibling-port-secret-must-not-migrate";
+    const OTHER_SECRET = "other-cookie-must-not-migrate";
+
+    let receivedJoinCookieHeader: string | undefined;
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      if (req.url === "/api/v1/join" && req.method === "POST") {
+        receivedJoinCookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+        const expected = `${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}`;
+        if (receivedJoinCookieHeader === expected) {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=FRESH_SESSION_AFTER_MIGRATION; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "pairing_required" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const dir = makeTempDir();
+    const userDataDir = path.join(dir, "userData");
+    const statePath = path.join(userDataDir, "desktop-connections.json");
+    const cookiesPath = path.join(userDataDir, "desktop-relay-cookies.json");
+    const knownHostsPath = path.join(dir, "console", "remote", "known-hosts.json");
+    fs.mkdirSync(path.dirname(knownHostsPath), { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const mismatchedOrigin = "https://remote-mismatch.local:9443";
+    const knownHostsPayload = `${JSON.stringify({
+      version: 1,
+      hosts: [
+        {
+          id: "known-host-a",
+          label: "Remote A",
+          origin: remoteServer.origin,
+          hostname: "127.0.0.1",
+          port: remoteServer.port,
+          fingerprint: FP_A,
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+        {
+          id: "known-host-mismatch",
+          label: "Remote Mismatch",
+          origin: mismatchedOrigin,
+          hostname: "remote-mismatch.local",
+          port: 9443,
+          fingerprint: FP_A,
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+        {
+          id: "known-host-bad-fp",
+          label: "Bad Fingerprint",
+          origin: "https://remote-badfp.local:9444",
+          hostname: "remote-badfp.local",
+          port: 9444,
+          fingerprint: "not-a-valid-sha256",
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+      ],
+    }, null, 2)}\n`;
+    fs.writeFileSync(knownHostsPath, knownHostsPayload, "utf8");
+
+    const logs: string[] = [];
+    const safeStorageCalls: string[] = [];
+    const fakeSafeStorage: SafeStorageLike = {
+      isEncryptionAvailable: () => {
+        safeStorageCalls.push("isEncryptionAvailable");
+        return true;
+      },
+      encryptString: (plaintext) => {
+        safeStorageCalls.push("encryptString");
+        return Buffer.from(`enc:${plaintext}`, "utf8");
+      },
+      decryptString: (ciphertext) => {
+        safeStorageCalls.push("decryptString");
+        const text = ciphertext.toString("utf8");
+        if (!text.startsWith("enc:")) throw new Error("bad_ciphertext");
+        return text.slice(4);
+      },
+    };
+
+    const registry = createConnectionRegistry({
+      statePath,
+      cookiesPath,
+      knownHostsPath,
+      cookieCipher: createSafeStorageCookieCipher(fakeSafeStorage),
+      log: (m) => logs.push(m),
+    });
+    // Simulate that remote-mismatch.local was already re-paired in the new shell with FP_B.
+    registry.upsertRemote({
+      origin: mismatchedOrigin,
+      hostname: "remote-mismatch.local",
+      port: 9443,
+      fingerprint: FP_B,
+      label: "Remote Mismatch",
+      approved: true,
+    });
+
+    const futureEpochSec = Math.floor(Date.now() / 1000) + 86_400;
+    const pastEpochSec = Math.floor(Date.now() / 1000) - 60;
+    const legacyCookiesByOrigin = new Map<string, LegacyCookieLike[]>([
+      [
+        remoteServer.origin,
+        [
+          { name: `fleet_console_session_${remoteServer.port}`, value: SESSION_SECRET, secure: true, hostOnly: true, path: "/", domain: "127.0.0.1" },
+          { name: "fleet_console_pairing_65000", value: SIBLING_SECRET, secure: true, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+          { name: "other_app_cookie", value: OTHER_SECRET, secure: true, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+          // Invalid candidates with same name must be skipped in favor of the valid host-only Secure cookie.
+          { name: legacyPairingCookieName(remoteServer.port), value: "insecure-reject", secure: false, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+          { name: legacyPairingCookieName(remoteServer.port), value: "domain-wildcard-reject", secure: true, hostOnly: false, path: "/", domain: ".127.0.0.1", expirationDate: futureEpochSec },
+          { name: legacyPairingCookieName(remoteServer.port), value: "expired-reject", secure: true, hostOnly: true, path: "/", domain: "127.0.0.1", expirationDate: pastEpochSec },
+          { name: legacyPairingCookieName(remoteServer.port), value: PAIR_SECRET, secure: true, hostOnly: true, httpOnly: true, path: "/", domain: "127.0.0.1", expirationDate: futureEpochSec },
+        ],
+      ],
+      [
+        mismatchedOrigin,
+        [{ name: "fleet_console_pairing_9443", value: "mismatch-fp-secret", secure: true, hostOnly: true, path: "/", domain: "remote-mismatch.local", expirationDate: futureEpochSec }],
+      ],
+      [
+        "https://unlisted.local:7443",
+        [{ name: "fleet_console_pairing_7443", value: "unlisted-secret", secure: true, hostOnly: true, path: "/", domain: "unlisted.local", expirationDate: futureEpochSec }],
+      ],
+    ]);
+    const legacySnapshotBefore = JSON.stringify([...legacyCookiesByOrigin.entries()]);
+    const queriedOrigins: string[] = [];
+
+    const result = await migrateLegacyPairingCookies({
+      userDataDir,
+      knownHostsPath,
+      registry,
+      readLegacyCookies: async (origin) => {
+        queriedOrigins.push(origin);
+        return legacyCookiesByOrigin.get(origin) ?? [];
+      },
+      log: (m) => logs.push(m),
+    });
+
+    expect(result).toEqual({
+      status: "migrated",
+      inspectedHosts: 1,
+      migratedCount: 1,
+      migratedIds: ["known-host-a"],
+    });
+
+    // Checkpoint 1: ONLY known-host-a was queried; mismatched fingerprint, invalid fingerprint, and unlisted origin were never queried.
+    expect(queriedOrigins).toEqual([remoteServer.origin]);
+    const creds = registry.snapshotRequestCredentials("known-host-a");
+    expect(creds?.cookieHeader).toBe(`${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}`);
+    expect(registry.snapshotRequestCredentials("known-host-mismatch")?.cookieHeader).toBeNull();
+
+    // Direct defense-in-depth checks on importLegacyPairingCookie & selectLegacyPairingCookie.
+    expect(
+      await registry.importLegacyPairingCookie({
+        id: "known-host-mismatch",
+        expectedFingerprint: FP_A,
+        name: "fleet_console_pairing_9443",
+        value: "should-reject-fp",
+        expiresAtMs: null,
+      }),
+    ).toBe(false);
+    expect(
+      await registry.importLegacyPairingCookie({
+        id: "known-host-a",
+        expectedFingerprint: FP_A,
+        name: `fleet_console_session_${remoteServer.port}`,
+        value: SESSION_SECRET,
+        expiresAtMs: null,
+      }),
+    ).toBe(false);
+    expect(
+      selectLegacyPairingCookie(
+        [{ name: "fleet_console_pairing_8443", value: "bad-path", secure: true, hostOnly: true, path: "/sub", domain: "box.local" }],
+        { hostname: "box.local", port: 8443 },
+        Date.now(),
+      ),
+    ).toBeNull();
+
+    // Checkpoint 3: Legacy stores (known-hosts.json & legacy cookies) are completely unmodified.
+    expect(fs.readFileSync(knownHostsPath, "utf8")).toBe(knownHostsPayload);
+    expect(JSON.stringify([...legacyCookiesByOrigin.entries()])).toBe(legacySnapshotBefore);
+
+    // Checkpoint 4: Zero cookie values, origins, hostnames, or fingerprints in logs, marker file, or result.
+    const markerPath = path.join(userDataDir, "desktop-legacy-cookie-migration.json");
+    const markerText = fs.readFileSync(markerPath, "utf8");
+    const combinedAudit = `${logs.join("\n")}\n${markerText}\n${JSON.stringify(result)}`;
+    for (const secret of [
+      PAIR_SECRET,
+      SESSION_SECRET,
+      SIBLING_SECRET,
+      OTHER_SECRET,
+      remoteServer.origin,
+      mismatchedOrigin,
+      "remote-mismatch.local",
+      "unlisted.local",
+      FP_A,
+      FP_B,
+    ]) {
+      expect(combinedAudit).not.toContain(secret);
+    }
+    if (process.platform !== "win32") {
+      expect(fs.statSync(cookiesPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+      expect(fs.statSync(markerPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
+
+    // End-to-end join proof: migrated pairing cookie joins the pinned remote HTTPS server WITHOUT re-pairing.
+    const joinExec = createConnectionJoinExecutor({
+      registry,
+      confirmApproval: async () => false, // Must NOT prompt for approval/re-pairing!
+    });
+    expect(await joinExec.join("known-host-a", "open")).toEqual({ kind: "joined", access: "full" });
+    expect(receivedJoinCookieHeader).toBe(`${legacyPairingCookieName(remoteServer.port)}=${PAIR_SECRET}`);
+    expect(registry.snapshotRequestCredentials("known-host-a")?.cookieHeader).toContain("FRESH_SESSION_AFTER_MIGRATION");
+  });
+
+  it("runs only once and never revives a forgotten migrated server or its cookie on subsequent boots while leaving known-hosts.json intact", async () => {
+    const dir = makeTempDir();
+    const userDataDir = path.join(dir, "userData");
+    const statePath = path.join(userDataDir, "desktop-connections.json");
+    const cookiesPath = path.join(userDataDir, "desktop-relay-cookies.json");
+    const knownHostsPath = path.join(dir, "console", "remote", "known-hosts.json");
+    fs.mkdirSync(path.dirname(knownHostsPath), { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const remoteOrigin = "https://studio.example.local:8443";
+    const knownHostsContent = `${JSON.stringify({
+      version: 1,
+      hosts: [
+        {
+          id: "studio-1",
+          label: "Studio",
+          origin: remoteOrigin,
+          hostname: "studio.example.local",
+          port: 8443,
+          fingerprint: FP_A,
+          addedAt: 1_700_000_000_000,
+          lastOpenedAt: null,
+        },
+      ],
+    }, null, 2)}\n`;
+    fs.writeFileSync(knownHostsPath, knownHostsContent, "utf8");
+
+    const futureEpochSec = Math.floor(Date.now() / 1000) + 86_400;
+    let readCalls = 0;
+    const readLegacyCookies = async (): Promise<readonly LegacyCookieLike[]> => {
+      readCalls += 1;
+      return [{ name: "fleet_console_pairing_8443", value: "pair-once-token", secure: true, hostOnly: true, path: "/", domain: "studio.example.local", expirationDate: futureEpochSec }];
+    };
+
+    // Boot 1: migrates once and stores pairing cookie.
+    const reg1 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    const res1 = await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: reg1, readLegacyCookies });
+    expect(res1).toEqual({ status: "migrated", inspectedHosts: 1, migratedCount: 1, migratedIds: ["studio-1"] });
+    expect(readCalls).toBe(1);
+    expect(reg1.snapshotRequestCredentials("studio-1")?.cookieHeader).toBe("fleet_console_pairing_8443=pair-once-token");
+
+    // User forgets the server in the new shell.
+    expect(reg1.forget("studio-1").removed).toBe(true);
+    expect(reg1.get("studio-1")).toBeNull();
+    // Legacy known-hosts.json remains strictly untouched for rollback.
+    expect(fs.readFileSync(knownHostsPath, "utf8")).toBe(knownHostsContent);
+
+    // Boot 2: neither the forgotten server nor its legacy cookie revives, and readLegacyCookies is NOT called.
+    const reg2 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    expect(reg2.findByOrigin(remoteOrigin)).toBeNull();
+    expect(reg2.get("studio-1")).toBeNull();
+    const res2 = await migrateLegacyPairingCookies({ userDataDir, knownHostsPath, registry: reg2, readLegacyCookies });
+    expect(res2).toEqual({ status: "already_completed" });
+    expect(readCalls).toBe(1);
+
+    // If the user later deliberately re-adds the server in the new shell, it persists cleanly across Boot 3.
+    reg2.upsertRemote({
+      origin: remoteOrigin,
+      hostname: "studio.example.local",
+      port: 8443,
+      fingerprint: FP_B,
+      label: "Studio Re-Added",
+      approved: true,
+    });
+    const reg3 = createConnectionRegistry({ statePath, cookiesPath, knownHostsPath });
+    const reloaded = reg3.findByOrigin(remoteOrigin);
+    expect(reloaded).not.toBeNull();
+    expect(reloaded?.fingerprint).toBe(FP_B);
+    expect(reloaded?.label).toBe("Studio Re-Added");
+  });
+
+  it("stamps completed on 0 remotes (0 legacy reads on next boot), counts known-hosts parse errors and strict cookie persist failures toward 3-attempt abandon without leaking secrets", async () => {
+    const dir = makeTempDir();
+
+    let safeStorageCalls = 0;
+    const spySafeStorage: SafeStorageLike = {
+      isEncryptionAvailable: () => { safeStorageCalls += 1; return true; },
+      encryptString: (s) => { safeStorageCalls += 1; return Buffer.from(s, "utf8"); },
+      decryptString: (b) => { safeStorageCalls += 1; return b.toString("utf8"); },
+    };
+    let legacyReadCalls = 0;
+    const spyReadLegacy = async (): Promise<readonly LegacyCookieLike[]> => {
+      legacyReadCalls += 1;
+      return [];
+    };
+
+    // (c-1) Absent known-hosts.json (0 remotes) -> stamps completed marker (0600), 0 legacy reads, 0 safeStorage;
+    // even after a remote is later added in the new shell, next boot returns already_completed with 0 readLegacyCookies calls.
+    const userDataAbsent = path.join(dir, "ud-absent");
+    const absentKnownHosts = path.join(dir, "console-absent", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataAbsent, { recursive: true });
+    const regAbsent = createConnectionRegistry({
+      statePath: path.join(userDataAbsent, "desktop-connections.json"),
+      cookiesPath: path.join(userDataAbsent, "desktop-relay-cookies.json"),
+      knownHostsPath: absentKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    expect(
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataAbsent,
+        knownHostsPath: absentKnownHosts,
+        registry: regAbsent,
+        readLegacyCookies: spyReadLegacy,
+      }),
+    ).toEqual({ status: "no_known_hosts" });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+    const absentMarkerPath = path.join(userDataAbsent, "desktop-legacy-cookie-migration.json");
+    expect(JSON.parse(fs.readFileSync(absentMarkerPath, "utf8")).status).toBe("completed");
+    if (process.platform !== "win32") {
+      expect(fs.statSync(absentMarkerPath).mode & 0o777).toBe(COOKIE_FILE_MODE);
+    }
+
+    // Next boot after user adds a remote in the new shell -> already_completed, readLegacyCookies still 0.
+    fs.mkdirSync(path.dirname(absentKnownHosts), { recursive: true });
+    fs.writeFileSync(absentKnownHosts, JSON.stringify({
+      version: 1,
+      hosts: [{ id: "new-remote", label: "New", origin: "https://new-remote.local:8443", hostname: "new-remote.local", port: 8443, fingerprint: FP_A }],
+    }), "utf8");
+    const regAbsentBoot2 = createConnectionRegistry({
+      statePath: path.join(userDataAbsent, "desktop-connections.json"),
+      cookiesPath: path.join(userDataAbsent, "desktop-relay-cookies.json"),
+      knownHostsPath: absentKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    expect(
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataAbsent,
+        knownHostsPath: absentKnownHosts,
+        registry: regAbsentBoot2,
+        readLegacyCookies: spyReadLegacy,
+      }),
+    ).toEqual({ status: "already_completed" });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+
+    // (c-2) Valid known-hosts.json with 0 valid remotes -> stamps completed, 0 legacy reads, 0 safeStorage;
+    // next boot returns already_completed with 0 legacy reads.
+    const userDataEmpty = path.join(dir, "ud-empty");
+    const emptyKnownHosts = path.join(dir, "console-empty", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataEmpty, { recursive: true });
+    fs.mkdirSync(path.dirname(emptyKnownHosts), { recursive: true });
+    fs.writeFileSync(emptyKnownHosts, JSON.stringify({
+      version: 1,
+      hosts: [
+        { id: "loopback", label: "Local", origin: "http://127.0.0.1:4173", hostname: "127.0.0.1", port: 4173, fingerprint: FP_A },
+        { id: "nofp", label: "NoFP", origin: "https://nofp.local:8443", hostname: "nofp.local", port: 8443, fingerprint: "" },
+      ],
+    }), "utf8");
+    const regInvalid = createConnectionRegistry({
+      statePath: path.join(userDataEmpty, "desktop-connections.json"),
+      cookiesPath: path.join(userDataEmpty, "desktop-relay-cookies.json"),
+      knownHostsPath: emptyKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    expect(
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataEmpty,
+        knownHostsPath: emptyKnownHosts,
+        registry: regInvalid,
+        readLegacyCookies: spyReadLegacy,
+      }),
+    ).toEqual({ status: "no_known_hosts" });
+    expect(JSON.parse(fs.readFileSync(path.join(userDataEmpty, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("completed");
+    expect(
+      await migrateLegacyPairingCookies({
+        userDataDir: userDataEmpty,
+        knownHostsPath: emptyKnownHosts,
+        registry: regInvalid,
+        readLegacyCookies: spyReadLegacy,
+      }),
+    ).toEqual({ status: "already_completed" });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+
+    // (c-3) Corrupted/unparseable known-hosts.json is counted as a failure attempt (NOT no_known_hosts/completed),
+    // abandons after 3 consecutive failures, and never touches readLegacyCookies or safeStorage.
+    const userDataCorrupt = path.join(dir, "ud-corrupt");
+    const corruptKnownHosts = path.join(dir, "console-corrupt", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataCorrupt, { recursive: true });
+    fs.mkdirSync(path.dirname(corruptKnownHosts), { recursive: true });
+    fs.writeFileSync(corruptKnownHosts, "{not-valid-json", "utf8");
+    const regCorrupt = createConnectionRegistry({
+      statePath: path.join(userDataCorrupt, "desktop-connections.json"),
+      cookiesPath: path.join(userDataCorrupt, "desktop-relay-cookies.json"),
+      knownHostsPath: corruptKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(spySafeStorage),
+    });
+    const corruptLogs: string[] = [];
+    expect(
+      (await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) })).status,
+    ).toBe("failed");
+    expect(JSON.parse(fs.readFileSync(path.join(userDataCorrupt, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("failed");
+    expect(
+      (await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) })).status,
+    ).toBe("failed");
+    expect(
+      await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) }),
+    ).toEqual({ status: "abandoned", attempts: 3 });
+    expect(
+      await migrateLegacyPairingCookies({ userDataDir: userDataCorrupt, knownHostsPath: corruptKnownHosts, registry: regCorrupt, readLegacyCookies: spyReadLegacy, log: (m) => corruptLogs.push(m) }),
+    ).toEqual({ status: "abandoned", attempts: 3 });
+    expect(legacyReadCalls).toBe(0);
+    expect(safeStorageCalls).toBe(0);
+    expect(corruptLogs.join("\n")).not.toContain("{not-valid-json");
+
+    // (a) Strict cookie persistence: if saving desktop-relay-cookies.json fails, importLegacyPairingCookie rolls back
+    // memory & throws; migrateLegacyPairingCookies counts failedHosts (NOT completed!), retries on next boot,
+    // and abandons after 3 consecutive failures without leaking raw secrets.
+    const userDataPersistFail = path.join(dir, "ud-persist-fail");
+    const persistKnownHosts = path.join(dir, "console-persist", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataPersistFail, { recursive: true });
+    fs.mkdirSync(path.dirname(persistKnownHosts), { recursive: true });
+    fs.writeFileSync(persistKnownHosts, JSON.stringify({
+      version: 1,
+      hosts: [
+        { id: "persist-host", label: "Persist", origin: "https://persist.local:8443", hostname: "persist.local", port: 8443, fingerprint: FP_A },
+      ],
+    }), "utf8");
+    const futureEpochSec = Math.floor(Date.now() / 1000) + 86_400;
+    const PERSIST_SECRET = "STRICT_PERSIST_SECRET_99";
+    let failEncrypt = true;
+    const flakyCipher: SafeStorageLike = {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => {
+        if (failEncrypt) throw new Error(`DISK_OR_KEYCHAIN_ERR:${s}`);
+        return Buffer.from(s, "utf8");
+      },
+      decryptString: (b) => b.toString("utf8"),
+    };
+    const persistLogs: string[] = [];
+    const regPersistFail = createConnectionRegistry({
+      statePath: path.join(userDataPersistFail, "desktop-connections.json"),
+      cookiesPath: path.join(userDataPersistFail, "desktop-relay-cookies.json"),
+      knownHostsPath: persistKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(flakyCipher),
+      log: (m) => persistLogs.push(m),
+    });
+    const readPersistCookie = async (): Promise<readonly LegacyCookieLike[]> => [
+      { name: "fleet_console_pairing_8443", value: PERSIST_SECRET, secure: true, hostOnly: true, path: "/", domain: "persist.local", expirationDate: futureEpochSec },
+    ];
+    const p1 = await migrateLegacyPairingCookies({
+      userDataDir: userDataPersistFail,
+      knownHostsPath: persistKnownHosts,
+      registry: regPersistFail,
+      readLegacyCookies: readPersistCookie,
+      log: (m) => persistLogs.push(m),
+    });
+    expect(p1).toEqual({ status: "failed", attempts: 1, failedHosts: 1, migratedCount: 0, migratedIds: [] });
+    // Cookie was rolled back in memory and marker is failed (NOT completed).
+    expect(regPersistFail.snapshotRequestCredentials("persist-host")?.cookieHeader).toBeNull();
+    expect(JSON.parse(fs.readFileSync(path.join(userDataPersistFail, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("failed");
+    expect(persistLogs.join("\n")).not.toContain(PERSIST_SECRET);
+    expect(persistLogs.join("\n")).not.toContain("DISK_OR_KEYCHAIN_ERR");
+
+    // Attempt 2 recovers when persistence succeeds -> cookie persisted and marker stamped completed.
+    failEncrypt = false;
+    const p2 = await migrateLegacyPairingCookies({
+      userDataDir: userDataPersistFail,
+      knownHostsPath: persistKnownHosts,
+      registry: regPersistFail,
+      readLegacyCookies: readPersistCookie,
+      log: (m) => persistLogs.push(m),
+    });
+    expect(p2).toEqual({ status: "migrated", inspectedHosts: 1, migratedCount: 1, migratedIds: ["persist-host"] });
+    expect(regPersistFail.snapshotRequestCredentials("persist-host")?.cookieHeader).toBe(`fleet_console_pairing_8443=${PERSIST_SECRET}`);
+    expect(JSON.parse(fs.readFileSync(path.join(userDataPersistFail, "desktop-legacy-cookie-migration.json"), "utf8")).status).toBe("completed");
+
+    // 3 consecutive persist failures -> abandoned on 3rd boot.
+    const userDataPersistAbandon = path.join(dir, "ud-persist-abandon");
+    fs.mkdirSync(userDataPersistAbandon, { recursive: true });
+    failEncrypt = true;
+    const regPersistAbandon = createConnectionRegistry({
+      statePath: path.join(userDataPersistAbandon, "desktop-connections.json"),
+      cookiesPath: path.join(userDataPersistAbandon, "desktop-relay-cookies.json"),
+      knownHostsPath: persistKnownHosts,
+      cookieCipher: createSafeStorageCookieCipher(flakyCipher),
+    });
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataPersistAbandon, knownHostsPath: persistKnownHosts, registry: regPersistAbandon, readLegacyCookies: readPersistCookie })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataPersistAbandon, knownHostsPath: persistKnownHosts, registry: regPersistAbandon, readLegacyCookies: readPersistCookie })).status).toBe("failed");
+    expect(await migrateLegacyPairingCookies({ userDataDir: userDataPersistAbandon, knownHostsPath: persistKnownHosts, registry: regPersistAbandon, readLegacyCookies: readPersistCookie })).toEqual({ status: "abandoned", attempts: 3 });
+
+    // Read failure redaction + abandon after 3 consecutive read failures.
+    const userDataReadFail = path.join(dir, "ud-read-fail");
+    const readFailKnownHosts = path.join(dir, "console-read-fail", "remote", "known-hosts.json");
+    fs.mkdirSync(userDataReadFail, { recursive: true });
+    fs.mkdirSync(path.dirname(readFailKnownHosts), { recursive: true });
+    fs.writeFileSync(readFailKnownHosts, JSON.stringify({
+      version: 1,
+      hosts: [
+        { id: "err-host", label: "Err", origin: "https://err.local:8443", hostname: "err.local", port: 8443, fingerprint: FP_A },
+      ],
+    }), "utf8");
+    const regErr = createConnectionRegistry({
+      statePath: path.join(userDataReadFail, "desktop-connections.json"),
+      cookiesPath: path.join(userDataReadFail, "desktop-relay-cookies.json"),
+      knownHostsPath: readFailKnownHosts,
+    });
+    const logs: string[] = [];
+    let failCalls = 0;
+    const failingRead = async (): Promise<readonly LegacyCookieLike[]> => {
+      failCalls += 1;
+      throw new Error("OSCrypt failed with RAW_SECRET_IN_ERROR_42");
+    };
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("failed");
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
+    expect(failCalls).toBe(3);
+
+    // 4th boot skips immediately without calling readLegacyCookies again.
+    expect((await migrateLegacyPairingCookies({ userDataDir: userDataReadFail, knownHostsPath: readFailKnownHosts, registry: regErr, readLegacyCookies: failingRead, log: (m) => logs.push(m) })).status).toBe("abandoned");
+    expect(failCalls).toBe(3);
+    expect(logs.join("\n")).not.toContain("RAW_SECRET_IN_ERROR_42");
+    expect(logs.join("\n")).not.toContain("err.local");
+  });
+});
+
+describe("remote shell capability publisher (PUT /api/v1/desktop/shell over relay)", () => {
+  it("publishes capabilities with exact Origin, Electron UA, and zero lock token on add/join/rejoin/reopen, stops on close, and clears on forget", async () => {
+    const HOME_ORIGIN = "http://127.0.0.1:4173";
+    const APP_VERSION = "0.50.0-test";
+    const PAIRING_SECRET = "pair-secret-remote-cap-999";
+    let sessionSeq = 0;
+
+    interface ObservedShellPut {
+      readonly origin: string | undefined;
+      readonly userAgent: string | undefined;
+      readonly cookie: string | undefined;
+      readonly authorization: string | undefined;
+      readonly ownerHeader: string | undefined;
+      readonly body: Record<string, unknown>;
+    }
+    const shellPuts: ObservedShellPut[] = [];
+    const desktopShellsBySession = new Map<string, Record<string, unknown>>();
+
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8");
+        if (req.url === "/api/v1/join" && req.method === "POST") {
+          sessionSeq += 1;
+          const handle = `SES_HANDLE_${sessionSeq}`;
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=${handle}; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `fleet_console_pairing_${remoteServer.port}=${PAIRING_SECRET}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+
+        if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+          const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : undefined;
+          const match = cookieHeader?.match(new RegExp(`fleet_console_session_${remoteServer.port}=([^;]+)`, "u"));
+          const sessionHandle = match?.[1] ?? null;
+          if (!sessionHandle || req.headers.origin !== remoteServer.origin) {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "unauthorized" }));
+            return;
+          }
+          const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+          shellPuts.push({
+            origin: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
+            userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : undefined,
+            cookie: cookieHeader,
+            authorization: typeof req.headers.authorization === "string" ? req.headers.authorization : undefined,
+            ownerHeader: typeof req.headers[DESKTOP_BROWSER_OWNER_HEADER] === "string"
+              ? req.headers[DESKTOP_BROWSER_OWNER_HEADER]
+              : undefined,
+            body: parsed,
+          });
+          if (parsed.homeOrigin === null) {
+            desktopShellsBySession.delete(sessionHandle);
+          } else {
+            desktopShellsBySession.set(sessionHandle, parsed);
+          }
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    const dir = makeTempDir();
+    const logs: string[] = [];
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "connections.json"),
+      cookiesPath: path.join(dir, "cookies.json"),
+    });
+    const relayUserAgent = "FleetDesktop Electron/43.1.0";
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: relayUserAgent,
+    });
+    const publisher = createRemoteShellPublisher({
+      registry,
+      relayHandler: relay.handler,
+      getHomeOrigin: () => HOME_ORIGIN,
+      appVersion: APP_VERSION,
+      capabilities: DESKTOP_SHELL_CAPABILITIES,
+      userAgent: relayUserAgent,
+      log: (msg) => logs.push(msg),
+    });
+    const joinExecutor = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmIdentity: async () => {},
+      confirmApproval: async () => true,
+      onJoined: async (id, reason) => {
+        await publisher.onJoined(id, reason);
+      },
+      onBeforeForget: (connection, cookieHeader) => {
+        publisher.clearOnForget(
+          connection.id,
+          connection.origin && connection.fingerprint
+            ? {
+              origin: connection.origin,
+              fingerprint: connection.fingerprint,
+              closed: connection.closed,
+              cookieHeader,
+            }
+            : null,
+        );
+      },
+      onConnectionTeardown: (id) => {
+        publisher.stopConnection(id);
+      },
+    });
+
+    try {
+      // 1) Initial pairing (add) publishes capabilities to session handle SES_HANDLE_1.
+      const link = encodeAccessLink({
+        endpoint: remoteServer.origin,
+        token: VALID_GRANT_TOKEN,
+        fingerprint: FP_A,
+        label: "Remote Cap Host",
+      });
+      const added = await joinExecutor.add(link);
+      expect(added.ok).toBe(true);
+      if (!added.ok) return;
+      const connId = added.id;
+
+      expect(shellPuts).toHaveLength(1);
+      expect(desktopShellsBySession.get("SES_HANDLE_1")).toEqual({
+        homeOrigin: HOME_ORIGIN,
+        version: APP_VERSION,
+        capabilities: DESKTOP_SHELL_CAPABILITIES,
+      });
+
+      // 2) First open join -> new session handle SES_HANDLE_2 MUST be published.
+      expect(await joinExecutor.join(connId, "open")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(2);
+      expect(desktopShellsBySession.get("SES_HANDLE_2")?.capabilities).toContain("browser-remote-control");
+
+      // 3) Session recovery re-join ("session-lost") -> new session handle SES_HANDLE_3 MUST be published.
+      expect(await joinExecutor.join(connId, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(3);
+      expect(desktopShellsBySession.get("SES_HANDLE_3")?.capabilities).toContain("browser-remote-control");
+
+      // 4) Closing the connection stops all publishing; closed connections NEVER receive PUT.
+      joinExecutor.setClosed(connId, true);
+      expect(await publisher.onJoined(connId, "open")).toBe("stopped");
+      publisher.onHomeOriginChanged("http://127.0.0.1:4999");
+      await publisher.whenIdle();
+      expect(shellPuts).toHaveLength(3);
+
+      // 5) Reopening ("reopen") -> new session handle SES_HANDLE_4 MUST be published.
+      expect(await joinExecutor.join(connId, "reopen")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(4);
+      expect(desktopShellsBySession.get("SES_HANDLE_4")?.capabilities).toContain("browser-remote-control");
+
+      // Verify exact Origin, Electron UA, cookies, and ZERO lock tokens / owner headers on all 4 publishes.
+      for (let i = 0; i < 4; i += 1) {
+        const put = shellPuts[i]!;
+        expect(put.origin).toBe(remoteServer.origin);
+        expect(put.userAgent).toBe(relayUserAgent);
+        expect(put.userAgent).toMatch(/\bElectron\//u);
+        expect(put.cookie).toContain(`fleet_console_session_${remoteServer.port}=SES_HANDLE_${i + 1}`);
+        expect(put.authorization).toBeUndefined();
+        expect(put.ownerHeader).toBeUndefined();
+      }
+
+      // 6) Forgetting an open connection sends non-blocking best-effort { homeOrigin: null } to clear remote shell.
+      await joinExecutor.forget(connId);
+      await vi.waitFor(() => {
+        expect(shellPuts).toHaveLength(5);
+      }, { timeout: 2_000 });
+      expect(shellPuts[4]).toMatchObject({
+        origin: remoteServer.origin,
+        userAgent: relayUserAgent,
+        authorization: undefined,
+        ownerHeader: undefined,
+        body: { homeOrigin: null },
+      });
+      expect(desktopShellsBySession.has("SES_HANDLE_4")).toBe(false);
+
+      // 7) Log redaction: never log sent values, cookies, origins, or raw errors.
+      const combinedLogs = logs.join("\n");
+      expect(combinedLogs).not.toContain(HOME_ORIGIN);
+      expect(combinedLogs).not.toContain(remoteServer.origin);
+      expect(combinedLogs).not.toContain(APP_VERSION);
+      expect(combinedLogs).not.toContain("browser-remote-control");
+      expect(combinedLogs).not.toContain(PAIRING_SECRET);
+      expect(combinedLogs).not.toContain("SES_HANDLE_");
+    } finally {
+      publisher.dispose();
+      relay.dispose();
+    }
+  });
+
+  it("falls back on 400 without capabilities (even if 400 sets a cookie), treats 401/403 as terminal per joinEpoch, and deduplicates backoff logs until closed", async () => {
+    const HOME_ORIGIN = "http://127.0.0.1:4174";
+    const APP_VERSION = "0.50.0-fallback";
+    type ServerMode = "legacy-no-caps" | "legacy-home-only" | "unauthorized-401" | "forbidden-403" | "accept-204" | "server-503";
+    let mode: ServerMode = "legacy-no-caps";
+    const receivedBodies: Record<string, unknown>[] = [];
+    let sessionSeq = 0;
+
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8");
+        if (req.url === "/api/v1/join" && req.method === "POST") {
+          sessionSeq += 1;
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=FB_SES_${sessionSeq}; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `fleet_console_pairing_${remoteServer.port}=FB_PAIR; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+
+        if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+          const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+          receivedBodies.push(parsed);
+          if (mode === "legacy-no-caps") {
+            if ("capabilities" in parsed) {
+              // Simulate a legacy Console returning 400 AND rotating a cookie header simultaneously.
+              res.writeHead(400, {
+                "Content-Type": "application/json",
+                "Set-Cookie": `fleet_console_session_${remoteServer.port}=FB_SES_${sessionSeq}_ROT; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              });
+              res.end(JSON.stringify({ error: "invalid_desktop_shell" }));
+              return;
+            }
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          if (mode === "legacy-home-only") {
+            if ("capabilities" in parsed || "version" in parsed) {
+              res.writeHead(400, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: "invalid_desktop_shell" }));
+              return;
+            }
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          if (mode === "unauthorized-401") {
+            res.writeHead(401, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "SECRET_RAW_401_BODY" }));
+            return;
+          }
+          if (mode === "forbidden-403") {
+            res.writeHead(403, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "monitoring_read_only", detail: "SECRET_RAW_403_BODY" }));
+            return;
+          }
+          if (mode === "accept-204") {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "SECRET_RAW_503_BODY" }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    const dir = makeTempDir();
+    const logs: string[] = [];
+    const scheduled: Array<{ readonly delayMs: number; readonly fn: () => void; cancelled: boolean }> = [];
+    let fakeNow = 1_000;
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "connections.json"),
+      cookiesPath: path.join(dir, "cookies.json"),
+    });
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/43.1.0",
+    });
+    const publisher = createRemoteShellPublisher({
+      registry,
+      relayHandler: relay.handler,
+      getHomeOrigin: () => HOME_ORIGIN,
+      appVersion: APP_VERSION,
+      capabilities: DESKTOP_SHELL_CAPABILITIES,
+      publishTimeoutMs: 0,
+      failureBackoffBaseMs: 30_000,
+      failureBackoffMaxMs: 300_000,
+      now: () => fakeNow,
+      setTimeout: ((fn: () => void, delayMs = 0) => {
+        const entry = { delayMs, fn, cancelled: false };
+        scheduled.push(entry);
+        return entry as unknown as ReturnType<typeof setTimeout>;
+      }) as typeof globalThis.setTimeout,
+      clearTimeout: ((handle: ReturnType<typeof setTimeout>) => {
+        const entry = handle as unknown as { cancelled?: boolean } | null;
+        if (entry) entry.cancelled = true;
+      }) as typeof globalThis.clearTimeout,
+      log: (msg) => logs.push(msg),
+    });
+    const joinExecutor = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmIdentity: async () => {},
+      confirmApproval: async () => true,
+      joinBudget: { capacity: 10, refillPerSecond: 10 },
+      onJoined: async (id, reason) => {
+        await publisher.onJoined(id, reason);
+      },
+      onConnectionTeardown: (id) => {
+        publisher.stopConnection(id);
+      },
+    });
+
+    try {
+      const { connection } = registry.upsertRemote({
+        origin: remoteServer.origin,
+        hostname: "127.0.0.1",
+        port: remoteServer.port,
+        fingerprint: FP_A,
+        label: "Legacy Remote",
+      });
+      await registry.seedCookiesIfEmpty(connection.id, [
+        { name: `fleet_console_pairing_${remoteServer.port}`, value: "FB_PAIR" },
+      ]);
+
+      // 1) 400 on capabilities -> retries with { homeOrigin, version } and succeeds.
+      expect(await joinExecutor.join(connection.id, "open")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toEqual([
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION, capabilities: DESKTOP_SHELL_CAPABILITIES },
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION },
+      ]);
+
+      // 2) 400 on capabilities AND version -> falls back to { homeOrigin }.
+      receivedBodies.length = 0;
+      mode = "legacy-home-only";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toEqual([
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION, capabilities: DESKTOP_SHELL_CAPABILITIES },
+        { homeOrigin: HOME_ORIGIN, version: APP_VERSION },
+        { homeOrigin: HOME_ORIGIN },
+      ]);
+
+      // 3) 401 is NOT an error: join succeeds, no backoff retry timer scheduled, raw error omitted from logs.
+      receivedBodies.length = 0;
+      mode = "unauthorized-401";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toHaveLength(1);
+      expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(0);
+
+      // 3b) 403 (e.g. monitoring_read_only) is terminal for this joinEpoch: 0 retries, 1 log, no retry on homeOrigin change,
+      //     and publishes again once a subsequent join starts a new joinEpoch.
+      receivedBodies.length = 0;
+      logs.length = 0;
+      mode = "forbidden-403";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toHaveLength(1);
+      expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(0);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain("outcome=forbidden");
+      expect(logs[0]).not.toContain("SECRET_RAW_403_BODY");
+      publisher.onHomeOriginChanged("http://127.0.0.1:4190");
+      await publisher.whenIdle(connection.id);
+      expect(receivedBodies).toHaveLength(1);
+      expect(scheduled.filter((s) => !s.cancelled)).toHaveLength(0);
+
+      // New join epoch retries publishing and succeeds when server accepts 204.
+      mode = "accept-204";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(receivedBodies).toHaveLength(2);
+
+      // 4) 503 failure -> schedules 30s backoff, logs once; retry fails with 60s backoff and does NOT duplicate log.
+      receivedBodies.length = 0;
+      logs.length = 0;
+      mode = "server-503";
+      expect(await joinExecutor.join(connection.id, "session-lost")).toEqual({ kind: "joined", access: "full" });
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain("outcome=rejected");
+      expect(logs[0]).toContain("retryAfterMs=30000");
+      expect(scheduled).toHaveLength(1);
+      expect(scheduled[0]!.delayMs).toBe(30_000);
+
+      // Fire first backoff retry -> still 503 -> doubles backoff to 60s, still only 1 failure log line.
+      fakeNow += 30_000;
+      scheduled[0]!.fn();
+      await publisher.whenIdle(connection.id);
+      expect(receivedBodies).toHaveLength(2);
+      expect(logs).toHaveLength(1);
+      expect(scheduled).toHaveLength(2);
+      expect(scheduled[1]!.delayMs).toBe(60_000);
+
+      // Closing the connection cancels the pending 60s retry timer immediately.
+      joinExecutor.setClosed(connection.id, true);
+      expect(scheduled[1]!.cancelled).toBe(true);
+      expect(logs.join("\n")).not.toContain("SECRET_RAW_401_BODY");
+      expect(logs.join("\n")).not.toContain("SECRET_RAW_503_BODY");
+      expect(logs.join("\n")).not.toContain(HOME_ORIGIN);
+    } finally {
+      publisher.dispose();
+      relay.dispose();
+    }
+  });
+
+  it("defers publishing until homeOrigin is ready and keeps forget non-blocking even when remote hangs", async () => {
+    let homeOrigin: string | null = null;
+    const shellPuts: Record<string, unknown>[] = [];
+    let hangNullPublish = false;
+    const hungResponses: http.ServerResponse[] = [];
+
+    const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8");
+        if (req.url === "/api/v1/join" && req.method === "POST") {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": [
+              `fleet_console_session_${remoteServer.port}=DEFER_SES_1; HttpOnly; Secure; SameSite=Strict; Path=/`,
+              `fleet_console_pairing_${remoteServer.port}=DEFER_PAIR; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`,
+            ],
+          });
+          res.end(JSON.stringify({ access: "full" }));
+          return;
+        }
+        if (req.url === DESKTOP_SHELL_PATH && req.method === "PUT") {
+          const parsed = JSON.parse(rawBody) as Record<string, unknown>;
+          shellPuts.push(parsed);
+          if (parsed.homeOrigin === null && hangNullPublish) {
+            hungResponses.push(res);
+            return;
+          }
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    const dir = makeTempDir();
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "connections.json"),
+      cookiesPath: path.join(dir, "cookies.json"),
+    });
+    const relay = createConnectionRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/43.1.0",
+    });
+    const publisher = createRemoteShellPublisher({
+      registry,
+      relayHandler: relay.handler,
+      getHomeOrigin: () => homeOrigin,
+      appVersion: "0.50.0",
+      userAgent: "FleetDesktop Electron/43.1.0",
+      clearTimeoutMs: 5_000,
+    });
+    const joinExecutor = createConnectionJoinExecutor({
+      registry,
+      relay,
+      confirmIdentity: async () => {},
+      confirmApproval: async () => true,
+      onJoined: async (id, reason) => {
+        await publisher.onJoined(id, reason);
+      },
+      onBeforeForget: (connection, cookieHeader) => {
+        publisher.clearOnForget(
+          connection.id,
+          connection.origin && connection.fingerprint
+            ? {
+              origin: connection.origin,
+              fingerprint: connection.fingerprint,
+              closed: connection.closed,
+              cookieHeader,
+            }
+            : null,
+        );
+      },
+      onConnectionTeardown: (id) => {
+        publisher.stopConnection(id);
+      },
+    });
+
+    try {
+      const { connection } = registry.upsertRemote({
+        origin: remoteServer.origin,
+        hostname: "127.0.0.1",
+        port: remoteServer.port,
+        fingerprint: FP_A,
+        label: "Deferred Remote",
+      });
+      await registry.seedCookiesIfEmpty(connection.id, [
+        { name: `fleet_console_pairing_${remoteServer.port}`, value: "DEFER_PAIR" },
+      ]);
+
+      // Join while homeOrigin is still null -> sends 0 PUTs (never publishes null homeOrigin on join).
+      expect(await joinExecutor.join(connection.id, "open")).toEqual({ kind: "joined", access: "full" });
+      expect(shellPuts).toHaveLength(0);
+
+      // Once homeOrigin becomes known, publisher immediately sends capabilities.
+      homeOrigin = "http://127.0.0.1:4199";
+      publisher.onHomeOriginChanged(homeOrigin);
+      await publisher.whenIdle(connection.id);
+      expect(shellPuts).toEqual([
+        { homeOrigin: "http://127.0.0.1:4199", version: "0.50.0", capabilities: DESKTOP_SHELL_CAPABILITIES },
+      ]);
+
+      // Forget returns immediately even if remote hangs on the best-effort { homeOrigin: null } PUT.
+      hangNullPublish = true;
+      const t0 = Date.now();
+      await joinExecutor.forget(connection.id);
+      expect(Date.now() - t0).toBeLessThan(1_000);
+      expect(registry.get(connection.id)).toBeNull();
+    } finally {
+      publisher.dispose();
+      relay.dispose();
+      for (const r of hungResponses) {
+        if (!r.writableEnded) r.destroy();
+      }
+    }
   });
 });

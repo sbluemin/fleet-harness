@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 
 import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
 
-import { CONNECTION_ID_PATTERN } from "../bridge/index.js";
+import { CONNECTION_ID_PATTERN, parsePopupSlotUrl } from "../bridge/index.js";
 
 /**
  * Desktop이 소유한 화면 번들의 사용자 지정 앱 스킴(`fleet-desktop://app`).
@@ -60,17 +60,22 @@ const CONNECT_SRC_SOURCES = ["'self'", ...PUBLIC_READ_ADDRESSES].join(" ");
  * `runtime/fleet-core/core/host/transport/http-infra.ts`의 `CONSOLE_SECURITY_HEADERS`에 맞추되,
  * Desktop에서는 소켓을 메인이 중계하므로 `ws:`·`wss:`를 열지 않고 `img.shields.io`도 열지 않는다.
  * 바깥 `connect-src` 항목은 계약 7절의 `PUBLIC_READ_ADDRESSES`에서만 가져온다(항목 추가는 계약 개정).
+ *
+ * `script-src`·`worker-src`·`style-src`·`font-src`는 앱 자산 경로(`/assets/`, `/theme-boot.js`,
+ * `/popup.css`)로 좁혀 같은 출처의 `/s/<connectionId>/…`·`/chrome-frames/…` 응답이 스크립트·워커·
+ * 스타일·글꼴로 실행되지 못하게 막는다. 정적 자산 경로는 3xx 리다이렉트를 절대 내지 않으므로
+ * CSP3 리다이렉트 뒤 경로 무시 규칙으로 우회할 수 없다.
  */
 export const DESKTOP_APP_CSP = [
   "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
+  `script-src ${DESKTOP_APP_ORIGIN}/assets/ ${DESKTOP_APP_ORIGIN}/theme-boot.js`,
+  `style-src ${DESKTOP_APP_ORIGIN}/assets/ ${DESKTOP_APP_ORIGIN}/popup.css 'unsafe-inline'`,
   "img-src 'self' data: blob:",
-  "font-src 'self' data:",
+  `font-src ${DESKTOP_APP_ORIGIN}/assets/ data:`,
   `connect-src ${CONNECT_SRC_SOURCES}`,
   "object-src 'none'",
   "frame-src 'none'",
-  "worker-src 'self' blob:",
+  `worker-src ${DESKTOP_APP_ORIGIN}/assets/ blob:`,
   "base-uri 'none'",
   "form-action 'none'",
 ].join("; ");
@@ -135,10 +140,162 @@ export function isDesktopAppOrigin(value: string): boolean {
   }
 }
 
-/** 화면 문서 항해 울타리: `fleet-desktop://app` 안으로만 허용한다. */
-export function isAllowedDesktopScreenUrl(url: string): boolean {
-  return isDesktopAppOrigin(url);
+/** 주 화면 문서의 허용 SPA 라우트 접두(`runtime/fleet-screen/core/client/src/app/app.tsx` `SCREEN_ROUTE_PATHS`). */
+export const ALLOWED_MAIN_SCREEN_SPA_ROUTES = ["/objectives", "/settings"] as const;
+
+/**
+ * `fleet-desktop://app` URL에서 WHATWG URL 정규화 전 원문 경로를 검증해
+ * 탐색 우회(`.·..`, 인코딩된 `/`·`\`, 제어문자·NUL, 이중 인코딩, 중간 `//`)를 거른 뒤
+ * 정규화된 pathname을 돌려준다.
+ */
+function parseSafeDesktopAppPathname(url: string): string | null {
+  if (!isDesktopAppOrigin(url)) return null;
+  const qIndex = url.indexOf("?");
+  const hIndex = url.indexOf("#");
+  const pathEnd = qIndex >= 0 && hIndex >= 0
+    ? Math.min(qIndex, hIndex)
+    : qIndex >= 0
+      ? qIndex
+      : hIndex >= 0
+        ? hIndex
+        : url.length;
+  const beforeQuery = url.slice(0, pathEnd);
+  if (beforeQuery.includes("\\") || CONTROL_OR_NUL_PATTERN.test(beforeQuery)) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+
+  const rawParts = extractRawAppPathAndSearch(url);
+  if (rawParts) {
+    const rawSegments = rawParts.pathname.slice(1).split("/");
+    for (let i = 0; i < rawSegments.length; i += 1) {
+      const segment = rawSegments[i]!;
+      if (segment.length === 0) {
+        if (i === rawSegments.length - 1) continue;
+        return null;
+      }
+      if (decodeSafeSegment(segment) === null) return null;
+    }
+  }
+
+  return parsed.pathname;
 }
+
+function isAllowedMainSpaRoutePath(pathname: string): boolean {
+  const trimmed = pathname.length > 1 ? pathname.replace(/\/+$/u, "") : pathname;
+  for (const prefix of ALLOWED_MAIN_SCREEN_SPA_ROUTES) {
+    if (trimmed === prefix) return true;
+    if (trimmed.startsWith(`${prefix}/`) && isExtensionlessSpaPath(trimmed)) return true;
+  }
+  return false;
+}
+
+/** 주 화면 문서 허용 경로(`/`, `/index.html`, SPA 라우트 `/objectives`·`/settings`). */
+export function isAllowedMainScreenDocumentUrl(url: string): boolean {
+  const pathname = parseSafeDesktopAppPathname(url);
+  if (pathname === null) return false;
+  return pathname === "/"
+    || pathname === "/index.html"
+    || isAllowedMainSpaRoutePath(pathname);
+}
+
+/** 떼어낸 브라우저 창 문서 허용 경로(`/browser-window.html`). */
+export function isAllowedDetachedWindowDocumentUrl(url: string): boolean {
+  const pathname = parseSafeDesktopAppPathname(url);
+  if (pathname === null) return false;
+  return pathname === "/browser-window.html";
+}
+
+/** 팝업 층 슬롯 문서 허용 경로(`/popup.html?slot=<primary|guard|toast|rail>`). */
+export function isAllowedPopupSlotDocumentUrl(url: string): boolean {
+  const pathname = parseSafeDesktopAppPathname(url);
+  if (pathname !== "/popup.html") return false;
+  return parsePopupSlotUrl(url, DESKTOP_APP_ORIGIN) !== null;
+}
+
+export type DesktopAppDocumentKind = "any" | "main" | "detached" | "popup";
+
+/**
+ * `fleet-desktop://app` 안의 앱 문서 경로인지 판정하는 단일 규칙.
+ * 이동 울타리(`window-policy.ts`·`popup-layer-pool.ts`·세션 요청 관문), 다리 인가(`screen-bridge.ts`),
+ * 창 미리보기 캡처 범위 검사(`computer-capture.ts`)가 모두 이 한 함수를 같이 쓴다.
+ *
+ * - `"main"`: `/`, `/index.html`, SPA 라우트 `/objectives`(·하위), `/settings`(·하위)
+ * - `"detached"`: `/browser-window.html`
+ * - `"popup"`: `/popup.html?slot=<primary|guard|toast|rail>`
+ * - `"any"`(기본값): 위 셋 중 하나
+ *
+ * `/s/…` 중계, `/chrome-frames/…`, 정적 자산(`/assets/…`), 탐색 우회(`..`·`%2e`·`\`·`//`),
+ * 그 밖의 경로와 다른 출처는 모두 거절한다.
+ */
+export function isAllowedDesktopDocumentUrl(
+  url: string,
+  kind: DesktopAppDocumentKind = "any",
+): boolean {
+  if (kind === "main") return isAllowedMainScreenDocumentUrl(url);
+  if (kind === "detached") return isAllowedDetachedWindowDocumentUrl(url);
+  if (kind === "popup") return isAllowedPopupSlotDocumentUrl(url);
+  return isAllowedMainScreenDocumentUrl(url)
+    || isAllowedPopupSlotDocumentUrl(url)
+    || isAllowedDetachedWindowDocumentUrl(url);
+}
+
+/** 화면 문서 항해 울타리 별칭(`isAllowedDesktopDocumentUrl(url, "any")`). */
+export function isAllowedDesktopScreenUrl(url: string): boolean {
+  return isAllowedDesktopDocumentUrl(url, "any");
+}
+
+function isRelayOrChromeFramesAppPath(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return true;
+  }
+  const candidates = [parsed.pathname];
+  const rawParts = extractRawAppPathAndSearch(rawUrl);
+  if (rawParts) {
+    candidates.push(rawParts.pathname);
+    try {
+      candidates.push(decodeURIComponent(rawParts.pathname));
+    } catch {
+      return true;
+    }
+  }
+  for (const candidate of candidates) {
+    const lower = candidate.toLowerCase();
+    if (
+      lower === "/s"
+      || lower.startsWith("/s/")
+      || lower === "/chrome-frames"
+      || lower.startsWith("/chrome-frames/")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Electron `webRequest.onBeforeRequest`의 `details.resourceType` 기준 `/s/`·`/chrome-frames/` 차단 목록.
+ * Chromium은 사용자 지정 스킴(`fleet-desktop://`)의 `protocol.handle` 요청에 `Sec-Fetch-*` 헤더를
+ * 싣지 않으므로, 브라우저 프로세스의 `webRequest` `resourceType`으로 문서·프레임·스크립트·스타일·객체
+ * 용도의 중계 접근을 원천 차단한다(`xhr`[fetch·EventSource], `image`, `media`, `other`만 허용).
+ */
+const BLOCKED_RELAY_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+  "mainFrame",
+  "subFrame",
+  "script",
+  "stylesheet",
+  "object",
+  "font",
+  "cspReport",
+  "ping",
+]);
 
 /**
  * 계약 7절의 공개 읽기 주소(`PUBLIC_READ_ADDRESSES`)에 대한 정확 일치 검사.
@@ -163,15 +320,26 @@ function isBuiltinDevToolsUrl(url: string): boolean {
  * 화면 세션 `onBeforeRequest` 관문 판정:
  * `fleet-desktop://app`, 세션 밖으로 나가지 않는 내장 개발자 도구 자산, 그리고 계약 7절
  * `PUBLIC_READ_ADDRESSES`(정확 일치 GET, `allowPublicRead`가 켜진 화면 세션만)만 통과시킨다.
+ * `resourceType`이 주어지면 모든 `subFrame`, 비앱 문서 `mainFrame`, 그리고 `/s/`·`/chrome-frames/`에
+ * 대한 문서·스크립트·스타일·객체 요청을 차단한다.
  */
 export function isAllowedScreenRequestUrl(
   url: string,
   method = "GET",
-  options: { readonly allowPublicRead?: boolean } = {},
+  options: { readonly allowPublicRead?: boolean; readonly resourceType?: string } = {},
 ): boolean {
-  if (isDesktopAppOrigin(url)) return true;
   if (isBuiltinDevToolsUrl(url)) return true;
+  const resourceType = options.resourceType;
+  if (isDesktopAppOrigin(url)) {
+    if (resourceType === "subFrame") return false;
+    if (resourceType === "mainFrame") return isAllowedDesktopScreenUrl(url);
+    if (resourceType !== undefined && isRelayOrChromeFramesAppPath(url)) {
+      return !BLOCKED_RELAY_RESOURCE_TYPES.has(resourceType);
+    }
+    return true;
+  }
   if (options.allowPublicRead === false) return false;
+  if (resourceType !== undefined && BLOCKED_RELAY_RESOURCE_TYPES.has(resourceType)) return false;
   return isAllowedPublicReadRequest(url, method);
 }
 
@@ -498,7 +666,7 @@ export interface ScreenRequestGateSession {
     onBeforeRequest(
       filter: { readonly urls: readonly string[] },
       listener: (
-        details: { readonly url: string; readonly method?: string },
+        details: { readonly url: string; readonly method?: string; readonly resourceType?: string },
         callback: (response: { cancel?: boolean }) => void,
       ) => void,
     ): void;
@@ -541,7 +709,10 @@ export function installScreenSessionRequestGate(
   const allowPublicRead = options.allowPublicRead !== false;
   targetSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
     const method = details.method ?? "GET";
-    if (isAllowedScreenRequestUrl(details.url, method, { allowPublicRead })) {
+    if (isAllowedScreenRequestUrl(details.url, method, {
+      allowPublicRead,
+      ...(details.resourceType !== undefined ? { resourceType: details.resourceType } : {}),
+    })) {
       callback({ cancel: false });
       return;
     }

@@ -192,19 +192,26 @@ export function createShellSlot(
     },
     captureWindow: bootstrap.managed.canCaptureWindow
       ? async (target, windowId) => {
-        const prepared = await bridge.shell.managedPrepareCapture({ target, windowId });
+        let prepared:
+          | { readonly ok: true; readonly expiresInMs: number }
+          | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };
+        try {
+          prepared = await bridge.shell.managedPrepareCapture({ target, windowId });
+        } catch {
+          return { ok: false, reason: "unavailable" };
+        }
         if (!prepared.ok) {
           return { ok: false, reason: prepared.reason };
         }
         if (!getDisplayMedia) {
-          void bridge.shell.managedClearCapture();
+          void bridge.shell.managedClearCapture().catch(() => {});
           return { ok: false, reason: "unavailable" };
         }
         try {
           const stream = await getDisplayMedia({ video: true, audio: false });
           return { ok: true, stream };
         } catch (err) {
-          void bridge.shell.managedClearCapture();
+          void bridge.shell.managedClearCapture().catch(() => {});
           const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
           return {
             ok: false,

@@ -21,6 +21,7 @@ import { DESKTOP_APP_ORIGIN } from "../src/app-scheme.js";
 import type { PageHost } from "../src/browser-views.js";
 import { createDesktopState } from "../src/desktop-state.js";
 import { createDeviceStorage } from "../src/device-storage.js";
+import { createChromeBridgeHandlers } from "../src/browser-chrome-bridge/handlers.js";
 import { createOwnScreenController, type OwnScreenWindowLike } from "../src/own-screen-controller.js";
 import {
   createPageSlotController,
@@ -196,6 +197,10 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     expect(surfaceHost.target()).toBeNull();
     expect(surfaceHost.lastPage()).toEqual({ width: 330, height: 662 });
     expect(refreshed.length).toBeGreaterThan(0);
+    // surfaceHost.refresh() is called from browserHost.refresh() and must not re-enter onSurfaceChanged
+    const refreshedBeforeHostRefresh = refreshed.length;
+    surfaceHost.refresh();
+    expect(refreshed.length).toBe(refreshedBeforeHostRefresh);
     expect(hostRequests).toEqual([]);
 
     controller.dispose();
@@ -403,6 +408,12 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     });
     const opened = pageSlots.openDetachedWindow({ connectionId: "home", surfaceId: "default" });
 
+    const chromeBundle = createChromeBridgeHandlers({
+      resolver: { find: () => null },
+      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      lang: () => "ko",
+    });
+
     const own = createOwnScreenController({
       platform: "darwin",
       appVersion: "0.49.2",
@@ -412,6 +423,7 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
       openExternal: async () => {},
       getWindow: () => fakeMainWin,
       pages: pageSlots,
+      chrome: chromeBundle,
     });
 
     // Main bootstrap declares view-pool mode with the 4 fixed slots
@@ -469,5 +481,64 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
 
     pageSlots.dispose();
     own.dispose();
+  });
+
+  it("breaks browserHost.refresh -> surface.refresh -> onSurfaceChanged reentrancy with zero recursive calls", () => {
+    const pools = createPopupLayerPoolRegistry<never>();
+    let refreshCount = 0;
+    let placesCount = 0;
+    let surfaceChangedCount = 0;
+    let host!: ReturnType<typeof controller.createBrowserSurfaceHost>;
+
+    const simulateBrowserHostRefresh = (): void => {
+      refreshCount += 1;
+      if (refreshCount > 10) {
+        throw new Error("infinite_refresh_reentrancy");
+      }
+      // Mirrors browser-views.ts:1357 `refresh() { deps.surface.refresh(); for (const entry of live.values()) place(entry); }`
+      host.refresh();
+      placesCount += 1;
+    };
+
+    const controller = createPageSlotController<never>({
+      popupPools: pools,
+      getMainWindow: () => ({
+        windowId: "main",
+        pageHost: makeStubPageHost("main"),
+        getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+        getZoomFactor: () => 1,
+        isDestroyed: () => false,
+      }),
+      events: {
+        emitViewportChanged: () => {},
+        emitPresentationChanged: () => {},
+        emitHostRequest: () => {},
+        emitAttachment: () => {},
+      },
+      onSurfaceChanged: () => {
+        surfaceChangedCount += 1;
+        // Mirrors main.ts `onSurfaceChanged`: calls `browserHost.places()` only (never `browserHost.refresh()`).
+        placesCount += 1;
+      },
+    });
+    const surface = { connectionId: "home", surfaceId: "global" };
+    host = controller.createBrowserSurfaceHost(surface);
+
+    // 1) Calling browserHost.refresh() -> surface.refresh() MUST NOT re-enter onSurfaceChanged or browserHost.refresh().
+    simulateBrowserHostRefresh();
+    expect(refreshCount).toBe(1);
+    expect(surfaceChangedCount).toBe(0);
+    expect(placesCount).toBe(1);
+
+    // 2) Surface mutations (`pages.attach` / `pages.setBounds`) notify onSurfaceChanged once each without invoking browserHost.refresh().
+    const mainCaller = { sender: null, role: "main" as const, windowId: "main", surface: null };
+    controller.attach({ ...surface, bounds: { x: 640, y: 52, width: 560, height: 748 } }, mainCaller);
+    controller.setBounds({ ...surface, bounds: { x: 600, y: 52, width: 600, height: 748 } }, mainCaller);
+    expect(surfaceChangedCount).toBe(2);
+    expect(refreshCount).toBe(1);
+    expect(placesCount).toBe(3);
+    expect(host.target()?.page).toEqual({ x: 600, y: 52, width: 600, height: 748 });
+
+    controller.dispose();
   });
 });

@@ -117,6 +117,15 @@ export interface BridgeManagedPermissionInput {
   readonly kind: BridgeManagedPermissionKind;
 }
 
+export interface BridgeManagedPrepareCaptureInput {
+  readonly target: string;
+  readonly windowId: string;
+}
+
+export type BridgeManagedPrepareCaptureResult =
+  | { readonly ok: true; readonly expiresInMs: number }
+  | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" };
+
 export interface BridgeWslDistro {
   readonly name: string;
   readonly version: 1 | 2 | null;
@@ -204,6 +213,7 @@ const BCP47_LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
 /** `shell.setAppearance`의 sRGB 16진수 색 형식(`#rrggbb` 또는 `#rrggbbaa`). */
 export const SRGB_HEX_COLOR_PATTERN = /^#(?:[\da-fA-F]{6}|[\da-fA-F]{8})$/u;
 const MANAGED_TARGET_ID_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/u;
+const CAPTURE_WINDOW_ID_PATTERN = /^[A-Za-z0-9._:-]{1,80}$/u;
 const MAX_URL_LENGTH = 4096;
 
 /**
@@ -347,6 +357,13 @@ function validateManagedPermissionArgs(raw: unknown): BridgeManagedPermissionInp
   return { target: raw.target, kind: raw.kind };
 }
 
+function validateManagedPrepareCaptureArgs(raw: unknown): BridgeManagedPrepareCaptureInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.target !== "string" || !MANAGED_TARGET_ID_PATTERN.test(raw.target)) return null;
+  if (typeof raw.windowId !== "string" || !CAPTURE_WINDOW_ID_PATTERN.test(raw.windowId)) return null;
+  return { target: raw.target, windowId: raw.windowId };
+}
+
 function validateManagedWslDistroArgs(raw: unknown): { readonly distro: string } | null {
   if (!isPlainRecord(raw) || typeof raw.distro !== "string") return null;
   const distro = raw.distro.trim();
@@ -432,19 +449,19 @@ export const SHELL_BRIDGE_ACTIONS = {
   windowMinimize: defineShellAction<"shell.windowMinimize", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowMinimize",
     budget: { capacity: 10, refillPerSecond: 2 },
-    detachedAllowed: false,
+    detachedAllowed: true,
     validate: validateEmptyObject,
   }),
   windowToggleMaximize: defineShellAction<"shell.windowToggleMaximize", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowToggleMaximize",
     budget: { capacity: 10, refillPerSecond: 2 },
-    detachedAllowed: false,
+    detachedAllowed: true,
     validate: validateEmptyObject,
   }),
   windowClose: defineShellAction<"shell.windowClose", Record<string, never>, { readonly ok: true }>({
     name: "shell.windowClose",
     budget: { capacity: 5, refillPerSecond: 1 },
-    detachedAllowed: false,
+    detachedAllowed: true,
     validate: validateEmptyObject,
   }),
   titleBarSetBand: defineShellAction<"shell.titleBarSetBand", { readonly height: number }, { readonly ok: true }>({
@@ -478,6 +495,26 @@ export const SHELL_BRIDGE_ACTIONS = {
     budget: { capacity: 4, refillPerSecond: 0.5 },
     detachedAllowed: false,
     validate: validateManagedPermissionArgs,
+  }),
+  managedPrepareCapture: defineShellAction<
+    "shell.managedPrepareCapture",
+    BridgeManagedPrepareCaptureInput,
+    BridgeManagedPrepareCaptureResult
+  >({
+    name: "shell.managedPrepareCapture",
+    budget: { capacity: 6, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: validateManagedPrepareCaptureArgs,
+  }),
+  managedClearCapture: defineShellAction<
+    "shell.managedClearCapture",
+    Record<string, never>,
+    { readonly ok: true }
+  >({
+    name: "shell.managedClearCapture",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    validate: validateEmptyObject,
   }),
   managedWslList: defineShellAction<
     "shell.managedWslList",

@@ -32,7 +32,8 @@ import {
   type RemoteBrowserSelectPopup,
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop/browser-remote";
-import { CONNECTION_ID_PATTERN } from "./index.js";
+import { CONNECTION_ID_PATTERN } from "./connections.js";
+import type { BridgeEventAudience, BridgeEventSpec } from "./shell.js";
 
 export type {
   DesktopBrowserChrome,
@@ -865,6 +866,32 @@ export type ChromeBridgeHandlers = {
 };
 
 export const CHROME_BRIDGE_ACTION_LIST: readonly ChromeBridgeActionSpec[] = Object.values(CHROME_BRIDGE_ACTIONS);
+
+function defineChromeEvent<TTopic extends string, TSubscribeMethod extends string, TPayload>(
+  topic: TTopic,
+  subscribeMethod: TSubscribeMethod,
+  options?: {
+    readonly audience?: BridgeEventAudience;
+    readonly windowScoped?: boolean;
+    readonly surfaceScoped?: boolean;
+  },
+): BridgeEventSpec<TTopic, TSubscribeMethod, TPayload> {
+  return {
+    topic,
+    subscribeMethod,
+    ...(options?.audience !== undefined ? { audience: options.audience } : {}),
+    ...(options?.windowScoped !== undefined ? { windowScoped: options.windowScoped } : {}),
+    ...(options?.surfaceScoped !== undefined ? { surfaceScoped: options.surfaceScoped } : {}),
+  };
+}
+
+export const CHROME_BRIDGE_EVENTS = {
+  "chrome.snapshot": defineChromeEvent<"chrome.snapshot", "chromeSnapshot", ChromeSnapshot>(
+    CHROME_BRIDGE_TOPICS.snapshot,
+    "chromeSnapshot",
+    { audience: "both", windowScoped: true, surfaceScoped: true },
+  ),
+} as const;
 
 export const CHROME_BRIDGE_ACTIONS_BY_NAME: ReadonlyMap<ChromeBridgeActionName, ChromeBridgeActionSpec> = new Map(
   CHROME_BRIDGE_ACTION_LIST.map((spec) => [spec.name, spec]),

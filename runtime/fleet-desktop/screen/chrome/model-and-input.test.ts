@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChromeSnapshot } from "../../bridge/chrome.js";
 import { createChromeTranslator } from "./messages.js";
 import {
+  ADDRESS_BAR_MIN_USABLE_WIDTH_PX,
   deriveAddressBarModel,
+  deriveAddressBarOverflowLayout,
   deriveEmptyStageModel,
   deriveTabStripModel,
   isSafeFaviconSrc,
@@ -248,6 +250,126 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
         { kind: "mouse", type: "wheel", deltaX: 0, deltaY: 75 },
         { kind: "mouse", type: "up", x: 5, y: 6 },
       ],
+    });
+  });
+
+  it("collapses secondary address-bar controls progressively before invading trailing/leading cutouts", () => {
+    // 1. Wide Windows pane (506px, trailing 138px -> 368px usable) and narrow multi-server pane (356px, trailing 0px):
+    //    everything fits at normal density with zero collapsed buttons.
+    expect(
+      deriveAddressBarOverflowLayout({
+        stripWidthPx: 506,
+        leadingPx: 0,
+        trailingPx: 138,
+        showNav: true,
+        showClose: true,
+        showViewMark: false,
+      }),
+    ).toMatchObject({
+      availablePx: 368,
+      density: "normal",
+      collapseDetach: false,
+      collapseSpaces: false,
+      collapseBackForward: false,
+      collapseReload: false,
+      hasCollapsed: false,
+    });
+
+    expect(
+      deriveAddressBarOverflowLayout({
+        stripWidthPx: 356,
+        leadingPx: 0,
+        trailingPx: 0,
+        showNav: true,
+        showClose: true,
+        showViewMark: false,
+      }),
+    ).toMatchObject({
+      availablePx: 356,
+      density: "normal",
+      hasCollapsed: false,
+    });
+
+    // 2. Narrow Windows single-server pane (960x740 -> 356px pane, 138px trailing cutout -> 218px usable):
+    //    detach and spaces collapse into MoreMenu while back/forward/reload, URL, more (⋮), and close (×) fit cleanly.
+    expect(
+      deriveAddressBarOverflowLayout({
+        stripWidthPx: 356,
+        leadingPx: 0,
+        trailingPx: 138,
+        showNav: true,
+        showClose: true,
+        showViewMark: false,
+      }),
+    ).toMatchObject({
+      availablePx: 218,
+      density: "tight",
+      collapseDetach: true,
+      collapseSpaces: true,
+      collapseBackForward: false,
+      collapseReload: false,
+      hasCollapsed: true,
+    });
+
+    // 3. Minimum pane widths (320px contract floor and 296px at MIN_WINDOW_WIDTH=900) with 138px Windows cutout:
+    //    back/forward also collapse so reload + URL + ⋮ + × fit strictly before trailing cutout.
+    expect(ADDRESS_BAR_MIN_USABLE_WIDTH_PX + 138).toBeLessThanOrEqual(296);
+    for (const width of [320, 296]) {
+      expect(
+        deriveAddressBarOverflowLayout({
+          stripWidthPx: width,
+          leadingPx: 0,
+          trailingPx: 138,
+          showNav: true,
+          showClose: true,
+          showViewMark: false,
+        }),
+      ).toMatchObject({
+        availablePx: width - 138,
+        density: "tight",
+        collapseDetach: true,
+        collapseSpaces: true,
+        collapseBackForward: true,
+        collapseReload: false,
+        hasCollapsed: true,
+      });
+    }
+
+    // 4. Detached window (showClose: false) with Windows trailing 138px or macOS leading 76px at narrow width.
+    expect(
+      deriveAddressBarOverflowLayout({
+        stripWidthPx: 356,
+        leadingPx: 0,
+        trailingPx: 138,
+        showNav: true,
+        showClose: false,
+        showViewMark: false,
+      }),
+    ).toMatchObject({
+      availablePx: 218,
+      density: "tight",
+      collapseDetach: true,
+      collapseSpaces: true,
+      collapseBackForward: false,
+      collapseReload: false,
+      hasCollapsed: true,
+    });
+
+    expect(
+      deriveAddressBarOverflowLayout({
+        stripWidthPx: 356,
+        leadingPx: 76,
+        trailingPx: 0,
+        showNav: true,
+        showClose: false,
+        showViewMark: false,
+      }),
+    ).toMatchObject({
+      availablePx: 280,
+      density: "compact",
+      collapseDetach: false,
+      collapseSpaces: false,
+      hasCollapsed: false,
     });
   });
 });

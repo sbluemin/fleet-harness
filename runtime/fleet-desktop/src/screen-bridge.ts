@@ -16,7 +16,7 @@ import {
   type DesktopBridgeHandlers,
   type DetachedWindowBootstrapData,
 } from "../bridge/index.js";
-import { DESKTOP_APP_ORIGIN, isDesktopAppOrigin } from "./app-scheme.js";
+import { DESKTOP_APP_ORIGIN, isAllowedDesktopDocumentUrl, isDesktopAppOrigin } from "./app-scheme.js";
 
 /**
  * Desktop 화면 문서 브리지 메인 분배기 (`src/screen-bridge.ts`).
@@ -313,6 +313,9 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
     if (typeof senderFrame.url !== "string" || !isDesktopAppOrigin(senderFrame.url)) {
       return { ok: false, detail: "origin" };
     }
+    if (!isAllowedDesktopDocumentUrl(senderFrame.url, registration.role)) {
+      return { ok: false, detail: "document_path" };
+    }
     if (
       typeof senderFrame.origin === "string"
       && senderFrame.origin.length > 0
@@ -466,7 +469,7 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
         }
 
         const frame = contents.mainFrame;
-        if (!frame || !isDesktopAppOrigin(frame.url)) continue;
+        if (!frame || !isAllowedDesktopDocumentUrl(frame.url, registration.role)) continue;
         try {
           frame.send(BRIDGE_EVENT_CHANNEL, { topic, payload });
         } catch {

@@ -1,4 +1,13 @@
 export {
+  legacyPairingCookieName,
+  migrateLegacyPairingCookies,
+  selectLegacyPairingCookie,
+  type LegacyCookieLike,
+  type LegacyCookieMigrationFs,
+  type LegacyPairingCookieMigrationOptions,
+  type LegacyPairingCookieMigrationResult,
+} from "./cookie-migration.js";
+export {
   LEGACY_STORAGE_ALLOWED_PREFIXES,
   capLegacyStorageEntries,
   isAllowedLegacyStorageKey,

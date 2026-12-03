@@ -4,6 +4,7 @@
  *
  *   node resize-owned-window.mjs <inspector-port> <owned-pid> <out-dir> <label> --dry-run
  *   node resize-owned-window.mjs <inspector-port> <owned-pid> <out-dir> <label> <width> <height> [<x> <y>]
+ *   node resize-owned-window.mjs <inspector-port> <owned-pid> <out-dir> <label> --page /browser-window.html <width> <height> [<x> <y>]
  *   node resize-owned-window.mjs <inspector-port> <owned-pid> <out-dir> <label> --page <abs-path-of-dist/assets/browser-chrome/bar.html> <width> <height> [<x> <y>]
  *
  * Unlike main-inspector.mjs this client CHANGES the Electron main: it calls setContentBounds on the selected
@@ -29,12 +30,30 @@ import { pathToFileURL } from 'node:url';
 const SELECT_ONE = `  if (windows.length !== 1) throw new Error('expected exactly one BaseWindow, found ' + windows.length);
   const window = windows[0];`;
 
+function isConsoleChildUrl(raw) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'fleet-desktop:' && url.host === 'app') {
+      return url.pathname !== '/popup.html' && url.pathname !== '/browser-window.html';
+    }
+    return url.pathname.startsWith('/console/');
+  } catch {
+    return false;
+  }
+}
+
 const READ = `const { BaseWindow, screen } = process.mainModule.require('electron');
   const windows = BaseWindow.getAllWindows();
   if (process.pid !== OWNED_PID) throw new Error('inspector PID ' + process.pid + ' is not the owned main');
 ${SELECT_ONE}
   const consoleView = window.contentView.children.find((child) => {
-    try { return new URL(child.webContents.getURL()).pathname.startsWith('/console/'); } catch { return false; }
+    try {
+      const url = new URL(child.webContents.getURL());
+      if (url.protocol === 'fleet-desktop:' && url.host === 'app') {
+        return url.pathname !== '/popup.html' && url.pathname !== '/browser-window.html';
+      }
+      return url.pathname.startsWith('/console/');
+    } catch { return false; }
   });
   const read = () => ({
     bounds: window.getBounds(),
@@ -49,7 +68,7 @@ const PAGE_PATH = /^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+$/;
 
 function pagePath(value) {
   if (typeof value !== 'string' || value.length > 200 || value.includes('..') || !PAGE_PATH.test(value)) {
-    throw new Error('--page: expected one absolute pathname, such as the absolute path of dist/assets/browser-chrome/bar.html');
+    throw new Error('--page: expected one absolute pathname, such as /browser-window.html (bundled-screen shell) or the absolute path of dist/assets/browser-chrome/bar.html (legacy 0.49.x shell)');
   }
   return value;
 }
@@ -167,4 +186,4 @@ if (invokedDirectly) {
   });
 }
 
-export { expression, parseArgs, readSource, pagePath };
+export { expression, isConsoleChildUrl, parseArgs, readSource, pagePath };

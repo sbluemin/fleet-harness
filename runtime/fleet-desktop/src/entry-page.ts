@@ -97,6 +97,8 @@ export interface EntryPageSnapshot {
   readonly tone: EntryTone;
   readonly title: string;
   readonly detail?: string;
+  /** 실패·필수 업데이트 대기 상태에서 표시할 단일 회복 단추 문구(예: "다시 시도"). 없으면 숨긴다. */
+  readonly actionLabel?: string;
   /** 0–100이면 채운 막대, "indeterminate"면 흐르는 막대, 없으면 막대를 숨긴다. */
   readonly progress?: number | "indeterminate";
   /** "Desktop 0.13.4 · Console 1.107.0" — 아는 버전만 담는다. */
@@ -164,6 +166,7 @@ const ENTRY_RENDERER = String.raw`(() => {
   const fill = byId("bar-fill");
   const versions = byId("versions");
   const devTag = byId("dev-tag");
+  const retry = byId("retry-button");
   if (!title || !detail || !bar || !fill || !versions || !devTag) return;
   root.setAttribute("lang", snapshot.lang);
   root.setAttribute("data-platform", snapshot.platform);
@@ -199,6 +202,12 @@ const ENTRY_RENDERER = String.raw`(() => {
   const progress = snapshot.progress;
   if (pct) pct.textContent = typeof progress === "number" && progress > 0 && progress < 100 ? "· " + Math.round(progress) + "%" : "";
   detail.textContent = snapshot.detail || "";
+  if (retry) {
+    const hasAction = typeof snapshot.actionLabel === "string" && snapshot.actionLabel.length > 0 && !snapshot.handoff && !snapshot.farewell;
+    retry.hidden = !hasAction;
+    retry.disabled = !hasAction;
+    retry.textContent = hasAction ? snapshot.actionLabel : "";
+  }
   versions.textContent = snapshot.versions;
   devTag.classList.toggle("is-visible", snapshot.dev);
   root.classList.toggle("is-dev", snapshot.dev);
@@ -218,6 +227,29 @@ const ENTRY_RENDERER = String.raw`(() => {
 
 export async function pushEntrySnapshot(contents: EntryPageWebContents | WebContents, snapshot: EntryPageSnapshot): Promise<void> {
   await contents.executeJavaScript(createEntrySnapshotScript(snapshot));
+}
+
+/**
+ * 진입 화면의 단일 회복 단추(`#retry-button`) 클릭을 기다린다.
+ * 프리로드·IPC 브리지·CSP 완화 없이 main 주도 `executeJavaScript`만으로 클릭 한 번을 받는다.
+ * 창이 닫히거나 렌더러가 내려가면 `false`로 끝난다.
+ */
+export async function waitForEntryAction(contents: EntryPageWebContents | WebContents): Promise<boolean> {
+  const script = `new Promise((resolve) => {
+    const button = document.getElementById("retry-button");
+    if (!button || button.hidden) return resolve(false);
+    const onClick = () => {
+      button.disabled = true;
+      resolve(true);
+    };
+    button.addEventListener("click", onClick, { once: true });
+    button.focus();
+  })`;
+  try {
+    return await contents.executeJavaScript(script) === true;
+  } catch {
+    return false;
+  }
 }
 
 export function createEntrySnapshotScript(snapshot: EntryPageSnapshot): string {

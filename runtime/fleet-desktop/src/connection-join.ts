@@ -108,6 +108,10 @@ export interface JoinRateBudget {
 export interface ConnectionJoinExecutorDeps {
   readonly registry: ConnectionRegistry;
   readonly relay?: Pick<ConnectionRelay, "cancelConnection">;
+  /** 원격 연결의 join·재join·페어링이 쿠키 커밋까지 끝난 직후 호출한다(예: 셸 능력 게시). 실패해도 join 성공은 유지된다. */
+  readonly onJoined?: (connectionId: string, reason: "add" | JoinCause) => Promise<void> | void;
+  /** `connections.forget`이 명부·쿠키를 지우기 직전 호출한다(비차단 정리 용도). */
+  readonly onBeforeForget?: (connection: RegisteredConnection, cookieHeader: string | null) => void;
   /** 연결이 닫히거나 잊힐 때 소켓 중계 정리 콜백. */
   readonly onConnectionTeardown?: (connectionId: string) => void;
   /** `connections.forget` 시 `c:<id>:` 저장소 접두 삭제 및 푸시 콜백. */
@@ -355,6 +359,20 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
             : { kind: "unreachable", retryAfterMs: null };
         }
         const access = json?.access === "full" || json?.access === "monitoring" ? json.access : null;
+        if (deps.onJoined) {
+          try {
+            await deps.onJoined(id, cause);
+          } catch {
+            // 셸 능력 게시 실패가 join 성공을 뒤집지 않는다.
+          }
+          const latestAfter = registry.get(id);
+          if (!latestAfter) {
+            return { kind: "unreachable", retryAfterMs: null };
+          }
+          if (latestAfter.closed) {
+            return { kind: "ended", reason: "closed" };
+          }
+        }
         return { kind: "joined", access };
       }
 
@@ -582,6 +600,13 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
 
       const { connection, repaired } = committed;
       deps.relay?.cancelConnection(connection.id);
+      if (deps.onJoined) {
+        try {
+          await deps.onJoined(connection.id, "add");
+        } catch {
+          // 셸 능력 게시 실패가 페어링 성공을 뒤집지 않는다.
+        }
+      }
 
       try {
         await deps.onKnownHostSync?.added?.(link, connection);
@@ -615,6 +640,14 @@ export function createConnectionJoinExecutor(deps: ConnectionJoinExecutorDeps): 
     }
     // 걸려 있는 join이 있으면 먼저 망 연결을 끊어 사람이 응답 없는 서버를 기다리지 않게 한다.
     abortInFlightJoin(existing.origin);
+    const forgetCreds = existing.requiresJoin && !existing.closed
+      ? registry.snapshotRequestCredentials(id)
+      : null;
+    try {
+      deps.onBeforeForget?.(existing, forgetCreds?.cookieHeader ?? null);
+    } catch {
+      // 잊기 전 최선 노력 정리 실패가 forget 동작을 막지 않는다.
+    }
     const { removed, connection } = registry.forget(id);
     if (!removed || !connection) {
       throw new Error("bridge_rejected:invalid_args");

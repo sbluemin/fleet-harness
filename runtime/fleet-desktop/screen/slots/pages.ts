@@ -5,14 +5,15 @@ import {
   type MountBrowserChromeDeps,
   type RemoteFrameSource,
 } from "../chrome/index.js";
+import { createAppSchemeRemoteFrameSource } from "../chrome/remote-frame-source.js";
 import {
-  createFallbackChromeBridgeClient,
   type BridgePageBounds,
   type BridgePagePresentation,
   type BridgePageViewport,
   type DesktopBridgeClient,
 } from "../bridge-client.js";
 import type { PageSlot, PageSurface, PopupLayerSlot, SlotValue } from "./contract.js";
+import type { ChromePopupPool } from "./popups.js";
 import { createSlotValue, type MutableSlotValue } from "./slot-value.js";
 
 export type MountBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeDeps) => BrowserChromeHandle;
@@ -20,6 +21,8 @@ export type MountBrowserChromeFn = (host: HTMLElement, deps: MountBrowserChromeD
 export interface PageSlotOptions {
   /** Shared popup layer slot, handed to the chrome as it is. */
   readonly popups?: PopupLayerSlot | null;
+  /** Optional 4-slot `view-pool` Chrome popup pool (pane-bounded `primary` + `guard`/`toast`/`rail`). */
+  readonly chromePool?: ChromePopupPool | null;
   /** Override `mountBrowserChrome` (defaults to `screen/chrome/index.ts`'s React chrome). */
   readonly mountBrowserChrome?: MountBrowserChromeFn;
   /** Optional remote frame source factory per surface (for remote view-only / control modes). */
@@ -103,7 +106,7 @@ export function createPageSlot(
   options: PageSlotOptions = {},
 ): { readonly slot: DesktopPageSlot; readonly dispose: () => void } {
   const mountChrome: MountBrowserChromeFn = options.mountBrowserChrome ?? defaultMountBrowserChrome;
-  const chromeActions: ChromeBridgeClient = bridge.chrome ?? createFallbackChromeBridgeClient();
+  const chromeActions: ChromeBridgeClient = bridge.chrome;
   // The chrome takes the contract's `PopupLayerSlot` (`root`, `hold`, `show`) as it is.
   const popupHost: PopupLayerSlot | null = options.popups ?? null;
 
@@ -147,9 +150,9 @@ export function createPageSlot(
     }
     return slot;
   };
-  const unsubChromeSnapshot = bridge.on.chromeSnapshot?.((snapshot) => {
+  const unsubChromeSnapshot = bridge.on.chromeSnapshot((snapshot) => {
     getSnapshotSlot(snapshot.surface).set(snapshot);
-  }) ?? (() => {});
+  });
 
   const hostRequestListeners = new Set<(request: { readonly surface: PageSurface; readonly action: "show" | "hide" }) => void>();
   const unsubHostRequest = bridge.on.hostRequest((ev) => {
@@ -209,6 +212,12 @@ export function createPageSlot(
           connectionId: surface.connectionId,
           surfaceId: surface.surfaceId,
           bounds: next,
+        }).catch(() => {
+          // 예산 거절 등으로 전송이 실패하면 다음 프레임에 최신 경계를 다시 보낸다.
+          if (!detached && boundsEqual(lastSentBounds, next)) {
+            lastSentBounds = null;
+            scheduleBoundsFrame();
+          }
         });
       };
 
@@ -287,13 +296,35 @@ export function createPageSlot(
         }
       };
 
+      const ownedRemoteFrames =
+        options.getRemoteFrames === undefined
+          ? createAppSchemeRemoteFrameSource({
+              surface,
+              openRemoteFrames: (input) => chromeActions.openRemoteFrames(input),
+            })
+          : null;
+      const syncOwnedRemoteTab = (snapshot: ChromeSnapshot | null): void => {
+        if (!ownedRemoteFrames) return;
+        const nextTabId =
+          snapshot?.viewOnly?.status === "connected" && snapshot.chrome?.activeTabId
+            ? snapshot.chrome.activeTabId
+            : null;
+        ownedRemoteFrames.setActiveTab(nextTabId);
+      };
+      syncOwnedRemoteTab(snapshotSlot.get());
+      const unsubOwnedRemoteFrames = ownedRemoteFrames
+        ? snapshotSlot.subscribe(() => syncOwnedRemoteTab(snapshotSlot.get()))
+        : null;
+      const remoteFrames = options.getRemoteFrames ? options.getRemoteFrames(surface) : ownedRemoteFrames;
+
       const mounted = mountChrome(host, {
         getSnapshot: () => snapshotSlot.get(),
         subscribe: (listener) => snapshotSlot.subscribe(listener),
         actions: chromeActions,
         popups: popupHost,
+        chromePool: options.chromePool ?? null,
         onPageAreaElement,
-        remoteFrames: options.getRemoteFrames?.(surface) ?? null,
+        remoteFrames,
       });
 
       const initialTarget = currentPageArea ?? host;
@@ -317,7 +348,9 @@ export function createPageSlot(
         win?.removeEventListener("scroll", syncImmediately, true);
         if (bySurface.get(key)?.teardown === teardown) bySurface.delete(key);
         if (byHost.get(host)?.teardown === teardown) byHost.delete(host);
+        unsubOwnedRemoteFrames?.();
         mounted.unmount();
+        ownedRemoteFrames?.dispose();
         void bridge.pages.detach({
           connectionId: surface.connectionId,
           surfaceId: surface.surfaceId,
@@ -348,7 +381,7 @@ export function createPageSlot(
       });
     },
     closeWindow(surface) {
-      void bridge.pages.closeWindow?.({
+      void bridge.pages.closeWindow({
         connectionId: surface.connectionId,
         surfaceId: surface.surfaceId,
       });

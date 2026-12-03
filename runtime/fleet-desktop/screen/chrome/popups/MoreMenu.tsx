@@ -27,17 +27,26 @@ import {
   EphemeralGlyph,
   EraseGlyph,
   ExternalGlyph,
+  HomeGlyph,
   ImportGlyph,
   MonitorGlyph,
   PhoneGlyph,
   PinGlyph,
   ProfileGlyph,
+  ReloadGlyph,
   TabletGlyph,
 } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
-import { activeTabOf, isChromeViewLocked, shownSpaceOf } from "../model.js";
+import {
+  activeTabOf,
+  deriveAddressBarModel,
+  isChromeViewLocked,
+  shownSpaceOf,
+  type AddressBarOverflowLayout,
+} from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import { clampToViewport, type ViewportRect } from "./geometry.js";
+import { useChromePopupPool } from "./pool-context.js";
 
 const PERSISTENT_PROFILE = "default" as const;
 
@@ -47,7 +56,10 @@ export interface MoreMenuProps {
   readonly actions: ChromeBridgeClient;
   readonly stripRect: ViewportRect | null;
   readonly returnFocusTo?: RefObject<HTMLElement | null>;
+  readonly overflow?: AddressBarOverflowLayout;
   readonly onClose: () => void;
+  readonly onOpenSpaces?: () => void;
+  readonly onToggleDetach?: () => void;
   readonly onAttachScreenshot: () => void;
   readonly onOpenAnnotate: () => void;
   readonly onChooseProfile: (profile: "default" | null) => void;
@@ -61,7 +73,10 @@ export function MoreMenu({
   actions,
   stripRect,
   returnFocusTo,
+  overflow,
   onClose,
+  onOpenSpaces,
+  onToggleDetach,
   onAttachScreenshot,
   onOpenAnnotate,
   onChooseProfile,
@@ -69,20 +84,29 @@ export function MoreMenu({
   onOpenClearProfile,
 }: MoreMenuProps): ReactElement {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const poolCtx = useChromePopupPool();
   const [pos, setPos] = useState<{ readonly left: number; readonly top: number } | null>(null);
 
   const chrome = state.chrome;
   const viewLocked = isChromeViewLocked(state.viewOnly);
+  const addressModel = deriveAddressBarModel(state, t, false);
   const ready = chrome !== null && chrome.available && !state.busy;
   const tab = activeTabOf(state);
   const hasCapture = tab !== null && tab.url !== "about:blank";
   const viewportPreset = shownSpaceOf(state)?.viewportPreset ?? "responsive";
   const currentQuality: ViewerCaptureQuality = state.viewOnly?.viewerQuality ?? "balanced";
+  const showCollapsedBackForward = !viewLocked && overflow?.collapseBackForward === true;
+  const showCollapsedReload = !viewLocked && overflow?.collapseReload === true;
+  const showCollapsedSpaces = overflow?.collapseSpaces === true;
+  const showCollapsedDetach = overflow?.collapseDetach === true;
+  const hasCollapsedControls =
+    showCollapsedBackForward || showCollapsedReload || showCollapsedSpaces || showCollapsedDetach;
 
   useLayoutEffect(() => {
     const el = menuRef.current;
     if (!el) return;
-    const win = el.ownerDocument.defaultView;
+    // Measure viewport size from the host screen window (not the content-sized slot view).
+    const win = poolCtx?.hostDocument?.defaultView ?? el.ownerDocument.defaultView;
     const box = el.getBoundingClientRect();
     const vw = win?.innerWidth ?? 0;
     const vh = win?.innerHeight ?? 0;
@@ -97,7 +121,7 @@ export function MoreMenu({
     } else {
       setPos({ left: Math.max(8, rawLeft), top: anchorTop });
     }
-  }, [stripRect, viewLocked, state.viewOnly, hasCapture]);
+  }, [poolCtx, stripRect, viewLocked, state.viewOnly, hasCapture, hasCollapsedControls]);
 
   const handleMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const el = menuRef.current;
@@ -194,6 +218,120 @@ export function MoreMenu({
         }
         onKeyDown={handleMenuKeyDown}
       >
+        {hasCollapsedControls && (
+          <>
+            {showCollapsedBackForward && (
+              <>
+                <button
+                  className="fc-menu-item"
+                  type="button"
+                  role="menuitem"
+                  data-fc-overflow-item="back"
+                  disabled={addressModel.backDisabled}
+                  title={addressModel.navLockTitle ?? undefined}
+                  onClick={() => {
+                    onClose();
+                    void actions.navigate({ surface: state.surface, url: "back" });
+                  }}
+                >
+                  <span className="fc-menu-glyph" aria-hidden="true">←</span>
+                  <span className="fc-menu-body">
+                    <strong>{t("back")}</strong>
+                  </span>
+                </button>
+                <button
+                  className="fc-menu-item"
+                  type="button"
+                  role="menuitem"
+                  data-fc-overflow-item="forward"
+                  disabled={addressModel.forwardDisabled}
+                  title={addressModel.navLockTitle ?? undefined}
+                  onClick={() => {
+                    onClose();
+                    void actions.navigate({ surface: state.surface, url: "forward" });
+                  }}
+                >
+                  <span className="fc-menu-glyph" aria-hidden="true">→</span>
+                  <span className="fc-menu-body">
+                    <strong>{t("forward")}</strong>
+                  </span>
+                </button>
+              </>
+            )}
+
+            {showCollapsedReload && (
+              <button
+                className="fc-menu-item"
+                type="button"
+                role="menuitem"
+                data-fc-overflow-item="reload"
+                disabled={addressModel.reloadDisabled}
+                title={addressModel.navLockTitle ?? undefined}
+                onClick={() => {
+                  onClose();
+                  void actions.navigate({ surface: state.surface, url: "reload" });
+                }}
+              >
+                <span className="fc-menu-glyph">
+                  <ReloadGlyph />
+                </span>
+                <span className="fc-menu-body">
+                  <strong>{t("reload")}</strong>
+                </span>
+              </button>
+            )}
+
+            {showCollapsedSpaces && (
+              <button
+                className="fc-menu-item"
+                type="button"
+                role="menuitem"
+                data-fc-overflow-item="spaces"
+                disabled={addressModel.spaceDisabled}
+                title={addressModel.spacesLabel}
+                onClick={() => {
+                  if (onOpenSpaces) onOpenSpaces();
+                  else onClose();
+                }}
+              >
+                <span className="fc-menu-glyph">
+                  <HomeGlyph />
+                </span>
+                <span className="fc-menu-body">
+                  <strong>{t("spaces.title")}</strong>
+                  <span className="fc-help">{addressModel.spaceDisplayName}</span>
+                </span>
+              </button>
+            )}
+
+            {showCollapsedDetach && (
+              <button
+                className="fc-menu-item"
+                type="button"
+                role="menuitem"
+                data-fc-overflow-item="detach"
+                onClick={() => {
+                  onClose();
+                  if (onToggleDetach) {
+                    onToggleDetach();
+                  } else if (state.mode === "window") {
+                    void actions.reattach({ surface: state.surface });
+                  } else {
+                    void actions.detach({ surface: state.surface });
+                  }
+                }}
+              >
+                <span className="fc-menu-glyph" aria-hidden="true">{addressModel.detachGlyph}</span>
+                <span className="fc-menu-body">
+                  <strong>{addressModel.detachLabel}</strong>
+                </span>
+              </button>
+            )}
+
+            <div className="fc-menu-sep" role="separator" />
+          </>
+        )}
+
         {state.viewOnly && viewLocked ? (
           renderQualitySection(false)
         ) : (

@@ -1,6 +1,7 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 
 import {
+  CHROME_BRIDGE_ACTIONS,
   POPUP_LAYER_SLOT_IDS,
   bridgeRejectionError,
   isSrgbHexColor,
@@ -8,13 +9,19 @@ import {
   type BridgeAppearanceInput,
   type BridgeConnectionRecord,
   type BridgeInsets,
+  type BridgeManagedPrepareCaptureInput,
+  type BridgeManagedPrepareCaptureResult,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
+  type ChromeBridgeActionName,
+  type ChromeSnapshot,
+  type ChromeSurfaceRef,
   type DesktopBootstrapData,
   type DesktopBridgeCallerContext,
   type DesktopBridgeHandlers,
   type DetachedWindowBootstrapData,
 } from "../bridge/index.js";
+import type { ChromeBridgeWireHandlerMap } from "./browser-chrome-bridge/types.js";
 import type { ConnectionJoinExecutor } from "./connection-join.js";
 import type { ConnectionProjection, ConnectionRegistry } from "./connection-registry.js";
 import type { ConnectionRelay } from "./connection-relay.js";
@@ -23,7 +30,7 @@ import type { DesktopState } from "./desktop-state.js";
 import type { DeviceStorage } from "./device-storage.js";
 import type { ManagedLifecycleBridge } from "./managed-lifecycle-bridge.js";
 import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page-slot-controller.js";
-import type { ScreenBridge } from "./screen-bridge.js";
+import { bindChromeBridgeHandlersToDispatcher, type ScreenBridge } from "./screen-bridge.js";
 import type { ShellUpdateSnapshot } from "./shell-update.js";
 import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
 
@@ -61,10 +68,6 @@ export function toBridgeConnectionRecords(
 /** Windows WCO 캡션 버튼 3개(46×3) 폭(DIP). */
 const WINDOWS_CAPTION_BUTTONS_WIDTH_DIP = 138;
 const DEFAULT_SIGNAL_READY_TIMEOUT_MS = 3_000;
-
-export function isOwnScreenMode(argv: readonly string[] = process.argv): boolean {
-  return argv.includes("--own-screen");
-}
 
 export function computeTitleBarCutouts(params: {
   readonly platform: NodeJS.Platform;
@@ -165,6 +168,16 @@ export type OwnScreenPagesPorts = Pick<
   | "getBootstrapPages"
 >;
 
+export interface OwnScreenChromePorts {
+  readonly byActionName: ChromeBridgeWireHandlerMap;
+  getLatestSnapshot?(surface: ChromeSurfaceRef): ChromeSnapshot | null;
+}
+
+export interface OwnScreenCapturePort {
+  readonly prepare: (input: BridgeManagedPrepareCaptureInput) => Promise<BridgeManagedPrepareCaptureResult>;
+  readonly clear: () => { readonly ok: true };
+}
+
 export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
@@ -177,9 +190,14 @@ export interface OwnScreenControllerDeps {
   readonly connections?: OwnScreenConnectionsPorts;
   readonly updates?: OwnScreenUpdatesPort;
   readonly pages?: OwnScreenPagesPorts;
+  readonly capture?: OwnScreenCapturePort;
+  /** 필수 크롬 다리 처리기 묶음(`createOwnScreenChromeController` / `createChromeBridgeHandlers`). */
+  readonly chrome: OwnScreenChromePorts;
   readonly onBandChanged?: (bandHeight: number) => void;
   readonly onAppearanceChanged?: (appearance: BridgeAppearanceInput, backdropTransparent: boolean) => void;
   readonly onLocaleChanged?: (locale: string) => void;
+  /** 집 Console이 기동·채택될 때 관리 셸 증명을 게시한다(`PUT /api/v1/desktop/shell`). */
+  readonly publishShellHome?: (origin: string) => void | Promise<unknown>;
   readonly onHomeServerRegistered?: (home: HomeServerConnectionSeam) => void;
   readonly updatesEnabled?: boolean;
   readonly log?: (message: string) => void;
@@ -287,7 +305,24 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     deps.onAppearanceChanged?.(appearance, backdropTransparent);
   };
 
+  const boundChromeHandlers = bindChromeBridgeHandlersToDispatcher(deps.chrome.byActionName);
+  const chromeWireHandlers = {} as {
+    [K in ChromeBridgeActionName]: DesktopBridgeHandlers[K];
+  };
+  for (const spec of Object.values(CHROME_BRIDGE_ACTIONS)) {
+    const actionName = spec.name;
+    const bound = boundChromeHandlers[actionName];
+    if (typeof bound !== "function") {
+      throw new Error(`screen_bridge_missing_handler:${actionName}`);
+    }
+    (chromeWireHandlers as Record<string, unknown>)[actionName] = (
+      args: unknown,
+      caller: DesktopBridgeCallerContext,
+    ) => bound(args, caller as Parameters<typeof bound>[1]);
+  }
+
   const handlers: DesktopBridgeHandlers = {
+    ...chromeWireHandlers,
     "shell.signalReady": () => {
       if (!readySignaled) {
         readySignaled = true;
@@ -395,6 +430,18 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         return { ok: false };
       }
       return deps.connections.managedLifecycle.requestPermission(target, kind);
+    },
+
+    "shell.managedPrepareCapture": async ({ target, windowId }) => {
+      if (!deps.capture) {
+        return { ok: false, reason: "unavailable" };
+      }
+      return deps.capture.prepare({ target, windowId });
+    },
+
+    "shell.managedClearCapture": () => {
+      deps.capture?.clear();
+      return { ok: true as const };
     },
 
     "shell.managedWslList": async () => {
@@ -667,11 +714,13 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         zoomFactor: detachedInfo?.zoom ?? 1,
         bandHeight,
       });
+      const surface = caller.surface ?? { connectionId: "home", surfaceId: "default" };
+      const latestSnapshot = deps.chrome?.getLatestSnapshot?.(surface) ?? null;
       return {
         schemaVersion: 1,
         document: "browser-window",
         platform,
-        surface: caller.surface ?? { connectionId: "home", surfaceId: "default" },
+        surface,
         locale,
         theme: appearance.scheme,
         storage: {
@@ -683,6 +732,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         fonts: {
           scale: 1,
         },
+        ...(latestSnapshot ? { initialSnapshot: { ...latestSnapshot, mode: "window" as const } } : {}),
         popupLayer: {
           mode: "view-pool",
           slots: [...POPUP_LAYER_SLOT_IDS],
@@ -692,6 +742,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     registerHomeServerConnection(home: HomeServerConnectionSeam): void {
       homeConnection = home;
+      if (deps.publishShellHome) {
+        void Promise.resolve(deps.publishShellHome(home.origin)).catch((error: unknown) => {
+          deps.log?.(`own-screen publishShellHome failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
       deps.onHomeServerRegistered?.(home);
     },
 

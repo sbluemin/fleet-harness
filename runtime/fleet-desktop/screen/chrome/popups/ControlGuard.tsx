@@ -15,6 +15,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -23,11 +24,13 @@ import {
 } from "react";
 
 import type { ChromeBridgeClient, ChromeControl, ChromeSnapshot } from "../../../bridge/chrome.js";
+import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
 import { AgentGlyph, PointerGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
 import { shownSpaceOf, spaceName } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
+import { computeGuardSlotRect, useChromePopupPool } from "./pool-context.js";
 
 /** Pointer glyph tip offset matching 18px rendered icon (guard.ts:6). */
 const CURSOR_TIP_X = (3.2 * 18) / 16;
@@ -52,12 +55,79 @@ export function ControlGuard({
 }: ControlGuardProps): ReactElement {
   const guardRef = useRef<HTMLDivElement | null>(null);
   const pillRef = useRef<HTMLDivElement | null>(null);
+  const poolCtx = useChromePopupPool();
+  const pool = poolCtx?.pool ?? null;
+  const hostRect = poolCtx?.hostRect ?? null;
 
   const [nudgeTick, setNudgeTick] = useState(0);
   const [cursorPlaced, setCursorPlaced] = useState(false);
   const [clickSeq, setClickSeq] = useState<number | null>(null);
 
   const agent = control.holder === "agent";
+
+  // Keep `guard` slot topmost (zIndex 50): full `pageRect` in agent mode, tight `.fc-guard-pill` box in user mode.
+  useLayoutEffect(() => {
+    if (!pool) return;
+
+    const pushGuardRect = (measuredPillRect: ViewportRect | null): void => {
+      const nextRect = computeGuardSlotRect({
+        holder: control.holder,
+        measuredPillRect,
+        pageRect,
+        hostRect,
+      });
+      pool.setSlotRect("guard", nextRect, {
+        zIndex: POPUP_LAYER_SLOT_DEFAULT_Z.guard,
+        inputMode: "passive",
+      });
+    };
+
+    if (agent) {
+      pushGuardRect(null);
+      return;
+    }
+
+    const measurePillAndPush = (): void => {
+      const pill = pillRef.current;
+      if (!pill) {
+        pushGuardRect(null);
+        return;
+      }
+      const box = pill.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) {
+        const offset = pool.mode === "view-pool" ? pool.getSlotOffset("guard") : { x: 0, y: 0 };
+        pushGuardRect({
+          x: box.left + offset.x,
+          y: box.top + offset.y,
+          width: box.width,
+          height: box.height,
+        });
+      } else {
+        pushGuardRect(null);
+      }
+    };
+
+    pushGuardRect(null);
+    measurePillAndPush();
+
+    const pill = pillRef.current;
+    const win = pill?.ownerDocument.defaultView;
+    const ResizeCtor = win?.ResizeObserver ?? (typeof ResizeObserver === "function" ? ResizeObserver : null);
+    if (!pill || !ResizeCtor) return;
+    const observer = new ResizeCtor(measurePillAndPush);
+    observer.observe(pill);
+    return () => {
+      observer.disconnect();
+    };
+  }, [pool, hostRect, agent, control.holder, control.reason, pageRect]);
+
+  // Park `guard` slot ONLY on unmount (depend strictly on stable `pool`).
+  useEffect(() => {
+    if (!pool) return;
+    return () => {
+      pool.setSlotRect("guard", null);
+    };
+  }, [pool]);
   const pointer = agent ? control.pointer : null;
   const pointerSeq = pointer?.seq ?? null;
   const pointerKind = pointer?.kind ?? null;
@@ -150,6 +220,7 @@ export function ControlGuard({
     <ChromePopupPortal
       name="control-guard"
       tier="guard"
+      slot="guard"
       mode="passive"
       interactive
       lang={state.lang}

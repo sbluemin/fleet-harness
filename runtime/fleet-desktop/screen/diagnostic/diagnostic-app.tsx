@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import {
-  createAllFakeDomainSources,
+  createAllMemoryFakeDomainSources,
+  PRELOAD_BRIDGE_METHODS,
+  PRELOAD_ON_TOPIC_MAPPINGS,
   type BridgeDomainKey,
   type BridgeDomainSources,
   type DesktopBridgeClient,
@@ -20,6 +22,7 @@ import type {
   SocketLike,
 } from "../slots/contract.js";
 import { DesktopSocketOpenError } from "../slots/connections.js";
+import { decideScreenPopupLayerPlacement, type ScreenPopupPlacement } from "../slots/popups.js";
 import { DESKTOP_ROUTE_BASE } from "../slots/shell.js";
 import "./diagnostic.css";
 
@@ -36,11 +39,10 @@ export interface DiagnosticRuntimeContext {
   readonly bridge: DesktopBridgeClient;
   readonly domainSources?: BridgeDomainSources;
   readonly preloadDomains?: readonly BridgeDomainKey[];
-  readonly fakeFallbackDomains?: readonly BridgeDomainKey[];
-  readonly shellFakeMethods?: readonly string[];
-  readonly connectionsFakeMethods?: readonly string[];
+  readonly unavailableDomains?: readonly BridgeDomainKey[];
+  readonly missingMethods?: readonly string[];
+  readonly missingTopics?: readonly string[];
   readonly onPreloadTopics?: readonly string[];
-  readonly onFakeTopics?: readonly string[];
   readonly fake?: MemoryDesktopBridgeController;
 }
 
@@ -61,7 +63,6 @@ const ALLOWED_BRIDGE_TOP_LEVEL_KEYS = new Set([
   "popups",
   "pages",
   "chrome",
-  "fonts",
   "updates",
   "on",
 ]);
@@ -221,17 +222,19 @@ function DiagnosticApp({
   const [locale, setLocale] = useState<"en" | "ko">(
     context.bridge.bootstrap.locale.toLowerCase().startsWith("ko") ? "ko" : "en",
   );
-  const domainSources: BridgeDomainSources = context.domainSources ?? createAllFakeDomainSources();
+  const isPreviewFake = context.mode === "memory-fake";
+  const domainSources: BridgeDomainSources = context.domainSources ?? createAllMemoryFakeDomainSources();
   const preloadDomains: readonly BridgeDomainKey[] =
     context.preloadDomains
-    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] !== "fake-fallback");
-  const fakeFallbackDomains: readonly BridgeDomainKey[] =
-    context.fakeFallbackDomains
-    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] === "fake-fallback");
-  const shellFakeMethods = context.shellFakeMethods ?? [];
-  const connectionsFakeMethods = context.connectionsFakeMethods ?? [];
+    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter(
+      (k) => domainSources[k] === "preload" || domainSources[k] === "preload-partial",
+    );
+  const unavailableDomains: readonly BridgeDomainKey[] =
+    context.unavailableDomains
+    ?? (Object.keys(domainSources) as BridgeDomainKey[]).filter((k) => domainSources[k] === "unavailable");
+  const missingMethods = context.missingMethods ?? [];
+  const missingTopics = context.missingTopics ?? [];
   const onPreloadTopics = context.onPreloadTopics ?? [];
-  const onFakeTopics = context.onFakeTopics ?? [];
   const [theme, setTheme] = useState<"dark" | "light">(
     typeof document !== "undefined" && document.documentElement.dataset.theme === "light" ? "light" : "dark",
   );
@@ -258,8 +261,10 @@ function DiagnosticApp({
   // Active popup hold/show releases.
   const holdReleaseRef = useRef<(() => void) | null>(null);
   const showReleaseRef = useRef<(() => void) | null>(null);
+  const adaptiveReleaseRef = useRef<(() => void) | null>(null);
   const [holdingPopup, setHoldingPopup] = useState(false);
   const [showingPopup, setShowingPopup] = useState(false);
+  const [adaptivePlacement, setAdaptivePlacement] = useState<ScreenPopupPlacement | null>(null);
 
   // Pages host ref & state.
   const pageHostRef = useRef<HTMLDivElement | null>(null);
@@ -336,6 +341,8 @@ function DiagnosticApp({
       holdReleaseRef.current = null;
       showReleaseRef.current?.();
       showReleaseRef.current = null;
+      adaptiveReleaseRef.current?.();
+      adaptiveReleaseRef.current = null;
       pageDetachRef.current?.();
       pageDetachRef.current = null;
     };
@@ -807,6 +814,37 @@ function DiagnosticApp({
     }
   };
 
+  const closeAdaptivePopup = (): void => {
+    if (adaptiveReleaseRef.current) {
+      adaptiveReleaseRef.current();
+      adaptiveReleaseRef.current = null;
+    }
+    setAdaptivePlacement(null);
+    recordResult("popups-adaptive", "ok", { open: false, placement: null });
+  };
+
+  const toggleAdaptivePopup = (): void => {
+    if (adaptivePlacement !== null) {
+      closeAdaptivePopup();
+      return;
+    }
+    const vw = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1000;
+    const vh = typeof window !== "undefined" && window.innerHeight > 0 ? window.innerHeight : 760;
+    const pageBox = pageAttached && pageHostRef.current ? pageHostRef.current.getBoundingClientRect() : null;
+    const consoleWidth = pageBox && pageBox.width > 0 ? Math.max(0, vw - pageBox.width) : vw;
+    const consoleAreaRect = { x: 0, y: 0, width: consoleWidth, height: vh };
+    const placement = decideScreenPopupLayerPlacement({
+      preferredSize: { width: 520, height: 260 },
+      consoleAreaRect,
+      marginPx: 16,
+    });
+    if (placement === "popup-layer") {
+      adaptiveReleaseRef.current = slots.popups.hold();
+    }
+    setAdaptivePlacement(placement);
+    recordResult("popups-adaptive", "ok", { open: true, placement, consoleAreaRect });
+  };
+
   // --- Pages Slot Actions ---
   const togglePageAttach = (): void => {
     if (!slots.pages || !pageHostRef.current) return;
@@ -910,7 +948,8 @@ function DiagnosticApp({
       data-fleet-diagnostic="ready"
       data-bridge-mode={context.mode}
       data-preload-domains={preloadDomains.join(",")}
-      data-fake-domains={fakeFallbackDomains.join(",")}
+      data-unavailable-domains={unavailableDomains.join(",")}
+      data-missing-methods={missingMethods.join(",")}
       data-bridge-domain-sources={JSON.stringify(domainSources)}
       data-ready-signaled={String(readySignaled)}
       data-app-version={slots.shell.appVersion ?? ""}
@@ -928,12 +967,22 @@ function DiagnosticApp({
         <h1 className="diag-title">Fleet Desktop Screen Diagnostic</h1>
         <div className="diag-badges">
           <span className="diag-badge" data-testid="badge-mode">mode:{context.mode}</span>
-          <span className="diag-badge is-ok" data-testid="badge-preload-count">
-            real:{preloadDomains.length}
-          </span>
-          <span className={`diag-badge${fakeFallbackDomains.length > 0 ? " is-rejected" : " is-ok"}`} data-testid="badge-fake-count">
-            fake:{fakeFallbackDomains.length}
-          </span>
+          {isPreviewFake ? (
+            <span className="diag-badge is-rejected" data-testid="badge-fake-count">
+              fake-preview
+            </span>
+          ) : (
+            <>
+              <span className="diag-badge is-ok" data-testid="badge-preload-count">
+                real:{preloadDomains.length}
+              </span>
+              {(missingMethods.length > 0 || missingTopics.length > 0) && (
+                <span className="diag-badge is-rejected" data-testid="badge-missing-count">
+                  missing:{missingMethods.length + missingTopics.length}
+                </span>
+              )}
+            </>
+          )}
           <span className="diag-badge" data-testid="badge-version">v{slots.shell.appVersion ?? "null"}</span>
           <span className="diag-badge" data-testid="badge-layout">layout:{slots.shell.layout}</span>
           <span className="diag-badge" data-testid="badge-theme">theme:{theme}</span>
@@ -945,12 +994,12 @@ function DiagnosticApp({
       </header>
 
       <section className="diag-card" data-testid="section-bridge-domains">
-        <h2>Bridge Domains (Real Preload vs Fake Fill-In)</h2>
+        <h2>{isPreviewFake ? "Bridge Domains (Preview Memory Fake)" : "Bridge Domains (Real Preload)"}</h2>
         <div className="diag-badges" data-testid="bridge-domain-sources">
           {(Object.entries(domainSources) as Array<[BridgeDomainKey, string]>).map(([domain, source]) => (
             <span
               key={domain}
-              className={`diag-badge ${source === "preload" ? "is-ok" : "is-rejected"}`}
+              className={`diag-badge ${source === "preload" ? "is-ok" : source === "unavailable" ? "" : "is-rejected"}`}
               data-testid={`domain-source-${domain}`}
               data-source={source}
             >
@@ -958,16 +1007,26 @@ function DiagnosticApp({
             </span>
           ))}
         </div>
-        {(fakeFallbackDomains.length > 0 || shellFakeMethods.length > 0 || connectionsFakeMethods.length > 0 || onFakeTopics.length > 0) && (
+        {isPreviewFake ? (
+          <pre className="diag-pre" data-testid="bridge-domain-details-json">
+            {JSON.stringify(
+              {
+                previewFakeMethods: PRELOAD_BRIDGE_METHODS,
+                previewFakeTopics: PRELOAD_ON_TOPIC_MAPPINGS.map((m) => m.preloadMethod),
+              },
+              null,
+              2,
+            )}
+          </pre>
+        ) : (missingMethods.length > 0 || missingTopics.length > 0) && (
           <pre className="diag-pre" data-testid="bridge-domain-details-json">
             {JSON.stringify(
               {
                 preloadDomains,
-                fakeFallbackDomains,
-                shellFakeMethods,
-                connectionsFakeMethods,
+                unavailableDomains,
+                missingMethods,
+                missingTopics,
                 onPreloadTopics,
-                onFakeTopics,
               },
               null,
               2,
@@ -1242,6 +1301,9 @@ function DiagnosticApp({
             <button type="button" className="diag-btn" data-testid="btn-popups-show" onClick={togglePopupShow}>
               {showingPopup ? "Release show()" : "popups.show()"}
             </button>
+            <button type="button" className="diag-btn" data-testid="btn-popups-adaptive" onClick={toggleAdaptivePopup}>
+              {adaptivePlacement ? `Close Adaptive (${adaptivePlacement})` : "Adaptive Screen Popup (520px)"}
+            </button>
           </div>
         </section>
 
@@ -1380,6 +1442,65 @@ function DiagnosticApp({
           popupRoot,
         )
         : null}
+
+      {adaptivePlacement === "popup-layer" && popupRoot
+        ? createPortal(
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              display: "grid",
+              placeItems: "center",
+              background: "rgb(0 0 0 / 35%)",
+              pointerEvents: "auto",
+              zIndex: 900,
+            }}
+            data-testid="popup-portal-adaptive-backdrop"
+            data-placement="popup-layer"
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget) {
+                event.preventDefault();
+                closeAdaptivePopup();
+              }
+            }}
+          >
+            <div
+              className="diag-popup-card"
+              role="dialog"
+              aria-modal="true"
+              data-testid="popup-portal-adaptive"
+              data-placement="popup-layer"
+              style={{ width: "520px", maxWidth: "calc(100vw - 32px)", pointerEvents: "auto" }}
+            >
+              <strong>Adaptive Screen Popup (Escalated to Popup Layer)</strong>
+              <p>Opened when Console area could not fit 520px; floating over the native browser page view.</p>
+              <div className="diag-row">
+                <button type="button" className="diag-btn" onClick={closeAdaptivePopup}>
+                  Close Adaptive Popup
+                </button>
+              </div>
+            </div>
+          </div>,
+          popupRoot,
+        )
+        : adaptivePlacement === "inline"
+          ? (
+            <div
+              className="diag-popup-card"
+              role="dialog"
+              data-testid="popup-portal-adaptive"
+              data-placement="inline"
+              style={{ width: "520px" }}
+            >
+              <strong>Adaptive Screen Popup (Inline in Console Area)</strong>
+              <div className="diag-row">
+                <button type="button" className="diag-btn" onClick={closeAdaptivePopup}>
+                  Close Adaptive Popup
+                </button>
+              </div>
+            </div>
+          )
+          : null}
     </div>
   );
 }

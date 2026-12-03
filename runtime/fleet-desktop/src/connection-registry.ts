@@ -87,16 +87,55 @@ export interface RequestCredentialsSnapshot {
 }
 
 export interface ConnectionCookieCipher {
+  /**
+   * 암호화 사용 가능 여부를 실제 쿠키 읽기·쓰기 시점에만 게으르게 확인한다.
+   * 생략하면 항상 암호화 가능으로 간주한다.
+   */
+  isAvailable?(): boolean;
   encrypt(plaintext: string): string;
   decrypt(ciphertext: string): string;
 }
+
+export interface SafeStorageLike {
+  isEncryptionAvailable(): boolean;
+  encryptString(plainText: string): Buffer;
+  decryptString(encrypted: Buffer): string;
+}
+
+/**
+ * Electron `safeStorage`를 감싸는 게으른 쿠키 암·복호화기.
+ *
+ * `browser-password-vault.ts`와 같은 규칙으로, 실제로 암호화된 쿠키 파일을 읽거나
+ * 첫 쿠키를 저장할 때까지 `safeStorage.isEncryptionAvailable()`을 부르지 않는다.
+ * 쿠키 파일이 없고 원격 쿠키도 저장하지 않는 기동에서는 OS 키체인에 한 번도 닿지 않는다.
+ */
+export function createSafeStorageCookieCipher(storage: SafeStorageLike): ConnectionCookieCipher {
+  return {
+    isAvailable: (): boolean => {
+      try {
+        return storage.isEncryptionAvailable();
+      } catch {
+        return false;
+      }
+    },
+    encrypt: (plaintext: string): string => storage.encryptString(plaintext).toString("base64"),
+    decrypt: (ciphertext: string): string => storage.decryptString(Buffer.from(ciphertext, "base64")),
+  };
+}
+
+export const COOKIE_FILE_MODE = 0o600;
 
 export interface ConnectionRegistryFileSystem {
   existsSync(filePath: string): boolean;
   readFileSync(filePath: string, encoding: "utf8"): string;
   mkdirSync(dirPath: string, options: { recursive: true }): unknown;
-  writeFileSync(filePath: string, content: string, encoding: "utf8"): void;
+  writeFileSync(
+    filePath: string,
+    content: string,
+    options: "utf8" | { readonly encoding: "utf8"; readonly mode?: number },
+  ): void;
   renameSync(oldPath: string, newPath: string): void;
+  chmodSync?(filePath: string, mode: number): void;
 }
 
 export interface ConnectionRegistryOptions {
@@ -155,6 +194,16 @@ export type CommitRemotePairingResult =
   | { readonly ok: true; readonly connection: RegisteredConnection; readonly repaired: boolean }
   | { readonly ok: false; readonly reason: "remote_link_cookie_failed" | "remote_target_persist_failed" };
 
+export interface LegacyPairingCookieImportInput {
+  readonly id: string;
+  /** `known-hosts.json`에 저장된 정규화 전/후 SHA-256 지문. 명부 항목의 지문과 일치해야만 수락한다. */
+  readonly expectedFingerprint: string;
+  /** 반드시 `fleet_console_pairing_<port>` 형식이어야 하며 세션 쿠키나 형제 포트 쿠키는 거절한다. */
+  readonly name: string;
+  readonly value: string;
+  readonly expiresAtMs: number | null;
+}
+
 export interface ConnectionRegistry {
   /** 문서(렌더러)에 내려 줄 안전한 목록 투영. */
   listProjections(): readonly ConnectionProjection[];
@@ -206,6 +255,14 @@ export interface ConnectionRegistry {
   /** 구 셸 세션 등에서 1회성으로 기존 페어링·세션 쿠키를 채워 넣는다(이미 쿠키가 있으면 건드리지 않음). */
   seedCookiesIfEmpty(id: string, cookies: readonly { readonly name: string; readonly value: string }[]): Promise<boolean>;
   /**
+   * 구 셸(`session.defaultSession`)의 페어링 쿠키 1건을 지문·포트 바인딩 검증 후 1회성으로 가져온다.
+   * - `fleet_console_pairing_<port>` 이름만 허용하며 세션 쿠키(`fleet_console_session_*`)·타 쿠키는 거절한다.
+   * - `expectedFingerprint`가 명부 항목의 SHA-256 지문과 정확히 일치할 때만 저장한다.
+   * - 이미 같은 이름의 쿠키가 있으면 덮어쓰지 않고 `false`를 돌려준다.
+   * - 디스크 저장(`persistCookiesStrict`)이 실패하면 메모리 변경을 되돌리고 고정 오류를 던진다.
+   */
+  importLegacyPairingCookie(input: LegacyPairingCookieImportInput): Promise<boolean>;
+  /**
    * join 성공 시 새 쿠키를 저장하고 `cookieGeneration`을 1 올린다.
    * - `rejectIfClosed: true`이면 잠금 안에서 `closed === true`인 경우 쿠키를 커밋하지 않고 `{ committed: false, closed: true }`를 돌려준다.
    * - `clearClosed: true`이면 같은 잠금 안에서 `closed = false`를 응답 반환 전에 원자적으로 해제한다.
@@ -256,6 +313,11 @@ interface PersistedRegistryFile {
   readonly idByOrigin: Readonly<Record<string, string>>;
   readonly idByManagedKey: Readonly<Record<string, string>>;
   readonly connections: readonly PersistedConnectionMeta[];
+  /**
+   * 새 셸에서 사용자가 잊은 원격 출처 목록. 읽기 전용 `known-hosts.json`을 수정하지 않고도
+   * 다음 기동 때 잊은 서버가 되살아나지 않게 막는다(사용자가 다시 추가하면 해제된다).
+   */
+  readonly forgottenKnownOrigins?: readonly string[];
 }
 
 interface PersistedCookieBucketV2 {
@@ -418,10 +480,21 @@ function toProjection(entry: InternalEntry): ConnectionProjection {
   };
 }
 
-function writeAtomicJson(fileSystem: ConnectionRegistryFileSystem, filePath: string, payload: unknown): void {
+function writeAtomicJson(
+  fileSystem: ConnectionRegistryFileSystem,
+  filePath: string,
+  payload: unknown,
+  mode?: number,
+): void {
   const tmpPath = `${filePath}.tmp`;
   fileSystem.mkdirSync(path.dirname(filePath), { recursive: true });
-  fileSystem.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  const content = `${JSON.stringify(payload, null, 2)}\n`;
+  if (mode !== undefined) {
+    fileSystem.writeFileSync(tmpPath, content, { encoding: "utf8", mode });
+    fileSystem.chmodSync?.(tmpPath, mode);
+  } else {
+    fileSystem.writeFileSync(tmpPath, content, "utf8");
+  }
   fileSystem.renameSync(tmpPath, filePath);
 }
 
@@ -433,6 +506,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
   const entries = new Map<string, InternalEntry>();
   const idByOrigin = new Map<string, string>();
   const idByManagedKey = new Map<string, string>();
+  const forgottenKnownOrigins = new Set<string>();
   const cookieLocks = new Map<string, Promise<void>>();
   const listeners = new Set<() => void>();
   let preferredConnectionId: string | null = null;
@@ -480,6 +554,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           managedKey: e.managedKey,
           knownHostId: e.knownHostId,
         })),
+      ...(forgottenKnownOrigins.size > 0 ? { forgottenKnownOrigins: [...forgottenKnownOrigins] } : {}),
     };
     writeAtomicJson(fileSystem, options.statePath, payload);
   };
@@ -489,6 +564,16 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       persistStateStrict();
     } catch (error: unknown) {
       options.log?.(`connection-registry state save failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const isCookieCipherAvailable = (): boolean => {
+    if (!options.cookieCipher) return false;
+    if (!options.cookieCipher.isAvailable) return true;
+    try {
+      return options.cookieCipher.isAvailable();
+    } catch {
+      return false;
     }
   };
 
@@ -509,17 +594,26 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         };
       }
     }
-    const payload: PersistedCookiesFileV2 = options.cookieCipher
+    const hasCookies = Object.keys(byId).length > 0;
+    if (!hasCookies) {
+      // 저장할 쿠키가 없고 파일도 아직 없으면 키체인 조회·빈 파일 생성을 건너뛴다.
+      if (!fileSystem.existsSync(options.cookiesPath)) return;
+      const emptyPayload: PersistedCookiesFileV2 = { schemaVersion: 2, encrypted: false, data: {} };
+      writeAtomicJson(fileSystem, options.cookiesPath, emptyPayload, COOKIE_FILE_MODE);
+      return;
+    }
+    const payload: PersistedCookiesFileV2 = isCookieCipherAvailable() && options.cookieCipher
       ? { schemaVersion: 2, encrypted: true, data: options.cookieCipher.encrypt(JSON.stringify(byId)) }
       : { schemaVersion: 2, encrypted: false, data: byId };
-    writeAtomicJson(fileSystem, options.cookiesPath, payload);
+    writeAtomicJson(fileSystem, options.cookiesPath, payload, COOKIE_FILE_MODE);
   };
 
   const persistCookies = (): void => {
     try {
       persistCookiesStrict();
-    } catch (error: unknown) {
-      options.log?.(`connection-registry cookie save failed: ${error instanceof Error ? error.message : String(error)}`);
+    } catch {
+      // 오류 메시지에 쿠키 원문이 섞일 수 있으므로 고정 문구만 기록한다.
+      options.log?.("connection-registry cookie save failed");
     }
   };
 
@@ -601,6 +695,13 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
               }
             }
           }
+          if (Array.isArray(parsed.forgottenKnownOrigins)) {
+            for (const origin of parsed.forgottenKnownOrigins) {
+              if (typeof origin === "string" && origin.length > 0) {
+                forgottenKnownOrigins.add(origin);
+              }
+            }
+          }
           if (Array.isArray(parsed.connections)) {
             for (const raw of parsed.connections) {
               if (!raw || typeof raw !== "object" || !isValidConnectionId(raw.id) || raw.id === HOME_CONNECTION_ID) {
@@ -659,8 +760,17 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         const parsed = JSON.parse(fileSystem.readFileSync(options.cookiesPath, "utf8")) as Partial<PersistedCookiesFile>;
         if (parsed && (parsed.schemaVersion === 1 || parsed.schemaVersion === 2)) {
           let decoded: unknown = null;
-          if (parsed.encrypted === true && typeof parsed.data === "string" && options.cookieCipher) {
-            decoded = JSON.parse(options.cookieCipher.decrypt(parsed.data));
+          if (parsed.encrypted === true) {
+            if (typeof parsed.data !== "string" || !isCookieCipherAvailable() || !options.cookieCipher) {
+              options.log?.("connection-registry cookies decryption unavailable on load; discarded stored cookies");
+            } else {
+              try {
+                decoded = JSON.parse(options.cookieCipher.decrypt(parsed.data));
+              } catch {
+                // 키체인 거절·손상 암호문 등으로 복호화에 실패하면 쿠키를 버리고 다음 저장이 덮어쓴다(값 기록 금지).
+                options.log?.("connection-registry cookies decryption failed on load; discarded stored cookies");
+              }
+            }
           } else if (parsed.encrypted === false && parsed.data && typeof parsed.data === "object") {
             decoded = parsed.data;
           }
@@ -720,8 +830,9 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
             }
           }
         }
-      } catch (error: unknown) {
-        options.log?.(`connection-registry cookies load ignored: ${error instanceof Error ? error.message : String(error)}`);
+      } catch {
+        // 원문 JSON·암호문 조각이 로그로 새지 않도록 고정 사유만 기록한다.
+        options.log?.("connection-registry cookies load ignored: invalid cookie store");
       }
     }
 
@@ -733,6 +844,13 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
     for (const raw of hosts) {
       if (!raw || typeof raw !== "object") continue;
       if (typeof raw.origin !== "string" || !isRemoteConsoleOrigin(raw.origin)) continue;
+      let normalizedOrigin = raw.origin;
+      try {
+        normalizedOrigin = new URL(raw.origin).origin;
+      } catch {
+        continue;
+      }
+      if (forgottenKnownOrigins.has(raw.origin) || forgottenKnownOrigins.has(normalizedOrigin)) continue;
       const parsed = parseOriginHostPort(raw.origin);
       if (!parsed) continue;
       const fp = typeof raw.fingerprint === "string" ? normalizeFingerprint(raw.fingerprint) : "";
@@ -740,6 +858,14 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
 
       const existingByOrigin = [...entries.values()].find((e) => e.origin === raw.origin && e.kind === "remote");
       if (existingByOrigin) {
+        // 기동 시 읽기 전용 `known-hosts.json`을 읽을 때는 이미 새 셸 상태 파일에 저장된
+        // 지문·이름(재페어링·이름 변경 결과)을 옛 값으로 덮어쓰지 않는다.
+        if (!emitAndSave) {
+          if (existingByOrigin.knownHostId === null && typeof raw.id === "string" && raw.id.length > 0) {
+            existingByOrigin.knownHostId = raw.id;
+          }
+          continue;
+        }
         const nextLabel = sanitizeLabel(typeof raw.label === "string" ? raw.label : "", existingByOrigin.label);
         if (
           existingByOrigin.fingerprint !== fp
@@ -996,6 +1122,12 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         throw new Error("connection_registry_invalid_fingerprint");
       }
       const approved = input.approved !== false;
+      forgottenKnownOrigins.delete(input.origin);
+      try {
+        forgottenKnownOrigins.delete(new URL(input.origin).origin);
+      } catch {
+        // already validated above
+      }
 
       const existing = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
       if (existing) {
@@ -1098,6 +1230,14 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         const existing = [...entries.values()].find((e) => e.origin === input.origin && e.kind === "remote");
         const hadIdByOrigin = idByOrigin.has(input.origin);
         const prevIdByOrigin = idByOrigin.get(input.origin);
+        const normalizedOrigin = new URL(input.origin).origin;
+        const forgottenKeysRemoved: string[] = [];
+        for (const candidate of new Set([input.origin, normalizedOrigin])) {
+          if (forgottenKnownOrigins.delete(candidate)) forgottenKeysRemoved.push(candidate);
+        }
+        const restoreForgotten = (): void => {
+          for (const key of forgottenKeysRemoved) forgottenKnownOrigins.add(key);
+        };
 
         if (existing) {
           // 기존 항목 스냅샷(저장 실패 시 완전 롤백용)
@@ -1143,6 +1283,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
             existing.cookieGeneration = snapshot.cookieGeneration;
             existing.cookies.clear();
             for (const [k, v] of snapshot.cookies.entries()) existing.cookies.set(k, v);
+            restoreForgotten();
             if (stateWritten) {
               try { persistStateStrict(); } catch { /* best-effort rollback */ }
             }
@@ -1190,6 +1331,7 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
           entries.delete(id);
           if (hadIdByOrigin && prevIdByOrigin !== undefined) idByOrigin.set(input.origin, prevIdByOrigin);
           else idByOrigin.delete(input.origin);
+          restoreForgotten();
           if (stateWritten) {
             try { persistStateStrict(); } catch { /* best-effort rollback */ }
           }
@@ -1223,6 +1365,12 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
       entries.delete(id);
       if (entry.origin) {
         options.pins?.unpin(entry.origin);
+        forgottenKnownOrigins.add(entry.origin);
+        try {
+          forgottenKnownOrigins.add(new URL(entry.origin).origin);
+        } catch {
+          // best effort
+        }
       }
       if (preferredConnectionId === id) {
         preferredConnectionId = entries.has(HOME_CONNECTION_ID) ? HOME_CONNECTION_ID : null;
@@ -1302,6 +1450,57 @@ export function createConnectionRegistry(options: ConnectionRegistryOptions = {}
         }
         if (added) persistCookies();
         return added;
+      });
+    },
+
+    async importLegacyPairingCookie(input: LegacyPairingCookieImportInput): Promise<boolean> {
+      return withCookieLock(input.id, () => {
+        const entry = entries.get(input.id);
+        if (
+          !entry
+          || entry.kind !== "remote"
+          || !entry.requiresJoin
+          || !entry.approved
+          || !entry.origin
+          || !isRemoteConsoleOrigin(entry.origin)
+          || entry.port === null
+          || !entry.fingerprint
+        ) {
+          return false;
+        }
+        let expectedFp: string;
+        try {
+          expectedFp = normalizeFingerprint(input.expectedFingerprint);
+        } catch {
+          return false;
+        }
+        if (!SHA256_HEX_RE.test(expectedFp)) return false;
+        if (normalizeFingerprint(entry.fingerprint) !== expectedFp) return false;
+        const expectedName = `fleet_console_pairing_${entry.port}`;
+        if (input.name !== expectedName) return false;
+        if (typeof input.value !== "string" || input.value.length === 0 || /[\r\n\u0000;]/u.test(input.value)) {
+          return false;
+        }
+        if (input.expiresAtMs !== null) {
+          if (!Number.isFinite(input.expiresAtMs) || input.expiresAtMs <= now()) return false;
+        }
+        // 이미 새 셸에 해당 페어링 쿠키가 있으면 덮어쓰지 않는다.
+        if (entry.cookies.has(expectedName)) return false;
+        entry.cookies.set(expectedName, {
+          name: expectedName,
+          value: input.value,
+          expiresAtMs: input.expiresAtMs,
+          secure: true,
+          httpOnly: true,
+        });
+        try {
+          persistCookiesStrict();
+        } catch {
+          entry.cookies.delete(expectedName);
+          options.log?.("connection-registry cookie save failed");
+          throw new Error("legacy_pairing_cookie_persist_failed");
+        }
+        return true;
       });
     },
 

@@ -78,6 +78,7 @@ export function parsePopupSlotUrl(
   expectedOrigin: string = DEFAULT_APP_ORIGIN,
 ): PopupLayerSlotId | null {
   if (typeof rawUrl !== "string" || rawUrl.length === 0 || rawUrl.length > 256) return null;
+  if (rawUrl.includes("\\") || rawUrl.includes("..") || /%2e|%2f|%5c/iu.test(rawUrl)) return null;
   let parsed: URL;
   let expected: URL;
   try {

@@ -1,15 +1,53 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BridgeManagedDetailsChangedEvent } from "../bridge/index.js";
 import { HOME_CONNECTION_ID, createConnectionRegistry } from "../src/connection-registry.js";
+import { createDesktopState } from "../src/desktop-state.js";
+import { createDeviceStorage } from "../src/device-storage.js";
 import {
   createManagedLifecycleBridge,
+  createManagedWslPort,
   type ManagedProofState,
   type ManagedWakeEvent,
+  type ManagedWslPort,
   type ManagedWslTargetSnapshot,
   type PowerMonitorLike,
+  type WslConsoleManagerLike,
 } from "../src/managed-lifecycle-bridge.js";
-import { toBridgeAppUpdateState } from "../src/own-screen-controller.js";
+import { createChromeBridgeHandlers } from "../src/browser-chrome-bridge/handlers.js";
+import { createOwnScreenController, toBridgeAppUpdateState } from "../src/own-screen-controller.js";
+import type { WslConsoleView } from "../src/wsl-console-manager.js";
+
+const tempDirs: string[] = [];
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-desktop-managed-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+function makeStubWslPort(overrides: Partial<ManagedWslPort> = {}): ManagedWslPort {
+  return {
+    list: async () => [],
+    run: async () => null,
+    distros: async () => [],
+    inspect: async () => { throw new Error("wsl_unavailable"); },
+    add: () => { throw new Error("wsl_unavailable"); },
+    takeOver: async () => { throw new Error("wsl_unavailable"); },
+    update: async () => { throw new Error("wsl_unavailable"); },
+    remove: async () => false,
+    ...overrides,
+  };
+}
 
 const FP_A = "4E65DB042A0B820A0833F016ADAD49B03D7DB5BC43100696AD023A77B647E325";
 
@@ -54,10 +92,10 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
         state: async () => ({ management: "this-desktop", lifecycle: "running", identityProven: true }),
         run: homeRun,
       },
-      managedWsl: {
+      managedWsl: makeStubWslPort({
         list: async () => [],
         run: wslRun,
-      },
+      }),
       emitWake: (ev) => wakes.push(ev),
     });
 
@@ -123,7 +161,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
         state: async () => ({ management: "this-desktop", lifecycle: "running", identityProven: true }),
         run: async () => "http://127.0.0.1:4174",
       },
-      managedWsl: {
+      managedWsl: makeStubWslPort({
         list: async () => wslViews,
         run: async (_key, action) => {
           if (action === "stop") {
@@ -143,7 +181,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
           }];
           return "http://127.0.0.1:5101";
         },
-      },
+      }),
       emitWake: (ev) => wakes.push(ev),
       emitManagedTargetsChanged: (targets) => targetUpdates.push(targets),
     });
@@ -367,5 +405,214 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(toBridgeAppUpdateState({ stage: "downloading", version: "0.50.0", percent: 42, failure: null })).toEqual({ phase: "downloading", version: "0.50.0", progress: 42 });
     expect(toBridgeAppUpdateState({ stage: "ready", version: "0.50.0", percent: 100, failure: null })).toEqual({ phase: "ready", version: "0.50.0" });
     expect(toBridgeAppUpdateState({ stage: "error", version: null, percent: null, failure: "download" })).toEqual({ phase: "failed", reason: "download" });
+  });
+
+  it("wires every WslConsoleManager action through createManagedWslPort into own-screen shell.managedWsl* handlers", async () => {
+    const dir = makeTempDir();
+    const registry = createConnectionRegistry();
+    registry.registerHome({ origin: "http://127.0.0.1:4173", label: "This computer" });
+
+    let registeredViews: WslConsoleView[] = [];
+    const distros = [
+      { name: "Ubuntu-26.04", version: 2 as const, running: false, managed: false },
+      { name: "fleet-wsl1-test", version: 1 as const, running: true, managed: false },
+    ];
+
+    const distrosSpy = vi.fn(async () => distros);
+    const inspectSpy = vi.fn(async (distro: string) => ({
+      distro,
+      user: "fleetuser",
+      version: distro === "fleet-wsl1-test" ? (1 as const) : (2 as const),
+      runtime: "ready" as const,
+      missingTools: [] as readonly string[],
+      existing: "cli" as const,
+      ownFleet: true,
+    }));
+    const addSpy = vi.fn((distro: string) => {
+      registeredViews = [{
+        key: "wsl-key-test",
+        distro,
+        origin: "http://127.0.0.1:5300",
+        version: "1.324.0",
+        management: "cli",
+        lifecycle: "running",
+        identityProven: true,
+        installing: false,
+        failure: null,
+        takeover: true,
+        update: null,
+        updating: false,
+      }];
+      return { id: "wsl-key-test" };
+    });
+    const startSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5301");
+    const restartSpy = vi.fn(async (_key: string) => "http://127.0.0.1:5302");
+    const stopSpy = vi.fn(async (_key: string) => {
+      registeredViews = registeredViews.map((v) => ({
+        ...v,
+        origin: null,
+        lifecycle: "stopped",
+        identityProven: false,
+      }));
+    });
+    const takeOverSpy = vi.fn(async (_key: string) => {
+      registeredViews = registeredViews.map((v) => ({
+        ...v,
+        management: "this-desktop",
+        takeover: false,
+        update: {
+          node: { installed: "22.14.0", target: "22.15.0" },
+          console: { installed: "1.324.0", target: "1.325.0" },
+        },
+      }));
+      return "http://127.0.0.1:5303";
+    });
+    const updateSpy = vi.fn(async (_key: string) => {
+      registeredViews = registeredViews.map((v) => ({
+        ...v,
+        version: "1.325.0",
+        update: null,
+      }));
+      return "http://127.0.0.1:5304";
+    });
+    const removeSpy = vi.fn(async (_key: string) => {
+      registeredViews = [];
+      return true;
+    });
+
+    const fakeWslManager: WslConsoleManagerLike = {
+      list: async () => registeredViews,
+      distros: distrosSpy,
+      inspect: inspectSpy,
+      add: addSpy,
+      start: startSpy,
+      restart: restartSpy,
+      stop: stopSpy,
+      takeOver: takeOverSpy,
+      update: updateSpy,
+      remove: removeSpy,
+    };
+
+    // Every ManagedWslPort method must be wired (fails immediately if any method is omitted).
+    const wslPort = createManagedWslPort(fakeWslManager);
+    const requiredPortKeys: ReadonlyArray<keyof ManagedWslPort> = [
+      "list",
+      "run",
+      "distros",
+      "inspect",
+      "add",
+      "takeOver",
+      "update",
+      "remove",
+    ];
+    for (const key of requiredPortKeys) {
+      expect(typeof wslPort[key], `createManagedWslPort missing ${key}`).toBe("function");
+    }
+
+    const lifecycle = createManagedLifecycleBridge({
+      registry,
+      managedWsl: wslPort,
+      emitWake: () => {},
+    });
+
+    const chromeBundle = createChromeBridgeHandlers({
+      resolver: { find: () => null },
+      pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
+      lang: () => "en",
+    });
+
+    const controller = createOwnScreenController({
+      platform: "win32",
+      appVersion: "0.50.0",
+      initialLocale: "en",
+      deviceStorage: createDeviceStorage(path.join(dir, "device-storage.json")),
+      desktopState: createDesktopState(path.join(dir, "desktop-state.json")),
+      openExternal: async () => undefined,
+      getWindow: () => null,
+      chrome: chromeBundle,
+      connections: {
+        registry,
+        relay: { cancelRelay: () => false },
+        joinExecutor: {
+          add: async () => ({ ok: false, reason: "unreachable" }),
+          join: async () => ({ kind: "unreachable", retryAfterMs: null }),
+          setClosed: () => ({ ok: true }),
+          rename: async () => ({ ok: true }),
+          forget: async () => ({ ok: true }),
+        },
+        socketRelay: {
+          socketOpen: async () => ({ ok: false, kind: "unreachable", code: "unavailable" }),
+          socketSend: () => ({ ok: false }),
+          socketAck: () => ({ ok: true }),
+          socketClose: () => ({ ok: true }),
+          closeForConnection: () => {},
+          closeForSender: () => {},
+          activeSocketCount: () => 0,
+          dispose: () => {},
+        },
+        managedLifecycle: lifecycle,
+      },
+    });
+
+    const mainCaller = { sender: null, role: "main" as const, windowId: "win-main", surface: null };
+    try {
+      // 1. shell.managedWslList returns the real distro list read-only without touching any distro.
+      const listed = await controller.handlers["shell.managedWslList"]({}, mainCaller);
+      expect(listed).toEqual({ distros });
+      expect(distrosSpy).toHaveBeenCalledTimes(1);
+      expect(inspectSpy).not.toHaveBeenCalled();
+      expect(addSpy).not.toHaveBeenCalled();
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(takeOverSpy).not.toHaveBeenCalled();
+
+      // 2. shell.managedWslInspect reaches manager.inspect and strips non-contract version field.
+      const inspected = await controller.handlers["shell.managedWslInspect"](
+        { distro: "fleet-wsl1-test" },
+        mainCaller,
+      );
+      expect(inspectSpy).toHaveBeenCalledWith("fleet-wsl1-test");
+      expect(inspected).toEqual({
+        ok: true,
+        inspection: {
+          distro: "fleet-wsl1-test",
+          user: "fleetuser",
+          runtime: "ready",
+          missingTools: [],
+          existing: "cli",
+          ownFleet: true,
+        },
+      });
+
+      // 3. shell.managedWslAdd reaches manager.add and registers the target in registry.
+      const added = await controller.handlers["shell.managedWslAdd"](
+        { distro: "fleet-wsl1-test" },
+        mainCaller,
+      );
+      expect(addSpy).toHaveBeenCalledWith("fleet-wsl1-test");
+      expect(added.ok).toBe(true);
+      if (!added.ok) throw new Error("expected wslAdd to succeed");
+      const targetId = added.target;
+
+      // 4. shell.managedGetDetails + takeOver + update + run(stop) + remove all reach manager via port.
+      const details = await controller.handlers["shell.managedGetDetails"]({ target: targetId }, mainCaller);
+      expect(details.details?.takeover).toBe(true);
+      expect(details.details?.version).toBe("1.324.0");
+      expect(JSON.stringify(details)).not.toContain("127.0.0.1");
+
+      expect(await controller.handlers["shell.managedTakeOver"]({ target: targetId }, mainCaller)).toEqual({ ok: true });
+      expect(takeOverSpy).toHaveBeenCalledWith("wsl-key-test");
+
+      expect(await controller.handlers["shell.managedUpdate"]({ target: targetId }, mainCaller)).toEqual({ ok: true });
+      expect(updateSpy).toHaveBeenCalledWith("wsl-key-test");
+
+      expect(await controller.handlers["shell.managedRun"]({ target: targetId, action: "stop" }, mainCaller)).toEqual({ ok: true });
+      expect(stopSpy).toHaveBeenCalledWith("wsl-key-test");
+
+      expect(await controller.handlers["shell.managedRemove"]({ target: targetId }, mainCaller)).toEqual({ ok: true });
+      expect(removeSpy).toHaveBeenCalledWith("wsl-key-test");
+    } finally {
+      controller.dispose();
+      lifecycle.dispose();
+    }
   });
 });
