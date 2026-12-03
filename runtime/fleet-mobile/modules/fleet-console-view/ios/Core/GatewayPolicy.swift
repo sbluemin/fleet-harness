@@ -11,6 +11,25 @@ public enum GatewayPolicy {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade",
   ]
 
+  private static let refusedFetchDests: Set<String> = [
+    "document", "iframe", "frame", "embed", "object",
+  ]
+
+  /// 규격 3.x절: `/s/…`·`/app/v1/…` 요청이 문서·하위 프레임·내장 객체 탐색이면 거절한다.
+  /// `Sec-Fetch-*` 머리가 없거나 fetch·EventSource·WebSocket·이미지·미디어 등은 통과시킨다.
+  public static func isRefusedNavigationRequest(_ headers: Headers) -> Bool {
+    let modes = headers.values("Sec-Fetch-Mode")
+      .flatMap { $0.split(separator: ",", omittingEmptySubsequences: false) }
+      .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    if modes.contains("navigate") {
+      return true
+    }
+    let dests = headers.values("Sec-Fetch-Dest")
+      .flatMap { $0.split(separator: ",", omittingEmptySubsequences: false) }
+      .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+    return dests.contains { refusedFetchDests.contains($0) }
+  }
+
   public static func rewriteRequestHeaders(
     _ headers: Headers,
     _ localOrigin: String,
@@ -47,7 +66,10 @@ public enum GatewayPolicy {
     _ websocket: Bool
   ) throws -> Headers {
     let nominated = connectionNominations(headers)
-    let omitted = fixedHopByHop.union(nominated).union(["set-cookie", "transfer-encoding"])
+    var omitted = fixedHopByHop.union(nominated).union(["set-cookie", "transfer-encoding"])
+    if !websocket {
+      omitted.insert("x-content-type-options")
+    }
     var result: [Header] = []
     for header in headers.entries where !omitted.contains(header.name.lowercased()) {
       if header.name.caseInsensitiveCompare("Location") == .orderedSame {
@@ -65,6 +87,9 @@ public enum GatewayPolicy {
       result.append(Header(name: "Connection", value: "Upgrade"))
       result.append(Header(name: "Upgrade", value: "websocket"))
     } else {
+      // 규격 3.x절: 중계 HTTP 응답이 문서로 실려도 앱 출처 권한을 못 갖도록 별도의 sandbox CSP와 단일 nosniff를 강제한다.
+      result.append(Header(name: "Content-Security-Policy", value: "sandbox"))
+      result.append(Header(name: "X-Content-Type-Options", value: "nosniff"))
       if headers.containsToken("Transfer-Encoding", "chunked") {
         result.append(Header(name: "Transfer-Encoding", value: "chunked"))
       }

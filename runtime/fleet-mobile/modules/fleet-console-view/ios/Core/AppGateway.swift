@@ -513,10 +513,10 @@ public final class AppGateway: @unchecked Sendable {
     "\(Self.cookieName)=\(secret); HttpOnly; Secure; SameSite=Strict; Path=/"
   }
 
-  /// 앱 출처 진입 문서의 CSP(규격 2절·3절: connect-src는 앱 출처의 HTTPS·WSS 하나뿐).
+  /// 앱 출처 진입 문서의 CSP(규격 2절·3절·3.x절: connect-src는 앱 출처의 HTTPS·WSS 하나뿐, script-src는 /console/ 경로 한정, 하위 프레임·폼 제출 차단).
   public var entryDocumentCsp: String {
     let authority = "\(host):\(port)"
-    return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://\(authority) wss://\(authority); object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    return "default-src 'self'; script-src https://\(authority)/console/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://\(authority) wss://\(authority); object-src 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
   }
 
   // MARK: - Lifecycle
@@ -773,6 +773,35 @@ public final class AppGateway: @unchecked Sendable {
           rawTarget: request.target,
           knownStaticPaths: Set(self.assets.byPath.keys)
         )
+
+        // 규격 3.x절: /s/…·/app/v1/… 요청이 문서·하위 프레임·내장 객체 탐색이면 서버·제어기에 닿지 않고 403 navigation_refused.
+        if (request.target.hasPrefix("/s/") || request.target.hasPrefix("/app/v1/")),
+           GatewayPolicy.isRefusedNavigationRequest(request.headers) {
+          switch route {
+          case .relay(let targetId, _):
+            self.logRelayFailure(
+              id: targetId,
+              method: request.method,
+              websocket: request.isWebSocketUpgrade,
+              status: 403,
+              error: "navigation_refused",
+              startedNs: startedNs
+            )
+          default:
+            if request.target.hasPrefix("/app/v1/") {
+              FleetLog.gwApp(method: request.method, status: 403, ms: Self.elapsedMs(since: startedNs))
+            } else {
+              FleetLog.gwOther(method: request.method, status: 403, ms: Self.elapsedMs(since: startedNs))
+            }
+          }
+          self.finishClient(
+            client,
+            data: HttpWire.gatewayError(status: 403, reason: "Forbidden", code: "navigation_refused"),
+            release: releaseClient
+          )
+          return
+        }
+
         self.dispatch(route: route, request: request, client: client, startedNs: startedNs, releaseClient: releaseClient)
       }
     }
