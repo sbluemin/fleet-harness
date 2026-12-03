@@ -327,15 +327,17 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await waitUntil(() => !!findServerNotice(rootEl, "Ubuntu"));
       await act(async () => {
         await fake.bridge.shell.managedWslAdd({ distro: "Ubuntu" });
+        clickServerSwitch(rootEl, "Ubuntu");
         await flush();
       });
+      expect(isServerActive(rootEl, "Ubuntu")).toBe(true);
       expect(rootEl.querySelector("[data-server-section]")).toBeNull();
       const notice = () => findServerNotice(rootEl, "Ubuntu")!;
       const items = () => [...notice().querySelectorAll<HTMLButtonElement>(".unified-machine-notice-actions button")];
       const actions = () => items().map(button => button.textContent?.trim());
       expect.soft(notice().dataset.lifecycle).toBe("stopped");
       expect.soft(notice().querySelector("p")?.textContent?.toLowerCase()).toContain("stopped");
-      expect.soft(notice().querySelector(".side-bar-starter-primary")).toBeNull();
+      expect.soft(rootEl.querySelector(".side-bar-starter-primary")).toBeNull();
       expect.soft(actions()).not.toContain("Restart");
       expect.soft(actions()).not.toContain("Stop");
       expect(actions()).toContain("Start");
