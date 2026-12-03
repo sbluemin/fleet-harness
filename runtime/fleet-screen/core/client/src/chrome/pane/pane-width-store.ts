@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { createListenerSet } from "../../integration/listener-set.js";
-import { getTransitionalStorage } from "../../runtime/transitional/index.js";
+import { getScreenStorage } from "../../runtime/screen-runtime.js";
 
 /**
  * 페인 열의 폭 — 표면이 소유한다.
@@ -28,7 +28,7 @@ export function getStoredPaneWidth(paneId: string): number | undefined {
   if (widths[paneId] !== undefined) return widths[paneId];
   if (loadedPaneIds.has(paneId)) return undefined;
   loadedPaneIds.add(paneId);
-  const raw = getTransitionalStorage().device.get(PREFS_PREFIX + paneId);
+  const raw = getScreenStorage().device.get(PREFS_PREFIX + paneId);
   const value = raw === null ? Number.NaN : Number(raw);
   if (Number.isFinite(value) && value > 0) {
     const rounded = Math.round(value);
@@ -47,7 +47,7 @@ export function setPaneWidth(paneId: string, width: number): void {
   loadedPaneIds.add(paneId);
   if (widths[paneId] === next) return;
   emit({ ...widths, [paneId]: next });
-  getTransitionalStorage().device.set(PREFS_PREFIX + paneId, String(next));
+  getScreenStorage().device.set(PREFS_PREFIX + paneId, String(next));
 }
 
 export function clearPaneWidth(paneId: string): void {
@@ -56,7 +56,7 @@ export function clearPaneWidth(paneId: string): void {
   const next = { ...widths };
   delete next[paneId];
   emit(next);
-  getTransitionalStorage().device.set(PREFS_PREFIX + paneId, null);
+  getScreenStorage().device.set(PREFS_PREFIX + paneId, null);
 }
 
 export function usePaneWidths(): Readonly<Record<string, number>> {

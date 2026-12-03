@@ -9,7 +9,7 @@
 
 import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getScreenStorage } from "../runtime/screen-runtime.js";
 
 export const PALETTE_RECENT_RETAIN_KEY = "core:palette-recent";
 
@@ -64,7 +64,7 @@ export function noteCommandRun(commandId: string, storage: Pick<Storage, "getIte
 }
 
 function defaultDeviceAdapter(): Pick<Storage, "getItem" | "setItem"> {
-  const device = getTransitionalStorage().device;
+  const device = getScreenStorage().device;
   return {
     getItem: (key) => device.get(key),
     setItem: (key, value) => device.set(key, value),

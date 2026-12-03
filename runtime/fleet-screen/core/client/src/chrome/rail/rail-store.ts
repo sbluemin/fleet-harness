@@ -2,9 +2,9 @@ import { useSyncExternalStore } from "react";
 import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 import { createListenerSet } from "../../integration/listener-set.js";
 import type { KeyValueStore, ScreenStorage } from "../../runtime/screen-storage.js";
+import { getScreenStorage, hasScreenStorage } from "../../runtime/screen-runtime.js";
 import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../../runtime/transitional/index.js";
 
 /* 레일은 다중 고정(pin) 스택에서 단일 독점 슬롯으로 회귀했다 — 카드에는 패널이 하나만 상주한다.
    서버별 상태(`core:rail`)는 `ServerStore.retain`과 `serverStore.storage`(`c:<id>:...`)에 분리 보관한다. */
@@ -67,13 +67,13 @@ function getBucket(targetStore?: ServerStore | null): { readonly bucket: RailBuc
 }
 
 function railPanelScope(server: ServerStore | null): KeyValueStore {
-  return server?.storage ?? getTransitionalStorage().device;
+  return server?.storage ?? getScreenStorage().device;
 }
 
 function ensureRailStoreHydrated(emitIfChanged: boolean, targetStore?: ServerStore | null): RailBucket {
   const { bucket, server } = getBucket(targetStore);
-  if (!server && !hasTransitionalStorage()) return bucket;
-  const currentStorage = hasTransitionalStorage() ? getTransitionalStorage() : null;
+  if (!server && !hasScreenStorage()) return bucket;
+  const currentStorage = hasScreenStorage() ? getScreenStorage() : null;
   if (server ? bucket.hydrated : (bucket.hydrated && bucket.hydratedStorage === currentStorage)) {
     return bucket;
   }
@@ -330,7 +330,7 @@ function normalizeStoredPanelId(stored: string): string | null {
 }
 
 function saveStoredActivePanelId(id: string | null, server: ServerStore | null): void {
-  if (!server && !hasTransitionalStorage()) return;
+  if (!server && !hasScreenStorage()) return;
   railPanelScope(server).set(PREFS_ACTIVE_PANEL, id);
 }
 

@@ -5,8 +5,7 @@ import type { Translate } from "@fleet-console/i18n";
 
 import { refreshConsole, useConsoleUpdateAction, useVersionRefresh } from "./console-update-action.js";
 import { fetchPublicGithubStars, isGithubStarCacheFresh, isPublicReadDisabledForLayout, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
-import { getTransitionalSlots } from "../../runtime/transitional/index.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
 import { PICKER_ANCHOR_PARAM, PICKER_AT_PARAM, PICKER_PLACE_PARAM, PICKER_PLACE_SIDE, PICKER_SURFACE_OPEN, PICKER_SURFACE_PARAM, useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useUpdateSignals } from "./update-notice-bubble.js";
@@ -362,10 +361,11 @@ function VersionRefresh({ onRefresh }: { readonly onRefresh: () => Promise<boole
 
 function GithubLinks() {
   const t = useT();
+  const slots = useOptionalScreenSlots();
   const stars = useGithubStars();
   const hasCount = stars.count !== null;
   const openLink = (url: string) => (event: React.MouseEvent<HTMLAnchorElement>) => {
-    const openExternal = getTransitionalSlots()?.shell.openExternal;
+    const openExternal = slots?.shell.openExternal;
     if (!openExternal) return;
     event.preventDefault();
     openExternal(url);

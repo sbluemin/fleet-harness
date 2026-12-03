@@ -23,7 +23,7 @@ import {
   usePendingServerJump,
 } from "../../runtime/server-navigation.js";
 import { resolveServerMark, type ServerStore } from "../../runtime/server-store.js";
-import { getTransitionalStorage } from "../../runtime/transitional/index.js";
+import { getScreenStorage } from "../../runtime/screen-runtime.js";
 import { focusObjective } from "../../integration/store.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMonogram } from "./mobile-monogram.js";
@@ -114,12 +114,12 @@ function writeFolded(storage: { readonly device: { set(k: string, v: string): vo
 function useFoldedConsoles(): readonly [ReadonlySet<string>, (id: string) => void] {
   const runtime = useOptionalScreenRuntime();
   const [folded, setFolded] = useState<ReadonlySet<string>>(() =>
-    readFolded((key) => (runtime?.storage ?? getTransitionalStorage()).device.get(key)),
+    readFolded((key) => (runtime?.storage ?? getScreenStorage()).device.get(key)),
   );
   const toggle = (id: string) => setFolded((current) => {
     const next = new Set(current);
     if (!next.delete(id)) next.add(id);
-    writeFolded(runtime?.storage ?? getTransitionalStorage(), next);
+    writeFolded(runtime?.storage ?? getScreenStorage(), next);
     return next;
   });
   return [folded, toggle];

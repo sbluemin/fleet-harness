@@ -2,7 +2,7 @@ import { isConversationStageEmpty, resumeConversationStage } from "../../../../f
 import { remapReleaseNoteKey, firstReleaseNoteKey, releaseNoteKeyExists } from "../../../../features/updates/client/release-state.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getScreenStorage } from "../runtime/screen-runtime.js";
 import { rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
 import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import type { ClientNotification } from "../../../../features/execution/shared/notifications.js";
@@ -507,7 +507,7 @@ function applyThemeToDocument(theme: ThemeId): void {
   if (typeof document !== "undefined") {
     document.documentElement.setAttribute("data-theme", theme);
   }
-  const dev = getTransitionalStorage().device;
+  const dev = getScreenStorage().device;
   dev.set(THEME_HINT_STORAGE_KEY, theme);
   dev.set(RETIRED_LAST_DARK_THEME_STORAGE_KEY, null);
 }
@@ -519,7 +519,7 @@ function readThemeId(value: string | null | undefined): ThemeId | null {
 }
 
 export function readStoredThemeHint(): ThemeId | null {
-  return readThemeId(getTransitionalStorage().device.get(THEME_HINT_STORAGE_KEY));
+  return readThemeId(getScreenStorage().device.get(THEME_HINT_STORAGE_KEY));
 }
 
 export function readServerInjectedTheme(): ThemeId | null {
@@ -1191,7 +1191,7 @@ function mapNotificationKind(kind: string): NotificationKind {
 
 function readStoredNotificationPreferences(): NotificationPreferences {
   try {
-    const stored = getTransitionalStorage().device.get(NOTIFICATION_PREFERENCES_STORAGE_KEY);
+    const stored = getScreenStorage().device.get(NOTIFICATION_PREFERENCES_STORAGE_KEY);
     if (!stored) return DEFAULT_NOTIFICATION_PREFERENCES;
     const parsed: unknown = JSON.parse(stored);
     if (!isNotificationPreferencesBlob(parsed)) return DEFAULT_NOTIFICATION_PREFERENCES;
@@ -1206,11 +1206,11 @@ function readStoredNotificationPreferences(): NotificationPreferences {
 }
 
 export function readStoredCommissioningSeen(): boolean {
-  return getTransitionalStorage().device.get(COMMISSIONING_SEEN_STORAGE_KEY) === "1";
+  return getScreenStorage().device.get(COMMISSIONING_SEEN_STORAGE_KEY) === "1";
 }
 
 function removeStoredCommissioningSeen(): void {
-  getTransitionalStorage().device.set(COMMISSIONING_SEEN_STORAGE_KEY, null);
+  getScreenStorage().device.set(COMMISSIONING_SEEN_STORAGE_KEY, null);
 }
 
 function isNotificationPreferencesBlob(value: unknown): value is {

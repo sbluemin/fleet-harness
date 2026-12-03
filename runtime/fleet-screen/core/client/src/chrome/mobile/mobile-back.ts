@@ -6,7 +6,7 @@
  * 2) 쌓인 상세(설정 섹션 등)를 걷고,
  * 3) 남은 fallback(홈 복귀 등)을 실행하며, 더 갈 곳이 없으면 false를 돌려 런타임 기본 뒤로에 맡긴다.
  */
-import { getTransitionalSlots } from "../../runtime/transitional/index.js";
+import { getScreenSlots } from "../../runtime/screen-runtime.js";
 import { markOpenedWithoutKeyboard } from "./mobile-input-modality.js";
 
 interface BackLayer { readonly id: number; readonly close: () => void }
@@ -34,7 +34,7 @@ export function closeTopBackLayer(): boolean {
 
 /** 모바일 배치가 서 있는 동안 `slots.shell.back`에 뒤로 핸들러를 등록한다. */
 export function installMobileBackBridge(fallback: () => boolean): () => void {
-  const back = getTransitionalSlots()?.shell.back ?? null;
+  const back = getScreenSlots()?.shell.back ?? null;
   if (!back) return () => undefined;
   return back.register(() => {
     markOpenedWithoutKeyboard();
