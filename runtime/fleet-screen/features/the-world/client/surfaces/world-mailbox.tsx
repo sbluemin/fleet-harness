@@ -135,14 +135,16 @@ export const WorldMailbox = memo(function WorldMailbox({
         if (event?.target === backdropRef.current) onClose();
         return;
       }
-      const target = event?.target instanceof HTMLElement ? event.target : null;
-      if (
-        target
-        && panelRef.current?.contains(target)
-        && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
-      ) {
-        target.blur();
-        return;
+      if (reason === "escape") {
+        const target = event?.target instanceof HTMLElement ? event.target : null;
+        if (
+          target
+          && panelRef.current?.contains(target)
+          && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+        ) {
+          target.blur();
+          return;
+        }
       }
       onClose();
     },

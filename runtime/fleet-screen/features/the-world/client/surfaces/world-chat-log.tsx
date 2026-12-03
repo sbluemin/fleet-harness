@@ -1563,15 +1563,17 @@ export const WorldChatLog = memo(function WorldChatLog({
     surfaceRef: searchBarRef,
     dismissOnOutsidePointer: false,
     outsidePolicy: "topmost",
-    onDismiss: () => {
+    onDismiss: (reason) => {
       const ownerDoc = searchBarRef.current?.ownerDocument ?? document;
-      if (ownerDoc.activeElement === searchInputRef.current && searchQuery.length > 0) {
+      if (reason === "escape" && ownerDoc.activeElement === searchInputRef.current && searchQuery.length > 0) {
         setSearchQuery("");
         return;
       }
       setSearchOpen(false);
       setSearchQuery("");
-      window.requestAnimationFrame(() => composerRef.current?.focusInput());
+      if (reason === "escape") {
+        window.requestAnimationFrame(() => composerRef.current?.focusInput());
+      }
     },
   });
 
