@@ -9870,19 +9870,6 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   }
 }
 
-/* 모델 칩·추론강도 트랙 공유 부품(LaunchModelEffort)의 감싸개는 레이아웃에 끼지 않는다 — 칩과
-   트랙이 부모(새 세션 슬롯 등)의 한 줄 flex 항목으로 그대로 선다. 감싸개가 inline
-   상자로 남으면 트랙이 익명 블록을 만들어 칩 아래 줄로 떨어진다(1440px에서 실측). */
-.launch-model-effort {
-  display: contents;
-}
-
-/* 팝오버 기준점. 칩의 말줄임(flex: 0 1 auto)이 살도록 최소폭을 0으로 누른다. */
-.launch-model-effort-anchor {
-  display: inline-flex;
-  min-width: 0;
-}
-
 .launch-chip {
   display: inline-flex;
   align-items: center;
