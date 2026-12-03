@@ -355,9 +355,9 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(resolveBetaCommodores).toBeTypeOf("function");
       const postPaintPaths = serverB.conn.requests.slice(beforeRevisitReqCount + prePaintPaths.length).map((entry) => entry.path);
       expect(postPaintPaths).toContain(COMMODORE_ROUTES.list);
-      // commodore/state는 목록 응답 뒤 살아 있는 id만 조회해 삭제된 사령관의 404를 방지한다.
+      // commodore/state·objectives/state는 목록 응답 뒤 살아 있는 id만 조회해 삭제된 사령관에 대한 조회를 방지한다.
       expect(postPaintPaths).not.toContain("/api/v1/commodore/state");
-      expect(postPaintPaths).toContain("/api/v1/objectives/state");
+      expect(postPaintPaths).not.toContain("/api/v1/objectives/state");
       expect(postPaintPaths).toContain("/api/v1/approvals/list");
       expect(postPaintPaths).toContain("/api/v1/conversation-workbench");
       expect(postPaintPaths).toContain("/api/v1/updates/progress");
@@ -375,6 +375,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       const postListPaths = serverB.conn.requests.slice(beforeRevisitReqCount + prePaintPaths.length).map((entry) => entry.path);
       expect(postListPaths).toContain("/api/v1/commodore/state");
+      expect(postListPaths).toContain("/api/v1/objectives/state");
 
       // New commodore created while B was inactive is now present in B's list and rendered DOM
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b1", "cmd-b2"]);
