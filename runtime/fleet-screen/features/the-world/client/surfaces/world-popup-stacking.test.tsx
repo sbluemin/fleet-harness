@@ -4,8 +4,7 @@ import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
-import { bindTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
+import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../../core/client/src/runtime/fake-slots.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import type {
   WorldActorSpec,
@@ -83,7 +82,7 @@ function setupHost(withProvider: boolean) {
   cleanups.push(() => testStorage.unbind());
 
   const fake = createFakeScreenSlots();
-  cleanups.push(bindTransitionalSlots(fake.slots));
+  cleanups.push(bindScreenSlotsForTest(fake.slots));
 
   popupHost = document.createElement("div");
   document.body.append(popupHost);

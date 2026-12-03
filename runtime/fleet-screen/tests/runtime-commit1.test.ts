@@ -5,6 +5,7 @@ import {
   migrateLegacyServerStorage,
 } from "@fleet-console/screen/storage";
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeDeviceStorage,
   createFakeScreenSlots,
@@ -12,17 +13,20 @@ import {
   createFakeSocket,
   createSocketOpenError,
 } from "../core/client/src/runtime/fake-slots.js";
+import { requestServer } from "../core/client/src/runtime/server-bucket.js";
+import { NoActiveConnectionError } from "../core/client/src/runtime/server-store.js";
 import {
   BROWSER_COLUMN_WIDTH_KEY,
   ConnectionClosedError,
-  ConnectionSwitchedError,
   ConnectionUnavailableError,
   EventStreamLimitError,
   MonitoringReadOnlyError,
+  ScreenStorageNotBoundError,
   createLayoutPolicyStore,
   createScreenStorage,
   createServerStore,
   createServerStoreRegistry,
+  getScreenStorage,
   isConnectionClosedError,
   isConnectionStoppedError,
   isSocketOpenError,
@@ -32,19 +36,11 @@ import {
   usesAppleCommandKey,
   usesWindowsSelectionCopy,
 } from "../index.js";
-import {
-  TransitionalStorageNotBoundError,
-  bindTransitionalServer,
-  getTransitionalStorage,
-  serverEvents,
-  serverRequest,
-  serverSocket,
-} from "../core/client/src/runtime/transitional/index.js";
 
 describe("fleet-screen Commit 1 runtime contracts", () => {
   afterEach(() => {
     vi.useRealTimers();
-    bindTransitionalServer(null)();
+    bindActiveServerForTest(null);
   });
 
   it("halts closed connections silently without contacting the server and recovers only on user reopen()", async () => {
@@ -230,7 +226,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     storage.dispose();
   });
 
-  it("discards stale in-flight transitional responses and closes transitional streams on server switch", async () => {
+  it("pins in-flight requestServer calls to their originating server across switch and preserves Socket v0.24 buffering", async () => {
     let resolvePending!: (response: Response) => void;
     const connA = createFakeServerConnection({
       id: "srv-a",
@@ -241,20 +237,26 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     const storeA = createServerStore({ connection: connA, screenStorage: storage });
     const storeB = createServerStore({ connection: connB, screenStorage: storage });
 
-    bindTransitionalServer(storeA);
-    const inFlight = serverRequest("/api/v1/objectives/records");
-    const streamA = serverEvents("/api/v1/objectives/events");
+    await expect(requestServer("/api/v1/status")).rejects.toBeInstanceOf(NoActiveConnectionError);
+
+    bindActiveServerForTest(storeA);
+    const inFlight = requestServer("/api/v1/objectives/records");
+    const streamA = storeA.events("/api/v1/objectives/events");
     expect(streamA.state.get()).toBe("open");
 
-    // Switch active server before Server A responds: stream closes and frees Server A's connection slot
-    bindTransitionalServer(storeB);
+    // Switch active server before Server A responds: A's stream stays owned by A, B receives only B's requests
+    bindActiveServerForTest(storeB);
+    expect(streamA.state.get()).toBe("open");
+    streamA.close();
     expect(streamA.state.get()).toBe("closed");
     expect(connA.openStreams.size).toBe(0);
 
-    resolvePending(new Response(JSON.stringify({ stale: true }), { status: 200 }));
-    await expect(inFlight).rejects.toBeInstanceOf(ConnectionSwitchedError);
+    resolvePending(new Response(JSON.stringify({ from: "alpha" }), { status: 200 }));
+    const resA = await inFlight;
+    expect(await resA.json()).toEqual({ from: "alpha" });
+    expect(connA.requests).toHaveLength(1);
 
-    const resB = await serverRequest("/api/v1/status");
+    const resB = await requestServer("/api/v1/status");
     expect(resB.status).toBe(200);
     expect(connB.requests).toHaveLength(1);
 
@@ -272,8 +274,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       },
     });
     const storeC = createServerStore({ connection: connC, screenStorage: storage });
-    bindTransitionalServer(storeC);
-    const opened = await serverSocket("terminal", { cli: "claude" });
+    const opened = await storeC.socket("terminal", { cli: "claude" });
     expect(opened.grant).toEqual({ role: "control", generation: 1001, cli: "claude", commodoreId: "c1", theaterId: "t1" });
     const received: Array<string | ArrayBuffer> = [];
     let closedEvt: { readonly code: number; readonly reason: string } | null = null;
@@ -284,7 +285,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(received[1]).toBe(JSON.stringify({ type: "input", held: true }));
     expect(closedEvt).toEqual({ code: 1000, reason: "eof" });
 
-    const refused = await serverSocket("chat", { objectiveId: "o1" }).catch((err: unknown) => err);
+    const refused = await storeC.socket("chat", { objectiveId: "o1" }).catch((err: unknown) => err);
     expect(isSocketOpenError(refused) && refused.kind === "refused" && refused.code === "chat_not_active").toBe(true);
 
     storeA.dispose();
@@ -502,12 +503,12 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(conn.reopenCalls).toBe(2);
     expect(conn.status.get()).toBe("connecting");
 
-    // Transitional storage throws before bindTestStorage / mountScreen
-    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+    // Screen storage throws before bindTestStorage / mountScreen
+    expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
     const bound = bindTestStorage({ initial: { "fleet-console.locale": "ko" } });
-    expect(getTransitionalStorage().device.get("fleet-console.locale")).toBe("ko");
+    expect(getScreenStorage().device.get("fleet-console.locale")).toBe("ko");
     bound.unbind();
-    expect(() => getTransitionalStorage()).toThrow(TransitionalStorageNotBoundError);
+    expect(() => getScreenStorage()).toThrow(ScreenStorageNotBoundError);
 
     store.dispose();
     storage.dispose();

@@ -4,10 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
 import { ConsoleHelpMenu } from "../core/client/src/chrome/components/command-band-system-cluster.js";
-import { createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
+import { bindScreenSlotsForTest, bindScreenStorageForTest, createFakeScreenSlots } from "../core/client/src/runtime/fake-slots.js";
 import { fetchPublicGithubStars } from "../core/client/src/runtime/public-read.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
-import { bindTransitionalSlots, bindTransitionalStorage } from "../core/client/src/runtime/transitional/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,16 +31,16 @@ describe("public-read GitHub stars contract", () => {
       container.remove();
       container = null;
     }
-    bindTransitionalSlots(null);
-    bindTransitionalStorage(null);
+    bindScreenSlotsForTest(null);
+    bindScreenStorageForTest(null);
     vi.restoreAllMocks();
   });
 
   function mountHelpMenu(layout: "compact" | "wide") {
     const bundle = createFakeScreenSlots({ layout });
     const storage = createScreenStorage({ backend: bundle.slots.shell.storage });
-    bindTransitionalSlots(bundle.slots);
-    bindTransitionalStorage(storage);
+    bindScreenSlotsForTest(bundle.slots);
+    bindScreenStorageForTest(storage);
 
     container = document.createElement("div");
     document.body.appendChild(container);

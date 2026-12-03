@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  bindActiveServerForTest,
   bindTestStorage,
   createFakeServerConnection,
   type BoundTestStorage,
 } from "../../core/client/src/runtime/fake-slots.js";
 import { createServerStore } from "../../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../../core/client/src/runtime/transitional/index.js";
 import { startAgentConnection } from "../../features/execution/client/agent/connection.js";
 import { getAgentState, setAgentState } from "../../features/execution/client/agent/store.js";
 import type { ClientObjectiveRuntimeCapability, ObjectiveRuntimeState } from "../../features/execution/shared/client-contract.js";
@@ -66,7 +66,7 @@ describe("startAgentConnection stream lifecycle", () => {
       },
     });
     const storeA = createServerStore({ connection: connA, screenStorage: testStorage!.storage });
-    const unbindA = bindTransitionalServer(storeA);
+    const unbindA = bindActiveServerForTest(storeA);
     cleanups.push(() => { unbindA(); storeA.dispose(); });
 
     const { runtime, hydrations, states } = createRuntimeSpy();
@@ -137,7 +137,7 @@ describe("startAgentConnection stream lifecycle", () => {
       },
     });
     const storeB = createServerStore({ connection: connB, screenStorage: testStorage!.storage });
-    const unbindB = bindTransitionalServer(storeB);
+    const unbindB = bindActiveServerForTest(storeB);
     cleanups.push(() => { unbindB(); storeB.dispose(); });
 
     holdSecondResync!(new Response(JSON.stringify({ agentClis: [] }), { status: 200 }));
@@ -198,7 +198,7 @@ describe("startAgentConnection stream lifecycle", () => {
     const objStreamB = serverB.store.events("/api/v1/objectives/events");
     cleanups.push(() => { objStreamA.close(); objStreamB.close(); });
 
-    let unbind = bindTransitionalServer(serverA.store);
+    let unbind = bindActiveServerForTest(serverA.store);
     cleanups.push(() => unbind());
 
     const { runtime, states } = createRuntimeSpy();
@@ -222,7 +222,7 @@ describe("startAgentConnection stream lifecycle", () => {
     // 2. Switch A -> B via bindTransitionalServer (subscribeTransitionalServer "switch"):
     //    A closes agent/events (1 stream left), B opens agent/events (2 streams total) and resyncs.
     unbind();
-    unbind = bindTransitionalServer(serverB.store);
+    unbind = bindActiveServerForTest(serverB.store);
 
     expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverA.conn.openStreams.size).toBe(1);
@@ -239,7 +239,7 @@ describe("startAgentConnection stream lifecycle", () => {
 
     // 3. Switch B -> A: B closes agent/events (1 stream left), A REOPENS agent/events (2 streams total) and receives live events again!
     unbind();
-    unbind = bindTransitionalServer(serverA.store);
+    unbind = bindActiveServerForTest(serverA.store);
 
     expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverB.conn.openStreams.size).toBe(1);
@@ -256,7 +256,7 @@ describe("startAgentConnection stream lifecycle", () => {
 
     // 4. Switch A -> Closed Server C: 0 SSE opens and 0 HTTP calls while closed; opens automatically on "reopened" when status becomes open.
     unbind();
-    unbind = bindTransitionalServer(serverClosed.store);
+    unbind = bindActiveServerForTest(serverClosed.store);
 
     expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverClosed.conn.openStreams.size).toBe(0);

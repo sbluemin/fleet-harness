@@ -40,10 +40,9 @@ import {
   subscribeServerConsoleChannel,
 } from "../core/client/src/integration/objective-records-sse.js";
 import { getServerConsoleState as readServerState, getState as readState, subscribe, subscribeServerConsoleState } from "../core/client/src/integration/store.js";
-import { createFakeDeviceStorage, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { bindActiveServerForTest, createFakeDeviceStorage, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, type ScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../core/client/src/runtime/transitional/index.js";
 
 describe("objectives SSE over ServerConnection.events", () => {
   let conn: FakeServerConnection;
@@ -60,7 +59,7 @@ describe("objectives SSE over ServerConnection.events", () => {
     conn = createFakeServerConnection({ id: "srv-sse", status: "open" });
     storage = createScreenStorage({ backend: createFakeDeviceStorage() });
     store = createServerStore({ connection: conn, screenStorage: storage });
-    unbind = bindTransitionalServer(store);
+    unbind = bindActiveServerForTest(store);
   });
 
   afterEach(() => {
@@ -286,7 +285,7 @@ describe("objectives SSE over ServerConnection.events", () => {
     try {
       connectObjectiveRecordsSse();
       // Switch global binding to storeB -> store is now inactive while its SSE stream stays open
-      const unbindB = bindTransitionalServer(storeB);
+      const unbindB = bindActiveServerForTest(storeB);
       connectObjectiveRecordsSse();
       activeNotified.mockClear();
       listenerA.mockClear();
@@ -330,7 +329,7 @@ describe("objectives SSE over ServerConnection.events", () => {
 
       // Even with NO active server bound at all (getTransitionalServer() === null), frames still land only in store's bucket
       unbindB();
-      const unbindNull = bindTransitionalServer(null);
+      const unbindNull = bindActiveServerForTest(null);
       try {
         conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
           objectiveRecord: {

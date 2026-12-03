@@ -180,6 +180,7 @@ export function createActiveServerController(registry: ServerStoreRegistry): Act
 let boundController: ActiveServerController | null = null;
 let boundControllerForwardUnsub: (() => void) | null = null;
 let testFallbackServer: ServerStore | null = null;
+let testFallbackGeneration = 0;
 let testFallbackStatusUnsub: (() => void) | null = null;
 let lastModuleNotifiedServer: ServerStore | null = null;
 const moduleListeners = new Set<ActiveServerListener>();
@@ -265,40 +266,35 @@ export function bindActiveServerController(controller: ActiveServerController | 
 /**
  * `mountScreen` 밖 단독 단위 시험에서 `ServerStore`를 연결하기 위한 정식 시험 헬퍼.
  * (과도기 `bindTransitionalServer` 없이도 `createServerBucket`과 `getActiveServer`를 시험할 수 있다.)
+ * 세대 번호로 정리 호출을 보호해 A→B 연속 전환 후 `unbind()`가 직전 서버 A를 되살리지 않고 `null`로 정리한다.
  */
 export function bindActiveServerForTest(
   store: ServerStore | null,
   options?: { readonly deferNotify?: boolean },
 ): () => void {
-  const previous = testFallbackServer;
+  testFallbackGeneration += 1;
+  const boundGeneration = testFallbackGeneration;
   testFallbackServer = store;
   watchTestFallbackStatus(store);
   if (boundController === null && !options?.deferNotify) {
     emitModuleListeners(store, "switch");
   }
   return () => {
-    if (testFallbackServer !== store) return;
-    testFallbackServer = previous;
-    watchTestFallbackStatus(previous);
+    if (testFallbackGeneration !== boundGeneration) return;
+    testFallbackGeneration += 1;
+    testFallbackServer = null;
+    watchTestFallbackStatus(null);
     if (boundController === null) {
-      emitModuleListeners(previous, "switch");
+      emitModuleListeners(null, "switch");
     }
   };
 }
 
 /**
- * M3 과도기 호환 전용: `mountScreen` 밖 레거시 시험이 `bindTransitionalServer()`만 부를 때도
- * `getActiveServer()`와 `createServerBucket()`이 같은 테스트 서버를 보도록 동기화한다.
- * 통지(`"switch"`·`"reopened"`)는 `transitional` 쪽 `notifyTransitionalServerListeners`가
- * `notifyTransitionalTestFallbackServer`로 정확히 1회만 전달해 중복 발화를 막는다.
- * (`server-bucket.ts`는 `runtime/transitional/`을 임포트하지 않으므로 M4 삭제 시 변경 0줄.)
+ * `bindActiveServerForTest(..., { deferNotify: true })`로 `mountScreen` 전환 순서를 재현하는
+ * 단독 시험이 스토어 초기화 뒤에 정식 활성 서버 구독자를 깨울 때 부른다.
  */
-export function syncTransitionalTestFallbackServer(store: ServerStore | null): void {
-  testFallbackServer = store;
-  watchTestFallbackStatus(null);
-}
-
-export function notifyTransitionalTestFallbackServer(
+export function notifyActiveServerSwitchForTest(
   reason: ActiveServerChangeReason = "switch",
 ): void {
   if (boundController === null) {

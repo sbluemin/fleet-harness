@@ -2,10 +2,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createChatSocketSession } from "../../features/execution/client/agent/chat/chat-store.js";
-import { createFakeScreenSlots, createFakeServerConnection, createFakeSocket, createSocketOpenError } from "../../core/client/src/runtime/fake-slots.js";
+import { bindActiveServerForTest, createFakeScreenSlots, createFakeServerConnection, createFakeSocket, createSocketOpenError } from "../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage } from "../../core/client/src/runtime/screen-storage.js";
 import { createServerStore } from "../../core/client/src/runtime/server-store.js";
-import { bindTransitionalServer } from "../../core/client/src/runtime/transitional/index.js";
 import { getT } from "../../features/execution/client/agent/i18n/index.js";
 import { createImeShiftEnterHandler } from "../../features/execution/client/terminal/shared/ime-shift-enter.js";
 import {
@@ -994,7 +993,7 @@ describe("terminal input right (contract section 8)", () => {
       screenStorage,
       onMonitoringReadOnly: (info) => monitoringNotices.push(info),
     });
-    const unbind = bindTransitionalServer(store);
+    const unbind = bindActiveServerForTest(store);
     try {
       const terminal = new FakeTerminal();
       const statuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
@@ -1063,7 +1062,7 @@ describe("terminal input right (contract section 8)", () => {
         screenStorage,
         onMonitoringReadOnly: (info) => monitoringNotices.push(info),
       });
-      const unbindRo = bindTransitionalServer(roStore);
+      const unbindRo = bindActiveServerForTest(roStore);
       try {
         const roStatuses: Array<{ readonly kind: TerminalConnectionStatus; readonly code?: string }> = [];
         const roTerminalConn = createTerminalConnection({

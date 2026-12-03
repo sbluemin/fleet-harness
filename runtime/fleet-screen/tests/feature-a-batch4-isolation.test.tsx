@@ -15,10 +15,12 @@ import {
 } from "../core/client/src/chrome/rail/rail-store.js";
 import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import {
+  bindActiveServerForTest,
   bindScreenStorageForTest,
   bindTestStorage,
   createFakeDeviceStorage,
   createFakeServerConnection,
+  notifyActiveServerSwitchForTest,
   type BoundTestStorage,
 } from "../core/client/src/runtime/fake-slots.js";
 import {
@@ -30,10 +32,6 @@ import {
 } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStore, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
-import {
-  bindTransitionalServer,
-  notifyTransitionalServerListeners,
-} from "../core/client/src/runtime/transitional/index.js";
 import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import { replaceCommodoreList } from "../features/commodore/client/commodore-list.js";
 import {
@@ -136,7 +134,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       cleanups.pop()!();
     }
     act(() => {
-      bindTransitionalServer(null)();
+      bindActiveServerForTest(null);
       resetUnmigratedStoresForConnectionSwitch();
     });
     vi.useRealTimers();
@@ -178,7 +176,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
   }
 
   function switchTo(store: ServerStore): void {
-    bindTransitionalServer(store);
+    bindActiveServerForTest(store);
     resetUnmigratedStoresForConnectionSwitch();
     notifyRailStoreActiveServerChanged();
   }
@@ -188,7 +186,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     const storeB = makeServer("srv-b");
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
     const probe = mountProbe(() => useContextRailState());
 
@@ -262,7 +260,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     const storeB = makeServer("srv-b");
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
 
     function RailMemoryHarness({ panelId }: { readonly panelId: string | null }): null {
@@ -358,7 +356,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
 
     setWorkbenchToolEntries(["wiki", "browser"]);
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
     const probe = mountProbe(() => useWorkbenchLayout());
 
@@ -425,7 +423,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     const storeB = makeServer("srv-b");
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
     const foldsProbe = mountProbe(() => useCommanderFolds());
     const sortProbe = mountProbe(() => useSortPreference());
@@ -492,7 +490,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     storeA.storage.set("fleet-console.sidebar.commanderSections.collapsed", "[\"legacy\"]");
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
     const keepProbe = mountProbe(() => useCommanderKeepExpanded());
     const openProbe = mountProbe(() => useCommanderExpanded());
@@ -553,7 +551,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     const storeB = makeServer("srv-b");
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
 
     // Device layer writes exact legacy keys into storage.device and stays invariant across servers
@@ -642,7 +640,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     );
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
     expect(getTheaterGroupCollapse("theater-shared")).toEqual({
       collapsedGroups: ["grp-alpha-1", "grp-alpha-2"],
@@ -675,14 +673,14 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
 
     const mountScreenSwitchTo = (next: ServerStore) => {
       // Mirrors mount-screen.tsx order: bind(deferNotify) -> notifyConversationSurfaceActiveServerChanged -> notifyTransitionalServerListeners
-      bindTransitionalServer(next, { deferNotify: true });
+      bindActiveServerForTest(next, { deferNotify: true });
       notifyConversationSurfaceActiveServerChanged();
-      notifyTransitionalServerListeners("switch");
+      notifyActiveServerSwitchForTest("switch");
       resetUnmigratedStoresForConnectionSwitch();
     };
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
       hydrateGlobalSettings(
         { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commandBoard: true } } as unknown as GlobalSettingsState,
         storeA,
@@ -741,7 +739,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
   it("dismisses CommandBoard filter popover and create modal when PopupLayerController.dismissAllLayers() runs", () => {
     const storeA = makeServer("srv-a");
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
       hydrateGlobalSettings(
         { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commandBoard: true } } as unknown as GlobalSettingsState,
         storeA,
@@ -807,7 +805,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     cleanups.push(unbindDesktop);
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
     const inboxProbe = mountProbe(() => useTheaterInboxState());
 
@@ -899,7 +897,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     cleanups.push(() => storeA.dispose(), () => storeB.dispose());
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
     });
 
     setTerminalRenderer("dom");
@@ -983,7 +981,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
       hydrateGlobalSettings(makeBaseSettings(), storeA);
       hydrateGlobalSettings(makeBaseSettings(), storeB);
     });
@@ -1110,7 +1108,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
 
     act(() => {
-      bindTransitionalServer(storeA);
+      bindActiveServerForTest(storeA);
       hydrateGlobalSettings(makeBaseSettings({ conversationView: "chat" }), storeA);
       hydrateGlobalSettings(makeBaseSettings({ conversationView: "chat" }), storeB);
     });

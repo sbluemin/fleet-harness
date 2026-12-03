@@ -2,14 +2,13 @@
 import { act, createElement, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeScreenSlots, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { bindScreenStorageForTest, createFakeScreenSlots, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { createRequestGate } from "../core/client/src/runtime/request-gate.js";
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { clearPendingServerJump, requestServerJump } from "../core/client/src/runtime/server-navigation.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
-import { bindTransitionalStorage } from "../core/client/src/runtime/transitional/index.js";
 
 /*
  * 모바일 심리스 멀티서버 홈(M2) — 1대 canary 동일 렌더, 2대 이상 `ServerStoreRegistry` + `core:attention` 명부·접기·중단 액션·도착 1회 소비.
@@ -58,7 +57,7 @@ function createRuntime(connections: readonly FakeServerConnection[], initialSele
     storageInitial: { "fleet-console.locale": "en" },
   });
   const storage = createScreenStorage({ backend: bundle.slots.shell.storage });
-  const unbindStorage = bindTransitionalStorage(storage);
+  const unbindStorage = bindScreenStorageForTest(storage);
   const servers = createServerStoreRegistry({
     connections: bundle.slots.connections,
     screenStorage: storage,

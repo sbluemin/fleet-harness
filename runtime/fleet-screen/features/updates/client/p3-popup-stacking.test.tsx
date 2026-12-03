@@ -4,8 +4,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
-import { bindTestStorage, createFakeScreenSlots } from "../../../core/client/src/runtime/fake-slots.js";
-import { bindTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "../../../core/client/src/runtime/fake-slots.js";
 import { applyReleaseNotes, closeWhatsNew, openWhatsNew } from "../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { LinkOpenCard } from "../../browser/client/link-open-card.js";
@@ -50,7 +49,7 @@ function setupHost(withProvider: boolean) {
   cleanups.push(() => testStorage.unbind());
 
   const fake = createFakeScreenSlots();
-  cleanups.push(bindTransitionalSlots(fake.slots));
+  cleanups.push(bindScreenSlotsForTest(fake.slots));
 
   popupHost = document.createElement("div");
   document.body.append(popupHost);
