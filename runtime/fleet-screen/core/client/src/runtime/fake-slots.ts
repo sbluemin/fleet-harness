@@ -8,6 +8,7 @@ import type {
   DeviceStorage,
   FontSlot,
   ManagedConsoleControls,
+  ManagedServerState,
   OpenedSocket,
   PageSlot,
   PageSurface,
@@ -533,6 +534,7 @@ export function createFakeManagedConsoleControls(
 
   return {
     targets,
+    states: createFakeSlotValue<ReadonlyMap<string, ManagedServerState>>(new Map()),
     runCalls,
     permissionCalls,
     get openAddManagedCalls() { return openAddManagedCalls; },

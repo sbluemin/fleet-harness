@@ -52,17 +52,21 @@ export function toBridgeAppUpdateState(snapshot: ShellUpdateSnapshot): BridgeApp
 
 export function toBridgeConnectionRecords(
   projections: readonly ConnectionProjection[],
+  cachedDetails?: ManagedLifecycleBridge["cachedDetails"],
 ): readonly BridgeConnectionRecord[] {
-  return projections.map((entry) => ({
-    id: entry.id,
-    kind: entry.kind,
-    label: entry.label,
-    status: entry.closed ? "closed" : "connecting",
-    contract: null,
-    access: null,
-    closed: entry.closed,
-    requiresJoin: entry.requiresJoin,
-  }));
+  return projections.map((entry) => {
+    const details = cachedDetails?.(entry.id);
+    return {
+      id: entry.id,
+      kind: entry.kind,
+      label: entry.label,
+      status: entry.closed || details?.lifecycle === "stopped" ? "closed" : "connecting",
+      contract: null,
+      access: null,
+      closed: entry.closed,
+      requiresJoin: entry.requiresJoin,
+    };
+  });
 }
 
 /** Windows WCO 캡션 버튼 3개(46×3) 폭(DIP). */
@@ -132,6 +136,7 @@ export interface OwnScreenConnectionsPorts {
   readonly managedLifecycle: Pick<
     ManagedLifecycleBridge,
     | "run"
+    | "cachedDetails"
     | "getDetails"
     | "requestPermission"
     | "wslList"
@@ -661,7 +666,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         // 오직 불투명 id·종류·이름·closed·requiresJoin만 내린다. 출처·호스트·포트·지문·쿠키·토큰은 절대 싣지 않는다.
         connections: registry
           ? {
-            all: toBridgeConnectionRecords(registry.listProjections()),
+            all: toBridgeConnectionRecords(registry.listProjections(), deps.connections?.managedLifecycle.cachedDetails),
             homeId: registry.homeId(),
             preferredId: registry.preferredId(),
           }
@@ -681,6 +686,10 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         },
         managed: {
           targets: registry ? registry.managedTargetIds() : [],
+          states: registry?.managedTargetIds().flatMap(target => {
+            const details = deps.connections?.managedLifecycle.cachedDetails(target);
+            return details ? [{ target, lifecycle: details.lifecycle, actions: details.actions }] : [];
+          }) ?? [],
           canAddManaged: platform === "win32",
           canRequestPermission: platform === "darwin",
           canCaptureWindow: platform === "darwin" || platform === "win32",

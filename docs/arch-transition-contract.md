@@ -429,7 +429,13 @@ export interface BackNavigation {
   register(handler: () => boolean): () => void;
 }
 
+export interface ManagedServerState {
+  readonly lifecycle: ConsoleManagedLifecycle | null;
+  readonly actions: readonly ConsoleLifecycleAction[];
+}
+
 export interface ManagedConsoleControls {
+  readonly states: SlotValue<ReadonlyMap<string, ManagedServerState>>;
   /** Connection ids this runtime manages (home, registered WSL). */
   readonly targets: SlotValue<readonly string[]>;
   run(target: string, action: "start" | "restart" | "stop"): Promise<{ readonly ok: boolean; readonly reason?: string }>;

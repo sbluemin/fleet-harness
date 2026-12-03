@@ -93,6 +93,7 @@ export interface DesktopBootstrapData {
     };
   };
   readonly managed: {
+    readonly states?: readonly Pick<import("./shell.js").BridgeManagedConsoleDetails, "target" | "lifecycle" | "actions">[];
     readonly targets: readonly string[];
     readonly canAddManaged: boolean;
     readonly canRequestPermission: boolean;

@@ -1580,7 +1580,7 @@ async function boot(): Promise<void> {
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
       screenBridge?.emit("connections.changed", {
-        all: toBridgeConnectionRecords(ownScreenRegistry.listProjections()),
+        all: toBridgeConnectionRecords(ownScreenRegistry.listProjections(), ownScreenManagedLifecycle.cachedDetails),
         homeId: ownScreenRegistry.homeId(),
       });
     });

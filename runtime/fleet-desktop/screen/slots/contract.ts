@@ -9,6 +9,7 @@ export type {
   DeviceStorage,
   FontSlot,
   ManagedConsoleControls,
+  ManagedServerState,
   MountScreen,
   OpenedSocket,
   PageSlot,
