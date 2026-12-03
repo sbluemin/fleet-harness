@@ -3,9 +3,9 @@ import { resolveExperimentSettings } from "@fleet-console/protocol/features/sett
 import { sanitizeShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { ApiError } from "../../../core/client/src/integration/api.js";
+import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import { normalizeUiFont } from "./ui-font.js";
 import { type ConsoleLanguagePreference, type CommanderFolds, type CommanderSortKey, type CommanderSortPreference, type GlobalSettingsMutationResult, type GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, REMOTE_PORT_MAX, REMOTE_PORT_MIN, isValidRemoteAccessAcknowledgment, isValidRemoteAccessId, isValidRemoteAccessPort, isValidRemoteAccessState, isValidRemoteFingerprint, isValidRemoteTimestamp, type RemoteAccessClass, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessLinkSummary, type RemoteAccessPairedDevice, type RemoteAccessStatus } from "../../remote-access/client/contracts.js";
@@ -23,7 +23,7 @@ export async function fetchGlobalSettingsState(
   // 옛 브라우저 키는 이관 입력으로만 읽고 남겨 둔다. 서버가 서버 값 우선/한 번만을 결정한다.
   let terminal: unknown = null;
   try {
-    const device = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+    const device = getOptionalScreenStorage()?.device ?? null;
     const raw = device?.get("fleet-plugin.terminal.font") ?? device?.get("fleet-console.terminalFont") ?? null;
     if (raw) terminal = JSON.parse(raw);
   } catch { /* 접근 불가·손상 값은 서버 값과 기본값으로 이관한다. */ }

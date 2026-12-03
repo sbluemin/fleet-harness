@@ -7,8 +7,8 @@ import "@fleet-console/markdown/styles.css";
 import { httpUrl, pluginReadmeHtml } from "./plugin-readme.js";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -227,7 +227,7 @@ function resolvePluginMediaUrl(path: string): string {
 }
 
 function openExternalAuthUrl(url: string): void {
-  const openExternal = getTransitionalSlots()?.shell.openExternal;
+  const openExternal = getScreenSlots()?.shell.openExternal;
   if (openExternal) {
     openExternal(url);
     return;
@@ -689,7 +689,7 @@ function prepareExternalWindow(): (url: string | null) => void {
 const onConsoleComputer = (): boolean => {
   const server = getActiveServer();
   if (server?.kind === "remote") return false;
-  const slots = getTransitionalSlots();
+  const slots = getScreenSlots();
   if (slots?.shell.appVersion !== null && slots !== null && server?.kind === "home") return true;
   return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
 };
@@ -715,7 +715,7 @@ function usePluginAuthController(t: T, scope: string | null, installedKey: strin
   };
   const startAuth = (pluginId: string, server: string) => {
     if (busyPlugin) return;
-    const shellSlot = getTransitionalSlots()?.shell ?? null;
+    const shellSlot = getScreenSlots()?.shell ?? null;
     // 네이티브 모바일 앱(compact + appVersion)에서는 빈 탭 선점 없이 단추를 세우고,
     // 네이티브 데스크톱(wide + appVersion)은 `shell.openExternal`로, 웹 탭은 팝업 차단 회피용 선점 창으로 연다.
     const compactNative = shellSlot !== null && shellSlot.appVersion !== null && shellSlot.layout === "compact";

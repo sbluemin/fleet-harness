@@ -15,9 +15,9 @@ import type {
   ConsoleUpdateProgress,
 } from "../../../core/client/src/integration/types.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { NoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 업데이트는 이 화면이 잠시 서버를 잃는 일이다. 그동안 사실을 들고 있을 수 있는 것은
@@ -509,7 +509,7 @@ function createServerUpdateStore(server: ServerStore): ServerUpdateStore {
       adoptRunningProgress(progress);
       return;
     }
-    const hasAppUpdateSlot = getTransitionalSlots()?.updates != null;
+    const hasAppUpdateSlot = getScreenSlots()?.updates != null;
     if (
       progress.state === "completed"
       && !reloadedAfterDisconnect

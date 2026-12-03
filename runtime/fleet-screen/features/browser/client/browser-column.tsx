@@ -2,11 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Poin
 
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
-import {
-  getTransitionalSlots,
-  getTransitionalStorage,
-  hasTransitionalStorage,
-} from "../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalScreenSlots, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import {
   BROWSER_COLUMN_MIN_WIDTH_PX,
@@ -260,7 +256,7 @@ export function BrowserColumn({
  * - 표면 식별(`PageSurface`)은 `resolveActiveBrowserPageSurface()` 한 곳에서 활성 서버의 `connectionId`로 정한다.
  */
 export function BrowserColumnHost(): ReactElement | null {
-  const pages = getTransitionalSlots()?.pages ?? null;
+  const pages = useOptionalScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return null;
   return <MountedBrowserColumnHost pages={pages} surface={surface} />;
@@ -274,7 +270,7 @@ function MountedBrowserColumnHost({
   readonly surface: PageSurface;
 }): ReactElement | null {
   const open = useBrowserColumnOpen(surface);
-  const widthStorage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  const widthStorage = useOptionalScreenStorage()?.device ?? null;
   const dividerLabel = getBrowserT(useConsoleLocale())("terminal.browser.resizeColumn");
   const { connectionId, surfaceId } = surface;
   const handleOpenChange = useCallback(

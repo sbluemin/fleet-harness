@@ -3,7 +3,7 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import * as React from "react";
 
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { useBrowserEngine } from "./browser-engine.js";
 import { getLinkOpenT } from "./link-open-i18n.js";
 import "./link-open-card.css";
@@ -127,7 +127,7 @@ export function LinkOpenCard({ language, url, at, onClose, companion, openExtern
   };
   const openInWebBrowser = () => {
     onClose();
-    const external = openExternal ?? getTransitionalSlots()?.shell.openExternal;
+    const external = openExternal ?? getScreenSlots()?.shell.openExternal;
     if (external) external(url);
     else window.open(url, "_blank", "noopener,noreferrer");
   };

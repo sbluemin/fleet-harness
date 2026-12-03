@@ -3,10 +3,9 @@ import type { ManagedConsoleControls } from "../../../slots/index.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
-import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
   DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
@@ -299,7 +298,8 @@ export function ComputerScreenShareProvider({
   const activeServer = contextServer ?? fallbackServer;
   const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
   const serverCanFetch = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
-  const resolvedManaged = managed !== undefined ? managed : (getTransitionalSlots()?.shell.managed ?? null);
+  const screenSlots = useOptionalScreenSlots();
+  const resolvedManaged = managed !== undefined ? managed : (screenSlots?.shell.managed ?? null);
   const resolvedConnectionId = connectionId !== undefined ? connectionId : (activeServer?.id ?? null);
   const managedTargets = useSyncExternalStore(
     useCallback(
