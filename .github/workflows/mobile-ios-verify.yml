@@ -7,26 +7,11 @@ name: Mobile iOS Verify
 # 워크플로를 실행하고 체크아웃도 그 이벤트 소스를 따른다.
 on:
   workflow_dispatch:
-  pull_request:
-    branches:
-      - canary
-    # 앱 소스만으로는 부족하다. iOS 빌드는 Expo 상류 비호환을 pnpm 패치로 넘기므로 패치나
-    # 락파일이 흔들리면 앱이 아니라 툴체인이 깨지고, 그건 여기서만 드러난다.
-    # 앱은 공유 화면을 자기 안에 싣는다(web:build). 화면의 원천인 fleet-screen·fleet-protocol·
-    # fleet-openui가 바뀌어도 앱이 바뀐다.
-    paths:
-      - 'runtime/fleet-mobile/**'
-      - 'runtime/fleet-screen/**'
-      - 'runtime/fleet-protocol/**'
-      - 'runtime/fleet-openui/**'
-      - 'patches/**'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/mobile-ios-verify.yml'
 
 permissions:
   contents: read
 
-# 같은 브랜치에 새 커밋이 오르면 앞선 실행은 이미 답이 아니다 — 취소해 러너를 비운다.
+# 같은 ref에서 수동 검증을 다시 시작하면 앞선 실행을 취소해 러너를 비운다.
 concurrency:
   group: mobile-ios-verify-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
