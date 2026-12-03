@@ -643,14 +643,28 @@ describe("createMultiServerSlots & createMultiServerTransport", () => {
       },
     };
 
+    const openedExternalUrls: string[] = [];
     const handle = createMultiServerSlots({
       initialServers: [{ id: "home", kind: "home", label: "Alpha", labelFixed: true }],
       document: null,
-      window: null,
+      window: {
+        location: { origin: "http://127.0.0.1:41234" },
+        open(url) {
+          openedExternalUrls.push(String(url));
+        },
+      },
       fetch: mockFetch,
       storage: fakeStorage,
     });
     cleanups.push(() => handle.dispose());
+
+    handle.slots.shell.openExternal("https://example.com/docs");
+    handle.slots.shell.openExternal("/s/home/api/v1/status");
+    handle.slots.shell.openExternal("/_multi/diagnostics");
+    handle.slots.shell.openExternal("http://127.0.0.1:41234/s/home/api/v1/status");
+    handle.slots.shell.openExternal("http://127.0.0.1:41234/_multi/diagnostics");
+    handle.slots.shell.openExternal("javascript:alert(1)");
+    expect(openedExternalUrls).toEqual(["https://example.com/docs"]);
 
     expect(handle.slots.connections.manage).not.toBeNull();
     const added = await handle.slots.connections.manage!.add("fleet-dev-multi://spawn?label=Gamma");
