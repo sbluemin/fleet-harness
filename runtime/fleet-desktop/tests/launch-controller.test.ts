@@ -1,5 +1,8 @@
+import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH } from "@fleet-console/protocol/api/contract";
 import type { ConsoleReleaseManifest } from "@fleet-console/protocol/release";
@@ -8,6 +11,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EntryPageSnapshot } from "../src/entry-page.js";
 import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole } from "../src/home-contract.js";
 import { createLaunchController } from "../src/launch-controller.js";
+import { createConsoleInstallerDependencies, installConsole } from "../src/runtime/console-installer.js";
+import { resolveRuntimePaths } from "../src/runtime/runtime-paths.js";
 
 const openServers = new Set<http.Server>();
 
@@ -355,5 +360,147 @@ describe("launch controller", () => {
     });
     expect(enHandoff).not.toHaveBeenCalled();
     expect(enWindow.loadURL).not.toHaveBeenCalled();
+  });
+
+  it("rolls back the previous installation when install fails after stopping sidecar and recovers on Retry", async () => {
+    const oldOrigin = await startLoopbackServer((_req, res) => { res.writeHead(404).end(); });
+    const newOrigin = await startLoopbackServer((req, res) => {
+      if (req.url === API_CONTRACT_PATH) {
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+          contract: { major: API_CONTRACT_MAJOR, minor: API_CONTRACT_MINOR },
+          server: { id: "srv-new", version: SAMPLE_RELEASE.version },
+          capabilities: [],
+        }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    const tempRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "fleet-hc-rollback-"));
+    try {
+      const runtimePaths = resolveRuntimePaths(tempRoot);
+      const readLatestVersion = (): string | null => {
+        try {
+          const pkg = JSON.parse(fs.readFileSync(path.join(runtimePaths.latest, "package.json"), "utf8")) as { version?: unknown };
+          return typeof pkg.version === "string" ? pkg.version : null;
+        } catch {
+          return null;
+        }
+      };
+
+      // Seed existing pre-contract installation on disk.
+      await fs.promises.mkdir(path.join(runtimePaths.latest, "dist"), { recursive: true });
+      await fs.promises.writeFile(
+        path.join(runtimePaths.latest, "package.json"),
+        JSON.stringify({ name: "@dotobokuri/fleet-console", version: "1.325.0", engines: { node: ">=22.12.0" } }),
+      );
+      await fs.promises.writeFile(path.join(runtimePaths.latest, "dist", "cli.mjs"), "old-1.325.0");
+
+      let sidecarStopped = false;
+      let installAttempt = 0;
+      let promotionFailed = false;
+      let retryClicks = 0;
+      let downloadCleanups = 0;
+      const checkedVersions: string[] = [];
+      const handoffOrigin = vi.fn();
+      const window = {
+        webContents: { executeJavaScript: vi.fn(async () => undefined), navigationHistory: { clear: vi.fn() } },
+        show: vi.fn(),
+        loadURL: vi.fn(async () => undefined),
+      };
+
+      const controller = createLaunchController({
+        createWindow: vi.fn(async () => window),
+        screenUrl: "fleet-desktop://app/index.html",
+        pushEntry: vi.fn(async () => undefined),
+        startOrAdopt: vi.fn(async () => `${oldOrigin}/console/`),
+        checkHomeContract: (targetOrigin) => checkHomeConsoleContract(targetOrigin),
+        recoverHomeConsole: ({ push }) => recoverIncompatibleHomeConsole({
+          installedVersion: readLatestVersion,
+          checkRelease: async (current) => {
+            checkedVersions.push(current);
+            return { release: SAMPLE_RELEASE };
+          },
+          downloadTarball: async () => ({
+            path: path.join(tempRoot, "verified.tgz"),
+            cleanup: async () => { downloadCleanups += 1; },
+          }),
+          stopSidecar: async () => { sidecarStopped = true; },
+          installRelease: async (release, tarballPath) => {
+            installAttempt += 1;
+            const currentAttempt = installAttempt;
+            const baseDeps = createConsoleInstallerDependencies();
+            await installConsole({
+              paths: runtimePaths,
+              nodeRoot: runtimePaths.node,
+              packageName: "@dotobokuri/fleet-console",
+              release,
+              nodeRuntimeVersion: "22.23.1",
+              platform: "linux",
+              dependencies: {
+                ...baseDeps,
+                downloadTarball: async () => tarballPath,
+                run: async (_cmd, args) => {
+                  const prefix = args[args.indexOf("--prefix") + 1]!;
+                  const pkgDir = path.join(prefix, "node_modules", "@dotobokuri", "fleet-console");
+                  await fs.promises.mkdir(path.join(pkgDir, "dist"), { recursive: true });
+                  await fs.promises.mkdir(path.join(prefix, "node_modules", "node-pty"), { recursive: true });
+                  await fs.promises.mkdir(path.join(prefix, "node_modules", "ws"), { recursive: true });
+                  await fs.promises.writeFile(
+                    path.join(pkgDir, "package.json"),
+                    JSON.stringify({ name: "@dotobokuri/fleet-console", version: release.version, engines: { node: ">=22.12.0" } }),
+                  );
+                  await fs.promises.writeFile(path.join(pkgDir, "dist", "cli.mjs"), `new-${release.version}`);
+                  await fs.promises.writeFile(path.join(pkgDir, "dist", "desktop-protocol.mjs"), "");
+                },
+                fileSystem: {
+                  ...baseDeps.fileSystem,
+                  rename: async (from, to) => {
+                    // Fail right during promotion (after stopSidecar and after latest moved to latest.rollback).
+                    if (currentAttempt === 1 && to === runtimePaths.latest && path.basename(from).startsWith(".staging-")) {
+                      promotionFailed = true;
+                      throw new Error("simulated_promotion_failure");
+                    }
+                    await baseDeps.fileSystem.rename(from, to);
+                  },
+                },
+              },
+            });
+          },
+          startSidecar: async () => `${newOrigin}/console/`,
+          onProgress: (state, detail, progress) => push(state, detail, progress),
+        }),
+        waitForUpdateRetry: vi.fn(async () => {
+          retryClicks += 1;
+          expect(sidecarStopped).toBe(true);
+          expect(promotionFailed).toBe(true);
+          expect(handoffOrigin).not.toHaveBeenCalled();
+          expect(window.loadURL).not.toHaveBeenCalled();
+          // Previous installation must be restored via rollback on disk and temp download cleaned up.
+          expect(readLatestVersion()).toBe("1.325.0");
+          expect(fs.readFileSync(path.join(runtimePaths.latest, "dist", "cli.mjs"), "utf8")).toBe("old-1.325.0");
+          expect(fs.existsSync(`${runtimePaths.latest}.rollback`)).toBe(false);
+          expect(downloadCleanups).toBe(1);
+          return true;
+        }),
+        handoffOrigin,
+        settleHandoff: async () => undefined,
+      });
+
+      await controller.start();
+
+      expect(installAttempt).toBe(2);
+      expect(retryClicks).toBe(1);
+      expect(downloadCleanups).toBe(2);
+      expect(checkedVersions).toEqual(["1.325.0", "1.325.0"]);
+      expect(readLatestVersion()).toBe(SAMPLE_RELEASE.version);
+      expect(fs.readFileSync(path.join(runtimePaths.latest, "dist", "cli.mjs"), "utf8")).toBe(`new-${SAMPLE_RELEASE.version}`);
+      expect(fs.existsSync(`${runtimePaths.latest}.rollback`)).toBe(false);
+      expect(handoffOrigin).toHaveBeenCalledOnce();
+      expect(handoffOrigin).toHaveBeenCalledWith(newOrigin);
+      expect(window.loadURL).toHaveBeenCalledOnce();
+    } finally {
+      await fs.promises.rm(tempRoot, { recursive: true, force: true });
+    }
   });
 });
