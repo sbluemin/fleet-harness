@@ -1,8 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import type { KeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 import { createServerSyncedValue, type ServerSyncedValue } from "./commander-server-sync.js";
 
@@ -78,7 +77,6 @@ interface CommanderSortBucket {
 }
 
 const listeners = new Set<() => void>();
-let activeServer: ServerStore | null = null;
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
@@ -97,7 +95,7 @@ function createBucket(server: ServerStore | null): CommanderSortBucket {
     isDefault: (value) => equalSortPreference(value, DEFAULT_SORT),
   });
   const unsubscribe = synced.subscribe(() => {
-    if (server === activeServer) emit();
+    if (server === getActiveServer()) emit();
   });
   return { synced, unsubscribe };
 }
@@ -107,17 +105,18 @@ function disposeBucket(bucket: CommanderSortBucket): void {
   bucket.synced.dispose();
 }
 
-const unboundBucket = createBucket(null);
+const commanderSortBucket = createServerBucket<CommanderSortBucket>({
+  key: COMMANDER_SORT_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function resolveBucket(target?: ServerStore | null): CommanderSortBucket {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return unboundBucket;
-  return server.retain(COMMANDER_SORT_RETAIN_KEY, () => createBucket(server), disposeBucket);
+  return commanderSortBucket.current(target);
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (activeServer !== nextStore) {
-    activeServer = nextStore;
+commanderSortBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason !== "initial" && previousStore !== nextStore) {
     emit();
   }
 });
@@ -137,10 +136,10 @@ export function setSort(next: SortPreference, server?: ServerStore | null): void
 }
 
 export function useSortPreference(): SortPreference {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = commanderSortBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).synced.get(),
-    [contextServer],
+    () => bucket.synced.get(),
+    [bucket],
   );
   return useSyncExternalStore(subscribeSort, getSnapshot, getSnapshot);
 }

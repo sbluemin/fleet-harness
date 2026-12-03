@@ -1,9 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 import type { ClientTheaterInboxCapability, TheaterInboxAddress, TheaterInboxFocusRequest, TheaterInboxOpenRequest, TheaterInboxSnapshot } from "../../shared/theater-inbox.js";
 
@@ -40,30 +39,20 @@ function createBucket(server: ServerStore | null): TheaterInboxBucket {
   };
 }
 
-const retainedBuckets = new WeakMap<ServerStore, TheaterInboxBucket>();
-
 function disposeBucket(bucket: TheaterInboxBucket): void {
   bucket.state = null;
   bucket.snapshot = null;
-  if (bucket.server) retainedBuckets.delete(bucket.server);
 }
 
-const unboundBucket = createBucket(null);
+const theaterInboxBucket = createServerBucket<TheaterInboxBucket>({
+  key: THEATER_INBOX_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 const listeners = new Set<() => void>();
-let activeServer: ServerStore | null = null;
 
 function resolveBucket(target?: ServerStore | null): TheaterInboxBucket {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return unboundBucket;
-  return server.retain(
-    THEATER_INBOX_RETAIN_KEY,
-    () => {
-      const bucket = createBucket(server);
-      retainedBuckets.set(server, bucket);
-      return bucket;
-    },
-    disposeBucket,
-  );
+  return theaterInboxBucket.current(target);
 }
 
 function emit(): void {
@@ -87,16 +76,14 @@ function sanitizeBucketForSwitch(bucket: TheaterInboxBucket): void {
   };
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (activeServer === nextStore) return;
-  const previousStore = activeServer;
+theaterInboxBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial" || previousStore === nextStore) return;
   if (previousStore !== null) {
-    const previousBucket = retainedBuckets.get(previousStore);
+    const previousBucket = theaterInboxBucket.peek(previousStore);
     if (previousBucket) sanitizeBucketForSwitch(previousBucket);
   }
-  activeServer = nextStore;
   if (nextStore !== null) {
-    const nextBucket = retainedBuckets.get(nextStore);
+    const nextBucket = theaterInboxBucket.peek(nextStore);
     if (nextBucket) sanitizeBucketForSwitch(nextBucket);
   }
   emit();
@@ -111,7 +98,7 @@ export function setTheaterInboxContext(context: TheaterInboxSnapshot, targetServ
   const bucket = resolveBucket(targetServer);
   bucket.state = { ...context, opener: null, focusRequest: null };
   bucket.snapshot = context;
-  if (bucket.server === activeServer) emit();
+  if (bucket.server === getActiveServer()) emit();
 }
 
 export function openTheaterInbox(request: TheaterInboxOpenRequest, targetServer?: ServerStore | null): void {
@@ -124,7 +111,7 @@ export function openTheaterInbox(request: TheaterInboxOpenRequest, targetServer?
   if (theaterChanged || !bucket.snapshot || !sameAddress(bucket.snapshot.address, address)) {
     bucket.snapshot = { theaterId: request.theaterId, address };
   }
-  if (bucket.server === activeServer) emit();
+  if (bucket.server === getActiveServer()) emit();
 }
 
 /** 시트 안 목록에서 칸을 고른다 — 주소만 바꾸고 포커스 요청은 그대로 둔다(포커스는 목록에 남는다). */
@@ -133,7 +120,7 @@ export function selectTheaterInboxPage(address: TheaterInboxAddress, targetServe
   if (!bucket.state || sameAddress(bucket.state.address, address)) return;
   bucket.state = { ...bucket.state, address, focusRequest: null };
   bucket.snapshot = { theaterId: bucket.state.theaterId, address };
-  if (bucket.server === activeServer) emit();
+  if (bucket.server === getActiveServer()) emit();
 }
 
 export function closeTheaterInbox(targetServer?: ServerStore | null): void {
@@ -141,7 +128,7 @@ export function closeTheaterInbox(targetServer?: ServerStore | null): void {
   if (!bucket.state) return;
   bucket.state = null;
   bucket.snapshot = null;
-  if (bucket.server === activeServer) emit();
+  if (bucket.server === getActiveServer()) emit();
 }
 
 export function readTheaterInbox(targetServer?: ServerStore | null): TheaterInboxSnapshot | null {
@@ -158,10 +145,10 @@ export function subscribeTheaterInbox(listener: () => void): () => void {
 }
 
 export function useTheaterInboxState(): TheaterInboxOpenState | null {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = theaterInboxBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).state,
-    [contextServer],
+    () => bucket.state,
+    [bucket],
   );
   return useSyncExternalStore(subscribeTheaterInbox, getSnapshot, getSnapshot);
 }

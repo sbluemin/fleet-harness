@@ -16,9 +16,8 @@ import {
   type WorkbenchTile,
   type WorkbenchTileSource,
 } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
-import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 사령관별 도구 작업대 — 목표·구성원 화면은 소유 사령관과 같은 도구 키로 배치를 읽는다.
@@ -118,16 +117,16 @@ function disposeWorkbenchBucket(bucket: WorkbenchBucket): void {
   resetBucket(bucket);
 }
 
-const unboundBucket = createWorkbenchBucket();
+const workbenchBucket = createServerBucket<WorkbenchBucket>({
+  key: WORKBENCH_RETAIN_KEY,
+  create: createWorkbenchBucket,
+  dispose: disposeWorkbenchBucket,
+});
 const listeners = new Set<Listener>();
-let activeServer: ServerStore | null = null;
 let globalVersion = 0;
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: WorkbenchBucket; readonly server: ServerStore | null } {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return { bucket: unboundBucket, server: null };
-  const bucket = server.retain(WORKBENCH_RETAIN_KEY, createWorkbenchBucket, disposeWorkbenchBucket);
-  return { bucket, server };
+  return workbenchBucket.resolve(target);
 }
 
 function emitAllListeners(): void {
@@ -139,12 +138,11 @@ function notifyBucket(bucket: WorkbenchBucket, server: ServerStore | null): void
   bucket.version += 1;
   globalVersion += 1;
   if (bucket.replayingChanges) return;
-  if (server === activeServer) emitAllListeners();
+  if (server === getActiveServer()) emitAllListeners();
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (activeServer !== nextStore) {
-    activeServer = nextStore;
+workbenchBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason !== "initial" && previousStore !== nextStore) {
     globalVersion += 1;
     emitAllListeners();
   }
@@ -177,19 +175,19 @@ export function getWorkbenchFocusedTileId(server?: ServerStore | null): string |
 }
 
 export function useWorkbenchLayout(): WorkbenchLayout {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = workbenchBucket.useActive();
   const getSnapshot = useCallback(
-    () => getBucketLayout(resolveBucket(contextServer ?? undefined).bucket),
-    [contextServer],
+    () => getBucketLayout(bucket),
+    [bucket],
   );
   return useSyncExternalStore(subscribeWorkbench, getSnapshot, getSnapshot);
 }
 
 export function useWorkbenchFocusedTileId(): string | null {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = workbenchBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).bucket.focusedTileId,
-    [contextServer],
+    () => bucket.focusedTileId,
+    [bucket],
   );
   return useSyncExternalStore(subscribeWorkbench, getSnapshot, () => null);
 }
@@ -595,10 +593,10 @@ export function bindWorkbenchCloseGuard(guard: CloseGuard): () => void {
 }
 
 export function useWorkbenchPendingClose(): { readonly tileId: string; readonly message: string } | null {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = workbenchBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).bucket.pendingClose,
-    [contextServer],
+    () => bucket.pendingClose,
+    [bucket],
   );
   return useSyncExternalStore(subscribeWorkbench, getSnapshot, () => null);
 }
@@ -910,5 +908,5 @@ export function resetWorkbenchForTest(targetServer?: ServerStore | null): void {
   const { bucket, server } = resolveBucket(targetServer);
   resetBucket(bucket);
   globalVersion += 1;
-  if (server === activeServer) emitAllListeners();
+  if (server === getActiveServer()) emitAllListeners();
 }

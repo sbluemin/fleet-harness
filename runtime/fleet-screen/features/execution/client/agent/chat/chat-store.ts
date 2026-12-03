@@ -2,6 +2,7 @@ import * as React from "react";
 import { createConversationStream } from "../../../shared/conversation/stream.js";
 import type { OpenedSocket, SocketLike } from "../../../../../slots/index.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { subscribeActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import {
   isConnectionSwitchedError,
   isSocketOpenError,
@@ -10,7 +11,6 @@ import {
 import {
   isNoActiveConnectionError,
   serverSocket,
-  subscribeTransitionalServer,
 } from "../../../../../core/client/src/runtime/transitional/index.js";
 
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay } from "../../reconnect-delay.js";
@@ -158,9 +158,9 @@ function waitForServerReopen(server: ServerStore | null, signal: AbortSignal): P
       ? server.subscribeStatus((status) => {
           if (status === "open") finish();
         })
-      : subscribeTransitionalServer((next, reason) => {
+      : subscribeActiveServer((next, reason) => {
           if (reason === "reopened" && next?.isOpen()) finish();
-        });
+        }, { immediate: false });
     signal.addEventListener("abort", finish, { once: true });
     if (server?.isOpen()) finish();
   });

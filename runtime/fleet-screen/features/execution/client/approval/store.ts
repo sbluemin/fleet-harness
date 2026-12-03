@@ -1,8 +1,9 @@
 import { APPROVAL_ANSWER_ROUTE, APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE, APPROVAL_NOTICE_CHANNEL, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalSnapshot } from "@fleet-console/protocol/foundation/approval/contract";
 import { subscribeConsoleChannel } from "../../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, serverRequest, subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
+import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 전역 승인 목록. 스냅숏은 대기만 담고, 끝난 요청은 `approval:notice` 한 번으로만 알린다.
@@ -74,18 +75,19 @@ function disposeBucket(bucket: ApprovalBucket): void {
   bucket.streamed = false;
 }
 
-const unboundBucket: ApprovalBucket = createBucket();
+const approvalBucket = createServerBucket<ApprovalBucket>({
+  key: APPROVALS_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): ApprovalBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ApprovalBucket>(APPROVALS_RETAIN_KEY, createBucket, disposeBucket);
+  return approvalBucket.current(targetStore);
 }
 
 const listeners = new Set<() => void>();
 let tick = 0;
 let installed = false;
-let lastActiveStore: ServerStore | null = getTransitionalServer();
 
 function emit(): void {
   tick += 1;
@@ -110,12 +112,11 @@ function fetchInitialApprovalsFor(targetStore: ServerStore | null): void {
     .catch(() => undefined);
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (lastActiveStore !== nextStore) {
-    if (lastActiveStore !== null) {
-      clearTransientChrome(getBucket(lastActiveStore));
-    }
-    lastActiveStore = nextStore;
+approvalBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial") return;
+  if (previousStore !== null && previousStore !== nextStore) {
+    const prevBucket = approvalBucket.peek(previousStore);
+    if (prevBucket) clearTransientChrome(prevBucket);
   }
   if (installed && nextStore !== null) {
     fetchInitialApprovalsFor(nextStore);
@@ -229,16 +230,15 @@ function pushToast(record: Partial<ApprovalRequestView>, targetStore?: ServerSto
 export function installApprovals(): () => void {
   if (installed) return () => {};
   installed = true;
-  lastActiveStore = getTransitionalServer();
   const stopState = subscribeConsoleChannel(APPROVAL_CHANNEL, (payload) => {
-    const store = getTransitionalServer();
+    const store = getActiveServer();
     getBucket(store).streamed = true;
     applySnapshot(payload, store);
   });
   const stopNotice = subscribeConsoleChannel(APPROVAL_NOTICE_CHANNEL, (payload) => {
-    if (payload && typeof payload === "object") pushToast(payload as Partial<ApprovalRequestView>, getTransitionalServer());
+    if (payload && typeof payload === "object") pushToast(payload as Partial<ApprovalRequestView>, getActiveServer());
   });
-  fetchInitialApprovalsFor(lastActiveStore);
+  fetchInitialApprovalsFor(getActiveServer());
   return () => {
     installed = false;
     stopState();

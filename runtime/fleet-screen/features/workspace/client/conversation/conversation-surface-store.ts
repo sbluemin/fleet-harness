@@ -1,9 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import { getViewModeSnapshot, subscribeViewMode } from "../../../../core/client/src/integration/view-mode-store.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 가운데 칸에 선 플러그인 대화(예: 사령관). 없으면 칸은 Objective 대화를 보인다. 호스트 번들 안의 상태이고, 플러그인은
@@ -42,12 +41,14 @@ function disposeBucket(bucket: ConversationSurfaceBucket): void {
   bucket.emptyStage = false;
 }
 
-const unboundBucket: ConversationSurfaceBucket = createBucket();
+const conversationSurfaceBucket = createServerBucket<ConversationSurfaceBucket>({
+  key: CONVERSATION_SURFACE_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): ConversationSurfaceBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ConversationSurfaceBucket>(CONVERSATION_SURFACE_RETAIN_KEY, createBucket, disposeBucket);
+  return conversationSurfaceBucket.current(targetStore);
 }
 
 let layoutPort: { readonly onLeaveDesktop: (surface: ConversationSurfaceSelection) => void } | null = null;
@@ -78,10 +79,10 @@ export function getConversationSurface(targetStore?: ServerStore | null): Conver
 }
 
 export function useConversationSurface(): ConversationSurfaceSelection | null {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = conversationSurfaceBucket.useActive();
   const getSnapshot = useCallback(
-    () => getBucket(activeServer ?? undefined).selection,
-    [activeServer],
+    () => bucket.selection,
+    [bucket],
   );
   return useSyncExternalStore(subscribeConversationSurface, getSnapshot, () => null);
 }
@@ -98,10 +99,10 @@ export function isConversationStageEmpty(targetStore?: ServerStore | null): bool
 }
 
 export function useConversationStageEmpty(): boolean {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = conversationSurfaceBucket.useActive();
   const getSnapshot = useCallback(
-    () => getBucket(activeServer ?? undefined).emptyStage,
-    [activeServer],
+    () => bucket.emptyStage,
+    [bucket],
   );
   return useSyncExternalStore(subscribeConversationSurface, getSnapshot, () => false);
 }
@@ -119,8 +120,7 @@ export function openConversationSurface(
   targetStore?: ServerStore | null,
 ): boolean {
   if (getViewModeSnapshot().effective !== "desktop") return false;
-  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
-  const bucket = getBucket(resolvedStore);
+  const { server: resolvedStore, bucket } = conversationSurfaceBucket.resolve(targetStore);
   bucket.emptyStage = false;
   bucket.nonce += 1;
   bucket.selection = { surfaceId, params, nonce: bucket.nonce };
@@ -147,7 +147,7 @@ function watchLayout(bucket: ConversationSurfaceBucket, ownerStore: ServerStore 
   if (bucket.disposeLayoutWatch) return;
   bucket.disposeLayoutWatch = subscribeViewMode(() => {
     if (bucket.selection === null || getViewModeSnapshot().effective === "desktop") return;
-    if (ownerStore === null || ownerStore === getTransitionalServer()) {
+    if (ownerStore === null || ownerStore === getActiveServer()) {
       try { layoutPort?.onLeaveDesktop(bucket.selection); }
       catch { /* 플러그인 착지가 실패해도 데스크톱 표면은 걷는다. */ }
     }

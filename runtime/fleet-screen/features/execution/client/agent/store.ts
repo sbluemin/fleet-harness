@@ -1,7 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 import type { AgentClientState, AgentCliMetadata, SessionInfo, SessionStep } from "./types.js";
 
@@ -38,12 +37,14 @@ function disposeBucket(bucket: AgentStoreBucket): void {
   bucket.state = createInitialState();
 }
 
-const unboundBucket: AgentStoreBucket = createBucket();
+const agentStoreBucket = createServerBucket<AgentStoreBucket>({
+  key: AGENT_STORE_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): AgentStoreBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<AgentStoreBucket>(AGENT_STORE_RETAIN_KEY, createBucket, disposeBucket);
+  return agentStoreBucket.current(targetStore);
 }
 
 const listeners = new Set<Listener>();
@@ -61,16 +62,16 @@ function emitAllSteps(): void {
 
 // 활성 서버가 바뀌면 비-React 구독자(group-timeline-store, avatar-activity 등)가
 // 새 활성 서버의 버킷을 즉시 읽도록 알린다.
-subscribeTransitionalServer(() => {
+agentStoreBucket.subscribeActive(() => {
   emit();
   emitAllSteps();
-});
+}, { immediate: false });
 
 export function useAgentState(): AgentClientState {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = agentStoreBucket.useActive();
   const getSnapshot = useCallback(
-    () => getBucket(activeServer ?? undefined).state,
-    [activeServer],
+    () => bucket.state,
+    [bucket],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

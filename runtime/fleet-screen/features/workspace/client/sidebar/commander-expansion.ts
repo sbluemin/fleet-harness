@@ -1,8 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import type { KeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 import { createServerSyncedValue, type ServerSyncedValue } from "../commander-tab/commander-server-sync.js";
 
@@ -66,7 +65,6 @@ interface CommanderExpansionBucket {
 
 const keepListeners = new Set<() => void>();
 const openListeners = new Set<() => void>();
-let activeServer: ServerStore | null = null;
 
 function emitKeep(): void {
   for (const listener of [...keepListeners]) listener();
@@ -89,7 +87,7 @@ function createBucket(server: ServerStore | null): CommanderExpansionBucket {
     isDefault: (value) => !value,
   });
   const unsubscribeKeep = syncedKeep.subscribe(() => {
-    if (server === activeServer) emitKeep();
+    if (server === getActiveServer()) emitKeep();
   });
   return {
     server,
@@ -106,17 +104,18 @@ function disposeBucket(bucket: CommanderExpansionBucket): void {
   bucket.open = new Set();
 }
 
-const unboundBucket = createBucket(null);
+const commanderExpansionBucket = createServerBucket<CommanderExpansionBucket>({
+  key: COMMANDER_EXPANSION_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function resolveBucket(target?: ServerStore | null): CommanderExpansionBucket {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return unboundBucket;
-  return server.retain(COMMANDER_EXPANSION_RETAIN_KEY, () => createBucket(server), disposeBucket);
+  return commanderExpansionBucket.current(target);
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (activeServer !== nextStore) {
-    activeServer = nextStore;
+commanderExpansionBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason !== "initial" && previousStore !== nextStore) {
     emitKeep();
     emitOpen();
   }
@@ -142,10 +141,10 @@ export function setCommanderKeepExpanded(next: boolean, server?: ServerStore | n
 }
 
 export function useCommanderKeepExpanded(): boolean {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = commanderExpansionBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).syncedKeep.get(),
-    [contextServer],
+    () => bucket.syncedKeep.get(),
+    [bucket],
   );
   return useSyncExternalStore(subscribeKeep, getSnapshot, getSnapshot);
 }
@@ -160,7 +159,7 @@ function commitOpen(bucket: CommanderExpansionBucket, next: ReadonlySet<string>)
   } catch {
     // 저장하지 못하면 이번 화면에서만 기억한다.
   }
-  if (bucket.server === activeServer) emitOpen();
+  if (bucket.server === getActiveServer()) emitOpen();
 }
 
 /**
@@ -208,10 +207,10 @@ export function readCommanderExpanded(server?: ServerStore | null): ReadonlySet<
 }
 
 export function useCommanderExpanded(): ReadonlySet<string> {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = commanderExpansionBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).open,
-    [contextServer],
+    () => bucket.open,
+    [bucket],
   );
   return useSyncExternalStore(subscribeOpen, getSnapshot, getSnapshot);
 }

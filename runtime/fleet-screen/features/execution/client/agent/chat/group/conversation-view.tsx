@@ -1,9 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import type { ConversationViewMode, ObjectiveRecord } from "../../../../../../core/client/src/integration/types.js";
-import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../../../core/client/src/runtime/transitional/index.js";
 import { createServerSyncedValue, type ServerSyncedValue } from "../../../../../workspace/client/commander-tab/commander-server-sync.js";
 import { getGroupT } from "./group-chat-i18n.js";
 
@@ -30,7 +29,6 @@ interface ConversationViewBucket {
 }
 
 const listeners = new Set<() => void>();
-let activeServer: ServerStore | null = null;
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
@@ -48,7 +46,7 @@ function createBucket(server: ServerStore | null): ConversationViewBucket {
     isDefault: (value) => value === DEFAULT_VIEW,
   });
   const unsubscribe = synced.subscribe(() => {
-    if (server === activeServer) emit();
+    if (server === getActiveServer()) emit();
   });
   return { synced, unsubscribe };
 }
@@ -58,17 +56,18 @@ function disposeBucket(bucket: ConversationViewBucket): void {
   bucket.synced.dispose();
 }
 
-const unboundBucket = createBucket(null);
+const conversationViewBucket = createServerBucket<ConversationViewBucket>({
+  key: CONVERSATION_VIEW_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function resolveBucket(target?: ServerStore | null): ConversationViewBucket {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return unboundBucket;
-  return server.retain(CONVERSATION_VIEW_RETAIN_KEY, () => createBucket(server), disposeBucket);
+  return conversationViewBucket.current(target);
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (activeServer !== nextStore) {
-    activeServer = nextStore;
+conversationViewBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason !== "initial" && previousStore !== nextStore) {
     emit();
   }
 });
@@ -88,10 +87,10 @@ export function setGroupConversationView(next: ConversationViewMode, server?: Se
 }
 
 export function useGroupConversationView(): ConversationViewMode {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = conversationViewBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).synced.get(),
-    [contextServer],
+    () => bucket.synced.get(),
+    [bucket],
   );
   return useSyncExternalStore(subscribeView, getSnapshot, getSnapshot);
 }

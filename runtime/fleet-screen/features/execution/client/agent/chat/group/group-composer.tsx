@@ -19,8 +19,8 @@ import * as React from "react";
 import { useMenuButtonKeyboard } from "../../../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import { getState, subscribe as subscribeConsole } from "../../../../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer } from "../../../../../../core/client/src/runtime/transitional/index.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
 import { discardLaunchAttachment, fetchAgentCliStatus, uploadLaunchAttachment } from "../../api.js";
@@ -137,12 +137,14 @@ function disposeGroupDraftsBucket(bucket: GroupDraftsBucket): void {
   bucket.focusListeners.clear();
 }
 
-const unboundGroupDraftsBucket: GroupDraftsBucket = createGroupDraftsBucket();
+const groupDraftsBucket = createServerBucket<GroupDraftsBucket>({
+  key: GROUP_DRAFTS_RETAIN_KEY,
+  create: createGroupDraftsBucket,
+  dispose: disposeGroupDraftsBucket,
+});
 
 function getGroupDraftsBucket(targetStore?: ServerStore | null): GroupDraftsBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundGroupDraftsBucket;
-  return store.retain<GroupDraftsBucket>(GROUP_DRAFTS_RETAIN_KEY, createGroupDraftsBucket, disposeGroupDraftsBucket);
+  return groupDraftsBucket.current(targetStore);
 }
 
 /** 실행 기능이 소유하는 서버별 페이지 메모리 — 대화 본문이 내려가도 초안·업로드·전송은 같은 서버·루트에 남는다. */

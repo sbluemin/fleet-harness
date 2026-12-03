@@ -1,7 +1,7 @@
 import { composeQuotedPrompt, composerQuoteValues, createComposerQuotes, type ComposerQuoteItem } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { getServerConsoleState } from "../../../core/client/src/integration/store.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { createComposerAttachments, type ComposerAttachmentNotice, type ComposerAttachmentRecord, type ComposerAttachments } from "./composer-primitives/attachment-store.js";
 import type { ClientConsoleStateCapability } from "../../workspace/shared/console-state.js";
 
@@ -61,12 +61,14 @@ function disposeBucket(bucket: ObjectiveViewStateBucket): void {
 
 // 본문은 레이아웃 경계에서 내려간다. 사용자 입력과 읽던 좌표만 서버별 `ServerStore.retain` 메모리에 남기며,
 // DOM·React 콜백·소켓·xterm은 담지 않는다. 전송과 업로드의 결말도 이 상태가 소유한다.
-const unboundBucket: ObjectiveViewStateBucket = createBucket();
+const objectiveViewStateBucket = createServerBucket<ObjectiveViewStateBucket>({
+  key: OBJECTIVE_VIEW_STATE_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): ObjectiveViewStateBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ObjectiveViewStateBucket>(OBJECTIVE_VIEW_STATE_RETAIN_KEY, createBucket, disposeBucket);
+  return objectiveViewStateBucket.current(targetStore);
 }
 
 function createComposerDraft(objectiveId: string) {
@@ -167,8 +169,7 @@ export function disposeObjectiveViewState(objectiveId: string, targetStore?: Ser
 
 export function installObjectiveViewState(consoleState: ClientConsoleStateCapability): () => void {
   const prune = () => {
-    const activeStore = getTransitionalServer();
-    const bucket = getBucket(activeStore);
+    const { server: activeStore, bucket } = objectiveViewStateBucket.resolve();
     const ids = new Set(consoleState.getObjectiveRecords({ nested: true }).map((objectiveRecord) => objectiveRecord.id));
     // 아직 수화되지 않은 서버의 첫 빈 목록으로는 전환 직후 초안을 지우지 않는다(자기 서버 수화 후나 기존 목록 변화에서만 정리).
     if (bucket.liveObjectiveIds === null && activeStore !== null && !getServerConsoleState(activeStore).bootstrapped && ids.size === 0) return;

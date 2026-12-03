@@ -7,9 +7,8 @@
  */
 
 import { useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, subscribeTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
@@ -275,12 +274,14 @@ function disposeBucket(bucket: FollowupsBucket): void {
   bucket.focusRequests.clear();
 }
 
-const fallbackBucket = createBucket();
+const followupsBucket = createServerBucket<FollowupsBucket>({
+  key: FOLLOWUPS_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): FollowupsBucket {
-  const store = targetStore !== undefined ? targetStore : getTransitionalServer();
-  if (!store) return fallbackBucket;
-  return store.retain(FOLLOWUPS_RETAIN_KEY, createBucket, disposeBucket);
+  return followupsBucket.current(targetStore);
 }
 
 const selectionListeners = new Set<() => void>();
@@ -373,11 +374,11 @@ export function subscribeSelection(listener: () => void): () => void {
 }
 
 export function useFollowupSelection(objectiveId: string): ReadonlySet<string> {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = followupsBucket.useActive();
   return useSyncExternalStore(
     subscribeSelection,
-    () => readSelection(objectiveId, activeServer ?? undefined),
-    () => readSelection(objectiveId, activeServer ?? undefined),
+    () => bucket.selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION,
+    () => bucket.selectionSnapshots.get(objectiveId) ?? EMPTY_SELECTION,
   );
 }
 
@@ -406,17 +407,17 @@ export function takeFollowupFocus(objectiveId: string, targetStore?: ServerStore
   return getBucket(targetStore).focusRequests.delete(objectiveId);
 }
 
-subscribeTransitionalServer(() => {
+followupsBucket.subscribeActive(() => {
   notifySelections();
   notifyComp();
-});
+}, { immediate: false });
 
 export function useFollowupOpen(objectiveId: string): boolean {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = followupsBucket.useActive();
   return useSyncExternalStore(
     subscribeComp,
-    () => isFollowupOpen(objectiveId, activeServer ?? undefined),
-    () => isFollowupOpen(objectiveId, activeServer ?? undefined),
+    () => bucket.compOpens.get(objectiveId) ?? false,
+    () => bucket.compOpens.get(objectiveId) ?? false,
   );
 }
 

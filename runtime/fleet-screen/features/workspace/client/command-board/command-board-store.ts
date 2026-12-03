@@ -1,13 +1,12 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import {
   getTransitionalStorage,
   hasTransitionalStorage,
-  subscribeTransitionalServer,
 } from "../../../../core/client/src/runtime/transitional/index.js";
 import { getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
@@ -99,14 +98,15 @@ function disposeBucket(bucket: CommandBoardBucket): void {
   bucket.snapshot = makeSnapshot(false, EMPTY_SET);
 }
 
-const unboundBucket = createBucket(null);
+const commandBoardBucket = createServerBucket<CommandBoardBucket>({
+  key: COMMAND_BOARD_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 const listeners = new Set<() => void>();
-let activeServer: ServerStore | null = null;
 
 function resolveBucket(target?: ServerStore | null): CommandBoardBucket {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return unboundBucket;
-  return server.retain(COMMAND_BOARD_RETAIN_KEY, () => createBucket(server), disposeBucket);
+  return commandBoardBucket.current(target);
 }
 
 function readBucketSnapshot(bucket: CommandBoardBucket): CommandBoardStoreState {
@@ -130,7 +130,7 @@ function updateBucket(
   bucket.open = nextOpen;
   bucket.selectedCommodores = nextSelected;
   bucket.snapshot = makeSnapshot(nextOpen, nextSelected);
-  if (bucket.server === activeServer) emit();
+  if (bucket.server === getActiveServer()) emit();
 }
 
 function isCommandBoardEnabledFor(server: ServerStore | null): boolean {
@@ -139,12 +139,11 @@ function isCommandBoardEnabledFor(server: ServerStore | null): boolean {
     : isCommandBoardEnabled();
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (activeServer === nextStore) return;
-  activeServer = nextStore;
+commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial" || previousStore === nextStore) return;
   if (nextStore !== null) {
-    const bucket = resolveBucket(nextStore);
-    if (bucket.open && !isCommandBoardEnabledFor(nextStore)) {
+    const bucket = commandBoardBucket.peek(nextStore);
+    if (bucket && bucket.open && !isCommandBoardEnabledFor(nextStore)) {
       bucket.open = false;
       bucket.snapshot = makeSnapshot(false, bucket.selectedCommodores);
     }
@@ -155,8 +154,7 @@ subscribeTransitionalServer((nextStore) => {
 // 사령관·TF·시작 전 목표 등 플러그인 대화가 같은 서버에서 새로 열리면 지휘판을 닫아 대화가 바로 보이게 한다.
 // 서버 전환으로 다른 서버의 보존 표면이 보이는 경우는 서버별 nonce 비교로 걸러, 돌아온 서버의 지휘판을 닫지 않는다.
 subscribeConversationSurface(() => {
-  const server = activeServer;
-  const bucket = resolveBucket(server);
+  const { server, bucket } = commandBoardBucket.resolve();
   const current = getConversationSurface(server);
   const nextNonce = current?.nonce ?? 0;
   const openedNewSurface = current !== null && nextNonce !== bucket.lastSurfaceNonce;
@@ -168,8 +166,7 @@ subscribeConversationSurface(() => {
 
 // 실험이 꺼지면 열려 있던 해당 서버의 보드도 닫는다 — 꺼진 기능의 화면이 가운데 칸에 남지 않게.
 subscribeCommandBoardEnabled(() => {
-  const server = activeServer;
-  const bucket = resolveBucket(server);
+  const { server, bucket } = commandBoardBucket.resolve();
   if (bucket.open && !isCommandBoardEnabledFor(server)) {
     updateBucket(bucket, { open: false });
   }
@@ -185,10 +182,10 @@ export function subscribeCommandBoard(listener: () => void): () => void {
 }
 
 export function useCommandBoardState(): CommandBoardStoreState {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = commandBoardBucket.useActive();
   const getSnapshot = useCallback(
-    () => readBucketSnapshot(resolveBucket(contextServer ?? undefined)),
-    [contextServer],
+    () => readBucketSnapshot(bucket),
+    [bucket],
   );
   return useSyncExternalStore(subscribeCommandBoard, getSnapshot, getSnapshot);
 }
@@ -198,10 +195,10 @@ export function isCommandBoardOpen(targetServer?: ServerStore | null): boolean {
 }
 
 export function useCommandBoardOpen(): boolean {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = commandBoardBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).open,
-    [contextServer],
+    () => bucket.open,
+    [bucket],
   );
   return useSyncExternalStore(subscribeCommandBoard, getSnapshot, () => false);
 }
@@ -210,7 +207,7 @@ export function openCommandBoard(
   options?: { readonly commodoreId?: string },
   targetServer?: ServerStore | null,
 ): boolean {
-  const server = targetServer === undefined ? activeServer : targetServer;
+  const server = targetServer === undefined ? getActiveServer() : targetServer;
   if (getViewModeSnapshot().effective === "mobile" || !isCommandBoardEnabledFor(server)) return false;
   const bucket = resolveBucket(server);
   setContextFlyout(null, server);
@@ -230,7 +227,7 @@ export function closeCommandBoard(targetServer?: ServerStore | null): void {
 }
 
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
-  const server = targetServer === undefined ? activeServer : targetServer;
+  const server = targetServer === undefined ? getActiveServer() : targetServer;
   if (getViewModeSnapshot().effective === "mobile") return false;
   if (!isCommandBoardEnabledFor(server)) {
     closeCommandBoard(server);
@@ -273,8 +270,7 @@ export function clearCommandBoardCommodoreFilter(targetServer?: ServerStore | nu
 
 /** 테스트 격리용 초기화. */
 export function __resetCommandBoardStoreForTests(targetServer?: ServerStore | null): void {
-  const server = targetServer === undefined ? activeServer : targetServer;
-  const bucket = resolveBucket(server);
+  const { server, bucket } = commandBoardBucket.resolve(targetServer);
   deviceViewMode = "unified";
   bucket.lastSurfaceNonce = getConversationSurface(server)?.nonce ?? 0;
   bucket.open = false;
