@@ -5,8 +5,8 @@
  * 로 자리를 쥔다. 보내는 일은 하지 않는다 — 발사는 언제나 사람의 Enter 다.
  */
 
+import { createServerBucket } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
 
 export const COMPOSER_INBOX_RETAIN_KEY = "execution:composer-inbox";
 
@@ -34,12 +34,14 @@ function disposeBucket(bucket: ComposerInboxBucket): void {
   bucket.claims.clear();
 }
 
-const unboundBucket: ComposerInboxBucket = createBucket();
+const composerInboxBucket = createServerBucket<ComposerInboxBucket>({
+  key: COMPOSER_INBOX_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): ComposerInboxBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ComposerInboxBucket>(COMPOSER_INBOX_RETAIN_KEY, createBucket, disposeBucket);
+  return composerInboxBucket.current(targetStore);
 }
 
 export function pushComposerInbox(objectiveId: string, entry: ComposerInboxEntry, targetStore?: ServerStore | null): void {

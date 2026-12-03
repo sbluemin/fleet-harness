@@ -36,13 +36,15 @@ import { drainComposerInbox, pushComposerInbox } from "../features/execution/cli
 import { demandGroupTimeline, installGroupTimeline, resetGroupTimelineStore, useGroupTimeline } from "../features/execution/client/agent/chat/group-timeline-store.js";
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger } from "../features/execution/client/agent/chat/group/commander-ledger.js";
 import "../features/execution/client/agent/chat/group/conversation-view.js";
-import { fillGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
+import { fillGroupComposerDraft, getGroupComposerDraft, readGroupComposerDraftText } from "../features/execution/client/agent/chat/group/group-composer.js";
+import { agentExecution } from "../features/execution/client/agent/index.js";
+import { useAttachmentUpload } from "../features/objectives/client/attachments.js";
 import { GroupConversation, type ConversationLogSnapshot } from "../features/execution/client/agent/chat/group/group-conversation.js";
 import { ConversationCommodoreContext } from "../features/execution/client/agent/chat/group/speaker-mark.js";
 import { markLedgerSplitPane } from "../features/execution/client/agent/chat/group/ledger-split-panes.js";
 import { getObjectiveReveal, recordObjectiveReveal } from "../features/execution/client/agent/experiments-api.js";
 import { getAgentState, getSessionStep, hydrateSessions, selectSession } from "../features/execution/client/agent/store.js";
-import { approvalOpen, openApprovalList } from "../features/execution/client/approval/store.js";
+import { approvalItems, approvalOpen, installApprovals, openApprovalList } from "../features/execution/client/approval/store.js";
 import {
   getDepartureIds,
   getIdleArrivalIds,
@@ -59,25 +61,32 @@ import {
 } from "../features/execution/client/objective-view-state.js";
 import {
   getStandaloneCliState,
+  selectStandaloneCli,
   toggleStandaloneCli,
 } from "../features/execution/client/standalone-cli/store.js";
 import {
   isFollowupOpen,
   readSelection,
+  readSelectionRevs,
   requestFollowupFocus,
   setFollowupOpen,
   takeFollowupFocus,
   toggleFollowupSelection,
 } from "../features/objectives/client/followups.js";
+import { setGraphOrientation, useGraphOrientation } from "../features/objectives/client/graph.js";
 import {
   findAnyObjective,
+  installObjectiveState,
   patchOwnerView,
+  readBoard,
   readOwnerView,
   revealObjective,
   takeReveal,
   upsertObjectiveLocally,
 } from "../features/objectives/client/objectives-state.js";
 import { openResultWindow } from "../features/objectives/client/result-window.js";
+import { agentChatAttachmentPreviewUrl } from "../features/execution/client/agent/api.js";
+import { currentTerminalLocale } from "../features/execution/client/agent/i18n/index.js";
 import "../features/objectives/client/shared-folder-count.js";
 import { getLoginStates, startLogin } from "../features/quota/client/provider-login.js";
 import { getQuotaSummarySnapshot, publishQuotaSummary } from "../features/quota/client/summary-store.js";
@@ -126,43 +135,43 @@ import { openTheaterInbox, readTheaterInbox } from "../features/workspace/client
 
 const EXPECTED_FEATURE_A_RESET_KEYS = [
   "ai-gateway:model-roster",
-  "execution:agent",
-  "execution:approvals",
-  "execution:commander-ledger",
-  "execution:conversation-view",
   "execution:group-timeline",
   "execution:ledger-split-panes",
-  "execution:marks",
   "execution:objective-reveals",
-  "execution:standalone-cli",
-  "objectives:followups",
   "objectives:result-window",
   "objectives:shared-folder-count",
-  "objectives:state",
   "quota:provider-login",
   "quota:summary",
   "quota:toolbar-setting",
   "workspace:avatar-book",
+  "workspace:conversation-slots",
+  "workspace:mobile-context-rail",
+  "workspace:remote-sidebar",
+  "workspace:unified-sidebar",
+] as const;
+
+const PROMOTED_RETAINED_KEYS = [
+  "execution:agent",
+  "execution:approvals",
+  "execution:commander-ledger",
+  "execution:composer-inbox",
+  "execution:conversation-view",
+  "execution:group-drafts",
+  "execution:marks",
+  "execution:standalone-cli",
+  "execution:view-state",
+  "objectives:followups",
+  "objectives:state",
   "workspace:command-board",
   "workspace:commander-expansion",
   "workspace:commander-folds",
   "workspace:commander-sort",
   "workspace:context-rail",
-  "workspace:conversation-slots",
+  "workspace:conversation-surface",
   "workspace:group-collapse",
-  "workspace:mobile-context-rail",
-  "workspace:remote-sidebar",
   "workspace:sidebar-activity",
   "workspace:theater-inbox",
-  "workspace:unified-sidebar",
   "workspace:workbench",
-] as const;
-
-const PROMOTED_BATCH1_KEYS = [
-  "execution:composer-inbox",
-  "execution:group-drafts",
-  "execution:view-state",
-  "workspace:conversation-surface",
 ] as const;
 
 let testStorage: BoundTestStorage | null = null;
@@ -194,7 +203,7 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     for (const key of EXPECTED_FEATURE_A_RESET_KEYS) {
       expect(registered.has(key), `missing reset registration: ${key}`).toBe(true);
     }
-    for (const key of PROMOTED_BATCH1_KEYS) {
+    for (const key of PROMOTED_RETAINED_KEYS) {
       expect(registered.has(key), `retained store must not register switch reset: ${key}`).toBe(false);
     }
   });
@@ -769,5 +778,481 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       notifyTransitionalServerListeners("switch");
     });
     await vi.waitFor(() => expect(connA.sockets).toHaveLength(2));
+  });
+
+  it("retains execution:agent sessions, steps, and activeTerminalSessionId per server across A -> B -> A", () => {
+    const serverA = createMockServer("srv-a");
+    const serverB = createMockServer("srv-b");
+
+    unbindServer = bindTransitionalServer(serverA);
+    hydrateSessions([{
+      sessionId: "sess-shared",
+      terminalSessionId: "sess-shared",
+      cwdLabel: "alpha-repo",
+      status: "live",
+      createdAt: 100,
+      turnState: "running",
+      step: { kind: "tool", label: "read_file" },
+    } as never]);
+    selectSession("sess-shared");
+
+    // Switch A -> B: zero Server A sessions/steps visible on Server B
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverB);
+    resetUnmigratedStoresForConnectionSwitch();
+    expect(getAgentState().sessions).toEqual({});
+    expect(getAgentState().activeTerminalSessionId).toBeNull();
+    expect(getSessionStep("sess-shared")).toBeUndefined();
+
+    // Populate independent Server B session
+    hydrateSessions([{
+      sessionId: "sess-shared",
+      terminalSessionId: "sess-shared",
+      cwdLabel: "beta-repo",
+      status: "live",
+      createdAt: 200,
+      turnState: "idle",
+      step: { kind: "tool", label: "write_file" },
+    } as never]);
+    selectSession("sess-beta-term");
+
+    // Switch B -> A: Server A's sessions, steps, and activeTerminalSessionId are intact!
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverA);
+    resetUnmigratedStoresForConnectionSwitch();
+    expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("alpha-repo");
+    expect(getAgentState().activeTerminalSessionId).toBe("sess-shared");
+    expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "read_file" });
+
+    // Switch A -> B: Server B's own state is intact too!
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverB);
+    expect(getAgentState().sessions["sess-shared"]?.cwdLabel).toBe("beta-repo");
+    expect(getAgentState().activeTerminalSessionId).toBe("sess-beta-term");
+    expect(getSessionStep("sess-shared")).toEqual({ kind: "tool", label: "write_file" });
+  });
+
+  it("retains Batch 3b stores (approvals, objective-marks, standalone-cli, commander-ledger) per server across A -> B -> A while closing transient chrome", async () => {
+    const serverA = createMockServer("srv-a", (path) => {
+      if (path === "/api/v1/approvals/list") {
+        return new Response(JSON.stringify({
+          requests: [{ id: "appr-a1", type: "tool", status: "pending", createdAt: 100, payload: {} }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (path === "/api/v1/standalone-cli/state") {
+        return new Response(JSON.stringify({
+          slots: { claude: { live: true, installed: true, commodoreId: "c-a", theaterId: "t-a" } },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    const serverB = createMockServer("srv-b", (path) => {
+      if (path === "/api/v1/approvals/list") {
+        return new Response(JSON.stringify({
+          requests: [{ id: "appr-b1", type: "tool", status: "pending", createdAt: 200, payload: {} }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (path === "/api/v1/standalone-cli/state") {
+        return new Response(JSON.stringify({
+          slots: { claude: { live: false, installed: true, commodoreId: null, theaterId: null } },
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    unbindServer = bindTransitionalServer(serverA);
+    const disposeApprovals = installApprovals();
+    cleanups.push(disposeApprovals);
+    await vi.waitFor(() => expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]));
+    openApprovalList();
+    expect(approvalOpen()).toBe(true);
+
+    markDeparture("obj-shared");
+    markIdleArrival("obj-shared");
+    setObjectiveStatusDetail("obj-shared", "Alpha running");
+
+    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" });
+    expect(getStandaloneCliState().paletteOpen).toBe(true);
+    await selectStandaloneCli("claude");
+    expect(getStandaloneCliState().slots.claude.placement).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
+    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" }); // hide terminal
+    await toggleStandaloneCli({ commodoreId: "c-a", theaterId: "t-a" }); // open palette transiently
+    expect(getStandaloneCliState().paletteOpen).toBe(true);
+
+    setCommanderLedger("obj-shared", true);
+    const unframeA = frameCommanderLedger("obj-shared");
+    cleanups.push(unframeA);
+
+    // ── Switch A -> B: zero Server A leak; Server B hydrates its own approvals ──
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverB);
+    resetUnmigratedStoresForConnectionSwitch();
+
+    expect(approvalOpen()).toBe(false);
+    await vi.waitFor(() => expect(approvalItems().map((item) => item.id)).toEqual(["appr-b1"]));
+    expect(getDepartureIds().size).toBe(0);
+    expect(getIdleArrivalIds().size).toBe(0);
+    expect(getObjectiveStatusDetailSnapshot("obj-shared")).toEqual({ detail: null, activityChangedAt: null });
+    expect(getStandaloneCliState().paletteOpen).toBe(false);
+    expect(getStandaloneCliState().slots.claude.placement).toBeNull();
+    expect(isCommanderLedgerChosen("obj-shared")).toBe(false);
+
+    // ── Switch B -> A: Server A state preserved intact, transient popovers closed ──
+    unbindServer();
+    unbindServer = bindTransitionalServer(serverA);
+    resetUnmigratedStoresForConnectionSwitch();
+
+    expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]);
+    expect(approvalOpen()).toBe(false);
+    expect(getDepartureIds().has("obj-shared")).toBe(true);
+    expect(getIdleArrivalIds().has("obj-shared")).toBe(true);
+    expect(getObjectiveStatusDetailSnapshot("obj-shared").detail).toBe("Alpha running");
+    expect(getStandaloneCliState().paletteOpen).toBe(false);
+    expect(getStandaloneCliState().slots.claude.placement).toEqual({ commodoreId: "c-a", theaterId: "t-a" });
+    expect(isCommanderLedgerChosen("obj-shared")).toBe(true);
+  });
+
+  it("retains objectives-state and followups per server even with identical commodore/objective IDs, stays silent on closed servers, and stores graph orientation in storage.device (Batch 3c)", async () => {
+    const cleanups: Array<() => void> = [];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      container.remove();
+    });
+
+    const serverA = createMockServer("srv-a");
+    const serverB = createMockServer("srv-b");
+    const closedRequests: string[] = [];
+    const closedConn = createFakeServerConnection({
+      id: "srv-closed",
+      kind: "remote",
+      status: "closed",
+      onRequest: (path) => {
+        closedRequests.push(path);
+        return new Response(JSON.stringify({}), { status: 200 });
+      },
+    });
+    const serverClosed = createServerStore({ connection: closedConn, screenStorage: testStorage!.storage });
+    serversToDispose.push(serverClosed);
+
+    const makeObjective = (title: string): Objective => ({
+      id: "obj-same",
+      commodoreId: "comm-same",
+      theaterId: "th-same",
+      title,
+      members: [],
+      missions: [],
+      criteria: [],
+      archived: false,
+      done: null,
+      ts: { createdAt: 1, updatedAt: 1 },
+    } as unknown as Objective);
+
+    try {
+      // 1. Seed Server A under identical commodoreId + objectiveId ("comm-same" / "obj-same")
+      unbindServer = bindTransitionalServer(serverA);
+      upsertObjectiveLocally(makeObjective("Alpha Shared Objective"));
+      patchOwnerView("comm-same", () => ({ detailTab: "missions" }));
+      revealObjective({ objectiveId: "obj-same" });
+      toggleFollowupSelection("obj-same", "cand-alpha", true, 3);
+      setFollowupOpen("obj-same", true);
+      requestFollowupFocus("obj-same");
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Alpha Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("missions");
+      expect([...readSelection("obj-same")]).toEqual(["cand-alpha"]);
+      expect(readSelectionRevs("obj-same").get("cand-alpha")).toBe(3);
+      expect(isFollowupOpen("obj-same")).toBe(true);
+
+      // 2. Switch A -> B: zero leak from Server A, then populate Server B with the SAME IDs
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverB);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      expect(findAnyObjective("obj-same")).toBeNull();
+      expect(readBoard("comm-same").objectives).toEqual([]);
+      expect(readOwnerView("comm-same")).toEqual({});
+      expect([...readSelection("obj-same")]).toEqual([]);
+      expect(isFollowupOpen("obj-same")).toBe(false);
+      expect(takeFollowupFocus("obj-same")).toBe(false);
+      expect(takeReveal()).toBeNull();
+
+      upsertObjectiveLocally(makeObjective("Beta Shared Objective"));
+      patchOwnerView("comm-same", () => ({ detailTab: "results" }));
+      toggleFollowupSelection("obj-same", "cand-beta", true, 7);
+      setFollowupOpen("obj-same", false);
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Beta Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("results");
+      expect([...readSelection("obj-same")]).toEqual(["cand-beta"]);
+
+      // 3. Switch B -> A: Server A's exact state under identical IDs is preserved with zero bleed from B
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverA);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Alpha Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("missions");
+      expect([...readSelection("obj-same")]).toEqual(["cand-alpha"]);
+      expect(readSelectionRevs("obj-same").get("cand-alpha")).toBe(3);
+      expect(isFollowupOpen("obj-same")).toBe(true);
+      expect(takeFollowupFocus("obj-same")).toBe(true);
+      expect(takeReveal()?.objectiveId).toBe("obj-same");
+
+      // 4. Switch A -> B again: Server B's state under identical IDs is still intact
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverB);
+      resetUnmigratedStoresForConnectionSwitch();
+
+      expect(findAnyObjective("obj-same")?.title).toBe("Beta Shared Objective");
+      expect(readOwnerView("comm-same").detailTab).toBe("results");
+      expect([...readSelection("obj-same")]).toEqual(["cand-beta"]);
+      expect(readSelectionRevs("obj-same").get("cand-beta")).toBe(7);
+
+      // 5. Closed server silence: switching to a closed server with installObjectiveState active emits 0 requests
+      const apiRequests: string[] = [];
+      const consoleListeners = new Set<() => void>();
+      const disposeObjectives = installObjectiveState({
+        api: {
+          fetch: vi.fn(async (path: string) => {
+            apiRequests.push(path);
+            return new Response(JSON.stringify({ objectives: [], groups: [], launch: { available: false } }), { status: 200 });
+          }),
+        } as unknown as ClientApiCapability,
+        consoleEvents: { subscribe: () => () => undefined } as never,
+        consoleState: {
+          getObjectiveRecords: () => [{ id: "obj-closed-1", commodoreId: "comm-closed", theaterId: "th-1", type: "agent", title: "Closed", activity: "idle" }],
+          getActiveObjectiveId: () => null,
+          subscribe: (fn: () => void) => { consoleListeners.add(fn); return () => { consoleListeners.delete(fn); }; },
+        } as never,
+        objectiveRecords: { focus: () => undefined } as never,
+        rail: { open: () => undefined } as never,
+      } as never);
+      cleanups.push(disposeObjectives);
+
+      apiRequests.length = 0;
+      unbindServer();
+      unbindServer = bindTransitionalServer(serverClosed);
+      resetUnmigratedStoresForConnectionSwitch();
+      for (const listener of [...consoleListeners]) listener();
+      await Promise.resolve();
+      expect(apiRequests).toEqual([]);
+      expect(closedRequests).toEqual([]);
+
+      // 6. Graph orientation uses ScreenStorage.device (no direct window.localStorage dependency)
+      const orientations: string[] = [];
+      function OrientationProbe() {
+        const value = useGraphOrientation();
+        orientations.push(value);
+        return <div data-orientation={value} />;
+      }
+      act(() => { root.render(<OrientationProbe />); });
+      expect(orientations.at(-1)).toBe("horizontal");
+      act(() => { setGraphOrientation("vertical"); });
+      expect(orientations.at(-1)).toBe("vertical");
+      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("vertical");
+      act(() => { setGraphOrientation("horizontal"); });
+      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("horizontal");
+
+      // 7. Media URL helper accepts explicit ServerStore and terminal locale reads storage.device without HTTP
+      const prefixedConn = { ...createFakeServerConnection({ id: "srv-media", kind: "remote", status: "open" }), mediaUrl: (p: string) => `/s/srv-media${p}` };
+      const mediaStore = createServerStore({ connection: prefixedConn, screenStorage: testStorage!.storage });
+      serversToDispose.push(mediaStore);
+      expect(agentChatAttachmentPreviewUrl("att-9", mediaStore)).toBe("/s/srv-media/api/v1/agent/attachments/att-9/preview");
+
+      const prevLang = document.documentElement.lang;
+      document.documentElement.lang = "";
+      testStorage!.storage.device.set("fleet-console.locale", "ko");
+      expect(currentTerminalLocale()).toBe("ko");
+      testStorage!.storage.device.set("fleet-console.locale", "en");
+      expect(currentTerminalLocale()).toBe("en");
+      document.documentElement.lang = prevLang;
+    } finally {
+      for (const cleanup of cleanups.reverse()) cleanup();
+    }
+  });
+
+  it("completes in-flight attachment uploads on the originating server across A -> B -> A without leaking chips, uploads, or DELETEs to Server B (4 upload surfaces)", async () => {
+    const prevUrl = globalThis.URL;
+    let blobSeq = 0;
+    const revokedUrls: string[] = [];
+    vi.stubGlobal("URL", Object.assign(function (...args: ConstructorParameters<typeof URL>) {
+      return new prevUrl(...args);
+    }, prevUrl, {
+      createObjectURL: () => `blob:upload-switch-${++blobSeq}`,
+      revokeObjectURL: (url: string) => { revokedUrls.push(url); },
+    }));
+
+    const requestsA: Array<{ method: string; path: string }> = [];
+    const requestsB: Array<{ method: string; path: string }> = [];
+    const pendingUploadsA: Array<(response: Response) => void> = [];
+    let pendingBriefingA: ((response: Response) => void) | null = null;
+
+    const connA = createFakeServerConnection({
+      id: "srv-a",
+      kind: "home",
+      status: "open",
+      onRequest: (path, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        requestsA.push({ method, path });
+        if (path === "/api/v1/agent/attachments" && method === "POST") {
+          return new Promise<Response>((resolve) => { pendingUploadsA.push(resolve); });
+        }
+        if (path.startsWith("/api/v1/objectives/attachment/add") && method === "POST") {
+          return new Promise<Response>((resolve) => { pendingBriefingA = resolve; });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    const connB = createFakeServerConnection({
+      id: "srv-b",
+      kind: "remote",
+      status: "open",
+      onRequest: (path, init) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        requestsB.push({ method, path });
+        return new Response(JSON.stringify({ id: "att-beta-unexpected" }), { status: 200 });
+      },
+    });
+
+    if (!testStorage) testStorage = bindTestStorage();
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "wide",
+      routeBase: "",
+    });
+    const registry = createServerStoreRegistry({
+      connections: bundle.slots.connections,
+      screenStorage: testStorage.storage,
+    });
+    const layout = createLayoutPolicyStore(bundle.slots.shell.layout);
+    const serverA = registry.get("srv-a")!;
+    const serverB = registry.get("srv-b")!;
+    const runtimeValue: ScreenRuntimeValue = {
+      slots: bundle.slots,
+      storage: testStorage.storage,
+      servers: registry,
+      layout,
+    };
+
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+
+    let triggerBriefingUpload: ((files: readonly File[]) => Promise<void>) | null = null;
+    let latestBriefingState: { sending: number; error: string | null } = { sending: 0, error: null };
+    const sharedObjective = { id: "obj-same", attachments: [] } as unknown as Objective;
+
+    function BriefingUploadProbe() {
+      const state = useAttachmentUpload(sharedObjective, ((key: string) => key) as never);
+      triggerBriefingUpload = state.upload;
+      latestBriefingState = { sending: state.sending, error: state.error };
+      return <div data-sending={String(state.sending)} data-error={state.error ?? ""} />;
+    }
+
+    try {
+      unbindServer = bindTransitionalServer(serverA);
+      act(() => {
+        root.render(
+          <ScreenRuntimeProvider value={runtimeValue}>
+            <BriefingUploadProbe />
+          </ScreenRuntimeProvider>,
+        );
+      });
+
+      const fileObj = new File(["img-obj"], "obj.png", { type: "image/png" });
+      const fileObjCancel = new File(["img-cancel"], "cancel.png", { type: "image/png" });
+      const fileGroup = new File(["img-group"], "group.png", { type: "image/png" });
+      const fileLaunch = new File(["img-launch"], "launch.png", { type: "image/png" });
+      const fileBriefing = new File(["img-brief"], "brief.png", { type: "image/png" });
+
+      // 1. Start uploads on all 4 surfaces while on Server A (all held pending)
+      const draftObjA = getComposerDraft("obj-same", serverA);
+      draftObjA.addFile(fileObj);
+      draftObjA.addFile(fileObjCancel);
+      const cancelKey = draftObjA.read().attachments[1]!.key;
+      draftObjA.removeAttachment(cancelKey); // canceled mid-upload -> late response must DELETE on Server A only!
+
+      const draftGroupA = getGroupComposerDraft("obj-same", serverA);
+      draftGroupA.attachments.add([fileGroup]);
+
+      const launchUploadPromise = agentExecution.uploadLaunchAttachment!(fileLaunch);
+
+      let briefingPromise!: Promise<void>;
+      act(() => { briefingPromise = triggerBriefingUpload!([fileBriefing]); });
+      expect(latestBriefingState.sending).toBe(1);
+      expect(pendingUploadsA).toHaveLength(4);
+      expect(pendingBriefingA).not.toBeNull();
+
+      // 2. Switch A -> B while all uploads are STILL in flight
+      act(() => {
+        unbindServer?.();
+        unbindServer = bindTransitionalServer(serverB);
+        registry.select("srv-b");
+        resetUnmigratedStoresForConnectionSwitch();
+      });
+
+      // Server B has zero chips, zero sending indicator, and zero attachment requests
+      expect(getComposerDraft("obj-same", serverB).read().attachments).toEqual([]);
+      expect(getGroupComposerDraft("obj-same", serverB).attachments.read().items).toEqual([]);
+      expect(latestBriefingState).toEqual({ sending: 0, error: null });
+      expect(requestsB).toEqual([]);
+
+      // 3. Resolve all Server A uploads while user is STILL viewing Server B
+      pendingUploadsA[0]!(new Response(JSON.stringify({ id: "att-obj-a1" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingUploadsA[1]!(new Response(JSON.stringify({ id: "att-obj-canceled-a2" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingUploadsA[2]!(new Response(JSON.stringify({ id: "att-group-a3" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingUploadsA[3]!(new Response(JSON.stringify({ id: "att-launch-a4" }), { status: 200, headers: { "content-type": "application/json" } }));
+      pendingBriefingA!(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+      const launchResult = await launchUploadPromise;
+      expect(launchResult).toEqual({ id: "att-launch-a4" });
+      await briefingPromise;
+
+      // Wait for late canceled chip's DELETE on Server A + also test explicit launch discard while still on Server B
+      await agentExecution.discardLaunchAttachment!("att-launch-a4");
+      await vi.waitFor(() => {
+        expect(requestsA.some((r) => r.method === "DELETE" && r.path === "/api/v1/agent/attachments/att-obj-canceled-a2")).toBe(true);
+      });
+      expect(requestsA.some((r) => r.method === "DELETE" && r.path === "/api/v1/agent/attachments/att-launch-a4")).toBe(true);
+
+      // Server B STILL has 0 chips, 0 POSTs, 0 DELETEs, and 0 briefing error/spinner
+      expect(getComposerDraft("obj-same", serverB).read().attachments).toEqual([]);
+      expect(getGroupComposerDraft("obj-same", serverB).attachments.read().items).toEqual([]);
+      expect(latestBriefingState).toEqual({ sending: 0, error: null });
+      expect(requestsB).toEqual([]);
+
+      // 4. Switch B -> A: Server A's drafts contain the completed chips with server IDs intact
+      act(() => {
+        unbindServer?.();
+        unbindServer = bindTransitionalServer(serverA);
+        registry.select("srv-a");
+        resetUnmigratedStoresForConnectionSwitch();
+      });
+
+      const objAttachmentsA = getComposerDraft("obj-same", serverA).read().attachments;
+      expect(objAttachmentsA).toHaveLength(1);
+      expect(objAttachmentsA[0]).toMatchObject({ id: "att-obj-a1", uploading: false, name: "obj.png" });
+      expect(getComposerDraft("obj-same", serverA).read().attachmentNotice).toBeNull();
+
+      const groupAttachmentsA = getGroupComposerDraft("obj-same", serverA).attachments.read();
+      expect(groupAttachmentsA.items).toHaveLength(1);
+      expect(groupAttachmentsA.items[0]).toMatchObject({ id: "att-group-a3", uploading: false, name: "group.png" });
+      expect(groupAttachmentsA.notice).toBeNull();
+
+      // Briefing POST went exclusively to Server A
+      expect(requestsA.filter((r) => r.path.startsWith("/api/v1/objectives/attachment/add"))).toHaveLength(1);
+      expect(requestsB).toEqual([]);
+      expect(revokedUrls.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      act(() => { root.unmount(); });
+      container.remove();
+      registry.disposeAll();
+      layout.dispose();
+      vi.unstubAllGlobals();
+    }
   });
 });

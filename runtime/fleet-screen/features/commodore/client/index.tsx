@@ -1,4 +1,4 @@
-import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import type { CommodoreClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
@@ -57,7 +57,7 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
   const snapshots = new Map<string, { readonly serverId: string | null; readonly revision: number; readonly value: CommodoreClientSnapshot }>();
   const host: CommodoreClientHost = {
     read(commodoreId) {
-      const serverId = getTransitionalServer()?.id ?? null;
+      const serverId = getActiveServer()?.id ?? null;
       const revision = commodoreRevision();
       const hit = snapshots.get(commodoreId); if (hit?.revision === revision && hit.serverId === serverId) return hit.value;
       const value = { commodoreId: readCommodore(commodoreId).view?.commodoreId ?? commodoreId, ...commodoreBoardOf(commodoreId), view: readCommodore(commodoreId).view, asks: openAsks(commodoreId) };

@@ -6,31 +6,61 @@ import { graphLayout, horizontalLayout, type Point } from "./graph-layout.js";
 import { GraphPopup, scrollContainer } from "./graph-popup.js";
 import { ResultsGlyph } from "./results.js";
 import { usePointerDrag } from "@fleet-console/ui/react";
+import type { SubscribableKeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
+import { getTransitionalStorage, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
 import "./graph.css";
 
 export type MissionState = "done" | "unplaced" | "ready" | "blocked" | "running" | "awaiting";
 
-/** 임무 그래프의 형상 — 가로(차수 열, 기본)와 세로(한 줄에 한 임무). 보는 사람의 편의 설정이라 이 브라우저에만 둔다. */
+/** 임무 그래프의 형상 — 가로(차수 열, 기본)와 세로(한 줄에 한 임무). 보는 사람의 편의 설정이라 기기 저장소(`storage.device`)에 둔다. */
 export type GraphOrientation = "horizontal" | "vertical";
 const ORIENTATION_KEY = "fleet.objectives.graph.orientation";
 const orientationListeners = new Set<() => void>();
 let orientationValue: GraphOrientation | null = null;
+let boundOrientationStorage: SubscribableKeyValueStore | null = null;
+let unsubscribeOrientationStorage: (() => void) | null = null;
+let suppressOrientationEcho = false;
+
+function syncOrientationStorage(): SubscribableKeyValueStore | null {
+  const storage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
+  if (storage !== boundOrientationStorage) {
+    unsubscribeOrientationStorage?.();
+    unsubscribeOrientationStorage = null;
+    boundOrientationStorage = storage;
+    orientationValue = null;
+    if (storage) {
+      unsubscribeOrientationStorage = storage.subscribe(ORIENTATION_KEY, () => {
+        if (suppressOrientationEcho) return;
+        orientationValue = null;
+        for (const listener of [...orientationListeners]) listener();
+      });
+    }
+  }
+  return storage;
+}
+
 function readOrientation(): GraphOrientation {
+  const storage = syncOrientationStorage();
   if (orientationValue) return orientationValue;
-  try { orientationValue = localStorage.getItem(ORIENTATION_KEY) === "vertical" ? "vertical" : "horizontal"; }
-  catch { orientationValue = "horizontal"; }
+  try {
+    orientationValue = storage?.get(ORIENTATION_KEY) === "vertical" ? "vertical" : "horizontal";
+  } catch {
+    orientationValue = "horizontal";
+  }
   return orientationValue;
 }
 function subscribeOrientation(listener: () => void) {
-  // 다른 창에서 바꾼 형상도 따른다.
-  const storage = (event: StorageEvent) => { if (event.key === ORIENTATION_KEY) { orientationValue = null; listener(); } };
-  orientationListeners.add(listener); window.addEventListener("storage", storage);
-  return () => { orientationListeners.delete(listener); window.removeEventListener("storage", storage); };
+  syncOrientationStorage();
+  orientationListeners.add(listener);
+  return () => { orientationListeners.delete(listener); };
 }
 export function setGraphOrientation(next: GraphOrientation): void {
+  const storage = syncOrientationStorage();
   orientationValue = next;
-  try { localStorage.setItem(ORIENTATION_KEY, next); } catch { /* 저장이 막혀도 이 화면은 바꾼 형상으로 그린다. */ }
-  for (const listener of orientationListeners) listener();
+  suppressOrientationEcho = true;
+  try { storage?.set(ORIENTATION_KEY, next); } catch { /* 저장이 막혀도 이 화면은 바꾼 형상으로 그린다. */ }
+  finally { suppressOrientationEcho = false; }
+  for (const listener of [...orientationListeners]) listener();
 }
 export function useGraphOrientation(): GraphOrientation {
   return useSyncExternalStore(subscribeOrientation, readOrientation, () => "horizontal");

@@ -1,7 +1,14 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { getViewModeSnapshot } from "../../../../core/client/src/integration/view-mode-store.js";
-import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
+import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import {
+  getTransitionalStorage,
+  hasTransitionalStorage,
+} from "../../../../core/client/src/runtime/transitional/index.js";
+import { getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
 import { isCommandBoardEnabled, subscribeCommandBoardEnabled } from "./command-board-experiment.js";
@@ -10,15 +17,23 @@ import { isCommandBoardEnabled, subscribeCommandBoardEnabled } from "./command-b
  * 지휘판(Command Board) 클라이언트 상태 — 좌측 사이드바 상단 고정 행과 ⌘B, 우측 컨텍스트 레일 딥링크가
  * 함께 여닫는다. 모든 사령관의 목표를 4열(시작 전 · 진행 중 · 검토 대기 · 완료)과 3종 보기(보드 · 사령관별 · 검토 대기함)로
  * 보여 주며, 사령관·지휘관 대화로 옮겨 가면 자동으로 닫혀 대화가 가운데 칸에 선다.
+ *
+ * - `open`·`selectedCommodores`·대화 표면 nonce 기준선은 서버별 `ServerStore.retain("workspace:command-board")`에 보존한다.
+ * - `viewMode`는 기기 선호라 `storage.device`에 옛 키 이름 그대로 저장한다.
  */
 
 export type CommandBoardViewMode = "unified" | "commodore" | "triage";
 
+export const COMMAND_BOARD_RETAIN_KEY = "workspace:command-board";
 const VIEW_MODE_KEY = "fleet-console.commandBoard.viewMode";
 
-function readSavedViewMode(): CommandBoardViewMode {
+function readDeviceStorage(): SubscribableKeyValueStore | null {
+  return hasTransitionalStorage() ? getTransitionalStorage().device : null;
+}
+
+function readViewModeFromStorage(device: KeyValueStore | null): CommandBoardViewMode {
   try {
-    const stored = typeof window === "undefined" ? null : window.localStorage.getItem(VIEW_MODE_KEY);
+    const stored = device?.get(VIEW_MODE_KEY) ?? null;
     return stored === "unified" || stored === "commodore" || stored === "triage" ? stored : "unified";
   } catch {
     return "unified";
@@ -27,7 +42,7 @@ function readSavedViewMode(): CommandBoardViewMode {
 
 function writeSavedViewMode(mode: CommandBoardViewMode): void {
   try {
-    window.localStorage.setItem(VIEW_MODE_KEY, mode);
+    readDeviceStorage()?.set(VIEW_MODE_KEY, mode);
   } catch {
     // 저장이 막혀도 이번 세션의 선택은 유지한다.
   }
@@ -41,42 +56,124 @@ export interface CommandBoardStoreState {
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
-let store: CommandBoardStoreState = {
-  open: false,
-  viewMode: readSavedViewMode(),
-  selectedCommodores: EMPTY_SET,
-};
+let loadedFromDevice: SubscribableKeyValueStore | null = readDeviceStorage();
+let deviceViewMode: CommandBoardViewMode = readViewModeFromStorage(loadedFromDevice);
 
+function hydrateDeviceViewModeIfNeeded(): void {
+  const device = readDeviceStorage();
+  if (!device || device === loadedFromDevice) return;
+  loadedFromDevice = device;
+  deviceViewMode = readViewModeFromStorage(device);
+}
+
+interface CommandBoardBucket {
+  readonly server: ServerStore | null;
+  open: boolean;
+  selectedCommodores: ReadonlySet<string>;
+  lastSurfaceNonce: number;
+  snapshot: CommandBoardStoreState;
+}
+
+function makeSnapshot(open: boolean, selectedCommodores: ReadonlySet<string>): CommandBoardStoreState {
+  return {
+    open,
+    viewMode: deviceViewMode,
+    selectedCommodores,
+  };
+}
+
+function createBucket(server: ServerStore | null): CommandBoardBucket {
+  return {
+    server,
+    open: false,
+    selectedCommodores: EMPTY_SET,
+    lastSurfaceNonce: getConversationSurface(server)?.nonce ?? 0,
+    snapshot: makeSnapshot(false, EMPTY_SET),
+  };
+}
+
+function disposeBucket(bucket: CommandBoardBucket): void {
+  bucket.open = false;
+  bucket.selectedCommodores = EMPTY_SET;
+  bucket.snapshot = makeSnapshot(false, EMPTY_SET);
+}
+
+const commandBoardBucket = createServerBucket<CommandBoardBucket>({
+  key: COMMAND_BOARD_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 const listeners = new Set<() => void>();
-let lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
+
+function resolveBucket(target?: ServerStore | null): CommandBoardBucket {
+  return commandBoardBucket.current(target);
+}
+
+function readBucketSnapshot(bucket: CommandBoardBucket): CommandBoardStoreState {
+  hydrateDeviceViewModeIfNeeded();
+  if (bucket.snapshot.viewMode !== deviceViewMode) {
+    bucket.snapshot = { ...bucket.snapshot, viewMode: deviceViewMode };
+  }
+  return bucket.snapshot;
+}
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-function update(patch: Partial<CommandBoardStoreState>): void {
-  store = { ...store, ...patch };
-  emit();
+function updateBucket(
+  bucket: CommandBoardBucket,
+  patch: { readonly open?: boolean; readonly selectedCommodores?: ReadonlySet<string> },
+): void {
+  const nextOpen = patch.open ?? bucket.open;
+  const nextSelected = patch.selectedCommodores ?? bucket.selectedCommodores;
+  bucket.open = nextOpen;
+  bucket.selectedCommodores = nextSelected;
+  bucket.snapshot = makeSnapshot(nextOpen, nextSelected);
+  if (bucket.server === getActiveServer()) emit();
 }
 
-// 사령관·TF·시작 전 목표 등 플러그인 대화가 새로 열리면 지휘판을 닫아 대화가 바로 보이게 한다.
+function isCommandBoardEnabledFor(server: ServerStore | null): boolean {
+  return server !== null
+    ? getGlobalSettingsStoreState(server).state?.experiments.commandBoard === true
+    : isCommandBoardEnabled();
+}
+
+commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial" || previousStore === nextStore) return;
+  if (nextStore !== null) {
+    const bucket = commandBoardBucket.peek(nextStore);
+    if (bucket && bucket.open && !isCommandBoardEnabledFor(nextStore)) {
+      bucket.open = false;
+      bucket.snapshot = makeSnapshot(false, bucket.selectedCommodores);
+    }
+  }
+  emit();
+});
+
+// 사령관·TF·시작 전 목표 등 플러그인 대화가 같은 서버에서 새로 열리면 지휘판을 닫아 대화가 바로 보이게 한다.
+// 서버 전환으로 다른 서버의 보존 표면이 보이는 경우는 서버별 nonce 비교로 걸러, 돌아온 서버의 지휘판을 닫지 않는다.
 subscribeConversationSurface(() => {
-  const current = getConversationSurface();
+  const { server, bucket } = commandBoardBucket.resolve();
+  const current = getConversationSurface(server);
   const nextNonce = current?.nonce ?? 0;
-  const openedNewSurface = current !== null && nextNonce !== lastSurfaceNonce;
-  lastSurfaceNonce = nextNonce;
-  if (openedNewSurface && store.open) {
-    update({ open: false });
+  const openedNewSurface = current !== null && nextNonce !== bucket.lastSurfaceNonce;
+  bucket.lastSurfaceNonce = nextNonce;
+  if (openedNewSurface && bucket.open) {
+    updateBucket(bucket, { open: false });
   }
 });
 
-// 실험이 꺼지면 열려 있던 보드도 닫는다 — 꺼진 기능의 화면이 가운데 칸에 남지 않게.
+// 실험이 꺼지면 열려 있던 해당 서버의 보드도 닫는다 — 꺼진 기능의 화면이 가운데 칸에 남지 않게.
 subscribeCommandBoardEnabled(() => {
-  if (store.open && !isCommandBoardEnabled()) update({ open: false });
+  const { server, bucket } = commandBoardBucket.resolve();
+  if (bucket.open && !isCommandBoardEnabledFor(server)) {
+    updateBucket(bucket, { open: false });
+  }
 });
 
-export function getCommandBoardState(): CommandBoardStoreState {
-  return store;
+export function getCommandBoardState(targetServer?: ServerStore | null): CommandBoardStoreState {
+  return readBucketSnapshot(resolveBucket(targetServer));
 }
 
 export function subscribeCommandBoard(listener: () => void): () => void {
@@ -85,83 +182,99 @@ export function subscribeCommandBoard(listener: () => void): () => void {
 }
 
 export function useCommandBoardState(): CommandBoardStoreState {
-  return useSyncExternalStore(subscribeCommandBoard, getCommandBoardState, getCommandBoardState);
+  const bucket = commandBoardBucket.useActive();
+  const getSnapshot = useCallback(
+    () => readBucketSnapshot(bucket),
+    [bucket],
+  );
+  return useSyncExternalStore(subscribeCommandBoard, getSnapshot, getSnapshot);
 }
 
-export function isCommandBoardOpen(): boolean {
-  return store.open;
+export function isCommandBoardOpen(targetServer?: ServerStore | null): boolean {
+  return resolveBucket(targetServer).open;
 }
 
 export function useCommandBoardOpen(): boolean {
-  return useSyncExternalStore(subscribeCommandBoard, isCommandBoardOpen, () => false);
+  const bucket = commandBoardBucket.useActive();
+  const getSnapshot = useCallback(
+    () => bucket.open,
+    [bucket],
+  );
+  return useSyncExternalStore(subscribeCommandBoard, getSnapshot, () => false);
 }
 
-export function openCommandBoard(options?: { readonly commodoreId?: string }): boolean {
-  if (getViewModeSnapshot().effective === "mobile" || !isCommandBoardEnabled()) return false;
-  setContextFlyout(null);
+export function openCommandBoard(
+  options?: { readonly commodoreId?: string },
+  targetServer?: ServerStore | null,
+): boolean {
+  const server = targetServer === undefined ? getActiveServer() : targetServer;
+  if (getViewModeSnapshot().effective === "mobile" || !isCommandBoardEnabledFor(server)) return false;
+  const bucket = resolveBucket(server);
+  setContextFlyout(null, server);
   const commodoreId = options?.commodoreId;
   if (commodoreId) {
-    update({ open: true, selectedCommodores: new Set([commodoreId]) });
+    updateBucket(bucket, { open: true, selectedCommodores: new Set([commodoreId]) });
     return true;
   }
-  if (!store.open) update({ open: true });
+  if (!bucket.open) updateBucket(bucket, { open: true });
   return true;
 }
 
-export function closeCommandBoard(): void {
-  if (!store.open) return;
-  update({ open: false });
+export function closeCommandBoard(targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (!bucket.open) return;
+  updateBucket(bucket, { open: false });
 }
 
-export function toggleCommandBoard(): boolean {
+export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
+  const server = targetServer === undefined ? getActiveServer() : targetServer;
   if (getViewModeSnapshot().effective === "mobile") return false;
-  if (!isCommandBoardEnabled()) {
-    closeCommandBoard();
+  if (!isCommandBoardEnabledFor(server)) {
+    closeCommandBoard(server);
     return false;
   }
-  if (store.open) {
-    closeCommandBoard();
+  const bucket = resolveBucket(server);
+  if (bucket.open) {
+    closeCommandBoard(server);
     return true;
   }
-  return openCommandBoard();
+  return openCommandBoard(undefined, server);
 }
 
 export function setCommandBoardViewMode(viewMode: CommandBoardViewMode): void {
-  if (store.viewMode === viewMode) return;
+  hydrateDeviceViewModeIfNeeded();
+  if (deviceViewMode === viewMode) return;
+  deviceViewMode = viewMode;
   writeSavedViewMode(viewMode);
-  update({ viewMode });
+  const activeBucket = resolveBucket();
+  activeBucket.snapshot = makeSnapshot(activeBucket.open, activeBucket.selectedCommodores);
+  emit();
 }
 
-export function toggleCommandBoardCommodoreFilter(commodoreId: string): void {
-  const next = new Set(store.selectedCommodores);
+export function toggleCommandBoardCommodoreFilter(
+  commodoreId: string,
+  targetServer?: ServerStore | null,
+): void {
+  const bucket = resolveBucket(targetServer);
+  const next = new Set(bucket.selectedCommodores);
   if (next.has(commodoreId)) next.delete(commodoreId);
   else next.add(commodoreId);
-  update({ selectedCommodores: next });
+  updateBucket(bucket, { selectedCommodores: next });
 }
 
-export function clearCommandBoardCommodoreFilter(): void {
-  if (store.selectedCommodores.size === 0) return;
-  update({ selectedCommodores: EMPTY_SET });
+export function clearCommandBoardCommodoreFilter(targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.selectedCommodores.size === 0) return;
+  updateBucket(bucket, { selectedCommodores: EMPTY_SET });
 }
 
 /** 테스트 격리용 초기화. */
-export function __resetCommandBoardStoreForTests(): void {
-  lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
-  store = {
-    open: false,
-    viewMode: "unified",
-    selectedCommodores: EMPTY_SET,
-  };
+export function __resetCommandBoardStoreForTests(targetServer?: ServerStore | null): void {
+  const { server, bucket } = commandBoardBucket.resolve(targetServer);
+  deviceViewMode = "unified";
+  bucket.lastSurfaceNonce = getConversationSurface(server)?.nonce ?? 0;
+  bucket.open = false;
+  bucket.selectedCommodores = EMPTY_SET;
+  bucket.snapshot = makeSnapshot(false, EMPTY_SET);
   emit();
 }
-
-registerConnectionSwitchReset("workspace:command-board", () => {
-  lastSurfaceNonce = getConversationSurface()?.nonce ?? 0;
-  if (!store.open && store.selectedCommodores.size === 0) return;
-  store = {
-    ...store,
-    open: false,
-    selectedCommodores: EMPTY_SET,
-  };
-  emit();
-});

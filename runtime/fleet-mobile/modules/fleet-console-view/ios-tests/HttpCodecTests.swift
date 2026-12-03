@@ -60,4 +60,22 @@ final class HttpCodecTests: XCTestCase {
   func testCopyExactlyThrowsOnEarlyEof() {
     XCTAssertThrowsError(try HttpCodec.copyExactly(ByteArrayInput("ab"), ByteArrayOutput(), length: 5))
   }
+
+  // 계약 7절 규칙 6: 게이트웨이가 스스로 내는 응답(404 평문, JSON, 빈 응답, 게이트웨이 오류)도 sandbox CSP 하나와 nosniff를 싣는다.
+  func testGatewayOwnResponsesCarrySandboxCspAndNosniff() {
+    let responses: [(String, Data)] = [
+      ("plain404", HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n")),
+      ("json200", HttpWire.jsonResponse(status: 200, reason: "OK", body: Data("{}".utf8))),
+      ("empty204", HttpWire.emptyResponse(status: 204, reason: "No Content")),
+      ("gatewayError403", HttpWire.gatewayError(status: 403, reason: "Forbidden", code: "navigation_refused")),
+    ]
+    for (name, data) in responses {
+      let text = String(decoding: data, as: UTF8.self)
+      let head = text.components(separatedBy: "\r\n\r\n").first ?? ""
+      let lines = head.components(separatedBy: "\r\n")
+      let csp = lines.filter { $0.lowercased().hasPrefix("content-security-policy:") }
+      XCTAssertEqual(csp, ["Content-Security-Policy: sandbox"], name)
+      XCTAssertEqual(lines.filter { $0.lowercased().hasPrefix("x-content-type-options:") }, ["X-Content-Type-Options: nosniff"], name)
+    }
+  }
 }

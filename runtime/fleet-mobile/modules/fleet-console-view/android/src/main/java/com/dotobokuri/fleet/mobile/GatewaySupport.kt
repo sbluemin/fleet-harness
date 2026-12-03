@@ -164,12 +164,16 @@ internal object GatewayPolicy {
   private val fixedHopByHop = setOf(
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "upgrade",
   )
-  private val refusedFetchDestinations = setOf("document", "iframe", "frame", "embed", "object")
+  private val refusedFetchDestinations = setOf(
+    "document", "iframe", "frame", "embed", "object",
+    "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest",
+  )
 
   /**
-   * Spec §3.x (3): refuse browser navigation or embedded document requests on `/s/` and `/app/v1/`
-   * before touching any remote server or control action. Requests without Fetch Metadata headers
-   * pass through and remain defended by entry CSP and relayed `sandbox` + `nosniff`.
+   * Spec §3.x (3): refuse browser navigation, embedded document, and active/document-bound
+   * subresource requests (matching Desktop) on `/s/` and `/app/v1/` before touching any remote
+   * server or control action. Requests without Fetch Metadata headers pass through and remain
+   * defended by entry CSP and relayed `sandbox` + `nosniff`.
    */
   fun isNavigationOrEmbeddedDocumentRequest(headers: Headers): Boolean {
     if (headers.values("Sec-Fetch-Mode").any { raw ->

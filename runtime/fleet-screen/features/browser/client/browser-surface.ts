@@ -4,12 +4,9 @@ import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@flee
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import {
-  getTransitionalServer,
-  getTransitionalSlots,
-  serverRequest,
-} from "../../../core/client/src/runtime/transitional/index.js";
+import { getTransitionalSlots } from "../../../core/client/src/runtime/transitional/index.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import {
   BROWSER_DEFAULT_SURFACE_ID,
@@ -48,7 +45,7 @@ function pageSurfaceKey(surface: PageSurface): string {
  * 여러 서버가 붙을 때도 표면 식별은 `PageSurface.connectionId`로 구분한다.
  */
 export function resolveActiveBrowserPageSurface(): PageSurface | null {
-  const server = getTransitionalServer();
+  const server = getActiveServer();
   if (server === null) return null;
   return createBrowserPageSurface(server.id, BROWSER_DEFAULT_SURFACE_ID);
 }
@@ -160,7 +157,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   };
 
   const receive = (payload: unknown) => {
-    if (disposed || getTransitionalServer()?.id !== server.id) return;
+    if (disposed || getActiveServer()?.id !== server.id) return;
     const frame = payload as { browserId?: unknown; driving?: unknown; tabs?: unknown } | null;
     if (!frame || frame.browserId !== BROWSER_GLOBAL_ID) return;
     applyMeta(readMeta(frame));
@@ -221,18 +218,15 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   return store;
 }
 
-function getServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurfaceStore {
-  return server.retain(
-    BROWSER_SURFACE_RETAIN_KEY,
-    () => createServerBrowserSurfaceStore(server),
-    (instance) => instance.dispose(),
-  );
-}
+const surfaceBuckets = createServerBucket<ServerBrowserSurfaceStore | null>({
+  key: BROWSER_SURFACE_RETAIN_KEY,
+  create: (server) => (server ? createServerBrowserSurfaceStore(server) : null),
+  dispose: (instance) => instance?.dispose(),
+});
 
 function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T, fallback: T): T {
-  const server = getTransitionalServer();
   const pages = getTransitionalSlots()?.pages ?? null;
-  const store = server ? getServerBrowserSurfaceStore(server) : null;
+  const store = surfaceBuckets.useActive();
 
   const subscribeMeta = React.useCallback(
     (listener: () => void) => {
@@ -260,8 +254,8 @@ const selectClosedTabs = (store: ServerBrowserSurfaceStore): number | null => st
 /** 지금 열려 있는 표면(`PageSlot.presentation` 투영). `pages === null`이거나 닫혀 있으면 null. */
 export function useBrowserSurface(): DesktopBrowserSurface | null {
   const pages = getTransitionalSlots()?.pages ?? null;
-  const server = getTransitionalServer();
-  const store = pages !== null && server !== null ? getServerBrowserSurfaceStore(server) : null;
+  const activeStore = surfaceBuckets.useActive();
+  const store = pages !== null ? activeStore : null;
 
   React.useEffect(() => {
     store?.syncPresentationSubscription(pages);
@@ -357,13 +351,14 @@ export function selectBrowserSpaceForCommodore(commodoreId: string): void {
  */
 export async function openBrowserLink(url: string): Promise<void> {
   openBrowserPane();
-  if (getTransitionalServer() === null) return;
+  const server = getActiveServer();
+  if (server === null) return;
   try {
-    const stateResponse = await serverRequest(`${endpoint}/state`);
+    const stateResponse = await server.request(`${endpoint}/state`);
     const state = stateResponse.ok ? await stateResponse.json() as { activeTabId?: string | null; tabs?: { id: string; url: string; spaceId: string }[] } : null;
     const active = state?.tabs?.find((tab) => tab.id === state.activeTabId) ?? null;
     const intoActive = active === null || (active.url === "about:blank" && active.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID);
-    await serverRequest(`${endpoint}/${intoActive ? "navigate" : "tabs"}`, {
+    await server.request(`${endpoint}/${intoActive ? "navigate" : "tabs"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(intoActive ? { url } : { action: "create", url }),

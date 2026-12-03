@@ -37,9 +37,10 @@ import {
   usePageVisible,
 } from "./device-fonts.js";
 import { persistDisplayLanguage } from "./appearance-preferences.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import {
-  getTransitionalServer,
   getTransitionalSlots,
   getTransitionalStorage,
   hasTransitionalStorage,
@@ -180,7 +181,7 @@ export function readNativeBrowserSettingsCapability(): NativeBrowserSettingsCapa
   const slots = getTransitionalSlots();
   const hasNativePages = slots?.pages != null;
   const managed = slots?.shell.managed ?? null;
-  const serverId = getTransitionalServer()?.id ?? null;
+  const serverId = getActiveServer()?.id ?? null;
   const managedTarget = managed !== null && serverId !== null && managed.targets.get().includes(serverId);
   return { hasNativePages, managedTarget };
 }
@@ -188,7 +189,7 @@ export function readNativeBrowserSettingsCapability(): NativeBrowserSettingsCapa
 export function useNativeBrowserSettingsCapability(): NativeBrowserSettingsCapability {
   const slots = getTransitionalSlots();
   const managed = slots?.shell.managed ?? null;
-  const serverId = getTransitionalServer()?.id ?? null;
+  const serverId = (useOptionalActiveServerStore() ?? getActiveServer())?.id ?? null;
   const targets = useSyncExternalStore(
     useCallback(
       (listener: () => void) => (managed === null ? NOOP_UNSUBSCRIBE : managed.targets.subscribe(listener)),

@@ -2,7 +2,9 @@ import { ComposerAttachmentViewer } from "../../composer-primitives/attachment-s
 import { ComposerQuoteList } from "../../composer-primitives/quote-tray.js";
 import { composerT } from "../../composer-primitives/messages.js";
 import * as React from "react";
-import { getTransitionalServer, serverMediaUrl } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
+import { serverMediaUrl } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { agentChatAttachmentPreviewUrl } from "../api.js";
 import { getT } from "../i18n/index.js";
 import type { AgentChatAttachment } from "./chat-events.js";
@@ -10,8 +12,13 @@ import type { AgentChatAttachment } from "./chat-events.js";
 /** 미리보기가 열 수 있는 계약 API 경로 — 목표·사령관·태스크포스 첨부 경로만 허용하고, 검사 뒤 `serverMediaUrl`로 해석한다. */
 const PREVIEW_PREFIXES = ["/api/v1/objectives/attachment/file?", "/api/v1/commodore/attachment?", "/api/v1/taskforce/image?"] as const;
 
-function resolvePreviewMediaUrl(path: string): string {
-  return getTransitionalServer() ? serverMediaUrl(path) : path;
+function resolvePreviewMediaUrl(path: string, serverStore: ServerStore | null): string {
+  if (serverStore) return serverStore.mediaUrl(path);
+  try {
+    return serverMediaUrl(path);
+  } catch {
+    return path;
+  }
 }
 
 /**
@@ -31,6 +38,7 @@ export function ChatDispatchAttachments({
   readonly language: "en" | "ko";
   readonly hideLapsed?: boolean;
 }) {
+  const activeServer = useOptionalActiveServerStore();
   const t = getT(language);
   const ct = composerT(language);
   const [opened, setOpened] = React.useState<number | null>(null);
@@ -38,9 +46,9 @@ export function ChatDispatchAttachments({
   // 404는 "없는 첨부"가 아니라 "거둬진 첨부"다 — 같은 자리에 lapsed와 같은 말을 세운다.
   const [lapsed, setLapsed] = React.useState<readonly string[]>([]);
   const live = attachments.flatMap((attachment) => {
-    const image = "id" in attachment ? { id: attachment.id, src: agentChatAttachmentPreviewUrl(attachment.id) }
+    const image = "id" in attachment ? { id: attachment.id, src: agentChatAttachmentPreviewUrl(attachment.id, activeServer) }
       : "preview" in attachment && PREVIEW_PREFIXES.some((prefix) => attachment.preview.url.startsWith(prefix)) && !attachment.preview.url.includes("\\")
-        ? { id: attachment.preview.id, src: resolvePreviewMediaUrl(attachment.preview.url) } : null;
+        ? { id: attachment.preview.id, src: resolvePreviewMediaUrl(attachment.preview.url, activeServer) } : null;
     return image && !lapsed.includes(image.id) ? [image] : [];
   });
   const references = attachments.filter((attachment) => "reference" in attachment);

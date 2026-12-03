@@ -5,7 +5,6 @@ import {
   type ServerStore,
 } from "../../../../../core/client/src/runtime/server-store.js";
 import {
-  getTransitionalServer,
   isNoActiveConnectionError,
   serverSocket,
 } from "../../../../../core/client/src/runtime/transitional/index.js";
@@ -42,24 +41,19 @@ export interface TerminalConnectionOptions {
   readonly colorScheme?: "light" | "dark";
   readonly onStatus?: (status: TerminalConnectionStatus, message?: string) => void;
   /**
-   * 제어를 되찾을 수 있는 상태인지 알린다. 원격이 제어를 쥐고 있어 서버가 관전으로 내려보낸
-   * 경우에는 되찾기가 성립하지 않는다 — 그 자리는 Console의 회수 버튼이 맡는다.
-   */
-  readonly onControlLockChange?: (lock: TerminalControlLock) => void;
-  /**
-   * `held === false`인 동안 `onData` / `onBinary`가 사람의 입력 출처인지 판정한다(계약 8절).
-   * `{"type":"input","held":boolean}` 프레임을 한 번도 받지 않은 옛 서버 소켓에서는 호출하지 않고
-   * 옛 동작 그대로 모든 입력과 응답을 보낸다.
+   * `held !== true`인 동안 `onData` / `onBinary`가 사람의 입력 출처인지 판정한다(계약 8절).
+   * 새 화면은 계약 v0.46 §5·§9에 따라 1.0 서버에만 붙으므로, 초기 `input` 프레임 수신 전(`null`)과
+   * 미보유(`false`) 동안 터미널 자동 응답은 모두 차단하고 사람 입력일 때만 `take_input` 선행 후 송신한다.
    */
   readonly isHumanInput?: () => boolean;
   /**
-   * 서버의 `{"type":"input","held":boolean}` 프레임 변화를 알린다.
-   * `null`은 아직 `input` 프레임을 받지 못한 상태(연결 초기 또는 옛 서버)를 뜻한다.
+   * 서버의 `{"type":"input","held":boolean}` 프레임 변화를 알린다(계약 8절).
+   * `null`은 연결 초기(아직 첫 `input` 프레임 수신 전)를 뜻한다.
    */
   readonly onInputHeldChange?: (held: boolean | null) => void;
   /**
-   * 서버의 `{"type":"grid","cols":number,"rows":number}` 프레임 변화를 알린다.
-   * `null`은 아직 `grid` 프레임을 받지 못한 상태(연결 초기 또는 옛 서버)를 뜻한다.
+   * 서버의 `{"type":"grid","cols":number,"rows":number}` 프레임 변화를 알린다(계약 8절).
+   * `null`은 연결 초기(아직 첫 `grid` 프레임 수신 전)를 뜻한다.
    */
   readonly onGridChange?: (grid: TerminalGridSize | null) => void;
   /**
@@ -76,12 +70,14 @@ export interface TerminalConnectionOptions {
    * 소켓 핸들러를 꽂는다 — `OpenedSocket`이 핸들러 등록 전 프레임을 버퍼링하므로 재생 바이트가 정리보다 먼저 쓰이지 않는다.
    */
   readonly onAttach?: (info: TerminalAttachInfo) => void | Promise<void>;
-  /** 선택적 소켓 열기 주입(기본: 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
+  /** 명시적 서버 스토어(지정 시 과도기 창구 대신 이 서버의 소켓과 재개방 대기를 직접 사용). */
+  readonly serverStore?: ServerStore | null;
+  /** 선택적 소켓 열기 주입(기본: `serverStore.socket` 또는 과도기 `serverSocket`). 단위 시험에서 연결 객체 가짜를 직접 건넬 때 쓴다. */
   readonly openSocket?: TerminalSocketOpener;
 }
 
 export interface TerminalReplayState {
-  /** Fields are undefined only when reconnecting to an older Console server that predates mode sideband. */
+  /** Optional PTY mode sideband fields reported on `replay_state` / `replay_end` frames. */
   readonly alternateScreenActive?: boolean;
   readonly mouseProtocol?: "none" | "x10" | "vt200" | "drag" | "any";
   readonly mouseEncoding?: "default" | "sgr" | "sgr-pixels";
@@ -107,15 +103,13 @@ export interface TerminalGridSize {
 export interface TerminalConnection {
   readonly start: () => void;
   readonly resize: (cols: number, rows: number) => void;
-  /** 관전 중인 소켓을 끊고 제어로 다시 붙는다. 지금 몰고 있는 소켓은 밀려난다(옛 서버 4000/viewer 호환). */
-  readonly takeBackControl: () => void;
   /**
    * 소켓을 닫지 않고 `{"type":"take_input"}` 프레임으로 입력권을 가져온다(계약 8절).
    * 이미 입력권을 쥐고 있거나(`held === true`) `viewer` 소켓이면 아무것도 보내지 않는다.
    */
   readonly takeInput: () => void;
   /**
-   * 현재 소켓의 입력권 보유 상태(`null` = `input` 프레임 미수신/옛 서버, `true` = 보유, `false` = 미보유).
+   * 현재 소켓의 입력권 보유 상태(`null` = 초기 `input` 프레임 미수신, `true` = 보유, `false` = 미보유).
    */
   readonly getInputHeld: () => boolean | null;
   /** `take_input`을 보낸 뒤 서버의 `input` 응답을 기다리는 중인지. */
@@ -129,11 +123,8 @@ export interface TerminalConnection {
   readonly dispose: () => void;
 }
 
-/** 관전 중인 화면이 되찾기를 제안해도 되는지. 서버가 등급을 잠갔으면 제안할 수 없다. */
-export type TerminalControlLock = "open" | "locked";
-
 /**
- * `viewer`는 붙어 있고 출력도 흐르지만 입력이 가지 않는 상태다. `live`와 갈라 두는 이유는
+ * `viewer`는 읽기 전용(`monitoring`)으로 붙어 출력은 흐르지만 입력이 가지 않는 상태다. `live`와 갈라 두는 이유는
  * 화면이 그 차이를 말해야 하기 때문이다 — 반응 없는 키보드를 연결 문제로 읽게 두면 안 된다.
  *
  * `failed`도 같은 이유로 `connecting`과 갈라져 있다. 재연결 루프는 성공할 때까지 멈추지 않으므로
@@ -151,10 +142,7 @@ const OPEN_READY_STATE = 1;
 const CLOSED_READY_STATE = 3;
 const TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE = 1008;
 const TERMINAL_UNAVAILABLE_CLOSE_CODE = 1013;
-const TERMINAL_REPLACED_CLOSE_CODE = 4000;
 const TERMINAL_CLOSED_CLOSE_CODE = 4001;
-/** 제어 보유자가 바뀌어 서버가 재협상을 요구한 닫힘. 등급을 비우고 다시 물어본다. */
-const TERMINAL_CONTROL_CHANGED_CLOSE_CODE = 4002;
 
 class TerminalPreAttachCloseError extends Error {
   constructor(readonly code: string) {
@@ -185,7 +173,9 @@ function waitForServerReopen(server: ServerStore, signal: AbortSignal): Promise<
 export function createTerminalConnection(options: TerminalConnectionOptions): TerminalConnection {
   const abort = new AbortController();
   const encoder = new TextEncoder();
-  const openSocket: TerminalSocketOpener = options.openSocket ?? serverSocket;
+  const serverStore = options.serverStore ?? null;
+  const openSocket: TerminalSocketOpener = options.openSocket
+    ?? (serverStore ? (kind, fields) => serverStore.socket(kind, fields) : serverSocket);
   let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
   let socket: SocketLike | null = null;
   let inputSubscriptions: Array<{ readonly dispose: () => void }> = [];
@@ -194,33 +184,28 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   // 새 소켓 너머의 세션이 어떤 크기를 알고 있는지는 클라이언트가 가정할 수 없다.
   let lastSentSize: { readonly cols: number; readonly rows: number } | null = null;
   let lastSentFlowControl = false;
-  /** 이 소켓이 `replay_end`를 받아 서버 attach가 완료됐는지. 그 전의 추가 resize·flow는 합쳐 두고 닫힘은 실패로 센다. */
+  /** 이 소켓이 `replay_end`를 받아 서버 attach가 완료됐는지. 그 전의 닫힘은 실패로 센다. */
   let attached = false;
-  /** `takeBackControl()`처럼 클라이언트가 의도적으로 닫은 소켓인지(실패 카운트 제외). */
-  let localCloseRequested = false;
   let started = false;
   /**
    * dispose 뒤에 도착한 닫힘은 이 연결의 소비자에게 알리지 않는다. 표면이 내려간 뒤에도 서버의 종료(4001)가
    * 늦게 오면 onclose가 불리는데, 그때 onExit를 부르면 이미 다음 연결이 붙은 세션을 소비자가 지운다.
    */
   let disposed = false;
-  /**
-   * 이 연결이 지금 요구하는 역할. 밀려나면(4000) control에서 viewer로 내려가고, 사용자가
-   * 되찾겠다고 하면 control로 되돌린다 — 재접속 루프가 매 회 이 값으로 티켓을 받는다.
-   */
+  /** 현재 열린 소켓의 서버 부여 역할(`monitoring` 읽기 전용이면 `"viewer"`, 그 외 `"control"`). */
   let role: TerminalSocketRole = "control";
   /** 연속 실패 횟수. 성공한 연결마다 0으로 돌아간다. */
   let consecutiveFailures = 0;
   let attachAttempts = 0;
   let flowControl = false;
   /**
-   * 서버 `{"type":"input","held":boolean}` 프레임으로 확정된 입력권 상태(계약 8절).
-   * - `null`: 이 소켓에서 아직 `input` 프레임을 한 번도 받지 못함(옛 서버 공존 — 기존 동작 그대로).
+   * 1.0 서버 `{"type":"input","held":boolean}` 프레임으로 확정된 입력권 상태(계약 8절).
+   * - `null`: 이 소켓에서 아직 첫 `input` 프레임을 받지 못한 초기 구간(자동 응답·`resize`·`flow`·`ack` 차단).
    * - `true`: 입력권 보유(모든 `onData`/`onBinary`·`resize`·`flow`·`ack` 송신, `take_input` 미송신).
    * - `false`: 입력권 없음(사람 입력 출처일 때만 `take_input` 선행 후 입력 바이트 송신; 자동 응답과 `resize`·`flow`·`ack` 차단).
    */
   let inputHeld: boolean | null = null;
-  /** `held === false`에서 `take_input`을 이미 보낸 뒤 서버 `input` 프레임을 기다리는 중(중복 송신 방지). */
+  /** `held !== true`에서 `take_input`을 이미 보낸 뒤 서버 `input` 프레임을 기다리는 중(중복 송신 방지). */
   let takeInputPending = false;
 
   const setInputHeld = (next: boolean | null) => {
@@ -238,8 +223,10 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
 
   const forwardInputBytes = (ws: SocketLike, bytes: Uint8Array) => {
     if (ws.readyState !== OPEN_READY_STATE) return;
-    if (inputHeld === false) {
-      // 계약 8절: ① 이미 `take_input`이 나간(pending) 상태면 후속 바이트(느린 RTT 중 연속 타이핑·
+    if (inputHeld !== true) {
+      // 계약 8절: 1.0 서버의 `{"type":"input","held":true}`를 받기 전(`null`·`false`)에는
+      // 터미널 자동 응답을 보내지 않는다.
+      // ① 이미 `take_input`이 나간(pending) 상태면 후속 바이트(느린 RTT 중 연속 타이핑·
       // 분할 붙여넣기·TUI 드래그)를 출처 재판정 없이 순서대로 보낸다.
       // ② pending이 아니면 사람 입력 출처일 때만 `take_input` 선행 후 송신, ③ 아니면 버린다.
       if (takeInputPending) {
@@ -252,18 +239,18 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       ws.send(bytes);
       return;
     }
-    // `held === true` 또는 구 서버(`null`): 일회성 표식이 남아 있으면 소모만 하고 바이트는 그대로 보낸다.
+    // `held === true`: 일회성 표식이 남아 있으면 소모만 하고 바이트는 그대로 보낸다.
     options.isHumanInput?.();
     ws.send(bytes);
   };
 
   const sendControl = (frame: Record<string, unknown>) => {
-    if (role === "viewer" || inputHeld === false || socket?.readyState !== OPEN_READY_STATE) return;
+    if (role === "viewer" || inputHeld !== true || socket?.readyState !== OPEN_READY_STATE) return;
     socket.send(JSON.stringify(frame));
   };
 
   const flushPendingResize = (ws: SocketLike) => {
-    if (!pendingSize || role === "viewer" || inputHeld === false) return;
+    if (!attached || !pendingSize || role === "viewer" || inputHeld !== true) return;
     if (ws.readyState !== OPEN_READY_STATE) return;
     // 같은 격자를 다시 보내지 않는다. 서버는 프레임을 그대로 pty.resize로 넘기고, 그 SIGWINCH는
     // 전체 화면 TUI의 프레임 전체 재렌더를 부른다 — 격자가 그대로면 그 재도색은 순수 낭비이자
@@ -274,7 +261,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   };
 
   const flushPendingFlow = (ws: SocketLike) => {
-    if (role === "viewer" || inputHeld === false) return;
+    if (!attached || role === "viewer" || inputHeld !== true) return;
     if (ws.readyState !== OPEN_READY_STATE) return;
     if (lastSentFlowControl === flowControl) return;
     lastSentFlowControl = flowControl;
@@ -288,8 +275,8 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
 
   const sendResize = (cols: number, rows: number) => {
     pendingSize = { cols, rows };
-    // `onopen` 첫 협상 뒤 `replay_end` 전까지 오는 resize는 마지막 하나로 합쳐 두었다가 `replay_end`에서 보낸다 —
-    // 느린 콜드 스타트 중 창을 끌어 서버 pre-attach 버퍼 상한(64프레임 → 1008)에 닿지 않게 한다.
+    // 계약 8절: `replay_end`와 `input{held:true}` 전까지 오는 resize는 마지막 하나로 합쳐 두었다가
+    // 입력권을 쥔 시점에 한 번만 보낸다 — 느린 콜드 스타트 중 pre-attach 버퍼 상한(1008)에 닿지 않게 한다.
     if (!attached || !socket) return;
     flushPendingResize(socket);
   };
@@ -299,20 +286,16 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       if (consecutiveFailures === 0) options.onStatus?.("connecting");
       let waitedForReopen = false;
       try {
-        const requested = role;
         const fields: Record<string, string> = {
           ...(options.ticketFields ?? {}),
           ...(options.colorScheme ? { colorScheme: options.colorScheme } : {}),
-          // control은 서버 기본값이라 싣지 않는다 — 옛 서버에 붙어도 같은 요청이 된다.
-          ...(requested === "viewer" ? { role: requested } : {}),
         };
         const opened = await openSocket("terminal", fields);
         if (abort.signal.aborted) {
           try { opened.socket.close(); } catch { /* ignore */ }
           return;
         }
-        // 옛 서버는 등급을 싣지 않는다. 그때는 요청한 대로 받은 것으로 본다.
-        const granted: TerminalSocketRole = opened.grant.role === "viewer" ? "viewer" : requested;
+        const granted: TerminalSocketRole = opened.grant.role === "viewer" ? "viewer" : "control";
         const rawGeneration = opened.grant.generation;
         const generation = typeof rawGeneration === "number" && Number.isFinite(rawGeneration) ? rawGeneration : undefined;
         try {
@@ -326,9 +309,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           try { opened.socket.close(); } catch { /* ignore */ }
           return;
         }
-        // 요청한 등급과 받은 등급이 갈리면 서버가 내려보낸 것이다 — 그 상태에서는 되찾기를 제안하지 않는다.
         role = granted;
-        options.onControlLockChange?.(requested === "control" && granted === "viewer" ? "locked" : "open");
         await attachSocket(opened.socket, options);
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
       } catch (err) {
@@ -344,7 +325,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           }
           if (err.kind === "unavailable") {
             const code = err.code === "unauthorized" ? "unauthorized" : CONSOLE_UNREACHABLE;
-            const bound = options.openSocket ? null : getTransitionalServer();
+            const bound = options.openSocket ? null : serverStore;
             if (bound && !bound.isOpen()) {
               options.onStatus?.("failed", code);
               await waitForServerReopen(bound, abort.signal);
@@ -383,7 +364,6 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
   const attachSocket = async (ws: SocketLike, connectionOptions: TerminalConnectionOptions): Promise<void> => {
     // 새 소켓은 직전 소켓의 부착·입력권·격자·협상 이력을 물려받지 않는다.
     attached = false;
-    localCloseRequested = false;
     takeInputPending = false;
     lastSentSize = null;
     lastSentFlowControl = false;
@@ -405,9 +385,7 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       };
       const handleClose = (event?: TerminalCloseInfo) => {
         const wasAttached = attached;
-        const wasLocalClose = localCloseRequested;
         attached = false;
-        localCloseRequested = false;
         lastSentSize = null;
         lastSentFlowControl = false;
         disposeInput();
@@ -420,31 +398,14 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
           return;
         }
         const code = event?.code;
-        if (code === TERMINAL_REPLACED_CLOSE_CODE) {
-          /**
-           * 밀려났다고 해서 볼 자격까지 잃는 것은 아니다. 예전에는 여기서 재접속을 영구 포기해
-           * 화면에 `closed: terminal_replaced`만 남았는데, 그것은 터미널이 죽은 것인지 사람이
-           * 가져간 것인지 구분해 주지 않는 문자열이었다.
-           *
-           * 역할만 내려놓고 루프는 계속 돈다 — 곧바로 관전자로 다시 붙어 같은 출력을 본다.
-           */
-          role = "viewer";
-          connectionOptions.onStatus?.("connecting");
-        } else if (code === TERMINAL_CONTROL_CHANGED_CLOSE_CODE) {
-          /**
-           * 보유자가 바뀌었다. 지금 들고 있던 등급은 옛 사실에 대한 답이므로 버리고 control로
-           * 되물어본다 — 승격이든 강등이든 판정은 서버가 하고, 이 자리에서 방향을 알 필요가 없다.
-           */
-          role = "control";
-          connectionOptions.onStatus?.("connecting");
-        } else if (code === TERMINAL_CLOSED_CLOSE_CODE) {
+        if (code === TERMINAL_CLOSED_CLOSE_CODE) {
           abort.abort();
           connectionOptions.onStatus?.("closed", "terminal_closed");
           connectionOptions.onExit?.();
         } else if (code === TERMINAL_UNAVAILABLE_CLOSE_CODE) {
           abort.abort();
           connectionOptions.onStatus?.("closed", "terminal_unavailable");
-        } else if (code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE || (!wasAttached && !wasLocalClose)) {
+        } else if (code === TERMINAL_BUFFER_OVERFLOW_CLOSE_CODE || !wasAttached) {
           // `replay_end` 전에 닫힌 소켓(예: 1008 terminal_buffer_overflow)은 성공으로 세지 않고
           // 실패로 넘겨 지수 백오프와 `FAILURE_REPORT_THRESHOLD` 실패 안내 경로를 탄다.
           const reason = typeof event?.reason === "string" && event.reason.length > 0 ? event.reason : undefined;
@@ -458,12 +419,8 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
       };
 
       socket = ws;
-      // 계약 6.1 / 7.2: 연결 객체가 돌려준 소켓은 이미 열려 있고(readyState === 1), 핸들러를 꽂기 전까지
-      // 도착한 프레임·닫힘을 버퍼링한다. 관전자는 PTY 크기를 협상하지 않으며, 첫 크기·흐름 제어는 서버가
-      // attach 직후 반영할 수 있게 여기서 최대 1회씩만 보내고 `replay_end` 전의 후속 변경은 합쳐 두었다가
-      // `replay_end` 수신 시 한 번만 보낸다.
-      flushPendingResize(ws);
-      flushPendingFlow(ws);
+      // 계약 6.1 / 7.2 / 8: 1.0 서버는 attach 완료(`replay_end`) 직후 `{"type":"input","held":boolean}`을 보낸다.
+      // 크기(`resize`)와 흐름 제어(`flow`)는 `held: true`를 받은 시점에만 보낸다.
 
       ws.onerror = () => {
         settleReject(new Error(TERMINAL_SOCKET_ERROR));
@@ -563,13 +520,6 @@ export function createTerminalConnection(options: TerminalConnectionOptions): Te
     acknowledge: (bytes) => {
       if (!flowControl || bytes <= 0 || !attached) return;
       sendControl({ type: "ack", bytes });
-    },
-    takeBackControl: () => {
-      if (role === "control") return;
-      role = "control";
-      localCloseRequested = true;
-      // 소켓을 닫으면 연결 루프가 다음 회차를 control 티켓으로 받는다.
-      socket?.close();
     },
     takeInput: () => {
       if (!socket || socket.readyState !== OPEN_READY_STATE) return;

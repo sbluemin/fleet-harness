@@ -227,12 +227,6 @@ export type ApiCatalogEntry = SdkApiCatalogEntry;
 
 export type ConnectionState = "connecting" | "live" | "offline";
 
-export interface ControlHolder {
-  readonly handle: string;
-  readonly device: string | null;
-  readonly openedAt: number;
-}
-
 export type NotificationKind = "ended" | "input-waiting";
 
 export interface ObjectiveNotification {
@@ -255,10 +249,6 @@ export interface ConsoleState {
   readonly consoleName: string;
   readonly connection: ConnectionState;
   readonly connectionLostAt: number | null;
-  readonly controlHolder: ControlHolder | null;
-  readonly controlCurtainDismissed: boolean;
-  /** 이 원격 세션이 회수·대체로 끝났다면 그 사유. 종착 상태에서 폴링 등 소비자가 멈출 근거다. */
-  readonly controlReclaimed: "reclaimed" | "superseded" | null;
   readonly channel: ObserverStatus["channel"];
   readonly activeTheme: ConsoleTheme;
   readonly version: string;

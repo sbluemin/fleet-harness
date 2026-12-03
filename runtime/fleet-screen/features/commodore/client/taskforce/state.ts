@@ -1,8 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { subscribe as subscribeConsoleStore } from "../../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 import type { CommodoreClientDeps } from "../deps.js";
 import { post } from "../request.js";
 import { MAX_TASKFORCE_LEDGER_PAGE, TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
@@ -80,7 +80,11 @@ function disposeTaskforcesBucket(bucket: TaskforcesBucket): void {
 /** 호스트 앱(`App`) 설치 수명 동안 공유되는 능력 객체 — M1-다 전환에서 앱이 유지되므로 모듈 단위로 보관한다. */
 let installedDeps: CommodoreClientDeps | null = null;
 const activeListeners = new Set<() => void>();
-const unboundBucket = createTaskforcesBucket();
+const buckets = createServerBucket<TaskforcesBucket>({
+  key: TASKFORCES_RETAIN_KEY,
+  create: () => createTaskforcesBucket(),
+  dispose: disposeTaskforcesBucket,
+});
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
 let consoleWatcherInstalled = false;
 
@@ -89,7 +93,7 @@ function ensureConsoleSwitchWatcher(): void {
   consoleWatcherInstalled = true;
   try {
     subscribeConsoleStore(() => {
-      const active = getTransitionalServer();
+      const active = getActiveServer();
       if (active !== lastNotifiedServer) {
         notifyTaskforcesActiveServerChanged();
       }
@@ -101,16 +105,13 @@ function ensureConsoleSwitchWatcher(): void {
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: TaskforcesBucket; readonly server: ServerStore | null } {
   ensureConsoleSwitchWatcher();
-  const server = target === undefined ? getTransitionalServer() : target;
-  if (!server) return { bucket: unboundBucket, server: null };
-  const bucket = server.retain(TASKFORCES_RETAIN_KEY, createTaskforcesBucket, disposeTaskforcesBucket);
-  return { bucket, server };
+  return buckets.resolve(target);
 }
 
 function emitBucket(bucket: TaskforcesBucket, server: ServerStore | null): void {
   if (bucket.disposed) return;
   bucket.version += 1;
-  const isActive = server === getTransitionalServer();
+  const isActive = server === getActiveServer();
   if (isActive) lastNotifiedServer = server;
   const notified = new Set<() => void>();
   for (const listener of [...bucket.listeners]) {
@@ -129,7 +130,7 @@ function emitBucket(bucket: TaskforcesBucket, server: ServerStore | null): void 
  * 전환 알림 중에는 서버 HTTP 호출을 일으키지 않는다.
  */
 export function notifyTaskforcesActiveServerChanged(): void {
-  lastNotifiedServer = getTransitionalServer();
+  lastNotifiedServer = getActiveServer();
   const { bucket } = resolveBucket();
   if (!bucket.disposed && installedDeps) {
     bucket.taskforceEnabledSnapshot = installedDeps.experiments.read()?.taskforce === true;
@@ -242,7 +243,7 @@ export async function taskforceRequest<T>(route: keyof typeof TASKFORCE_ROUTE_NA
 export function refreshTaskforces(targetServer?: ServerStore | null): Promise<void> {
   const { bucket, server } = resolveBucket(targetServer);
   if (bucket.disposed) return Promise.resolve();
-  if (server !== null && (server.connection.status.get() !== "open" || getTransitionalServer() !== server)) return Promise.resolve();
+  if (server !== null && (server.connection.status.get() !== "open" || getActiveServer() !== server)) return Promise.resolve();
   if (bucket.refreshFlight) return bucket.refreshFlight;
   const owner = installedDeps;
   const run = async () => {
@@ -358,7 +359,7 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     // 아직 꺼진 것으로 거절되므로, 켜져 있는 동안은 몇 번 간격을 두고 다시 읽는다.
     if (!was && enabled && (server === null || server.connection.status.get() === "open")) {
       const retry = (attempt: number) => void refreshTaskforces(server).catch(() => {
-        if (!bucket.disposed && installedDeps === next && bucket.taskforceEnabledSnapshot && (server === null || getTransitionalServer() === server) && attempt < 5) {
+        if (!bucket.disposed && installedDeps === next && bucket.taskforceEnabledSnapshot && (server === null || getActiveServer() === server) && attempt < 5) {
           bucket.retryTimer = setTimeout(() => {
             bucket.retryTimer = null;
             retry(attempt + 1);

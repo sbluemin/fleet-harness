@@ -6,8 +6,11 @@ import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePo
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import type { SubscribableKeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
+import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
+import { getTransitionalStorage, hasTransitionalStorage, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { getT } from "./i18n/index.js";
@@ -18,8 +21,13 @@ import { useSharedFolder } from "./shared-folder-count.js";
 import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import "./result-window.css";
 
-function resolveObjectiveMediaUrl(path: string): string {
-  return getTransitionalServer() ? serverMediaUrl(path) : path;
+function resolveObjectiveMediaUrl(path: string, serverStore: ServerStore | null): string {
+  if (serverStore) return serverStore.mediaUrl(path);
+  try {
+    return serverMediaUrl(path);
+  } catch {
+    return path;
+  }
 }
 
 // 레일·탭의 수명 밖에 둔다. 선택한 목표가 아니라 창을 연 목표의 현재 보드를 계속 읽는다.
@@ -102,14 +110,16 @@ function defaultRect(): Rect {
   const composerTop = visibleComposer()?.getBoundingClientRect().top ?? area.bottom - 76;
   return fit({ x: area.right - 732, y: area.top + 72, w: 720, h: Math.min(560, composerTop - 84) });
 }
-function initialRect(): Rect {
+function initialRect(deviceStorage: SubscribableKeyValueStore | null): Rect {
   try {
-    const value = JSON.parse(localStorage.getItem(RECT_KEY) ?? "null") as Rect | null;
+    const value = JSON.parse(deviceStorage?.get(RECT_KEY) ?? "null") as Rect | null;
     if (value && [value.x, value.y, value.w, value.h].every((part) => typeof part === "number" && Number.isFinite(part))) return fit(value);
   } catch { /* 저장소 없이도 화면 안에서 연다. */ }
   return defaultRect();
 }
-function saveRect(rect: Rect) { try { localStorage.setItem(RECT_KEY, JSON.stringify(rect)); } catch { /* 선택적 편의 상태 */ } }
+function saveRect(deviceStorage: SubscribableKeyValueStore | null, rect: Rect) {
+  try { deviceStorage?.set(RECT_KEY, JSON.stringify(rect)); } catch { /* 선택적 편의 상태 */ }
+}
 
 export function ResultWindowHost({ language = "en", mobile = false }: { readonly language?: ConsoleLocale; readonly mobile?: boolean }) {
   const opened = useSyncExternalStore(subscribe, snapshot, snapshot);
@@ -135,6 +145,8 @@ export function ResultWindowHost({ language = "en", mobile = false }: { readonly
 }
 
 function ResultWindow({ opened, objective, language, mobile }: { readonly opened: Selection; readonly objective: Objective | null; readonly language: ConsoleLocale; readonly mobile: boolean }) {
+  const activeServer = useOptionalActiveServerStore();
+  const deviceStorage = hasTransitionalStorage() ? getTransitionalStorage().device : null;
   const t = getT(language);
   const now = useNow();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -143,7 +155,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   const missionsRef = useRef<HTMLElement>(null);
   useChromeHeightProperty(footRef, rootRef, "--m-dock-h");
   useChromeHeightProperty(missionsRef, rootRef, "--rw-top-h");
-  const [rect, setRect] = useState(initialRect);
+  const [rect, setRect] = useState(() => initialRect(deviceStorage));
   const [dragging, setDragging] = useState(false);
   // 지휘관 창과 겹치면 나중에 손댄 쪽이 위다.
   // 임무 창(60)과 그래프 팝업(66)보다 위. 메뉴·토스트(80~)보다는 아래다.
@@ -277,7 +289,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
       onEnd: (end) => {
         cancelAnimationFrame(frame); setDragging(false);
         setRect(end ? latest : fit(origin));
-        if (end) saveRect(latest);
+        if (end) saveRect(deviceStorage, latest);
       },
     });
   };
@@ -292,7 +304,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
       {narrow ? <span className="objectives-rw-grip" aria-hidden="true" title={objective?.title}>⠿</span> : null}
       {narrow && group ? <MissionSwitcher label={t("objectives.missions.title")} value={group.id} options={groups.map((item) => ({ value: item.id, label: `${label(item)} (${item.results.length})` }))} onChange={chooseGroup} /> : null}
       {objective && !attachmentMode ? <SourceSwitch objective={objective} opened={opened} sharedMode={sharedMode} folder={sharedFolder} t={t} /> : null}
-      {!mobile ? <button type="button" className="objectives-rw-reset" aria-label={t("objectives.results.window.reset")} title={t("objectives.results.window.reset")} onClick={() => { const next = defaultRect(); setRect(next); saveRect(next); }}>↺</button> : null}
+      {!mobile ? <button type="button" className="objectives-rw-reset" aria-label={t("objectives.results.window.reset")} title={t("objectives.results.window.reset")} onClick={() => { const next = defaultRect(); setRect(next); saveRect(deviceStorage, next); }}>↺</button> : null}
       <button type="button" className="objectives-rw-close" aria-label={t("objectives.detail.close")} title={t("objectives.detail.close")} onClick={closeWindow}><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
     </header>
     <div className="objectives-rw-body">
@@ -304,21 +316,21 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
         <div className={`objectives-rw-stage${hasSteps ? " has-steps" : ""}`}>
           {attachmentMode
             ? attachment
-              ? <img className="objectives-rw-image" key={attachment.id} src={resolveObjectiveMediaUrl(attachmentFileUrl(opened.objectiveId, attachment.id))} alt={attachmentLabel} draggable={false} />
+              ? <img className="objectives-rw-image" key={attachment.id} src={resolveObjectiveMediaUrl(attachmentFileUrl(opened.objectiveId, attachment.id), activeServer)} alt={attachmentLabel} draggable={false} />
               : <p className="objectives-result-textstate" role="status">{t("objectives.results.window.empty")}</p>
             : sharedMode && sharedFolder.failed
               ? <p className="objectives-result-textstate" role="status">{t("objectives.shared.failed")}</p>
             : sharedMode && !shared
               ? <p className="objectives-result-textstate" role="status">{t("objectives.shared.empty")}</p>
             : shared ? !sharedFolderPreviewable(shared)
-              ? <div className="objectives-rw-link-card"><div className="objectives-rw-artifact"><b>{sharedName}</b><span>{t("objectives.shared.noPreview")} · {bytesLabel(shared.bytes)}</span><a href={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path, true))} download>{t("objectives.shared.download")}</a></div></div>
+              ? <div className="objectives-rw-link-card"><div className="objectives-rw-artifact"><b>{sharedName}</b><span>{t("objectives.shared.noPreview")} · {bytesLabel(shared.bytes)}</span><a href={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path, true), activeServer)} download>{t("objectives.shared.download")}</a></div></div>
               : shared.kind === "image"
-                ? <img className="objectives-rw-image" key={shared.path} src={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path))} alt={sharedName} draggable={false} />
+                ? <img className="objectives-rw-image" key={shared.path} src={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path), activeServer)} alt={sharedName} draggable={false} />
                 : <EvidenceTextContent key={shared.path} t={t} plain={!/\.md$/i.test(sharedName)} src={sharedFileUrl(opened.objectiveId, shared.path)} name={sharedName} />
             : !result || !objective ? <p className="objectives-result-textstate" role="status">{t(!sharedMode && sharedFolder.failed && (objective?.results.length ?? 0) === 0 ? "objectives.shared.failed" : "objectives.results.window.empty")}</p>
             : result.kind === "evidence" ? result.mediaType === "text/plain"
               ? <EvidenceTextContent key={`${result.id}:${result.evidenceId}`} t={t} src={resultFileUrl(objective.id, result)} name={result.name} />
-              : <img className="objectives-rw-image" key={`${result.id}:${result.evidenceId}`} src={resolveObjectiveMediaUrl(resultFileUrl(objective.id, result))} alt={title} draggable={false} />
+              : <img className="objectives-rw-image" key={`${result.id}:${result.evidenceId}`} src={resolveObjectiveMediaUrl(resultFileUrl(objective.id, result), activeServer)} alt={title} draggable={false} />
             : <div className="objectives-rw-link-card">{result.kind === "pr" ? <PrRow result={result} t={t} language={language} now={now} missionTag="" /> : <div className="objectives-rw-artifact"><b>{title}</b><span>claude.ai</span>{result.note ? <p>{result.note}</p> : null}<p>{t("objectives.results.artifact.notice")}</p><a href={result.url} target="_blank" rel="noopener noreferrer">{t("objectives.results.artifact.newTab")} ↗</a></div>}</div>}
           {attachmentMode
             ? attachments.length > 1 && attachment ? <>
@@ -336,16 +348,16 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
         <div ref={footRef} className="objectives-rw-foot">
         {attachmentMode
           ? attachment ? <div className="objectives-rw-caption" aria-live="polite"><b>{attachmentLabel}</b><span>{t("objectives.att.position", { n: shownAttachmentAt + 1, count: attachments.length })}{` · ${attachment.name}`}{attachment.width && attachment.height ? ` · ${attachment.width}×${attachment.height}` : ""}</span></div> : null
-          : shared ? <div className="objectives-rw-caption" aria-live="polite"><b>{sharedName}</b>{shared.path !== sharedName ? <span className="is-mono">{shared.path}</span> : null}<span>{t("objectives.att.position", { n: sharedIndex + 1, count: sharedOrdered.length })} · {bytesLabel(shared.bytes)} · {absolute(shared.modifiedAt, language)}{sharedFolder.list?.truncated ? ` · ${t("objectives.shared.truncated")}` : ""}</span><a className="objectives-rw-download" href={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path, true))} download>{t("objectives.shared.download")}</a></div>
+          : shared ? <div className="objectives-rw-caption" aria-live="polite"><b>{sharedName}</b>{shared.path !== sharedName ? <span className="is-mono">{shared.path}</span> : null}<span>{t("objectives.att.position", { n: sharedIndex + 1, count: sharedOrdered.length })} · {bytesLabel(shared.bytes)} · {absolute(shared.modifiedAt, language)}{sharedFolder.list?.truncated ? ` · ${t("objectives.shared.truncated")}` : ""}</span><a className="objectives-rw-download" href={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path, true), activeServer)} download>{t("objectives.shared.download")}</a></div>
         : result ? <div className="objectives-rw-caption" aria-live="polite"><b>{title}</b>{result.note && result.kind === "evidence" ? <span><LinkText text={result.note} /></span> : null}<span>{t("objectives.att.position", { n: index + 1, count: ordered.length })}{result.kind === "evidence" ? ` · ${result.name} · ${bytesLabel(result.bytes)}${result.width && result.height ? ` · ${result.width}×${result.height}` : ""} · ${absolute(result.capturedAt, language)}` : ""}</span></div> : null}
         {attachmentMode
           ? attachments.length > 0 ? <nav className="objectives-rw-strip" aria-label={heading}>
-          <div className="objectives-rw-strip-group">{attachments.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === attachment?.id} aria-label={t("objectives.att.open", { label: t("objectives.att.label", { n: entry.n }), name: entry.name })} title={`${t("objectives.att.label", { n: entry.n })} · ${entry.name}`} onClick={() => chooseAttachment(entry.id)}><img src={resolveObjectiveMediaUrl(attachmentFileUrl(opened.objectiveId, entry.id))} alt="" loading="lazy" draggable={false} /></button>)}</div>
+          <div className="objectives-rw-strip-group">{attachments.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === attachment?.id} aria-label={t("objectives.att.open", { label: t("objectives.att.label", { n: entry.n }), name: entry.name })} title={`${t("objectives.att.label", { n: entry.n })} · ${entry.name}`} onClick={() => chooseAttachment(entry.id)}><img src={resolveObjectiveMediaUrl(attachmentFileUrl(opened.objectiveId, entry.id), activeServer)} alt="" loading="lazy" draggable={false} /></button>)}</div>
         </nav> : null
           : sharedMode ? <nav className="objectives-rw-strip" aria-label={t("objectives.shared.title")}>
-          {sharedGroups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n">{t(`objectives.shared.group.${item.id}`)}</span>{item.entries.map((entry) => <button key={entry.path} type="button" aria-current={entry.path === shared?.path} aria-label={t("objectives.shared.openAria", { name: entry.path })} title={entry.path} onClick={() => chooseShared(entry.path)}>{entry.kind === "image" && sharedFolderPreviewable(entry) ? <img src={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, entry.path))} alt="" loading="lazy" draggable={false} /> : <span>{entry.path.split("/").at(-1)?.match(/\.([^.]+)$/)?.[1]?.toUpperCase().slice(0, 5) ?? t("objectives.shared.kind.file")}</span>}</button>)}</div>)}
+          {sharedGroups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n">{t(`objectives.shared.group.${item.id}`)}</span>{item.entries.map((entry) => <button key={entry.path} type="button" aria-current={entry.path === shared?.path} aria-label={t("objectives.shared.openAria", { name: entry.path })} title={entry.path} onClick={() => chooseShared(entry.path)}>{entry.kind === "image" && sharedFolderPreviewable(entry) ? <img src={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, entry.path), activeServer)} alt="" loading="lazy" draggable={false} /> : <span>{entry.path.split("/").at(-1)?.match(/\.([^.]+)$/)?.[1]?.toUpperCase().slice(0, 5) ?? t("objectives.shared.kind.file")}</span>}</button>)}</div>)}
         </nav> : <nav className="objectives-rw-strip" aria-label={t("objectives.results.title")}>
-          {groups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n" title={label(item)}>{item.n || "—"}</span>{item.results.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === result?.id} aria-label={`${label(item)} · ${resultLabel(entry, t("objectives.results.artifact.untitled"))}`} title={resultLabel(entry, t("objectives.results.artifact.untitled"))} onClick={() => choose(entry.id)}>{entry.kind === "evidence" && entry.mediaType !== "text/plain" ? <img src={resolveObjectiveMediaUrl(resultFileUrl(opened.objectiveId, entry))} alt="" loading="lazy" draggable={false} /> : <span>{entry.kind === "evidence" ? entry.name.split(".").at(-1)?.toUpperCase().slice(0, 5) ?? "TXT" : entry.kind === "pr" ? "PR" : "↗"}</span>}</button>)}</div>)}
+          {groups.map((item) => <div key={item.id} className="objectives-rw-strip-group"><span className="objectives-rw-strip-n" title={label(item)}>{item.n || "—"}</span>{item.results.map((entry) => <button key={entry.id} type="button" aria-current={entry.id === result?.id} aria-label={`${label(item)} · ${resultLabel(entry, t("objectives.results.artifact.untitled"))}`} title={resultLabel(entry, t("objectives.results.artifact.untitled"))} onClick={() => choose(entry.id)}>{entry.kind === "evidence" && entry.mediaType !== "text/plain" ? <img src={resolveObjectiveMediaUrl(resultFileUrl(opened.objectiveId, entry), activeServer)} alt="" loading="lazy" draggable={false} /> : <span>{entry.kind === "evidence" ? entry.name.split(".").at(-1)?.toUpperCase().slice(0, 5) ?? "TXT" : entry.kind === "pr" ? "PR" : "↗"}</span>}</button>)}</div>)}
         </nav>}
         </div>
       </div>

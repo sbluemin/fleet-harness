@@ -3,8 +3,8 @@ import { getTransitionalSlots } from "../runtime/transitional/index.js";
 import { createListenerSet } from "./listener-set.js";
 
 /**
- * 옛 데스크톱 셸 호환 상수·헬퍼(미전환 기능 파일 타입 유지용 — 임무 #22에서 삭제).
- * 새 화면은 `/api/v1/desktop/*` 호출과 `data-desktop-*` DOM 표식을 쓰지 않고 자리(`ScreenSlots`)만 읽는다.
+ * 호스트 자리(`ScreenSlots`)의 셸 버전·창 타이틀바 어댑터 및 호스트 피커 URL 헬퍼.
+ * 자리(`ScreenSlots`)만 읽어 셸 버전과 창 타이틀바 상태를 반영한다.
  */
 export const PICKER_SURFACE_PARAM = "desktop-surface";
 export const PICKER_SURFACE_OPEN = "host-picker";
@@ -13,24 +13,6 @@ export const PICKER_AT_PARAM = "at";
 export const PICKER_ANCHOR_PARAM = "anchor";
 export const PICKER_PLACE_PARAM = "place";
 export const PICKER_PLACE_SIDE = "side";
-export const LOCAL_FONTS_SURFACE = "local-fonts";
-export const RETURN_HOME_SURFACE = "return-home";
-
-export function desktopReturnHomeUrl(origin: string): string {
-  const url = new URL("/console/", `${origin}/`);
-  url.searchParams.set(PICKER_SURFACE_PARAM, RETURN_HOME_SURFACE);
-  return url.toString();
-}
-
-export function desktopLocalFontsUrl(origin: string): string {
-  const url = new URL("/console/", `${origin}/`);
-  url.searchParams.set(PICKER_SURFACE_PARAM, LOCAL_FONTS_SURFACE);
-  return url.toString();
-}
-
-export function desktopAsksForLocalFonts(capabilities: readonly string[]): boolean {
-  return capabilities.includes(LOCAL_FONTS_SURFACE);
-}
 
 export function desktopPickerUrl(homeOrigin: string, surface: string = PICKER_SURFACE_OPEN, at?: string, anchor?: string, side = false): string {
   const url = new URL("/console/", `${homeOrigin}/`);
@@ -79,10 +61,6 @@ function readShellHome(): DesktopShellHome {
 export function notifyDesktopShellSlotsChanged(): void {
   readShellHome();
   listeners.emit();
-}
-
-export function desktopShellCapabilities(): readonly string[] {
-  return readShellHome().capabilities;
 }
 
 export function useDesktopShellHome(): DesktopShellHome {

@@ -3,11 +3,19 @@ import { createPortal } from "react-dom";
 
 import { CONSOLE_WSL_CAPABILITY } from "@fleet-console/protocol/desktop/console-section";
 
+import type { ServerAddResult } from "../../../slots/index.js";
 import { useDesktopHomeOrigin } from "../../../core/client/src/integration/desktop-shell.js";
 import { useT, type CoreMessageKey } from "../../../core/client/src/i18n/index.js";
+import { describeServerAddResult } from "../../../core/client/src/runtime/server-add-result.js";
+import { useOptionalScreenRuntime } from "../../../core/client/src/runtime/screen-context.js";
 import { AddWslConsole } from "./add-wsl-console.js";
 import { useModalCardKeys } from "./modal-card-keys.js";
 import { addRemoteHost } from "./remote-hosts.js";
+
+type AddHostError =
+  | { readonly kind: "slot"; readonly result: Extract<ServerAddResult, { readonly ok: false }> }
+  | { readonly kind: "slotGeneric" }
+  | { readonly kind: "legacy"; readonly code: string };
 
 /**
  * 액세스 링크 한 줄을 받아 다른 콘솔을 목록에 넣는 팝업.
@@ -16,8 +24,8 @@ import { addRemoteHost } from "./remote-hosts.js";
  * 시작되므로 스위처가 주 입구이고, 설정은 목록을 관리하다 하나 더 붙이는 곁문이다. 입구가
  * 둘이어도 입력 화면은 하나여야 한다: 폼이 두 벌이면 오류 문장과 검증이 갈라진다.
  *
- * 링크는 여기서 풀지 않는다. 문자열 그대로 서버에 넘기고, 서버가 봉투를 열어 인증서를 대조한
- * 뒤에야 목록에 든다 — 화면이 먼저 믿어 버리면 그 대조는 형식이 된다.
+ * 링크는 여기서 풀지 않는다. `slots.connections.manage.add`가 있으면 런타임 슬롯에 그대로 넘기고,
+ * 없으면 서버에 문자열 그대로 넘겨 서버가 인증서를 대조한 뒤에야 목록에 넣는다.
  */
 export function AddHostDialog({ onClose, openerRef }: {
   readonly onClose: () => void;
@@ -25,12 +33,17 @@ export function AddHostDialog({ onClose, openerRef }: {
   readonly openerRef?: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
+  const runtime = useOptionalScreenRuntime();
+  const manage = runtime?.slots.connections.manage ?? null;
+  const managed = runtime?.slots.shell.managed ?? null;
   // WSL 배포판은 Windows의 Desktop이 집 Console의 덮개에서 이 카드를 열었을 때만 고를 수 있다 — 그 밖에서는 물을 셸이 없다.
   const shell = useDesktopHomeOrigin();
-  const wsl = shell.capabilities.includes(CONSOLE_WSL_CAPABILITY) && new URLSearchParams(location.search).get("desktop-surface") === "host-picker";
+  const wsl = !managed?.openAddManaged
+    && shell.capabilities.includes(CONSOLE_WSL_CAPABILITY)
+    && new URLSearchParams(location.search).get("desktop-surface") === "host-picker";
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AddHostError | null>(null);
   // 같은 링크로 다시 눌러 같은 코드가 돌아와도 포커스는 되돌려야 하므로, 실패는 코드가
   // 아니라 횟수로 센다 — error만 보면 값이 같은 두 번째 실패에 effect가 돌지 않는다.
   const [failures, setFailures] = useState(0);
@@ -76,20 +89,83 @@ export function AddHostDialog({ onClose, openerRef }: {
     inputRef.current?.select();
   }, [failures]);
 
-  const submit = () => {
-    const value = link.trim();
+  const submitValue = (raw: string) => {
+    const value = raw.trim();
     if (value.length === 0 || busy) return;
     setBusy(true);
     setError(null);
+    if (manage !== null) {
+      void manage.add(value)
+        .then((result) => {
+          if (!aliveRef.current) return;
+          const outcome = describeServerAddResult(result, t);
+          if (outcome.kind === "added") {
+            runtime?.servers.select(outcome.id);
+            onClose();
+            return;
+          }
+          if (outcome.kind === "canceled") {
+            setBusy(false);
+            return;
+          }
+          if (outcome.kind === "self") {
+            if (runtime?.slots.connections.home) {
+              runtime.servers.select(runtime.slots.connections.home.id);
+            }
+          }
+          if (!result.ok) {
+            setError({ kind: "slot", result });
+          } else {
+            setError({ kind: "slotGeneric" });
+          }
+          setBusy(false);
+          setFailures((count) => count + 1);
+        })
+        .catch(() => {
+          if (!aliveRef.current) return;
+          setError({ kind: "slotGeneric" });
+          setBusy(false);
+          setFailures((count) => count + 1);
+        });
+      return;
+    }
     void addRemoteHost(value, abortRef.current?.signal)
       .then(() => { if (aliveRef.current) onClose(); })
       .catch((cause: unknown) => {
         if (!aliveRef.current) return;
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setError({ kind: "legacy", code: cause instanceof Error ? cause.message : String(cause) });
         setBusy(false);
         setFailures((count) => count + 1);
       });
   };
+
+  const scanQr = () => {
+    if (!manage?.scanAccessLink || busy) return;
+    setBusy(true);
+    setError(null);
+    void manage.scanAccessLink()
+      .then((scanned) => {
+        if (!aliveRef.current) return;
+        setBusy(false);
+        if (scanned && scanned.trim().length > 0) {
+          setLink(scanned);
+          submitValue(scanned);
+        }
+      })
+      .catch(() => {
+        if (!aliveRef.current) return;
+        setError({ kind: "slotGeneric" });
+        setBusy(false);
+      });
+  };
+
+  const errorMessage = (() => {
+    if (error === null) return null;
+    if (error.kind === "slotGeneric") return t("screen.addError.generic");
+    if (error.kind === "legacy") return t(remoteHostErrorKey(error.code));
+    const outcome = describeServerAddResult(error.result, t);
+    return outcome.kind === "error" || outcome.kind === "self" ? outcome.message : null;
+  })();
 
   return createPortal(
     <div className="add-host-overlay" role="presentation">
@@ -105,11 +181,11 @@ export function AddHostDialog({ onClose, openerRef }: {
           <h2 className="add-host-title">{t("chrome.hosts.addTitle")}</h2>
           <button type="button" className="add-host-close" onClick={onClose} aria-label={t("common.close")}>×</button>
         </div>
-        <p className="add-host-lede">{t("chrome.hosts.addLede")}</p>
+        <p className="add-host-lede">{t(manage !== null ? "screen.addDialog.lede" : "chrome.hosts.addLede")}</p>
 
         <form
           className="add-host-field"
-          onSubmit={(event) => { event.preventDefault(); submit(); }}
+          onSubmit={(event) => { event.preventDefault(); submitValue(link); }}
         >
           <input
             ref={inputRef}
@@ -123,6 +199,11 @@ export function AddHostDialog({ onClose, openerRef }: {
             onChange={(event) => setLink(event.target.value)}
           />
           <div className="add-host-actions">
+            {manage?.scanAccessLink ? (
+              <button type="button" className="add-host-cancel add-host-qr" disabled={busy} onClick={scanQr}>
+                {t("screen.servers.scanQr")}
+              </button>
+            ) : null}
             <button type="button" className="add-host-cancel" onClick={onClose}>{t("common.cancel")}</button>
             <button type="submit" className="add-host-submit" disabled={busy || link.trim().length === 0}>
               {busy ? t("settings.remote.hosts.adding") : t("settings.remote.hosts.add")}
@@ -130,8 +211,20 @@ export function AddHostDialog({ onClose, openerRef }: {
           </div>
         </form>
 
-        {error ? <p className="add-host-error" role="alert">{t(remoteHostErrorKey(error))}</p> : null}
+        {errorMessage ? <p className="add-host-error" role="alert">{errorMessage}</p> : null}
         <p className="add-host-note">{t("settings.remote.hosts.pinned")}</p>
+        {managed?.openAddManaged ? (
+          <div className="add-host-managed-row">
+            <button
+              type="button"
+              className="add-host-cancel"
+              disabled={busy}
+              onClick={() => { managed.openAddManaged?.(); onClose(); }}
+            >
+              {t("screen.servers.addManaged")}
+            </button>
+          </div>
+        ) : null}
         {wsl ? <AddWslConsole onAdded={onClose} /> : null}
       </div>
     </div>,

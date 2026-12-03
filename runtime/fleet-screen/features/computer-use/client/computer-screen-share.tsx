@@ -4,8 +4,8 @@ import { useT } from "../../../core/client/src/i18n/index.js";
 import { getState, setObjectiveUseRequestIds, subscribe as subscribeStore } from "../../../core/client/src/integration/store.js";
 import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import {
-  getTransitionalServer,
   getTransitionalSlots,
   serverRequest,
 } from "../../../core/client/src/runtime/transitional/index.js";
@@ -278,12 +278,10 @@ function createRequestSignal(
   };
 }
 
-function subscribeStoreSafe(listener: () => void): () => void {
-  try {
-    return subscribeStore(listener);
-  } catch {
-    return NOOP_UNSUBSCRIBE;
-  }
+function subscribeActiveServerChanges(listener: () => void): () => void {
+  return subscribeActiveServer(() => {
+    listener();
+  }, { immediate: false });
 }
 
 /** 영상 수명은 Console가, 표시 위치는 해당 Objective이 소유한다. */
@@ -299,8 +297,8 @@ export function ComputerScreenShareProvider({
   readonly connectionId?: string | null;
 }) {
   const contextServer = useOptionalActiveServerStore();
-  const transitionalServer = useSyncExternalStore(subscribeStoreSafe, getTransitionalServer, getTransitionalServer);
-  const activeServer = contextServer ?? transitionalServer;
+  const fallbackServer = useSyncExternalStore(subscribeActiveServerChanges, getActiveServer, getActiveServer);
+  const activeServer = contextServer ?? fallbackServer;
   const activeServerStatus = useOptionalSlotValue(activeServer?.connection.status ?? null, null);
   const serverCanFetch = activeServer === null || activeServerStatus === "open" || activeServerStatus === "reconnecting";
   const resolvedManaged = managed !== undefined ? managed : (getTransitionalSlots()?.shell.managed ?? null);

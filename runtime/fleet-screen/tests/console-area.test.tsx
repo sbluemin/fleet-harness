@@ -307,7 +307,7 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(getSideBarState().viewportCompact).toBe(false);
     expect(getSideBarState().compact).toBe(false);
 
-    // TitleBar leading cutout drives compactWidth without desktopShell/desktopPlatform markers
+    // TitleBar leading cutout drives compactWidth via slot CSS custom properties
     expect(getSideBarState().compactWidth).toBe(72);
     document.documentElement.dataset.titlebarLeading = "true";
     document.documentElement.style.setProperty("--titlebar-leading-width", "92px");

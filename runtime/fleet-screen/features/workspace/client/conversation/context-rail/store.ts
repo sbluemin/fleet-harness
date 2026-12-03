@@ -1,10 +1,13 @@
-import { useSyncExternalStore } from "react";
-import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
+import { useCallback, useSyncExternalStore } from "react";
+import type { KeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket } from "../../../../../core/client/src/runtime/server-bucket.js";
+import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 
 /**
- * 컨텍스트 레일의 사람 몫 상태. 켜짐/꺼짐과 카드별 접힘은 브라우저에 기억하고(켜짐이 기본), 펼친 MCP 서버·떠 있는 칩 카드는
- * 이 페이지의 일시 상태다. 레일을 꺼도 원호 같은 다른 컨텍스트 표시는 돌아오지 않는다.
+ * 컨텍스트 레일의 사람 몫 상태. 켜짐/꺼짐과 카드별 접힘은 서버별 저장소(`server.storage`)에 기억하고(켜짐이 기본),
+ * 펼친 상세(`details`)는 서버별 버킷에 유지한다. 떠 있는 칩 카드(`flyout`)는 일시 오버레이로 서버 전환 시 닫는다.
  */
+export const CONTEXT_RAIL_RETAIN_KEY = "workspace:context-rail";
 const OFF_KEY = "fleet-console.contextRail.off";
 const CARDS_KEY = "fleet-console.contextRail.cards";
 
@@ -15,19 +18,21 @@ interface RailMemory {
   readonly expandedOthers: readonly string[];
 }
 
-function readEnabled(): boolean {
-  try { return window.localStorage.getItem(OFF_KEY) !== "1"; } catch { return true; }
+const EMPTY_MEMORY: RailMemory = { collapsedFocus: [], expandedOthers: [] };
+
+function readEnabled(storage: KeyValueStore | null): boolean {
+  try { return storage?.get(OFF_KEY) !== "1"; } catch { return true; }
 }
 
-function readMemory(): RailMemory {
+function readMemory(storage: KeyValueStore | null): RailMemory {
   try {
-    const raw = window.localStorage.getItem(CARDS_KEY);
-    if (raw === null) return { collapsedFocus: [], expandedOthers: [] };
+    const raw = storage?.get(CARDS_KEY) ?? null;
+    if (raw === null) return EMPTY_MEMORY;
     const value = JSON.parse(raw) as Partial<RailMemory>;
     const list = (input: unknown): string[] => Array.isArray(input) ? input.filter((id): id is string => typeof id === "string").slice(0, 200) : [];
     return { collapsedFocus: list(value.collapsedFocus), expandedOthers: list(value.expandedOthers) };
   } catch {
-    return { collapsedFocus: [], expandedOthers: [] };
+    return EMPTY_MEMORY;
   }
 }
 
@@ -42,63 +47,131 @@ export interface ContextRailState {
   readonly reveal: { readonly id: string; readonly nonce: number } | null;
 }
 
-let state: ContextRailState = { enabled: readEnabled(), memory: readMemory(), flyout: null, details: new Set(), reveal: null };
-const listeners = new Set<() => void>();
-
-function publish(next: ContextRailState): void {
-  state = next;
-  for (const listener of listeners) listener();
+interface ContextRailBucket {
+  state: ContextRailState;
+  disposed: boolean;
 }
 
-registerConnectionSwitchReset("workspace:context-rail", () => {
-  publish({
-    enabled: true,
-    memory: { collapsedFocus: [], expandedOthers: [] },
+function createInitialState(server: ServerStore | null): ContextRailState {
+  const storage = server?.storage ?? null;
+  return {
+    enabled: readEnabled(storage),
+    memory: readMemory(storage),
     flyout: null,
     details: new Set(),
     reveal: null,
-  });
+  };
+}
+
+function createBucket(server: ServerStore | null): ContextRailBucket {
+  return { state: createInitialState(server), disposed: false };
+}
+
+function disposeBucket(bucket: ContextRailBucket): void {
+  bucket.disposed = true;
+  bucket.state = {
+    enabled: true,
+    memory: EMPTY_MEMORY,
+    flyout: null,
+    details: new Set(),
+    reveal: null,
+  };
+}
+
+const contextRailBucket = createServerBucket<ContextRailBucket>({
+  key: CONTEXT_RAIL_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
+const listeners = new Set<() => void>();
+
+function resolveBucket(target?: ServerStore | null): { readonly bucket: ContextRailBucket; readonly server: ServerStore | null } {
+  return contextRailBucket.resolve(target);
+}
+
+function emit(): void {
+  for (const listener of [...listeners]) listener();
+}
+
+function publishBucket(bucket: ContextRailBucket, next: ContextRailState): void {
+  if (bucket.disposed) return;
+  bucket.state = next;
+  emit();
+}
+
+function closeFlyoutIfOpen(server: ServerStore | null): void {
+  const existing = contextRailBucket.peek(server);
+  if (existing && !existing.disposed && existing.state.flyout !== null) {
+    existing.state = { ...existing.state, flyout: null };
+  }
+}
+
+// 서버 전환 시 일시 오버레이(flyout)만 닫고, enabled·memory·details는 각 서버 버킷에 그대로 보존한다.
+contextRailBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial") return;
+  if (previousStore !== nextStore) {
+    closeFlyoutIfOpen(previousStore);
+    closeFlyoutIfOpen(nextStore);
+  }
+  emit();
 });
 
-function remember(memory: RailMemory): void {
-  try { window.localStorage.setItem(CARDS_KEY, JSON.stringify(memory)); } catch { /* 기억하지 못하면 기본대로 선다 */ }
+function remember(server: ServerStore | null, memory: RailMemory): void {
+  try { server?.storage.set(CARDS_KEY, JSON.stringify(memory)); } catch { /* 기억하지 못하면 기본대로 선다 */ }
+}
+
+function writeEnabled(server: ServerStore | null, enabled: boolean): void {
+  try {
+    server?.storage.set(OFF_KEY, enabled ? null : "1");
+  } catch { /* 기억하지 못하면 이 페이지에서만 유지된다 */ }
+}
+
+function subscribeContextRail(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function getContextRailState(server?: ServerStore | null): ContextRailState {
+  return resolveBucket(server).bucket.state;
 }
 
 export function useContextRailState(): ContextRailState {
-  return useSyncExternalStore(
-    (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    () => state,
-    () => state,
+  const bucket = contextRailBucket.useActive();
+  const getSnapshot = useCallback(
+    () => bucket.state,
+    [bucket],
   );
+  return useSyncExternalStore(subscribeContextRail, getSnapshot, getSnapshot);
 }
 
-export function setContextRailEnabled(enabled: boolean): void {
-  try {
-    if (enabled) window.localStorage.removeItem(OFF_KEY);
-    else window.localStorage.setItem(OFF_KEY, "1");
-  } catch { /* 기억하지 못하면 이 페이지에서만 유지된다 */ }
-  publish({ ...state, enabled, flyout: null });
+export function setContextRailEnabled(enabled: boolean, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  writeEnabled(server, enabled);
+  publishBucket(bucket, { ...bucket.state, enabled, flyout: null });
 }
 
 /** 보는 세션이면 접힘을, 아니면 펼침을 뒤집는다. 접힘/펼침은 카드별로 기억한다. */
-export function toggleContextCard(id: string, focus: boolean): void {
-  const { memory } = state;
+export function toggleContextCard(id: string, focus: boolean, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  const { memory } = bucket.state;
   const has = (list: readonly string[]) => list.includes(id);
   const flip = (list: readonly string[]) => has(list) ? list.filter((item) => item !== id) : [...list, id];
   const next: RailMemory = focus ? { ...memory, collapsedFocus: flip(memory.collapsedFocus) } : { ...memory, expandedOthers: flip(memory.expandedOthers) };
-  remember(next);
-  publish({ ...state, memory: next });
+  remember(server, next);
+  publishBucket(bucket, { ...bucket.state, memory: next });
 }
 
-export function setContextFlyout(id: string | null): void {
-  if (state.flyout === id) return;
-  publish({ ...state, flyout: id });
+export function setContextFlyout(id: string | null, targetServer?: ServerStore | null): void {
+  const { bucket } = resolveBucket(targetServer);
+  if (bucket.state.flyout === id) return;
+  publishBucket(bucket, { ...bucket.state, flyout: id });
 }
 
-export function toggleContextDetail(key: string): void {
-  const details = new Set(state.details);
+export function toggleContextDetail(key: string, targetServer?: ServerStore | null): void {
+  const { bucket } = resolveBucket(targetServer);
+  const details = new Set(bucket.state.details);
   if (!details.delete(key)) details.add(key);
-  publish({ ...state, details });
+  publishBucket(bucket, { ...bucket.state, details });
 }
 
 export const CONTEXT_RAIL_EXTRA_PREFIX = "extra:";
@@ -108,20 +181,22 @@ export function contextRailExtraFlyoutId(id: string): string {
 }
 
 /** 보조 엣지 칩(목표·루틴 등)의 좌향 플라이아웃을 연다. 컨텍스트 창 켜짐 여부와 무관하게 열린다. */
-export function revealContextExtra(id: string): void {
+export function revealContextExtra(id: string, targetServer?: ServerStore | null): void {
+  const { bucket } = resolveBucket(targetServer);
   const flyoutId = contextRailExtraFlyoutId(id);
-  publish({ ...state, flyout: flyoutId, reveal: { id: flyoutId, nonce: (state.reveal?.nonce ?? 0) + 1 } });
+  publishBucket(bucket, { ...bucket.state, flyout: flyoutId, reveal: { id: flyoutId, nonce: (bucket.state.reveal?.nonce ?? 0) + 1 } });
 }
 
 /**
  * 한 세션의 카드를 펼쳐 보인다(`/context`). 레일이 꺼져 있으면 켠다. 오버레이는 그 세션의 상세 카드를 띄운다.
  */
-export function revealContextCard(id: string): void {
-  try { window.localStorage.removeItem(OFF_KEY); } catch { /* 위와 같다 */ }
+export function revealContextCard(id: string, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  writeEnabled(server, true);
   const memory: RailMemory = {
-    collapsedFocus: state.memory.collapsedFocus.filter((item) => item !== id),
-    expandedOthers: state.memory.expandedOthers.includes(id) ? state.memory.expandedOthers : [...state.memory.expandedOthers, id],
+    collapsedFocus: bucket.state.memory.collapsedFocus.filter((item) => item !== id),
+    expandedOthers: bucket.state.memory.expandedOthers.includes(id) ? bucket.state.memory.expandedOthers : [...bucket.state.memory.expandedOthers, id],
   };
-  remember(memory);
-  publish({ ...state, enabled: true, memory, reveal: { id, nonce: (state.reveal?.nonce ?? 0) + 1 } });
+  remember(server, memory);
+  publishBucket(bucket, { ...bucket.state, enabled: true, memory, reveal: { id, nonce: (bucket.state.reveal?.nonce ?? 0) + 1 } });
 }

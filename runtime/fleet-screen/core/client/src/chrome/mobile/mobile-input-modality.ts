@@ -19,7 +19,7 @@ export function openedByKeyboard(): boolean {
   return keyboard;
 }
 
-/** 키 이벤트 없이 JS가 표면을 여는 경로(앱의 하드웨어 뒤로 `__fleetMobileBack` 등) — 마지막 입력이 키보드였더라도 키보드로 열지 않은 것으로 다룬다. */
+/** 키 이벤트 없이 JS가 표면을 여는 경로(하드웨어 뒤로가기 등) — 마지막 입력이 키보드였더라도 키보드로 열지 않은 것으로 다룬다. */
 export function markOpenedWithoutKeyboard(): void {
   keyboard = false;
 }

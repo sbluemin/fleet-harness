@@ -1,4 +1,5 @@
 import type { GlobalSettingsState } from "../../../../core/client/src/integration/types.js";
+import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import {
   getGlobalSettingsStoreState,
   setGlobalSettingsField,
@@ -7,8 +8,8 @@ import {
 } from "../../../settings/client/global-settings-store.js";
 
 /**
- * commander-tab 상태(정렬·접힘)의 서버 동기화.
- * 같은 origin의 localStorage는 첫 그리기 캐시로만 쓰고, 서버 값을 받으면 그 값이 이긴다.
+ * commander-tab 상태(정렬·접힘·펼침 유지)의 서버 동기화.
+ * 서버별 캐시(`server.storage`)는 첫 그리기 캐시로만 쓰고, 서버 값을 받으면 그 값이 이긴다.
  * 서버 키가 null이고 캐시가 기본값과 다르면 세션당 한 번 옮기고, 서버 값이 오기 전에 사람이
  * 먼저 골랐으면 그 선택을 앞세운다. 저장은 하나씩 순서대로 보내 마지막 의도를 보낸다.
  * 실패하면 서버의 마지막 값으로 되돌린다(서버 값을 받은 적 없으면 화면 값 유지, 자동 재전송 없음).
@@ -16,9 +17,11 @@ import {
 export interface ServerSyncedValueOptions<T> {
   /** settings store 필드 — `"commanderSort"`나 `"commanderFolds"`. */
   readonly field: GlobalSettingsField;
+  /** 이 인스턴스가 속한 서버(없으면 미바인딩 단일 버킷). 모든 읽기·저장은 이 서버로만 나간다. */
+  readonly server?: ServerStore | null;
   /** 서버 키가 없을 때·되돌릴 때의 값. */
   readonly defaultValue: T;
-  /** 같은 origin의 첫 그리기용 캐시 읽기. */
+  /** 같은 서버의 첫 그리기용 캐시 읽기. */
   readonly readCache: () => T;
   /** 캐시 쓰기 — 저장하지 못하면 이번 화면에서만 기억한다. */
   readonly writeCache: (next: T) => void;
@@ -26,7 +29,7 @@ export interface ServerSyncedValueOptions<T> {
   readonly parseServerValue: (value: unknown) => T | null;
   /** 값 비교는 필드 단위로 한다 — 참조가 아니라 내용이 같으면 같은 값이다. */
   readonly equal: (left: T, right: T) => boolean;
-  /** 기본값인가 — 서버에 값이 없을 때 이 origin 캐시를 옮길지 가른다. */
+  /** 기본값인가 — 서버에 값이 없을 때 이 서버 캐시를 옮길지 가른다. */
   readonly isDefault: (value: T) => boolean;
 }
 
@@ -34,8 +37,10 @@ export interface ServerSyncedValue<T> {
   get(): T;
   set(next: T): void;
   subscribe(listener: () => void): () => void;
-  /** 활성 서버 전환 시 메모리 동기화 상태를 기본값으로 되돌리고 진행 중 쓰기 롤백을 무효화한다. */
+  /** 메모리 동기화 상태를 기본값으로 되돌리고 진행 중 쓰기 롤백을 무효화한다. */
   reset(): void;
+  /** 서버 버킷 해제 시 전역 설정 구독과 리스너를 정리한다. */
+  dispose(): void;
 }
 
 /** 서버가 마지막으로 확정해 준 값. loaded가 거짓이면 아직 받은 적 없다. 값 null은 키 없음이다. */
@@ -45,11 +50,11 @@ interface ServerSnapshot<T> {
 }
 
 export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>): ServerSyncedValue<T> {
-  const { field, defaultValue, readCache, writeCache, parseServerValue, equal, isDefault } = options;
+  const { field, server, defaultValue, readCache, writeCache, parseServerValue, equal, isDefault } = options;
 
   function readServer(): ServerSnapshot<T> {
     try {
-      const state = getGlobalSettingsStoreState().state;
+      const state = getGlobalSettingsStoreState(server).state;
       if (state === null || state === undefined) return { loaded: false, value: null };
       return { loaded: true, value: parseServerValue(state[field]) };
     } catch {
@@ -66,14 +71,16 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
   let pending: T | null = null;
   let inflight = false;
   let generation = 0;
+  let disposed = false;
   const listeners = new Set<() => void>();
 
   function emit(): void {
-    for (const listener of listeners) listener();
+    if (disposed) return;
+    for (const listener of [...listeners]) listener();
   }
 
   function finishPersist(target: T, ok: boolean, capturedGeneration: number): void {
-    if (capturedGeneration !== generation) return;
+    if (disposed || capturedGeneration !== generation) return;
     inflight = false;
     if (pending !== null && !equal(pending, target)) {
       // 그 사이 새 의도가 들어왔다 — 성공 여부와 무관하게 그것을 보낸다(직렬화).
@@ -84,12 +91,12 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
     if (ok) return;
     // 실패하면 화면을 서버의 마지막 값으로 되돌린다 — 저장되지 않은 값을 보여 주지 않는다.
     // 자동 재전송은 하지 않는다(서버 장애 때 PUT 고리가 된다). 사람이 다시 고르면 일반 경로로 새 저장이 나간다.
-    const server = readServer();
-    if (!server.loaded) {
+    const serverSnap = readServer();
+    if (!serverSnap.loaded) {
       // 서버 값을 한 번도 받은 적 없으면 되돌릴 값이 없다 — 화면 값을 유지한다.
       return;
     }
-    const back = server.value ?? defaultValue;
+    const back = serverSnap.value ?? defaultValue;
     if (!equal(current, back)) {
       current = back;
       writeCache(back);
@@ -98,13 +105,14 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
   }
 
   function persist(): void {
-    if (inflight || pending === null) return;
+    if (disposed || inflight || pending === null) return;
     const target = pending;
     const capturedGeneration = generation;
     inflight = true;
     try {
       // field와 target의 짝은 이 값의 주인이 묶는다 — store 제네릭은 필드 리터럴에서만 좁혀진다.
-      const result = setGlobalSettingsField(field, target as GlobalSettingsState[GlobalSettingsField]);
+      // server를 명시해 활성 서버가 바뀐 뒤에도 후속 의도가 원래 서버로만 전송되게 고정한다.
+      const result = setGlobalSettingsField(field, target as GlobalSettingsState[GlobalSettingsField], server);
       result.then(
         (saved) => finishPersist(target, saved, capturedGeneration),
         () => finishPersist(target, false, capturedGeneration),
@@ -115,50 +123,52 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
   }
 
   function syncFromServer(): void {
-    const server = readServer();
+    if (disposed) return;
+    const serverSnap = readServer();
     // 저장 중인 동안의 스토어 변화(낙관 반영·성공 확정·실패 되돌림)는 이 저장의 메아리다.
     // 여기서 pending을 걷으면 실패 되돌림이 화면 값을 덮어버리므로, 확정은 finishPersist가 맡는다.
-    if (!server.loaded || inflight) return;
+    if (!serverSnap.loaded || inflight) return;
     if (!serverSynced) {
       serverSynced = true;
       if (pending !== null) {
         // 서버 값이 오기 전에 사람이 이미 골랐다 — 그 의도가 먼저다.
-        if (server.value !== null && equal(server.value, pending)) pending = null;
+        if (serverSnap.value !== null && equal(serverSnap.value, pending)) pending = null;
         return;
       }
-      if (server.value === null && !migrated && !isDefault(current)) {
-        // 서버에 한 번도 저장된 적 없음 — 이 origin의 캐시를 1회 이관한다.
+      if (serverSnap.value === null && !migrated && !isDefault(current)) {
+        // 서버에 한 번도 저장된 적 없음 — 이 서버의 캐시를 원래 서버(`server`)로 1회 이관한다.
         migrated = true;
         pending = current;
         persist();
         return;
       }
     } else if (pending !== null) {
-      if (server.value !== null && equal(server.value, pending)) pending = null;
+      if (serverSnap.value !== null && equal(serverSnap.value, pending)) pending = null;
       else return;
     }
-    if (server.value !== null && !equal(server.value, current)) {
+    if (serverSnap.value !== null && !equal(serverSnap.value, current)) {
       // 서버가 값을 가진 뒤에는 캐시가 서버를 따른다.
-      current = server.value;
-      writeCache(server.value);
+      current = serverSnap.value;
+      writeCache(serverSnap.value);
       emit();
     }
     // 서버 값이 null인 채(키 소실 등) 들어오면 화면 값을 유지한다.
   }
 
+  let unsubscribeGlobalSettings: (() => void) | null = null;
   try {
-    subscribeGlobalSettings(syncFromServer);
+    unsubscribeGlobalSettings = subscribeGlobalSettings(syncFromServer, server);
   } catch {
     // 스토어 구독에 실패해도 캐시 값으로 동작한다.
   }
 
   return {
-    /** 동기 읽기 — 서버 값을 받기 전·실패 시에는 같은 origin 캐시(기본값)를 돌려준다. */
+    /** 동기 읽기 — 서버 값을 받기 전·실패 시에는 같은 서버 캐시(기본값)를 돌려준다. */
     get(): T {
       return current;
     },
     set(next: T): void {
-      if (equal(current, next)) return;
+      if (disposed || equal(current, next)) return;
       current = next;
       writeCache(next);
       emit();
@@ -166,6 +176,7 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
       persist();
     },
     subscribe(listener: () => void): () => void {
+      if (disposed) return () => undefined;
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -181,6 +192,16 @@ export function createServerSyncedValue<T>(options: ServerSyncedValueOptions<T>)
         current = defaultValue;
         emit();
       }
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      generation += 1;
+      pending = null;
+      inflight = false;
+      unsubscribeGlobalSettings?.();
+      unsubscribeGlobalSettings = null;
+      listeners.clear();
     },
   };
 }
