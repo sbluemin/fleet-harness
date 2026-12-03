@@ -20,7 +20,8 @@ import { persistProfileSessionCookies, PROFILE_SESSION_COOKIE_MAX_AGE_SECONDS, P
 import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDialog, isConsoleConflict, showBootFailureAndExit, showConsoleConflictAndQuit } from "./boot-dialogs.js";
 import { createConsoleControls } from "./console-controls.js";
 import { createHydratedDesktopEnvironment, migrateLegacyBrowserProfileRoot, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveLegacyBrowserProfileRoot } from "./environment.js";
-import { measureBrandTarget, pushEntrySnapshot, type EntryPalette } from "./entry-page.js";
+import { measureBrandTarget, pushEntrySnapshot, waitForEntryAction, type EntryPalette } from "./entry-page.js";
+import { checkHomeConsoleContract, readHomeRunningVersion, recoverIncompatibleHomeConsole, REQUIRED_UPDATE_RELEASE_TIMEOUT_MS } from "./home-contract.js";
 import { createQuitFarewell, farewellSnapshot } from "./quit-farewell.js";
 import { applyDesktopDockIcon, applyDesktopIdentity } from "./identity.js";
 import { createLaunchController, type RuntimeEntryState } from "./launch-controller.js";
@@ -264,11 +265,13 @@ async function boot(): Promise<void> {
   }
   migrateLegacyDeviceStorage({ userDataDir: app.getPath("userData"), consoleLockPath: path.join(environment.consoleDir, "console.lock"), log: (message) => logger.info(message) });
   const releases = createReleaseChecker();
+  const requiredReleases = createReleaseChecker({ timeoutMilliseconds: REQUIRED_UPDATE_RELEASE_TIMEOUT_MS });
+  let skipNextPackagedReleaseCheck = false;
   let pushRuntimeProgress: RuntimeProgress | null = null;
   const initialServiceVersion = readInstalledVersion(isPackaged ? runtimePaths.latest : desktopResources.serviceRoot) ?? "";
   const supervisor = new SidecarSupervisor({
     ...(isPackaged
-      ? { resolveRuntime: () => resolvePackagedRuntime(runtimePaths, releases, (state, detail, progress) => pushRuntimeProgress?.(state, detail, progress) ?? Promise.resolve(), logger) }
+      ? { resolveRuntime: () => resolvePackagedRuntime(runtimePaths, releases, (state, detail, progress) => pushRuntimeProgress?.(state, detail, progress) ?? Promise.resolve(), logger, { skipReleaseCheck: skipNextPackagedReleaseCheck }) }
       : { nodePath: desktopResources.nodePath, cliPath: desktopResources.cliPath, serviceRoot: desktopResources.serviceRoot }),
     env: environment.serviceEnv,
     lockFile: path.join(environment.consoleDir, "console.lock"),
@@ -1847,6 +1850,94 @@ async function boot(): Promise<void> {
       onWindowReady: (push) => { pushRuntimeProgress = push; },
       pushEntry: pushEntrySnapshot,
       startOrAdopt: (report) => startHomeConsole(report),
+      checkHomeContract: (origin) => checkHomeConsoleContract(origin, { fetch: consoleFetch }),
+      ...(isPackaged
+        ? {
+          recoverHomeConsole: async ({ origin, wait, push }) => {
+            try {
+              let nodeManifest: NodeRuntimeManifest | null = null;
+              return await recoverIncompatibleHomeConsole({
+                installedVersion: () => readInstalledVersion(runtimePaths.latest),
+                runningVersion: origin ? () => readHomeRunningVersion(origin, { fetch: consoleFetch }) : undefined,
+                checkRelease: (currentVersion) => requiredReleases.check(currentVersion),
+                ensureNodeRuntime: async () => {
+                  nodeManifest = await ensurePackagedNodeRuntime(runtimePaths, push);
+                  await reconcileConsoleInstallations(runtimePaths, createInstallerFileSystem());
+                },
+                downloadTarball: async (release) => {
+                  await fs.promises.mkdir(runtimePaths.console, { recursive: true });
+                  const downloadDir = await fs.promises.mkdtemp(path.join(runtimePaths.console, ".required-download-"));
+                  try {
+                    const tarballPath = await downloadVerifiedConsoleTarball(release, { directory: downloadDir });
+                    return {
+                      path: tarballPath,
+                      cleanup: () => fs.promises.rm(downloadDir, { recursive: true, force: true }),
+                    };
+                  } catch (error) {
+                    await fs.promises.rm(downloadDir, { recursive: true, force: true }).catch(() => {});
+                    throw error;
+                  }
+                },
+                stopSidecar: async () => {
+                  wait("stop-ladder");
+                  await supervisor.stop();
+                },
+                installRelease: async (release, tarballPath) => {
+                  const manifest = nodeManifest ?? await ensurePackagedNodeRuntime(runtimePaths, push);
+                  const installerDependencies = createConsoleInstallerDependencies();
+                  await installConsole({
+                    paths: runtimePaths,
+                    nodeRoot: runtimePaths.node,
+                    packageName: PACKAGE_NAME,
+                    release,
+                    allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag",
+                    nodeRuntimeVersion: manifest.version,
+                    platform: process.platform,
+                    dependencies: {
+                      ...installerDependencies,
+                      downloadTarball: async () => tarballPath,
+                    },
+                  });
+                },
+                startSidecar: async () => {
+                  skipNextPackagedReleaseCheck = true;
+                  try {
+                    return await startHomeConsole({ wait });
+                  } finally {
+                    skipNextPackagedReleaseCheck = false;
+                  }
+                },
+                onProgress: (state, detail, progress) => push(state, detail, progress),
+                log: (message) => logger.info(message),
+              });
+            } catch (error) {
+              logger.error(`home console required update failed: ${describeError(error)}`);
+              throw error;
+            }
+          },
+        }
+        : {}),
+      waitForUpdateRetry: async () => {
+        const currentWindow = window;
+        const entryView = startupEntry;
+        if (!currentWindow || currentWindow.isDestroyed() || !entryView || entryView.webContents.isDestroyed()) return false;
+        return new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (clicked: boolean): void => {
+            if (settled) return;
+            settled = true;
+            currentWindow.base.off("closed", onAbort);
+            entryView.webContents.off("destroyed", onAbort);
+            app.off("before-quit", onAbort);
+            resolve(clicked);
+          };
+          const onAbort = (): void => finish(false);
+          currentWindow.base.once("closed", onAbort);
+          entryView.webContents.once("destroyed", onAbort);
+          app.once("before-quit", onAbort);
+          void waitForEntryAction(entryView.webContents).then(finish, () => finish(false));
+        });
+      },
     });
     return launch.start() as Promise<DesktopShellWindow>;
   }, () => farewell.run(async () => {
@@ -1931,35 +2022,51 @@ async function boot(): Promise<void> {
   }
 }
 
-async function resolvePackagedRuntime(runtimePaths: ReturnType<typeof resolveRuntimePaths>, releases: ReturnType<typeof createReleaseChecker>, progress: RuntimeProgress, logger: DesktopLogger): Promise<SidecarRuntime> {
+async function ensurePackagedNodeRuntime(
+  runtimePaths: ReturnType<typeof resolveRuntimePaths>,
+  progress: RuntimeProgress,
+): Promise<NodeRuntimeManifest> {
+  const manifest = JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest;
+  // isValid 판정 전에 reconcile을 먼저 돌려, 교체 중 종료로 node가 사라지고 node.rollback만 남은 경우
+  // 다운로드(오프라인 시 실패)로 가기 전에 유효한 이전 런타임을 복원한다(console latest.rollback과 대칭).
+  await reconcileNodeRuntime(runtimePaths.node);
+  if (!(await isManagedNodeRuntimeValid(runtimePaths.node, manifest, process.platform))) {
+    await progress("node", undefined, 0);
+    await bootstrapNodeRuntime({ destination: runtimePaths.node, manifest, platform: process.platform, architecture: process.arch });
+  }
+  return manifest;
+}
+
+async function resolvePackagedRuntime(
+  runtimePaths: ReturnType<typeof resolveRuntimePaths>,
+  releases: ReturnType<typeof createReleaseChecker>,
+  progress: RuntimeProgress,
+  logger: DesktopLogger,
+  options: { readonly skipReleaseCheck?: boolean } = {},
+): Promise<SidecarRuntime> {
   try {
-    await progress("checking");
-    const manifest = JSON.parse(fs.readFileSync(path.resolve(sourceDirectory, "build", "node-runtime.json"), "utf8")) as NodeRuntimeManifest;
+    if (!options.skipReleaseCheck) await progress("checking");
+    const manifest = await ensurePackagedNodeRuntime(runtimePaths, progress);
     const engine = readConsoleNodeEngine(runtimePaths.latest);
     if (!satisfiesNodeEngine(manifest.version, engine)) throw new Error("managed_node_engine_unsupported");
-    // isValid 판정 전에 reconcile을 먼저 돌려, 교체 중 종료로 node가 사라지고 node.rollback만 남은 경우
-    // 다운로드(오프라인 시 실패)로 가기 전에 유효한 이전 런타임을 복원한다(console latest.rollback과 대칭).
-    await reconcileNodeRuntime(runtimePaths.node);
-    if (!(await isManagedNodeRuntimeValid(runtimePaths.node, manifest, process.platform))) {
-      await progress("node", undefined, 0);
-      await bootstrapNodeRuntime({ destination: runtimePaths.node, manifest, platform: process.platform, architecture: process.arch });
-    }
     await reconcileConsoleInstallations(runtimePaths, createInstallerFileSystem());
     const installedVersion = readInstalledVersion(runtimePaths.latest);
     if (installedVersion) await repairConsoleNativeExecutables(runtimePaths.latest, process.platform, process.arch, createInstallerFileSystem());
-    const result = await releases.check(installedVersion ?? "");
-    const decision = selectPackagedConsoleProcurement(result, installedVersion);
-    if (decision.action === "refuse") throw new Error("console_runtime_unavailable");
-    if (decision.action === "install") {
-      await progress("installing", `Fleet Console ${decision.release.version}`, 0);
-      try {
-        await installConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: PACKAGE_NAME, release: decision.release, allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: manifest.version, platform: process.platform });
-      } catch (error) {
-        if (!installedVersion) throw error;
-        await progress("offline", "install-failed");
+    if (!options.skipReleaseCheck || !installedVersion) {
+      const result = await releases.check(installedVersion ?? "");
+      const decision = selectPackagedConsoleProcurement(result, installedVersion);
+      if (decision.action === "refuse") throw new Error("console_runtime_unavailable");
+      if (decision.action === "install") {
+        await progress("installing", `Fleet Console ${decision.release.version}`, 0);
+        try {
+          await installConsole({ paths: runtimePaths, nodeRoot: runtimePaths.node, packageName: PACKAGE_NAME, release: decision.release, allowExperimentVersion: readConsoleReleaseTagOverride(process.env).kind === "tag", nodeRuntimeVersion: manifest.version, platform: process.platform });
+        } catch (error) {
+          if (!installedVersion) throw error;
+          await progress("offline", "install-failed");
+        }
+      } else if (decision.unavailable) {
+        await progress("offline", "unreachable");
       }
-    } else if (decision.unavailable) {
-      await progress("offline", "unreachable");
     }
     const serviceVersion = readInstalledVersion(runtimePaths.latest);
     if (!serviceVersion) throw new Error("console_runtime_unavailable");

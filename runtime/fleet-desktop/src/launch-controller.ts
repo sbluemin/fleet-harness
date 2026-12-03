@@ -3,8 +3,18 @@ import type { DesktopBrandTarget } from "@fleet-console/protocol/desktop/brand";
 import { describeConsoleLifecycleWait, parseConsoleLifecycleWait, type ConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
 
 import type { EntryPageSnapshot, EntryPageWebContents, EntryPalette, EntryTone, EntryZoom } from "./entry-page.js";
+import type { HomeContractCheckResult } from "./home-contract.js";
 
-export type RuntimeEntryState = "checking" | "node" | "installing" | "offline" | "firstfail" | "starting" | "waiting" | "dev";
+export type RuntimeEntryState =
+  | "checking"
+  | "node"
+  | "installing"
+  | "offline"
+  | "firstfail"
+  | "update-required"
+  | "starting"
+  | "waiting"
+  | "dev";
 
 type EntryWait = Exclude<ConsoleLifecycleWait, "update-preflight">;
 
@@ -48,6 +58,22 @@ export interface LaunchControllerDependencies {
   /** 넘겨주기 전 브랜드가 상단 자리로 줄어드는 전환을 기다린다. 기본은 settleEntryHandoff. */
   readonly settleHandoff?: (contents: EntryPageWebContents) => Promise<void>;
   readonly onFirstRunFailure?: () => Promise<boolean>;
+  /**
+   * 집 Console이 뜬 뒤 화면을 싣기 전에 `/api/v1/contract`를 직접 확인한다.
+   * `"compatible"`이면 추가 대기 0으로 기존 경로를 그대로 탄다.
+   */
+  readonly checkHomeContract?: (origin: string) => Promise<HomeContractCheckResult>;
+  /**
+   * 계약이 없거나 부족한 집 Console(`"update-server"`)에 대해 필수 업데이트·재기동을 수행한다.
+   * 회복된 새 Console URL을 돌려주거나, 지금 갱신할 수 없으면 `null`을 돌려 진입 화면의 "다시 시도"로 넘긴다.
+   */
+  readonly recoverHomeConsole?: (context: {
+    readonly origin: string | null;
+    readonly wait: (wait: EntryWait) => void;
+    readonly push: (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>;
+  }) => Promise<string | null>;
+  /** 진입 화면의 "다시 시도" 단추 클릭을 기다린다. `false`면 창 닫힘·종료로 보고 화면을 싣지 않는다. */
+  readonly waitForUpdateRetry?: () => Promise<boolean>;
   readonly onWindowReady?: (push: (state: RuntimeEntryState, detail?: string, progress?: number) => Promise<void>) => void;
 }
 
@@ -91,19 +117,77 @@ export function createLaunchController(dependencies: LaunchControllerDependencie
       await push(context.dev ? "dev" : "checking");
       dependencies.onWindowReady?.(push);
       window.show();
-      let consoleUrl: string;
+      let consoleUrl = "";
+      let retryingIncompatibleHome = false;
       while (true) {
+        let shouldCheckContract = true;
         const notice = createWaitNotice(push);
         try {
-          consoleUrl = await dependencies.startOrAdopt({ wait: notice.wait });
-          break;
+          if (!retryingIncompatibleHome) {
+            consoleUrl = await dependencies.startOrAdopt({ wait: notice.wait });
+          } else {
+            await push("checking");
+            if (dependencies.recoverHomeConsole) {
+              const recoveredUrl = await dependencies.recoverHomeConsole({
+                origin: consoleUrl ? new URL(consoleUrl).origin : null,
+                wait: notice.wait,
+                push,
+              });
+              if (recoveredUrl) consoleUrl = recoveredUrl;
+              else shouldCheckContract = false;
+            } else {
+              consoleUrl = await dependencies.startOrAdopt({ wait: notice.wait });
+            }
+          }
         } catch (error) {
-          if (!isFirstRunProcurementFailure(error)) throw error;
-          await push("firstfail");
-          if (!dependencies.onFirstRunFailure || !await dependencies.onFirstRunFailure()) throw error;
+          if (!retryingIncompatibleHome && isFirstRunProcurementFailure(error)) {
+            await push("firstfail");
+            if (!dependencies.onFirstRunFailure || !await dependencies.onFirstRunFailure()) throw error;
+            continue;
+          }
+          if (retryingIncompatibleHome) {
+            shouldCheckContract = false;
+          } else {
+            throw error;
+          }
         } finally {
           notice.cancel();
         }
+        if (window.isDestroyed?.()) return window;
+        if (!dependencies.checkHomeContract) break;
+        if (shouldCheckContract) {
+          const contract = await dependencies.checkHomeContract(new URL(consoleUrl).origin);
+          if (retryingIncompatibleHome ? (contract === "compatible" || contract === "update-screen") : contract !== "update-server") break;
+
+          if (!retryingIncompatibleHome && dependencies.recoverHomeConsole) {
+            const recoverNotice = createWaitNotice(push);
+            try {
+              const recoveredUrl = await dependencies.recoverHomeConsole({
+                origin: new URL(consoleUrl).origin,
+                wait: recoverNotice.wait,
+                push,
+              });
+              if (window.isDestroyed?.()) return window;
+              if (recoveredUrl) {
+                consoleUrl = recoveredUrl;
+                const rechecked = await dependencies.checkHomeContract(new URL(consoleUrl).origin);
+                if (rechecked === "compatible" || rechecked === "update-screen") break;
+              }
+            } catch {
+              // 필수 업데이트 실패는 진입 화면의 "다시 시도" 안내로 넘겨 화면의 막다른 배너를 띄우지 않는다.
+            } finally {
+              recoverNotice.cancel();
+            }
+          }
+        }
+
+        if (window.isDestroyed?.()) return window;
+        retryingIncompatibleHome = true;
+        await push("update-required");
+        if (!dependencies.waitForUpdateRetry) {
+          throw new Error("home_console_update_required");
+        }
+        if (!await dependencies.waitForUpdateRetry() || window.isDestroyed?.()) return window;
       }
       if (window.isDestroyed?.()) return window;
       const origin = new URL(consoleUrl).origin;
@@ -184,6 +268,7 @@ interface EntryLine {
   readonly tone: EntryTone;
   readonly title: string;
   readonly detail?: string;
+  readonly actionLabel?: string;
   readonly progress?: number | "indeterminate";
   readonly handoff?: boolean;
 }
@@ -201,6 +286,9 @@ const COPY = {
     offlineDetail: "설치된 버전으로 시작해요",
     firstfail: "Fleet Console을 설치하지 못했어요",
     firstfailDetail: "연결을 확인한 뒤 다시 시도해 주세요",
+    updateRequired: "이 컴퓨터의 Fleet Console 업데이트가 필요합니다",
+    updateRequiredDetail: "네트워크 연결을 확인한 뒤 다시 시도해 주세요",
+    retryAction: "다시 시도",
     starting: "Console 시작 중",
     ready: "준비됐어요",
     devDetail: "개발 빌드 · 업데이트 건너뜀",
@@ -223,6 +311,9 @@ const COPY = {
     offlineDetail: "Starting with the installed version",
     firstfail: "Couldn't install Fleet Console",
     firstfailDetail: "Check your connection and try again",
+    updateRequired: "Fleet Console on this computer needs an update",
+    updateRequiredDetail: "Check your connection and try again",
+    retryAction: "Try again",
     starting: "Starting Console",
     ready: "Ready",
     devDetail: "Development build · updates skipped",
@@ -261,6 +352,7 @@ function lineFor(copy: (typeof COPY)[EntryLanguage], state: RuntimeEntryState, d
     case "installing": return { tone: "busy", title: detail ? copy.installing(detail) : copy.installingFallback, progress: bar };
     case "offline": return { tone: "warning", title: detail === "install-failed" ? copy.offlineInstallFailed : copy.offlineUnreachable, detail: copy.offlineDetail };
     case "firstfail": return { tone: "failed", title: copy.firstfail, detail: copy.firstfailDetail };
+    case "update-required": return { tone: "failed", title: copy.updateRequired, detail: copy.updateRequiredDetail, actionLabel: copy.retryAction };
     case "starting": return detail === "ready" ? { tone: "done", title: copy.ready, progress: 100, handoff: true } : { tone: "busy", title: copy.starting, progress: "indeterminate" };
     case "waiting": return waitingLine(copy, detail);
     default: return { tone: "busy", title: copy.checking, progress: "indeterminate" };
