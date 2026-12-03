@@ -72,6 +72,7 @@ export interface WslInspection {
   readonly user: string;
   readonly version: 1 | 2 | null;
   readonly runtime: "ready" | "missing";
+  readonly runtimeDirectory: string;
   /** Build tools the Console's native module needs and the distribution lacks. Desktop never installs them. */
   readonly missingTools: readonly string[];
   /** A Console already in this user's standard slot, by who manages it. `stale` is a lock an ended Console left. */
@@ -261,6 +262,7 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     const existing = order.find((kind) => ranked.includes(kind)) ?? "none";
     return {
       distro, user, version: listed.version, runtime: runtime.node && runtime.console ? "ready" : "missing",
+      runtimeDirectory: this.layout(record).runtime,
       missingTools: BUILD_TOOLS.filter((tool) => read.has(`missing_${tool.replace(/[^a-z0-9]/gu, "_")}`)), existing, ownFleet: read.has("own_fleet"),
     };
   }
