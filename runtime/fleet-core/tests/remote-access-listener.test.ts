@@ -661,8 +661,11 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
         expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookie)).status).toBe(200);
       }
 
-      // 같은 기기(first)가 페어링 쿠키로 다시 join하면 first의 옛 세션과 SSE만 안내 없이 닫히고 second·watcher는 유지된다.
-      const resumed = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({}), first);
+      // 같은 기기(first)가 세션 없이 페어링 쿠키만으로 다시 join하면(앱·브라우저를 다시 켜 세션 쿠키가 사라졌다) first의
+      // 옛 세션과 SSE만 안내 없이 닫히고 second·watcher는 유지된다. 살아 있는 세션을 들고 붙으면 그 세션이 이어진다
+      // (계약 7.1, 아래 "keeps an old Desktop's remote control…").
+      const firstPairing = first.split("; ").find((cookie) => cookie.startsWith("fleet_console_pairing_"))!;
+      const resumed = await remoteRequest(fixture, "POST", "/api/v1/join", JSON.stringify({}), firstPairing);
       expect(resumed.status).toBe(200);
       expect(JSON.parse(resumed.body)).toEqual({ access: "full" });
       const current = cookiesOf(resumed);
@@ -778,6 +781,36 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       secondStream.close();
       monitorStream.close();
     }
+  });
+
+  /**
+   * 옛 Desktop(0.33.0~0.49.2)은 원격에 붙을 때 자기가 join하고 셸(원격 조작 능력 포함)을 게시한 뒤 서버의 `/console/`을
+   * 싣는다. 그 화면은 이제 새 웹 화면이고, 공유 연결이 열리며 토큰 없는 join(계약 7.1, 사유 `open`)을 한 번 더 보낸다.
+   * 옛 셸은 그 join을 모르므로 다시 게시하지 않는다 — 같은 페어링의 그 창은 원격 조작을 그대로 가져야 한다(계약 9절).
+   */
+  it("keeps an old Desktop's remote control after the served screen joins again without a token", async () => {
+    const fixture = await startFixture({ remote: true });
+    const cookie = await joinAs(fixture, "full", "desktop");
+    const origin = `https://${BIND_HOST}:${fixture.remotePort}`;
+    const electron = { "user-agent": "Electron/42" };
+    const shell = { homeOrigin: "http://127.0.0.1:50692", version: "0.49.2", capabilities: ["browser-remote-control"] };
+    const published = await remoteRequest(fixture, "PUT", "/api/v1/desktop/shell", JSON.stringify(shell), cookie, { origin, ...electron });
+    expect(published.status).toBe(204);
+    const surface = async (cookies: string) => JSON.parse((await remoteRequest(fixture, "GET", "/api/v1/browser", undefined, cookies, { "sec-fetch-site": "same-origin", ...electron })).body).surfaceMode;
+    expect(await surface(cookie)).toBe("remote");
+
+    const rejoined = await remoteRequest(fixture, "POST", "/api/v1/join", "{}", cookie, { origin, ...electron });
+    expect(rejoined.status).toBe(200);
+    const merged = new Map(cookie.split("; ").map((pair) => [pair.slice(0, pair.indexOf("=")), pair] as const));
+    for (const pair of cookiesOf(rejoined).split("; ").filter(Boolean)) merged.set(pair.slice(0, pair.indexOf("=")), pair);
+    const next = [...merged.values()].join("; ");
+
+    // 다시 붙기는 그 세션을 잇는다: 세션 쿠키 값이 같고, 셸이 게시한 원격 조작이 남으며, 옛 쿠키도 그대로 통한다.
+    const sessionOf = (cookies: string) => cookies.split("; ").find((pair) => pair.startsWith("fleet_console_session_"));
+    expect(sessionOf(cookie)).toBeDefined();
+    expect(sessionOf(next)).toBe(sessionOf(cookie));
+    expect(await surface(next)).toBe("remote");
+    expect((await remoteRequest(fixture, "GET", "/api/v1/objectives/records", undefined, cookie)).status).toBe(200);
   });
 
   /**
