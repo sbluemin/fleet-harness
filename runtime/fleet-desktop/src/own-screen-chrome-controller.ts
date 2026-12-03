@@ -56,7 +56,7 @@ import type { PageSlotController } from "./page-slot-controller.js";
  * (`managed`, `remote-control`, `view-only`) and both presentations (main pane + detached
  * `browser-window.html`), with:
  * - zero chrome coordinate math (all bounds flow through `pages.setBounds` / `popups.setSlots`),
- * - zero legacy `src/chrome/` or `src/browser-surface.ts` dependencies,
+ * - zero injected legacy chrome documents or console-message IPC,
  * - strict per-window / per-surface isolation on `chrome.snapshot` and `/chrome-frames/...`,
  * - zero password plaintext or raw server origin/host/port/fingerprint leakage.
  */

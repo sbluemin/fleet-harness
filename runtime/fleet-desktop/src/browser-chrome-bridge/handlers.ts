@@ -17,7 +17,6 @@ import {
   type ChromeSuggestion,
   type ChromeSurfaceRef,
 } from "../../bridge/chrome.js";
-import { addressLike } from "../browser-actions.js";
 import { createChromeAttachmentBroker } from "./attachment-broker.js";
 import { createChromeBridgeTranslator, type ChromeBridgeTranslator } from "./messages.js";
 import { authorizeChromeSurfaceCall, surfaceRefKey } from "./surface-resolver.js";
@@ -31,6 +30,14 @@ import {
   type ResolvedChromeSurface,
   type ChromeSurfaceResolver,
 } from "./types.js";
+
+/** Inputs that look like URLs, hostnames, or local addresses are never sent to external suggest endpoints. */
+function addressLike(input: string): boolean {
+  const query = input.trim();
+  if (query.length < 2 || query.length > 256 || /[\u0000-\u001f\u007f]/u.test(query)) return true;
+  const normalized = query.normalize("NFKC");
+  return /[.:/\\@%。｡]/u.test(normalized) || /\blocalhost\b/iu.test(normalized) || /^(?:\d+|0x[\da-f]+)$/iu.test(normalized);
+}
 
 const PERSISTENT_PROFILE = "default";
 const SUGGEST_LIMIT = 5;
