@@ -1,6 +1,9 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
 /**
@@ -54,7 +57,12 @@ export function subscribeQuotaSummary(listener: () => void): () => void {
 export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   api = next;
   emitApi();
+  // 전환 reset 뒤 언마운트되지 않는 요약이 60초 폴링을 기다리지 않게 재연결 알림에서 바로 읽는다.
+  const offReconnect = subscribeConsoleReconnect(() => {
+    if (api === next && summaryHolds > 0 && panelHolds === 0) void readSummary();
+  });
   return () => {
+    offReconnect();
     if (api !== next) return;
     api = null;
     emitApi();
@@ -124,17 +132,19 @@ function syncPolling(): void {
 
 async function readSummary(): Promise<void> {
   const capability = api;
+  const originStore = getActiveServer();
   if (capability === null || inFlight || panelHolds > 0) return;
+  if (originStore !== null && !isServerBootAuthorized(originStore)) return;
   const capturedGeneration = switchGeneration;
   inFlight = true;
   let revalidating = false;
   try {
     // 그릴 것이 없을 때만 만료된 캐시라도 먼저 받는다 — 패널의 첫 읽기와 같은 규칙.
     const response = await capability.fetch(snapshot.data === null ? "quota/summary?stale=1" : "quota/summary");
-    if (!response.ok || capturedGeneration !== switchGeneration) return;
+    if (!response.ok || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     const result = await response.json() as SummaryResponse;
     // 그사이 패널이 열렸거나 서버가 바뀌었으면 늦게 온 답을 버린다.
-    if (panelHolds > 0 || capturedGeneration !== switchGeneration) return;
+    if (panelHolds > 0 || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     revalidating = result.revalidating === true;
     emit({ ...snapshot, data: result, checkedAt: revalidating ? snapshot.checkedAt : Date.now() });
   } catch {
@@ -143,5 +153,5 @@ async function readSummary(): Promise<void> {
     if (capturedGeneration === switchGeneration) inFlight = false;
   }
   // 만료된 캐시를 받았으면 Gateway가 뒤에서 갱신 중이다 — 곧바로 다시 물어 그 single-flight에 합류한다(패널과 같은 규칙).
-  if (revalidating && capturedGeneration === switchGeneration) void readSummary();
+  if (revalidating && capturedGeneration === switchGeneration && originStore === getActiveServer()) void readSummary();
 }

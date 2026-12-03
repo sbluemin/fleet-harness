@@ -585,6 +585,12 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
     bucket.objectiveRecordLocations.clear();
     for (const [commodoreId, state] of bucket.boards) if (state.loaded && !bucket.loadRetries.get(commodoreId)?.permanent) bucket.refreshAfterReconnect.add(commodoreId);
     loadRegisteredTheaters(ctx.api, activeStore);
+    // 이미 펼쳐 둔 끝난 목표 목록도 비활성·단절 중 변경을 놓치지 않게 함께 다시 읽는다.
+    for (const commodoreId of [...bucket.finishedByOwner.keys()]) {
+      if (bucket.removedOwners.has(commodoreId)) continue;
+      if (bucket.finishedInflight.has(commodoreId)) bucket.finishedDirty.add(commodoreId);
+      else loadFinishedObjectives(commodoreId, activeStore);
+    }
   });
   // 활성 Theater 를 먼저 읽고, 그 요청이 끝난 뒤 등록된 나머지 Theater 와 최상위 에이전트 Objective 이 속한 Theater 를 읽는다.
   // 캡션 칩은 표면이 닫혀 있어도, 그리고 그 Theater 가 활성이 아니어도 서야 한다. loadBoard 는 멱등이다.

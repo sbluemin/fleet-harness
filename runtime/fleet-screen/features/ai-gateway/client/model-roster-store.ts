@@ -5,6 +5,7 @@ import { launchProviderFromGroupId } from "./components/launch-provider-glyphs.j
 import type { ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 
@@ -33,7 +34,7 @@ function resetModelRosterForSwitch(): void {
   cache.clear();
   inflight.clear();
   stale.clear();
-  requested.clear();
+  // 언마운트되지 않는 소비자의 수요 집합(requested)은 남겨 전환 뒤 재연결 알림이 다시 읽게 한다.
   emit();
 }
 
@@ -49,6 +50,7 @@ function load(target: ModelRosterTarget): Promise<ModelRoster> {
   }
   const capturedGeneration = switchGeneration;
   const originStore = getActiveServer();
+  if (originStore !== null && !isServerBootAuthorized(originStore)) return Promise.resolve([]);
   const request = requestServer(`${MODEL_ROSTER_PATH}?target=${target}`, undefined, originStore)
     .then(async (response) => {
       if (!response.ok) throw new Error(`Model roster request failed: ${response.status}`);
