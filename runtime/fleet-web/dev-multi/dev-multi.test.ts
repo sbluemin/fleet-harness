@@ -25,6 +25,7 @@ import {
 import {
   assertIsolatedRunDir,
   createMultiRelayServer,
+  inspectRelayRule6Request,
   parseHarnessAddCommand,
   parseIsolatedRunSpec,
 } from "./relay.mjs";
@@ -90,6 +91,8 @@ async function startStubUpstream(name: string): Promise<StubUpstream> {
     if (url === "/api/v1/status") {
       res.writeHead(200, {
         "Content-Type": "application/json",
+        "Content-Security-Policy": "default-src 'self'; sandbox allow-scripts allow-same-origin",
+        "X-Content-Type-Options": "nosniff",
         "Set-Cookie": `fleet_console_session_${name}=secret-cookie-${name}; HttpOnly; Path=/`,
       });
       res.end(JSON.stringify({ name }));
@@ -438,6 +441,131 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
 
     await fetch(`${relay.origin}/_multi/servers/srv-1`, { method: "DELETE" });
     expect(forgottenIds).toEqual(["srv-1"]);
+  });
+
+  it("enforces Contract v0.49 §7 Rule 6: scopes app CSP to /console/, stamps sandbox+nosniff on relayed/error HTTP answers, and refuses navigation/code Fetch metadata", async () => {
+    const serverA = await startStubUpstream("Alpha");
+    cleanups.push(() => serverA.close());
+
+    const tempDist = mkdtempSync(path.join(os.tmpdir(), "fleet-dev-multi-r6-"));
+    cleanups.push(() => rmSync(tempDist, { recursive: true, force: true }));
+    writeFileSync(path.join(tempDist, "index.html"), "<!doctype html><div id='app'></div>");
+
+    const relay = createMultiRelayServer({
+      distDir: tempDist,
+      quiet: true,
+      servers: [{ id: "home", kind: "home", label: "Alpha", labelFixed: true, url: serverA.origin }],
+    });
+    cleanups.push(() => relay.close());
+    await relay.start();
+
+    // 1. App document CSP restricts script/worker/style/font to /console/ and disables frames/objects/forms/base
+    const docRes = await fetch(`${relay.origin}/console/`);
+    const docCsp = docRes.headers.get("content-security-policy") ?? "";
+    expect(docCsp).toContain(`script-src ${relay.origin}/console/`);
+    expect(docCsp).toContain(`worker-src ${relay.origin}/console/ blob:`);
+    expect(docCsp).toContain(`style-src ${relay.origin}/console/ 'unsafe-inline'`);
+    expect(docCsp).toContain(`font-src ${relay.origin}/console/ data:`);
+    expect(docCsp).toContain("frame-src 'none'");
+    expect(docCsp).toContain("object-src 'none'");
+    expect(docCsp).toContain("form-action 'none'");
+    expect(docCsp).toContain("base-uri 'none'");
+
+    // 2. Normal fetch/image/SSE answers get unrelaxable sandbox CSP + single nosniff (upstream widening stripped)
+    const statusRes = await fetch(`${relay.origin}/s/home/api/v1/status`, {
+      headers: { "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" },
+    });
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.headers.get("content-security-policy")).toBe("sandbox");
+    expect(statusRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const imgRes = await fetch(`${relay.origin}/s/home/api/v1/echo`, {
+      headers: { "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image" },
+    });
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.headers.get("content-security-policy")).toBe("sandbox");
+    expect(imgRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    // 3. Relay-generated error answers also carry sandbox + nosniff
+    const unknownRes = await fetch(`${relay.origin}/s/missing/api/v1/status`);
+    expect(unknownRes.status).toBe(404);
+    expect(unknownRes.headers.get("content-security-policy")).toBe("sandbox");
+    expect(unknownRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    // 4. Navigation & blocked code/document destinations on /s/ and /_multi/ are refused BEFORE hitting upstream
+    // (Use node:http directly because undici fetch strips/rewrites forbidden Sec-Fetch-Mode headers.)
+    const rawHttpGet = (reqPath: string, headers: Record<string, string>) =>
+      new Promise<{ status: number; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+        const req = http.request({ host: "127.0.0.1", port: relay.port, path: reqPath, method: "GET", headers }, (res) => {
+          res.resume();
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+
+    const beforeUpstreamCount = serverA.received.length;
+    const navRes = await rawHttpGet("/s/home/api/v1/status", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "document",
+    });
+    expect(navRes.status).toBe(403);
+    expect(navRes.headers["content-security-policy"]).toBe("sandbox");
+    expect(navRes.headers["x-content-type-options"]).toBe("nosniff");
+
+    for (const dest of ["document", "iframe", "frame", "embed", "object", "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest"]) {
+      expect(inspectRelayRule6Request({ "sec-fetch-mode": "no-cors", "sec-fetch-dest": dest }).refused).toBe(true);
+    }
+    const scriptRes = await rawHttpGet("/s/home/api/v1/status", {
+      "Sec-Fetch-Mode": "no-cors",
+      "Sec-Fetch-Dest": "script",
+    });
+    expect(scriptRes.status).toBe(403);
+    expect(scriptRes.headers["content-security-policy"]).toBe("sandbox");
+
+    const controlNavRes = await rawHttpGet("/_multi/diagnostics", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "document",
+    });
+    expect(controlNavRes.status).toBe(403);
+    expect(controlNavRes.headers["content-security-policy"]).toBe("sandbox");
+    expect(serverA.received.length).toBe(beforeUpstreamCount);
+
+    // 5. WebSocket upgrade does NOT carry sandbox CSP
+    const wsHeaders = await new Promise<http.IncomingHttpHeaders>((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1",
+        port: relay.port,
+        path: "/s/home/api/v1/terminal/ws?ticket=r6-ws",
+        headers: {
+          Origin: relay.origin,
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": Buffer.from("0123456789abcdef").toString("base64"),
+        },
+      });
+      req.on("upgrade", (res, socket) => {
+        socket.destroy();
+        resolve(res.headers);
+      });
+      req.on("response", (res) => reject(new Error(`unexpected status ${res.statusCode}`)));
+      req.on("error", reject);
+      req.end();
+    });
+    expect(wsHeaders["content-security-policy"]).toBeUndefined();
+
+    // 6. Diagnostics reports rule6Refusals cleanly
+    const diag = await (await fetch(`${relay.origin}/_multi/diagnostics`)).json() as {
+      rule6RefusalCount: number;
+      rule6Refusals: Array<{ pathname: string; reason: string }>;
+    };
+    expect(diag.rule6RefusalCount).toBe(3);
+    expect(diag.rule6Refusals.map((entry) => `${entry.pathname}:${entry.reason}`)).toEqual([
+      "/s/home/api/v1/status:sec_fetch_mode_navigate",
+      "/s/home/api/v1/status:sec_fetch_dest_forbidden",
+      "/_multi/diagnostics:sec_fetch_mode_navigate",
+    ]);
   });
 });
 
