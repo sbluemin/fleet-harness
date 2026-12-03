@@ -238,6 +238,14 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
         awaitingHandoff: false,
         decisions: [],
         actions: [],
+        consults: [
+          {
+            id: "con-2",
+            at: 41_000,
+            question: "모바일 시트도 같이 정리할까요?",
+            reply: { at: 44_000, text: null },
+          },
+        ],
       },
     ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
 
@@ -247,6 +255,8 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
       { seq: 3, at: 20_000, kind: "tool", name: "objective", ok: false, action: "commence", objectiveId: "obj-1", error: "objective_busy" },
       { seq: 4, at: 26_000, kind: "tool", name: "objective", ok: true, action: "commence", objectiveId: "obj-1" },
       { seq: 5, at: 30_000, kind: "text", text: "목표를 개시했어요." },
+      { seq: 13, at: 40_500, kind: "wake", reasons: ["consultation"] },
+      { seq: 14, at: 41_500, kind: "text", text: "겹치는 파일을 확인하는 중이야!" },
       { seq: 6, at: 50_000, kind: "tool", name: "objective", ok: false, action: "steer", objectiveId: "obj-2", error: "held_for_person" },
       { seq: 7, at: 55_000, kind: "ask", askId: "ask-1", reason: "범위 확인", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "모바일도 표시할까요?", options: ["예", "아니오"], multiSelect: false }] },
       { seq: 8, at: 60_000, kind: "ask-answered", askId: "ask-1", answers: [{ question: "모바일도 표시할까요?", selected: ["예"], text: "7일 전부터" }] },
@@ -292,19 +302,43 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     expect(withSyntheticFailed).toHaveLength(1);
     expect(withSyntheticFailed[0]!.group.targets[0]!.steps.map((step) => step.id)).toEqual(["c1", "c2", "c4"]);
 
-    // 자문 쌍(consult + consult-reply), 같은 askId 질문/답변 쌍(ask-1), 경고 노트(alert-note)가 구조화되고,
-    // 동시 열린 질문(ask-a, ask-b) 뒤의 ask-a 답변은 ask-b 카드에 잘못 합쳐지지 않고 분리 유지된다.
+    // 중간 발화·다른 지휘관 자문이 끼어도 각 자문 쌍(con-1, con-2)은 correlationId 로 1쌍으로 답변 시각 자리에 통합되고,
+    // 같은 askId 질문/답변 쌍(ask-1), 경고 노트(alert-note)가 구조화되며, 동시 열린 질문(ask-a, ask-b)은 분리 유지된다.
     const exchanges = timeline.filter((item) => item.kind === "exchange");
-    expect(exchanges.some((item) => item.exchange.kind === "consult" && item.exchange.questionText === "실패한 루프도 접을까요?" && item.exchange.replyText === "실제 반영된 단계만 남기세요.")).toBe(true);
+    const consultExchanges = exchanges.filter((item) => item.exchange.kind === "consult");
+    expect(consultExchanges).toHaveLength(2);
+    expect(consultExchanges[0]!.exchange).toMatchObject({
+      kind: "consult",
+      entryIds: ["consult:obj-1:con-1:ask", "consult:obj-1:con-1:reply"],
+      askedAt: 40_000,
+      repliedAt: 42_000,
+      questionText: "실패한 루프도 접을까요?",
+      replyText: "실제 반영된 단계만 남기세요.",
+      noAdvice: false,
+    });
+    expect(consultExchanges[1]!.exchange).toMatchObject({
+      kind: "consult",
+      entryIds: ["consult:obj-2:con-2:ask", "consult:obj-2:con-2:reply"],
+      askedAt: 41_000,
+      repliedAt: 44_000,
+      questionText: "모바일 시트도 같이 정리할까요?",
+      replyText: null,
+      noAdvice: true,
+    });
+    const speechIndex = timeline.findIndex((item) => item.kind === "entry" && item.entry.id === "c14");
+    const con1Index = timeline.findIndex((item) => item.id === consultExchanges[0]!.id);
+    expect(speechIndex).toBeGreaterThanOrEqual(0);
+    expect(con1Index).toBeGreaterThan(speechIndex);
+    expect(entries.some((entry) => entry.id === "c13")).toBe(false);
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c7,c8" && item.exchange.answerText?.includes("7일 전부터"))).toBe(true);
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c9" && item.exchange.answerEntry === null)).toBe(true);
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c11" && item.exchange.askEntry === null && item.exchange.answerText?.includes("A에 대한 답"))).toBe(true);
     expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c12")).toBe(true);
 
-    // 목표당 단일 누적 카드 + 자율 기상(wake) 구분선 + 스트리밍 중 급접힘 방지:
+    // 목표당 단일 누적 카드 + 자율 기상(wake) 대화 본류 비노출 + 스트리밍 중 급접힘 방지:
     // 같은 목표(obj-1)가 두 턴에 걸쳐 진행되면 1턴의 중복 카드는 사라지고 2턴의 단일 카드에 단계가 append 되며,
-    // 무응답 루틴 wake 는 노이즈로 남지 않고, 1-step 직후 스트리밍이 붙어도 isLive 가 유지된다.
+    // wake 줄은 본류 대화에 세우지 않고 펼친 턴 기록(commodoreChatEntries)에만 남는다.
     const multiTurnTranscript: CommodoreTranscriptEntry[] = [
       { seq: 1, at: 101_000, kind: "message", text: "진행해줘" },
       { seq: 2, at: 101_100, kind: "wake", reasons: ["message"] },
@@ -312,7 +346,7 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
       { seq: 4, at: 101_300, kind: "tool", name: "objective", ok: true, action: "plan", objectiveId: "obj-1", summary: "단일 카드로 구상" },
       { seq: 5, at: 101_400, kind: "text", text: "목표를 올리고 구상을 맡겼어." },
       { seq: 6, at: 101_500, kind: "result", outcome: "ok" },
-      // 무응답 루틴 wake — 눈에 보이는 출력이 없으므로 wake-divider 를 세우지 않는다.
+      // 무응답 루틴 wake 와 실제 자율 기상 턴 모두 대화 본류에 구분선을 세우지 않는다.
       { seq: 7, at: 102_000, kind: "wake", reasons: ["routine"] },
       { seq: 8, at: 102_100, kind: "result", outcome: "ok" },
       // 자율 기상 턴 — 기준 승인 후 개시하며 obj-1 의 1턴 행위를 이 단일 카드로 append 통합한다.
@@ -336,11 +370,9 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     // 스트리밍 말풍선(live)이 뒤에 붙어 있어도 턴 종료 전까지 isLive/forceOpen 이 유지된다.
     expect(onlyGroup.isLive).toBe(true);
     expect(onlyGroup.forceOpen).toBe(true);
-    // 무응답 루틴(c7)은 숨기고 실제 자율 응답(c9)만 1줄 wake-divider 로 세운다.
-    const wakes = liveTimeline.filter((item) => item.kind === "wake-divider");
-    expect(wakes).toHaveLength(1);
-    expect(wakes[0]!.entry.id).toBe("c9");
-    expect(wakes[0]!.entry.text).toContain("기준 제안 1");
+    // wake 줄(c7, c9)은 사령관 채팅 본류에 세우지 않고, 턴 원장(commodoreChatEntries)에만 유지한다.
+    expect(liveEntries.some((entry) => entry.kind === "note" && (entry.id === "c7" || entry.id === "c9"))).toBe(false);
+    expect(commodoreChatEntries(t, "c1", multiTurnTranscript, []).some((entry) => entry.event.kind === "dispatch" && entry.event.text.includes("기준 제안 1"))).toBe(true);
 
     // 1분 안에 따로 실행한 criteria_approve 호출은 서로의 기준 문구를 섞지 않고,
     // 단일 approve("all") 호출이 같은 시각에 기록한 묶음은 함께 표시한다.

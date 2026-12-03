@@ -11,8 +11,9 @@ import { speakerKey } from "./speaker-mark.js";
  * `AgentConversationEntry[]` 스트림에서 보드 행위(`board-action`)를 목표별로 누적 통합한다:
  * - 같은 목표에 대한 여러 턴의 행위는 중복 카드로 쌓지 않고, 그 목표의 최신 턴 위치의 카드 1개에
  *   시간순으로 append 한다(이전 턴에 다른 미갱신 목표가 같이 있었으면 그 목표만 이전 자리에 남긴다).
- * - 자문(`consult`)·동료 연락(`sent`/`received`)·사람 질문/답변(`ask`/`ask-answered`)·
- *   경고 노트(`note[warn]`)·자율 기상 맥락(`note[wake]`)을 시간순으로 구조화한다.
+ * - 자문(`consult`/`consult-reply`)은 `correlationId`(또는 `consult:<id>:ask|reply`) 기준으로 중간 발화·행위가
+ *   끼어도 질문+답변 1쌍으로 최신 시각 위치에 통합한다.
+ * - 동료 연락(`sent`/`received`)·사람 질문/답변(`ask`/`ask-answered`)·경고 노트(`note[warn]`)를 시간순으로 구조화한다.
  *
  * 불변식:
  * - 순수 함수 — React·DOM·전역 상태에 의존하지 않는다.
@@ -79,6 +80,8 @@ export type DispatchExchange =
       readonly id: string;
       readonly entryIds: readonly string[];
       readonly at: number | null;
+      readonly askedAt: number | null;
+      readonly repliedAt: number | null;
       readonly commander: ConversationSpeaker;
       readonly commodore: ConversationSpeaker;
       readonly askEntry: DelegationEntry | null;
@@ -120,8 +123,7 @@ export type DispatchTimelineItem =
   | { readonly kind: "entry"; readonly id: string; readonly entry: AgentConversationEntry; readonly anchor: AgentConversationEntry }
   | { readonly kind: "dispatch-group"; readonly id: string; readonly group: DispatchFlowGroup; readonly anchor: AgentConversationEntry }
   | { readonly kind: "exchange"; readonly id: string; readonly exchange: DispatchExchange; readonly anchor: AgentConversationEntry }
-  | { readonly kind: "alert-note"; readonly id: string; readonly entry: NoteEntry; readonly anchor: AgentConversationEntry }
-  | { readonly kind: "wake-divider"; readonly id: string; readonly entry: NoteEntry; readonly anchor: AgentConversationEntry };
+  | { readonly kind: "alert-note"; readonly id: string; readonly entry: NoteEntry; readonly anchor: AgentConversationEntry };
 
 const DONE_ACTIONS = new Set(["complete", "criteria_approve", "restore"]);
 const ACTIVE_ACTIONS = new Set(["commence", "plan", "steer", "hand_off", "extend", "message", "create", "followup", "followup_retry"]);
@@ -151,6 +153,47 @@ function consultCommander(entry: DelegationEntry): ConversationSpeaker {
 function consultCommodore(entry: DelegationEntry): ConversationSpeaker {
   if (entry.via === "consult") return entry.recipients[0] ?? entry.sender;
   return entry.sender;
+}
+
+const CONSULT_ENTRY_ID_PATTERN = /^consult:(.+):(?:ask|reply)$/;
+
+function consultPairKey(entry: DelegationEntry): string | null {
+  const correlation = entry.correlationId?.trim();
+  if (correlation) return `corr:${correlation}`;
+  const match = CONSULT_ENTRY_ID_PATTERN.exec(entry.id);
+  return match ? `id:${match[1]!}` : null;
+}
+
+function buildConsultExchange(
+  askEntry: DelegationEntry | null,
+  replyEntry: DelegationEntry | null,
+): { readonly exchange: Extract<DispatchExchange, { kind: "consult" }>; readonly anchor: DelegationEntry } {
+  const primary = askEntry ?? replyEntry!;
+  const latest = replyEntry ?? askEntry!;
+  const commander = consultCommander(primary);
+  const commodore = consultCommodore(primary);
+  const entryIds = askEntry && replyEntry ? [askEntry.id, replyEntry.id] : [latest.id];
+  const failureText = (askEntry ? deliveryFailure(askEntry) : null) ?? (replyEntry ? deliveryFailure(replyEntry) : null);
+  return {
+    anchor: latest,
+    exchange: {
+      kind: "consult",
+      id: `exchange:${primary.id}`,
+      entryIds,
+      at: replyEntry?.at ?? askEntry?.at ?? null,
+      askedAt: askEntry?.at ?? null,
+      repliedAt: replyEntry?.at ?? null,
+      commander,
+      commodore,
+      askEntry,
+      replyEntry,
+      questionText: askEntry?.text.trim() || null,
+      replyText: replyEntry?.text.trim() || null,
+      noAdvice: replyEntry?.noAdvice === true,
+      failureText,
+      openEntryId: latest.id,
+    },
+  };
 }
 
 interface TaggedBoardEntry {
@@ -283,6 +326,7 @@ function buildDispatchGroup(
 
 type StageItem =
   | { readonly kind: "raw-dispatch"; readonly stageIdx: number; readonly entries: readonly BoardActionEntry[] }
+  | { readonly kind: "raw-consult"; readonly entry: DelegationEntry; readonly pairKey: string }
   | Exclude<DispatchTimelineItem, { kind: "dispatch-group" }>;
 
 /**
@@ -376,60 +420,28 @@ export function buildDispatchTimeline(
     // 지휘관 자문(consult + consult-reply) 및 동료 사령관 전언(sent / received)
     if (entry.kind === "delegation") {
       if (isConsultEntry(entry)) {
+        const pairKey = consultPairKey(entry);
+        if (pairKey) {
+          staged.push({ kind: "raw-consult", entry, pairKey });
+          continue;
+        }
         const commander = consultCommander(entry);
-        const commodore = consultCommodore(entry);
         if (entry.via === "consult") {
           const next = entries[index + 1];
           const pairedReply =
             next?.kind === "delegation" &&
             next.via === "consult-reply" &&
+            !consultPairKey(next) &&
             speakerKey(consultCommander(next)) === speakerKey(commander)
               ? next
               : null;
           if (pairedReply) index += 1;
-          const failureText = deliveryFailure(entry) ?? (pairedReply ? deliveryFailure(pairedReply) : null);
-          staged.push({
-            kind: "exchange",
-            id: `exchange:${entry.id}`,
-            anchor: entry,
-            exchange: {
-              kind: "consult",
-              id: `exchange:${entry.id}`,
-              entryIds: pairedReply ? [entry.id, pairedReply.id] : [entry.id],
-              at: pairedReply?.at ?? entry.at,
-              commander,
-              commodore,
-              askEntry: entry,
-              replyEntry: pairedReply,
-              questionText: entry.text.trim() || null,
-              replyText: pairedReply?.text.trim() || null,
-              noAdvice: pairedReply?.noAdvice === true,
-              failureText,
-              openEntryId: pairedReply?.id ?? entry.id,
-            },
-          });
+          const { exchange, anchor } = buildConsultExchange(entry, pairedReply);
+          staged.push({ kind: "exchange", id: exchange.id, anchor, exchange });
           continue;
         }
-        staged.push({
-          kind: "exchange",
-          id: `exchange:${entry.id}`,
-          anchor: entry,
-          exchange: {
-            kind: "consult",
-            id: `exchange:${entry.id}`,
-            entryIds: [entry.id],
-            at: entry.at,
-            commander,
-            commodore,
-            askEntry: null,
-            replyEntry: entry,
-            questionText: null,
-            replyText: entry.text.trim() || null,
-            noAdvice: entry.noAdvice === true,
-            failureText: deliveryFailure(entry),
-            openEntryId: entry.id,
-          },
-        });
+        const { exchange, anchor } = buildConsultExchange(null, entry);
+        staged.push({ kind: "exchange", id: exchange.id, anchor, exchange });
         continue;
       }
 
@@ -461,31 +473,55 @@ export function buildDispatchTimeline(
       continue;
     }
 
-    // 자율 기상 맥락 구분선(기준 제안·검토 대기·루틴 등)
-    if (entry.kind === "note" && entry.tone === "wake") {
-      staged.push({ kind: "wake-divider", id: `wake:${entry.id}`, entry, anchor: entry });
-      continue;
-    }
-
     staged.push({ kind: "entry", id: entry.id, entry, anchor: entry });
   }
 
   flushBoard();
 
-  // 목표별 최신 디스패치 그룹을 찾아, 같은 목표의 이전 턴 행위를 최신 카드 1개로 forward-append 한다.
+  // 목표별 최신 디스패치 그룹과 자문 쌍(pairKey)의 질문·답변을 미리 색인해 2패스에서 최신 시각 위치로 통합한다.
   const lastStageByTarget = new Map<string, number>();
+  const consultAskByKey = new Map<string, DelegationEntry>();
+  const consultReplyByKey = new Map<string, DelegationEntry>();
   for (const item of staged) {
-    if (item.kind !== "raw-dispatch") continue;
-    for (const entry of item.entries) {
-      const { key } = boardEntryTarget(entry, locale);
-      if (key !== "general") lastStageByTarget.set(key, item.stageIdx);
+    if (item.kind === "raw-dispatch") {
+      for (const entry of item.entries) {
+        const { key } = boardEntryTarget(entry, locale);
+        if (key !== "general") lastStageByTarget.set(key, item.stageIdx);
+      }
+      continue;
+    }
+    if (item.kind === "raw-consult") {
+      if (item.entry.via === "consult" && !consultAskByKey.has(item.pairKey)) {
+        consultAskByKey.set(item.pairKey, item.entry);
+      } else if (item.entry.via === "consult-reply") {
+        consultReplyByKey.set(item.pairKey, item.entry);
+      }
     }
   }
 
   const carriedByTarget = new Map<string, TaggedBoardEntry[]>();
+  const emittedConsultKeys = new Set<string>();
   const rawItems: DispatchTimelineItem[] = [];
 
   for (const item of staged) {
+    if (item.kind === "raw-consult") {
+      if (item.entry.via === "consult") {
+        // 같은 자문의 답변이 타임라인에 이미 있으면 답변 시각 자리에 1쌍으로 통합해 세운다(목표 흐름과 같은 forward-merge).
+        if (consultReplyByKey.has(item.pairKey)) continue;
+        if (emittedConsultKeys.has(item.pairKey)) continue;
+        emittedConsultKeys.add(item.pairKey);
+        const { exchange, anchor } = buildConsultExchange(item.entry, null);
+        rawItems.push({ kind: "exchange", id: exchange.id, anchor, exchange });
+        continue;
+      }
+      if (emittedConsultKeys.has(item.pairKey)) continue;
+      emittedConsultKeys.add(item.pairKey);
+      const pairedAsk = consultAskByKey.get(item.pairKey) ?? null;
+      const { exchange, anchor } = buildConsultExchange(pairedAsk, item.entry);
+      rawItems.push({ kind: "exchange", id: exchange.id, anchor, exchange });
+      continue;
+    }
+
     if (item.kind !== "raw-dispatch") {
       rawItems.push(item);
       continue;

@@ -534,6 +534,8 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
 
 /**
  * 지휘관 자문(consult)·동료 사령관 연락(peer)·사람 확인 질문/답변(ask) 카드.
+ * 자문은 목표 흐름과 같은 1줄 리본으로 기본 접어 두고, 클릭 또는 reveal 점프 시 질문·답변을 한 카드로 펼친다.
+ * 전달 실패가 있을 때만 오류 누락을 막기 위해 자동으로 펼친다.
  */
 export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
   exchange,
@@ -542,6 +544,7 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
   onOpenRecord,
   openLabel,
   revealedEntryId,
+  revealedNonce,
 }: {
   readonly exchange: DispatchExchange;
   readonly language: ConsoleLocale | undefined;
@@ -549,30 +552,106 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
   readonly onOpenRecord: ((request: BoardActionRecordRequest) => void) | undefined;
   readonly openLabel?: string | undefined;
   readonly revealedEntryId?: string | null | undefined;
+  readonly revealedNonce?: number | null | undefined;
 }) {
   const t = getGroupT(language);
   const references = React.useContext(ChatReferenceContext);
+  const [userExpanded, setUserExpanded] = React.useState<boolean | null>(null);
+  const [appliedRevealKey, setAppliedRevealKey] = React.useState<string | null>(null);
   const revealedHere = revealedEntryId != null && exchange.entryIds.includes(revealedEntryId);
+  const revealKey = revealedHere && revealedEntryId ? `${revealedNonce ?? ""}:${revealedEntryId}` : null;
+  if (exchange.kind === "consult" && revealKey && appliedRevealKey !== revealKey) {
+    setAppliedRevealKey(revealKey);
+    if (userExpanded !== true) setUserExpanded(true);
+  } else if (!revealKey && appliedRevealKey !== null) {
+    setAppliedRevealKey(null);
+  }
   const rootEntryId = revealedHere ? revealedEntryId : exchange.entryIds[0]!;
   const time = formatTime(exchange.at, language);
 
   if (exchange.kind === "consult") {
+    const isPending = !exchange.replyEntry;
+    const hasFailure = Boolean(exchange.failureText);
+    const forceOpen = hasFailure;
+    const expanded = forceOpen || (userExpanded ?? false);
+    const timeRange = formatTimeRange(exchange.askedAt, exchange.repliedAt, language);
+    const askTime = formatTime(exchange.askedAt, language);
+    const replyTime = formatTime(exchange.repliedAt, language);
+    const status = hasFailure
+      ? { label: t("group.delegation.failed"), tone: "fail" as const }
+      : exchange.replyEntry && exchange.noAdvice
+        ? { label: t("group.consult.noAdvice"), tone: "neutral" as const }
+        : exchange.replyEntry
+          ? { label: t("group.dispatch.consultDone"), tone: "done" as const }
+          : { label: t("group.dispatch.consultPending"), tone: "active" as const };
+
+    if (!expanded) {
+      return (
+        <div
+          className="dispatch-flow"
+          data-entry-id={rootEntryId}
+          data-entry-ids={exchange.entryIds.join(" ")}
+        >
+          <button
+            type="button"
+            className={`dispatch-flow-ribbon${isPending ? " is-live" : ""}`}
+            aria-expanded={false}
+            aria-label={t("group.dispatch.consultExpand")}
+            onClick={() => setUserExpanded(true)}
+          >
+            <span className="dispatch-flow-ribbon-chain">
+              <span className="dispatch-flow-ribbon-single">
+                <SpeakerMark speaker={exchange.commander} size="sm" />
+                <span className="dispatch-flow-ribbon-title">{exchange.commander.name}</span>
+                <span className="dispatch-flow-ribbon-trail">
+                  <span>{t("group.dispatch.consultLabel")}</span>
+                  <span className="dispatch-flow-sep" aria-hidden="true">·</span>
+                  {exchange.askEntry && exchange.replyEntry ? (
+                    <>
+                      <span>{t("group.dispatch.consultQuestion")}</span>
+                      <span className="dispatch-flow-ribbon-arrow" aria-hidden="true">→</span>
+                      <span className={`dispatch-flow-ribbon-state is-${status.tone}`}>{t("group.dispatch.consultAnswer")}</span>
+                    </>
+                  ) : exchange.replyEntry ? (
+                    <span className={`dispatch-flow-ribbon-state is-${status.tone}`}>{t("group.dispatch.consultAnswer")}</span>
+                  ) : (
+                    <span className={`dispatch-flow-ribbon-state is-${status.tone}`}>{t("group.dispatch.consultQuestion")}</span>
+                  )}
+                </span>
+              </span>
+            </span>
+            <span className="dispatch-flow-ribbon-meta">
+              <span className={`dispatch-flow-live-status is-${status.tone}`}>
+                <span className={isPending ? "dispatch-flow-live-dot" : "dispatch-flow-live-status-dot"} aria-hidden="true" />
+                <span>{status.label}</span>
+              </span>
+              {timeRange ? <span>{timeRange}</span> : null}
+              <ChevronGlyph direction="down" className="dispatch-flow-ribbon-chev" />
+            </span>
+          </button>
+        </div>
+      );
+    }
+
+    const isDoneCard = !isPending && !hasFailure && !exchange.noAdvice;
     return (
       <div
-        className={`dispatch-exchange${exchange.failureText ? " has-error" : ""}`}
+        className={`dispatch-exchange${isPending ? " is-live" : ""}${isDoneCard ? " is-done" : ""}${hasFailure ? " has-error" : ""}`}
         data-entry-id={rootEntryId}
         data-entry-ids={exchange.entryIds.join(" ")}
       >
-        <div className="dispatch-exchange-head">
-          <span className="dispatch-exchange-pair">
-            <SpeakerMark speaker={exchange.commander} size="sm" />
-            <span>{exchange.commander.name}</span>
-            <span className="dispatch-exchange-sep" aria-hidden="true">⇄</span>
-            <SpeakerMark speaker={exchange.commodore} size="sm" />
+        <div className="dispatch-flow-head">
+          <span className="dispatch-flow-head-left">
+            {isPending ? <span className="dispatch-flow-live-dot" aria-hidden="true" /> : null}
             <span>{t("group.dispatch.consultPair", { name: exchange.commodore.name })}</span>
+            {timeRange ? (
+              <>
+                <span className="dispatch-flow-sep" aria-hidden="true">·</span>
+                <span className="dispatch-flow-head-time">{timeRange}</span>
+              </>
+            ) : null}
           </span>
           <div className="dispatch-flow-node-actions">
-            {time ? <span className="dispatch-alert-meta">{time}</span> : null}
             {onOpenRelay ? (
               <button
                 type="button"
@@ -584,21 +663,56 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
                 <span aria-hidden="true">↗</span>
               </button>
             ) : null}
+            {forceOpen ? null : (
+              <button
+                type="button"
+                className="dispatch-flow-collapse"
+                aria-expanded={true}
+                onClick={() => setUserExpanded(false)}
+              >
+                <span>{t("group.dispatch.collapseShort")}</span>
+                <ChevronGlyph direction="down" className="dispatch-flow-collapse-chev" />
+              </button>
+            )}
           </div>
+        </div>
+        <div className="dispatch-exchange-head">
+          <span className="dispatch-exchange-pair">
+            <SpeakerMark speaker={exchange.commander} size="sm" />
+            <span>{exchange.commander.name}</span>
+            <span className="dispatch-exchange-sep" aria-hidden="true">⇄</span>
+            <SpeakerMark speaker={exchange.commodore} size="sm" />
+            <span>{exchange.commodore.name}</span>
+          </span>
+          <span className={`dispatch-flow-live-status is-${status.tone}`}>
+            <span className={isPending ? "dispatch-flow-live-dot" : "dispatch-flow-live-status-dot"} aria-hidden="true" />
+            <span>{status.label}</span>
+          </span>
         </div>
         <div className="dispatch-exchange-body">
           {exchange.questionText ? (
             <div className="dispatch-exchange-row">
-              <span className="dispatch-exchange-label">{t("group.dispatch.consultQuestion")}</span>
+              <div className="dispatch-exchange-row-head">
+                <span className="dispatch-exchange-label">{t("group.dispatch.consultQuestion")}</span>
+                {askTime ? <span className="dispatch-exchange-time">{askTime}</span> : null}
+              </div>
               <p className="dispatch-exchange-text">{conciseExcerpt(exchange.questionText, 240)}</p>
             </div>
           ) : null}
           {exchange.replyText || exchange.noAdvice ? (
             <div className="dispatch-exchange-reply">
-              <span className="dispatch-exchange-label">{t("group.dispatch.consultAnswer")}</span>
+              <div className="dispatch-exchange-row-head">
+                <span className="dispatch-exchange-label">{t("group.dispatch.consultAnswer")}</span>
+                {replyTime ? <span className="dispatch-exchange-time">{replyTime}</span> : null}
+              </div>
               <p className="dispatch-exchange-text">
                 {exchange.noAdvice ? t("group.consult.noAdvice") : conciseExcerpt(exchange.replyText ?? "", 240)}
               </p>
+            </div>
+          ) : isPending ? (
+            <div className="dispatch-exchange-waiting">
+              <span className="dispatch-flow-live-dot" aria-hidden="true" />
+              <span>{t("group.dispatch.consultWaitingBody")}</span>
             </div>
           ) : null}
           {exchange.failureText ? (
@@ -725,33 +839,6 @@ export const DispatchAlertNote = React.memo(function DispatchAlertNote({
         {time ? <span className="dispatch-alert-meta">{time}</span> : null}
       </div>
       <div className="dispatch-alert-body">{entry.text}</div>
-    </div>
-  );
-});
-
-/**
- * 사람 발화 없이 보드 변화·루틴으로 사령관이 자율 기상한 턴 앞에 서는 1줄 맥락 구분선.
- */
-export const DispatchWakeDivider = React.memo(function DispatchWakeDivider({
-  entry,
-  language,
-}: {
-  readonly entry: NoteEntry;
-  readonly language: ConsoleLocale | undefined;
-}) {
-  const time = formatTime(entry.at, language);
-  return (
-    <div className="dispatch-wake" data-entry-id={entry.id} role="separator">
-      <span className="dispatch-wake-pill">
-        <span className="dispatch-wake-dot" aria-hidden="true" />
-        <span className="dispatch-wake-text">{entry.text}</span>
-        {time ? (
-          <>
-            <span className="dispatch-wake-sep" aria-hidden="true">·</span>
-            <span className="dispatch-wake-time">{time}</span>
-          </>
-        ) : null}
-      </span>
     </div>
   );
 });
