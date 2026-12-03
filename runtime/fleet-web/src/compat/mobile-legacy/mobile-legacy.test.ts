@@ -377,12 +377,12 @@ describe("compat/mobile-legacy", () => {
     expect(dom.win.__fleetMobilePainted).toBe(true);
     expect(dom.win.dispatchedEvents).toEqual(["fleet-mobile-painted"]);
 
-    // Popups hold/show never sets data-covers-native-view.
     const releaseHold = slots.popups.hold();
     const releaseShow = slots.popups.show();
-    expect(dom.docElement.getAttribute("data-covers-native-view")).toBeNull();
+    expect(handle.getPopupCounts()).toEqual({ hold: 1, show: 1 });
     releaseHold();
     releaseShow();
+    expect(handle.getPopupCounts()).toEqual({ hold: 0, show: 0 });
 
     handle.dispose();
     expect(dom.win.__fleetMobileBack).toBeUndefined();
