@@ -4,8 +4,8 @@
 // subscribe seam rather than sharing one store. Isolated per server via ServerStore.retain.
 
 import { useSyncExternalStore } from "react";
+import { createServerBucket } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, subscribeTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import type { ObjectiveActivityVisual } from "./objective-activity.js";
 
 export const OBJECTIVE_MARKS_RETAIN_KEY = "execution:marks";
@@ -49,12 +49,14 @@ function disposeBucket(bucket: ObjectiveMarksBucket): void {
   bucket.activityChangedAt.clear();
 }
 
-const unboundBucket: ObjectiveMarksBucket = createBucket();
+const objectiveMarksBucket = createServerBucket<ObjectiveMarksBucket>({
+  key: OBJECTIVE_MARKS_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): ObjectiveMarksBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<ObjectiveMarksBucket>(OBJECTIVE_MARKS_RETAIN_KEY, createBucket, disposeBucket);
+  return objectiveMarksBucket.current(targetStore);
 }
 
 // ─── departure ─────────────────────────────────────────────────────────────────
@@ -277,8 +279,8 @@ function emitStatusDetail(): void {
   for (const listener of [...statusDetailListeners]) listener();
 }
 
-subscribeTransitionalServer(() => {
+objectiveMarksBucket.subscribeActive(() => {
   emitDeparture();
   emitIdleArrival();
   emitStatusDetail();
-});
+}, { immediate: false });

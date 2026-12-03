@@ -1,8 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import type { KeyValueStore } from "../../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 컨텍스트 레일의 사람 몫 상태. 켜짐/꺼짐과 카드별 접힘은 서버별 저장소(`server.storage`)에 기억하고(켜짐이 기본),
@@ -79,15 +78,15 @@ function disposeBucket(bucket: ContextRailBucket): void {
   };
 }
 
-const unboundBucket = createBucket(null);
+const contextRailBucket = createServerBucket<ContextRailBucket>({
+  key: CONTEXT_RAIL_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 const listeners = new Set<() => void>();
-let activeServer: ServerStore | null = null;
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: ContextRailBucket; readonly server: ServerStore | null } {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return { bucket: unboundBucket, server: null };
-  const bucket = server.retain(CONTEXT_RAIL_RETAIN_KEY, () => createBucket(server), disposeBucket);
-  return { bucket, server };
+  return contextRailBucket.resolve(target);
 }
 
 function emit(): void {
@@ -101,24 +100,18 @@ function publishBucket(bucket: ContextRailBucket, next: ContextRailState): void 
 }
 
 function closeFlyoutIfOpen(server: ServerStore | null): void {
-  if (!server) {
-    if (unboundBucket.state.flyout !== null) {
-      unboundBucket.state = { ...unboundBucket.state, flyout: null };
-    }
-    return;
-  }
-  const existing = server.getRetained<ContextRailBucket>(CONTEXT_RAIL_RETAIN_KEY);
+  const existing = contextRailBucket.peek(server);
   if (existing && !existing.disposed && existing.state.flyout !== null) {
     existing.state = { ...existing.state, flyout: null };
   }
 }
 
 // 서버 전환 시 일시 오버레이(flyout)만 닫고, enabled·memory·details는 각 서버 버킷에 그대로 보존한다.
-subscribeTransitionalServer((nextStore) => {
-  if (activeServer !== nextStore) {
-    closeFlyoutIfOpen(activeServer);
+contextRailBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial") return;
+  if (previousStore !== nextStore) {
+    closeFlyoutIfOpen(previousStore);
     closeFlyoutIfOpen(nextStore);
-    activeServer = nextStore;
   }
   emit();
 });
@@ -143,10 +136,10 @@ export function getContextRailState(server?: ServerStore | null): ContextRailSta
 }
 
 export function useContextRailState(): ContextRailState {
-  const contextServer = useOptionalActiveServerStore();
+  const bucket = contextRailBucket.useActive();
   const getSnapshot = useCallback(
-    () => resolveBucket(contextServer ?? undefined).bucket.state,
-    [contextServer],
+    () => bucket.state,
+    [bucket],
   );
   return useSyncExternalStore(subscribeContextRail, getSnapshot, getSnapshot);
 }

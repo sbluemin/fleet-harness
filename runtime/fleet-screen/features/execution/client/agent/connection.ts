@@ -5,20 +5,16 @@ import type { ClientNotificationsCapability } from "../../shared/notification-po
 import type { ClientObjectiveRuntimeCapability, ClientObjectiveRecordsCapability, ObjectiveActivity, ObjectiveRuntimeState } from "../../shared/client-contract.js";
 
 import { isServerBootAuthorized } from "../../../../core/client/src/runtime/server-boot.js";
+import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionStoppedError, isConnectionSwitchedError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import {
-  getTransitionalServer,
-  isNoActiveConnectionError,
-  serverEvents,
-  subscribeTransitionalServer,
-} from "../../../../core/client/src/runtime/transitional/index.js";
+import { isNoActiveConnectionError } from "../../../../core/client/src/runtime/transitional/index.js";
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay } from "../reconnect-delay.js";
 import { currentTerminalLocale, getT } from "./i18n/index.js";
 import { fetchAgentState, fetchSessions } from "./api.js";
 import { interpretAgentSessionFrame } from "./sse.js";
 import { applySessionUpdate, hydrateAgentClis, hydrateSessions, setAgentState } from "./store.js";
 
-type AgentEventStream = ReturnType<typeof serverEvents>;
+type AgentEventStream = ReturnType<ServerStore["events"]>;
 
 export interface AgentConnectionOptions {
   readonly objectiveRecords: ClientObjectiveRecordsCapability;
@@ -31,16 +27,11 @@ export interface AgentConnectionOptions {
 // 서버 전환 시 다른 서버의 동일 id와 섞이지 않게 ServerStore.retain 단위로 격리한다.
 export const AGENT_CONNECTION_RETAIN_KEY = "execution:agent-connection";
 
-const unboundLastActivity = new Map<string, ObjectiveActivity | "dormant">();
-
-function getLastActivityMap(store: ServerStore | null): Map<string, ObjectiveActivity | "dormant"> {
-  if (!store) return unboundLastActivity;
-  return store.retain<Map<string, ObjectiveActivity | "dormant">>(
-    AGENT_CONNECTION_RETAIN_KEY,
-    () => new Map(),
-    (map) => { map.clear(); },
-  );
-}
+const lastActivityBucket = createServerBucket<Map<string, ObjectiveActivity | "dormant">>({
+  key: AGENT_CONNECTION_RETAIN_KEY,
+  create: () => new Map(),
+  dispose: (map) => { map.clear(); },
+});
 // 채팅이 인수한 Objective의 축도 이제 서버 세션 스냅샷이 진다(chatActive/chatWorking). 그래서
 // "채팅 뷰가 열려 있는 동안만 터미널 스냅샷을 막는" 클라이언트 인수 표시는 더 필요하지 않다 —
 // 축의 주인이 열려 있다 닫히는 패널이면 패널을 닫는 순간 축이 폴백으로 되돌아 다시 휴면이 된다.
@@ -150,10 +141,10 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
   const openStreamForBoundStore = (): void => {
     if (disposed || activeStream !== null || boundStore === null) return;
     const targetStore = boundStore;
-    if (getTransitionalServer() !== targetStore || !isServerBootAuthorized(targetStore)) return;
+    if (getActiveServer() !== targetStore || !isServerBootAuthorized(targetStore)) return;
     let stream: AgentEventStream;
     try {
-      stream = serverEvents(AGENT_EVENTS_PATH);
+      stream = targetStore.events(AGENT_EVENTS_PATH);
     } catch {
       return;
     }
@@ -235,17 +226,16 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     }
   };
 
-  // 과도기 활성 서버 변화("switch" | "reopened")를 직접 구독해 A→B→A 전환·재개방 뒤에도
-  // 이전 스트림을 닫고 새 활성 서버로 `/api/v1/agent/events`를 다시 열어 스냅숏을 맞춘다.
-  const unsubscribeTransitional = subscribeTransitionalServer((store) => {
+  // 정식 활성 서버 변화("initial" | "switch" | "reopened")를 직접 구독해 초기 연결과
+  // A→B→A 전환·재개방 뒤에도 이전 스트림을 닫고 새 활성 서버로 `/api/v1/agent/events`를 열어 스냅숏을 맞춘다.
+  const unsubscribeActiveServer = subscribeActiveServer((store) => {
     syncToServer(store);
   });
-  syncToServer(getTransitionalServer());
 
   return () => {
     if (disposed) return;
     disposed = true;
-    unsubscribeTransitional();
+    unsubscribeActiveServer();
     unbindStore();
   };
 }
@@ -273,7 +263,7 @@ export function applyRuntime(
   targetStore?: ServerStore | null,
 ): void {
   const activity: ObjectiveActivity | "dormant" = state.lifecycle === "dormant" ? "dormant" : state.activity;
-  const activityMap = getLastActivityMap(targetStore === undefined ? getTransitionalServer() : targetStore);
+  const activityMap = lastActivityBucket.current(targetStore);
   const previous = activityMap.get(sessionId);
   options.runtime.set(sessionId, state);
   activityMap.set(sessionId, activity);

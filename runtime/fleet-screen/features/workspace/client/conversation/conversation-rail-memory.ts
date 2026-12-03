@@ -2,8 +2,8 @@ import { useEffect } from "react";
 
 import { subscribeRailPanelPersonToggle } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /*
  * 기본 탭을 가진 플러그인 대화(사령관)의 오른쪽 사이드바 기억 — 서버별 저장소(`server.storage`)에 남기고, 대화 종류마다 하나다.
@@ -14,13 +14,8 @@ import { subscribeTransitionalServer } from "../../../../core/client/src/runtime
  *   대화 전환 cleanup 이 탭 패널을 닫아도 사람이 보던 탭이 돌아온다. 그 대화의 탭이 아닌 값(옛 탭 id 등)은 버리고 기본 탭을 연다.
  */
 
-let activeServer: ServerStore | null = null;
-subscribeTransitionalServer((store) => {
-  activeServer = store;
-});
-
 function resolveServer(server?: ServerStore | null): ServerStore | null {
-  return server === undefined ? activeServer : server;
+  return server === undefined ? getActiveServer() : server;
 }
 
 function railClosedKey(surfaceId: string): string {

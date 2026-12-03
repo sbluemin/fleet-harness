@@ -3,16 +3,13 @@ import type { ObjectivesClientDeps } from "./deps.js";
 import { useSyncExternalStore } from "react";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
+import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import {
   isConnectionStoppedError,
   isConnectionSwitchedError,
   type ServerStore,
 } from "../../../core/client/src/runtime/server-store.js";
-import {
-  getTransitionalServer,
-  isNoActiveConnectionError,
-  subscribeTransitionalServer,
-} from "../../../core/client/src/runtime/transitional/index.js";
+import { isNoActiveConnectionError } from "../../../core/client/src/runtime/transitional/index.js";
 
 import { OBJECTIVE_PURGED_EVENT } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { accessObjective, describeObjective } from "../../execution/client/objective-records.js";
@@ -213,16 +210,18 @@ function disposeBucket(bucket: ObjectivesStateBucket): void {
   bucket.lastConnection = "live";
 }
 
-const fallbackBucket = createBucket();
+const objectivesBucket = createServerBucket<ObjectivesStateBucket>({
+  key: OBJECTIVES_STATE_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function resolveStore(targetStore?: ServerStore | null): ServerStore | null {
-  return targetStore !== undefined ? targetStore : getTransitionalServer();
+  return targetStore !== undefined ? targetStore : getActiveServer();
 }
 
 function getBucket(targetStore?: ServerStore | null): ObjectivesStateBucket {
-  const store = resolveStore(targetStore);
-  if (!store) return fallbackBucket;
-  return store.retain(OBJECTIVES_STATE_RETAIN_KEY, createBucket, disposeBucket);
+  return objectivesBucket.current(targetStore);
 }
 
 function isConnectionSwitchOrStopError(error: unknown): boolean {
@@ -488,15 +487,10 @@ function loadRegisteredTheaters(api: ClientApiCapability, targetStore?: ServerSt
   });
 }
 
-let lastActiveStore: ServerStore | null = resolveStore();
-let lastActiveBucket: ObjectivesStateBucket | null = lastActiveStore ? getBucket(lastActiveStore) : null;
-
 export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
   installed = ctx;
   const initialStore = resolveStore();
   const initialBucket = getBucket(initialStore);
-  lastActiveStore = initialStore;
-  lastActiveBucket = initialBucket;
   // 실패 장부는 새 설치에서 처음부터다 — 확정 실패로 정착시킨 Theater 도 다시 묻는다.
   for (const [commodoreId, retry] of [...initialBucket.loadRetries]) if (retry.permanent) unsettle(commodoreId, initialStore);
   initialBucket.loadRetries.clear();
@@ -630,8 +624,9 @@ export function installObjectiveState(ctx: ObjectivesClientDeps): () => void {
   return () => {
     offOwnerRemoved(); offItem(); offArchived(); offRestored(); offGroup(); offPurged(); offRemoved(); offReconnect?.(); offOwners(); offConsole();
     if (installed === ctx) installed = null;
-    clearRetryTimer(getBucket());
-    if (lastActiveBucket) clearRetryTimer(lastActiveBucket);
+    clearRetryTimer(initialBucket);
+    const activeBucket = objectivesBucket.peek(getActiveServer());
+    if (activeBucket && activeBucket !== initialBucket) clearRetryTimer(activeBucket);
   };
 }
 
@@ -1114,13 +1109,13 @@ export function useOwnerView(commodoreId: string | null): ObjectiveViewState {
   );
 }
 
-subscribeTransitionalServer((store) => {
-  if (lastActiveBucket && lastActiveStore !== store) {
-    clearRetryTimer(lastActiveBucket);
+objectivesBucket.subscribeActive((store, reason, previousStore) => {
+  if (reason === "initial") return;
+  if (previousStore !== null && previousStore !== store) {
+    const prevBucket = objectivesBucket.peek(previousStore);
+    if (prevBucket) clearRetryTimer(prevBucket);
   }
-  lastActiveStore = store;
   const bucket = getBucket(store);
-  lastActiveBucket = bucket;
   if (installed && store && isServerBootAuthorized(store)) {
     bucket.objectiveRecordsSnapshot = installed.consoleState.getObjectiveRecords({ nested: true });
     bucket.listedCommodores = new Set(commodoreIds());

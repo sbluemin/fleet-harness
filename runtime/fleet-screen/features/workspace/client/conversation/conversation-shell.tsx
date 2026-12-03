@@ -25,8 +25,8 @@ import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from 
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
 import { closeRailPanel, dismissRailPanel, getRailStoreSnapshot, openRailPanel, presentRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 import { conversationRailTab, mayAutoOpenConversationRail, useConversationRailMemory } from "./conversation-rail-memory.js";
 import { mountConversationObjectiveTabsHost, registerConversationObjectiveTab, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
@@ -99,14 +99,10 @@ export const CONVERSATION_MIN_WIDTH = 480;
 export const CONVERSATION_RESERVED_ARENA_WIDTH = CONVERSATION_MIN_WIDTH;
 
 const RETIRED_LAST_PANELS = new Set(["commodore-info", "commodore-routines", "conversation.members"]);
-let activeShellServer: ServerStore | null = null;
-subscribeTransitionalServer((store) => {
-  activeShellServer = store;
-});
 
 function readLastPanel(server?: ServerStore | null): string | null {
   try {
-    const resolved = server === undefined ? activeShellServer : server;
+    const resolved = server === undefined ? getActiveServer() : server;
     const stored = resolved?.storage.get(LAST_PANEL_KEY) ?? null;
     return stored !== null && RETIRED_LAST_PANELS.has(stored) ? null : stored;
   } catch {
@@ -116,7 +112,7 @@ function readLastPanel(server?: ServerStore | null): string | null {
 
 function writeLastPanel(id: string, server?: ServerStore | null): void {
   try {
-    const resolved = server === undefined ? activeShellServer : server;
+    const resolved = server === undefined ? getActiveServer() : server;
     resolved?.storage.set(LAST_PANEL_KEY, id);
   } catch {
     // 기억하지 못해도 이번 화면의 패널은 선다.

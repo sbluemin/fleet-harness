@@ -1,7 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, subscribeTransitionalServer } from "../../../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 지휘관 원장 보기 — 「구성원」 탭에서 지휘관 줄을 눌러 가운데 칸에 지휘관의 기존 본문을 읽기 전용으로 세운 상태.
@@ -36,12 +35,14 @@ function disposeBucket(bucket: CommanderLedgerBucket): void {
   bucket.framed.clear();
 }
 
-const unboundBucket: CommanderLedgerBucket = createBucket();
+const commanderLedgerBucket = createServerBucket<CommanderLedgerBucket>({
+  key: COMMANDER_LEDGER_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): CommanderLedgerBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<CommanderLedgerBucket>(COMMANDER_LEDGER_RETAIN_KEY, createBucket, disposeBucket);
+  return commanderLedgerBucket.current(targetStore);
 }
 
 const listeners = new Set<() => void>();
@@ -52,9 +53,9 @@ function notify(): void {
   for (const listener of [...listeners]) listener();
 }
 
-subscribeTransitionalServer(() => {
+commanderLedgerBucket.subscribeActive(() => {
   notify();
-});
+}, { immediate: false });
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -82,10 +83,10 @@ export function subscribeCommanderLedger(listener: () => void): () => void {
 }
 
 export function useCommanderLedgerChosen(rootObjectiveId: string | null): boolean {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = commanderLedgerBucket.useActive();
   const getSnapshot = useCallback(
-    () => rootObjectiveId !== null && getBucket(activeServer ?? undefined).chosen.has(rootObjectiveId),
-    [rootObjectiveId, activeServer],
+    () => rootObjectiveId !== null && bucket.chosen.has(rootObjectiveId),
+    [rootObjectiveId, bucket],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
@@ -104,10 +105,10 @@ export function frameCommanderLedger(rootObjectiveId: string, targetStore?: Serv
 
 /** 이 Objective 의 본문이 지금 지휘관 원장 틀 안에 서 있는가 — 채팅 본문이 입력 틀을 뺄지 읽는다. */
 export function useCommanderLedgerFramed(objectiveId: string): boolean {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = commanderLedgerBucket.useActive();
   const getSnapshot = useCallback(
-    () => getBucket(activeServer ?? undefined).framed.has(objectiveId),
-    [objectiveId, activeServer],
+    () => bucket.framed.has(objectiveId),
+    [objectiveId, bucket],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

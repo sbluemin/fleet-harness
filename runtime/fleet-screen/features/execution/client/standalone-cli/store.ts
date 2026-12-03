@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { getTransitionalServer, serverRequest, subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
+import { serverRequest } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 독립 CLI(Claude Code) 패널과 선택 팔레트의 화면 상태. Console 하나에 1슬롯이다.
@@ -93,16 +93,17 @@ function disposeBucket(bucket: StandaloneCliBucket): void {
   bucket.state = createInitialState();
 }
 
-const unboundBucket: StandaloneCliBucket = createBucket();
+const standaloneCliBucket = createServerBucket<StandaloneCliBucket>({
+  key: STANDALONE_CLI_RETAIN_KEY,
+  create: createBucket,
+  dispose: disposeBucket,
+});
 
 function getBucket(targetStore?: ServerStore | null): StandaloneCliBucket {
-  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
-  if (!store) return unboundBucket;
-  return store.retain<StandaloneCliBucket>(STANDALONE_CLI_RETAIN_KEY, createBucket, disposeBucket);
+  return standaloneCliBucket.current(targetStore);
 }
 
 const listeners = new Set<() => void>();
-let lastActiveStore: ServerStore | null = getTransitionalServer();
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
@@ -113,16 +114,16 @@ function write(bucket: StandaloneCliBucket, next: StandaloneCliViewState): void 
   emit();
 }
 
-subscribeTransitionalServer((nextStore) => {
-  if (lastActiveStore !== nextStore) {
-    if (lastActiveStore !== null) {
-      const prevBucket = getBucket(lastActiveStore);
+standaloneCliBucket.subscribeActive((nextStore, reason, previousStore) => {
+  if (reason === "initial") return;
+  if (previousStore !== null && previousStore !== nextStore) {
+    const prevBucket = standaloneCliBucket.peek(previousStore);
+    if (prevBucket) {
       prevBucket.returnFocus = null;
       if (prevBucket.state.paletteOpen) {
         prevBucket.state = { ...prevBucket.state, paletteOpen: false };
       }
     }
-    lastActiveStore = nextStore;
   }
   emit();
 });
@@ -161,10 +162,10 @@ export function subscribeStandaloneCli(listener: () => void): () => void {
 }
 
 export function useStandaloneCliState(): StandaloneCliViewState {
-  const activeServer = useOptionalActiveServerStore();
+  const bucket = standaloneCliBucket.useActive();
   const getSnapshot = useCallback(
-    () => getBucket(activeServer ?? undefined).state,
-    [activeServer],
+    () => bucket.state,
+    [bucket],
   );
   return useSyncExternalStore(subscribeStandaloneCli, getSnapshot, getSnapshot);
 }
@@ -207,8 +208,7 @@ export async function refreshStandaloneCliState(targetStore?: ServerStore | null
 }
 
 async function refreshServerState(targetStore?: ServerStore | null): Promise<void> {
-  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
-  const bucket = getBucket(resolvedStore);
+  const { server: resolvedStore, bucket } = standaloneCliBucket.resolve(targetStore);
   const seq = ++bucket.refreshSeq;
   const remote = await fetchServerSlots(resolvedStore);
   if (!remote || seq !== bucket.refreshSeq) return;
@@ -237,8 +237,7 @@ export async function toggleStandaloneCli(
   viewed: { readonly commodoreId: string | null; readonly theaterId: string | null },
   targetStore?: ServerStore | null,
 ): Promise<void> {
-  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
-  const bucket = getBucket(resolvedStore);
+  const { server: resolvedStore, bucket } = standaloneCliBucket.resolve(targetStore);
   if (bucket.state.paletteOpen) {
     closeStandaloneCliPalette(resolvedStore);
     return;
@@ -259,8 +258,7 @@ export async function switchStandaloneCli(
   viewed: { readonly commodoreId: string | null; readonly theaterId: string | null },
   targetStore?: ServerStore | null,
 ): Promise<void> {
-  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
-  const bucket = getBucket(resolvedStore);
+  const { server: resolvedStore, bucket } = standaloneCliBucket.resolve(targetStore);
   if (bucket.state.paletteOpen) {
     closeStandaloneCliPalette(resolvedStore);
     return;
@@ -346,8 +344,7 @@ export async function selectStandaloneCli(
 
 /** 팔레트에서 살아 있는 CLI 세션을 종료한다. 서버가 종료를 확인한 경우에만 슬롯과 터미널을 걷는다. */
 export async function stopStandaloneCli(cli: StandaloneCliKind, targetStore?: ServerStore | null): Promise<void> {
-  const resolvedStore = targetStore === undefined ? getTransitionalServer() : targetStore;
-  const bucket = getBucket(resolvedStore);
+  const { server: resolvedStore, bucket } = standaloneCliBucket.resolve(targetStore);
   try {
     const response = resolvedStore
       ? await resolvedStore.request(STOP_PATH, {

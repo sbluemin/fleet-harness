@@ -8,11 +8,11 @@ import { resolveObjectiveActivity } from "../../../execution/client/objective-ac
 import { getState, subscribe } from "../../../../core/client/src/integration/store.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import {
   getTransitionalStorage,
   hasTransitionalStorage,
-  subscribeTransitionalServer,
 } from "../../../../core/client/src/runtime/transitional/index.js";
 
 interface SideBarState {
@@ -143,24 +143,18 @@ function disposeActivityBucket(bucket: SidebarActivityBucket): void {
   bucket.baselinedLiveActivityIds.clear();
 }
 
-const unboundActivityBucket = createActivityBucket();
-let activeServer: ServerStore | null = null;
+const sidebarActivityBucket = createServerBucket<SidebarActivityBucket>({
+  key: SIDEBAR_ACTIVITY_RETAIN_KEY,
+  create: createActivityBucket,
+  dispose: disposeActivityBucket,
+});
 
 function resolveActivityBucket(target?: ServerStore | null): {
   readonly server: ServerStore | null;
   readonly bucket: SidebarActivityBucket;
 } {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return { server: null, bucket: unboundActivityBucket };
-  return {
-    server,
-    bucket: server.retain(SIDEBAR_ACTIVITY_RETAIN_KEY, createActivityBucket, disposeActivityBucket),
-  };
+  return sidebarActivityBucket.resolve(target);
 }
-
-subscribeTransitionalServer((nextStore) => {
-  activeServer = nextStore;
-});
 
 // Objective의 활동 상태 — 전이 추적이 이 값끼리 비교한다.
 export type SideBarStatus = "awaiting" | "running" | "idle" | "ended";

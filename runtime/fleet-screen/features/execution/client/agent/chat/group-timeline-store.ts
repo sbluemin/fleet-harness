@@ -8,9 +8,10 @@ import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
 import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
+import { subscribeActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError } from "../../../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
-import { serverRequest, subscribeTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
 import { createChatSocketSession } from "./chat-store.js";
@@ -191,7 +192,7 @@ function releaseGroupTimelineRoot(rootId: string): void {
 /**
  * 활성 서버 전환 시 `(다)` 미분리 스토어의 이전 서버 소켓·이력·수요를 동기적으로 비운다.
  * 마운트된 React 훅(`activeSubscribers`)의 참조 수는 유지해 전환 완료 뒤 새 활성 서버(또는 복귀 서버)에서
- * `subscribeTransitionalServer`가 현재 보이는 루트를 다시 demand할 수 있게 한다.
+ * `subscribeActiveServer`가 현재 보이는 루트를 다시 demand할 수 있게 한다.
  */
 function resetGroupTimelineForConnectionSwitch(): void {
   clearAllTimers();
@@ -356,14 +357,14 @@ export function installGroupTimeline(ctx: {
     }
     notify();
   };
-  const offTransitional = subscribeTransitionalServer((store) => {
+  const offActiveServer = subscribeActiveServer((store) => {
     if (disposed || !store || !isServerBootAuthorized(store)) return;
     for (const [rootId, count] of activeSubscribers) {
       if (count > 0) demanded.add(rootId);
     }
     sync();
-  });
-  const cleanups = [subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync), offTransitional];
+  }, { immediate: false });
+  const cleanups = [subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync), offActiveServer];
   resync = sync;
   sync();
   return () => {

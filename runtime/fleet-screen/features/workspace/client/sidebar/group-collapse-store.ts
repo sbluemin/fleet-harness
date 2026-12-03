@@ -1,6 +1,6 @@
 import type { KeyValueStore } from "../../../../core/client/src/runtime/screen-storage.js";
+import { createServerBucket } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { subscribeTransitionalServer } from "../../../../core/client/src/runtime/transitional/index.js";
 
 /**
  * 그룹 접힘(대화 순환 순서가 읽는다).
@@ -20,18 +20,14 @@ interface GroupCollapseBucket {
   readonly storage: KeyValueStore | null;
 }
 
-const UNBOUND_BUCKET: GroupCollapseBucket = { storage: null };
-let activeServer: ServerStore | null = null;
+const groupCollapseBucket = createServerBucket<GroupCollapseBucket>({
+  key: GROUP_COLLAPSE_RETAIN_KEY,
+  create: (server) => ({ storage: server?.storage ?? null }),
+});
 
 function resolveBucket(target?: ServerStore | null): GroupCollapseBucket {
-  const server = target === undefined ? activeServer : target;
-  if (!server) return UNBOUND_BUCKET;
-  return server.retain(GROUP_COLLAPSE_RETAIN_KEY, () => ({ storage: server.storage }));
+  return groupCollapseBucket.current(target);
 }
-
-subscribeTransitionalServer((nextStore) => {
-  activeServer = nextStore;
-});
 
 /** 서버별·Theater별 그룹 접힘 표시 상태를 읽는다. */
 export function getTheaterGroupCollapse(theaterId: string, server?: ServerStore | null): GroupCollapseSlice {
