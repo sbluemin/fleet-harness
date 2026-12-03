@@ -1,4 +1,3 @@
-import { execFile, spawn } from "node:child_process";
 import os from "node:os";
 
 import {
@@ -6,7 +5,7 @@ import {
   withAgyAutoUpdateDisabled,
   type AgyExecutable,
 } from "@fleet-console/agent-runtime/antigravity";
-import { withHidden } from "@fleet-console/process";
+import type { OwnedProcessPort } from "@fleet-console/process";
 import type {
   ProviderDto,
   QuotaScope,
@@ -44,6 +43,7 @@ export interface AntigravityCommandRunRequest {
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   readonly abortOnInteractiveSignIn?: boolean;
+  readonly stdoutFormat?: "wsl-list";
 }
 
 export interface AntigravityCommandRunResult {
@@ -56,7 +56,9 @@ export interface AntigravityCommandRunResult {
   readonly spawnErrorCode?: string;
 }
 
-export interface AntigravityUsageDeps {
+type RunCommand = (request: AntigravityCommandRunRequest) => Promise<AntigravityCommandRunResult>;
+
+export type AntigravityUsageDeps = ({ processes: OwnedProcessPort; runCommand?: never } | { runCommand: RunCommand; processes?: never }) & {
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
   readonly homeDir?: string;
@@ -76,11 +78,9 @@ export interface AntigravityUsageDeps {
   }) => AgyExecutable | undefined;
   /** Optional test seam for listing currently running WSL distros without waking stopped ones. */
   readonly listRunningWslDistros?: () => Promise<readonly string[]>;
-  /** Optional test seam for executing `agy` commands. */
-  readonly runCommand?: (request: AntigravityCommandRunRequest) => Promise<AntigravityCommandRunResult>;
   /** Optional latch store; defaults to process-lifetime set that blocks a runtime after a model turn misfire. */
   readonly latch?: Set<string>;
-}
+};
 
 const processLatchedRuntimes = new Set<string>();
 
@@ -91,14 +91,14 @@ const processLatchedRuntimes = new Set<string>();
  * Never reads OAuth tokens, touches keychains directly, calls internal APIs, wakes stopped WSL
  * distributions, retries `/usage` on the same refresh, or passes `--disable-slash-commands`.
  */
-export async function readAntigravityUsage(deps: AntigravityUsageDeps = {}): Promise<ProviderDto> {
+export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<ProviderDto> {
   const platform = deps.platform ?? process.platform;
   const env = deps.env ?? process.env;
   const now = deps.now ?? Date.now;
   const latch = deps.latch ?? processLatchedRuntimes;
-  const runCommand = deps.runCommand ?? runAgyProcess;
+  const runCommand: RunCommand = deps.runCommand ?? ((request) => runAgyProcess(deps.processes, request));
 
-  const resolved = await resolveAntigravityCommand(deps, platform, env);
+  const resolved = await resolveAntigravityCommand(deps, platform, env, runCommand);
   if ("failure" in resolved) return resolved.failure;
   const { executable, runtimeKey } = resolved;
 
@@ -308,13 +308,14 @@ async function resolveAntigravityCommand(
   deps: AntigravityUsageDeps,
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
+  runCommand: RunCommand,
 ): Promise<{ readonly executable: AgyExecutable; readonly runtimeKey: string } | { readonly failure: ProviderDto }> {
   const rawOverride = deps.executableOverride ? deps.executableOverride() : env.AGY_BIN?.trim() || undefined;
   const override = rawOverride?.trim() || undefined;
 
   let cachedRunningWsl: Promise<ReadonlySet<string>> | undefined;
   const runningWslSet = (): Promise<ReadonlySet<string>> => {
-    cachedRunningWsl ??= (deps.listRunningWslDistros ?? listRunningWslDistrosOnHost)(env)
+    cachedRunningWsl ??= (deps.listRunningWslDistros?.() ?? listRunningWslDistrosOnHost(env, runCommand))
       .then((list) => new Set(list.map((name) => name.trim().toLowerCase()).filter(Boolean)))
       .catch(() => new Set<string>());
     return cachedRunningWsl;
@@ -379,21 +380,10 @@ async function stripStoppedWslEntriesFromEnv(
   return next;
 }
 
-function listRunningWslDistrosOnHost(env: NodeJS.ProcessEnv): Promise<readonly string[]> {
-  return new Promise((resolve) => {
-    execFile(
-      "wsl.exe",
-      ["--list", "--quiet", "--running"],
-      withHidden({ env, encoding: "buffer" as const, timeout: ANTIGRAVITY_WSL_LIST_TIMEOUT_MS, maxBuffer: 64 * 1024 }),
-      (error, stdout) => {
-        if (error || !Buffer.isBuffer(stdout)) {
-          resolve([]);
-          return;
-        }
-        resolve(decodeWslListOutput(stdout));
-      },
-    );
-  });
+async function listRunningWslDistrosOnHost(env: NodeJS.ProcessEnv, run: RunCommand): Promise<readonly string[]> {
+  const result = await run({ command: "wsl.exe", args: ["--list", "--quiet", "--running"], cwd: os.tmpdir(), env,
+    timeoutMs: ANTIGRAVITY_WSL_LIST_TIMEOUT_MS, stdoutFormat: "wsl-list" });
+  return result.exitCode === 0 && !result.timedOut ? result.stdout.split("\n") : [];
 }
 
 function buildRuntimeKey(platform: NodeJS.Platform, executable: AgyExecutable): string {
@@ -403,7 +393,7 @@ function buildRuntimeKey(platform: NodeJS.Platform, executable: AgyExecutable): 
 
 // ── Subprocess execution ──────────────────────────────────────────────────────
 
-function runAgyProcess(request: AntigravityCommandRunRequest): Promise<AntigravityCommandRunResult> {
+function runAgyProcess(processes: OwnedProcessPort, request: AntigravityCommandRunRequest): Promise<AntigravityCommandRunResult> {
   return new Promise((resolve) => {
     if (request.signal?.aborted) {
       resolve({ stdout: "", stderr: "", exitCode: null, timedOut: true });
@@ -411,7 +401,11 @@ function runAgyProcess(request: AntigravityCommandRunRequest): Promise<Antigravi
     }
 
     let settled = false;
-    let stdout = "";
+    const stdoutChunks: Buffer[] = [];
+    const readStdout = (): string => {
+      const bytes = Buffer.concat(stdoutChunks);
+      return request.stdoutFormat === "wsl-list" ? decodeWslListOutput(bytes).join("\n") : bytes.toString("utf8");
+    };
     let stderr = "";
     let stdoutBytes = 0;
     let stderrBytes = 0;
@@ -419,21 +413,16 @@ function runAgyProcess(request: AntigravityCommandRunRequest): Promise<Antigravi
     let interactiveSignIn = false;
     let killGraceTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const child = spawn(
-      request.command,
-      [...request.args],
-      withHidden({
-        cwd: request.cwd,
-        env: { ...request.env },
-        stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
-      }),
-    );
+    const child = processes.spawnOwned({ command: request.command, args: request.args,
+      cwd: request.cwd, env: request.env, stdin: "ignore" });
 
     const terminate = (): void => {
-      try { child.kill("SIGTERM"); } catch { /* already exited */ }
       if (!killGraceTimer) {
+        child.killGroup("SIGTERM");
         killGraceTimer = setTimeout(() => {
-          try { child.kill("SIGKILL"); } catch { /* already exited */ }
+          child.killGroup("SIGKILL");
+          // Waiting for pipe closure must not hold subsequent manual refreshes indefinitely.
+          finish({ stdout: readStdout(), stderr, exitCode: null, timedOut, interactiveSignIn });
         }, KILL_GRACE_MS);
         killGraceTimer.unref?.();
       }
@@ -467,7 +456,7 @@ function runAgyProcess(request: AntigravityCommandRunRequest): Promise<Antigravi
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
       const remaining = MAX_OUTPUT_BYTES - stdoutBytes;
       if (remaining > 0) {
-        stdout += buf.subarray(0, remaining).toString("utf8");
+        stdoutChunks.push(buf.subarray(0, remaining));
         stdoutBytes += Math.min(buf.length, remaining);
       }
     });
@@ -487,7 +476,7 @@ function runAgyProcess(request: AntigravityCommandRunRequest): Promise<Antigravi
 
     child.on("error", (error: NodeJS.ErrnoException) => {
       finish({
-        stdout,
+        stdout: readStdout(),
         stderr,
         exitCode: null,
         timedOut,
@@ -499,7 +488,7 @@ function runAgyProcess(request: AntigravityCommandRunRequest): Promise<Antigravi
 
     child.on("close", (code: number | null) => {
       finish({
-        stdout,
+        stdout: readStdout(),
         stderr,
         exitCode: code,
         timedOut,

@@ -1,8 +1,11 @@
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createOwnedProcessRegistry } from "@fleet-console/lifecycle";
+import type { OwnedProcessPort } from "@fleet-console/process";
 
 import {
   parseAntigravityUsageOutput,
@@ -84,6 +87,19 @@ describe("readAntigravityUsage (mock CLI)", () => {
     expect(await readAntigravityUsage({ ...base, runCommand: e.runCommand, latch: new Set() })).toEqual({ status: "error", message: "antigravity_unavailable" });
   });
 
+  it("settles the timeout through the owned group even if no close event arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      const killGroup = vi.fn(() => true);
+      const child = Object.assign(new EventEmitter(), { stdin: null, stdout: null, stderr: null, exitCode: null, kill: vi.fn(), killGroup });
+      const result = readAntigravityUsage({ ...base, processes: { spawnOwned: () => child }, versionTimeoutMs: 20 });
+      await vi.runAllTimersAsync();
+      expect(await result).toEqual({ status: "error", message: "antigravity_timeout" });
+      expect(killGroup.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
+      expect(child.kill).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("rejects malformed output and does not retry", async () => {
     for (const stdout of ["not json", "{}", JSON.stringify({ command: { name: "usage", data: { groups: [] } } })]) {
       const s = scripted({ version: { stdout: "1.5.23" }, usage: { stdout } });
@@ -133,13 +149,22 @@ fs.appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "|" 
 if (process.argv.includes("--version")) { console.log("1.5.23"); }
 else { process.stdout.write(${JSON.stringify(USAGE_JSON)}); }
 `);
+    const registry = createOwnedProcessRegistry();
+    const ownedStarts: string[][] = [];
+    const processes: OwnedProcessPort = { spawnOwned(request) {
+      ownedStarts.push([...request.args]);
+      const child = registry.spawn({ ...request, env: request.env ?? {}, owner: "feature:quota" });
+      return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => registry.killGroup(child, signal) });
+    } };
     const dto = await readAntigravityUsage({
+      processes,
       platform: "linux",
       env: { PATH: process.env.PATH, agy_cli_disable_auto_update: "false" },
       locateExecutable: () => ({ command: process.execPath, prefixArgs: [script] }),
       latch: new Set(),
     });
     expect(dto.status).toBe("ok");
+    expect(ownedStarts).toEqual([[script, "--version"], [script, "-p", "/usage", "--output-format", "json"]]);
     const lines = fs.readFileSync(log, "utf8").trim().split("\n");
     expect(lines).toEqual(["--version|true", "-p /usage --output-format json|true"]);
   });

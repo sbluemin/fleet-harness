@@ -66,6 +66,7 @@ import { createFleetComputerUsePlatform } from "../../../features/computer-use/r
 import { DESKTOP_COMPUTER_USE_EVENTS_PATH, DESKTOP_COMPUTER_USE_RELAY_PATH } from "@fleet-console/protocol/desktop";
 import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
 import { createOwnedProcessRegistry, pruneConsoleExitRecords, type OwnedProcessRegistry } from "@fleet-console/lifecycle";
+import type { OwnedProcessPort } from "@fleet-console/process";
 import { createApprovalCore } from "@fleet-console/approval";
 import { APPROVAL_CHANNEL, APPROVAL_NOTICE_CHANNEL } from "@fleet-console/protocol/foundation/approval/contract";
 import { APPROVAL_ANSWER_PATH, APPROVAL_LIST_PATH, createApprovalRouter } from "./approval-routes.js";
@@ -582,6 +583,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const recordFailure = createConsoleFailureLog(durablePaths.dir);
   // Every long-lived child this instance starts on purpose (agent CLIs, the Computer Use broker) leads a group registered here.
   const ownedProcesses = deps.ownedProcesses ?? createOwnedProcessRegistry();
+  const processesFor = (owner: `feature:${string}`): OwnedProcessPort => ({
+    spawnOwned(request) {
+      const child = ownedProcesses.spawn({ ...request, env: request.env ?? process.env, owner });
+      return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => ownedProcesses.killGroup(child, signal) });
+    },
+  });
   const updateCheck = deps.updateCheck ?? createConsoleUpdateCheckService({
     readRelease: () => release,
     onLookupFailure: (error) => recordFailure("update_check_failed", error),
@@ -3257,14 +3264,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         experiments: consoleFeaturePorts.experiments, models: consoleFeaturePorts.models,
         attachments: attachmentsForPlugin?.("commodore"),
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
-        processes: { spawnOwned: (request) => {
-          const child = ownedProcesses.spawn({
-            command: request.command, args: request.args,
-            ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
-            env: request.env ?? process.env, stdin: request.stdin ?? "pipe", owner: "feature:commodore",
-          });
-          return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => ownedProcesses.killGroup(child, signal) });
-        } },
+        processes: processesFor("feature:commodore"),
         agent: {
           baseUrl: () => { const origin = consoleFeaturePorts.server.origin(); return origin ? `${origin}/api/v1/ai-gateway` : null; },
           computerUseMcp,
@@ -3316,9 +3316,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routeRegistry.register(routePath, (context) => context.pathname === routePath ? route.handler(context) : false);
         executionApiCatalog.push({ method: route.method, path: routePath, summary: route.summary, category: "Objectives", gate: "origin-write", transport: "http" });
       }
+      const quotaProcesses = processesFor("feature:quota");
       const quotaFeature = createQuotaFeature({
         server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
-        antigravityCache: antigravityQuotaCache, readAntigravityUsage,
+        antigravityCache: antigravityQuotaCache,
+        readAntigravityUsage: () => readAntigravityUsage({ processes: quotaProcesses }),
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
       });
       for (const route of quotaFeature.routes) {
