@@ -36,7 +36,7 @@ import { aiGatewaySettingsSection as agentSettingsSection } from "../../../ai-ga
 import { discardLaunchAttachment, messageAgentSession, terminateAgentSession, uploadLaunchAttachment } from "./api.js";
 import { AgentChatView } from "./chat/chat-view.js";
 import { HistoryFoldButton } from "./chat/composer.js";
-import { installGroupTimeline, useGroupClusters, useHasGroupConversation } from "./chat/group-timeline-store.js";
+import { installGroupTimeline, useGroupClusters, useGroupConversationStatus, useHasGroupConversation } from "./chat/group-timeline-store.js";
 import { installGroupConversationSurface, MobileGroupConversation } from "./chat/group/index.js";
 import { useCommanderLedgerFramed } from "./chat/group/commander-ledger.js";
 import { startAgentConnection } from "./connection.js";
@@ -481,7 +481,7 @@ function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderCont
   });
   const fileLinkFailure = links.fileLinkFailure;
   // 모바일의 살아 있는 그룹 채팅 루트는 1:1 원장 대신 그룹 대화를 세운다(데스크톱 가운데 칸과 같은 화면).
-  const groupConversation = useHasGroupConversation(context.objectiveId);
+  const groupStatus = useGroupConversationStatus(context.objectiveRecord);
   const openUIOpen = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === context.objectiveId)?.conversation?.openUIOpen;
   // 그룹 루트의 화면공유는 그룹채팅에 선다 — 이 본문이 지휘관 원장 틀 안에 선 동안에는 다시 그리지 않는다.
   const commanderLedger = useCommanderLedgerFramed(context.objectiveId);
@@ -492,9 +492,11 @@ function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderCont
   );
   return (
     <MarkdownLinkBoundary className="agent-stream-host" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>
-      {mobileSurface && groupConversation && observed?.chatActive === true
-        ? <MobileGroupConversation root={context.objectiveRecord} language={context.language ?? "en"}>{chatView}</MobileGroupConversation>
-        : chatView}
+      {mobileSurface && groupStatus === "unknown"
+        ? null
+        : mobileSurface && groupStatus === "group" && observed?.chatActive === true
+          ? <MobileGroupConversation root={context.objectiveRecord} language={context.language ?? "en"}>{chatView}</MobileGroupConversation>
+          : chatView}
       {commanderLedger ? null : <ComputerScreenShare objectiveId={context.objectiveId} />}
       {links.card}
     </MarkdownLinkBoundary>

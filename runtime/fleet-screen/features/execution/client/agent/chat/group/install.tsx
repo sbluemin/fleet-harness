@@ -22,7 +22,7 @@ import { BrowserActivityLines } from "../../../../../browser/client/browser-acti
 import { getT } from "../../i18n/index.js";
 import { MarkdownLinkBoundary } from "../../markdown-link-boundary.js";
 import { useObjectiveLinks } from "../../objective-links.js";
-import { isGroupConversationRoot, useGroupClusters, useGroupTimeline } from "../group-timeline-store.js";
+import { groupConversationStatus, isGroupConversationRoot, useGroupClusters, useGroupConversationStatus, useGroupTimeline } from "../group-timeline-store.js";
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger, subscribeCommanderLedger, useCommanderLedgerChosen } from "./commander-ledger.js";
 import { DecisionCard, UseRequestGroupCard } from "./group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "./group-composer.js";
@@ -61,7 +61,7 @@ export function installGroupConversationSurface(): () => void {
 
 /** 머리 줄 알림 종 오른쪽의 그룹채팅/원장 전환 — 가운데 칸이 그룹 대화일 때만 선다(본문 렌더러와 같은 판정). */
 function renderToolbarTail(context: ConversationToolbarTailContext): React.ReactNode | null {
-  if (!isGroupConversationObjective(context.objectiveRecord, context.nestedObjectiveRecords.length > 0)) return null;
+  if (groupConversationStatus(context.objectiveRecord, context.nestedObjectiveRecords.length > 0) !== "group") return null;
   return <ConversationViewToggle root={context.objectiveRecord} language={context.language} onLeaveLedger={leaveLedger} />;
 }
 
@@ -94,8 +94,18 @@ export function isGroupConversationObjective(objectiveRecord: ObjectiveRecord, h
   return hasNested || isGroupConversationRoot(objectiveRecord.id);
 }
 
-function renderConversationBody(context: ConversationBodyContext): React.ReactNode | null {
-  if (!isGroupConversationObjective(context.objectiveRecord, context.nestedObjectiveRecords.length > 0)) return null;
+function renderConversationBody(context: ConversationBodyContext): React.ReactNode {
+  return <GroupConversationBody context={context} />;
+}
+
+/**
+ * 첫 방문 서버의 `objectives/state` 판정이 끝나기 전(`"unknown"`)에는 소켓을 여는 `defaultBody`나 `RootBody`를
+ * 세우지 않고 비워 둔 채 기다렸다가, 판정이 정해지면 한 번만 마운트한다.
+ */
+function GroupConversationBody({ context }: { readonly context: ConversationBodyContext }) {
+  const status = useGroupConversationStatus(context.objectiveRecord, context.nestedObjectiveRecords.length > 0);
+  if (status === "unknown") return null;
+  if (status === "single") return <>{context.defaultBody}</>;
   if (context.bodyObjective.id !== context.objectiveRecord.id) {
     return <MemberLedger root={context.objectiveRecord} member={context.bodyObjective} language={context.language}>{context.defaultBody}</MemberLedger>;
   }

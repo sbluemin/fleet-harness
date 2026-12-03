@@ -7,7 +7,7 @@ import { useConversationClusters } from "../../../../../workspace/client/convers
 import { registerContextRailProvider, type ContextRailProvider } from "../../../../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailMeasure, ContextRailSession } from "../../../../../workspace/shared/context-rail.js";
 import type { AgentChatContext } from "../chat-events.js";
-import { useGroupClusters, useParticipantContexts } from "../group-timeline-store.js";
+import { useGroupClusters, useGroupConversationStatus, useParticipantContexts } from "../group-timeline-store.js";
 
 /**
  * 목표(Objective) 대화의 컨텍스트 레일 제공자. 지휘관 카드 하나와 구성원마다 카드 하나를 낸다 — 내용은 원장의 컨텍스트 창과 같은 내역이다.
@@ -19,7 +19,14 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   const faceClusters = useConversationClusters();
   const clusters = useGroupClusters();
   const root = scope.kind === "objective" ? scope.objectiveId : null;
-  const contexts = useParticipantContexts(root);
+  const rootRecord = root !== null ? state.objectiveRecords.find((record) => record.id === root) ?? null : null;
+  const nested = root !== null ? state.nestedObjectiveRecords.filter((record) => record.parentObjectiveId === root) : [];
+  const groupStatus = useGroupConversationStatus(
+    rootRecord ?? { id: root ?? "", commodoreId: "", parentObjectiveId: undefined },
+    nested.length > 0,
+  );
+  // 첫 방문 서버의 그룹 판정 전에는 레일 구독이 소켓을 먼저 열지 않게 기다린다.
+  const contexts = useParticipantContexts(root !== null && rootRecord !== null && groupStatus !== "unknown" ? root : null);
   const faceOf = (id: string, role: "commander" | "member") => {
     const record = state.nestedObjectiveRecords.find((item) => item.id === id) ?? state.objectiveRecords.find((item) => item.id === id);
     const objectiveRecord = record ?? { id, ...(role === "member" && root ? { parentObjectiveId: root } : {}) };
@@ -27,11 +34,8 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     const face = objectiveRecordMongleState(id, state, faceClusters);
     return <ObjectiveAvatar objectiveRecord={objectiveRecord} state={face === "fresh" ? "idle" : face} size={26} label="" decorative />;
   };
-  if (scope.kind !== "objective" || root === null) return null;
-  const rootRecord = state.objectiveRecords.find((record) => record.id === root);
-  if (!rootRecord) return null;
+  if (scope.kind !== "objective" || root === null || !rootRecord) return null;
   const board = clusters.find((cluster) => cluster.conversation?.objectiveId === root)?.conversation;
-  const nested = state.nestedObjectiveRecords.filter((record) => record.parentObjectiveId === root);
   const sessions: ContextRailSession[] = [{
     id: root,
     name: board ? t("cluster.picker.coordinator") : rootRecord.title,

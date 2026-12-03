@@ -883,6 +883,8 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
     const previous = bucket.loadRetries.get(commodoreId);
     const failures = (previous?.failures ?? 0) + 1;
     bucket.loadRetries.set(commodoreId, { permanent: false, failures, failedAt: now, nextAt: now + retryDelay(failures) });
+    // 첫 방문 판정 대기가 일시 실패 뒤 고착되지 않게 구독자에게 알린다.
+    notify();
   };
   const capturedGeneration = bucket.generation;
   const isCurrent = () => capturedGeneration === bucket.generation && resolveStore() === originatingStore;
@@ -1113,6 +1115,21 @@ export function forgetObjectiveOwner(commodoreId: string, targetStore?: ServerSt
 
 export function readBoard(commodoreId: string | null, targetStore?: ServerStore | null): OwnerState {
   return commodoreId ? getBucket(targetStore).boards.get(commodoreId) ?? EMPTY : EMPTY;
+}
+
+/**
+ * 이 소유자(`commodoreId`)의 보드 스냅숏을 판정할 수 있는가.
+ * objectives 기능이 설치되지 않았거나 소유자가 비었거나 제거·정리된 경우, 또는 보드를 이미 읽었거나
+ * 일시 실패·저하 상태면 `true`(확정), 첫 방문 직후 첫 `/objectives/state` 응답을 기다리는 동안에만 `false`(`unknown`)다.
+ */
+export function isObjectiveBoardSettled(commodoreId: string | null | undefined, targetStore?: ServerStore | null): boolean {
+  if (!commodoreId || installed === null) return true;
+  const store = resolveStore(targetStore);
+  const bucket = getBucket(store);
+  if (bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return true;
+  if (bucket.boards.get(commodoreId)?.loaded) return true;
+  if (bucket.loadRetries.has(commodoreId) || bucket.degraded !== null) return true;
+  return false;
 }
 
 export function useObjectiveBoard(commodoreId: string | null): OwnerState {

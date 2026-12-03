@@ -3,6 +3,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MODEL_ROSTER_CHANGED_CHANNEL, MODEL_ROSTER_PATH } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { CONSOLE_ROSTER_PATH } from "@fleet-console/protocol/desktop/console-section";
 import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
 import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
@@ -61,6 +62,7 @@ const BETA_OBJECTIVE_ID = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 interface MutableObjectiveSeed {
   id: string;
   title: string;
+  updatedAt?: number;
 }
 
 interface MutableGroupSeed {
@@ -112,6 +114,7 @@ interface MutableServerState {
   commanderSortKey: "activity" | "name";
   commanderFoldDone: boolean;
   workbenchEntryId: string | null;
+  exposeConsoleRoster?: boolean;
   interceptRequest?: ((reqPath: string, body: string) => Promise<Response> | null) | undefined;
 }
 
@@ -399,8 +402,27 @@ function makeMutableFakeServer(
             theaterId: state.theaterId,
             type: "agent",
             title: record.title,
-            ts: { createdAt: 1, updatedAt: 1 },
+            ts: { createdAt: 1, updatedAt: record.updatedAt ?? 1 },
           })),
+        }), { status: 200 });
+      }
+      if (reqPath === CONSOLE_ROSTER_PATH && state.exposeConsoleRoster) {
+        return new Response(JSON.stringify({
+          v: 1,
+          more: 0,
+          commodores: [{
+            id: state.commodoreId,
+            name: state.commodoreName,
+            look: null,
+            run: "quiet",
+            commanders: state.records.map((record) => ({
+              id: record.id,
+              title: record.title,
+              done: 0,
+              total: 1,
+              run: "working",
+            })),
+          }],
         }), { status: 200 });
       }
       if (reqPath.startsWith("/api/v1/objectives/records/") && reqPath.endsWith("/describe")) {
@@ -1576,6 +1598,157 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     } finally {
       offMobileFinished();
     }
+  });
+
+  it("first-visit switch (sw1) to a specific Objective opens 1 agent socket for the clicked Objective and 0 for other Objectives (holding objectives/state and commodore/list), and revisit stays intact", async () => {
+    const BETA_OBJECTIVE_2_ID = "f2222222-2222-4222-8222-222222222222";
+    const { serverB, bundle, shell } = await mountTwoServers(
+      {},
+      {
+        exposeConsoleRoster: true,
+        objectives: [
+          { id: BETA_OBJECTIVE_ID, title: "Beta Latest Objective", updatedAt: 200 },
+          { id: BETA_OBJECTIVE_2_ID, title: "Beta Clicked Target", updatedAt: 100 },
+        ],
+        records: [
+          { id: BETA_OBJECTIVE_ID, title: "Beta Latest Objective", updatedAt: 200 },
+          { id: BETA_OBJECTIVE_2_ID, title: "Beta Clicked Target", updatedAt: 100 },
+        ],
+        sessions: [
+          { sessionId: BETA_OBJECTIVE_ID, cwdLabel: "beta-latest", live: true },
+          { sessionId: BETA_OBJECTIVE_2_ID, cwdLabel: "beta-target", live: true },
+        ],
+      },
+    );
+    const selectServer = (id: string) => {
+      act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });
+    };
+
+    // Wait for inactive Server B's roster to render in the sidebar so we can click a specific Objective on first visit
+    await flushUi(200);
+    const betaSection = root.querySelector<HTMLElement>('[data-server-section="srv-b"]');
+    expect(betaSection).not.toBeNull();
+    const targetBtn = Array.from(betaSection!.querySelectorAll<HTMLButtonElement>("button")).find(
+      (btn) => btn.textContent?.includes("Beta Clicked Target"),
+    );
+    expect(targetBtn, "Inactive Server B roster should render the specific Objective button").toBeDefined();
+
+    // Hold BOTH /api/v1/objectives/state and /api/v1/commodore/list in flight on first-visit Server B
+    let releaseObjectivesState: (() => void) | null = null;
+    let releaseCommodoreList: (() => void) | null = null;
+    serverB.state.interceptRequest = (reqPath) => {
+      if (reqPath === "/api/v1/objectives/state") {
+        return new Promise<Response>((resolve) => {
+          releaseObjectivesState = () => resolve(new Response(JSON.stringify({
+            objectives: serverB.state.objectives.map((seed) => makeObjectiveBoardItem(serverB.state, seed)),
+            groups: [],
+            launch: { available: true },
+          }), { status: 200 }));
+        });
+      }
+      if (reqPath === "/api/v1/commodore/list") {
+        return new Promise<Response>((resolve) => {
+          releaseCommodoreList = () => resolve(new Response(JSON.stringify({
+            commodores: [{
+              commodoreId: serverB.state.commodoreId,
+              alias: serverB.state.commodoreName,
+              theaters: [{
+                theaterId: serverB.state.theaterId,
+                name: `${serverB.state.commodoreName} Theater`,
+                status: "available",
+                path: `/tmp/${serverB.state.id}/${serverB.state.theaterId}`,
+              }],
+              run: { phase: "idle", totals: { actions: 0 } },
+              openAskCount: 0,
+            }],
+            order: [serverB.state.commodoreId],
+            layout: { sections: [], unsectioned: [serverB.state.commodoreId] },
+          }), { status: 200 }));
+        });
+      }
+      return null;
+    };
+
+    const countChatSockets = (objectiveId: string, from = 0) =>
+      serverB.connection.sockets.slice(from).filter(
+        (entry) => entry.kind === "chat" && entry.fields.objectiveId === objectiveId,
+      ).length;
+
+    const sw1SocketStart = serverB.connection.sockets.length;
+    act(() => { targetBtn!.click(); });
+    await flushUi(150);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    expect(releaseObjectivesState).not.toBeNull();
+    expect(releaseCommodoreList).not.toBeNull();
+
+    // While objectives/state is still unknown and commodore/list is still pending:
+    // 0 sockets for the clicked Objective (no premature AgentChatView) and 0 sockets for latest() Objective
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(0);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
+
+    // Release objectives/state first (commodore/list still in flight): group status settles -> exactly 1 socket for clicked Objective, 0 for other
+    act(() => { releaseObjectivesState?.(); });
+    await flushUi(200);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
+
+    // Release commodore/list so pendingJump consumes: still exactly 1 socket for clicked Objective and 0 for other
+    serverB.state.interceptRequest = undefined;
+    act(() => { releaseCommodoreList?.(); });
+    await flushUi(300);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
+    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
+
+    // Revisit switch B -> A -> B: board is already settled, clicked Objective stays active with 1 socket and 0 for other
+    selectServer("srv-a");
+    await flushUi(300);
+    const revisitSocketStart = serverB.connection.sockets.length;
+    selectServer("srv-b");
+    await flushUi(300);
+    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, revisitSocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_ID, revisitSocketStart)).toBe(0);
+  });
+
+  it("first-visit switch (sw1) to a standalone 1:1 chat settles from unknown to single once objectives/state returns empty", async () => {
+    const BETA_SOLO_ID = "f3333333-3333-4333-8333-333333333333";
+    const { serverB, shell } = await mountTwoServers(
+      {},
+      {
+        // objectives board does NOT contain BETA_SOLO_ID -> confirmed standalone 1:1 chat
+        objectives: [],
+        records: [{ id: BETA_SOLO_ID, title: "Beta Solo Chat", updatedAt: 100 }],
+        sessions: [{ sessionId: BETA_SOLO_ID, cwdLabel: "beta-solo", live: true }],
+      },
+    );
+
+    let releaseObjectivesState: (() => void) | null = null;
+    serverB.state.interceptRequest = (reqPath) => {
+      if (reqPath !== "/api/v1/objectives/state") return null;
+      return new Promise<Response>((resolve) => {
+        releaseObjectivesState = () => resolve(new Response(JSON.stringify({
+          objectives: [],
+          groups: [],
+          launch: { available: true },
+        }), { status: 200 }));
+      });
+    };
+
+    const startSockets = serverB.connection.sockets.length;
+    clickServerChip(root, "Beta Server");
+    await flushUi(150);
+    expect(root.querySelector(".console-shell")).toBe(shell);
+    expect(releaseObjectivesState).not.toBeNull();
+    // Waiting while unknown: 0 sockets yet
+    expect(serverB.connection.sockets.slice(startSockets).filter((s) => s.kind === "chat")).toHaveLength(0);
+
+    // Once objectives/state settles empty, standalone 1:1 AgentChatView unblocks and opens its chat view
+    serverB.state.interceptRequest = undefined;
+    act(() => { releaseObjectivesState?.(); });
+    await flushUi(300);
+    expect(root.querySelector(".agent-chat")).not.toBeNull();
+    expect(serverB.connection.sockets.slice(startSockets).some((s) => s.kind === "chat" && s.fields.objectiveId === BETA_SOLO_ID)).toBe(true);
   });
 
   it("switch freshness — execution:agent already refreshes sessions and CLI state on switch (ratchet)", async () => {
