@@ -109,11 +109,15 @@ final class AppGatewayTests: XCTestCase {
     )
     let client = TestTlsClient(gateway: gw)
 
-    // (1) /console/ 및 SPA 경로 -> 진입 문서 + 앱 CSP + nosniff
+    // (1) /console/ 및 SPA 경로 -> 진입 문서 + 앱 CSP(3.x절 경로 한정·프레임/폼 차단) + nosniff
     let entry = try client.http(method: "GET", path: "/console/")
     XCTAssertEqual(entry.status, 200)
     XCTAssertEqual(entry.headers.first("X-Content-Type-Options"), "nosniff")
     let csp = try XCTUnwrap(entry.headers.first("Content-Security-Policy"))
+    XCTAssertTrue(csp.contains("script-src https://127.0.0.1:\(gw.port)/console/"))
+    XCTAssertFalse(csp.contains("script-src 'self'"))
+    XCTAssertTrue(csp.contains("frame-src 'none'"))
+    XCTAssertTrue(csp.contains("form-action 'none'"))
     XCTAssertTrue(csp.contains("connect-src 'self' https://127.0.0.1:\(gw.port) wss://127.0.0.1:\(gw.port)"))
 
     let spa = try client.http(method: "GET", path: "/console/objectives/abc")
@@ -2612,6 +2616,188 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(attachResp?.status, 404)
   }
 
+  // MARK: - 3.x 중계 출처 격리(진입 CSP, 중계 sandbox+nosniff, 탐색 문 403)
+
+  func testRelayOriginIsolationCspSandboxAndNavigationGate() throws {
+    let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    let server = try ScriptableTlsServer { req, conn in
+      if req.isWebSocketUpgrade {
+        ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn)
+        return
+      }
+      if req.target == "/api/v1/html" {
+        ScriptableTlsServer.sendSimple(
+          conn,
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: Data("<html><body>relayed</body></html>".utf8),
+          extraHeaders: [
+            "Content-Security-Policy: default-src 'self'; script-src 'self'",
+            "X-Content-Type-Options: nosniff",
+          ]
+        )
+        return
+      }
+      if req.target == "/api/v1/image.png" {
+        ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "image/png", body: pngBytes)
+        return
+      }
+      if req.target == "/api/v1/events" {
+        let sse = Data("event: ping\ndata: {\"ok\":true}\n\n".utf8)
+        ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "text/event-stream", body: sse)
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "application/json", body: Data("{\"ok\":true}".utf8))
+    }
+    defer { server.stop() }
+
+    let (gw, store, jar, _) = try makeGateway()
+    defer { gw.close() }
+    let rec = try registerServer(server, in: store, jar: jar, label: "Iso")
+    let client = TestTlsClient(gateway: gw)
+
+    // 1. 진입 문서 CSP(script-src /console/ 경로 한정, frame-src/form-action 'none') + /console/ 탐색 허용.
+    let entry = try client.http(
+      method: "GET",
+      path: "/console/",
+      extraHeaders: [
+        Header(name: "Sec-Fetch-Mode", value: "navigate"),
+        Header(name: "Sec-Fetch-Dest", value: "document"),
+      ]
+    )
+    XCTAssertEqual(entry.status, 200)
+    let entryCsp = try XCTUnwrap(entry.headers.first("Content-Security-Policy"))
+    XCTAssertEqual(
+      entryCsp,
+      "default-src 'self'; script-src https://127.0.0.1:\(gw.port)/console/; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://127.0.0.1:\(gw.port) wss://127.0.0.1:\(gw.port); object-src 'none'; frame-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+    )
+
+    // 2. Sec-Fetch-* 머리가 없을 때 중계는 통과하되, 진입 문서 CSP + 중계 응답의 별도 sandbox CSP 두 겹과 단일 nosniff가 격리한다.
+    let noFetchMetaHtml = try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/html")
+    XCTAssertEqual(noFetchMetaHtml.status, 200)
+    let htmlCsps = noFetchMetaHtml.headers.values("Content-Security-Policy")
+    XCTAssertEqual(htmlCsps.count, 2, "서버 CSP가 있어도 별도 sandbox CSP 머리가 하나 더 붙어야 한다")
+    XCTAssertTrue(htmlCsps[0].contains("connect-src 'self' https://127.0.0.1:\(gw.port) wss://127.0.0.1:\(gw.port)"))
+    XCTAssertEqual(htmlCsps[1], "sandbox")
+    XCTAssertEqual(noFetchMetaHtml.headers.values("X-Content-Type-Options"), ["nosniff"])
+
+    // 3. 게이트웨이 문 거절: /s/… 및 /app/v1/…에서 Sec-Fetch-Mode: navigate 또는 금지된 Sec-Fetch-Dest면
+    // 서버·제어기에 닿지 않고 403 navigation_refused.
+    let hitsBeforeRefusals = server.hitCount()
+    let refusedHeaderCases: [[Header]] = [
+      [Header(name: "Sec-Fetch-Mode", value: "navigate")],
+      [Header(name: "Sec-Fetch-Dest", value: "document")],
+      [Header(name: "Sec-Fetch-Dest", value: "iframe")],
+      [Header(name: "Sec-Fetch-Dest", value: "frame")],
+      [Header(name: "Sec-Fetch-Dest", value: "embed")],
+      [Header(name: "Sec-Fetch-Dest", value: "object")],
+    ]
+    for headers in refusedHeaderCases {
+      let relayGet = try client.http(method: "GET", path: "/s/\(rec.id)/api/v1/ping", extraHeaders: headers)
+      XCTAssertEqual(relayGet.status, 403, "relay GET must be refused for \(headers)")
+      XCTAssertEqual(relayGet.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
+      XCTAssertEqual(relayGet.bodyString, #"{"error":{"code":"navigation_refused"}}"#)
+
+      let relayPost = try client.http(
+        method: "POST",
+        path: "/s/\(rec.id)/api/v1/ping",
+        extraHeaders: headers,
+        body: Data("{\"x\":1}".utf8)
+      )
+      XCTAssertEqual(relayPost.status, 403, "relay POST must be refused for \(headers)")
+      XCTAssertEqual(relayPost.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
+    }
+    XCTAssertEqual(server.hitCount(), hitsBeforeRefusals, "거절된 탐색 요청은 업스트림 서버에 닿으면 안 된다")
+
+    // /app/v1/… 제어·스트림 경로도 탐색·프레임 요청이면 실행되지 않고 403 navigation_refused.
+    for (method, path) in [
+      ("DELETE", "/app/v1/servers/\(rec.id)"),
+      ("POST", "/app/v1/servers"),
+      ("GET", "/app/v1/events"),
+      ("POST", "/app/v1/scan"),
+    ] {
+      let navResp = try client.http(
+        method: method,
+        path: path,
+        extraHeaders: [Header(name: "Sec-Fetch-Mode", value: "navigate")]
+      )
+      XCTAssertEqual(navResp.status, 403, "\(method) \(path) navigate must be refused")
+      XCTAssertEqual(navResp.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
+
+      let iframeResp = try client.http(
+        method: method,
+        path: path,
+        extraHeaders: [Header(name: "Sec-Fetch-Dest", value: "iframe")]
+      )
+      XCTAssertEqual(iframeResp.status, 403, "\(method) \(path) iframe must be refused")
+      XCTAssertEqual(iframeResp.headers.first("X-Fleet-Gateway-Error"), "navigation_refused")
+    }
+    XCTAssertNotNil(store.find(id: rec.id), "거절된 DELETE /app/v1/servers 탐색이 대상을 지우면 안 된다")
+
+    // 4. 정상 흐름 비차단 확인: fetch(cors/empty), img(no-cors/image), EventSource(cors/empty), WebSocket(websocket/empty).
+    let fetchResp = try client.http(
+      method: "GET",
+      path: "/s/\(rec.id)/api/v1/ping",
+      extraHeaders: [
+        Header(name: "Sec-Fetch-Mode", value: "cors"),
+        Header(name: "Sec-Fetch-Dest", value: "empty"),
+      ]
+    )
+    XCTAssertEqual(fetchResp.status, 200)
+    XCTAssertEqual(fetchResp.headers.values("Content-Security-Policy").last, "sandbox")
+    XCTAssertEqual(fetchResp.headers.values("X-Content-Type-Options"), ["nosniff"])
+
+    let imgResp = try client.http(
+      method: "GET",
+      path: "/s/\(rec.id)/api/v1/image.png",
+      extraHeaders: [
+        Header(name: "Sec-Fetch-Mode", value: "no-cors"),
+        Header(name: "Sec-Fetch-Dest", value: "image"),
+      ]
+    )
+    XCTAssertEqual(imgResp.status, 200)
+    XCTAssertEqual(imgResp.body, pngBytes)
+
+    let relaySse = try client.http(
+      method: "GET",
+      path: "/s/\(rec.id)/api/v1/events",
+      extraHeaders: [
+        Header(name: "Sec-Fetch-Mode", value: "cors"),
+        Header(name: "Sec-Fetch-Dest", value: "empty"),
+        Header(name: "Accept", value: "text/event-stream"),
+      ]
+    )
+    XCTAssertEqual(relaySse.status, 200)
+    XCTAssertTrue(relaySse.bodyString.contains("event: ping"))
+
+    let muxStream = try client.openEventStream(extraHeaders: [
+      Header(name: "Sec-Fetch-Mode", value: "cors"),
+      Header(name: "Sec-Fetch-Dest", value: "empty"),
+    ])
+    defer { muxStream.close() }
+    XCTAssertNotNil(muxStream.waitForHello(timeout: 3.0), "EventSource(/app/v1/events)는 정상 통과해야 한다")
+
+    let ws = try client.openWebSocket(
+      path: "/s/\(rec.id)/api/v1/ws",
+      extraHeaders: [
+        Header(name: "Sec-Fetch-Mode", value: "websocket"),
+        Header(name: "Sec-Fetch-Dest", value: "websocket"),
+      ]
+    )
+    defer { ws.close() }
+    XCTAssertEqual(try ws.echo("hello-ws"), "hello-ws")
+
+    let wsEmptyDest = try client.openWebSocket(
+      path: "/s/\(rec.id)/api/v1/ws",
+      extraHeaders: [
+        Header(name: "Sec-Fetch-Mode", value: "websocket"),
+        Header(name: "Sec-Fetch-Dest", value: "empty"),
+      ]
+    )
+    defer { wsEmptyDest.close() }
+    XCTAssertEqual(try wsEmptyDest.echo("hello-ws-empty"), "hello-ws-empty")
+  }
+
   // MARK: - Utilities
 
   private func waitCondition(timeout: TimeInterval, _ predicate: () -> Bool) -> Bool {
@@ -2880,12 +3066,13 @@ private final class TestTlsClient {
     return try XCTUnwrap(obj["channel"] as? String)
   }
 
-  func openEventStream() throws -> TestMuxStream {
+  func openEventStream(extraHeaders: [Header] = []) throws -> TestMuxStream {
     let conn = try connect()
     var headers = Headers()
     headers.append(name: "Host", value: "\(gateway.host):\(gateway.port)")
     headers.append(name: "Cookie", value: "\(AppGateway.cookieName)=\(gateway.secret)")
     headers.append(name: "Accept", value: "text/event-stream")
+    for h in extraHeaders { headers.append(name: h.name, value: h.value) }
     let reqData = HttpWire.head(startLine: "GET /app/v1/events HTTP/1.1", headers: headers)
     let sent = DispatchSemaphore(value: 0)
     conn.send(content: reqData, completion: .contentProcessed { _ in sent.signal() })
@@ -2893,7 +3080,7 @@ private final class TestTlsClient {
     return TestMuxStream(conn: conn, queue: queue)
   }
 
-  func openWebSocket(path: String) throws -> TestWebSocket {
+  func openWebSocket(path: String, extraHeaders: [Header] = []) throws -> TestWebSocket {
     let conn = try connect()
     let key = Data("0123456789abcdef".utf8).base64EncodedString()
     var headers = Headers()
@@ -2904,6 +3091,7 @@ private final class TestTlsClient {
     headers.append(name: "Connection", value: "Upgrade")
     headers.append(name: "Sec-WebSocket-Key", value: key)
     headers.append(name: "Sec-WebSocket-Version", value: "13")
+    for h in extraHeaders { headers.append(name: h.name, value: h.value) }
     let reqData = HttpWire.head(startLine: "GET \(path) HTTP/1.1", headers: headers)
     let sent = DispatchSemaphore(value: 0)
     conn.send(content: reqData, completion: .contentProcessed { _ in sent.signal() })

@@ -93,4 +93,78 @@ final class GatewayPolicyTests: XCTestCase {
       "https://[fd00::1]:7443/console/", "https://[fd00::1]:7443", "http://127.0.0.1:4312")
     XCTAssertEqual(loc, "http://127.0.0.1:4312/console/")
   }
+
+  func testRelayHttpResponseAppendsSeparateSandboxCspAndSingleNosniff() throws {
+    let withUpstream = try GatewayPolicy.rewriteResponseHeaders(
+      Headers([
+        Header(name: "Content-Type", value: "text/html; charset=utf-8"),
+        Header(name: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'; connect-src https://evil.example"),
+        Header(name: "X-Content-Type-Options", value: "nosniff"),
+        Header(name: "X-Content-Type-Options", value: "invalid"),
+      ]),
+      "https://fleet.example:7443",
+      "https://127.0.0.1:4312",
+      false)
+    let cspsWithUpstream = withUpstream.values("Content-Security-Policy")
+    XCTAssertEqual(cspsWithUpstream.count, 2)
+    XCTAssertTrue(cspsWithUpstream[0].contains("connect-src 'self' https://127.0.0.1:4312 wss://127.0.0.1:4312"))
+    XCTAssertEqual(cspsWithUpstream[1], "sandbox")
+    XCTAssertEqual(withUpstream.values("X-Content-Type-Options"), ["nosniff"])
+
+    let withoutUpstream = try GatewayPolicy.rewriteResponseHeaders(
+      Headers([Header(name: "Content-Type", value: "application/json")]),
+      "https://fleet.example:7443",
+      "https://127.0.0.1:4312",
+      false)
+    let cspsWithoutUpstream = withoutUpstream.values("Content-Security-Policy")
+    XCTAssertEqual(cspsWithoutUpstream.count, 2)
+    XCTAssertEqual(cspsWithoutUpstream[0], "default-src 'self'; connect-src 'self' https://127.0.0.1:4312 wss://127.0.0.1:4312")
+    XCTAssertEqual(cspsWithoutUpstream[1], "sandbox")
+    XCTAssertEqual(withoutUpstream.values("X-Content-Type-Options"), ["nosniff"])
+
+    let wsHeaders = try GatewayPolicy.rewriteResponseHeaders(
+      Headers([
+        Header(name: "Connection", value: "Upgrade"),
+        Header(name: "Upgrade", value: "websocket"),
+      ]),
+      "https://fleet.example:7443",
+      "https://127.0.0.1:4312",
+      true)
+    XCTAssertFalse(wsHeaders.values("Content-Security-Policy").contains("sandbox"))
+    XCTAssertTrue(wsHeaders.values("X-Content-Type-Options").isEmpty)
+  }
+
+  func testRefusedNavigationRequestMatchesFetchMetadataContract() {
+    XCTAssertTrue(GatewayPolicy.isRefusedNavigationRequest(Headers([Header(name: "Sec-Fetch-Mode", value: "navigate")])))
+    XCTAssertTrue(GatewayPolicy.isRefusedNavigationRequest(Headers([Header(name: "sec-fetch-mode", value: " NAVIGATE ")])))
+    XCTAssertTrue(GatewayPolicy.isRefusedNavigationRequest(Headers([
+      Header(name: "Sec-Fetch-Mode", value: "cors"),
+      Header(name: "Sec-Fetch-Mode", value: "navigate"),
+    ])))
+    for dest in ["document", "iframe", "frame", "embed", "object", "IFrame"] {
+      XCTAssertTrue(
+        GatewayPolicy.isRefusedNavigationRequest(Headers([Header(name: "Sec-Fetch-Dest", value: dest)])),
+        "Sec-Fetch-Dest: \(dest) must be refused"
+      )
+    }
+
+    // 머리가 없거나 정상 subresource/API/WebSocket 흐름은 통과.
+    XCTAssertFalse(GatewayPolicy.isRefusedNavigationRequest(Headers()))
+    XCTAssertFalse(GatewayPolicy.isRefusedNavigationRequest(Headers([
+      Header(name: "Sec-Fetch-Mode", value: "websocket"),
+      Header(name: "Sec-Fetch-Dest", value: "empty"),
+    ])))
+    XCTAssertFalse(GatewayPolicy.isRefusedNavigationRequest(Headers([
+      Header(name: "Sec-Fetch-Mode", value: "websocket"),
+      Header(name: "Sec-Fetch-Dest", value: "websocket"),
+    ])))
+    XCTAssertFalse(GatewayPolicy.isRefusedNavigationRequest(Headers([
+      Header(name: "Sec-Fetch-Mode", value: "cors"),
+      Header(name: "Sec-Fetch-Dest", value: "empty"),
+    ])))
+    XCTAssertFalse(GatewayPolicy.isRefusedNavigationRequest(Headers([
+      Header(name: "Sec-Fetch-Mode", value: "no-cors"),
+      Header(name: "Sec-Fetch-Dest", value: "image"),
+    ])))
+  }
 }
