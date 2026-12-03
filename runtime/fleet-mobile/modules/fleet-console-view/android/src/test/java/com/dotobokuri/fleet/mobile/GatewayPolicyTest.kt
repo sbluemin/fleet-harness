@@ -150,6 +150,69 @@ class GatewayPolicyTest {
     assertFalse(value.contains("report-uri"))
   }
 
+  @Test fun relayedHttpResponsesAlwaysCarryIndependentSandboxCspAndSingleNosniff() {
+    // 1. Upstream sends its own CSP (even attempting permissive sandbox) + duplicate X-Content-Type-Options
+    val withServerHeaders = GatewayPolicy.rewriteResponseHeaders(
+      Headers(listOf(
+        Header("Content-Type", "text/html; charset=utf-8"),
+        Header("Content-Security-Policy", "default-src 'self'; sandbox allow-scripts allow-same-origin"),
+        Header("X-Content-Type-Options", "nosniff"),
+        Header("X-Content-Type-Options", "nosniff"),
+      )),
+      "https://fleet.example:7443",
+      "https://127.77.23.91:43871",
+      websocket = false,
+    )
+    val csps = withServerHeaders.values("Content-Security-Policy")
+    assertEquals(2, csps.size)
+    assertTrue(csps.any { it.contains("connect-src 'self' https://127.77.23.91:43871 wss://127.77.23.91:43871") })
+    assertTrue("Relayed HTTP response must carry an independent literal sandbox CSP header", csps.contains("sandbox"))
+    assertEquals(listOf("nosniff"), withServerHeaders.values("X-Content-Type-Options"))
+
+    // 2. Upstream sends neither CSP nor X-Content-Type-Options -> still gets default CSP + sandbox + single nosniff
+    val withoutServerHeaders = GatewayPolicy.rewriteResponseHeaders(
+      Headers(listOf(Header("Content-Type", "application/json"))),
+      "https://fleet.example:7443",
+      "https://127.77.23.91:43871",
+      websocket = false,
+    )
+    val defaultCsps = withoutServerHeaders.values("Content-Security-Policy")
+    assertEquals(2, defaultCsps.size)
+    assertTrue(defaultCsps.contains("sandbox"))
+    assertEquals(listOf("nosniff"), withoutServerHeaders.values("X-Content-Type-Options"))
+  }
+
+  @Test fun fetchMetadataGateRefusesNavigationAndEmbeddedDocDestsAndAllowsNormalRequests() {
+    // Refused: Sec-Fetch-Mode: navigate and Sec-Fetch-Dest in {document, iframe, frame, embed, object}
+    assertTrue(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(Header("Sec-Fetch-Mode", "navigate")))))
+    assertTrue(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(Header("Sec-Fetch-Mode", "NAVIGATE")))))
+    for (dest in listOf("document", "iframe", "frame", "embed", "object", "IFRAME")) {
+      assertTrue(
+        "Sec-Fetch-Dest: $dest must be refused",
+        GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(
+          Header("Sec-Fetch-Mode", "no-cors"),
+          Header("Sec-Fetch-Dest", dest),
+        ))),
+      )
+    }
+
+    // Allowed: WebSocket, EventSource/fetch (cors/same-origin + empty), img/media (no-cors + image/audio/video), absent headers
+    assertFalse(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(emptyList())))
+    assertFalse(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(Header("Sec-Fetch-Mode", "websocket")))))
+    assertFalse(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(
+      Header("Sec-Fetch-Mode", "websocket"),
+      Header("Sec-Fetch-Dest", "empty"),
+    ))))
+    assertFalse(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(
+      Header("Sec-Fetch-Mode", "cors"),
+      Header("Sec-Fetch-Dest", "empty"),
+    ))))
+    assertFalse(GatewayPolicy.isNavigationOrEmbeddedDocumentRequest(Headers(listOf(
+      Header("Sec-Fetch-Mode", "no-cors"),
+      Header("Sec-Fetch-Dest", "image"),
+    ))))
+  }
+
   @Test fun cookieRollbackRestoresOldFleetCookiesAndExpiresCandidateOnlyNames() {
     val snapshot = FleetCookiePolicy.snapshot(
       "fleet_console_pairing_7443=old-pair; fleet_console_session_7443=old-session; unrelated=x",

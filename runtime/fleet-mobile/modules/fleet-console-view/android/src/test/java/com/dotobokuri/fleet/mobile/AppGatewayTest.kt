@@ -360,9 +360,16 @@ class AppGatewayTest {
       assertTrue(html.headers.first("Content-Type")!!.contains("text/html"))
       assertEquals("nosniff", html.headers.first("X-Content-Type-Options"))
       val csp = html.headers.first("Content-Security-Policy")!!
-      assertTrue(csp.contains("connect-src 'self' https://${gw.host}:${gw.port} wss://${gw.host}:${gw.port}"))
+      val authority = "${gw.host}:${gw.port}"
+      assertTrue(csp.contains("script-src https://$authority/console/"))
+      assertFalse(csp.contains("script-src 'self'"))
+      assertTrue(csp.contains("connect-src 'self' https://$authority wss://$authority"))
+      assertTrue(csp.contains("frame-src 'none'"))
+      assertTrue(csp.contains("frame-ancestors 'none'"))
+      assertTrue(csp.contains("object-src 'none'"))
       assertTrue(csp.contains("base-uri 'none'"))
       assertFalse(csp.contains("base-uri 'self'"))
+      assertTrue(csp.contains("form-action 'none'"))
       val js = GatewayTestClient.request(gw, "GET", "/console/assets/app.js")
       assertEquals(200, js.code)
       assertTrue(js.headers.first("Content-Type")!!.contains("javascript"))
@@ -1892,6 +1899,189 @@ class AppGatewayTest {
       releaseSilentAttach.countDown()
       releaseAdd.countDown()
       pool.shutdownNow()
+      gw.close()
+      srv.close()
+    }
+  }
+
+  /**
+   * Spec §3.x (1, 2, 3) & Extension 1 addendum:
+   * - Entry document CSP restricts scripts to `https://<authority>/console/`, blocks `frame-src`/`form-action`.
+   * - Relayed HTTP responses carry independent `Content-Security-Policy: sandbox` (even when upstream sends its own CSP)
+   *   and a single `X-Content-Type-Options: nosniff`.
+   * - `/s/` and `/app/v1/` refuse `Sec-Fetch-Mode: navigate` or `Sec-Fetch-Dest` in `{document, iframe, frame, embed, object}`
+   *   with `403` + `X-Fleet-Gateway-Error: navigation_refused` before touching any remote server or control state.
+   * - Normal flows (`Sec-Fetch-Mode: websocket`, `cors`+`empty` fetch/EventSource, `no-cors`+`image`, and `/console/` navigate)
+   *   pass through cleanly; requests without `Sec-Fetch-*` headers pass the gate while remaining defended by entry CSP + relay sandbox.
+   */
+  @Test
+  fun enforcesRelayOriginIsolationCspSandboxNosniffAndFetchMetadataGate() {
+    val upstreamHits = AtomicInteger(0)
+    val srv = MockPinnedConsoleServer { req, _, out, _ ->
+      upstreamHits.incrementAndGet()
+      when {
+        req.isWebSocketUpgrade -> {
+          val key = req.headers.first("Sec-WebSocket-Key")!!
+          HttpCodec.writeHead(
+            out,
+            "HTTP/1.1 101 Switching Protocols",
+            Headers(listOf(
+              Header("Upgrade", "websocket"),
+              Header("Connection", "Upgrade"),
+              Header("Sec-WebSocket-Accept", MockPinnedConsoleServer.wsAccept(key)),
+            )),
+          )
+          out.flush()
+        }
+        req.target == "/api/v1/files/pic.png" -> {
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            "PNGDATA",
+            contentType = "image/png",
+            extraHeaders = listOf(
+              Header("Content-Security-Policy", "default-src 'self'"),
+              Header("X-Content-Type-Options", "nosniff"),
+            ),
+          )
+        }
+        req.target == "/api/v1/html-payload" -> {
+          MockPinnedConsoleServer.writeHttp(
+            out,
+            "HTTP/1.1 200 OK",
+            "<html><script>alert(1)</script></html>",
+            contentType = "text/html; charset=utf-8",
+            extraHeaders = listOf(
+              Header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'"),
+              Header("X-Content-Type-Options", "nosniff"),
+            ),
+          )
+        }
+        else -> {
+          MockPinnedConsoleServer.writeHttp(out, "HTTP/1.1 200 OK", """{"ok":true}""")
+        }
+      }
+    }
+
+    val target = requireNotNull(targetStore.upsertServer(srv.target("Isolated", id = "id-iso")))
+    srv.seedCookies(cookies)
+
+    val gw = newGateway()
+    gw.start()
+    try {
+      val authority = "${gw.host}:${gw.port}"
+
+      // 1. Entry document allows Sec-Fetch-Mode: navigate / Sec-Fetch-Dest: document and serves hardened §3.x CSP.
+      val entry = GatewayTestClient.request(
+        gw,
+        "GET",
+        "/console/",
+        extraHeaders = listOf(
+          Header("Accept", "text/html"),
+          Header("Sec-Fetch-Mode", "navigate"),
+          Header("Sec-Fetch-Dest", "document"),
+        ),
+      )
+      assertEquals(200, entry.code)
+      val entryCsp = entry.headers.first("Content-Security-Policy")!!
+      assertEquals(AppGateway.entryDocumentCsp(authority), entryCsp)
+      assertTrue(entryCsp.contains("script-src https://$authority/console/"))
+      assertTrue(entryCsp.contains("frame-src 'none'"))
+      assertTrue(entryCsp.contains("form-action 'none'"))
+
+      // 2. Fetch-Metadata gate refuses navigate & embedded-document dests on /s/ and /app/v1/ with 0 upstream hits & 0 mutations.
+      val refusedCases = listOf(
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Mode", "navigate"))),
+        Triple("POST", "/s/${target.id}/api/v1/status", listOf(Header("Sec-Fetch-Mode", "navigate"), Header("Sec-Fetch-Dest", "document"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Mode", "no-cors"), Header("Sec-Fetch-Dest", "iframe"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "frame"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "embed"))),
+        Triple("GET", "/s/${target.id}/api/v1/html-payload", listOf(Header("Sec-Fetch-Dest", "object"))),
+        Triple("POST", "/app/v1/servers", listOf(Header("Sec-Fetch-Mode", "navigate"), Header("Sec-Fetch-Dest", "document"))),
+        Triple("DELETE", "/app/v1/servers/${target.id}", listOf(Header("Sec-Fetch-Mode", "navigate"))),
+        Triple("GET", "/app/v1/events", listOf(Header("Sec-Fetch-Dest", "iframe"))),
+      )
+      for ((method, path, hdrs) in refusedCases) {
+        val resp = GatewayTestClient.request(gw, method, path, body = if (method == "POST") "{}" else null, extraHeaders = hdrs)
+        assertEquals("Expected 403 for $method $path $hdrs", 403, resp.code)
+        assertEquals("navigation_refused", resp.headers.first("X-Fleet-Gateway-Error"))
+      }
+      assertEquals("Refused navigation/document requests must never reach upstream", 0, upstreamHits.get())
+      assertNotNull("Refused DELETE /app/v1/servers/<id> must not delete target", targetStore.findById(target.id))
+
+      // 3. Normal traffic passes: fetch (cors + empty), img (no-cors + image), EventSource (/app/v1/events cors + empty), WebSocket (websocket).
+      val fetchResp = GatewayTestClient.request(
+        gw,
+        "GET",
+        "/s/${target.id}/api/v1/status",
+        extraHeaders = listOf(Header("Sec-Fetch-Mode", "cors"), Header("Sec-Fetch-Dest", "empty")),
+      )
+      assertEquals(200, fetchResp.code)
+      assertTrue(fetchResp.headers.values("Content-Security-Policy").contains("sandbox"))
+      assertEquals(listOf("nosniff"), fetchResp.headers.values("X-Content-Type-Options"))
+
+      val imgResp = GatewayTestClient.request(
+        gw,
+        "GET",
+        "/s/${target.id}/api/v1/files/pic.png",
+        extraHeaders = listOf(Header("Sec-Fetch-Mode", "no-cors"), Header("Sec-Fetch-Dest", "image")),
+      )
+      assertEquals(200, imgResp.code)
+      assertEquals("PNGDATA", imgResp.body)
+      assertEquals(2, imgResp.headers.values("Content-Security-Policy").size)
+      assertTrue(imgResp.headers.values("Content-Security-Policy").contains("sandbox"))
+      assertEquals(listOf("nosniff"), imgResp.headers.values("X-Content-Type-Options"))
+
+      // EventSource on /app/v1/events with Sec-Fetch-Mode: cors + Sec-Fetch-Dest: empty succeeds (200 text/event-stream).
+      val sseSocket = GatewayTestClient.openSocket(gw)
+      try {
+        sseSocket.soTimeout = 3_000
+        val sseReq = "GET /app/v1/events HTTP/1.1\r\n" +
+          "Host: $authority\r\n" +
+          "Cookie: ${AppGateway.COOKIE_NAME}=${gw.secret}\r\n" +
+          "Accept: text/event-stream\r\n" +
+          "Sec-Fetch-Mode: cors\r\n" +
+          "Sec-Fetch-Dest: empty\r\n\r\n"
+        sseSocket.outputStream.write(sseReq.toByteArray(Charsets.ISO_8859_1))
+        sseSocket.outputStream.flush()
+        val sseResp = HttpCodec.readResponse(java.io.BufferedInputStream(sseSocket.inputStream), "GET")
+        assertEquals(200, sseResp.code)
+        assertTrue(sseResp.isEventStream)
+      } finally {
+        try { sseSocket.close() } catch (_: Exception) { }
+      }
+
+      // WebSocket upgrade with Sec-Fetch-Mode: websocket passes the gate and completes 101.
+      val wsSocket = GatewayTestClient.openSocket(gw)
+      try {
+        wsSocket.soTimeout = 3_000
+        val wsReq = "GET /s/${target.id}/api/v1/terminal/ws?ticket=ok HTTP/1.1\r\n" +
+          "Host: $authority\r\n" +
+          "Cookie: ${AppGateway.COOKIE_NAME}=${gw.secret}\r\n" +
+          "Connection: Upgrade\r\n" +
+          "Upgrade: websocket\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+          "Sec-WebSocket-Version: 13\r\n" +
+          "Sec-Fetch-Mode: websocket\r\n" +
+          "Sec-Fetch-Dest: empty\r\n\r\n"
+        wsSocket.outputStream.write(wsReq.toByteArray(Charsets.ISO_8859_1))
+        wsSocket.outputStream.flush()
+        val wsResp = HttpCodec.readResponse(java.io.BufferedInputStream(wsSocket.inputStream), "GET")
+        assertEquals(101, wsResp.code)
+      } finally {
+        try { wsSocket.close() } catch (_: Exception) { }
+      }
+
+      // 4. Requests without Sec-Fetch-* headers pass the gate while remaining defended by BOTH CSP layers
+      //    (entry CSP blocks framing/forms/non-/console/ scripts AND relayed response enforces sandbox + nosniff).
+      val noFetchMetaResp = GatewayTestClient.request(gw, "GET", "/s/${target.id}/api/v1/html-payload")
+      assertEquals(200, noFetchMetaResp.code)
+      val noMetaCsps = noFetchMetaResp.headers.values("Content-Security-Policy")
+      assertTrue("Even without Sec-Fetch-* headers, relayed HTML must carry literal sandbox CSP", noMetaCsps.contains("sandbox"))
+      assertTrue("Upstream CSP remains rewritten alongside sandbox", noMetaCsps.any { it.contains("connect-src 'self' https://$authority") })
+      assertEquals(listOf("nosniff"), noFetchMetaResp.headers.values("X-Content-Type-Options"))
+      assertTrue(entryCsp.contains("frame-src 'none'") && entryCsp.contains("form-action 'none'"))
+    } finally {
       gw.close()
       srv.close()
     }
