@@ -114,12 +114,6 @@ import {
   resolveServerMark,
   type ServerStore,
 } from "../runtime/server-store.js";
-import {
-  bindTransitionalServer,
-  bindTransitionalSlots,
-  bindTransitionalStorage,
-  notifyTransitionalServerListeners,
-} from "../runtime/transitional/index.js";
 import { App } from "./app.js";
 
 const DEFAULT_TITLE_BAR_BAND_PX = 52;
@@ -998,8 +992,6 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   setPopupLayerFallbackWarning(true);
   cleanups.push(() => setPopupLayerFallbackWarning(false));
   cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
-  cleanups.push(bindTransitionalSlots(slots));
-  cleanups.push(bindTransitionalStorage(storage));
   cleanups.push(bindViewModeLayoutPolicy(slots.shell.layout));
   cleanups.push(bindDesktopShellUpdateSlot());
   notifyDesktopShellSlotsChanged();
@@ -1020,7 +1012,6 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
   if (boundActiveStore !== null) {
     claimInitialServerRoute(boundActiveStore, slots.shell.routeBase);
   }
-  bindTransitionalServer(boundActiveStore);
   hydrateRailStoreFromStorage();
   // 단일 서버별 부팅 등록 자리(`core:boot`): 열려 있는 서버에서만 실행한다(미개봉·닫힌 서버 0건).
   cleanups.push(registerServerBootHook("updates:progress", () => {
@@ -1040,7 +1031,6 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     // 2) 옛 서버를 먼저 풀어(`null`) 초기화 도중 동기 리스너가 보내는 요청이
     //    새 서버(`next`)로 나가지 못하게 `NoActiveConnectionError`로 차단한다.
     activeServerController.suspendForSwitch();
-    bindTransitionalServer(null, { deferNotify: true });
     if (hadPrevious) {
       closeMobileChoice();
       clearMobileSubScreens();
@@ -1051,7 +1041,6 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     }
     // 3) 모든 미분리 스토어 초기화가 끝난 뒤 새 서버를 묶고 코어 버킷·장수 스트림 구독자에게 알린다.
     activeServerController.commitSwitch(next, { deferNotify: true });
-    bindTransitionalServer(next, { deferNotify: true });
     if (hadPrevious) {
       closeObjectiveSearch();
     }
@@ -1065,9 +1054,8 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     notifyConversationSurfaceActiveServerChanged();
     notifySseActiveServerChanged(next);
     if (next) markServerAttentionRead(next);
-    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 정식·과도기 활성 서버 구독자(장수 SSE 등)를 깨운다.
+    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 정식 활성 서버 구독자(장수 SSE 등)를 깨운다.
     activeServerController.notifySwitch();
-    notifyTransitionalServerListeners("switch");
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
 
@@ -1098,7 +1086,6 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       resetRailStoreHydration();
       resetMobileStoreSession();
       resetServerRouteSession();
-      bindTransitionalServer(null)();
       for (let i = cleanups.length - 1; i >= 0; i -= 1) {
         try { cleanups[i]!(); } catch { /* ignore */ }
       }

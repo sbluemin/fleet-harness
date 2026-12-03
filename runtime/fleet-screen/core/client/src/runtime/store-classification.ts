@@ -77,6 +77,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/execution/client/agent/chat/group/conversation-view.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:conversation-view" },
   { path: "features/execution/client/agent/chat/group/group-composer.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:group-drafts" },
   { path: "features/execution/client/agent/connection.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent-connection" },
+  { path: "features/execution/client/agent/index.tsx", category: "per-server", owner: "feature-a", retainKey: "execution:launch-attachment-origins" },
   { path: "features/execution/client/agent/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:agent" },
   { path: "features/execution/client/approval/store.ts", category: "per-server", owner: "feature-a", retainKey: "execution:approvals" },
   { path: "features/execution/client/objective-marks.ts", category: "per-server", owner: "feature-a", retainKey: "execution:marks" },

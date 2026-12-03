@@ -31,7 +31,6 @@ import { assertValidAppearanceColors } from "./appearance-color.js";
 import { bindScreenSlotsForTest, bindScreenStorageForTest } from "./screen-runtime.js";
 import { createScreenStorage, type ScreenStorage } from "./screen-storage.js";
 import { bindActiveServerForTest, notifyActiveServerSwitchForTest } from "./server-bucket.js";
-import { bindTransitionalStorage } from "./transitional/index.js";
 
 export {
   bindActiveServerForTest,
@@ -874,7 +873,6 @@ export function bindTestStorage(options?: {
     ...(options?.coalesceMs !== undefined ? { coalesceMs: options.coalesceMs } : {}),
   });
   const releaseFormal = bindScreenStorageForTest(storage);
-  const releaseTransitional = bindTransitionalStorage(storage);
   let unbound = false;
   return {
     storage,
@@ -883,7 +881,6 @@ export function bindTestStorage(options?: {
       if (unbound) return;
       unbound = true;
       releaseFormal();
-      releaseTransitional();
       storage.dispose();
     },
   };

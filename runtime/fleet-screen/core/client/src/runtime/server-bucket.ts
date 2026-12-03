@@ -302,26 +302,6 @@ export function notifyActiveServerSwitchForTest(
   }
 }
 
-/**
- * M3 과도기 호환 전용: `mountScreen` 밖 레거시 시험이 `bindTransitionalServer()`만 부를 때도
- * `getActiveServer()`와 `createServerBucket()`이 같은 테스트 서버를 보도록 동기화한다.
- * 통지(`"switch"`·`"reopened"`)는 `transitional` 쪽 `notifyTransitionalServerListeners`가
- * `notifyTransitionalTestFallbackServer`로 정확히 1회만 전달해 중복 발화를 막는다.
- * (`server-bucket.ts`는 `runtime/transitional/`을 임포트하지 않으므로 M4 삭제 시 변경 0줄.)
- */
-export function syncTransitionalTestFallbackServer(store: ServerStore | null): void {
-  testFallbackServer = store;
-  watchTestFallbackStatus(null);
-}
-
-export function notifyTransitionalTestFallbackServer(
-  reason: ActiveServerChangeReason = "switch",
-): void {
-  if (boundController === null) {
-    emitModuleListeners(testFallbackServer, reason);
-  }
-}
-
 /** 모듈 그림자 변수 없이 현재 활성 서버를 직접 읽는다. */
 export function getActiveServer(): ServerStore | null {
   return boundController !== null ? boundController.active() : testFallbackServer;

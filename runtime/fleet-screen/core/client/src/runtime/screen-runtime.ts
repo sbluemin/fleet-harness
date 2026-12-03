@@ -42,8 +42,6 @@ export interface ScreenRuntimeHost {
 let boundHost: ScreenRuntimeHost | null = null;
 let testFallbackSlots: ScreenSlots | null = null;
 let testFallbackStorage: ScreenStorage | null = null;
-let transitionalFallbackSlots: ScreenSlots | null = null;
-let transitionalFallbackStorage: ScreenStorage | null = null;
 const hostListeners = createListenerSet();
 
 /**
@@ -64,13 +62,13 @@ export function bindScreenRuntimeHost(host: ScreenRuntimeHost | null): () => voi
 /** 현재 마운트(또는 단독 시험 폴백)의 `ScreenSlots`를 읽는다. 바인딩 전이면 `null`. */
 export function getScreenSlots(): ScreenSlots | null {
   if (boundHost !== null) return boundHost.slots;
-  return testFallbackSlots ?? transitionalFallbackSlots;
+  return testFallbackSlots;
 }
 
 /** 현재 마운트(또는 단독 시험 폴백)의 `ScreenStorage`를 읽는다. 없으면 `null`. */
 export function getOptionalScreenStorage(): ScreenStorage | null {
   if (boundHost !== null) return boundHost.storage;
-  return testFallbackStorage ?? transitionalFallbackStorage;
+  return testFallbackStorage;
 }
 
 /** `ScreenStorage`가 현재 바인딩돼 있는지 돌려준다. */
@@ -124,23 +122,4 @@ export function bindScreenStorageForTest(storage: ScreenStorage | null): () => v
     testFallbackStorage = previous;
     if (boundHost === null) hostListeners.emit();
   };
-}
-
-/**
- * M4 과도기 호환 전용: 미이관 시험이 `bindTransitionalSlots()`만 부를 때도 `getScreenSlots()`와
- * `useOptionalScreenSlots()`가 같은 테스트 슬롯을 보도록 동기화한다.
- * (`screen-runtime.ts`는 `runtime/transitional/`을 임포트하지 않는다.)
- */
-export function syncTransitionalTestFallbackSlots(slots: ScreenSlots | null): void {
-  transitionalFallbackSlots = slots;
-  if (boundHost === null && testFallbackSlots === null) hostListeners.emit();
-}
-
-/**
- * M4 과도기 호환 전용: 미이관 시험이 `bindTransitionalStorage()`만 부를 때도 `getScreenStorage()`와
- * `useOptionalScreenStorage()`가 같은 테스트 저장소를 보도록 동기화한다.
- */
-export function syncTransitionalTestFallbackStorage(storage: ScreenStorage | null): void {
-  transitionalFallbackStorage = storage;
-  if (boundHost === null && testFallbackStorage === null) hostListeners.emit();
 }

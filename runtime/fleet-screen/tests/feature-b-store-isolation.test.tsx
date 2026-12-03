@@ -77,9 +77,9 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-policy.js";
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
+import { requestServer } from "../core/client/src/runtime/server-bucket.js";
 import { createServerStore, createServerStoreRegistry, type ServerStore } from "../core/client/src/runtime/server-store.js";
 import { resetUnmigratedStoresForConnectionSwitch } from "../core/client/src/runtime/store-classification.js";
-import { serverRequest } from "../core/client/src/runtime/transitional/index.js";
 import {
   getBrowserEngineSnapshot,
   publishBrowserPluginAttach,
@@ -443,7 +443,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     });
 
     const api = {
-      fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
+      fetch: (path: string, init?: RequestInit) => requestServer(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
       subscribe: () => () => undefined,
       resync: () => undefined,
     };
@@ -886,7 +886,7 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     const makeDeps = (): CommodoreClientDeps => ({
       api: {
-        fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1/${path.replace(/^\/+/, "")}`, init),
+        fetch: (path: string, init?: RequestInit) => requestServer(path.startsWith("/api/v1") ? path : `/api/v1/${path.replace(/^\/+/, "")}`, init),
         subscribe: () => () => undefined,
         resync: () => undefined,
       },
@@ -1417,7 +1417,7 @@ describe("feature-b (다) store multi-server isolation", () => {
 
     const uninstallState = installCommodoreState({
       api: {
-        fetch: (path: string, init?: RequestInit) => serverRequest(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
+        fetch: (path: string, init?: RequestInit) => requestServer(path.startsWith("/api/v1") ? path : `/api/v1${path}`, init),
         subscribe: () => () => undefined,
         resync: () => undefined,
       },
@@ -1500,23 +1500,23 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().alphaBadgeCount).toBe(0);
     expect(probe.current().betaBadgeCount).toBe(0);
 
-    // Late Alpha write settles after switch (aborted by transitional server switch): never touches Beta
+    // Late Alpha write settles after switch (pinned to originating Alpha bucket): never touches Beta
     deferredAlphaWrite.resolve(Response.json(makeCommodoreView("comm-alpha", "Alpha Admiral Updated", [
       { id: "ask-alpha-1", settled: false, text: "Alpha question waiting" },
     ])));
     await act(async () => { await writePromiseA; });
-    expect(writeErrorA).toBeTruthy();
+    expect(writeErrorA).toBeNull();
     expect(probe.current().alpha.view).toBeNull();
     expect(probe.current().alphaBadgeCount).toBe(0);
     expect(probe.current().beta.view?.state.alias).toBe("Beta Admiral");
 
-    // Switch B -> A: Alpha's retained view, transcript, memory, and (1) ask badge return immediately; Beta disappears
+    // Switch B -> A: Alpha's retained view (now carrying the completed Alpha write), transcript, memory, and (1) ask badge return immediately; Beta disappears
     const alphaCountBeforeReturn = alphaStateRequestIds.length;
     act(() => {
       switchTo(storeA);
     });
     expect(alphaStateRequestIds.length).toBe(alphaCountBeforeReturn);
-    expect(probe.current().alpha.view?.state.alias).toBe("Alpha Admiral");
+    expect(probe.current().alpha.view?.state.alias).toBe("Alpha Admiral Updated");
     expect(probe.current().alphaAsks).toHaveLength(1);
     expect(probe.current().alphaHostAsks).toHaveLength(1);
     expect(probe.current().alphaBadgeCount).toBe(1);
@@ -1536,7 +1536,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     // comm-alpha was #1 in LRU, so after 8 newer transcripts its entries were evicted while its view & ask badge remain intact!
     expect(readCommodore("comm-alpha").transcriptLoaded).toBe(false);
     expect(readCommodore("comm-alpha").entries).toEqual([]);
-    expect(readCommodore("comm-alpha").view?.state.alias).toBe("Alpha Admiral");
+    expect(readCommodore("comm-alpha").view?.state.alias).toBe("Alpha Admiral Updated");
     expect(openAsks("comm-alpha")).toHaveLength(1);
 
     // Server B's retained commodore view is unaffected by A's LRU activity, and disposing A clears A's bucket
