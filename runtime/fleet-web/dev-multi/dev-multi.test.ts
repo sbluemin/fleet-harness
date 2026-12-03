@@ -25,6 +25,7 @@ import {
 import {
   assertIsolatedRunDir,
   createMultiRelayServer,
+  forceAttachmentContentDisposition,
   inspectRelayRule6Request,
   parseHarnessAddCommand,
   parseIsolatedRunSpec,
@@ -105,6 +106,34 @@ async function startStubUpstream(name: string): Promise<StubUpstream> {
       });
       res.write(`event: heartbeat\ndata: {"server":"${name}"}\n\n`);
       res.on("close", () => resolveSseClosed());
+      return;
+    }
+    if (url.startsWith("/api/v1/objectives/shared/file")) {
+      const parsed = new URL(url, "http://127.0.0.1");
+      const mode = parsed.searchParams.get("mode");
+      if (mode === "inline") {
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Disposition": 'inline; filename="evil.html"',
+        });
+        res.end("<script>alert(1)</script>");
+        return;
+      }
+      if (mode === "missing-cd") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end("<html>no-cd</html>");
+        return;
+      }
+      if (mode === "redirect") {
+        res.writeHead(302, { Location: "/console/" });
+        res.end();
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `attachment; filename*=UTF-8''bundle-${name}.zip`,
+      });
+      res.end(`zip-${name}`);
       return;
     }
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -443,7 +472,7 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
     expect(forgottenIds).toEqual(["srv-1"]);
   });
 
-  it("enforces Contract v0.49 §7 Rule 6: scopes app CSP to /console/, stamps sandbox+nosniff on relayed/error HTTP answers, and refuses navigation/code Fetch metadata", async () => {
+  it("enforces Contract v0.50 §7 Rule 6: scopes app CSP to /console/, stamps sandbox+nosniff on relayed/error HTTP answers, refuses navigation/code Fetch metadata, and allows only GET+navigate+empty downloads as forced attachment", async () => {
     const serverA = await startStubUpstream("Alpha");
     cleanups.push(() => serverA.close());
 
@@ -492,20 +521,78 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
     expect(unknownRes.headers.get("content-security-policy")).toBe("sandbox");
     expect(unknownRes.headers.get("x-content-type-options")).toBe("nosniff");
 
-    // 4. Navigation & blocked code/document destinations on /s/ and /_multi/ are refused BEFORE hitting upstream
-    // (Use node:http directly because undici fetch strips/rewrites forbidden Sec-Fetch-Mode headers.)
-    const rawHttpGet = (reqPath: string, headers: Record<string, string>) =>
-      new Promise<{ status: number; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
-        const req = http.request({ host: "127.0.0.1", port: relay.port, path: reqPath, method: "GET", headers }, (res) => {
-          res.resume();
-          res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
+    // 4. Navigation & blocked code/document destinations on /s/ and /_multi/ are refused BEFORE hitting upstream,
+    //    except the narrow v0.50 download exception (GET + Sec-Fetch-Mode: navigate + Sec-Fetch-Dest: empty on /s/).
+    //    (Use node:http directly because undici fetch strips/rewrites forbidden Sec-Fetch-Mode headers.)
+    const rawHttpRequest = (method: string, reqPath: string, headers: Record<string, string>) =>
+      new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+        const req = http.request({ host: "127.0.0.1", port: relay.port, path: reqPath, method, headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () =>
+            resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }),
+          );
         });
         req.on("error", reject);
         req.end();
       });
 
+    // 4a. Narrow download exception: GET + navigate + empty on /s/ passes with forced attachment + sandbox + nosniff
+    const dlRes = await rawHttpRequest("GET", "/s/home/api/v1/objectives/shared/file?download=1", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "empty",
+    });
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.body).toBe("zip-Alpha");
+    expect(dlRes.headers["content-disposition"]).toBe("attachment; filename*=UTF-8''bundle-Alpha.zip");
+    expect(dlRes.headers["content-security-policy"]).toBe("sandbox");
+    expect(dlRes.headers["x-content-type-options"]).toBe("nosniff");
+
+    // Upstream inline or missing Content-Disposition is rewritten to attachment (keeping filename)
+    const inlineDlRes = await rawHttpRequest("GET", "/s/home/api/v1/objectives/shared/file?mode=inline", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "empty",
+    });
+    expect(inlineDlRes.status).toBe(200);
+    expect(inlineDlRes.headers["content-disposition"]).toBe('attachment; filename="evil.html"');
+    expect(inlineDlRes.headers["content-security-policy"]).toBe("sandbox");
+    expect(inlineDlRes.headers["x-content-type-options"]).toBe("nosniff");
+
+    const missingCdDlRes = await rawHttpRequest("GET", "/s/home/api/v1/objectives/shared/file?mode=missing-cd", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "empty",
+    });
+    expect(missingCdDlRes.status).toBe(200);
+    expect(missingCdDlRes.headers["content-disposition"]).toBe("attachment");
+    expect(missingCdDlRes.headers["content-security-policy"]).toBe("sandbox");
+    expect(missingCdDlRes.headers["x-content-type-options"]).toBe("nosniff");
+
+    // Upstream 3xx redirect on a download navigation is refused so it cannot bounce into a document load
+    const redirectDlRes = await rawHttpRequest("GET", "/s/home/api/v1/objectives/shared/file?mode=redirect", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "empty",
+    });
+    expect(redirectDlRes.status).toBe(403);
+    expect(redirectDlRes.headers["content-disposition"]).toBe("attachment");
+    expect(redirectDlRes.headers["content-security-policy"]).toBe("sandbox");
+    expect(redirectDlRes.headers["x-content-type-options"]).toBe("nosniff");
+
+    expect(forceAttachmentContentDisposition(undefined)).toBe("attachment");
+    expect(forceAttachmentContentDisposition("inline")).toBe("attachment");
+    expect(forceAttachmentContentDisposition('inline; filename="a;b.txt"; x-other=1')).toBe('attachment; filename="a;b.txt"');
+    expect(forceAttachmentContentDisposition('attachment; filename="bad\r\nX-Inject: 1"')).toBe("attachment");
+
+    // 4b. Negative probes: POST+navigate+empty, GET+navigate+document, GET+navigate(no dest), /_multi/ navigate+empty, and script dest are ALL 403 BEFORE hitting upstream
     const beforeUpstreamCount = serverA.received.length;
-    const navRes = await rawHttpGet("/s/home/api/v1/status", {
+    const postDlRes = await rawHttpRequest("POST", "/s/home/api/v1/objectives/shared/file?download=1", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "empty",
+    });
+    expect(postDlRes.status).toBe(403);
+    expect(postDlRes.headers["content-security-policy"]).toBe("sandbox");
+    expect(postDlRes.headers["x-content-type-options"]).toBe("nosniff");
+
+    const navRes = await rawHttpRequest("GET", "/s/home/api/v1/objectives/shared/file?download=1", {
       "Sec-Fetch-Mode": "navigate",
       "Sec-Fetch-Dest": "document",
     });
@@ -513,22 +600,34 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
     expect(navRes.headers["content-security-policy"]).toBe("sandbox");
     expect(navRes.headers["x-content-type-options"]).toBe("nosniff");
 
+    const navNoDestRes = await rawHttpRequest("GET", "/s/home/api/v1/status", {
+      "Sec-Fetch-Mode": "navigate",
+    });
+    expect(navNoDestRes.status).toBe(403);
+
     for (const dest of ["document", "iframe", "frame", "embed", "object", "script", "worker", "sharedworker", "serviceworker", "style", "font", "manifest"]) {
-      expect(inspectRelayRule6Request({ "sec-fetch-mode": "no-cors", "sec-fetch-dest": dest }).refused).toBe(true);
+      expect(inspectRelayRule6Request({ "sec-fetch-mode": "no-cors", "sec-fetch-dest": dest }, { method: "GET", allowNavigateDownload: true }).refused).toBe(true);
     }
-    const scriptRes = await rawHttpGet("/s/home/api/v1/status", {
+    const scriptRes = await rawHttpRequest("GET", "/s/home/api/v1/status", {
       "Sec-Fetch-Mode": "no-cors",
       "Sec-Fetch-Dest": "script",
     });
     expect(scriptRes.status).toBe(403);
     expect(scriptRes.headers["content-security-policy"]).toBe("sandbox");
 
-    const controlNavRes = await rawHttpGet("/_multi/diagnostics", {
+    const controlNavRes = await rawHttpRequest("GET", "/_multi/diagnostics", {
       "Sec-Fetch-Mode": "navigate",
       "Sec-Fetch-Dest": "document",
     });
     expect(controlNavRes.status).toBe(403);
     expect(controlNavRes.headers["content-security-policy"]).toBe("sandbox");
+
+    const controlDlRes = await rawHttpRequest("GET", "/_multi/diagnostics", {
+      "Sec-Fetch-Mode": "navigate",
+      "Sec-Fetch-Dest": "empty",
+    });
+    expect(controlDlRes.status).toBe(403);
+    expect(controlDlRes.headers["content-security-policy"]).toBe("sandbox");
     expect(serverA.received.length).toBe(beforeUpstreamCount);
 
     // 5. WebSocket upgrade does NOT carry sandbox CSP
@@ -558,13 +657,16 @@ describe("dev-multi relay security, isolation, SSE, WS, and root 404 detector (i
     // 6. Diagnostics reports rule6Refusals cleanly
     const diag = await (await fetch(`${relay.origin}/_multi/diagnostics`)).json() as {
       rule6RefusalCount: number;
-      rule6Refusals: Array<{ pathname: string; reason: string }>;
+      rule6Refusals: Array<{ method: string; pathname: string; reason: string }>;
     };
-    expect(diag.rule6RefusalCount).toBe(3);
-    expect(diag.rule6Refusals.map((entry) => `${entry.pathname}:${entry.reason}`)).toEqual([
-      "/s/home/api/v1/status:sec_fetch_mode_navigate",
-      "/s/home/api/v1/status:sec_fetch_dest_forbidden",
-      "/_multi/diagnostics:sec_fetch_mode_navigate",
+    expect(diag.rule6RefusalCount).toBe(6);
+    expect(diag.rule6Refusals.map((entry) => `${entry.method} ${entry.pathname}:${entry.reason}`)).toEqual([
+      "POST /s/home/api/v1/objectives/shared/file:sec_fetch_mode_navigate",
+      "GET /s/home/api/v1/objectives/shared/file:sec_fetch_mode_navigate",
+      "GET /s/home/api/v1/status:sec_fetch_mode_navigate",
+      "GET /s/home/api/v1/status:sec_fetch_dest_forbidden",
+      "GET /_multi/diagnostics:sec_fetch_mode_navigate",
+      "GET /_multi/diagnostics:sec_fetch_mode_navigate",
     ]);
   });
 });
