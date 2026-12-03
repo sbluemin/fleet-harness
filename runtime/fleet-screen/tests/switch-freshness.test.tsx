@@ -285,12 +285,22 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-a1"]);
 
-      // 2) Switch A -> B: normal switch fires global reconnect once (1) and loads Beta One + t=0 records/groups
+      // 2) Cold first switch A -> B (sw1): existing <App>-lifetime subscribers refresh once after paint,
+      //    while cold per-server stores mounting during this switch (updates/progress, browser global state)
+      //    fetch once on boot/mount and are not double-fired after paint.
+      const beforeColdBReqCount = serverB.conn.requests.length;
       switchServerViaUi("srv-fresh-b");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       const storeB = getActiveServer()!;
       expect(storeB.id).toBe("srv-fresh-b");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+      const coldBPaths = serverB.conn.requests.slice(beforeColdBReqCount).map((entry) => entry.path);
+      expect(coldBPaths.filter((p) => p === "/api/v1/updates/progress")).toHaveLength(1);
+      expect(coldBPaths.filter((p) => p === "/api/v1/browser/objectives/global/state")).toHaveLength(1);
+      expect(coldBPaths.filter((p) => p === "/api/v1/commodore/plugins/global/list")).toHaveLength(1);
+      expect(coldBPaths.filter((p) => p === "/api/v1/commodore/marketplaces/list")).toHaveLength(1);
+      expect(coldBPaths.filter((p) => p === "/api/v1/settings/quota")).toHaveLength(1);
+      expect(coldBPaths.filter((p) => p === COMMODORE_ROUTES.list)).toHaveLength(1);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b1"]);
       expect(getServerConsoleState(storeB).objectiveRecords.map((r) => r.id)).toEqual(["obj-b-keep", "obj-b-delete"]);
       expect(getServerConsoleState(storeB).groups.map((g) => g.id)).toEqual(["grp-b-old"]);
