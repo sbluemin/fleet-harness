@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MountScreen } from "../slots/index.js";
@@ -24,6 +25,11 @@ import {
   resetServerBootState,
   runServerBootHooks,
 } from "../core/client/src/runtime/server-boot.js";
+import {
+  createServerBucket,
+  getActiveServer,
+  subscribeActiveServer,
+} from "../core/client/src/runtime/server-bucket.js";
 import { ConnectionSwitchedError, createServerStore } from "../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-classification.js";
 import {
@@ -1013,5 +1019,184 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     storeB.dispose();
     storeC.dispose();
     storage.dispose();
+  });
+
+  it("delivers current active server immediately to late-imported modules and isolates createServerBucket writes without shadow variables", async () => {
+    const okJson = (body: unknown) => new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+    const makeConn = (id: string, kind: "home" | "remote", label: string, status: "open" | "closed") => createFakeServerConnection({
+      id,
+      kind,
+      label,
+      status,
+      onRequest: (reqPath) => {
+        if (reqPath === "/api/v1/settings/global") {
+          return okJson({
+            consolePortMode: "dynamic",
+            consoleStaticPort: null,
+            seenFeatureTours: ["commissioning"],
+            theme: "dark",
+            language: "en",
+          });
+        }
+        if (reqPath === "/api/v1/commodore/list") return okJson({ commodores: [], order: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return okJson({ groups: [] });
+        if (reqPath.startsWith("/api/v1/objectives/records")) return okJson({ objectiveRecords: [] });
+        return okJson({ entries: [], hasMore: false, requests: [], plugins: [], marketplaces: [], providers: {} });
+      },
+    });
+    const connA = makeConn("srv-late-a", "home", "Late A", "open");
+    const connB = makeConn("srv-late-b", "remote", "Late B", "closed");
+    const bundle = createFakeScreenSlots({
+      connections: [connA, connB],
+      home: connA,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    const prevRangeRect = Range.prototype.getBoundingClientRect;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, width: 80, height: 16, top: 0, right: 80, bottom: 16, left: 0, toJSON: () => ({}) });
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("EventSource", class {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+
+    try {
+      // 1) Boot mountScreen FIRST (before any lazy-imported module registers)
+      await act(async () => {
+        activeHandle = mountScreen(root, bundle.slots);
+        await Promise.resolve();
+      });
+
+      // 2) Simulate a module dynamically imported AFTER mountScreen bound srv-late-a (no server switch!)
+      const immediateEvents: string[] = [];
+      const deferredEvents: string[] = [];
+      const disposedIds: string[] = [];
+
+      const offImmediate = subscribeActiveServer((store, reason, previous) => {
+        immediateEvents.push(`${store?.id ?? "null"}:${reason}:${previous?.id ?? "null"}`);
+      });
+      const offDeferred = subscribeActiveServer((store, reason, previous) => {
+        deferredEvents.push(`${store?.id ?? "null"}:${reason}:${previous?.id ?? "null"}`);
+      }, { immediate: false });
+
+      // Immediate default notifies synchronously on registration with current active server
+      expect(immediateEvents).toEqual(["srv-late-a:initial:null"]);
+      expect(deferredEvents).toEqual([]);
+
+      // createServerBucket reads active server directly (no module shadow variable) and writes to srv-late-a, NOT unbound
+      const lateBucket = createServerBucket({
+        key: "test:late-import-clicks",
+        create: (server) => ({ serverId: server?.id ?? "unbound", clicked: false }),
+        dispose: (b) => { disposedIds.push(b.serverId); },
+      });
+
+      const activeA = lateBucket.activeServer();
+      expect(activeA?.id).toBe("srv-late-a");
+      expect(lateBucket.peek(activeA)).toBeUndefined();
+
+      // Non-React setter on single server writes into srv-late-a bucket, leaving unbound untouched
+      const resolved = lateBucket.resolve();
+      expect(resolved.server).toBe(activeA);
+      resolved.bucket.clicked = true;
+      expect(lateBucket.unbound.clicked).toBe(false);
+      expect(lateBucket.current().clicked).toBe(true);
+      expect(lateBucket.forServer(activeA!).clicked).toBe(true);
+      expect(lateBucket.peek(activeA)?.clicked).toBe(true);
+
+      // React component using bucket.useActive() sees the exact same srv-late-a bucket on a single server without switching
+      const readerHost = document.createElement("div");
+      document.body.appendChild(readerHost);
+      const readerRoot = createRoot(readerHost);
+      const LateReader = () => {
+        const b = lateBucket.useActive();
+        return <output data-late-read={`${b.serverId}:${String(b.clicked)}`} />;
+      };
+      try {
+        act(() => { readerRoot.render(<LateReader />); });
+        expect(readerHost.querySelector("output")?.getAttribute("data-late-read")).toBe("srv-late-a:true");
+      } finally {
+        act(() => { readerRoot.unmount(); });
+        readerHost.remove();
+      }
+
+      // ConsoleClientCapabilities.servers exposes active(), get(), all(), subscribeActive
+      const caps = createClientCapabilities();
+      expect(caps.servers.active()?.id).toBe("srv-late-a");
+      expect(caps.servers.get("srv-late-b")?.id).toBe("srv-late-b");
+      expect(caps.servers.all().map((s) => s.id)).toEqual(["srv-late-a", "srv-late-b"]);
+
+      // 3) During connection switch reset window, active() is suspended to null; afterwards switch delivers (next, "switch", prev)
+      const activeSeenDuringReset: Array<string | null> = [];
+      const unregisterReset = registerConnectionSwitchReset("test:late-import-reset-check", () => {
+        activeSeenDuringReset.push(getActiveServer()?.id ?? null);
+      });
+
+      try {
+        const switchBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-late-b"]');
+        expect(switchBtn).not.toBeNull();
+        await act(async () => {
+          switchBtn!.click();
+          await Promise.resolve();
+        });
+
+        expect(activeSeenDuringReset).toEqual([null]);
+        expect(immediateEvents).toEqual([
+          "srv-late-a:initial:null",
+          "srv-late-b:switch:srv-late-a",
+        ]);
+        expect(deferredEvents).toEqual(["srv-late-b:switch:srv-late-a"]);
+
+        // srv-late-b gets its own fresh bucket while srv-late-a preserves clicked=true
+        expect(lateBucket.current().clicked).toBe(false);
+        expect(lateBucket.forServer(activeA!).clicked).toBe(true);
+
+        // Reopening closed srv-late-b emits "reopened" once, and open <-> reconnecting does not churn
+        act(() => {
+          connB.status.set("open");
+          connB.status.set("reconnecting");
+          connB.status.set("open");
+        });
+        expect(immediateEvents).toEqual([
+          "srv-late-a:initial:null",
+          "srv-late-b:switch:srv-late-a",
+          "srv-late-b:reopened:srv-late-b",
+        ]);
+      } finally {
+        unregisterReset();
+        offImmediate();
+        offDeferred();
+      }
+
+      // 4) Unmount disposes retained server buckets and resets active server to null
+      act(() => {
+        activeHandle!.unmount();
+        activeHandle = null;
+      });
+      expect(getActiveServer()).toBeNull();
+      expect(disposedIds).toEqual(expect.arrayContaining(["srv-late-a", "srv-late-b"]));
+    } finally {
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Range.prototype.getBoundingClientRect = prevRangeRect;
+    }
   });
 });

@@ -76,6 +76,11 @@ import {
   useAddServerModalOpen,
 } from "../runtime/server-navigation.js";
 import {
+  bindActiveServerController,
+  createActiveServerController,
+  type ActiveServerAccess,
+} from "../runtime/server-bucket.js";
+import {
   isServerBootAuthorized,
   markServerSettingsBooted,
   registerServerBootHook,
@@ -928,6 +933,7 @@ function MountedScreenShell({
   storage,
   layoutPolicy,
   registry,
+  serverAccess,
   monitoringNoticeStore,
 }: {
   readonly screenRoot: HTMLElement;
@@ -935,6 +941,7 @@ function MountedScreenShell({
   readonly storage: ReturnType<typeof createScreenStorage>;
   readonly layoutPolicy: ReturnType<typeof createLayoutPolicyStore>;
   readonly registry: ReturnType<typeof createServerStoreRegistry>;
+  readonly serverAccess: ActiveServerAccess;
   readonly monitoringNoticeStore: MonitoringNoticeStore;
 }) {
   const monitoringNoticeNonce = useSyncExternalStore(
@@ -950,8 +957,8 @@ function MountedScreenShell({
   }, [monitoringNoticeNonce, monitoringNoticeStore]);
 
   const runtimeValue = useMemo(
-    () => ({ slots, storage, servers: registry, layout: layoutPolicy }),
-    [slots, storage, layoutPolicy, registry],
+    () => ({ slots, storage, servers: registry, serverAccess, layout: layoutPolicy }),
+    [slots, storage, layoutPolicy, registry, serverAccess],
   );
 
   return (
@@ -981,8 +988,11 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     screenStorage: storage,
     onMonitoringReadOnly: () => monitoringNoticeStore.notify(),
   });
+  const activeServerController = createActiveServerController(serverRegistry);
 
   const cleanups: Array<() => void> = [];
+  cleanups.push(() => activeServerController.dispose());
+  cleanups.push(bindActiveServerController(activeServerController));
   setPopupLayerFallbackWarning(true);
   cleanups.push(() => setPopupLayerFallbackWarning(false));
   cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
@@ -1027,6 +1037,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     switchServerRoute(previous, next, slots.shell.routeBase);
     // 2) 옛 서버를 먼저 풀어(`null`) 초기화 도중 동기 리스너가 보내는 요청이
     //    새 서버(`next`)로 나가지 못하게 `NoActiveConnectionError`로 차단한다.
+    activeServerController.suspendForSwitch();
     bindTransitionalServer(null, { deferNotify: true });
     if (hadPrevious) {
       closeMobileChoice();
@@ -1037,6 +1048,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       resetUnmigratedStoresForConnectionSwitch();
     }
     // 3) 모든 미분리 스토어 초기화가 끝난 뒤 새 서버를 묶고 코어 버킷·장수 스트림 구독자에게 알린다.
+    activeServerController.commitSwitch(next, { deferNotify: true });
     bindTransitionalServer(next, { deferNotify: true });
     if (hadPrevious) {
       closeObjectiveSearch();
@@ -1051,7 +1063,8 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
     notifyConversationSurfaceActiveServerChanged();
     notifySseActiveServerChanged(next);
     if (next) markServerAttentionRead(next);
-    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 과도기 활성 서버 구독자(장수 SSE 등)를 깨운다.
+    // 모든 스토어 초기화와 라우터 이동이 끝난 뒤 정식·과도기 활성 서버 구독자(장수 SSE 등)를 깨운다.
+    activeServerController.notifySwitch();
     notifyTransitionalServerListeners("switch");
   }));
   cleanups.push(bindMobileAppearanceSlots(slots, boundActiveStore?.connection ?? null, storage));
@@ -1065,6 +1078,7 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
         storage={storage}
         layoutPolicy={layoutPolicy}
         registry={serverRegistry}
+        serverAccess={activeServerController}
         monitoringNoticeStore={monitoringNoticeStore}
       />
     </StrictMode>,
