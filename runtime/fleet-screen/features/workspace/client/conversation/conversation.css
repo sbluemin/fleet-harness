@@ -330,14 +330,13 @@
   color: var(--brass-ink);
 }
 
-/* 오른쪽 패널 탭이 없는 대화(사령관·지휘관·목표)의 상단 이름 pill 아래 프로필 팝오버 — 아바타·이름 편집과 보조 링크를 싣는다. */
+/* 오른쪽 패널 탭이 없는 대화(사령관·지휘관·목표)의 상단 이름 pill 아래 프로필 팝오버 — 정식 PopupPortal 안에서 fixed로 띄운다. */
 .conversation-profile-popover {
-  position: absolute;
-  top: calc(var(--conversation-top-row) + var(--space-1));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 7;
-  width: min(320px, calc(100% - 32px));
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  width: min(320px, calc(100 * var(--console-vw) - 32px));
   border-radius: var(--popover-radius);
   background: var(--popover-face);
   box-shadow: var(--popover-surface-shadow);
@@ -539,9 +538,8 @@ html[data-window-drag="true"] .conversation-profile-popover {
 .conversation-pill-tools:not([data-more="shown"]) .conversation-pill-tools-more-wrap { display: none; }
 
 .conversation-pill-tools-menu {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  right: -4px;
+  position: fixed;
+  margin-top: var(--space-2);
   z-index: 40;
   display: flex;
   flex-direction: column;

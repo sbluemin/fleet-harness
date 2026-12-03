@@ -1,7 +1,8 @@
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
 
-import { getConsoleAreaRect, getFixedOrigin, useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize, useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConversationSurfaceContext, ConversationSurfaceDescriptor } from "../../shared/conversation-surfaces.js";
@@ -308,20 +309,37 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
   const [overflow, setOverflow] = useState<readonly OverflowTab[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreLayerId = usePopupLayerId();
+  const moreOpen = menuOpen && overflow.length > 0;
+  const moreAnchorRefs = useMemo(() => [moreRef] as const, []);
   // 레일 칸(.right-rail-panel-slot)은 overflow: hidden 이라 단추 아래 absolute 로 열면 레일 왼쪽 경계 밖이 잘린다.
-  // 메뉴는 DOM 자리(Tab 순서·바깥 누름 판정)를 그대로 두고 단추에 맞춘 fixed 로 띄운다 — 레일은 창 오른쪽에 붙으므로 오른쪽 끝을 창 기준으로 잰다.
-  // 창 밖으로 나가는 몫은 뒤이은 useViewportFit 이 밀어 넣는다(같은 컴포넌트의 layout effect 는 선언 순서로 돈다).
+  // 정식 팝업 층(PopupPortal)에 단추 맞춘 fixed 로 띄우고, Console 영역 밖으로 나가는 몫은 뒤이은 useViewportFit 이 밀어 넣는다.
   useLayoutEffect(() => {
     const menu = moreMenuRef.current;
     const anchor = moreRef.current;
-    if (!menuOpen || !menu || !anchor) return;
-    const area = getConsoleAreaRect();
-    const origin = getFixedOrigin(menu);
-    const rect = anchor.getBoundingClientRect();
-    menu.style.top = `${Math.round(rect.bottom - origin.y)}px`;
-    menu.style.right = `${Math.round(area.right - rect.right)}px`;
-  }, [menuOpen]);
-  useViewportFit(moreMenuRef, menuOpen);
+    if (!moreOpen || !menu || !anchor) return;
+    const place = () => {
+      const area = getConsoleAreaRect();
+      const origin = getFixedOrigin(menu);
+      const rect = anchor.getBoundingClientRect();
+      menu.style.top = `${Math.round(rect.bottom - origin.y)}px`;
+      menu.style.right = `${Math.round(area.right - rect.right)}px`;
+    };
+    place();
+    return subscribeConsoleAreaResize(place);
+  }, [moreOpen]);
+  useViewportFit(moreMenuRef, moreOpen);
+  usePopupDismiss({
+    open: moreOpen,
+    layerId: moreLayerId,
+    surfaceRef: moreMenuRef,
+    anchorRefs: moreAnchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setMenuOpen(false);
+      if (reason === "escape") moreRef.current?.focus();
+    },
+  });
   // 탭은 한 줄이다 — 넘치는 탭은 줄에서 걷고 「더보기」 메뉴에 모은다. 탭 단추는 RailToolIcons 의 것 그대로이고(켜짐·순서·배지),
   // 이 머리는 어느 단추가 줄에 들어가는지만 잰다. 메뉴의 항목은 걷힌 단추를 대신 누른다.
   useLayoutEffect(() => {
@@ -360,16 +378,6 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
     mutation?.observe(row, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class"] });
     return () => { resize?.disconnect(); mutation?.disconnect(); if (frame !== 0) cancelAnimationFrame(frame); };
   }, []);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (event: PointerEvent | KeyboardEvent) => {
-      if (event instanceof KeyboardEvent ? event.key !== "Escape" : moreRef.current?.parentElement?.contains(event.target as Node)) return;
-      setMenuOpen(false);
-    };
-    window.addEventListener("pointerdown", close, true);
-    window.addEventListener("keydown", close, true);
-    return () => { window.removeEventListener("pointerdown", close, true); window.removeEventListener("keydown", close, true); };
-  }, [menuOpen]);
   useEffect(() => { if (overflow.length === 0) setMenuOpen(false); }, [overflow.length]);
   const hiddenActive = overflow.find((tab) => tab.active) ?? null;
   return (
@@ -423,7 +431,7 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
           </button>
-          {menuOpen && overflow.length > 0 ? (
+          <PopupPortal open={moreOpen} layerId={moreLayerId} mode="modal">
             <div ref={moreMenuRef} className="conversation-panel-more-menu" role="menu">
               {overflow.map((tab) => (
                 <button
@@ -438,7 +446,7 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
                 </button>
               ))}
             </div>
-          ) : null}
+          </PopupPortal>
         </span>
       </div>
       ) : null}
@@ -463,12 +471,24 @@ export function useConversationSurfaceHead(descriptor: Pick<ConversationSurfaceD
  */
 function PanelIdentityName({ title, onRename, subject = "objective" }: { readonly title: string; readonly onRename?: ((title: string) => void) | undefined; readonly subject?: "objective" | "surface" }) {
   const t = useT();
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
   const label = subject === "objective" ? t("sidebar.chip.renameAria", { title }) : t("conversation.panel.renameAria", { title });
   const rename = useInlineRename({
     currentTitle: title,
     onCommit: (next) => {
       const trimmed = next.trim();
       if (onRename && trimmed && trimmed !== title) onRename(trimmed);
+    },
+  });
+  // 이름 편집 중 Esc는 팝오버를 닫기 전에 인라인 편집만 먼저 취소한다(LIFO).
+  usePopupDismiss({
+    open: rename.renaming,
+    surfaceRef: rename.inputRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      rename.cancel();
+      if (reason === "escape") requestAnimationFrame(() => editButtonRef.current?.focus());
     },
   });
   if (!onRename) return <strong className="conversation-panel-identity-name">{title}</strong>;
@@ -487,7 +507,7 @@ function PanelIdentityName({ title, onRename, subject = "objective" }: { readonl
   }
   return (
     <strong className="conversation-panel-identity-name">
-      <button type="button" className="conversation-panel-identity-edit" title={label} onClick={rename.begin}>{title}</button>
+      <button ref={editButtonRef} type="button" className="conversation-panel-identity-edit" title={label} onClick={rename.begin}>{title}</button>
     </strong>
   );
 }
@@ -969,7 +989,35 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
   const [hidden, setHidden] = useState<readonly HiddenTool[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
-  useViewportFit(toolsMenuRef, menuOpen);
+  const toolsLayerId = usePopupLayerId();
+  const toolsMenuOpen = menuOpen && hidden.length > 0;
+  const toolsAnchorRefs = useMemo(() => [moreRef] as const, []);
+  useLayoutEffect(() => {
+    const menu = toolsMenuRef.current;
+    const anchor = moreRef.current;
+    if (!toolsMenuOpen || !menu || !anchor) return;
+    const place = () => {
+      const area = getConsoleAreaRect();
+      const origin = getFixedOrigin(menu);
+      const rect = anchor.getBoundingClientRect();
+      menu.style.top = `${Math.round(rect.bottom - origin.y)}px`;
+      menu.style.right = `${Math.round(area.right - rect.right - 4)}px`;
+    };
+    place();
+    return subscribeConsoleAreaResize(place);
+  }, [toolsMenuOpen]);
+  useViewportFit(toolsMenuRef, toolsMenuOpen);
+  usePopupDismiss({
+    open: toolsMenuOpen,
+    layerId: toolsLayerId,
+    surfaceRef: toolsMenuRef,
+    anchorRefs: toolsAnchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setMenuOpen(false);
+      if (reason === "escape") moreRef.current?.focus();
+    },
+  });
   const bindings = useDesktopRailEntries();
   // 켜짐은 이 대화의 도구 칸이 말한다 — 배치가 바뀌면 다시 그린다.
   useWorkbenchLayout();
@@ -1145,17 +1193,6 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
     fonts?.addEventListener?.("loadingdone", schedule);
     return () => { resize?.disconnect(); mutation?.disconnect(); releaseRow(); fonts?.removeEventListener?.("loadingdone", schedule); if (frame !== 0) cancelAnimationFrame(frame); };
   }, [band]);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (event: PointerEvent | KeyboardEvent) => {
-      if (event instanceof KeyboardEvent ? event.key !== "Escape" : moreRef.current?.parentElement?.contains(event.target as Node)) return;
-      setMenuOpen(false);
-      if (event instanceof KeyboardEvent) moreRef.current?.focus();
-    };
-    window.addEventListener("pointerdown", close, true);
-    window.addEventListener("keydown", close, true);
-    return () => { window.removeEventListener("pointerdown", close, true); window.removeEventListener("keydown", close, true); };
-  }, [menuOpen]);
   useEffect(() => { if (hidden.length === 0) setMenuOpen(false); }, [hidden.length]);
   const hiddenActive = hidden.some((tool) => tool.active);
   const moreLabel = t("conversation.tools.more");
@@ -1183,7 +1220,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
         >
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
         </button>
-        {menuOpen && hidden.length > 0 ? (
+        <PopupPortal open={toolsMenuOpen} layerId={toolsLayerId} mode="modal">
           <div ref={toolsMenuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
             {hidden.map((tool) => {
               const entry = bindings.find((binding) => binding.entry.id === tool.entryId)?.entry ?? null;
@@ -1205,7 +1242,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
               );
             })}
           </div>
-        ) : null}
+        </PopupPortal>
       </span>
       {trail !== null && trail !== false ? <span className="conversation-pill-tools-trail">{trail}</span> : null}
       {tail !== null && tail !== false ? tail : null}
@@ -1260,56 +1297,83 @@ function registerSurfaceTabs(descriptor: ResolvedConversationSurface, context: C
  * 오른쪽 패널 탭이 없는 대화(사령관·지휘관·목표)에서 상단 이름 pill 을 눌렀을 때 열리는 초경량 정체성 프로필 팝오버.
  * 아바타 편집(`AvatarEditor`)과 인라인 이름 수정(`PanelIdentityName`), 표면별 보조 꼬리(`footer`)를 채팅창 안에 통합한다.
  */
-function ConversationProfilePopover({ title, avatar, onRename, subject = "surface", footer, onClose }: {
+function ConversationProfilePopover({ title, avatar, onRename, subject = "surface", footer, anchorRef, onClose }: {
   readonly title: string;
   readonly avatar: { readonly key: string; readonly role: import("@fleet-console/protocol/features/workspace/shared/avatars").MongleRole; readonly label: string; readonly state?: MongleState; readonly activityObjectiveId?: string | null } | null;
   readonly onRename: ((title: string) => void) | null;
   readonly subject?: "objective" | "surface";
   readonly footer: ReactNode;
+  readonly anchorRef: RefObject<HTMLElement | null>;
   readonly onClose: () => void;
 }) {
+  const layerId = usePopupLayerId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const pillHostRef = useRef<HTMLElement | null>(null);
+  const anchorRefs = useMemo(() => [pillHostRef] as const, []);
   const accent = useAvatarAccent(avatar?.key ?? null);
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (!target) return;
-      if (popoverRef.current?.contains(target)) return;
-      if (target.closest(".conversation-pill-host, .avatar-editor-popover, [data-conversation-profile-keep]")) return;
-      onClose();
+  useLayoutEffect(() => {
+    const popover = popoverRef.current;
+    const anchor = anchorRef.current;
+    if (!popover || !anchor) return;
+    const place = () => {
+      pillHostRef.current = anchor.querySelector<HTMLElement>(".conversation-pill-host");
+      const area = getConsoleAreaRect();
+      const origin = getFixedOrigin(popover);
+      const rowRect = anchor.getBoundingClientRect();
+      const maxWidth = Math.max(160, Math.min(320, rowRect.width > 0 ? rowRect.width - 32 : 320, area.width - 16));
+      popover.style.width = `${Math.round(maxWidth)}px`;
+      const width = popover.getBoundingClientRect().width || maxWidth;
+      const centered = rowRect.left + (rowRect.width - width) / 2;
+      const left = Math.max(area.left + 8, Math.min(centered, area.right - 8 - width));
+      popover.style.left = `${Math.round(left - origin.x)}px`;
+      popover.style.top = `${Math.round(rowRect.bottom + 4 - origin.y)}px`;
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-      if (document.querySelector(".avatar-editor-popover")) return;
-      event.stopPropagation();
-      onClose();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
+    place();
+    const unsubResize = subscribeConsoleAreaResize(place);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(anchor);
     return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
+      unsubResize();
+      observer?.disconnect();
     };
-  }, [onClose]);
+  }, [anchorRef]);
+  useViewportFit(popoverRef, true);
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: popoverRef,
+    anchorRefs,
+    outsidePolicy: "cascade",
+    onDismiss: (reason, event) => {
+      if (reason === "outside") {
+        const target = event?.target instanceof Element ? event.target : null;
+        if (target?.closest(".conversation-pill-host, .avatar-editor-popover, [data-conversation-profile-keep]")) return;
+      }
+      onClose();
+      if (reason === "escape") {
+        anchorRef.current?.querySelector<HTMLElement>(".conversation-pill-details")?.focus();
+      }
+    },
+  });
   return (
-    <div
-      ref={popoverRef}
-      data-conversation-profile-keep=""
-      className={`conversation-profile-popover${accent ? " workspace-avatar-panel" : ""}`}
-      style={accent ?? undefined}
-      role="dialog"
-      aria-label={title}
-    >
-      <div className="conversation-panel-identity conversation-profile-identity">
-        {avatar
-          ? <AvatarEditor avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} activityObjectiveId={avatar.activityObjectiveId} size={56} label={avatar.label} figure={avatar.role === "commodore"} />
-          : null}
-        <PanelIdentityName title={title} onRename={onRename ?? undefined} subject={subject} />
+    <PopupPortal open layerId={layerId} mode="modal">
+      <div
+        ref={popoverRef}
+        data-conversation-profile-keep=""
+        className={`conversation-profile-popover${accent ? " workspace-avatar-panel" : ""}`}
+        style={accent ?? undefined}
+        role="dialog"
+        aria-label={title}
+      >
+        <div className="conversation-panel-identity conversation-profile-identity">
+          {avatar
+            ? <AvatarEditor avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} activityObjectiveId={avatar.activityObjectiveId} size={56} label={avatar.label} figure={avatar.role === "commodore"} />
+            : null}
+          <PanelIdentityName title={title} onRename={onRename ?? undefined} subject={subject} />
+        </div>
+        {footer ? <div className="conversation-profile-extra">{footer}</div> : null}
       </div>
-      {footer ? <div className="conversation-profile-extra">{footer}</div> : null}
-    </div>
+    </PopupPortal>
   );
 }
 
@@ -1417,11 +1481,12 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
   }, [profileAvailable, onToggleDetails]);
   const profileFooter = profileOpen && descriptor.profileFooter ? descriptor.profileFooter(context, closeProfile) : null;
   const pill = useConversationPillHost(descriptor.pillOwner?.(context) ?? { kind: "surface", id: descriptor.id });
+  const pillRowRef = useRef<HTMLDivElement | null>(null);
   const [railSlot, setRailSlot] = useState<HTMLElement | null>(null);
   const railScope = useMemo<ContextRailScope>(() => ({ kind: "surface", surfaceId: descriptor.id, params: selection.params }), [descriptor.id, selection.params]);
   return (
     <div className="conversation-column">
-      <div className="conversation-pill-row">
+      <div className="conversation-pill-row" ref={pillRowRef}>
         <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={profileAvailable ? t("conversation.pill.profileAria", { title }) : t("conversation.pill.detailsAria", { title })} controls={hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}>
             {avatar
               ? <KeyedAvatar avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} size={20} label={avatar.label} decorative className="conversation-pill-mark" />
@@ -1437,6 +1502,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
           avatar={avatar}
           onRename={rename}
           footer={profileFooter}
+          anchorRef={pillRowRef}
           onClose={closeProfile}
         />
       ) : null}
@@ -1641,10 +1707,11 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   ) : null;
   // 사령관 묶음의 지휘관이면 칩이 「사령관 ⇄ 목표」로 선다 — 사령관 쪽은 사령관 대화로 돌아가고, 목표 쪽은 이 목표의 프로필 팝오버를 여닫는다.
   const chipCommodoreId = commanderOwnerOf(clusterIndex.clusters, objectiveRecord.id);
+  const pillRowRef = useRef<HTMLDivElement | null>(null);
 
   return (
     <div className="conversation-column">
-      <div className="conversation-pill-row">
+      <div className="conversation-pill-row" ref={pillRowRef}>
         <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })} controls={viewSwitch}
           lead={chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />}>
             <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
@@ -1671,6 +1738,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
           onRename={renameObjective ? (next) => renameObjective(objectiveRecord.id, next) : null}
           subject="objective"
           footer={profileFooter}
+          anchorRef={pillRowRef}
           onClose={closeProfile}
         />
       ) : null}

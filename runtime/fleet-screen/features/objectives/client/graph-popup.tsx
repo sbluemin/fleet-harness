@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { intersects, type Rect } from "./graph-layout.js";
 
 const rect = (r: DOMRect): Rect => ({ x: r.left, y: r.top, w: r.width, h: r.height });
@@ -15,12 +15,24 @@ export function scrollContainer(from: HTMLElement): HTMLElement | null {
 }
 
 /** 같은 DOM과 크기를 호버·고정에서 공유한다. 위치는 노드와 별개 층이므로 그래프를 밀지 않는다. */
-export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, focus, hidden, label, children, onKeep, onMove, onLeave, onPin, onEscape, onAnchorLeave }: {
+export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, focus, hidden, label, children, onKeep, onMove, onLeave, onPin, onEscape, onDismiss, onAnchorLeave }: {
   id: string; missionId: string; layout: object; boundary: HTMLElement; pinned: boolean; closing: boolean; focus: boolean; hidden: boolean; label: string; children: ReactNode;
-  onKeep: () => void; onMove: (event: React.PointerEvent) => void; onLeave: () => void; onPin: () => void; onEscape: () => void; onAnchorLeave: (container: HTMLElement) => void;
+  onKeep: () => void; onMove: (event: React.PointerEvent) => void; onLeave: () => void; onPin: () => void; onEscape: () => void; onDismiss?: () => void; onAnchorLeave: (container: HTMLElement) => void;
 }) {
+  const layerId = usePopupLayerId();
   const ref = useRef<HTMLDivElement>(null);
   const onAnchorLeaveRef = useRef(onAnchorLeave); onAnchorLeaveRef.current = onAnchorLeave;
+  usePopupDismiss({
+    open: !closing,
+    layerId,
+    surfaceRef: ref,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      if (reason === "escape") onEscape();
+      else (onDismiss ?? onEscape)();
+    },
+  });
   const [links, setLinks] = useState<{ d: string; down: boolean }[]>([]);
   const clipId = `${id}-links`;
   const [position, setPosition] = useState<{ x: number; y: number; width: number; height: number; side: string; tail: number } | null>(null);
@@ -140,8 +152,13 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
     (pop.querySelector<HTMLElement>("textarea") ?? pop.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
     focused.current = pop.contains(document.activeElement);
   }, [position, focus, closing, hidden, missionId]);
-  return createPortal(<><div ref={ref} id={id} role="dialog" aria-label={label} data-graph-popup data-side={position?.side} className={`objectives-graph-popup${pinned ? " is-pinned" : ""}${closing ? " is-closing" : ""}`} style={{ left: position?.x ?? 0, top: position?.y ?? 0, width: position?.width ?? 280, maxHeight: position?.height ?? 490, visibility: !position || hidden ? "hidden" : undefined }} onPointerEnter={onKeep} onPointerMove={onMove} onPointerLeave={onLeave} onPointerDown={onPin} onFocus={onKeep} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onEscape(); } }}>
-    <span className={`objectives-popup-tail is-${position?.side ?? "below"}`} style={position?.side === "left" || position?.side === "right" ? { top: position.tail } : { left: position?.tail ?? 20 }} />
-    <div className="objectives-popup-body" style={{ maxHeight: position ? position.height - 22 : 468 }}>{children}</div>
-  </div>{position && !hidden && !closing ? <svg className="objectives-popup-links" aria-hidden="true"><defs><clipPath id={clipId}><rect x={position.x} y={position.y} width={position.width} height={position.height} rx={8} /></clipPath></defs><g clipPath={`url(#${clipId})`}>{links.map((link, i) => <path key={i} d={link.d} className={link.down ? "is-down" : undefined} />)}</g></svg> : null}</>, boundary.closest(".objectives-zoom") ?? getConsoleAreaPopupRoot() ?? document.body);
+  return (
+    <PopupPortal open layerId={layerId} mode={pinned ? "modal" : "passive"} interactive>
+      <div ref={ref} id={id} role="dialog" aria-label={label} data-graph-popup data-side={position?.side} className={`objectives-graph-popup${pinned ? " is-pinned" : ""}${closing ? " is-closing" : ""}`} style={{ left: position?.x ?? 0, top: position?.y ?? 0, width: position?.width ?? 280, maxHeight: position?.height ?? 490, visibility: !position || hidden ? "hidden" : undefined }} onPointerEnter={onKeep} onPointerMove={onMove} onPointerLeave={onLeave} onPointerDown={onPin} onFocus={onKeep}>
+        <span className={`objectives-popup-tail is-${position?.side ?? "below"}`} style={position?.side === "left" || position?.side === "right" ? { top: position.tail } : { left: position?.tail ?? 20 }} />
+        <div className="objectives-popup-body" style={{ maxHeight: position ? position.height - 22 : 468 }}>{children}</div>
+      </div>
+      {position && !hidden && !closing ? <svg className="objectives-popup-links" aria-hidden="true"><defs><clipPath id={clipId}><rect x={position.x} y={position.y} width={position.width} height={position.height} rx={8} /></clipPath></defs><g clipPath={`url(#${clipId})`}>{links.map((link, i) => <path key={i} d={link.d} className={link.down ? "is-down" : undefined} />)}</g></svg> : null}
+    </PopupPortal>
+  );
 }
