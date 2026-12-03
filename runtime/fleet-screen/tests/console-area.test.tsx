@@ -20,8 +20,14 @@ import {
 import { useSelect } from "@fleet-console/ui/react";
 import { DirectoryBrowserModal } from "../core/client/src/chrome/components/directory-browser-modal.js";
 import { KeyboardShortcutsDialog } from "../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
+import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
+import { MobileSheet } from "../core/client/src/chrome/mobile/mobile-sheet.js";
+import { MobileSheetHost } from "../core/client/src/chrome/mobile/mobile-sheet-host.js";
+import { closeMobileSheets, getMobileSheetStack, pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { dismissPopupsForStopOverlay } from "../core/client/src/integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../core/client/src/integration/screen-popup-layer.js";
+import { getState as getConsoleState } from "../core/client/src/integration/store.js";
+import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import {
   bindScreenSlotsForTest,
   bindScreenStorageForTest,
@@ -32,8 +38,12 @@ import { createLayoutPolicyStore } from "../core/client/src/runtime/layout-polic
 import { ScreenRuntimeProvider } from "../core/client/src/runtime/screen-context.js";
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
+import { MobileCoordinateSheet } from "../features/execution/client/agent/chat/mobile-coordinate-sheet.js";
 import { AddHostDialog } from "../features/remote-access/client/add-host-dialog.js";
 import { PairDeviceDialog } from "../features/remote-access/client/pair-device-dialog.js";
+import { WhatsNewModal } from "../features/updates/client/whatsnew-modal.js";
+import { MobileContextRail } from "../features/workspace/client/conversation/context-rail/mobile.js";
+import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
 import {
   getSideBarState,
   setSideBarWidth,
@@ -326,6 +336,65 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(getSideBarState().compactWidth).toBe(92);
   });
 
+  const mountConsoleAreaHost = (renderBody: () => ReactNode) => {
+    const screenRoot = document.createElement("div");
+    document.body.appendChild(screenRoot);
+
+    const area = document.createElement("div");
+    area.className = "console-area";
+    const shell = document.createElement("div");
+    shell.className = "console-shell";
+    const popupRoot = document.createElement("div");
+    popupRoot.className = "console-area-popup-root";
+    area.append(shell, popupRoot);
+    screenRoot.appendChild(area);
+
+    const unbindArea = bindConsoleAreaElement(area);
+    const unbindPopupRoot = bindConsoleAreaPopupRoot(popupRoot);
+
+    const conn = createFakeServerConnection({
+      id: "srv-modal-popup",
+      kind: "home",
+      status: "open",
+      onRequest: () => Response.json({ links: [], devices: [] }),
+    });
+    const fake = createFakeScreenSlots({ connections: [conn], home: conn, popupRoot: document.body });
+    const storage = createScreenStorage({ backend: fake.storage, coalesceMs: 0 });
+    const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
+    const layout = createLayoutPolicyStore(fake.slots.shell.layout);
+    const unbindSlots = bindScreenSlotsForTest(fake.slots);
+    const unbindStorage = bindScreenStorageForTest(storage);
+
+    const reactRoot: Root = createRoot(shell);
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      act(() => { reactRoot.unmount(); });
+      unbindStorage();
+      unbindSlots();
+      layout.dispose();
+      servers.disposeAll();
+      storage.dispose();
+      unbindPopupRoot();
+      unbindArea();
+      screenRoot.remove();
+    };
+    cleanups.push(dispose);
+
+    act(() => {
+      reactRoot.render(
+        <ScreenRuntimeProvider value={{ slots: fake.slots, storage, servers, layout }}>
+          <ScreenPopupLayerProvider screenRoot={screenRoot}>
+            {renderBody()}
+          </ScreenPopupLayerProvider>
+        </ScreenRuntimeProvider>,
+      );
+    });
+
+    return { area, shell, popupRoot, fake, dispose };
+  };
+
   it("renders KeyboardShortcutsDialog, DirectoryBrowserModal, AddHostDialog, and PairDeviceDialog inside console-area-popup-root with LIFO Escape, scrim dismiss, focus trap, and dismissAllLayers", async () => {
     const prevScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = () => undefined;
@@ -345,65 +414,6 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
       act(() => {
         target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
       });
-    };
-
-    const mountConsoleAreaHost = (renderBody: () => ReactNode) => {
-      const screenRoot = document.createElement("div");
-      document.body.appendChild(screenRoot);
-
-      const area = document.createElement("div");
-      area.className = "console-area";
-      const shell = document.createElement("div");
-      shell.className = "console-shell";
-      const popupRoot = document.createElement("div");
-      popupRoot.className = "console-area-popup-root";
-      area.append(shell, popupRoot);
-      screenRoot.appendChild(area);
-
-      const unbindArea = bindConsoleAreaElement(area);
-      const unbindPopupRoot = bindConsoleAreaPopupRoot(popupRoot);
-
-      const conn = createFakeServerConnection({
-        id: "srv-modal-popup",
-        kind: "home",
-        status: "open",
-        onRequest: () => Response.json({ links: [], devices: [] }),
-      });
-      const fake = createFakeScreenSlots({ connections: [conn], home: conn, popupRoot: document.body });
-      const storage = createScreenStorage({ backend: fake.storage, coalesceMs: 0 });
-      const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
-      const layout = createLayoutPolicyStore(fake.slots.shell.layout);
-      const unbindSlots = bindScreenSlotsForTest(fake.slots);
-      const unbindStorage = bindScreenStorageForTest(storage);
-
-      const reactRoot: Root = createRoot(shell);
-      let disposed = false;
-      const dispose = () => {
-        if (disposed) return;
-        disposed = true;
-        act(() => { reactRoot.unmount(); });
-        unbindStorage();
-        unbindSlots();
-        layout.dispose();
-        servers.disposeAll();
-        storage.dispose();
-        unbindPopupRoot();
-        unbindArea();
-        screenRoot.remove();
-      };
-      cleanups.push(dispose);
-
-      act(() => {
-        reactRoot.render(
-          <ScreenRuntimeProvider value={{ slots: fake.slots, storage, servers, layout }}>
-            <ScreenPopupLayerProvider screenRoot={screenRoot}>
-              {renderBody()}
-            </ScreenPopupLayerProvider>
-          </ScreenRuntimeProvider>,
-        );
-      });
-
-      return { area, shell, popupRoot, fake, dispose };
     };
 
     function OuterModal({ open, onClose, children }: { readonly open: boolean; readonly onClose: () => void; readonly children?: ReactNode }) {
@@ -697,5 +707,235 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(pairHost.popupRoot.querySelector(".pair-card")).toBeNull();
     expect(pairHost.popupRoot.querySelector(".test-outer-modal")).toBeNull();
     pairHost.dispose();
+  });
+
+  it("renders MobileSheet inside console-area-popup-root with 220ms Esc/scrim exit, immediate dismissAllLayers, LIFO stacking, mobile back, and outer-portal-free callers", () => {
+    vi.useFakeTimers();
+    cleanups.push(() => {
+      closeMobileSheets();
+      vi.useRealTimers();
+    });
+    const restoreViewMode = bindViewModeLayoutPolicy("compact");
+    cleanups.push(restoreViewMode);
+
+    const fireEscape = () => {
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+    };
+    const firePointerDown = (target: EventTarget) => {
+      act(() => {
+        target.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+      });
+    };
+
+    function ChildMenu({ open, onClose }: { readonly open: boolean; readonly onClose: () => void }) {
+      const layerId = usePopupLayerId();
+      const menuRef = useRef<HTMLDivElement | null>(null);
+      usePopupDismiss({ open, layerId, surfaceRef: menuRef, outsidePolicy: "topmost", onDismiss: onClose });
+      if (!open) return null;
+      return (
+        <PopupPortal open layerId={layerId} mode="modal">
+          <div ref={menuRef} className="test-sheet-child" role="menu">
+            <button type="button">Choice</button>
+          </div>
+        </PopupPortal>
+      );
+    }
+
+    // 1. MobileSheet core contract: portal into console-area-popup-root, 220ms Esc/scrim exit, immediate dismissAllLayers, dismissible/scrimDismissible, LIFO with child popup
+    const onClose = vi.fn();
+    let setSheetState!: (next: { open: boolean; dismissible?: boolean; scrimDismissible?: boolean; childOpen?: boolean }) => void;
+    function SheetHarness() {
+      const [cfg, setCfg] = useState<{ open: boolean; dismissible?: boolean; scrimDismissible?: boolean; childOpen?: boolean }>({ open: false });
+      setSheetState = setCfg;
+      return cfg.open ? (
+        <MobileSheet
+          title="Sample Sheet"
+          dismissible={cfg.dismissible}
+          scrimDismissible={cfg.scrimDismissible}
+          onClose={() => {
+            onClose();
+            setCfg((prev) => ({ ...prev, open: false, childOpen: false }));
+          }}
+        >
+          <button type="button">Action</button>
+          <ChildMenu open={cfg.childOpen === true} onClose={() => setCfg((prev) => ({ ...prev, childOpen: false }))} />
+        </MobileSheet>
+      ) : null;
+    }
+
+    const sheetHost = mountConsoleAreaHost(() => <SheetHarness />);
+    act(() => { setSheetState({ open: true }); });
+    const sheetEl = sheetHost.popupRoot.querySelector<HTMLElement>(".mobile-sheet");
+    expect(sheetEl).not.toBeNull();
+    expect(sheetHost.area.contains(sheetEl!)).toBe(true);
+    expect(sheetHost.shell.contains(sheetEl!)).toBe(false);
+    expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
+    expect(sheetHost.fake.popups.getHoldCount()).toBe(0);
+
+    // Esc triggers 220ms exit animation before calling onClose (and second Esc during animation does not double-close)
+    fireEscape();
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(0);
+    fireEscape();
+    act(() => { vi.advanceTimersByTime(219); });
+    expect(onClose).toHaveBeenCalledTimes(0);
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+
+    // Scrim pointerdown triggers 220ms exit animation
+    act(() => { setSheetState({ open: true }); });
+    firePointerDown(sheetHost.popupRoot.querySelector(".mobile-sheet-scrim")!);
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+
+    // dismissAllLayers closes IMMEDIATELY (0ms) and cancels any pending 220ms exit timer, even when dismissible=false
+    act(() => { setSheetState({ open: true, dismissible: false }); });
+    fireEscape();
+    firePointerDown(sheetHost.popupRoot.querySelector(".mobile-sheet-scrim")!);
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(2);
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(onClose).toHaveBeenCalledTimes(3);
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+    // Cancelling a started 220ms animation via dismissAllLayers never fires a stale timer 220ms later
+    act(() => { setSheetState({ open: true }); });
+    fireEscape();
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(onClose).toHaveBeenCalledTimes(4);
+    act(() => { vi.advanceTimersByTime(300); });
+    expect(onClose).toHaveBeenCalledTimes(4);
+
+    // scrimDismissible=false blocks scrim pointerdown while Escape still starts 220ms exit
+    act(() => { setSheetState({ open: true, scrimDismissible: false }); });
+    firePointerDown(sheetHost.popupRoot.querySelector(".mobile-sheet-scrim")!);
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
+    fireEscape();
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(onClose).toHaveBeenCalledTimes(5);
+
+    // Stacked MobileSheet + child popup: Esc #1 closes only child, Esc #2 starts MobileSheet exit
+    act(() => { setSheetState({ open: true, childOpen: true }); });
+    expect(sheetHost.popupRoot.querySelector(".test-sheet-child")).not.toBeNull();
+    fireEscape();
+    expect(sheetHost.popupRoot.querySelector(".test-sheet-child")).toBeNull();
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).toBeNull();
+    fireEscape();
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet.is-leaving")).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(220); });
+    expect(sheetHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+    sheetHost.dispose();
+
+    // 2. MobileSheetHost + mobile back (pushBackLayer & overlay history popstate) pops exactly ONE sheet per back press
+    const baseState = getConsoleState();
+    const hostApp = mountConsoleAreaHost(() => <MobileSheetHost state={baseState} />);
+    act(() => {
+      pushMobileSheet({ kind: "custom", render: (close) => <MobileSheet title="First Sheet" onClose={close}><p>One</p></MobileSheet> });
+      pushMobileSheet({ kind: "custom", render: (close) => <MobileSheet title="Second Sheet" onClose={close}><p>Two</p></MobileSheet> });
+      pushMobileSheet({ kind: "custom", render: (close) => <MobileSheet title="Third Sheet" onClose={close}><p>Three</p></MobileSheet> });
+    });
+    expect(getMobileSheetStack()).toHaveLength(3);
+    expect(hostApp.popupRoot.querySelector(".mobile-sheet-title")?.textContent).toContain("Third Sheet");
+    // Hardware/gesture back (`pushBackLayer`) pops only top sheet
+    act(() => { expect(closeTopBackLayer()).toBe(true); });
+    expect(getMobileSheetStack()).toHaveLength(2);
+    expect(hostApp.popupRoot.querySelector(".mobile-sheet-title")?.textContent).toContain("Second Sheet");
+    // Browser overlay-history back (`popstate` after overlay entry leaves top) pops only one sheet and re-arms history for remaining sheet
+    expect((window.history.state as { fleetMobileOverlay?: number } | null)?.fleetMobileOverlay).toBeTypeOf("number");
+    act(() => {
+      window.history.replaceState({}, "");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    });
+    expect(getMobileSheetStack()).toHaveLength(1);
+    expect(hostApp.popupRoot.querySelector(".mobile-sheet-title")?.textContent).toContain("First Sheet");
+    expect((window.history.state as { fleetMobileOverlay?: number } | null)?.fleetMobileOverlay).toBeTypeOf("number");
+    act(() => { expect(closeTopBackLayer()).toBe(true); });
+    expect(getMobileSheetStack()).toHaveLength(0);
+    expect(hostApp.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+    hostApp.dispose();
+
+    // 3. WhatsNewModal (mobile), MobileCoordinateSheet, and MobileContextRail portal ONLY through MobileSheet -> console-area-popup-root
+    const whatsNewState = {
+      ...baseState,
+      bootstrapped: true,
+      whatsNewOpen: true,
+      releaseNotes: [{
+        version: "1.999.0",
+        date: "2026-12-03",
+        localizationFallback: false,
+        sections: [{ heading: "Added" as const, items: [{ packageTags: ["console"], text: "Popup Layer contained in console area" }] }],
+      }],
+    };
+    const whatsNewHost = mountConsoleAreaHost(() => <WhatsNewModal state={whatsNewState} />);
+    expect(whatsNewHost.popupRoot.querySelector(".mobile-sheet")).not.toBeNull();
+    expect(whatsNewHost.popupRoot.querySelector(".mobile-whatsnew-version")?.textContent).toBe("1.999.0");
+    expect(whatsNewHost.shell.querySelector(".mobile-sheet")).toBeNull();
+    whatsNewHost.dispose();
+
+    let closeCoord!: () => void;
+    let openCoord!: () => void;
+    function CoordHarness() {
+      const [open, setOpen] = useState(true);
+      openCoord = () => setOpen(true);
+      closeCoord = () => setOpen(false);
+      return open ? (
+        <div className="mobile-frame">
+          <MobileCoordinateSheet
+            groups={[]}
+            target={null}
+            current={null}
+            occupied={null}
+            working={false}
+            failed={false}
+            language="en"
+            formatTokens={(n) => `${n}`}
+            onApply={() => undefined}
+            onCompact={() => undefined}
+            onClose={() => setOpen(false)}
+          />
+        </div>
+      ) : null;
+    }
+    const coordHost = mountConsoleAreaHost(() => <CoordHarness />);
+    expect(coordHost.popupRoot.querySelector(".mobile-sheet.mls-sheet")).not.toBeNull();
+    expect(coordHost.shell.querySelector(".mobile-sheet")).toBeNull();
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(coordHost.popupRoot.querySelector(".mobile-sheet.mls-sheet")).toBeNull();
+    act(() => { openCoord(); });
+    expect(coordHost.popupRoot.querySelector(".mobile-sheet.mls-sheet")).not.toBeNull();
+    act(() => { closeCoord(); });
+    coordHost.dispose();
+
+    const unregisterProvider = registerContextRailProvider(({ children }) => (
+      <>{children([{
+        id: "sess-1",
+        name: "Commander",
+        role: "commander",
+        focus: true,
+        measure: { occupied: 1000, max: 10000, slices: [], memoryFiles: [], mcpTools: [], skills: [], stale: false },
+      }])}</>
+    ));
+    cleanups.push(unregisterProvider);
+    const railHost = mountConsoleAreaHost(() => (
+      <div className="mobile-frame">
+        <MobileContextRail scope={{ kind: "surface", surfaceId: "test-surface", params: {} }} />
+      </div>
+    ));
+    const railChip = railHost.shell.querySelector<HTMLButtonElement>(".context-rail-hchip.is-mobile");
+    expect(railChip).not.toBeNull();
+    act(() => { railChip!.click(); });
+    expect(railHost.popupRoot.querySelector(".mobile-sheet .context-rail-sheet")).not.toBeNull();
+    expect(railHost.shell.querySelector(".mobile-sheet")).toBeNull();
+    act(() => { dismissPopupsForStopOverlay(); });
+    expect(railHost.popupRoot.querySelector(".mobile-sheet")).toBeNull();
+    railHost.dispose();
   });
 });
