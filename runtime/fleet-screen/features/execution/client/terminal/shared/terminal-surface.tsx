@@ -392,14 +392,12 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
   // 사용자는 기계 코드를 읽고, 이유를 사람 문장으로 옮길 자리가 사라진다. 둘은 갈라 둔다.
   const [status, setStatus] = useState<{ readonly kind: TerminalConnectionStatus; readonly code?: string }>({ kind: "connecting" });
   const statusKindRef = useRef<TerminalConnectionStatus>("connecting");
-  // 계약 8절: `input`·`grid` 프레임 상태(`null` = 구 서버 또는 아직 미수신).
+  // 계약 8절: 1.0 서버 `input`·`grid` 프레임 상태(`null` = 초기 미수신).
   const [inputHeld, setInputHeld] = useState<boolean | null>(null);
   const inputHeldRef = useRef<boolean | null>(null);
   const [serverGrid, setServerGrid] = useState<TerminalGridSize | null>(null);
   const serverGridRef = useRef<TerminalGridSize | null>(null);
   const [remoteGridLayout, setRemoteGridLayout] = useState<TerminalRemoteGridLayout | null>(null);
-  // 서버가 등급을 잠갔으면 되찾기를 제안하지 않는다 — 눌러도 다시 관전으로 돌아오는 버튼은 거짓이다.
-  const [controlLocked, setControlLocked] = useState(false);
   const [copiedAt, setCopiedAt] = useState(0);
   /** 한 번이라도 연결됐는가. 그 뒤의 연결 중·실패는 "끊김"이고, 그동안 입력을 잠근다(K-10). */
   const [hadLive, setHadLive] = useState(false);
@@ -758,7 +756,6 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
           const restarted = generation - previousGeneration > CONSOLE_RESTART_GENERATION_GAP;
           terminal.write(`${TERMINAL_FULL_RESET}${staleTranscript(terminal)}${sessionDivider(restarted ? "consoleRestarted" : "replaced", localeRef.current)}`);
         },
-        onControlLockChange: (lock) => { setControlLocked(lock === "locked"); },
         onInputHeldChange: (nextHeld) => {
           const wasFollowing = isFollowingRemoteGrid();
           inputHeldRef.current = nextHeld;
@@ -1242,12 +1239,7 @@ export function TerminalSurface({ objectiveId, ticketFields, surface = "panel", 
         {isViewing ? (
           <div className="terminal-viewer-badge" role="status">
             <span className="terminal-viewer-badge-dot" aria-hidden="true" />
-            <span className="terminal-viewer-badge-text">{t(controlLocked ? "terminal.viewer.remoteControlled" : "terminal.viewer.readOnly")}</span>
-            {controlLocked ? null : (
-              <button type="button" className="terminal-viewer-badge-action" onClick={() => connectionRef.current?.takeBackControl()}>
-                {t("terminal.viewer.takeBack")}
-              </button>
-            )}
+            <span className="terminal-viewer-badge-text">{t("terminal.viewer.readOnly")}</span>
           </div>
         ) : isWatchingWithoutInputRight ? (
           <div
