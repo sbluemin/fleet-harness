@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
@@ -41,6 +41,63 @@ const CommandBoardLinkGlyph = () => (
   </svg>
 );
 
+const CompletedGoalGlyph = () => (
+  <svg className="commodore-edge-completed-glyph" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <circle cx="8" cy="8" r="6" fill="currentColor" opacity="0.22" />
+    <path d="M5.4 8.2 7.2 10l3.5-3.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const COMPLETED_PREVIEW_LIMIT = 3;
+
+function CommodoreEdgeCompletedGoals({ commodoreId, goals, hasActiveAbove, t, close }: {
+  readonly commodoreId: string;
+  readonly goals: readonly { readonly id: string; readonly title: string }[];
+  readonly hasActiveAbove: boolean;
+  readonly t: ReturnType<typeof getT>;
+  readonly close: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? goals : goals.slice(0, COMPLETED_PREVIEW_LIMIT);
+  const hiddenCount = goals.length - visible.length;
+  return (
+    <section className={`commodore-edge-completed${hasActiveAbove ? " has-divider" : ""}`}>
+      <h3 className="commodore-edge-completed-head">
+        <span>{t("commodore.edge.completedGoals")}</span>
+        <span className="commodore-edge-completed-count">{goals.length}</span>
+      </h3>
+      <ul className="commodore-edge-completed-list" role="list">
+        {visible.map(({ id, title }) => (
+          <li key={id}>
+            <button
+              type="button"
+              title={title}
+              onClick={() => {
+                close();
+                openCommanderConversation(commodoreId, id);
+              }}
+            >
+              <CompletedGoalGlyph />
+              <span className="commodore-edge-completed-title">{title}</span>
+              <span className="commodore-edge-completed-arrow" aria-hidden="true">→</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {goals.length > COMPLETED_PREVIEW_LIMIT ? (
+        <button
+          type="button"
+          className="commodore-edge-completed-more"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? t("commodore.edge.completedLess") : t("commodore.edge.completedMore", { n: hiddenCount })}
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 /**
  * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 목표·루틴 미니 칩을 세로로 적층한다.
  * 사령관의 75% 요약·이어 가기 같은 내부 정책은 호스트가 그대로 쥐고 있고, 여기는 보이는 방식만 통일한다.
@@ -81,13 +138,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const freshGoalsCount = openGoals.length - activeGoals.length;
   const doneGoalsCount = doneGoals.length;
   const hasActiveOrLoadingGoals = activeGoals.length > 0 || !board.loaded;
-  const hasSettledGoals = freshGoalsCount > 0 || doneGoalsCount > 0;
-  const settledSummary = hasSettledGoals
-    ? [
-      freshGoalsCount > 0 ? t("commodore.edge.settledFresh", { n: freshGoalsCount }) : null,
-      doneGoalsCount > 0 ? t("commodore.edge.settledDone", { n: doneGoalsCount }) : null,
-    ].filter((part): part is string => part !== null).join(" · ")
-    : null;
+  const footerSummary = freshGoalsCount > 0 ? t("commodore.edge.settledFresh", { n: freshGoalsCount }) : null;
 
   const routines = view?.state.routines ?? [];
   const enabledRoutines = routines.filter((routine) => routine.enabled).length;
@@ -99,6 +150,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
 
   const extras: ContextRailExtraItem[] = [];
   if (tasks !== null) {
+    const SortButton = tasks.SortButton;
     extras.push({
       id: "goals",
       label: t("commodore.edge.goalsAria", { summary: goalsBubbleTitle }),
@@ -109,13 +161,17 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
       bubbleDetail: goalsBubbleDetail,
       panelTitle: t("commodore.tasks.goals"),
       panelSubtitle: name,
+      panelActions: activeGoals.length >= 2 && SortButton ? <SortButton /> : undefined,
+      panelFlush: true,
       render: (close) => (
-        <div className="commodore-edge-panel workspace-avatar-panel" style={accent ?? undefined}>
+        <div className="commodore-edge-panel commodore-edge-panel--goals workspace-avatar-panel" style={accent ?? undefined}>
           {hasActiveOrLoadingGoals ? (
             <tasks.List
               commodoreId={commodoreId}
               selectedId={null}
               heading={null}
+              showBar={false}
+              flat
               onSelect={({ objectiveId, open }) => {
                 close();
                 if (objectiveId !== null) openCommanderConversation(commodoreId, objectiveId);
@@ -126,47 +182,40 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
             <p className="commodore-edge-empty">
               {freshGoalsCount > 0 ? t("commodore.edge.goalsActiveEmpty") : t("commodore.edge.goalsEmptyBody")}
             </p>
-          ) : null}
+          ) : (
+            <p className="commodore-edge-no-active">{t("commodore.edge.goalsNoActive")}</p>
+          )}
           {doneGoalsCount > 0 ? (
-            <section className="commodore-edge-completed">
-              <h3>{t("commodore.edge.completedGoals")}</h3>
-              <ul className="commodore-edge-completed-list" role="list">
-                {doneGoals.map(({ id, title }) => (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      title={title}
-                      onClick={() => {
-                        close();
-                        openCommanderConversation(commodoreId, id);
-                      }}
-                    >{title}</button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-          {commandBoardEnabled ? (
-            <button
-              type="button"
-              className="commodore-edge-board-link"
-              onClick={() => {
-                close();
-                openCommandBoard({ commodoreId });
-              }}
-            >
-              <span className="commodore-edge-board-link-main">
-                <CommandBoardLinkGlyph />
-                <span>{t("commodore.edge.openCommandBoard")}</span>
-              </span>
-              <span className="commodore-edge-board-link-meta">
-                {settledSummary ? <span>{settledSummary}</span> : null}
-                <span aria-hidden="true">→</span>
-              </span>
-            </button>
+            <CommodoreEdgeCompletedGoals
+              key={commodoreId}
+              commodoreId={commodoreId}
+              goals={doneGoals}
+              hasActiveAbove={hasActiveOrLoadingGoals}
+              t={t}
+              close={close}
+            />
           ) : null}
         </div>
       ),
+      panelFooter: commandBoardEnabled ? (close) => (
+        <button
+          type="button"
+          className="commodore-edge-board-link"
+          onClick={() => {
+            close();
+            openCommandBoard({ commodoreId });
+          }}
+        >
+          <span className="commodore-edge-board-link-main">
+            <CommandBoardLinkGlyph />
+            <span>{t("commodore.edge.openCommandBoard")}</span>
+          </span>
+          <span className="commodore-edge-board-link-meta">
+            {footerSummary ? <span>{footerSummary}</span> : null}
+            <span aria-hidden="true">→</span>
+          </span>
+        </button>
+      ) : undefined,
     });
   }
   extras.push({

@@ -255,17 +255,25 @@ function ContextRail({ sessions, extras, slot, hidden }: {
                     <strong className="context-rail-panel-title">{openExtra.panelTitle}</strong>
                     {openExtra.panelSubtitle ? <span className="context-rail-panel-sub">{openExtra.panelSubtitle}</span> : null}
                   </div>
-                  <button
-                    type="button"
-                    className="context-rail-panel-close"
-                    aria-label={t("conversation.rail.closePanel")}
-                    title={t("conversation.rail.closePanel")}
-                    onClick={() => setContextFlyout(null)}
-                  >✕</button>
+                  <div className="context-rail-panel-actions">
+                    {openExtra.panelActions}
+                    <button
+                      type="button"
+                      className="context-rail-panel-close"
+                      aria-label={t("conversation.rail.closePanel")}
+                      title={t("conversation.rail.closePanel")}
+                      onClick={() => setContextFlyout(null)}
+                    >✕</button>
+                  </div>
                 </header>
-                <div className="context-rail-panel-body">
+                <div className={`context-rail-panel-body${openExtra.panelFlush ? " is-flush" : ""}`}>
                   {openExtra.render(() => setContextFlyout(null))}
                 </div>
+                {openExtra.panelFooter ? (
+                  <footer className="context-rail-panel-foot">
+                    {openExtra.panelFooter(() => setContextFlyout(null))}
+                  </footer>
+                ) : null}
               </section>
             </div>
           ) : null}

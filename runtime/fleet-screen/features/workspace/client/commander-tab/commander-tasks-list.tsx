@@ -1,10 +1,11 @@
 import type { CommodoreTasksListProps } from "../../../commodore/client/deps.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { commanderObjectiveId } from "../objective-clusters.js";
-import { CommodoreCommanderList } from "./commander-list.js";
+import { CommodoreCommanderList, SortMenu } from "./commander-list.js";
 import { openCommanderConversation } from "./commander-navigation.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { useCommanderPopups } from "./commander-popups.js";
+import { useSortPreference } from "./commander-sort.js";
 import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
 
 /**
@@ -13,7 +14,7 @@ import type { SideBarRowItem } from "../sidebar/side-bar-cluster-row.js";
  * 행을 누르면 지휘관 대화가 바로 열리고, 아바타를 누르면 목표 팝업, 임무 게이지를 누르면 임무 팝업이 뜬다.
  * 행의 글리프(목표·구성원·증거)는 목표·임무 팝업 또는 증거 뷰어를 연다 — 행 아래로 펼치지 않으며 가운데 대화는 그대로 둔다.
  */
-export function TasksCommanderList({ commodoreId, selectedId, heading, onSelect }: CommodoreTasksListProps) {
+export function TasksCommanderList({ commodoreId, selectedId, heading, showBar = true, flat = false, onSelect }: CommodoreTasksListProps) {
   const state = useConsoleState();
   const { rowPopups, openTab, dialogs } = useCommanderPopups(commodoreId);
 
@@ -44,6 +45,8 @@ export function TasksCommanderList({ commodoreId, selectedId, heading, onSelect 
       selectedId={selectedId}
       sortNameOnly
       card
+      flat={flat}
+      showBar={showBar}
       heading={heading}
       onSelect={handleSelect}
       popups={rowPopups}
@@ -51,4 +54,10 @@ export function TasksCommanderList({ commodoreId, selectedId, heading, onSelect 
     />
     {dialogs}
   </>;
+}
+
+/** 플라이아웃 머리 오른쪽(닫기 단추 왼쪽)에 놓는 정렬 단추 — 포털 메뉴로 플라이아웃 경계에 잘리지 않는다. */
+export function TasksCommanderSortButton() {
+  const preference = useSortPreference();
+  return <SortMenu preference={preference} nameOnly portal iconLabel />;
 }
