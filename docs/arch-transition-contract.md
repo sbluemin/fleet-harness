@@ -198,7 +198,7 @@ export interface ServerConnection {
   socket(kind: "terminal" | "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket>;
   /**
    * An address the document may open directly: `<img>` and media, and a download link (`<a download>`) where the runtime
-   * saves downloads. A relay answers a download only as an attachment ([section 7](#7-transport), relay rule 6).
+   * saves downloads. A relay answers a download only as an attachment ([section 7](#7-transport-constants-shared-by-lanes), relay rule 6).
    */
   mediaUrl(path: string): string;
   /**
