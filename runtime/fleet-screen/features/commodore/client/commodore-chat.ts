@@ -230,17 +230,9 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   const out: AgentConversationEntry[] = [];
   // 실패한 턴의 1줄 요약 — 바로 뒤의 재시도 예약(error 줄)이 같은 실패를 한 줄로 잇는다.
   let failureDetail: string | undefined;
-  // 사람 말 없이 보드 변화·루틴으로 깨어난 턴의 맥락 구분선 — 실제로 눈에 보이는 답·행위가 나온 턴에만 세운다(무응답 루틴 소음 방지).
-  let pendingWake: { readonly seq: number; readonly at: number; readonly text: string } | null = null;
-  const flushWake = () => {
-    if (!pendingWake) return;
-    out.push({ kind: "note", id: `c${pendingWake.seq}`, at: pendingWake.at, text: pendingWake.text, tone: "wake" });
-    pendingWake = null;
-  };
   for (const [position, entry] of entries.entries()) {
     switch (entry.kind) {
       case "message": {
-        pendingWake = null;
         const { text, references, quotes } = quotedMessageWords(entry);
         const attachments = [...messageImages(theaterId, entry), ...quotes.map((quote) => ({ quote }))];
         const unrelayed = mentionResults.get(entry.seq);
@@ -254,7 +246,6 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       }
       case "sent":
       case "received": {
-        if (entry.kind === "sent") flushWake();
         const peer = entry.kind === "sent" ? entry.to : entry.from;
         const other: ConversationSpeaker = { kind: "commodore", commodoreId: peer.id, name: peer.alias };
         const owner = entry.kind === "sent" ? entry.to.id : (readCommodore(theaterId).view?.commodoreId ?? theaterId);
@@ -268,7 +259,6 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       }
       case "text":
         if (entry.text.trim()) {
-          flushWake();
           out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: entry.text, format: "markdown", streaming: false });
         }
         break;
@@ -276,7 +266,6 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         if (!entry.action || entry.ok === false) break;
         // 해낸 자문 답은 그 답의 말풍선(보드의 자문 기록)이 말한다 — 같은 행위를 가운데 줄로 겹쳐 세우지 않는다.
         if (entry.action === "consult_answer") break;
-        flushWake();
         const target = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
         const targetState = createdCommodoreTarget(entry) ? undefined : objectiveLiveStatus(t, index, entry.objectiveId);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
@@ -286,7 +275,6 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       }
       case "result":
-        pendingWake = null;
         if (entry.outcome === "error") {
           if (hiddenFailures.has(position)) { failureDetail = undefined; break; }
           // 바로 뒤의 재시도 예약(error 줄)이 같은 실패다 — 두 줄 경고 대신 그 한 줄에 요약을 실어 보낸다.
@@ -317,7 +305,6 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       // 물음과 답은 보드 행위 줄과 같은 가운데 줄이다 — 물음은 사령관, 답은 사람이 낸 줄. 펼치면 이유·질문(답)이 선다.
       case "ask": {
-        flushWake();
         const status = askStatusWord(t, entry.askId, asks);
         const target = objectiveTarget(t, index, entry.objective?.id, entry.objective?.title);
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
@@ -326,15 +313,10 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       }
       case "ask-answered":
-        pendingWake = null;
         out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: human, objectiveId: "",
           action: t("commodore.board.ask.answered"), actionKey: "ask-answered", correlationId: entry.askId, target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
         break;
-      case "wake": {
-        const wakeText = autonomousWakeLabel(t, entry.reasons);
-        pendingWake = wakeText ? { seq: entry.seq, at: entry.at, text: wakeText } : null;
-        break;
-      }
+      case "wake":
       case "compacted":
       case "thinking":
       case "undelivered":
@@ -397,6 +379,7 @@ function withConsultations(t: T, out: readonly AgentConversationEntry[], commodo
     seen.add(objective.id);
     const commander: ConversationSpeaker = { kind: "commander", name: t("commodore.consult.commander", { title: objective.title }), objectiveId: objective.id };
     for (const consult of objective.consults ?? []) {
+      const correlationId = `${objective.id}:${consult.id}`;
       if (clearedAt === null || consult.at > clearedAt) {
         consults.push({
           kind: "delegation",
@@ -408,6 +391,7 @@ function withConsultations(t: T, out: readonly AgentConversationEntry[], commodo
           result: "",
           received: true,
           via: "consult",
+          correlationId,
         });
       }
       if (!consult.reply) continue;
@@ -423,6 +407,7 @@ function withConsultations(t: T, out: readonly AgentConversationEntry[], commodo
         result: "",
         received: false,
         via: "consult-reply",
+        correlationId,
         ...(text === null ? { noAdvice: true as const } : {}),
       });
     }
@@ -508,18 +493,6 @@ const TOOL_ACTION_BOARD_KINDS: Readonly<Record<string, readonly string[]>> = {
   message: [],
   create: [],
 };
-
-/** 사람 발화·내부 재시도 외의 자율 기상 사유 — 사람 메시지가 없는 턴의 맥락 구분선으로 쓴다. */
-const SKIP_WAKE_CODES = new Set(["message", "answered", "retry", "rotated", "restart"]);
-function autonomousWakeLabel(t: T, reasons: readonly string[]): string | null {
-  if (reasons.some((reason) => reason === "message" || reason.startsWith("message:"))) return null;
-  const meaningful = reasons.filter((reason) => {
-    const code = reason.split(":", 1)[0] ?? "";
-    return code.length > 0 && !SKIP_WAKE_CODES.has(code);
-  });
-  if (meaningful.length === 0) return null;
-  return t("commodore.wake.responded", { reasons: meaningful.map((reason) => reasonWord(t, reason)).join(" · ") });
-}
 
 function findIndexedObjective(index: CommodoreObjectiveIndex, objectiveId: string | undefined): Objective | undefined {
   if (!objectiveId) return undefined;

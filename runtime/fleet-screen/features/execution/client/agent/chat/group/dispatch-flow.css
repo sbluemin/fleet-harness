@@ -25,66 +25,10 @@
   50% { opacity: 1; }
 }
 
-/* ── 자율 기상(wake) 1줄 맥락 구분선 ───────────────────────────────────── */
-
-.dispatch-wake {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  margin: var(--space-1) 0 0;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.dispatch-wake::before,
-.dispatch-wake::after {
-  content: "";
-  flex: 1 1 auto;
-  height: 1px;
-  background: var(--hairline);
-}
-
-.dispatch-wake-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  max-width: 100%;
-  padding: 2px var(--space-3);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--hairline);
-  background: var(--surface-panel);
-  color: var(--text-secondary);
-  min-width: 0;
-}
-
-.dispatch-wake-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--aurora);
-  margin-right: 2px;
-  flex: none;
-}
-
-.dispatch-wake-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dispatch-wake-sep,
 .dispatch-flow-sep {
   flex: none;
   color: var(--text-tertiary);
   user-select: none;
-}
-
-.dispatch-wake-time {
-  flex: none;
-  color: var(--text-tertiary);
 }
 
 /* ── 턴 통합 발화자 머리줄(A안) ────────────────────────────────────────── */
@@ -149,6 +93,10 @@
 .dispatch-flow-ribbon:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
+}
+
+.dispatch-flow-ribbon.is-live {
+  border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
 }
 
 .dispatch-flow-ribbon-chain {
@@ -900,6 +848,14 @@ button.dispatch-flow-step:focus-visible {
   max-width: 100%;
 }
 
+.dispatch-exchange.is-live {
+  border-color: color-mix(in oklab, var(--aurora) 48%, var(--hairline));
+}
+
+.dispatch-exchange.is-done {
+  border-color: color-mix(in oklab, var(--positive) 38%, var(--hairline));
+}
+
 .dispatch-exchange.has-error {
   border-color: color-mix(in oklab, var(--coral) 50%, var(--hairline));
 }
@@ -941,18 +897,45 @@ button.dispatch-flow-step:focus-visible {
   gap: 2px;
 }
 
+.dispatch-exchange-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .dispatch-exchange-label {
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   color: var(--text-tertiary);
 }
 
+.dispatch-exchange-time {
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
 .dispatch-exchange-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--hairline);
   background: var(--surface-capsule);
   color: var(--text-primary);
+}
+
+.dispatch-exchange-waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-capsule);
+  color: var(--text-secondary);
 }
 
 .dispatch-exchange-text {

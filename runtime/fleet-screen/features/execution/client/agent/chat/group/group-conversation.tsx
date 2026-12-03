@@ -21,7 +21,7 @@ import { getT } from "../../i18n/index.js";
 import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
-import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock, DispatchWakeDivider } from "./dispatch-flow.js";
+import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock } from "./dispatch-flow.js";
 import { buildDispatchTimeline, type DispatchTimelineItem } from "./dispatch-flow-model.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
@@ -544,6 +544,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                     onOpenRecord={onOpenCommodoreRecord}
                     openLabel={boardActionLabel}
                     revealedEntryId={reveal?.entryId ?? null}
+                    revealedNonce={reveal?.nonce ?? null}
                   />
                 </React.Fragment>
               );
@@ -553,14 +554,6 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                 <React.Fragment key={item.id}>
                   {time}
                   <DispatchAlertNote entry={item.entry} language={language} />
-                </React.Fragment>
-              );
-            }
-            if (item.kind === "wake-divider") {
-              return (
-                <React.Fragment key={item.id}>
-                  {time}
-                  <DispatchWakeDivider entry={item.entry} language={language} />
                 </React.Fragment>
               );
             }
