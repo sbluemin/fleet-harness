@@ -16,6 +16,7 @@ import {
   type WorkbenchTile,
   type WorkbenchTileSource,
 } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
+import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
 import { createServerBucket, getActiveServer } from "../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../core/client/src/runtime/server-store.js";
 
@@ -225,12 +226,14 @@ export function forgetWorkbenchConversation(key: string, targetServer?: ServerSt
 
 // ── 저장 ──────────────────────────────────────────────────────────────────
 
-function loadWorkbenchLayoutsInBucket(bucket: WorkbenchBucket, server: ServerStore | null): void {
-  if (bucket.disposed || bucket.loadState !== "idle" || !server) return;
+function loadWorkbenchLayoutsInBucket(bucket: WorkbenchBucket, server: ServerStore | null, force = false): void {
+  if (bucket.disposed || !server || !isServerBootAuthorized(server)) return;
+  if (!force && bucket.loadState !== "idle") return;
   const status = server.connection.status.get();
   if (status !== "open" && status !== "reconnecting") return;
-  bucket.loadState = "loading";
-  const capturedGeneration = bucket.loadGeneration;
+  const wasLoaded = bucket.loadState === "loaded";
+  if (!wasLoaded) bucket.loadState = "loading";
+  const capturedGeneration = ++bucket.loadGeneration;
   void server.request(CONVERSATION_WORKBENCH_API_PATH, { headers: { Accept: "application/json" } })
     .then(async (response) => {
       if (!response.ok) throw new Error("Workbench load failed");
@@ -239,8 +242,18 @@ function loadWorkbenchLayoutsInBucket(bucket: WorkbenchBucket, server: ServerSto
     .then((body) => {
       if (bucket.disposed || capturedGeneration !== bucket.loadGeneration) return;
       const book = sanitizeLayoutBook(body !== null && typeof body === "object" ? (body as { readonly layouts?: unknown }).layouts : null);
-      bucket.layouts = new Map(Object.entries(book).filter(([key]) => !bucket.forgottenKeys.has(key)).map(([key, stored]) => [key, singleColumnLayout(stored.layout)]));
+      const nextLayouts = new Map(Object.entries(book).filter(([key]) => !bucket.forgottenKeys.has(key)).map(([key, stored]) => [key, singleColumnLayout(stored.layout)]));
+      // 아직 서버에 저장하지 않은 로컬 배치는 재조회 스냅숏으로 덮지 않는다.
+      for (const dirtyKey of bucket.dirty) {
+        const local = bucket.layouts.get(dirtyKey);
+        if (local) nextLayouts.set(dirtyKey, local);
+        else nextLayouts.delete(dirtyKey);
+      }
+      bucket.layouts = nextLayouts;
       bucket.loadState = "loaded";
+      if (bucket.focusedTileId !== null && !workbenchTiles(getBucketLayout(bucket)).some((tile) => tile.id === bucket.focusedTileId)) {
+        bucket.focusedTileId = null;
+      }
       const activeKey = bucket.currentKey;
       const focusByKey = new Map<string, string | null>([[activeKey, bucket.focusedTileId]]);
       const closeByKey = new Map<string, WorkbenchBucket["pendingClose"]>([[activeKey, bucket.pendingClose]]);
@@ -263,15 +276,15 @@ function loadWorkbenchLayoutsInBucket(bucket: WorkbenchBucket, server: ServerSto
       notifyBucket(bucket, server);
     }, () => {
       if (bucket.disposed || capturedGeneration !== bucket.loadGeneration) return;
-      // 다음 조작이나 마운트가 다시 읽는다. 기다리던 의도는 성공할 때까지 남긴다.
-      bucket.loadState = "idle";
+      // 이미 읽은 배치가 있으면 유지하고, 첫 읽기 실패만 idle로 되돌린다.
+      if (!wasLoaded) bucket.loadState = "idle";
     });
 }
 
 /** 서버의 배치를 먼저 읽고, 기다리던 조작을 그 배치 위에 순서대로 적용한다. 읽기 실패를 빈 배치로 저장하지 않는다. */
-export function loadWorkbenchLayouts(targetServer?: ServerStore | null): void {
+export function loadWorkbenchLayouts(targetServer?: ServerStore | null, options?: { readonly force?: boolean }): void {
   const { bucket, server } = resolveBucket(targetServer);
-  loadWorkbenchLayoutsInBucket(bucket, server);
+  loadWorkbenchLayoutsInBucket(bucket, server, options?.force === true);
 }
 
 function deferUntilLoaded(bucket: WorkbenchBucket, server: ServerStore | null, apply: () => void): boolean {

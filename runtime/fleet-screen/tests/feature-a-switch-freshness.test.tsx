@@ -717,10 +717,21 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     const renamed = { id: ALPHA_OBJECTIVE_ID, title: "Alpha Objective v2" };
     const created = { id: ALPHA_OBJECTIVE_NEW_ID, title: "Alpha Created While Inactive" };
     serverA.state.objectives = [renamed, created];
+    serverA.state.records = [renamed];
     serverA.state.groups = [{ id: ALPHA_GROUP_ID, name: "Alpha Group v2", color: "crimson", order: 0 }];
     const streamA = serverA.connection.openStreams.get("/api/v1/objectives/events");
     expect(streamA).toBeDefined();
     act(() => {
+      streamA!.emit("objective:changed", JSON.stringify({
+        objectiveRecord: {
+          id: renamed.id,
+          commodoreId: ALPHA_COMMODORE_ID,
+          theaterId: ALPHA_THEATER_ID,
+          type: "agent",
+          title: renamed.title,
+          ts: { createdAt: 1, updatedAt: 2 },
+        },
+      }));
       streamA!.emit("objectives:objective", JSON.stringify({
         op: "upsert",
         objectiveId: created.id,
@@ -789,6 +800,16 @@ describe("feature-a switch freshness across inactive server mutations", () => {
           type: "agent",
           title: "Alpha Record v2",
           ts: { createdAt: 1, updatedAt: 2 },
+        },
+      }));
+      streamA!.emit("objective:changed", JSON.stringify({
+        objectiveRecord: {
+          id: ALPHA_OBJECTIVE_NEW_ID,
+          commodoreId: ALPHA_COMMODORE_ID,
+          theaterId: ALPHA_THEATER_ID,
+          type: "agent",
+          title: "Alpha Record Created Inactive",
+          ts: { createdAt: 2, updatedAt: 2 },
         },
       }));
       streamA!.emit("objective:removed", JSON.stringify({ objectiveId: ALPHA_OBJECTIVE_DEL_ID }));
