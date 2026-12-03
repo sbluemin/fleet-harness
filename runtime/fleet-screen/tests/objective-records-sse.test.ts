@@ -395,14 +395,39 @@ describe("objectives SSE over ServerConnection.events", () => {
       await flushNextPaint();
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
 
-      // 2) Normal switch A -> open B: deferred until after next paint (0 before paint, 1 after paint, 0 duplicate on connect)
+      // 2) Cold first switch A -> open B: existing global listeners fire 1x after paint, while a per-server
+      //    listener registered during B's mount/boot (between switch and paint) receives 0 calls on this cold switch,
+      //    then receives 1 call on revisit switch.
       unbindActive = bindActiveServerForTest(storeB);
       notifySseActiveServerChanged(storeB, { switched: true });
       ensureServerSseConnected(storeB);
-      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
-      await flushNextPaint();
-      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
-      expect(onServerBReconnect).toHaveBeenCalledTimes(0);
+      const onColdMountedStoreB = vi.fn();
+      const stopColdMountedStoreB = subscribeConsoleReconnect(onColdMountedStoreB);
+      try {
+        expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+        await flushNextPaint();
+        expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+        expect(onColdMountedStoreB).toHaveBeenCalledTimes(0);
+        expect(onServerBReconnect).toHaveBeenCalledTimes(0);
+
+        // Revisit switch B -> A -> B: now already-registered B listener receives 1 call after paint.
+        unbindActive();
+        unbindActive = bindActiveServerForTest(store);
+        notifySseActiveServerChanged(store, { switched: true });
+        await flushNextPaint();
+        onColdMountedStoreB.mockClear();
+        onGlobalReconnect.mockClear();
+
+        unbindActive();
+        unbindActive = bindActiveServerForTest(storeB);
+        notifySseActiveServerChanged(storeB, { switched: true });
+        expect(onColdMountedStoreB).toHaveBeenCalledTimes(0);
+        await flushNextPaint();
+        expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+        expect(onColdMountedStoreB).toHaveBeenCalledTimes(1);
+      } finally {
+        stopColdMountedStoreB();
+      }
 
       // 3) Rapid switch B -> A -> B before A paints: A's deferred notification is dropped; only B fires once after paint
       onGlobalReconnect.mockClear();

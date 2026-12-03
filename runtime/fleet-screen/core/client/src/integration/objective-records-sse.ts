@@ -488,9 +488,10 @@ function refreshSnapshotsAfterReconnect(controller: ServerSseController, generat
     });
 }
 
-function notifyGlobalReconnected(): void {
+function notifyGlobalReconnected(onlyListeners?: ReadonlySet<ReconnectListener>): void {
   reconcileDesktopTitleBarOverlay();
   for (const listener of [...globalReconnectListeners]) {
+    if (onlyListeners && !onlyListeners.has(listener)) continue;
     try {
       listener();
     } catch (error) {
@@ -521,6 +522,9 @@ function scheduleSwitchGlobalReconnected(targetStore: ServerStore): void {
   cancelPendingSwitchGlobalReconnect();
   const generation = switchGlobalNotifyGeneration;
   pendingSwitchGlobalNotifyStore = targetStore;
+  // 전환 시점에 이미 등록돼 있던 구독자만 깨운다.
+  // 첫 방문 전환의 렌더·부팅 훅 도중 새로 구독하며 초기 읽기를 끝낸 서버별 스토어를 페인트 뒤 다시 부르지 않기 위함이다.
+  const listenersAtSwitch = new Set(globalReconnectListeners);
 
   const fire = (): void => {
     pendingSwitchGlobalNotifyRaf = null;
@@ -536,7 +540,7 @@ function scheduleSwitchGlobalReconnected(targetStore: ServerStore): void {
       pendingActivationGlobalRefresh.add(targetStore);
       return;
     }
-    notifyGlobalReconnected();
+    notifyGlobalReconnected(listenersAtSwitch);
   };
 
   // 숨김 탭·비DOM 환경에서는 rAF가 실행되지 않으므로 매크로태스크로 바로 넘긴다.
