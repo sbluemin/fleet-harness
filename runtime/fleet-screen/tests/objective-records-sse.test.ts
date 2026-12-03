@@ -33,11 +33,14 @@ import {
   STREAM_RECONNECT_GRACE_MS,
   connectObjectiveRecordsSse,
   disconnectObjectiveRecordsSse,
+  ensureServerSseConnected,
+  notifySseActiveServerChanged,
   reconnectObjectiveRecordsSseNow,
   resetConsoleChannelsForTest,
   subscribeConsoleChannel,
   subscribeConsoleReconnect,
   subscribeServerConsoleChannel,
+  subscribeServerConsoleReconnect,
 } from "../core/client/src/integration/objective-records-sse.js";
 import { getServerConsoleState as readServerState, getState as readState, subscribe, subscribeServerConsoleState } from "../core/client/src/integration/store.js";
 import { bindActiveServerForTest, createFakeDeviceStorage, createFakeServerConnection, type FakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
@@ -354,6 +357,80 @@ describe("objectives SSE over ServerConnection.events", () => {
       offChB();
       disconnectObjectiveRecordsSse(storeB);
       storeB.dispose();
+    }
+  });
+
+  it("notifies global reconnect listeners with exact call counts across initial mount (0), normal switch (1), background reconnect return (1), and halted-to-open switch (1)", async () => {
+    const connB = createFakeServerConnection({ id: "srv-sse-normal-b", status: "open" });
+    const storeB = createServerStore({ connection: connB, screenStorage: storage });
+    const connClosed = createFakeServerConnection({ id: "srv-sse-halted-c", status: "closed" });
+    const storeClosed = createServerStore({ connection: connClosed, screenStorage: storage });
+
+    const onGlobalReconnect = vi.fn();
+    const onServerBReconnect = vi.fn();
+    const stopGlobal = subscribeConsoleReconnect(onGlobalReconnect);
+    const stopServerB = subscribeServerConsoleReconnect(storeB, onServerBReconnect);
+
+    let unbindActive: (() => void) | null = null;
+    try {
+      // 1) Initial mount: 0 global reconnect notifications
+      connectObjectiveRecordsSse();
+      notifySseActiveServerChanged(store, { switched: false });
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+
+      // 2) Normal switch A -> open B (even before B's SSE opens): exactly 1 global notification, 0 duplicate when B's SSE connects
+      unbindActive = bindActiveServerForTest(storeB);
+      notifySseActiveServerChanged(storeB, { switched: true });
+      ensureServerSseConnected(storeB);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+      expect(onServerBReconnect).toHaveBeenCalledTimes(0);
+
+      // 3) Return to A while B disconnects & reconnects in background: 0 global during background reconnect, server listener runs once
+      unbindActive();
+      unbindActive = bindActiveServerForTest(store);
+      notifySseActiveServerChanged(store, { switched: true });
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(2);
+      onGlobalReconnect.mockClear();
+      mocks.hydrateServerObjectiveRecords.mockClear();
+
+      const streamB = connB.openStreams.get("/api/v1/objectives/events")!;
+      streamB.state.set("connecting");
+      streamB.state.set("open");
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      expect(onServerBReconnect).toHaveBeenCalledTimes(1);
+      expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(0);
+
+      // Returning to B flushes deferred snapshots + fires global reconnect exactly once without re-firing server listener
+      unbindActive();
+      unbindActive = bindActiveServerForTest(storeB);
+      notifySseActiveServerChanged(storeB, { switched: true });
+      await vi.waitFor(() => expect(mocks.hydrateServerObjectiveRecords).toHaveBeenCalledTimes(1));
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+      expect(onServerBReconnect).toHaveBeenCalledTimes(1);
+
+      // 4) Switch to halted server C: 0 notifications & 0 stream open while halted, then 1 notification on first open
+      onGlobalReconnect.mockClear();
+      unbindActive();
+      unbindActive = bindActiveServerForTest(storeClosed);
+      notifySseActiveServerChanged(storeClosed, { switched: true });
+      ensureServerSseConnected(storeClosed);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
+      expect(connClosed.openStreams.size).toBe(0);
+
+      connClosed.status.set("open");
+      ensureServerSseConnected(storeClosed);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+      // Repeated ensureServerSseConnected after open does not double-fire
+      ensureServerSseConnected(storeClosed);
+      expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      unbindActive?.();
+      stopGlobal();
+      stopServerB();
+      disconnectObjectiveRecordsSse(storeB);
+      disconnectObjectiveRecordsSse(storeClosed);
+      storeB.dispose();
+      storeClosed.dispose();
     }
   });
 });

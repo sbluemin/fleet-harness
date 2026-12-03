@@ -320,17 +320,33 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       void refreshCommodoreList().catch(() => {}).then(tryResolveOnboarding);
     }
     tryResolveOnboarding();
-    void snapshots.objectiveRecords.then((objectiveRecords) => {
-      if (bootServer) hydrateInitialServerObjectiveRecords(bootServer, objectiveRecords);
-      else if (!cancelled) hydrateInitialObjectiveRecords(objectiveRecords);
-    }).catch(() => {
-      if (!cancelled) openBootLane();
-    });
-    void snapshots.groups.then((groups) => {
-      if (groups === null) return;
-      if (bootServer) hydrateServerGroups(bootServer, groups);
-      else if (!cancelled) hydrateGroups(groups);
-    });
+    // 부팅 스냅숏은 서버당 최초 1회만 수화한다 — 복귀 전환 때 t=0 스냅숏이 실시간 SSE 변경을 덮어쓰지 않게 막는다.
+    if (!snapshots.objectiveRecordsHydrated) {
+      void snapshots.objectiveRecords.then((objectiveRecords) => {
+        if (snapshots.objectiveRecordsHydrated) return;
+        if (bootServer) {
+          snapshots.objectiveRecordsHydrated = true;
+          hydrateInitialServerObjectiveRecords(bootServer, objectiveRecords);
+        } else if (!cancelled) {
+          snapshots.objectiveRecordsHydrated = true;
+          hydrateInitialObjectiveRecords(objectiveRecords);
+        }
+      }).catch(() => {
+        if (!cancelled) openBootLane();
+      });
+    }
+    if (!snapshots.groupsHydrated) {
+      void snapshots.groups.then((groups) => {
+        if (snapshots.groupsHydrated || groups === null) return;
+        if (bootServer) {
+          snapshots.groupsHydrated = true;
+          hydrateServerGroups(bootServer, groups);
+        } else if (!cancelled) {
+          snapshots.groupsHydrated = true;
+          hydrateGroups(groups);
+        }
+      });
+    }
     refreshObserverStatus(bootServer);
     // 단독 App 마운트(ScreenRuntimeProvider 밖)에서는 여기서 직접 업데이트 진행을 수화하고,
     // mountScreen 아래에서는 `core:boot` 등록 훅(`updates:progress`)이 서버당 1회 실행한다.
