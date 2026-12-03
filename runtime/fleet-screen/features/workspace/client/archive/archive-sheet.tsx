@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
 import { ApiError, previewObjectivePurge, previewObjectiveBatch, purgeArchivedObjectiveRecords, restoreArchivedObjectiveRecords, restoreObjectiveCluster, undoObjectivePurge } from "../../../execution/client/objective-records.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -301,18 +301,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
     target?.focus();
     focusRequest.current = null;
   });
-  // 글로벌 단축키가 BODY로 빠진 포커스를 받기 전에 시트의 Esc 우선순위를 지킨다.
-  useEffect(() => {
-    const handle = (event: KeyboardEvent) => {
-      if (document.activeElement !== document.body || !["Escape", "Tab"].includes(event.key)) return;
-      event.preventDefault(); event.stopPropagation();
-      if (event.key === "Escape") escape();
-      else dialogRef.current?.focus();
-    };
-    document.addEventListener("keydown", handle, true);
-    return () => document.removeEventListener("keydown", handle, true);
-  });
-
+  const layerId = usePopupLayerId();
   const clearSelection = () => { setSelected(new Set()); anchorRef.current = null; setArmed(null); };
   const changeQuery = (value: string) => { setQuery(value); clearSelection(); };
   const changeScope = (value: string | null) => { setCommodoreId(value); clearSelection(); };
@@ -323,6 +312,24 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
     else if (query) { changeQuery(""); searchRef.current?.focus(); }
     else closeArchiveSheet();
   };
+  usePopupDismiss({
+    open: true,
+    layerId,
+    surfaceRef: dialogRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: () => escape(),
+  });
+  // BODY로 빠진 포커스가 Tab으로 뒤 화면으로 새지 않게 시트로 되돌린다.
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (document.activeElement !== document.body || event.key !== "Tab") return;
+      event.preventDefault(); event.stopPropagation();
+      dialogRef.current?.focus();
+    };
+    document.addEventListener("keydown", handle, true);
+    return () => document.removeEventListener("keydown", handle, true);
+  }, []);
   const select = (id: string, extend: boolean) => {
     if (busyRef.current) return;
     setArmed(null);
@@ -381,7 +388,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.repeat && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.stopPropagation(); return; }
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); escape(); return; }
+    if (event.key === "Escape") return;
     const input = event.target instanceof Element && !!event.target.closest("input, textarea, [contenteditable='true']");
     if (!input && event.key === "/") { event.preventDefault(); event.stopPropagation(); searchRef.current?.focus(); return; }
     if (!input && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
@@ -396,8 +403,9 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
     }
   };
 
-  return createPortal(
-    <div className="archive-sheet-scrim" onMouseDown={closeArchiveSheet}>
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div className="archive-sheet-scrim" onMouseDown={closeArchiveSheet}>
       <div ref={dialogRef} className="archive-sheet" role="dialog" aria-modal="true" aria-labelledby="archive-sheet-title" tabIndex={-1}
         onKeyDownCapture={handleKeyDown} onMouseDown={(event) => event.stopPropagation()}>
         <header className="archive-sheet-head">
@@ -487,7 +495,8 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
           {old.length > 0 ? <span className="archive-sheet-old">{t("archive.oldCount", { count: old.length })} <button type="button" aria-disabled={busy || undefined} onClick={() => { if (busyRef.current) return; setQuery(""); setArmed(null); setSelected(new Set(old.map((cluster) => cluster.rootId))); anchorRef.current = null; }}>{t("archive.clearOld")}</button></span> : null}
         </ArchiveRetention>
       </div>
-    </div>, document.body,
+    </div>
+    </PopupPortal>
   );
 }
 

@@ -1,8 +1,9 @@
-// 보관함의 클라이언트 상태 — 사이드바의 「보관함 N」, 보관함 시트의 목록, 시트가 열려 있는지.
+// 보관함의 클라이언트 상태(`core:archive`, 서버별 `ServerStore.retain` 분리) — 사이드바의 「보관함 N」,
+// 보관함 시트의 목록, 시트가 열려 있는지.
 //
 // 보관된 Objective은 일반 Objective 목록에 없다(Core가 별도 저장소에 둔다). 그래서 이 모듈은 일반 스토어에
-// 보관 노드를 섞지 않고 자기 스냅숏만 든다. 수와 revision은 SSE(objectiveRecord:archive-changed)가 알려 주고,
-// 목록 본문은 시트가 열려 있을 때만 다시 읽는다.
+// 보관 노드를 섞지 않고 서버마다 자기 스냅숏만 든다. 수와 revision은 SSE(objectiveRecord:archive-changed)가
+// 알려 주고, 목록 본문은 시트가 열려 있을 때만 다시 읽는다.
 
 import { useSyncExternalStore } from "react";
 import { getState, requestObjectiveKeyboardFocus, setActiveObjective } from "./store.js";
@@ -10,7 +11,13 @@ import { closeConversationSurface } from "../../../../features/workspace/client/
 
 import { OBJECTIVE_ARCHIVE_CHANGED_EVENT, OBJECTIVE_CLUSTER_CHANGED_EVENT, type ObjectiveArchiveSnapshot } from "@fleet-console/protocol/features/objectives/shared/records/archive";
 import { fetchObjectiveArchive } from "../../../../features/execution/client/objective-records.js";
+import { isServerBootAuthorized } from "../runtime/server-boot.js";
+import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
+import { getTransitionalServer } from "../runtime/transitional/index.js";
 import { createListenerSet } from "./listener-set.js";
+import { subscribeServerConsoleChannel } from "./objective-records-sse.js";
+
+export const OBJECTIVE_ARCHIVE_RETAIN_KEY = "core:archive";
 
 interface ArchiveState {
   readonly total: number;
@@ -22,56 +29,132 @@ interface ArchiveState {
   readonly sheetOpen: boolean;
 }
 
-const listeners = createListenerSet();
-let state: ArchiveState = { total: 0, revision: -1, snapshot: null, loading: false, error: false, sheetOpen: false };
-let inflight: Promise<void> | null = null;
-let refetchAfterInflight = false;
+interface ArchiveBucket {
+  readonly server: ServerStore | null;
+  state: ArchiveState;
+  inflight: Promise<void> | null;
+  refetchAfterInflight: boolean;
+  installed: boolean;
+  cleanup: (() => void) | null;
+}
 
-function setState(next: Partial<ArchiveState>): void {
-  state = { ...state, ...next };
-  listeners.emit();
+const INITIAL_ARCHIVE_STATE: ArchiveState = {
+  total: 0,
+  revision: -1,
+  snapshot: null,
+  loading: false,
+  error: false,
+  sheetOpen: false,
+};
+
+const listeners = createListenerSet();
+
+function createArchiveBucket(server: ServerStore | null): ArchiveBucket {
+  return {
+    server,
+    state: INITIAL_ARCHIVE_STATE,
+    inflight: null,
+    refetchAfterInflight: false,
+    installed: false,
+    cleanup: null,
+  };
+}
+
+const unboundBucket = createArchiveBucket(null);
+
+function getBucket(targetStore?: ServerStore | null): ArchiveBucket {
+  const store = targetStore === undefined ? getTransitionalServer() : targetStore;
+  if (!store) return unboundBucket;
+  return store.retain<ArchiveBucket>(
+    OBJECTIVE_ARCHIVE_RETAIN_KEY,
+    () => createArchiveBucket(store),
+    (bucket) => {
+      bucket.cleanup?.();
+      bucket.cleanup = null;
+      bucket.installed = false;
+      bucket.inflight = null;
+      bucket.refetchAfterInflight = false;
+      bucket.state = INITIAL_ARCHIVE_STATE;
+    },
+  );
+}
+
+function setBucketState(bucket: ArchiveBucket, next: Partial<ArchiveState>): void {
+  bucket.state = { ...bucket.state, ...next };
+  if (bucket.server === getTransitionalServer()) listeners.emit();
 }
 
 export const subscribeObjectiveArchive = listeners.subscribe;
 
-export function getObjectiveArchiveState(): ArchiveState {
-  return state;
+export function getObjectiveArchiveState(targetStore?: ServerStore | null): ArchiveState {
+  return getBucket(targetStore).state;
 }
 
 export function useObjectiveArchive(): ArchiveState {
-  return useSyncExternalStore(subscribeObjectiveArchive, getObjectiveArchiveState, getObjectiveArchiveState);
+  return useSyncExternalStore(subscribeObjectiveArchive, () => getObjectiveArchiveState(), () => getObjectiveArchiveState());
+}
+
+/** 활성 서버 전환 시 열려 있던 보관함 시트를 정리하고 구독자가 새 서버의 보관함 상태를 읽게 알린다. */
+export function notifyObjectiveArchiveActiveServerChanged(): void {
+  listeners.emit();
+}
+
+function refreshBucket(bucket: ArchiveBucket): Promise<void> {
+  if (bucket.server && !isServerBootAuthorized(bucket.server)) {
+    return Promise.resolve();
+  }
+  if (bucket.inflight) {
+    bucket.refetchAfterInflight = true;
+    return bucket.inflight;
+  }
+  setBucketState(bucket, { loading: true });
+  const runFetch = (): Promise<ObjectiveArchiveSnapshot> => {
+    if (!bucket.server) {
+      return fetchObjectiveArchive();
+    }
+    return bucket.server.request("/api/v1/objectives/records/archive").then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.json() as ObjectiveArchiveSnapshot;
+    });
+  };
+  bucket.inflight = (async () => {
+    do {
+      bucket.refetchAfterInflight = false;
+      try {
+        const snapshot = await runFetch();
+        setBucketState(bucket, { snapshot, total: snapshot.total, revision: snapshot.revision, loading: false, error: false });
+      } catch (error: unknown) {
+        if (isConnectionStoppedError(error)) {
+          setBucketState(bucket, { loading: false });
+        } else {
+          setBucketState(bucket, { loading: false, error: true });
+        }
+      }
+    } while (bucket.refetchAfterInflight);
+  })().finally(() => {
+    bucket.inflight = null;
+    if (bucket.refetchAfterInflight) {
+      bucket.refetchAfterInflight = false;
+      return refreshBucket(bucket);
+    }
+  });
+  return bucket.inflight;
 }
 
 /** 보관 목록을 다시 읽는다. 겹친 요청은 하나로 모으고, 그 사이 바뀐 것이 있으면 한 번 더 읽는다. */
-export function refreshObjectiveArchive(): Promise<void> {
-  if (inflight) {
-    refetchAfterInflight = true;
-    return inflight;
-  }
-  setState({ loading: true });
-  inflight = (async () => {
-    do {
-      refetchAfterInflight = false;
-      try {
-        const snapshot = await fetchObjectiveArchive();
-        setState({ snapshot, total: snapshot.total, revision: snapshot.revision, loading: false, error: false });
-      } catch { setState({ loading: false, error: true }); }
-    } while (refetchAfterInflight);
-  })().finally(() => {
-    inflight = null;
-    // 마지막 응답과 finally 사이에 온 갱신도 기다린다. 삭제·복원 뒤 초점은 최신 목록에만 넘긴다.
-    if (refetchAfterInflight) { refetchAfterInflight = false; return refreshObjectiveArchive(); }
-  });
-  return inflight;
+export function refreshObjectiveArchive(targetStore?: ServerStore | null): Promise<void> {
+  return refreshBucket(getBucket(targetStore));
 }
 
 export function openArchiveSheet(): void {
-  if (!state.sheetOpen) setState({ sheetOpen: true });
-  void refreshObjectiveArchive();
+  const bucket = getBucket();
+  if (!bucket.state.sheetOpen) setBucketState(bucket, { sheetOpen: true });
+  void refreshBucket(bucket);
 }
 
 export function closeArchiveSheet(): void {
-  if (state.sheetOpen) setState({ sheetOpen: false });
+  const bucket = getBucket();
+  if (bucket.state.sheetOpen) setBucketState(bucket, { sheetOpen: false });
 }
 
 /** 명시적 열기는 그 Theater의 대화를 가운데에 세운다. 일반 focusObjective의 자동 Resume 제스처를 만들지 않는다. */
@@ -92,22 +175,54 @@ function readArchiveChanged(payload: unknown): { readonly revision: number; read
 }
 
 /**
- * 앱이 한 번 부른다. 수는 사건으로 바로 따라가고, 목록은 시트가 열려 있거나 이미 읽어 둔 적이 있을 때만 다시 읽는다 —
- * 닫힌 시트를 위해 보관분 전체를 매번 당겨 오지 않는다. 연결 직후의 수는 한 번 읽어 채운다.
+ * 특정 서버에 보관함 SSE 구독과 최초 1회 조회를 설치한다(서버당 idempotent).
+ * 미개봉·정지 서버(`!isServerBootAuthorized`)에서는 아무것도 하지 않는다.
  */
-export function installObjectiveArchive(subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => () => void): () => void {
+export function ensureServerObjectiveArchiveInstalled(store: ServerStore): void {
+  if (!isServerBootAuthorized(store)) return;
+  const bucket = getBucket(store);
+  if (bucket.installed) return;
+  bucket.installed = true;
   const onChanged = (payload: unknown) => {
     const changed = readArchiveChanged(payload);
     if (!changed) return;
-    if (changed.revision === state.revision && changed.total === state.total) return;
-    setState({ total: changed.total, revision: changed.revision });
-    if (state.sheetOpen || state.snapshot !== null) void refreshObjectiveArchive();
+    if (changed.revision === bucket.state.revision && changed.total === bucket.state.total) return;
+    setBucketState(bucket, { total: changed.total, revision: changed.revision });
+    if (bucket.state.sheetOpen || bucket.state.snapshot !== null) void refreshBucket(bucket);
+  };
+  const offChanged = subscribeServerConsoleChannel(store, OBJECTIVE_ARCHIVE_CHANGED_EVENT, onChanged);
+  const offCluster = subscribeServerConsoleChannel(store, OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
+    if (bucket.state.sheetOpen) void refreshBucket(bucket);
+  });
+  bucket.cleanup = () => {
+    offChanged();
+    offCluster();
+  };
+  void refreshBucket(bucket);
+}
+
+/**
+ * 앱이 한 번 부른다. 활성 `ServerStore`가 묶여 있으면 서버별 설치(`ensureServerObjectiveArchiveInstalled`)를
+ * 위임해 전환 너머 보관함 스냅숏을 유지하고, 미바인딩 테스트에서는 전달받은 채널 구독자에 직접 붙는다.
+ */
+export function installObjectiveArchive(subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => () => void): () => void {
+  const store = getTransitionalServer();
+  if (store) {
+    ensureServerObjectiveArchiveInstalled(store);
+    return () => undefined;
+  }
+  const bucket = unboundBucket;
+  const onChanged = (payload: unknown) => {
+    const changed = readArchiveChanged(payload);
+    if (!changed) return;
+    if (changed.revision === bucket.state.revision && changed.total === bucket.state.total) return;
+    setBucketState(bucket, { total: changed.total, revision: changed.revision });
+    if (bucket.state.sheetOpen || bucket.state.snapshot !== null) void refreshBucket(bucket);
   };
   const offChanged = subscribeConsoleChannel(OBJECTIVE_ARCHIVE_CHANGED_EVENT, onChanged);
-  // 다른 창의 복원·보관도 보관 목록을 바꾼다 — 수 사건이 늦거나 빠져도 열린 시트는 다시 읽는다.
   const offCluster = subscribeConsoleChannel(OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
-    if (state.sheetOpen) void refreshObjectiveArchive();
+    if (bucket.state.sheetOpen) void refreshBucket(bucket);
   });
-  void refreshObjectiveArchive();
+  void refreshBucket(bucket);
   return () => { offChanged(); offCluster(); };
 }

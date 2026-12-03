@@ -1,4 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -373,37 +374,19 @@ export const WorldHud = memo(function WorldHud({
     }
   }, [fastTravelOpenProp, isFastTravelOpen, onToggleFastTravel]);
 
-  useEffect(() => {
-    if (!toolsOpen && !envOpen && !debugOpen && !isFastTravelOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (
-        hudTopRef.current
-        && event.target instanceof Node
-        && hudTopRef.current.contains(event.target)
-      ) {
-        return;
-      }
-      closeAllPopovers();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key !== "Escape") return;
-      // 최상위 HUD 팝오버만 닫고 이벤트 전파를 차단해 더 월드 전체가 닫히지 않도록 보장한다.
-      event.preventDefault();
-      event.stopPropagation();
-      if (isFastTravelOpen && fastTravelQuery.trim().length > 0) {
+  const anyHudPopoverOpen = toolsOpen || envOpen || debugOpen || isFastTravelOpen;
+  usePopupDismiss({
+    open: anyHudPopoverOpen,
+    surfaceRef: hudTopRef,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      if (reason === "escape" && isFastTravelOpen && fastTravelQuery.trim().length > 0) {
         setFastTravelQuery("");
         return;
       }
       closeAllPopovers();
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [closeAllPopovers, debugOpen, envOpen, fastTravelQuery, isFastTravelOpen, toolsOpen]);
+    },
+  });
 
   // 빠른 이동 검색 · 즐겨찾기 · 상태 필터링 (광장 + 사령관 + 개별 구역 통합)
   const normalizedQuery = fastTravelQuery.trim().toLowerCase();

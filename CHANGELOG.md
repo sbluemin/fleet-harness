@@ -5,6 +5,19 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.325.0] - 2026-12-02
+
+### fleet-console
+
+#### Added
+- Show each Commodore's sidebar section as a colored chip before its name in the command palette.
+
+#### Changed
+- Show only applied board actions in Commodore conversation flow cards, omitting failed tool retries and recovery banners while keeping raw tool attempts in the turn log and genuine runtime notices visible.
+
+#### Fixed
+- Reduce input stutter while typing, erasing, or using `@` mentions and `/` commands in The World chat.
+
 ## [1.324.0] - 2026-12-01
 
 ### fleet-console

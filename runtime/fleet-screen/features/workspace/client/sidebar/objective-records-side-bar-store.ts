@@ -7,6 +7,7 @@ import { getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/
 import { clearDeparture, clearIdleArrival, isIdleArrivalAcknowledgementSuspended, markDeparture, markIdleArrival } from "../../../execution/client/objective-marks.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { getState, subscribe } from "../../../../core/client/src/integration/store.js";
+import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 
 interface SideBarState {
@@ -101,6 +102,12 @@ if (typeof window !== "undefined") {
 // 활동 전이 추적 — 직전 활동과 처음 관측한 라이브 Objective. 출발·도착 표식은 전이 순간에만 붙는다.
 let previousActivityById = new Map<string, SideBarStatus>();
 let baselinedLiveActivityIds = new Set<string>();
+
+// 기기 범위 폭·수동 접힘(`sideBarState`)은 유지하고, 서버별 활동 전이 기준선만 전환 시 비운다.
+registerConnectionSwitchReset("workspace:sidebar-activity", () => {
+  previousActivityById = new Map();
+  baselinedLiveActivityIds = new Set();
+});
 
 // Objective의 활동 상태 — 전이 추적이 이 값끼리 비교한다.
 export type SideBarStatus = "awaiting" | "running" | "idle" | "ended";

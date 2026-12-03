@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode, type RefObject } from "react";
+import { PopupPortal, getOwnerDocument, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { createPortal } from "react-dom";
 
 import type { Translate } from "@fleet-console/i18n";
 import { ComposerImageEditor, type ComposerImageEditorHandle } from "./attachment-editor.js";
@@ -110,18 +110,35 @@ export function ComposerAttachmentViewer({
     return () => { if (returnTo?.isConnected) returnTo.focus({ preventScroll: true }); };
   }, [returnFocusRef]);
   useEffect(() => { if (confirmAfter) keepRef.current?.focus({ preventScroll: true }); }, [confirmAfter]);
+  const layerId = usePopupLayerId();
+  usePopupDismiss({
+    open: image !== null,
+    layerId,
+    surfaceRef: viewerRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason, event) => {
+      if (editing && reason === "escape" && event && (editorRef.current?.keydown(event as KeyboardEvent) ?? "none") !== "none") return;
+      if (confirmAfter) { setConfirmAfter(null); return; }
+      if (editing) { requestLeave("edit"); return; }
+      onClose();
+    },
+  });
   useEffect(() => {
+    if (image === null) return;
+    const ownerDoc = getOwnerDocument(viewerRef.current) ?? document;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Tab") {
         const buttons = Array.from(viewerRef.current?.querySelectorAll<HTMLButtonElement>("button:not([disabled])") ?? []);
         if (!buttons.length) return;
         event.preventDefault();
         event.stopPropagation();
-        const active = buttons.findIndex((button) => button === document.activeElement);
+        const active = buttons.findIndex((button) => button === ownerDoc.activeElement);
         const next = active < 0 ? (event.shiftKey ? buttons.length - 1 : 0) : (active + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
         buttons[next]?.focus({ preventScroll: true });
         return;
       }
+      if (event.key === "Escape") return;
       if (editing) {
         const handled = editorRef.current?.keydown(event) ?? "none";
         if (handled !== "none") {
@@ -129,14 +146,6 @@ export function ComposerAttachmentViewer({
           event.stopPropagation();
           return;
         }
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (confirmAfter) { setConfirmAfter(null); return; }
-        if (editing) { requestLeave("edit"); return; }
-        onClose();
-        return;
       }
       if (editing || saving || images.length < 2) return;
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -146,10 +155,10 @@ export function ComposerAttachmentViewer({
         onIndex((index + delta + images.length) % images.length);
       }
     };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [confirmAfter, dirty, editing, images.length, index, onClose, onIndex, saving]);
-  if (image === null || typeof document === "undefined") return null;
+    ownerDoc.addEventListener("keydown", onKeyDown, true);
+    return () => ownerDoc.removeEventListener("keydown", onKeyDown, true);
+  }, [confirmAfter, dirty, editing, image, images.length, index, onClose, onIndex, saving]);
+  if (image === null) return null;
   const save = (blob: Blob) => {
     if (!edit || saving) return;
     setSaving(true);
@@ -168,46 +177,47 @@ export function ComposerAttachmentViewer({
     });
   };
   const showNav = images.length > 1 && !editing;
-  return createPortal(
-    <div ref={viewerRef} className={`fc-composer-viewer${editing ? " is-editing" : ""}`} role="dialog" aria-modal="true" aria-label={image.name} onMouseDown={() => requestLeave("close")}>
-      <div className={`fc-composer-viewer__frame${editing ? " is-editing" : ""}`} onMouseDown={(event) => event.stopPropagation()}>
-        {showNav ? (
-          <button type="button" className="fc-composer-viewer__nav is-prev" aria-label={previousLabel} onClick={() => onIndex((index - 1 + images.length) % images.length)}><ChevronGlyph direction="left" /></button>
-        ) : null}
-        {editing && edit ? (
-          <ComposerImageEditor
-            key={image.src}
-            ref={editorRef}
-            src={image.src}
-            edited={edit.edited}
-            saving={saving}
-            notice={editNotice}
-            t={edit.t}
-            onDirty={setDirty}
-            onSave={save}
-            onRevert={revert}
-            onExit={() => requestLeave("edit")}
-          />
-        ) : (
-          <img src={image.src} alt={image.name} onError={() => onImageError?.(image.key)} />
-        )}
-        {showNav ? (
-          <button type="button" className="fc-composer-viewer__nav is-next" aria-label={nextLabel} onClick={() => onIndex((index + 1) % images.length)}><ChevronGlyph direction="right" /></button>
-        ) : null}
-        <button ref={closeRef} type="button" className="fc-composer-viewer__close" onClick={() => requestLeave("close")} aria-label={closeLabel}>✕</button>
-        {edit && !editing ? (
-          <button type="button" className="fc-composer-viewer__edit" aria-label={edit.t("composer.attach.edit", { name: image.name })} onClick={() => setEditing(true)}>✎</button>
-        ) : null}
-        {confirmAfter && edit ? (
-          <div className="fc-composer-editor__confirm">
-            <span>{edit.t("composer.attach.unsaved")}</span>
-            <button type="button" onClick={discardEdit}>{edit.t("composer.attach.discard")}</button>
-            <button ref={keepRef} type="button" className="is-primary" onClick={() => setConfirmAfter(null)}>{edit.t("composer.attach.keep")}</button>
-          </div>
-        ) : null}
+  return (
+    <PopupPortal open layerId={layerId} mode="modal" blocking>
+      <div ref={viewerRef} className={`fc-composer-viewer${editing ? " is-editing" : ""}`} role="dialog" aria-modal="true" aria-label={image.name} onMouseDown={() => requestLeave("close")}>
+        <div className={`fc-composer-viewer__frame${editing ? " is-editing" : ""}`} onMouseDown={(event) => event.stopPropagation()}>
+          {showNav ? (
+            <button type="button" className="fc-composer-viewer__nav is-prev" aria-label={previousLabel} onClick={() => onIndex((index - 1 + images.length) % images.length)}><ChevronGlyph direction="left" /></button>
+          ) : null}
+          {editing && edit ? (
+            <ComposerImageEditor
+              key={image.src}
+              ref={editorRef}
+              src={image.src}
+              edited={edit.edited}
+              saving={saving}
+              notice={editNotice}
+              t={edit.t}
+              onDirty={setDirty}
+              onSave={save}
+              onRevert={revert}
+              onExit={() => requestLeave("edit")}
+            />
+          ) : (
+            <img src={image.src} alt={image.name} onError={() => onImageError?.(image.key)} />
+          )}
+          {showNav ? (
+            <button type="button" className="fc-composer-viewer__nav is-next" aria-label={nextLabel} onClick={() => onIndex((index + 1) % images.length)}><ChevronGlyph direction="right" /></button>
+          ) : null}
+          <button ref={closeRef} type="button" className="fc-composer-viewer__close" onClick={() => requestLeave("close")} aria-label={closeLabel}>✕</button>
+          {edit && !editing ? (
+            <button type="button" className="fc-composer-viewer__edit" aria-label={edit.t("composer.attach.edit", { name: image.name })} onClick={() => setEditing(true)}>✎</button>
+          ) : null}
+          {confirmAfter && edit ? (
+            <div className="fc-composer-editor__confirm">
+              <span>{edit.t("composer.attach.unsaved")}</span>
+              <button type="button" onClick={discardEdit}>{edit.t("composer.attach.discard")}</button>
+              <button ref={keepRef} type="button" className="is-primary" onClick={() => setConfirmAfter(null)}>{edit.t("composer.attach.keep")}</button>
+            </div>
+          ) : null}
+        </div>
       </div>
-    </div>,
-    document.body,
+    </PopupPortal>
   );
 }
 

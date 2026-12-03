@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { SharedFolderList } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isConnectionSwitchedError } from "../../../core/client/src/runtime/server-store.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { serverRequest } from "../../../core/client/src/runtime/transitional/index.js";
 import { sharedListUrl } from "./file-urls.js";
 
@@ -17,15 +18,25 @@ const cache = new Map<string, Entry>();
 const pending = new Map<string, Objective>();
 const listeners = new Set<() => void>();
 let version = 0;
+let switchGeneration = 0;
 
 function publish(): void {
   version += 1;
   for (const listener of listeners) listener();
 }
 
+registerConnectionSwitchReset("objectives:shared-folder-count", () => {
+  switchGeneration += 1;
+  if (cache.size === 0 && pending.size === 0) return;
+  cache.clear();
+  pending.clear();
+  publish();
+});
+
 function load(objective: Objective, fresh = false): void {
   const id = objective.id;
   if ((!fresh && cache.get(id)?.objective === objective) || pending.get(id) === objective) return;
+  const capturedGeneration = switchGeneration;
   pending.set(id, objective);
   serverRequest(sharedListUrl(id))
     .then(async (response) => {
@@ -37,7 +48,7 @@ function load(objective: Objective, fresh = false): void {
       (error: unknown) => (isConnectionSwitchedError(error) ? null : ({ objective, count: null }) as Entry),
     )
     .then((entry) => {
-      if (pending.get(id) !== objective) return;
+      if (capturedGeneration !== switchGeneration || pending.get(id) !== objective) return;
       pending.delete(id);
       if (entry === null) return;
       cache.set(id, entry);

@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 
+import { getConsoleAreaRect, getFixedOrigin, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ConversationSurfaceContext, ConversationSurfaceDescriptor } from "../../shared/conversation-surfaces.js";
@@ -41,7 +42,8 @@ import { toggleBrowserViewerShell, useBrowserViewerShell } from "../../../browse
 import { publishBrowserPluginAttach } from "../../../browser/client/browser-engine.js";
 import { getT as getBrowserT } from "../../../browser/client/i18n.js";
 import { CaptionBrowserUseGlyph } from "../components/caption-actions.js";
-import { desktopPickerAnchor, desktopPickerUrl, isDesktopShell, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
+import { desktopPickerAnchor, desktopPickerUrl, PICKER_SURFACE_OPEN, useDesktopHomeOrigin, useDesktopTransparentTitleBarOverlay } from "../../../../core/client/src/integration/desktop-shell.js";
+import { getTransitionalSlots } from "../../../../core/client/src/runtime/transitional/index.js";
 import { setChatReadingWidthDefault } from "../../../execution/client/terminal/shared/terminal-preferences.js";
 import { ObjectiveCaptionContributions } from "../objective-contributions.js";
 import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js";
@@ -217,7 +219,8 @@ function SideBarBrowserButton() {
   const surface = useBrowserSurface();
   const driving = useBrowserDriving();
   // 원격 조작 Desktop 도 네이티브 칸이 아니라 이 창의 셸을 연다.
-  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !isDesktopShell());
+  const hasPageSlot = (getTransitionalSlots()?.pages ?? null) !== null;
+  const viewer = engine?.surfaceMode === "viewer" || (engine === null && !hasPageSlot);
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const viewerShell = useBrowserViewerShell();
   const engineMissing = !streamedShell && engine !== null && !engine.available;
@@ -226,7 +229,7 @@ function SideBarBrowserButton() {
   const base = viewer || remoteOffline
     ? t(!viewerShell ? "terminal.browser.desktopOnly" : engine?.executionHost.status === "unmanaged" ? "terminal.browser.unmanaged" : engine?.executionHost.status === "manager_disconnected" ? "terminal.browser.managerDisconnected" : "terminal.browser.viewerOpen")
     : engineMissing
-    ? t(isDesktopShell() ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
+    ? t(hasPageSlot ? "terminal.browser.desktopMissing" : "terminal.browser.desktopOnly")
     : t(detached ? "terminal.browser.focus" : driving ? "terminal.browser.agentUsing" : surface !== null ? "terminal.browser.exit" : "terminal.browser.open");
   const disabled = engineMissing || (streamedShell && !viewerShell);
   return (
@@ -297,9 +300,11 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
     const menu = moreMenuRef.current;
     const anchor = moreRef.current;
     if (!menuOpen || !menu || !anchor) return;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(menu);
     const rect = anchor.getBoundingClientRect();
-    menu.style.top = `${Math.round(rect.bottom)}px`;
-    menu.style.right = `${Math.round(document.documentElement.clientWidth - rect.right)}px`;
+    menu.style.top = `${Math.round(rect.bottom - origin.y)}px`;
+    menu.style.right = `${Math.round(area.right - rect.right)}px`;
   }, [menuOpen]);
   useViewportFit(moreMenuRef, menuOpen);
   // 탭은 한 줄이다 — 넘치는 탭은 줄에서 걷고 「더보기」 메뉴에 모은다. 탭 단추는 RailToolIcons 의 것 그대로이고(켜짐·순서·배지),
@@ -404,7 +409,7 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
           </button>
           {menuOpen && overflow.length > 0 ? (
-            <div data-covers-native-view="" ref={moreMenuRef} className="conversation-panel-more-menu" role="menu">
+            <div ref={moreMenuRef} className="conversation-panel-more-menu" role="menu">
               {overflow.map((tab) => (
                 <button
                   key={tab.label}
@@ -1164,7 +1169,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2" fill="currentColor" /><circle cx="8" cy="8" r="1.2" fill="currentColor" /><circle cx="12.5" cy="8" r="1.2" fill="currentColor" /></svg>
         </button>
         {menuOpen && hidden.length > 0 ? (
-          <div data-covers-native-view="" ref={toolsMenuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
+          <div ref={toolsMenuRef} className="conversation-pill-tools-menu" role="menu" aria-label={moreLabel}>
             {hidden.map((tool) => {
               const entry = bindings.find((binding) => binding.entry.id === tool.entryId)?.entry ?? null;
               const icon = entry === null ? null : typeof entry.icon === "function" ? entry.icon() : entry.icon;
@@ -1276,7 +1281,6 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
   return (
     <div
       ref={popoverRef}
-      data-covers-native-view=""
       data-conversation-profile-keep=""
       className={`conversation-profile-popover${accent ? " workspace-avatar-panel" : ""}`}
       style={accent ?? undefined}
@@ -1673,15 +1677,9 @@ function noop(): void {}
 // ── Desktop 셸의 브라우저 ─────────────────────────────────────────────────────
 
 function useViewportSize(): { readonly width: number; readonly height: number } {
-  const read = () => (typeof window === "undefined" ? { width: 1440, height: 900 } : { width: window.innerWidth, height: window.innerHeight });
-  const [size, setSize] = useState(read);
-  useEffect(() => {
-    const onResize = () => setSize((current) => {
-      const next = read();
-      return current.width === next.width && current.height === next.height ? current : next;
-    });
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return size;
+  const rect = useConsoleAreaRect();
+  return useMemo(
+    () => (rect.width > 0 && rect.height > 0 ? { width: rect.width, height: rect.height } : { width: 1440, height: 900 }),
+    [rect.width, rect.height],
+  );
 }

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
-import { createPortal } from "react-dom";
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty, useSelect, usePointerDrag, type SelectOption } from "@fleet-console/ui/react";
 import { focusFloatingWindow, useFloatingWindowZ } from "@fleet-console/ui/store";
 import { pushBackLayer } from "../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { getTransitionalServer, serverMediaUrl } from "../../../core/client/src/runtime/transitional/index.js";
 import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
@@ -49,6 +50,8 @@ export function openAttachmentWindow(objectiveId: string, attachmentId: string, 
 }
 export function resetResultWindow(): void { updateSelection(null); }
 
+registerConnectionSwitchReset("objectives:result-window", resetResultWindow);
+
 function visibleComposer(): HTMLTextAreaElement | undefined {
   return [...document.querySelectorAll<HTMLTextAreaElement>(".agent-chat-composer-input, .group-composer-input, .fc-composer-input")]
     .find((node) => !node.disabled && node.getClientRects().length > 0 && !node.closest("[hidden], [inert]"));
@@ -89,13 +92,15 @@ const DIRECTIONS: readonly Direction[] = ["n", "s", "e", "w", "ne", "nw", "se", 
 const GAP = 12, MIN_W = 360, MIN_H = 260;
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 function fit(rect: Rect): Rect {
-  const maxW = Math.max(1, window.innerWidth - GAP * 2), maxH = Math.max(1, window.innerHeight - GAP * 2);
+  const area = getConsoleAreaRect();
+  const maxW = Math.max(1, area.width - GAP * 2), maxH = Math.max(1, area.height - GAP * 2);
   const w = clamp(rect.w, Math.min(MIN_W, maxW), maxW), h = clamp(rect.h, Math.min(MIN_H, maxH), maxH);
-  return { x: clamp(rect.x, GAP, window.innerWidth - GAP - w), y: clamp(rect.y, GAP, window.innerHeight - GAP - h), w, h };
+  return { x: clamp(rect.x, area.left + GAP, area.right - GAP - w), y: clamp(rect.y, area.top + GAP, area.bottom - GAP - h), w, h };
 }
 function defaultRect(): Rect {
-  const composerTop = visibleComposer()?.getBoundingClientRect().top ?? window.innerHeight - 76;
-  return fit({ x: window.innerWidth - 732, y: 72, w: 720, h: Math.min(560, composerTop - 84) });
+  const area = getConsoleAreaRect();
+  const composerTop = visibleComposer()?.getBoundingClientRect().top ?? area.bottom - 76;
+  return fit({ x: area.right - 732, y: area.top + 72, w: 720, h: Math.min(560, composerTop - 84) });
 }
 function initialRect(): Rect {
   try {
@@ -122,7 +127,11 @@ export function ResultWindowHost({ language = "en", mobile = false }: { readonly
     };
   }, [mobile, open]);
   // 목표가 지워져도 명시적 닫기 전까지 창 틀은 남고, 오래된 증거를 다시 보여 주지는 않는다.
-  return opened ? createPortal(<ResultWindow opened={opened} objective={objective} language={language} mobile={mobile} />, document.body) : null;
+  return (
+    <PopupPortal open={opened !== null} mode={mobile ? "modal" : "passive"} blocking={mobile} interactive={!mobile}>
+      {opened ? <ResultWindow opened={opened} objective={objective} language={language} mobile={mobile} /> : null}
+    </PopupPortal>
+  );
 }
 
 function ResultWindow({ opened, objective, language, mobile }: { readonly opened: Selection; readonly objective: Objective | null; readonly language: ConsoleLocale; readonly mobile: boolean }) {
@@ -204,8 +213,7 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   }, [opened.objectiveId, result?.id, attachment?.id, shared?.path]);
   useEffect(() => {
     const resize = () => setRect((current) => fit(current));
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    return subscribeConsoleAreaResize(resize);
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -257,10 +265,11 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
         let { x, y, w, h } = origin;
         if (!direction) { x += dx; y += dy; }
         else {
-          if (direction.includes("e")) w = clamp(origin.w + dx, MIN_W, window.innerWidth - GAP - origin.x);
-          if (direction.includes("s")) h = clamp(origin.h + dy, MIN_H, window.innerHeight - GAP - origin.y);
-          if (direction.includes("w")) { x = clamp(origin.x + dx, GAP, origin.x + origin.w - MIN_W); w = origin.x + origin.w - x; }
-          if (direction.includes("n")) { y = clamp(origin.y + dy, GAP, origin.y + origin.h - MIN_H); h = origin.y + origin.h - y; }
+          const area = getConsoleAreaRect();
+          if (direction.includes("e")) w = clamp(origin.w + dx, MIN_W, area.right - GAP - origin.x);
+          if (direction.includes("s")) h = clamp(origin.h + dy, MIN_H, area.bottom - GAP - origin.y);
+          if (direction.includes("w")) { x = clamp(origin.x + dx, area.left + GAP, origin.x + origin.w - MIN_W); w = origin.x + origin.w - x; }
+          if (direction.includes("n")) { y = clamp(origin.y + dy, area.top + GAP, origin.y + origin.h - MIN_H); h = origin.y + origin.h - y; }
         }
         latest = fit({ x, y, w, h });
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; setRect(latest); });
@@ -275,7 +284,8 @@ function ResultWindow({ opened, objective, language, mobile }: { readonly opened
   const label = (item: typeof groups[number]) => `${item.n || "—"} · ${item.title}`;
   const narrow = !mobile && rect.w < 520;
   const hasSteps = !attachmentMode && (sharedMode ? sharedOrdered.length > 1 : result !== null && ordered.length > 1);
-  return <div ref={rootRef} className={`objectives-result-window${sharedMode ? " is-shared" : ""}${attachmentMode ? " is-attachment" : ""}${mobile ? " is-mobile" : ""}${narrow ? " is-narrow" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={mobile} aria-label={`${heading} · ${objective?.title ?? ""}`} tabIndex={-1} onPointerDownCapture={() => focusFloatingWindow(RESULT_WINDOW_ID)} style={mobile ? undefined : { left: rect.x, top: rect.y, width: rect.w, height: rect.h, zIndex }}>
+  const fixedOrigin = getFixedOrigin(rootRef.current ?? getConsoleAreaPopupRoot());
+  return <div ref={rootRef} className={`objectives-result-window${sharedMode ? " is-shared" : ""}${attachmentMode ? " is-attachment" : ""}${mobile ? " is-mobile" : ""}${narrow ? " is-narrow" : ""}${dragging ? " is-dragging" : ""}`} role="dialog" aria-modal={mobile} aria-label={`${heading} · ${objective?.title ?? ""}`} tabIndex={-1} onPointerDownCapture={() => focusFloatingWindow(RESULT_WINDOW_ID)} style={mobile ? undefined : { left: rect.x - fixedOrigin.x, top: rect.y - fixedOrigin.y, width: rect.w, height: rect.h, zIndex }}>
     <header className="objectives-rw-head" onPointerDown={(event) => start(event)}>
       <span className="objectives-rw-titles"><span className="objectives-rw-heading">{heading}</span>
       <span className="objectives-rw-objective" title={objective?.title}>{objective?.title}</span></span>

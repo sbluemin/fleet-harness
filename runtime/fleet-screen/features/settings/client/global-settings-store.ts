@@ -1,9 +1,15 @@
-import { useSyncExternalStore } from "react";
-import { fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
 
 import { fetchGlobalSettingsState, updateGlobalSettings } from "./global-settings-api.js";
 import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client/src/integration/shortcut-bindings.js";
+import { getState as getConsoleState, setActiveTheme, subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { getTransitionalServer, hasTransitionalStorage } from "../../../core/client/src/runtime/transitional/index.js";
+
+export const GLOBAL_SETTINGS_RETAIN_KEY = "settings:global";
 
 /** 저장된 글꼴 설정을 문서에 반영한다 — 설정 스토어가 서버 값을 확정·되돌릴 때마다 호출된다. */
 function applyFontSettingsToDocument(fonts: ConsoleFontSettings): void {
@@ -17,9 +23,41 @@ function applyFontSettingsToDocument(fonts: ConsoleFontSettings): void {
   document.documentElement.setAttribute("data-ui-font", fonts.ui.font.source);
 }
 
+function applyThemeToActiveDocument(theme: GlobalSettingsState["theme"]): void {
+  if (hasTransitionalStorage()) {
+    try {
+      const docTheme = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : theme;
+      if (getConsoleState().activeTheme !== theme || docTheme !== theme) {
+        setActiveTheme(theme);
+      }
+      return;
+    } catch {
+      /* partial mock of integration/store in isolated tests */
+    }
+  }
+  if (typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") !== theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+  }
+}
+
+function applyDocumentSettings(state: GlobalSettingsState | null): void {
+  const targetShortcuts = state ? state.shortcuts : {};
+  if (targetShortcuts !== getShortcutOverrides()) {
+    setShortcutOverrides(targetShortcuts);
+  }
+  if (state?.fonts) {
+    applyFontSettingsToDocument(state.fonts);
+  } else if (state === null) {
+    applyFontSettingsToDocument(DEFAULT_FONTS);
+  }
+  if (state?.theme) {
+    applyThemeToActiveDocument(state.theme);
+  }
+}
+
 export type GlobalSettingsField = keyof GlobalSettingsState;
 
-interface GlobalSettingsStoreState {
+export interface GlobalSettingsStoreState {
   readonly loadStatus: "pending" | "ready" | "failed";
   readonly loading: boolean;
   readonly state: GlobalSettingsState | null;
@@ -30,128 +68,249 @@ interface GlobalSettingsStoreState {
 
 type Listener = () => void;
 
-const listeners = new Set<Listener>();
-/**
- * 저장이 진행 중인 필드들. 예전에는 이 자리가 단일 값이어서 어떤 필드든 저장 중이면 무관한
- * 필드의 저장까지 거부됐고, 거부된 쪽은 아무 말 없이 사라졌다 — 연달아 저장되는 설정 중
- * 뒤엣것이 조용히 유실되는 경로다.
- */
-const savingFields = new Set<GlobalSettingsField>();
-/**
- * 아직 해소되지 않은 필드별 저장 실패. 필드마다 따로 들고 있어야, 겹쳐 나간 다른 필드의
- * 성공이 남의 실패 메시지를 지우고 그 되돌림을 다시 무음으로 만드는 일이 없다.
- */
-const failedFields = new Map<GlobalSettingsField, string>();
-let snapshot: GlobalSettingsStoreState = {
-  loadStatus: "pending",
-  loading: false,
-  state: null,
-  savingFields: new Set(),
-  error: null,
-};
-let loadGeneration = 0;
+interface GlobalSettingsBucket {
+  /**
+   * 저장이 진행 중인 필드들. 예전에는 이 자리가 단일 값이어서 어떤 필드든 저장 중이면 무관한
+   * 필드의 저장까지 거부됐고, 거부된 쪽은 아무 말 없이 사라졌다 — 연달아 저장되는 설정 중
+   * 뒤엣것이 조용히 유실되는 경로다.
+   */
+  readonly savingFields: Set<GlobalSettingsField>;
+  /**
+   * 아직 해소되지 않은 필드별 저장 실패. 필드마다 따로 들고 있어야, 겹쳐 나간 다른 필드의
+   * 성공이 남의 실패 메시지를 지우고 그 되돌림을 다시 무음으로 만드는 일이 없다.
+   */
+  readonly failedFields: Map<GlobalSettingsField, string>;
+  snapshot: GlobalSettingsStoreState;
+  loadGeneration: number;
+  readonly listeners: Set<Listener>;
+  disposed: boolean;
+}
+
+function createInitialSnapshot(): GlobalSettingsStoreState {
+  return {
+    loadStatus: "pending",
+    loading: false,
+    state: null,
+    savingFields: new Set(),
+    error: null,
+  };
+}
+
+function createGlobalSettingsBucket(): GlobalSettingsBucket {
+  return {
+    savingFields: new Set(),
+    failedFields: new Map(),
+    snapshot: createInitialSnapshot(),
+    loadGeneration: 0,
+    listeners: new Set(),
+    disposed: false,
+  };
+}
+
+function disposeGlobalSettingsBucket(bucket: GlobalSettingsBucket): void {
+  bucket.disposed = true;
+  bucket.loadGeneration += 1;
+  bucket.savingFields.clear();
+  bucket.failedFields.clear();
+  bucket.snapshot = createInitialSnapshot();
+  bucket.listeners.clear();
+}
+
+const activeListeners = new Set<Listener>();
+const unboundBucket = createGlobalSettingsBucket();
+let lastSyncedServer: ServerStore | null | undefined = undefined;
+let consoleWatcherInstalled = false;
+
+function ensureConsoleSwitchWatcher(): void {
+  if (consoleWatcherInstalled) return;
+  consoleWatcherInstalled = true;
+  try {
+    subscribeConsoleStore(() => {
+      const active = getTransitionalServer();
+      if (active !== lastSyncedServer) {
+        notifyGlobalSettingsActiveServerChanged();
+      }
+    });
+  } catch {
+    /* partial mock of integration/store in isolated tests */
+  }
+}
+
+function resolveBucket(target?: ServerStore | null): { readonly bucket: GlobalSettingsBucket; readonly server: ServerStore | null } {
+  ensureConsoleSwitchWatcher();
+  const server = target === undefined ? getTransitionalServer() : target;
+  if (!server) return { bucket: unboundBucket, server: null };
+  const bucket = server.retain(
+    GLOBAL_SETTINGS_RETAIN_KEY,
+    createGlobalSettingsBucket,
+    disposeGlobalSettingsBucket,
+  );
+  return { bucket, server };
+}
+
+/** 활성 서버 전환 시 새 서버의 전역 설정(글꼴·단축키·테마)을 문서에 즉시 반영하고 구독자를 깨운다. */
+export function notifyGlobalSettingsActiveServerChanged(): void {
+  const active = getTransitionalServer();
+  lastSyncedServer = active;
+  const { bucket } = resolveBucket(active);
+  applyDocumentSettings(bucket.snapshot.state);
+  for (const listener of [...activeListeners]) listener();
+}
 
 export function useGlobalSettingsStore(): GlobalSettingsStoreState {
-  return useSyncExternalStore(subscribe, getGlobalSettingsStoreState, getGlobalSettingsStoreState);
+  const contextServer = useOptionalActiveServerStore();
+  useEffect(() => {
+    const active = contextServer ?? getTransitionalServer();
+    if (active !== lastSyncedServer) {
+      notifyGlobalSettingsActiveServerChanged();
+    }
+  }, [contextServer]);
+  const subscribeActive = useCallback(
+    (listener: Listener) => {
+      ensureConsoleSwitchWatcher();
+      activeListeners.add(listener);
+      const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
+      bucket?.listeners.add(listener);
+      return () => {
+        activeListeners.delete(listener);
+        bucket?.listeners.delete(listener);
+      };
+    },
+    [contextServer],
+  );
+  const getSnapshot = useCallback(
+    () => resolveBucket(contextServer ?? undefined).bucket.snapshot,
+    [contextServer],
+  );
+  return useSyncExternalStore(subscribeActive, getSnapshot, getSnapshot);
 }
 
-export function getGlobalSettingsStoreState(): GlobalSettingsStoreState {
-  return snapshot;
+export function getGlobalSettingsStoreState(server?: ServerStore | null): GlobalSettingsStoreState {
+  return resolveBucket(server).bucket.snapshot;
 }
 
-export function hydrateGlobalSettings(state: GlobalSettingsState): void {
-  loadGeneration += 1;
+export function hydrateGlobalSettings(state: GlobalSettingsState, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  if (bucket.disposed) return;
+  bucket.loadGeneration += 1;
   // 서버가 권위 있는 상태를 다시 준 순간, 그 전의 저장 실패는 더 이상 화면이 말할 사실이
   // 아니다. 여기서 거두지 않으면 다음에 성공하는 저장이 이미 사라진 경고를 되살린다.
-  failedFields.clear();
-  setSnapshot({ loadStatus: "ready", loading: false, state, error: null });
+  bucket.failedFields.clear();
+  setBucketSnapshot(bucket, server, { loadStatus: "ready", loading: false, state, error: null });
 }
 
-export function failGlobalSettingsLoad(error: unknown): void {
+export function failGlobalSettingsLoad(error: unknown, targetServer?: ServerStore | null): void {
+  const { bucket, server } = resolveBucket(targetServer);
+  if (bucket.disposed) return;
   // 마지막으로 성공한 상태는 지우지 않는다. 일시적인 읽기 실패가 콘솔을 설정 없는 상태로
   // 떨어뜨리면 사용자에게 남는 선택지는 리로드뿐이다.
-  setSnapshot({ loadStatus: "failed", loading: false, error: toErrorMessage(error) });
+  setBucketSnapshot(bucket, server, { loadStatus: "failed", loading: false, error: toErrorMessage(error) });
 }
 
 /** 이 필드가 지금 저장 중인지. 무관한 필드의 저장을 기다리지 않으려는 호출자를 위한 것이다. */
 export function isSavingGlobalSettingsField(field: GlobalSettingsField): boolean {
-  return savingFields.has(field);
+  return resolveBucket().bucket.savingFields.has(field);
 }
 
 export function subscribe(listener: Listener): () => void {
-  listeners.add(listener);
+  ensureConsoleSwitchWatcher();
+  activeListeners.add(listener);
   return () => {
-    listeners.delete(listener);
+    activeListeners.delete(listener);
   };
 }
 
 export async function loadGlobalSettings(signal?: AbortSignal): Promise<void> {
+  const { bucket, server } = resolveBucket();
   // 저장 중인 값은 GET보다 최신이다. 저장 전 출발한 읽기도 세대로 걸러낸다.
-  if (signal?.aborted || savingFields.size > 0) return;
-  const generation = ++loadGeneration;
-  setSnapshot({ loading: true });
+  if (bucket.disposed || signal?.aborted || bucket.savingFields.size > 0) return;
+  const generation = ++bucket.loadGeneration;
+  setBucketSnapshot(bucket, server, { loading: true });
   try {
     const state = await fetchGlobalSettingsState(signal);
-    if (signal?.aborted || generation !== loadGeneration) return;
-    failedFields.clear();
-    setSnapshot({ loadStatus: "ready", state, error: null });
+    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration) return;
+    bucket.failedFields.clear();
+    setBucketSnapshot(bucket, server, { loadStatus: "ready", state, error: null });
   } catch (error) {
-    if (signal?.aborted || generation !== loadGeneration) return;
-    setSnapshot({ loadStatus: "failed", error: toErrorMessage(error) });
+    if (bucket.disposed || signal?.aborted || generation !== bucket.loadGeneration || isConnectionSwitchedError(error)) return;
+    setBucketSnapshot(bucket, server, { loadStatus: "failed", error: toErrorMessage(error) });
   } finally {
-    if (generation === loadGeneration) setSnapshot({ loading: false });
+    if (!bucket.disposed && generation === bucket.loadGeneration) setBucketSnapshot(bucket, server, { loading: false });
   }
 }
 
 export async function setGlobalSettingsField<Field extends GlobalSettingsField>(field: Field, value: GlobalSettingsState[Field]): Promise<boolean> {
+  const { bucket, server } = resolveBucket();
   // 같은 필드에 대한 겹친 저장만 막는다. 다른 필드는 서로를 기다릴 이유가 없고, 기다리게 하면
   // 그 사이 눌린 설정이 아무 말 없이 버려진다.
-  if (savingFields.has(field)) return false;
-  loadGeneration += 1;
-  const previousValue = snapshot.state ? snapshot.state[field] : undefined;
-  const optimisticState = snapshot.state ? { ...snapshot.state, [field]: value } as GlobalSettingsState : null;
-  savingFields.add(field);
+  if (bucket.disposed || bucket.savingFields.has(field)) return false;
+  bucket.loadGeneration += 1;
+  const previousValue = bucket.snapshot.state ? bucket.snapshot.state[field] : undefined;
+  const optimisticState = bucket.snapshot.state ? { ...bucket.snapshot.state, [field]: value } as GlobalSettingsState : null;
+  bucket.savingFields.add(field);
   // 이 필드를 다시 시도하는 것이므로 이 필드의 지난 실패만 거둔다.
-  failedFields.delete(field);
-  setSnapshot({ state: optimisticState, loading: false, error: currentError() });
+  bucket.failedFields.delete(field);
+  setBucketSnapshot(bucket, server, { state: optimisticState, loading: false, error: currentError(bucket) });
   try {
     const result = await updateGlobalSettings({ [field]: value });
-    savingFields.delete(field);
+    if (bucket.disposed) return false;
+    bucket.savingFields.delete(field);
     // 서버 응답을 통째로 덮으면 그 사이 낙관적으로 반영된 다른 필드가 되감긴다. 이 요청이
     // 실제로 바꾼 필드만 서버 값으로 확정하고 나머지는 현재 스냅샷을 남긴다.
-    const merged = snapshot.state
-      ? { ...snapshot.state, [field]: result.state[field] } as GlobalSettingsState
+    const merged = bucket.snapshot.state
+      ? { ...bucket.snapshot.state, [field]: result.state[field] } as GlobalSettingsState
       : result.state;
-    failedFields.delete(field);
-    setSnapshot({ state: merged, error: currentError() });
+    bucket.failedFields.delete(field);
+    setBucketSnapshot(bucket, server, { state: merged, error: currentError(bucket) });
     return true;
   } catch (error) {
-    savingFields.delete(field);
+    if (bucket.disposed) return false;
+    bucket.savingFields.delete(field);
     // 이 필드만 되돌린다. 스냅샷 전체를 되돌리면 그동안 성공한 다른 필드의 저장까지 사라진다.
-    const reverted = snapshot.state && previousValue !== undefined
-      ? { ...snapshot.state, [field]: previousValue } as GlobalSettingsState
-      : snapshot.state;
-    failedFields.set(field, toErrorMessage(error));
-    setSnapshot({ state: reverted, error: currentError() });
+    const reverted = bucket.snapshot.state && previousValue !== undefined
+      ? { ...bucket.snapshot.state, [field]: previousValue } as GlobalSettingsState
+      : bucket.snapshot.state;
+    if (!isConnectionSwitchedError(error)) {
+      bucket.failedFields.set(field, toErrorMessage(error));
+    }
+    setBucketSnapshot(bucket, server, { state: reverted, error: currentError(bucket) });
     return false;
   }
 }
 
 /** 해소되지 않은 실패 중 가장 최근 것. 하나도 없으면 null이라 화면이 조용해진다. */
-function currentError(): string | null {
+function currentError(bucket: GlobalSettingsBucket): string | null {
   let latest: string | null = null;
-  for (const message of failedFields.values()) latest = message;
+  for (const message of bucket.failedFields.values()) latest = message;
   return latest;
 }
 
-function setSnapshot(patch: Partial<GlobalSettingsStoreState>): void {
-  snapshot = { ...snapshot, ...patch, savingFields: new Set(savingFields) };
-  // 단축키 등록부는 이 스토어의 상태를 그대로 따른다 — 부트스트랩뿐 아니라 설정 페인의 재요청,
-  // 낙관 반영, 저장 실패의 되돌림까지. 여기서 맞추지 않으면 부팅 때 읽기가 실패한 세션은 나중에
-  // 설정을 열어 서버 값을 받아도 기본 조합으로 발화한다.
-  if (patch.state && patch.state.shortcuts !== getShortcutOverrides()) setShortcutOverrides(patch.state.shortcuts);
-  if (patch.state?.fonts) applyFontSettingsToDocument(patch.state.fonts);
-  for (const listener of listeners) listener();
+function setBucketSnapshot(
+  bucket: GlobalSettingsBucket,
+  server: ServerStore | null,
+  patch: Partial<GlobalSettingsStoreState>,
+): void {
+  if (bucket.disposed) return;
+  bucket.snapshot = { ...bucket.snapshot, ...patch, savingFields: new Set(bucket.savingFields) };
+  const isActive = server === getTransitionalServer();
+  if (isActive) {
+    lastSyncedServer = server;
+    // 단축키·글꼴·테마는 활성 서버의 설정일 때만 문서에 반영한다 — 비활성 서버의 늦은 저장이
+    // 지금 보고 있는 서버의 문서 모양과 단축키를 덮지 않게 막는다.
+    if (patch.state) {
+      applyDocumentSettings(patch.state);
+    }
+  }
+  const notified = new Set<Listener>();
+  for (const listener of [...bucket.listeners]) {
+    notified.add(listener);
+    listener();
+  }
+  if (isActive) {
+    for (const listener of [...activeListeners]) {
+      if (!notified.has(listener)) listener();
+    }
+  }
 }
 
 function toErrorMessage(error: unknown): string {

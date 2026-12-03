@@ -31,6 +31,8 @@ export interface ConsoleGlobalShortcutDependencies {
   readonly toggleRailSurface: (entryId: string) => boolean;
   readonly canUndoLastClose?: () => boolean;
   readonly undoLastClose?: () => void;
+  /** 멈춤 오버레이 등이 작업 영역을 덮은 동안 전역 단축키 발화를 일괄 차단한다. */
+  readonly isBlocked?: () => boolean;
 }
 
 // 검색 팔레트는 스스로 aria-modal이다. 그 가드를 그대로 적용하면 토글이
@@ -45,6 +47,7 @@ function isForeignBlockingDialogOpen(documentFor: Document, ownSelector: string)
 // commands and checks the shared modal boundary before any command can run.
 export function installConsoleGlobalShortcuts(dependencies: ConsoleGlobalShortcutDependencies, windowFor: Window = window): () => void {
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (dependencies.isBlocked?.()) return;
     if (isKeyboardShortcutsModalOpen()) return;
     // 설정 카드가 조합을 기록하는 동안은 어떤 명령도 발화하지 않는다 — 기록기가 그 키를 받는다.
     if (isShortcutRecording(windowFor.document)) return;

@@ -131,39 +131,74 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
 
     let origin = parsed.origin
     let candidate = parsed.withoutCredential(LoopbackIdentity(host: gateway.host, port: gateway.port))
-    var notifyChanged = false
-
-    let result: AddResult = originJoinQueue(for: origin).sync {
-      let snapPair = try? gateway.cookieStore.snapshotWithGeneration(origin, parsed.port)
-      let outcome = gateway.remote.joinForGateway(candidate, token: parsed.token, deviceName: deviceNameProvider())
-
-      switch outcome {
-      case .ok:
-        guard let record = gateway.targetStore.upsertRecord(candidate) else {
-          if let (snap, snapGen) = snapPair {
-            _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
-          }
-          return .failed(reason: "remote_target_persist_failed", retryAfterSeconds: nil)
-        }
-        gateway.clearUnpaired(id: record.id)
-        notifyChanged = true
-        return .ok(id: record.id)
-
-      case .failed(let reason, let retryAfterSeconds, _, _):
-        // 규격 5절 3항·5.1절 쿠키 세대: 실패한 추가의 쿠키 되돌리기도 스냅샷 때의 세대가 지금과 같을 때만 수행한다.
-        if let (snap, snapGen) = snapPair {
-          _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
-        }
-        let normalized = ServersBridge.normalizeAddReason(reason)
-        let retry = (normalized == "too_many_attempts" || normalized == "busy") ? retryAfterSeconds : nil
-        return .failed(reason: normalized, retryAfterSeconds: retry)
-      }
+    let (result, notifyChanged) = originJoinQueue(for: origin).sync {
+      performAddAccessLinkLocked(parsed: parsed, candidate: candidate, gateway: gateway)
     }
-
     if notifyChanged {
       gateway.onServersChanged?()
     }
     return result
+  }
+
+  /// HTTP `POST /app/v1/servers` 전용 비동기 추가: 호출 큐(localControlQueue)를 막지 않고
+  /// 해당 출처의 전용 직렬 큐(`originJoinQueue`)에서 join·저장·되돌리기를 수행한다.
+  private func addAccessLinkAsync(_ rawLink: String, completion: @escaping (AddResult) -> Void) {
+    guard let gateway else {
+      completion(.failed(reason: "unreachable", retryAfterSeconds: nil))
+      return
+    }
+    let parsed: AccessTarget
+    do {
+      parsed = try AccessLink.parse(rawLink)
+    } catch {
+      completion(.failed(reason: "pairing_target_invalid", retryAfterSeconds: nil))
+      return
+    }
+
+    let origin = parsed.origin
+    let candidate = parsed.withoutCredential(LoopbackIdentity(host: gateway.host, port: gateway.port))
+    originJoinQueue(for: origin).async { [weak self, weak gateway] in
+      guard let self, let gateway else {
+        completion(.failed(reason: "unreachable", retryAfterSeconds: nil))
+        return
+      }
+      let (result, notifyChanged) = self.performAddAccessLinkLocked(parsed: parsed, candidate: candidate, gateway: gateway)
+      if notifyChanged {
+        gateway.onServersChanged?()
+      }
+      completion(result)
+    }
+  }
+
+  private func performAddAccessLinkLocked(
+    parsed: AccessTarget,
+    candidate: PersistedTarget,
+    gateway: AppGateway
+  ) -> (AddResult, Bool) {
+    let origin = parsed.origin
+    let snapPair = try? gateway.cookieStore.snapshotWithGeneration(origin, parsed.port)
+    let outcome = gateway.remote.joinForGateway(candidate, token: parsed.token, deviceName: deviceNameProvider())
+
+    switch outcome {
+    case .ok:
+      guard let record = gateway.targetStore.upsertRecord(candidate) else {
+        if let (snap, snapGen) = snapPair {
+          _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
+        }
+        return (.failed(reason: "remote_target_persist_failed", retryAfterSeconds: nil), false)
+      }
+      gateway.clearUnpaired(id: record.id)
+      return (.ok(id: record.id), true)
+
+    case .failed(let reason, let retryAfterSeconds, _, _):
+      // 규격 5절 3항·5.1절 쿠키 세대: 실패한 추가의 쿠키 되돌리기도 스냅샷 때의 세대가 지금과 같을 때만 수행한다.
+      if let (snap, snapGen) = snapPair {
+        _ = try? gateway.cookieStore.restoreIfCurrent(origin, parsed.port, snap, expectedGeneration: snapGen)
+      }
+      let normalized = ServersBridge.normalizeAddReason(reason)
+      let retry = (normalized == "too_many_attempts" || normalized == "busy") ? retryAfterSeconds : nil
+      return (.failed(reason: normalized, retryAfterSeconds: retry), false)
+    }
   }
 
   // MARK: - QR Scan completion (네이티브/RN 스캐너 -> 셸)
@@ -190,17 +225,18 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       completion(HttpWire.plainResponse(status: 400, reason: "Bad Request", text: "Bad Request\n"), 400)
       return
     }
-    let result = addAccessLink(link)
-    let responseObj: [String: Any]
-    switch result {
-    case .ok(let id):
-      responseObj = ["ok": true, "id": id]
-    case .failed(let reason, let retryAfter):
-      var map: [String: Any] = ["ok": false, "reason": reason]
-      if let retryAfter { map["retryAfterSeconds"] = retryAfter }
-      responseObj = map
+    addAccessLinkAsync(link) { result in
+      let responseObj: [String: Any]
+      switch result {
+      case .ok(let id):
+        responseObj = ["ok": true, "id": id]
+      case .failed(let reason, let retryAfter):
+        var map: [String: Any] = ["ok": false, "reason": reason]
+        if let retryAfter { map["retryAfterSeconds"] = retryAfter }
+        responseObj = map
+      }
+      completion(Self.json200(responseObj), 200)
     }
-    completion(Self.json200(responseObj), 200)
   }
 
   func handleDeleteServer(id: String, completion: @escaping (Data, Int) -> Void) {
@@ -312,26 +348,47 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
     inFlightAttach[flightKey] = [completion]
     attachLock.unlock()
 
-    // 같은 원격 출처로 가는 join(add·attach·reopen)과 잊기(delete)를 직렬 큐에서 한 번에 하나씩 실행한다.
+    // 같은 원격 출처로 가는 join(add·attach·reopen)과 잊기(delete)를 전용 직렬 큐에서 비동기로 한 번에 하나씩 실행한다.
     let origin = record.target.origin
     let cancelToken = RemoteConnection.JoinCancellation()
     let cancelKey = UUID()
     let registered = registerAttachCancel(id: id, tokenId: cancelKey, cancel: cancelToken)
-    defer { unregisterAttachCancel(id: id, tokenId: cancelKey) }
 
-    var notifyChanged = false
-    let (responseData, status): (Data, Int) = originJoinQueue(for: origin).sync {
-      guard registered, let currentRecord = gateway.targetStore.find(id: id), !isDeleting(id) else {
-        return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+    originJoinQueue(for: origin).async { [weak self, weak gateway] in
+      defer { self?.unregisterAttachCancel(id: id, tokenId: cancelKey) }
+
+      let finishFlight: (Data, Int) -> Void = { responseData, status in
+        let waiters: [(Data, Int) -> Void]
+        if let self {
+          self.attachLock.lock()
+          waiters = self.inFlightAttach.removeValue(forKey: flightKey) ?? []
+          self.attachLock.unlock()
+        } else {
+          waiters = [completion]
+        }
+        for waiter in waiters {
+          waiter(responseData, status)
+        }
+      }
+
+      guard let self, let gateway else {
+        finishFlight(HttpWire.plainResponse(status: 503, reason: "Service Unavailable", text: "Unavailable\n"), 503)
+        return
+      }
+      guard registered, let currentRecord = gateway.targetStore.find(id: id), !self.isDeleting(id) else {
+        finishFlight(HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+        return
       }
       if !allowClosed && currentRecord.closed {
-        return (Self.json200(["ok": false, "reason": "closed"]), 200)
+        finishFlight(Self.json200(["ok": false, "reason": "closed"]), 200)
+        return
       }
 
+      var notifyChanged = false
       let outcome = gateway.remote.joinForGateway(
         currentRecord.target,
         token: nil,
-        deviceName: deviceNameProvider(),
+        deviceName: self.deviceNameProvider(),
         cancellation: cancelToken
       )
       let payload: [String: Any]
@@ -339,8 +396,9 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
       case .ok(let access):
         // 규격 5.1절 5번 (가): join이 끝났을 때 대상이 이미 잊혀 있으면 성공으로 답하지 않고(404 unknown_server)
         // 없는 기록에 closed를 쓰거나 지우지 않는다.
-        guard let latestRecord = gateway.targetStore.find(id: id), !isDeleting(id) else {
-          return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+        guard let latestRecord = gateway.targetStore.find(id: id), !self.isDeleting(id) else {
+          finishFlight(HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+          return
         }
         // 규격 5.1절: reopen은 join이 2xx로 성공했을 때만 closed 표시를 지우는 저장을 끝낸 뒤 성공을 돌려준다.
         if allowClosed {
@@ -361,8 +419,9 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
         }
       case .failed(let reason, let retryAfter, let unpaired, let serverReason):
         // 대상이 이미 잊혀 있으면 없는 기록에 closed/unpaired를 쓰지 않고 404 unknown_server로 답한다.
-        guard gateway.targetStore.find(id: id) != nil, !isDeleting(id) else {
-          return (HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+        guard gateway.targetStore.find(id: id) != nil, !self.isDeleting(id) else {
+          finishFlight(HttpWire.gatewayError(status: 404, reason: "Not Found", code: "unknown_server"), 404)
+          return
         }
         // join이 실패하면 reopen이라도 closed 표시는 지우지 않고 그대로 둔다.
         if serverReason != nil {
@@ -375,18 +434,11 @@ public final class AppControlHandler: AppControlServing, @unchecked Sendable {
         if let serverReason { map["serverReason"] = serverReason }
         payload = map
       }
-      return (Self.json200(payload), 200)
-    }
 
-    if notifyChanged {
-      gateway.onServersChanged?()
-    }
-
-    attachLock.lock()
-    let waiters = inFlightAttach.removeValue(forKey: flightKey) ?? []
-    attachLock.unlock()
-    for waiter in waiters {
-      waiter(responseData, status)
+      if notifyChanged {
+        gateway.onServersChanged?()
+      }
+      finishFlight(Self.json200(payload), 200)
     }
   }
 

@@ -6,8 +6,11 @@ import type { ObjectiveClusterSource } from "../../../../objectives/shared/objec
 import { getState, ownObjectiveRuntime, subscribe as subscribeConsole } from "../../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
+import { isServerBootAuthorized } from "../../../../../core/client/src/runtime/server-boot.js";
+import { useOptionalActiveServerStore } from "../../../../../core/client/src/runtime/screen-context.js";
 import { isConnectionSwitchedError } from "../../../../../core/client/src/runtime/server-store.js";
-import { serverRequest } from "../../../../../core/client/src/runtime/transitional/index.js";
+import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
+import { serverRequest, subscribeTransitionalServer } from "../../../../../core/client/src/runtime/transitional/index.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
 import { createChatSocketSession } from "./chat-store.js";
@@ -69,17 +72,152 @@ export function showsMobileGroupConversation(objectiveId: string): boolean {
 
 /**
  * `history`는 휴면 참여자의 저장된 지난 대화를 한 번 읽은 상태다(읽기 전용 투영, 재개 없음). live 소켓이 서면
- * 그 스냅숏이 통째로 갈아 끼운다.
+ * 그 스냅숏이 통째로 갈아 끼운다. `trimmed`는 비활성 유예 만료로 꼬리만 남긴 상태이며 재진입 시 전체 원장을 다시 채운다.
  */
-type Held = { root: string; generation: string | undefined; journal: ConversationJournal; staging: ConversationJournal; loading: boolean; available: boolean; socket?: ReturnType<typeof createChatSocketSession>; history: "idle" | "loading" | "done" | "failed"; historyAbort?: AbortController };
+type Held = {
+  root: string;
+  generation: string | undefined;
+  journal: ConversationJournal;
+  staging: ConversationJournal;
+  loading: boolean;
+  available: boolean;
+  trimmed?: boolean;
+  socket?: ReturnType<typeof createChatSocketSession>;
+  history: "idle" | "loading" | "done" | "failed";
+  historyAbort?: AbortController;
+};
 const held = new Map<string, Held>();
 /**
- * 그룹 화면이 실제로 본 루트들. 휴면 참여자의 지난 대화도, 살아 있는 참여자의 소켓도 이 루트의 몫만 연다 —
- * 기동 직후 채팅이 살아 있는 Objective 전부에 티켓·소켓·저널 재생을 한꺼번에 걸지 않는다.
+ * 그룹 화면이 실제로 본 활성 루트들. 구독이 모두 내려가 유예가 지나면 수요에서 빼 소켓을 닫고 원장 꼬리만 남긴다 —
+ * 기동 직후 채팅이 살아 있는 Objective 전부에 소켓·저널 재생을 한꺼번에 걸거나, 떠난 대화의 소켓을 영구 고정하지 않는다.
  */
 const demanded = new Set<string>();
+const activeSubscribers = new Map<string, number>();
+const idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const leaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** 화면이 잠시 언마운트됐다 돌아올 때 재연결 깜빡임을 막는 비활성 소켓 유지 유예(ms). */
+export const INACTIVE_GROUP_SOCKET_GRACE_MS = 2_500;
+/** 훅 없이 명령형으로 요청(`demandGroupTimeline`)했을 때의 최대 임대 시간(ms). */
+const DEMAND_LEASE_MS = 3_000;
+/** 비활성 루트에서 사이드바 미리보기와 재진입 첫 프레임(빈 화면 0)용으로 남길 참여자별 꼬리 엔트리 상한. */
+const INACTIVE_TAIL_ENTRIES = 24;
+
 let resync: (() => void) | null = null;
 const HISTORY_PATH = (objectiveId: string) => `/api/v1/agent/sessions/${encodeURIComponent(objectiveId)}/chat-history`;
+
+function clearRootTimers(rootId: string): void {
+  const idle = idleTimers.get(rootId);
+  if (idle !== undefined) { clearTimeout(idle); idleTimers.delete(rootId); }
+  const lease = leaseTimers.get(rootId);
+  if (lease !== undefined) { clearTimeout(lease); leaseTimers.delete(rootId); }
+}
+
+function clearAllTimers(): void {
+  for (const timer of idleTimers.values()) clearTimeout(timer);
+  idleTimers.clear();
+  for (const timer of leaseTimers.values()) clearTimeout(timer);
+  leaseTimers.clear();
+}
+
+function trimInactiveJournal(journal: ConversationJournal): ConversationJournal {
+  if (journal.entries.length <= INACTIVE_TAIL_ENTRIES && journal.queue.length === 0 && journal.queueSeen.size === 0) {
+    return journal;
+  }
+  const entries = journal.entries.length > INACTIVE_TAIL_ENTRIES
+    ? journal.entries.slice(-INACTIVE_TAIL_ENTRIES)
+    : journal.entries;
+  return {
+    ...journal,
+    entries,
+    draftId: null,
+    queue: [],
+    queueSeen: new Map(),
+  };
+}
+
+function expireInactiveRoot(rootId: string): void {
+  clearRootTimers(rootId);
+  if ((activeSubscribers.get(rootId) ?? 0) > 0) return;
+  demanded.delete(rootId);
+  let changed = false;
+  for (const record of held.values()) {
+    if (record.root !== rootId) continue;
+    if (record.socket) {
+      record.socket.dispose();
+      record.socket = undefined;
+      changed = true;
+    }
+    if (record.available) { record.available = false; changed = true; }
+    stopHistory(record);
+    if (record.loading) { record.loading = false; changed = true; }
+    if (record.staging !== EMPTY_CONVERSATION_JOURNAL) {
+      record.staging = EMPTY_CONVERSATION_JOURNAL;
+      changed = true;
+    }
+    const trimmed = trimInactiveJournal(record.journal);
+    if (trimmed !== record.journal) {
+      record.journal = trimmed;
+      record.trimmed = true;
+      if (record.history === "done") record.history = "idle";
+      changed = true;
+    }
+  }
+  if (changed) notify();
+}
+
+function acquireGroupTimelineRoot(rootId: string): void {
+  clearRootTimers(rootId);
+  activeSubscribers.set(rootId, (activeSubscribers.get(rootId) ?? 0) + 1);
+  if (!demanded.has(rootId)) {
+    demanded.add(rootId);
+    resync?.();
+  }
+}
+
+function releaseGroupTimelineRoot(rootId: string): void {
+  const count = (activeSubscribers.get(rootId) ?? 0) - 1;
+  if (count > 0) {
+    activeSubscribers.set(rootId, count);
+    return;
+  }
+  activeSubscribers.delete(rootId);
+  if (!demanded.has(rootId) || leaseTimers.has(rootId)) return;
+  const existing = idleTimers.get(rootId);
+  if (existing !== undefined) clearTimeout(existing);
+  idleTimers.set(rootId, setTimeout(() => expireInactiveRoot(rootId), INACTIVE_GROUP_SOCKET_GRACE_MS));
+}
+
+/**
+ * 활성 서버 전환 시 `(다)` 미분리 스토어의 이전 서버 소켓·이력·수요를 동기적으로 비운다.
+ * 마운트된 React 훅(`activeSubscribers`)의 참조 수는 유지해 전환 완료 뒤 새 활성 서버(또는 복귀 서버)에서
+ * `subscribeTransitionalServer`가 현재 보이는 루트를 다시 demand할 수 있게 한다.
+ */
+function resetGroupTimelineForConnectionSwitch(): void {
+  clearAllTimers();
+  for (const record of held.values()) {
+    record.socket?.dispose();
+    stopHistory(record);
+  }
+  held.clear();
+  demanded.clear();
+  notify();
+}
+
+/** 테스트·전체 정돈용 초기화 — 마운트 구독 참조 수까지 모두 비운다. */
+export function resetGroupTimelineStore(): void {
+  clearAllTimers();
+  for (const record of held.values()) {
+    record.socket?.dispose();
+    stopHistory(record);
+  }
+  held.clear();
+  demanded.clear();
+  activeSubscribers.clear();
+  notify();
+}
+
+registerConnectionSwitchReset("execution:group-timeline", resetGroupTimelineForConnectionSwitch);
 
 /** 서버가 트랜스크립트에서 투영한 지난 대화. 응답 줄은 소켓 저널과 같은 모양이라 같은 해석기를 지난다. */
 async function fetchHistory(objectiveId: string, signal: AbortSignal): Promise<ConversationJournal | null> {
@@ -132,7 +270,7 @@ export function installGroupTimeline(ctx: {
     const runtime = ownObjectiveRuntime();
     for (const [id, record] of held) {
       if (!roots.has(record.root)) { record.socket?.dispose(); stopHistory(record); held.delete(id); continue; }
-      const enabled = enabledFor(record.root);
+      const enabled = enabledFor(record.root) && demanded.has(record.root);
       if (!ids.has(id) || !enabled) stopHistory(record);
       if (!ids.has(id) || !enabled || sessions[id]?.chatActive !== true) {
         record.socket?.dispose(); record.socket = undefined; record.available = false;
@@ -157,8 +295,8 @@ export function installGroupTimeline(ctx: {
       record.root = root;
       const enabled = enabledFor(root);
       // 휴면 참여자: 저장된 트랜스크립트를 한 번 읽는다. ticket·재개·소켓 없이 파일 읽기 라우트만 부른다.
-      // 이 페이지에서 이미 live로 읽은 원장이 있으면 그것을 보존한다.
-      if (enabled && demanded.has(root) && runtime[objectiveRecord.id]?.lifecycle === "dormant" && !record.socket && record.history === "idle" && record.journal.entries.length === 0) {
+      // 이 페이지에서 이미 live로 읽은 온전한 원장이 있으면 보존하고, 비활성 정리로 꼬리만 남은 상태(`trimmed`)면 다시 채운다.
+      if (enabled && demanded.has(root) && runtime[objectiveRecord.id]?.lifecycle === "dormant" && !record.socket && record.history === "idle" && (record.journal.entries.length === 0 || record.trimmed === true)) {
         const pending = record;
         const abort = new AbortController();
         pending.history = "loading"; pending.historyAbort = abort; pending.loading = true;
@@ -170,7 +308,7 @@ export function installGroupTimeline(ctx: {
           if (disposed || abort.signal.aborted || held.get(objectiveRecord.id) !== pending || pending.historyAbort !== abort) return;
           pending.historyAbort = undefined; pending.loading = false;
           if (outcome.kind === "switched") { pending.history = "idle"; notify(); return; }
-          if (outcome.journal) { pending.journal = outcome.journal; pending.history = "done"; } else pending.history = "failed";
+          if (outcome.journal) { pending.journal = outcome.journal; pending.trimmed = false; pending.history = "done"; } else pending.history = "failed";
           notify();
         });
       }
@@ -185,7 +323,7 @@ export function installGroupTimeline(ctx: {
           if (held.get(objectiveRecord.id) !== current) return;
           let changed = false;
           for (const row of events) {
-            if (row.event.kind === "snapshot-end") { current.journal = current.staging; current.loading = false; changed = true; continue; }
+            if (row.event.kind === "snapshot-end") { current.journal = current.staging; current.loading = false; current.trimmed = false; changed = true; continue; }
             const before = current.staging;
             current.staging = reduceConversationJournal(current.staging, row, objectiveRecord.id);
             if (row.event.kind === "replay-start" && row.seq > 1) current.staging = { ...current.staging, truncated: true };
@@ -218,16 +356,27 @@ export function installGroupTimeline(ctx: {
     }
     notify();
   };
-  const cleanups = [subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync)];
+  const offTransitional = subscribeTransitionalServer((store) => {
+    if (disposed || !store || !isServerBootAuthorized(store)) return;
+    for (const [rootId, count] of activeSubscribers) {
+      if (count > 0) demanded.add(rootId);
+    }
+    sync();
+  });
+  const cleanups = [subscribeConsole(sync), subscribeAgent(sync), subscribeGroupClusters(sync), ctx.conversation ? ctx.conversation.subscribe(sync) : ctx.experiments.subscribe(sync), offTransitional];
   resync = sync;
   sync();
   return () => {
     disposed = true;
     for (const off of cleanups) off();
+    clearAllTimers();
     for (const record of held.values()) { record.socket?.dispose(); stopHistory(record); }
     held.clear();
-    // 수요는 화면이 페이지 수명 동안 건 것이다 — 레일 목록 변화로 설치가 다시 돌 때 비우면, 같은 루트를 보는 화면의
-    // effect는 다시 돌지 않아 지난 대화를 다시 청하지 못한다. 다음 설치의 첫 sync가 이 수요를 그대로 이어받는다.
+    // 활성 구독자가 붙어 있는 루트의 수요만 보존한다 — 레일 목록 변화로 설치가 다시 돌아도 같은 루트를 보는 화면은 이어받되,
+    // 구독자가 없는 옛 수요는 남기지 않는다.
+    for (const rootId of [...demanded]) {
+      if ((activeSubscribers.get(rootId) ?? 0) === 0) demanded.delete(rootId);
+    }
     if (resync === sync) resync = null;
     notify();
   };
@@ -260,8 +409,10 @@ function snapshot(rootObjectiveId: string | null, board: ObjectiveClusterConvers
     // 열린 턴은 원장만 안다 — 말이 아직 없는 새 턴도 턴 접기가 지난 턴의 답을 다시 접지 않도록 그대로 싣는다.
     const openTurn = record?.root === rootObjectiveId ? record.journal.turn : null;
     if (openTurn) participants[index] = { ...participant, turn: openTurn };
-    // 휴면 참여자의 지난 대화를 읽었으면 읽을 수 있는 원장이다. 다시 live가 됐는데 소켓이 없으면(터미널 재개) 안내가 다시 선다.
-    const readable = record?.available === true || (record?.history === "done" && runtime[id]?.lifecycle === "dormant");
+    // 휴면 참여자의 지난 대화를 읽었으면 읽을 수 있는 원장이다. 비활성 정리 뒤 라이브 재연결 중인 순간은 불가 안내를 깜빡이지 않는다.
+    const readable = record?.available === true
+      || (record?.loading === true && record?.trimmed === true && Boolean(record?.socket))
+      || (record?.history === "done" && runtime[id]?.lifecycle === "dormant");
     if (!readable) unavailable.push(id);
   }
   // 제거된 구성원의 이미 관측한 말은 부모가 살아 있는 동안 보존한다. 재로드 후 없는 원장은 복원했다고 주장하지 않는다.
@@ -326,44 +477,63 @@ function renameCommodoreSpeakers(snapshot: GroupTimelineSnapshot, alias: string 
   return { ...snapshot, entries, working, preview };
 }
 
-/** 지정한 루트 Objective의 그룹 대화 원장(라이브 소켓·휴면 이력)을 구독 수요에 등록한다. */
+/**
+ * 지정한 루트 Objective의 그룹 대화 원장(라이브 소켓·휴면 이력)을 한시 임대로 수요에 등록한다.
+ * 활성 훅 구독이 이어받지 않으면 임대 만료 후 자동으로 정리돼 소켓이 영구 고정되지 않는다.
+ */
 export function demandGroupTimeline(rootObjectiveId: string): void {
-  if (!rootObjectiveId || demanded.has(rootObjectiveId)) return;
-  demanded.add(rootObjectiveId);
-  resync?.();
+  if (!rootObjectiveId) return;
+  const idle = idleTimers.get(rootObjectiveId);
+  if (idle !== undefined) { clearTimeout(idle); idleTimers.delete(rootObjectiveId); }
+  const prevLease = leaseTimers.get(rootObjectiveId);
+  if (prevLease !== undefined) clearTimeout(prevLease);
+  leaseTimers.set(rootObjectiveId, setTimeout(() => {
+    leaseTimers.delete(rootObjectiveId);
+    if ((activeSubscribers.get(rootObjectiveId) ?? 0) === 0) expireInactiveRoot(rootObjectiveId);
+  }, DEMAND_LEASE_MS));
+  if (!demanded.has(rootObjectiveId)) {
+    demanded.add(rootObjectiveId);
+    resync?.();
+  }
 }
 
 export function useGroupTimeline(rootObjectiveId: string | null): GroupTimelineSnapshot {
   const t = useT();
+  const activeServer = useOptionalActiveServerStore();
   const tick = useSyncExternalStore(subscribe, getRevision, getRevision);
   const state = useConsoleState();
   const clusters = useGroupClusters();
-  // 이 루트를 실제로 보는 화면만 휴면 참여자의 지난 대화를 청한다. 한 번 청한 루트는 페이지 수명 동안 남는다(일회성 읽기, 연결 아님).
+  // 이 루트를 실제로 보는 동안에만 구독 참조 수를 잡고, 언마운트 뒤 유예가 지나면 비활성 소켓·원장을 정리한다.
   useEffect(() => {
-    if (!rootObjectiveId || demanded.has(rootObjectiveId)) return;
-    demanded.add(rootObjectiveId);
-    resync?.();
-  }, [rootObjectiveId]);
+    if (!rootObjectiveId) return;
+    acquireGroupTimelineRoot(rootObjectiveId);
+    return () => releaseGroupTimelineRoot(rootObjectiveId);
+  }, [rootObjectiveId, activeServer]);
   return useMemo(() => snapshot(rootObjectiveId, clusters.find((cluster) => cluster.conversation?.objectiveId === rootObjectiveId)?.conversation, t("cluster.picker.coordinator")), [rootObjectiveId, clusters, state, tick, t]);
 }
 
 /** 여러 활성 루트 Objective의 실시간 그룹 대화 타임라인을 한꺼번에 투영한다(더 월드 전역 채팅·말풍선용). */
 export function useGroupTimelines(rootObjectiveIds: readonly string[]): ReadonlyMap<string, GroupTimelineSnapshot> {
   const t = useT();
+  const activeServer = useOptionalActiveServerStore();
   const tick = useSyncExternalStore(subscribe, getRevision, getRevision);
   const state = useConsoleState();
   const clusters = useGroupClusters();
   const idKey = rootObjectiveIds.join(",");
   useEffect(() => {
-    let added = false;
+    const acquired: string[] = [];
+    const seen = new Set<string>();
     for (const rootId of rootObjectiveIds) {
-      if (!rootId || demanded.has(rootId)) continue;
-      demanded.add(rootId);
-      added = true;
+      if (!rootId || seen.has(rootId)) continue;
+      seen.add(rootId);
+      acquired.push(rootId);
+      acquireGroupTimelineRoot(rootId);
     }
-    if (added) resync?.();
+    return () => {
+      for (const rootId of acquired) releaseGroupTimelineRoot(rootId);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- idKey가 rootObjectiveIds 변경을 대표한다.
-  }, [idKey]);
+  }, [idKey, activeServer]);
   return useMemo(() => {
     const map = new Map<string, GroupTimelineSnapshot>();
     const boards = new Map(clusters.flatMap((cluster) => cluster.conversation ? [[cluster.conversation.objectiveId, cluster.conversation] as const] : []));
@@ -382,12 +552,13 @@ export function useGroupTimelines(rootObjectiveIds: readonly string[]): Readonly
  * 수요를 건다 — 소켓은 그룹 대화와 같은 것을 나눠 쓴다. 측정이 없는 참여자는 `null`이다.
  */
 export function useParticipantContexts(rootObjectiveId: string | null): ReadonlyMap<string, AgentChatContext | null> {
+  const activeServer = useOptionalActiveServerStore();
   const tick = useSyncExternalStore(subscribe, getRevision, getRevision);
   useEffect(() => {
-    if (!rootObjectiveId || demanded.has(rootObjectiveId)) return;
-    demanded.add(rootObjectiveId);
-    resync?.();
-  }, [rootObjectiveId]);
+    if (!rootObjectiveId) return;
+    acquireGroupTimelineRoot(rootObjectiveId);
+    return () => releaseGroupTimelineRoot(rootObjectiveId);
+  }, [rootObjectiveId, activeServer]);
   return useMemo(() => {
     const contexts = new Map<string, AgentChatContext | null>();
     if (rootObjectiveId) for (const [id, record] of held) if (record.root === rootObjectiveId) contexts.set(id, record.journal.context);

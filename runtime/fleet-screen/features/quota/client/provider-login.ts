@@ -3,6 +3,7 @@ import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gatewa
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { publishQuotaSummary } from "./summary-store.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
@@ -249,3 +250,8 @@ export function disposeLogins(): void {
   }
   states = idleStates();
 }
+
+registerConnectionSwitchReset("quota:provider-login", () => {
+  disposeLogins();
+  for (const listener of listeners) listener();
+});

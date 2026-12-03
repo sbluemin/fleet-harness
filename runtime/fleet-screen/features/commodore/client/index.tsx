@@ -1,3 +1,4 @@
+import { getTransitionalServer } from "../../../core/client/src/runtime/transitional/index.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import type { CommodoreClientDeps } from "./deps.js";
 import type { ClientFeatureDescriptor } from "../../workspace/shared/feature-surfaces.js";
@@ -53,13 +54,14 @@ export const commodoreEntry: RailEntryDescriptor = {
 
 
 export function createCommodoreClient(board: CommodoreBoardClient | null) {
-  const snapshots = new Map<string, { readonly revision: number; readonly value: CommodoreClientSnapshot }>();
+  const snapshots = new Map<string, { readonly serverId: string | null; readonly revision: number; readonly value: CommodoreClientSnapshot }>();
   const host: CommodoreClientHost = {
     read(commodoreId) {
+      const serverId = getTransitionalServer()?.id ?? null;
       const revision = commodoreRevision();
-      const hit = snapshots.get(commodoreId); if (hit?.revision === revision) return hit.value;
+      const hit = snapshots.get(commodoreId); if (hit?.revision === revision && hit.serverId === serverId) return hit.value;
       const value = { commodoreId: readCommodore(commodoreId).view?.commodoreId ?? commodoreId, ...commodoreBoardOf(commodoreId), view: readCommodore(commodoreId).view, asks: openAsks(commodoreId) };
-      snapshots.set(commodoreId, { revision, value }); return value;
+      snapshots.set(commodoreId, { serverId, revision, value }); return value;
     },
     subscribe: (listener) => { const offState = subscribeCommodore(listener); const offList = subscribeCommodoreList(listener); return () => { offState(); offList(); }; },
     ids: () => readCommodoreList().map((row) => row.commodoreId),
@@ -80,8 +82,8 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
       openCommodoreLog(commodoreId, theaterId); return true;
     },
     language: commodoreLanguage,
-    conversationActive: isCommodoreConversationActive,
-    subscribeConversation: subscribeCommodoreConversationActive,
+    conversationActive: () => isCommodoreConversationActive(),
+    subscribeConversation: (listener) => subscribeCommodoreConversationActive(listener),
   };
   const install = (ctx: CommodoreClientDeps): (() => void) => {
       const offRemoved = subscribeCommodoreLifecycle((event) => { if (event.op === "removed") snapshots.delete(event.commodoreId); });
