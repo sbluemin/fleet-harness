@@ -9580,6 +9580,13 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   --z-select-popover: 40;
 }
 
+/* `<PopupPortal>` 안(시트·모달·팔레트 등)에서 중첩으로 여는 선택 목록·도움말 팁은
+   기본 `--z-select-popover`(40) 대신 `--z-overlay`(100) 층에 세워 부모에 가려지지 않게 한다.
+   `body:has(...)` 대신 중첩 슬롯 속성만 써 스트리밍 중 문서 전체 스타일 재계산을 피한다. */
+.fc-popup-slot[data-popup-nested="true"] {
+  --z-select-popover: var(--z-overlay);
+}
+
 .fc-select {
   position: relative; display: inline-block; min-width: 220px; text-align: left;
 }

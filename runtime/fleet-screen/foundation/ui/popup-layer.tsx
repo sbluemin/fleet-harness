@@ -991,7 +991,8 @@ export function PopupPortal({
   };
 
   // `display: contents`로 고정 위치·스크림 CSS 레이아웃에 영향을 주지 않으면서
-  // DOM 트리 포함 판정(`element.contains(target)`)과 `pointer-events` 상속 경계를 함께 제어한다.
+  // DOM 트리 포함 판정(`element.contains(target)`), `pointer-events` 상속 경계,
+  // 중첩 팝업 여부(`data-popup-nested`)를 함께 제어한다.
   return createPortal(
     <PopupScopeContext.Provider value={layerId}>
       <div
@@ -1000,6 +1001,7 @@ export function PopupPortal({
         data-popup-mode={mode}
         data-popup-interactive={isInteractivePassive ? "true" : undefined}
         data-popup-blocking={mode === "modal" && blocking ? "true" : undefined}
+        data-popup-nested={parentId !== null ? "true" : undefined}
         style={slotStyle}
       >
         {children}
