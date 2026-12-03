@@ -7,7 +7,7 @@
  */
 
 import { PUBLIC_READ_ADDRESSES } from "@fleet-console/protocol/api/public-addresses";
-import { getTransitionalSlots, getTransitionalStorage } from "./transitional/index.js";
+import { getScreenSlots, getScreenStorage } from "./screen-runtime.js";
 
 const GITHUB_STARS_API_URL = PUBLIC_READ_ADDRESSES[0];
 const GITHUB_STARS_CACHE_KEY = "fleet-console.github-stars";
@@ -18,13 +18,13 @@ const GITHUB_STARS_TTL_MS = 6 * 60 * 60 * 1000;
  * 고정하므로 공개 읽기 GET을 발행하지 않는다.
  */
 export function isPublicReadDisabledForLayout(): boolean {
-  return getTransitionalSlots()?.shell.layout === "compact";
+  return getScreenSlots()?.shell.layout === "compact";
 }
 
 /** 기기 저장소 캐시에서 마지막으로 기록한 GitHub 별 수를 읽는다. 없거나 손상됐으면 null. */
 export function readCachedGithubStars(): number | null {
   try {
-    const raw = getTransitionalStorage().device.get(GITHUB_STARS_CACHE_KEY);
+    const raw = getScreenStorage().device.get(GITHUB_STARS_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { readonly count?: unknown };
     return typeof parsed.count === "number" ? parsed.count : null;
@@ -36,7 +36,7 @@ export function readCachedGithubStars(): number | null {
 /** GitHub 별 수 캐시가 TTL 안에 있는지 돌려준다. */
 export function isGithubStarCacheFresh(now = Date.now()): boolean {
   try {
-    const raw = getTransitionalStorage().device.get(GITHUB_STARS_CACHE_KEY);
+    const raw = getScreenStorage().device.get(GITHUB_STARS_CACHE_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw) as { readonly at?: unknown };
     return typeof parsed.at === "number" && now - parsed.at < GITHUB_STARS_TTL_MS;
@@ -48,7 +48,7 @@ export function isGithubStarCacheFresh(now = Date.now()): boolean {
 /** 기기 저장소 캐시에 GitHub 별 수와 시각을 기록한다. 저장소 불가 시 조용히 무시한다. */
 export function writeCachedGithubStars(count: number, now = Date.now()): void {
   try {
-    getTransitionalStorage().device.set(GITHUB_STARS_CACHE_KEY, JSON.stringify({ count, at: now }));
+    getScreenStorage().device.set(GITHUB_STARS_CACHE_KEY, JSON.stringify({ count, at: now }));
   } catch {
     // Public GitHub metadata remains optional when device storage is unavailable.
   }

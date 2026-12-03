@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { AppUpdateState } from "../../../../slots/index.js";
-import { getTransitionalSlots } from "../runtime/transitional/index.js";
+import { useOptionalScreenSlots } from "../runtime/screen-context.js";
+import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { createListenerSet } from "./listener-set.js";
 
 export type DesktopShellUpdateStage = "idle" | "available" | "downloading" | "ready" | "error";
@@ -57,7 +58,7 @@ function publish(next: DesktopShellUpdate): void {
 export function bindDesktopShellUpdateSlot(): () => void {
   unsubscribeSlot?.();
   unsubscribeSlot = null;
-  const updates = getTransitionalSlots()?.updates ?? null;
+  const updates = getScreenSlots()?.updates ?? null;
   if (!updates) {
     publish(IDLE);
     return () => undefined;
@@ -75,17 +76,18 @@ export function bindDesktopShellUpdateSlot(): () => void {
 }
 
 export function useDesktopShellUpdate(reloadToken = 0): DesktopShellUpdate {
+  const slots = useOptionalScreenSlots();
   const state = useSyncExternalStore(listeners.subscribe, () => snapshot, () => snapshot);
 
   useEffect(() => {
-    const updates = getTransitionalSlots()?.updates ?? null;
+    const updates = slots?.updates ?? null;
     if (!updates) return;
     publish(mapAppUpdateState(updates.state.get()));
     const off = updates.state.subscribe(() => {
       publish(mapAppUpdateState(updates.state.get()));
     });
     return off;
-  }, [reloadToken]);
+  }, [reloadToken, slots]);
 
   return state;
 }
@@ -96,7 +98,7 @@ export function applyDesktopShellUpdateSnapshot(_value: unknown): void {
 }
 
 export async function requestDesktopShellUpdate(command: DesktopShellUpdateCommand): Promise<boolean> {
-  const updates = getTransitionalSlots()?.updates ?? null;
+  const updates = getScreenSlots()?.updates ?? null;
   if (!updates) return false;
   try {
     if (command === "check") {

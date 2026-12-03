@@ -7,7 +7,7 @@ import { useGlobalSettingsStore } from "../../../../features/settings/client/glo
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 import type { ConsoleLanguagePreference } from "../integration/types.js";
 import { LOCALE_STORAGE_KEY, type ScreenStorage } from "../runtime/screen-storage.js";
-import { getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getScreenStorage } from "../runtime/screen-runtime.js";
 import { CORE_MESSAGES, type CoreMessageKey } from "./messages/index.js";
 import { MOBILE_MESSAGES } from "./mobile-messages.js";
 
@@ -26,7 +26,7 @@ function parseStoredLocale(raw: string | null): ConsoleLocale | null {
  */
 export function resolveDeviceLocale(
   serverPreference?: ConsoleLanguagePreference | null,
-  storage: ScreenStorage = getTransitionalStorage(),
+  storage: ScreenStorage = getScreenStorage(),
 ): ConsoleLocale {
   const stored = parseStoredLocale(storage.device.get(LOCALE_STORAGE_KEY));
   if (stored !== null) return stored;
@@ -37,17 +37,17 @@ export function resolveDeviceLocale(
 /** 기기 표시 언어를 기록한다(`shell.setLocale` 구독자가 즉시 따라간다). */
 export function setDeviceLocale(
   locale: ConsoleLocale,
-  storage: ScreenStorage = getTransitionalStorage(),
+  storage: ScreenStorage = getScreenStorage(),
 ): void {
   storage.device.set(LOCALE_STORAGE_KEY, locale);
 }
 
 function subscribeDeviceLocale(listener: () => void): () => void {
-  return getTransitionalStorage().device.subscribe(LOCALE_STORAGE_KEY, listener);
+  return getScreenStorage().device.subscribe(LOCALE_STORAGE_KEY, listener);
 }
 
 function getStoredDeviceLocale(): ConsoleLocale | null {
-  return parseStoredLocale(getTransitionalStorage().device.get(LOCALE_STORAGE_KEY));
+  return parseStoredLocale(getScreenStorage().device.get(LOCALE_STORAGE_KEY));
 }
 
 export function useConsoleLocale(): ConsoleLocale {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
-import { getTransitionalStorage } from "../../runtime/transitional/index.js";
+import { getScreenStorage } from "../../runtime/screen-runtime.js";
 import { ApiError } from "../../integration/api.js";
 import { requestDesktopShellUpdate, useDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/desktop-shell.js";
@@ -274,7 +274,7 @@ function consoleDetail(state: string, hasShell: boolean, onHomeConsole: boolean,
 
 function readDismissed(): readonly string[] {
   try {
-    const raw = getTransitionalStorage().device.get(DISMISSED_KEY);
+    const raw = getScreenStorage().device.get(DISMISSED_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : null;
     return Array.isArray(parsed) ? parsed.filter((entry): entry is string => typeof entry === "string") : [];
   } catch {
@@ -283,5 +283,5 @@ function readDismissed(): readonly string[] {
 }
 
 function writeDismissed(tokens: readonly string[]): void {
-  getTransitionalStorage().device.set(DISMISSED_KEY, JSON.stringify(tokens));
+  getScreenStorage().device.set(DISMISSED_KEY, JSON.stringify(tokens));
 }

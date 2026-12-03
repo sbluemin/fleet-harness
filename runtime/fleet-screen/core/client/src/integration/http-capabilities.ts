@@ -2,7 +2,7 @@ import * as React from "react";
 import { assertObjectiveRecord, ApiError } from "../../../../features/execution/client/objective-records.js";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import { getTransitionalStorage } from "../runtime/transitional/index.js";
+import { getScreenStorage } from "../runtime/screen-runtime.js";
 import {
   getBoundActiveServerAccess,
   type ActiveServerAccess,
@@ -237,7 +237,7 @@ function resolveExecutionSettingsPath(): string { return "/api/v1/settings/execu
 
 function readPreference<T>(key: string, fallback: T): T {
   try {
-    const stored = getTransitionalStorage().device.get(`fleet-plugin.${key}`);
+    const stored = getScreenStorage().device.get(`fleet-plugin.${key}`);
     return stored === null ? fallback : JSON.parse(stored) as T;
   } catch {
     return fallback;
@@ -247,7 +247,7 @@ function readPreference<T>(key: string, fallback: T): T {
 
 function writePreference<T>(key: string, value: T): void {
   try {
-    getTransitionalStorage().device.set(`fleet-plugin.${key}`, JSON.stringify(value));
+    getScreenStorage().device.set(`fleet-plugin.${key}`, JSON.stringify(value));
   } catch {
     // 환경설정 영속화는 best-effort다.
   }

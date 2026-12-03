@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { getTransitionalSlots } from "../runtime/transitional/index.js";
+import { getScreenSlots } from "../runtime/screen-runtime.js";
 import { createListenerSet } from "./listener-set.js";
 
 /**
@@ -50,7 +50,7 @@ const listeners = createListenerSet();
 let cachedSnapshot: DesktopShellHome = { origin: null, pending: false, desktopVersion: null, capabilities: [] };
 
 function readShellHome(): DesktopShellHome {
-  const appVersion = getTransitionalSlots()?.shell.appVersion ?? null;
+  const appVersion = getScreenSlots()?.shell.appVersion ?? null;
   if (cachedSnapshot.desktopVersion !== appVersion) {
     cachedSnapshot = { origin: null, pending: false, desktopVersion: appVersion, capabilities: [] };
   }
@@ -81,7 +81,7 @@ let transparentOverlayDesired = false;
 /** 재연결 뒤에도 투명 타이틀바 오버레이 희망 상태를 자리에 다시 맞춘다. */
 export function reconcileDesktopTitleBarOverlay(): void {
   if (!transparentOverlayDesired) return;
-  getTransitionalSlots()?.shell.window?.titleBar?.setBackdropTransparent?.(true);
+  getScreenSlots()?.shell.window?.titleBar?.setBackdropTransparent?.(true);
 }
 
 /**
@@ -90,7 +90,7 @@ export function reconcileDesktopTitleBarOverlay(): void {
  */
 export function useDesktopTransparentTitleBarOverlay(active: boolean): void {
   useEffect(() => {
-    const setTransparent = getTransitionalSlots()?.shell.window?.titleBar?.setBackdropTransparent ?? null;
+    const setTransparent = getScreenSlots()?.shell.window?.titleBar?.setBackdropTransparent ?? null;
     if (!setTransparent) return;
     transparentOverlayDesired = active;
     setTransparent(active);
