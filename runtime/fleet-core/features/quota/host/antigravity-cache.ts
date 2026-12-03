@@ -4,17 +4,33 @@ import path from "node:path";
 
 import { createDurableJsonStore } from "@fleet-console/infra";
 import type {
-  CredentialMethod,
-  CreditBalance,
   ProviderDto,
   ProviderStatus,
   QuotaScope,
   QuotaWindow,
-  ResetCredits,
   WindowId,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "antigravity-quota-cache.json";
+/** Gateway `MAX_WINDOWS`(8)와 맞춘 공통 버킷 상한. 초과 응답은 자르지 않고 오류로 거절한다. */
+export const ANTIGRAVITY_MAX_WINDOWS = 8;
+
+/**
+ * CLI 조회기(`antigravity-usage.ts`)와 캐시 호스트가 공유하는 고정 오류 코드 화이트리스트.
+ * 목록 밖의 임의 CLI 문자열은 정규식으로 거르지 않고 고정 오류 코드(`antigravity_refresh_failed`)로 매핑한다.
+ */
+export const ANTIGRAVITY_ERROR_CODES = [
+  "antigravity_unavailable",
+  "antigravity_unsupported_version",
+  "antigravity_login_required",
+  "antigravity_model_turn_latched",
+  "antigravity_wsl_stopped",
+  "antigravity_timeout",
+  "antigravity_invalid_response",
+  "antigravity_refresh_failed",
+] as const;
+
+export type AntigravityErrorCode = (typeof ANTIGRAVITY_ERROR_CODES)[number];
 
 /** 초기 미조회 상태 — `fetchedAt`과 `windows`가 없다. */
 export const INITIAL_ANTIGRAVITY_QUOTA: ProviderDto = Object.freeze({ status: "ok" });
@@ -52,7 +68,6 @@ export interface AntigravityQuotaCacheDeps {
   readonly now?: () => number;
 }
 
-const MAX_WINDOWS = 16;
 const MAX_SCOPES = 8;
 const WINDOW_IDS: readonly WindowId[] = ["session", "weekly", "model", "cycle"];
 const NON_OK_STATUSES: readonly Exclude<ProviderStatus, "ok">[] = [
@@ -63,12 +78,11 @@ const NON_OK_STATUSES: readonly Exclude<ProviderStatus, "ok">[] = [
   "stale",
   "error",
 ];
+const ALLOWED_ERROR_CODES: ReadonlySet<string> = new Set(ANTIGRAVITY_ERROR_CODES);
 const SCOPE_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SCOPE_KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const LABEL_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._/+()-]{0,47}$/u;
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
-const FALLBACK_ERROR_CODE = "antigravity_refresh_failed";
-const TIMEOUT_ERROR_CODE = "antigravity_timeout";
-const INVALID_RESPONSE_CODE = "antigravity_invalid_response";
 
 function isValidScopeKey(value: unknown): value is string {
   return typeof value === "string" && SCOPE_KEY_PATTERN.test(value) && !FORBIDDEN_KEYS.has(value);
@@ -94,13 +108,8 @@ export function resolveAntigravityCacheScopeKey(deps: AntigravityCacheScopeDeps 
   return crypto.createHash("sha256").update(fingerprint).digest("hex");
 }
 
-function finite(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
 function safeTime(value: unknown): number | undefined {
-  const time = finite(value);
-  return time !== undefined && time >= 0 && Number.isSafeInteger(time) ? time : undefined;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 function isQuotaScope(value: unknown): value is QuotaScope {
@@ -111,151 +120,73 @@ function isQuotaScope(value: unknown): value is QuotaScope {
   return false;
 }
 
-function looksSensitive(value: string): boolean {
-  if (/[\r\n\0]/.test(value)) return true;
-  if (/\bbearer\s+\S+/i.test(value)) return true;
-  if (/(?:access|refresh|id)_token|ya29\.|AIza[0-9A-Za-z_-]{10,}|(?:^|[^A-Za-z0-9])(?:sk-|ghp_)[A-Za-z0-9_-]{8,}/i.test(value)) return true;
-  if (/[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]*/.test(value)) return true;
-  if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(value)) return true;
-  if (/(?:^|[\s"'=(])(?:\/(?:Users|home|var|tmp|private|etc|opt|mnt|usr|Applications)\/|~\/|[A-Za-z]:[\\/]|\\\\)/.test(value)) return true;
-  return false;
-}
-
 function sanitizeLabel(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > 48) return undefined;
-  if (looksSensitive(trimmed)) return undefined;
+  if (!LABEL_PATTERN.test(trimmed)) return undefined;
+  if (/^bearer\s/i.test(trimmed) || trimmed.includes("//")) return undefined;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) return undefined;
+  if (/^[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]*$/.test(trimmed)) return undefined;
   return trimmed;
 }
 
-function sanitizePlan(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9 .+-]{0,31}$/.test(trimmed)) return undefined;
-  if (/^\d+$/.test(trimmed)) return undefined;
-  if (looksSensitive(trimmed)) return undefined;
-  return trimmed;
+export function sanitizeAntigravityErrorCode(value: unknown): AntigravityErrorCode | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && ALLOWED_ERROR_CODES.has(value)
+    ? value as AntigravityErrorCode
+    : "antigravity_refresh_failed";
 }
 
-function sanitizeMessage(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return undefined;
-  if (trimmed.length > 120 || looksSensitive(trimmed)) return FALLBACK_ERROR_CODE;
-  return trimmed;
-}
-
+/** CLI가 생산하는 쿼터 창 필드(`id`, `usedPercent`, `scope?`, `label?`, `resetsAt?`)만 엄격하게 검증한다. */
 function sanitizeWindow(value: unknown): QuotaWindow | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (!WINDOW_IDS.includes(record.id as WindowId)) return undefined;
-  const usedPercent = finite(record.usedPercent);
-  if (usedPercent === undefined || usedPercent < 0 || usedPercent > 100) return undefined;
-  const rawScope = record.scope;
-  const scope = isQuotaScope(rawScope) ? rawScope : undefined;
-  if (rawScope !== undefined && scope === undefined) return undefined;
-  const label = sanitizeLabel(record.label);
-  const resetsAt = safeTime(record.resetsAt);
-  let period: QuotaWindow["period"];
-  if (typeof record.period === "object" && record.period !== null && !Array.isArray(record.period)) {
-    const raw = record.period as Record<string, unknown>;
-    const durationMs = finite(raw.durationMs);
-    const durationBasis = raw.durationBasis === "upstream" || raw.durationBasis === "catalog"
-      ? raw.durationBasis
-      : undefined;
-    if (durationMs !== undefined && durationMs > 0 && durationBasis !== undefined) {
-      const startsAt = safeTime(raw.startsAt);
-      const startsAtBasis = raw.startsAtBasis === "upstream" || raw.startsAtBasis === "derived"
-        ? raw.startsAtBasis
-        : undefined;
-      period = {
-        durationMs,
-        durationBasis,
-        ...(startsAt !== undefined ? { startsAt } : {}),
-        ...(startsAtBasis !== undefined ? { startsAtBasis } : {}),
-      };
-    }
+  if (typeof record.usedPercent !== "number" || !Number.isFinite(record.usedPercent) || record.usedPercent < 0 || record.usedPercent > 100) {
+    return undefined;
   }
-  let amounts: QuotaWindow["amounts"];
-  if (typeof record.amounts === "object" && record.amounts !== null && !Array.isArray(record.amounts)) {
-    const raw = record.amounts as Record<string, unknown>;
-    if (
-      typeof raw.used === "string"
-      && typeof raw.limit === "string"
-      && /^[0-9]+(?:\.[0-9]+)?$/.test(raw.used)
-      && /^[0-9]+(?:\.[0-9]+)?$/.test(raw.limit)
-      && raw.used.length <= 32
-      && raw.limit.length <= 32
-    ) {
-      amounts = { used: raw.used, limit: raw.limit };
-    }
+  let scope: QuotaScope | undefined;
+  if (record.scope !== undefined) {
+    if (!isQuotaScope(record.scope)) return undefined;
+    scope = record.scope;
+  }
+  let label: string | undefined;
+  if (record.label !== undefined) {
+    label = sanitizeLabel(record.label);
+    if (label === undefined) return undefined;
+  }
+  let resetsAt: number | undefined;
+  if (record.resetsAt !== undefined) {
+    resetsAt = safeTime(record.resetsAt);
+    if (resetsAt === undefined) return undefined;
   }
   return {
     id: record.id as WindowId,
-    usedPercent,
+    usedPercent: record.usedPercent,
     ...(scope !== undefined ? { scope } : {}),
     ...(label !== undefined ? { label } : {}),
     ...(resetsAt !== undefined ? { resetsAt } : {}),
-    ...(period !== undefined ? { period } : {}),
-    ...(record.isAggregate === true ? { isAggregate: true } : {}),
-    ...(amounts !== undefined ? { amounts } : {}),
   };
 }
 
-function sanitizeCredits(value: unknown): ResetCredits | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const raw = value as Record<string, unknown>;
-  const available = finite(raw.available);
-  if (available === undefined || available < 0 || !Number.isSafeInteger(available)) return undefined;
-  const nextExpiresAt = safeTime(raw.nextExpiresAt);
-  return { available, ...(nextExpiresAt !== undefined ? { nextExpiresAt } : {}) };
-}
-
-function sanitizeCreditBalance(value: unknown): CreditBalance | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-  const raw = value as Record<string, unknown>;
-  const overage = raw.overageLimitReached === true ? { overageLimitReached: true as const } : {};
-  if (raw.unlimited === true) return { unlimited: true, ...overage };
-  if (
-    raw.unlimited !== false
-    || typeof raw.balance !== "string"
-    || !/^-?[0-9]{1,24}(?:\.[0-9]{1,12})?$/.test(raw.balance)
-  ) {
-    return undefined;
-  }
-  return { unlimited: false, balance: raw.balance, ...overage };
-}
-
+/**
+ * 전체 창 목록을 부분 절단·필터링 없이 검증한다.
+ * 빈 배열, 버킷 상한(`ANTIGRAVITY_MAX_WINDOWS`) 초과, 단 하나의 잘못된 창이라도 있으면 전체를 거절한다.
+ */
 function sanitizeLastGood(value: unknown, fallbackFetchedAt?: number): AntigravityLastGood | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (record.status !== "ok" || !Array.isArray(record.windows)) return undefined;
-  const fetchedAt = safeTime(record.fetchedAt) ?? safeTime(fallbackFetchedAt);
+  if (record.windows.length === 0 || record.windows.length > ANTIGRAVITY_MAX_WINDOWS) return undefined;
+  const fetchedAt = record.fetchedAt === undefined ? safeTime(fallbackFetchedAt) : safeTime(record.fetchedAt);
   if (fetchedAt === undefined) return undefined;
-  const windows = record.windows
-    .slice(0, MAX_WINDOWS)
-    .map((entry) => sanitizeWindow(entry))
-    .filter((entry): entry is QuotaWindow => entry !== undefined);
-  if (windows.length === 0) return undefined;
-  const plan = sanitizePlan(record.plan);
-  const method: CredentialMethod | undefined = record.method === "keychain" || record.method === "file"
-    ? record.method
-    : undefined;
-  const cycleDays = safeTime(record.cycleDays);
-  const credits = sanitizeCredits(record.credits);
-  const creditBalance = sanitizeCreditBalance(record.creditBalance);
-  return {
-    status: "ok",
-    windows,
-    fetchedAt,
-    ...(plan !== undefined ? { plan } : {}),
-    ...(method !== undefined ? { method } : {}),
-    ...(cycleDays !== undefined && cycleDays > 0 ? { cycleDays } : {}),
-    ...(credits !== undefined ? { credits } : {}),
-    ...(creditBalance !== undefined ? { creditBalance } : {}),
-  };
+  const windows: QuotaWindow[] = [];
+  for (const entry of record.windows) {
+    const window = sanitizeWindow(entry);
+    if (window === undefined) return undefined;
+    windows.push(window);
+  }
+  return { status: "ok", windows, fetchedAt };
 }
 
 interface AntigravityCacheDocument {
@@ -328,19 +259,11 @@ export function createAntigravityQuotaCacheStore(deps: { readonly dataDir: strin
 function failureDto(
   lastSuccess: AntigravityLastGood | null,
   status: Exclude<ProviderStatus, "ok">,
-  message?: string,
+  message?: AntigravityErrorCode,
 ): ProviderDto {
-  if (lastSuccess !== null) {
-    return {
-      ...lastSuccess,
-      status,
-      ...(message !== undefined ? { message } : {}),
-    };
-  }
-  return {
-    status,
-    ...(message !== undefined ? { message } : {}),
-  };
+  return lastSuccess !== null
+    ? { ...lastSuccess, status, ...(message !== undefined ? { message } : {}) }
+    : { status, ...(message !== undefined ? { message } : {}) };
 }
 
 function isAbortError(error: unknown): boolean {
@@ -348,18 +271,15 @@ function isAbortError(error: unknown): boolean {
     || (error instanceof Error && error.name === "AbortError");
 }
 
-function sanitizeNonOkResult(
-  raw: unknown,
-  lastSuccess: AntigravityLastGood | null,
-): ProviderDto {
+function sanitizeNonOkResult(raw: unknown, lastSuccess: AntigravityLastGood | null): ProviderDto {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return failureDto(lastSuccess, "error", INVALID_RESPONSE_CODE);
+    return failureDto(lastSuccess, "error", "antigravity_invalid_response");
   }
   const record = raw as Record<string, unknown>;
   const status = NON_OK_STATUSES.includes(record.status as Exclude<ProviderStatus, "ok">)
     ? record.status as Exclude<ProviderStatus, "ok">
     : "error";
-  const message = sanitizeMessage(record.message);
+  const message = sanitizeAntigravityErrorCode(record.message);
   return failureDto(lastSuccess, status, message);
 }
 
@@ -396,37 +316,6 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
     return next;
   };
 
-  const applyResult = async (raw: unknown): Promise<ProviderDto> => {
-    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-      const record = raw as Record<string, unknown>;
-      if (record.status === "ok") {
-        const success = sanitizeLastGood(record, now());
-        if (success) {
-          lastSuccess = success;
-          current = success;
-          await persistLastGood(success);
-          return current;
-        }
-        // `windows`가 명시적으로 빈 배열이고 이전 성공값이 없을 때만 빈 성공을 그대로 전한다.
-        if (Array.isArray(record.windows) && record.windows.length === 0 && lastSuccess === null) {
-          const fetchedAt = safeTime(record.fetchedAt) ?? now();
-          const plan = sanitizePlan(record.plan);
-          current = {
-            status: "ok",
-            windows: [],
-            fetchedAt,
-            ...(plan !== undefined ? { plan } : {}),
-          };
-          return current;
-        }
-        current = failureDto(lastSuccess, "error", INVALID_RESPONSE_CODE);
-        return current;
-      }
-    }
-    current = sanitizeNonOkResult(raw, lastSuccess);
-    return current;
-  };
-
   return {
     read(): ProviderDto {
       return current;
@@ -435,10 +324,22 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
       if (inFlight !== null) return inFlight;
       const task = (async (): Promise<ProviderDto> => {
         try {
-          const raw = await deps.readUsage();
-          return await applyResult(raw);
+          const raw: unknown = await deps.readUsage();
+          if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).status === "ok") {
+            const success = sanitizeLastGood(raw, now());
+            if (success) {
+              lastSuccess = success;
+              current = success;
+              await persistLastGood(success);
+              return current;
+            }
+            current = failureDto(lastSuccess, "error", "antigravity_invalid_response");
+            return current;
+          }
+          current = sanitizeNonOkResult(raw, lastSuccess);
+          return current;
         } catch (error: unknown) {
-          const code = isAbortError(error) ? TIMEOUT_ERROR_CODE : FALLBACK_ERROR_CODE;
+          const code: AntigravityErrorCode = isAbortError(error) ? "antigravity_timeout" : "antigravity_refresh_failed";
           current = failureDto(lastSuccess, "error", code);
           return current;
         }

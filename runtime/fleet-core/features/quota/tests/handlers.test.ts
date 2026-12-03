@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
+  ANTIGRAVITY_MAX_WINDOWS,
   createAntigravityQuotaCache,
   createAntigravityQuotaCacheStore,
   resolveAntigravityCacheScopeKey,
@@ -326,7 +327,8 @@ describe("antigravity manual refresh and cache separation", () => {
 
     const readUsage = vi.fn<() => Promise<ProviderDto>>()
       .mockResolvedValueOnce({ status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: T1 })
-      .mockResolvedValueOnce({ status: "error", message: "Bearer secret-token /Users/alice/private alice@example.com" })
+      .mockResolvedValueOnce({ status: "error", message: "antigravity_unsupported_version" })
+      .mockResolvedValueOnce({ status: "error", message: "arbitrary CLI text or Bearer secret-token /Users/alice alice@example.com" })
       .mockRejectedValueOnce(new Error("spawn failed at /Users/alice/bin/agy"));
     const cacheA = createAntigravityQuotaCache({ readUsage, store, scopeKey: scopeA });
 
@@ -338,7 +340,17 @@ describe("antigravity manual refresh and cache separation", () => {
       fetchedAt: T1,
     });
 
-    // 1차 실패(위험 문자열 포함 DTO): 안전한 코드로 치환하되 이전 windows와 fetchedAt=T1 유지.
+    // 알려진 agy 오류 코드는 그대로 통과하되 이전 windows와 fetchedAt=T1 유지.
+    const knownErrRes = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+    await handleAntigravityRefresh(knownErrRes.req, knownErrRes.res, knownErrRes.ctx, cacheA);
+    expect(knownErrRes.writes[0]?.payload).toEqual({
+      status: "error",
+      message: "antigravity_unsupported_version",
+      windows: [{ id: "session", usedPercent: 25 }],
+      fetchedAt: T1,
+    });
+
+    // 목록 밖의 임의 CLI 문자열은 정규식 통과 여부와 무관하게 고정 오류 코드로 매핑 + 이전 캐시 유지.
     const errDtoRes = harness("POST", "/api/v1/quota/antigravity/refresh", {});
     await handleAntigravityRefresh(errDtoRes.req, errDtoRes.res, errDtoRes.ctx, cacheA);
     expect(errDtoRes.writes[0]?.payload).toEqual({
@@ -347,9 +359,9 @@ describe("antigravity manual refresh and cache separation", () => {
       windows: [{ id: "session", usedPercent: 25 }],
       fetchedAt: T1,
     });
-    expect(JSON.stringify(errDtoRes.writes[0]?.payload)).not.toMatch(/Bearer|secret-token|Users|alice@example\.com/);
+    expect(JSON.stringify(errDtoRes.writes[0]?.payload)).not.toMatch(/arbitrary|Bearer|secret-token|Users|alice@example\.com/);
 
-    // 2차 실패(예외): 이전 windows와 fetchedAt=T1 유지.
+    // 예외: 이전 windows와 fetchedAt=T1 유지.
     const errThrowRes = harness("POST", "/api/v1/quota/antigravity/refresh", {});
     await handleAntigravityRefresh(errThrowRes.req, errThrowRes.res, errThrowRes.ctx, cacheA);
     expect(errThrowRes.writes[0]?.payload).toEqual({
@@ -382,6 +394,64 @@ describe("antigravity manual refresh and cache separation", () => {
     const reopenedB = createAntigravityQuotaCache({ readUsage: reopenReader, store, scopeKey: scopeB });
     expect(reopenedB.read()).toEqual({ status: "ok" });
     expect(reopenReader).toHaveBeenCalledTimes(0);
+  });
+
+  it("rejects empty, partially invalid, or over-limit window payloads without truncating or bumping fetchedAt", async () => {
+    const T1 = 1_760_000_003_000;
+    const T2 = 1_760_000_009_000;
+    const dataDir = makeTempDir();
+    const store = createAntigravityQuotaCacheStore({ dataDir });
+    const scopeKey = "scope-strict";
+    const overLimit = Array.from({ length: ANTIGRAVITY_MAX_WINDOWS + 1 }, (_, index) => ({
+      id: "model" as const,
+      label: `Pool ${index}`,
+      usedPercent: 10,
+    }));
+
+    const readUsage = vi.fn<() => Promise<ProviderDto>>()
+      .mockResolvedValueOnce({
+        status: "ok",
+        plan: "Ignored",
+        method: "file",
+        credits: { available: 5 },
+        windows: [{ id: "session", usedPercent: 25, label: "Gemini 4", resetsAt: T1 + 3_600_000 }],
+        fetchedAt: T1,
+      })
+      .mockResolvedValueOnce({ status: "ok", windows: [], fetchedAt: T2 })
+      .mockResolvedValueOnce({
+        status: "ok",
+        windows: [
+          { id: "session", usedPercent: 50 },
+          { id: "model", usedPercent: 150 },
+        ],
+        fetchedAt: T2,
+      })
+      .mockResolvedValueOnce({ status: "ok", windows: overLimit, fetchedAt: T2 });
+
+    const cache = createAntigravityQuotaCache({ readUsage, store, scopeKey, now: () => T2 });
+
+    // 필요한 쿼터 창 필드와 fetchedAt만 저장한다(CLI가 만들지 않는 plan/credits/method 등은 제외).
+    const first = await cache.refresh();
+    expect(first).toEqual({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25, label: "Gemini 4", resetsAt: T1 + 3_600_000 }],
+      fetchedAt: T1,
+    });
+
+    // 빈 배열·일부 잘못된 창·버킷 수 초과는 모두 전체 거절하며 이전 windows와 fetchedAt=T1 유지.
+    for (let i = 0; i < 3; i += 1) {
+      const rejected = await cache.refresh();
+      expect(rejected).toEqual({
+        status: "error",
+        message: "antigravity_invalid_response",
+        windows: [{ id: "session", usedPercent: 25, label: "Gemini 4", resetsAt: T1 + 3_600_000 }],
+        fetchedAt: T1,
+      });
+    }
+
+    // 디스크에도 부분 성공이나 T2가 덮어쓰이지 않았는지 재열기로 확인.
+    const reopened = createAntigravityQuotaCache({ readUsage, store, scopeKey });
+    expect(reopened.read()).toEqual(first);
   });
 
   it("serializes cache persistence writes and wires the exact POST refresh route in createQuotaFeature", async () => {
