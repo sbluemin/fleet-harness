@@ -2205,6 +2205,7 @@ type StageSubview = "home" | "my";
 
 interface StageRowState extends RowState {
   readonly targetScope: string;
+  readonly server: ServerStore | null;
 }
 
 const BackArrowGlyph = () => (
@@ -2701,10 +2702,19 @@ export function GlobalPluginsStage(): ReactNode {
   const [detailRetry, setDetailRetry] = useState(0);
   const [reachByCommodore, setReachByCommodore] = useState<ReadonlyMap<string, { readonly plugins: readonly string[]; readonly excluded: readonly string[] }>>(() => new Map());
 
-  const prevServerIdRef = useRef<string | null>(activeServerId);
-  useEffect(() => {
-    if (prevServerIdRef.current === activeServerId) return;
-    prevServerIdRef.current = activeServerId;
+  const mountedRef = useRef(true);
+  const opGenRef = useRef(0);
+  const invalidateStageOps = useCallback(() => {
+    opGenRef.current += 1;
+  }, []);
+  const isCurrentOp = useCallback((opGen: number, originServer: ServerStore | null): boolean => (
+    mountedRef.current
+    && opGenRef.current === opGen
+    && getActiveServer() === originServer
+  ), []);
+
+  const resetForServerSwitch = useCallback(() => {
+    invalidateStageOps();
     setScope("global");
     setSubview("home");
     setOpenedId(null);
@@ -2717,7 +2727,26 @@ export function GlobalPluginsStage(): ReactNode {
     setRow(null);
     setDetailError(null);
     void loadPluginCatalog();
-  }, [activeServerId]);
+  }, [invalidateStageOps]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const offSwitch = subscribeActiveServer((_store, reason) => {
+      if (reason === "switch") resetForServerSwitch();
+    }, { immediate: false });
+    return () => {
+      mountedRef.current = false;
+      opGenRef.current += 1;
+      offSwitch();
+    };
+  }, [resetForServerSwitch]);
+
+  const prevServerIdRef = useRef<string | null>(activeServerId);
+  useEffect(() => {
+    if (prevServerIdRef.current === activeServerId) return;
+    prevServerIdRef.current = activeServerId;
+    resetForServerSwitch();
+  }, [activeServerId, resetForServerSwitch]);
 
   const isComposingRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -2875,9 +2904,10 @@ export function GlobalPluginsStage(): ReactNode {
   };
 
   const backToList = useCallback(() => {
+    invalidateStageOps();
     setOpenedId(null);
     setRow(null);
-  }, []);
+  }, [invalidateStageOps]);
 
   const openMyPlugins = () => {
     savedHomeScrollRef.current = scrollRef.current?.scrollTop ?? 0;
@@ -2894,6 +2924,7 @@ export function GlobalPluginsStage(): ReactNode {
   }, []);
 
   const selectScope = (next: string) => {
+    invalidateStageOps();
     setScope(next);
     setSubview("home");
     setOpenedId(null);
@@ -2920,44 +2951,93 @@ export function GlobalPluginsStage(): ReactNode {
     setMarketFilter(null);
   };
 
+  const cancelPendingRow = useCallback(() => {
+    invalidateStageOps();
+    setRow(null);
+  }, [invalidateStageOps]);
+
   const mutateInScope = (targetScope: string, pluginId: string, selected: boolean, trusted = false) => (
     targetScope === "global"
       ? setGlobalPlugin(pluginId, selected, trusted)
       : setCommodorePlugin(targetScope, pluginId, selected, trusted)
   );
 
-  const saveInScope = (targetScope: string, pluginId: string, trusted: boolean, entry?: PluginCatalogEntry) => {
-    setRow({ pluginId, targetScope, phase: "saving", ...(entry ? { entry } : {}) });
-    void mutateInScope(targetScope, pluginId, true, trusted).then(() => setRow(null), (reason) => {
-      const code = codeOf(reason);
-      if (code === "trust_required") {
-        void inspectPlugin(pluginId).then(
-          (fresh) => setRow({ pluginId, targetScope, phase: "trust", entry: fresh }),
-          (again) => setRow({ pluginId, targetScope, phase: "failed", code: codeOf(again) }),
-        );
-        return;
-      }
-      setRow({ pluginId, targetScope, phase: "failed", code, ...(entry ? { entry } : {}) });
-    });
+  const saveInScope = (
+    targetScope: string,
+    pluginId: string,
+    trusted: boolean,
+    entry?: PluginCatalogEntry,
+    continuation?: { readonly opGen: number; readonly originServer: ServerStore | null },
+  ) => {
+    const originServer = continuation ? continuation.originServer : getActiveServer();
+    const opGen = continuation ? continuation.opGen : ++opGenRef.current;
+    if (continuation && !isCurrentOp(opGen, originServer)) return;
+    if (!continuation && row?.phase === "trust" && row.server !== originServer) {
+      cancelPendingRow();
+      return;
+    }
+    setRow({ pluginId, targetScope, server: originServer, phase: "saving", ...(entry ? { entry } : {}) });
+    void mutateInScope(targetScope, pluginId, true, trusted).then(
+      () => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setRow(null);
+      },
+      (reason) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        const code = codeOf(reason);
+        if (code === "trust_required") {
+          void inspectPlugin(pluginId).then(
+            (fresh) => {
+              if (!isCurrentOp(opGen, originServer)) return;
+              setRow({ pluginId, targetScope, server: originServer, phase: "trust", entry: fresh });
+            },
+            (again) => {
+              if (!isCurrentOp(opGen, originServer)) return;
+              setRow({ pluginId, targetScope, server: originServer, phase: "failed", code: codeOf(again) });
+            },
+          );
+          return;
+        }
+        setRow({ pluginId, targetScope, server: originServer, phase: "failed", code, ...(entry ? { entry } : {}) });
+      },
+    );
   };
 
   const installInScope = (targetScope: string, entry: PluginCatalogEntry) => {
     if (!global.view || busy) return;
     if (targetScope !== "global" && global.view.plugins.includes(entry.id)) return;
-    setRow({ pluginId: entry.id, targetScope, phase: "checking" });
-    void inspectPlugin(entry.id).then((fresh) => {
-      if (fresh.runs?.length) setRow({ pluginId: entry.id, targetScope, phase: "trust", entry: fresh });
-      else saveInScope(targetScope, entry.id, false, fresh);
-    }, (reason) => setRow({ pluginId: entry.id, targetScope, phase: "failed", code: codeOf(reason) }));
+    const originServer = getActiveServer();
+    const opGen = ++opGenRef.current;
+    setRow({ pluginId: entry.id, targetScope, server: originServer, phase: "checking" });
+    void inspectPlugin(entry.id).then(
+      (fresh) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        if (fresh.runs?.length) setRow({ pluginId: entry.id, targetScope, server: originServer, phase: "trust", entry: fresh });
+        else saveInScope(targetScope, entry.id, false, fresh, { opGen, originServer });
+      },
+      (reason) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setRow({ pluginId: entry.id, targetScope, server: originServer, phase: "failed", code: codeOf(reason) });
+      },
+    );
   };
 
   const removeInScope = (targetScope: string, pluginId: string) => {
     if (busy) return;
+    const originServer = getActiveServer();
+    const opGen = ++opGenRef.current;
     pluginUpdates.setTrust(null);
-    setRow({ pluginId, targetScope, phase: "saving" });
+    setRow({ pluginId, targetScope, server: originServer, phase: "saving" });
     void mutateInScope(targetScope, pluginId, false).then(
-      () => { setArmed(null); setRow(null); },
-      (reason) => setRow({ pluginId, targetScope, phase: "failed", code: codeOf(reason) }),
+      () => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setArmed(null);
+        setRow(null);
+      },
+      (reason) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setRow({ pluginId, targetScope, server: originServer, phase: "failed", code: codeOf(reason) });
+      },
     );
   };
 
@@ -2968,7 +3048,7 @@ export function GlobalPluginsStage(): ReactNode {
       if (dismissConfirm.current()) { event.preventDefault(); return; }
       if (activeAuth.form) { activeAuth.setForm(null); event.preventDefault(); return; }
       if (pluginUpdates.trust) { pluginUpdates.setTrust(null); event.preventDefault(); return; }
-      if (row?.phase === "trust") { setRow(null); event.preventDefault(); return; }
+      if (row?.phase === "trust") { cancelPendingRow(); event.preventDefault(); return; }
       if (openedId !== null) { backToList(); event.preventDefault(); return; }
       if (subview === "my" && !marketScope && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
         backToHome();
@@ -2977,7 +3057,7 @@ export function GlobalPluginsStage(): ReactNode {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeAuth, backToHome, backToList, marketScope, openedId, pluginUpdates, row, subview]);
+  }, [activeAuth, backToHome, backToList, cancelPendingRow, marketScope, openedId, pluginUpdates, row, subview]);
 
   const filtering = Boolean(needle) || marketFilter !== null || typeFilter !== "all";
   const pool = (view?.plugins ?? []).filter(matchesEntry);
@@ -3101,7 +3181,12 @@ export function GlobalPluginsStage(): ReactNode {
             locked={false}
             label={label}
             onToggle={() => {
-              void setGlobalPluginReach(pluginId, !on).catch((reason) => setRow({ pluginId, targetScope: "global", phase: "failed", code: codeOf(reason) }));
+              const originServer = getActiveServer();
+              const opGen = ++opGenRef.current;
+              void setGlobalPluginReach(pluginId, !on).catch((reason) => {
+                if (!isCurrentOp(opGen, originServer)) return;
+                setRow({ pluginId, targetScope: "global", server: originServer, phase: "failed", code: codeOf(reason) });
+              });
             }}
           />
           {names.length ? <span className="commodore-plugin-reach-note">{t("commodore.plugins.reach.effectException", { names: names.join(", ") })}</span> : null}
@@ -3124,7 +3209,12 @@ export function GlobalPluginsStage(): ReactNode {
           locked={locked}
           label={label}
           onToggle={() => {
-            void setCommodorePluginReach(commodoreId, pluginId, !ownOn).catch((reason) => setRow({ pluginId, targetScope: commodoreId, phase: "failed", code: codeOf(reason) }));
+            const originServer = getActiveServer();
+            const opGen = ++opGenRef.current;
+            void setCommodorePluginReach(commodoreId, pluginId, !ownOn).catch((reason) => {
+              if (!isCurrentOp(opGen, originServer)) return;
+              setRow({ pluginId, targetScope: commodoreId, server: originServer, phase: "failed", code: codeOf(reason) });
+            });
           }}
         />
       );
@@ -3395,14 +3485,24 @@ export function GlobalPluginsStage(): ReactNode {
               onInstallInScope={(targetScope) => installInScope(targetScope, opened)}
               onRemoveInScope={(targetScope) => removeInScope(targetScope, opened.id)}
               onToggleGlobalReach={(on) => {
-                void setGlobalPluginReach(opened.id, on).catch((reason) => setRow({ pluginId: opened.id, targetScope: "global", phase: "failed", code: codeOf(reason) }));
+                const originServer = getActiveServer();
+                const opGen = ++opGenRef.current;
+                void setGlobalPluginReach(opened.id, on).catch((reason) => {
+                  if (!isCurrentOp(opGen, originServer)) return;
+                  setRow({ pluginId: opened.id, targetScope: "global", server: originServer, phase: "failed", code: codeOf(reason) });
+                });
               }}
               onToggleCommodoreReach={(targetId, on) => {
-                void setCommodorePluginReach(targetId, opened.id, on).catch((reason) => setRow({ pluginId: opened.id, targetScope: targetId, phase: "failed", code: codeOf(reason) }));
+                const originServer = getActiveServer();
+                const opGen = ++opGenRef.current;
+                void setCommodorePluginReach(targetId, opened.id, on).catch((reason) => {
+                  if (!isCurrentOp(opGen, originServer)) return;
+                  setRow({ pluginId: opened.id, targetScope: targetId, server: originServer, phase: "failed", code: codeOf(reason) });
+                });
               }}
               onRetry={() => setDetailRetry((n) => n + 1)}
               onTrust={(fresh, targetScope) => saveInScope(targetScope, opened.id, true, fresh)}
-              onCancelTrust={() => setRow(null)}
+              onCancelTrust={cancelPendingRow}
             />
           ) : marketScope ? (
             <>
@@ -3575,7 +3675,7 @@ export function GlobalPluginsStage(): ReactNode {
                           onOpen={(triggerKey) => openDetail(entry.id, "home", triggerKey)}
                           onInstall={() => installInScope(globalScope ? "global" : commodoreId!, entry)}
                           onTrust={(fresh) => saveInScope(globalScope ? "global" : commodoreId!, entry.id, true, fresh)}
-                          onCancel={() => setRow(null)}
+                          onCancel={cancelPendingRow}
                         />
                       ))}
                     </div>

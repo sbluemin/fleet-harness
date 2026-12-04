@@ -384,4 +384,206 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     });
     expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set") && (req.body as { pluginId?: string; installed?: boolean }).pluginId === "brief-skill@official" && (req.body as { installed?: boolean }).installed === false)).toBe(true);
   });
+
+  it("blocks late inspect and trust_required follow-ups across server switch and unmount", async () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    let resolveInspectA: ((res: Response) => void) | null = null;
+    let resolveTrustFollowupA: ((res: Response) => void) | null = null;
+    let inspectCallsA = 0;
+    const serverBMutations: string[] = [];
+    const serverAMutations: string[] = [];
+
+    const catalogFor = (label: string): PluginCatalogView => ({
+      marketplaces: [{ name: "official", kind: "github", locator: "org/official", preset: true, enabled: true, status: "ready", pluginCount: 2 }],
+      plugins: [
+        { id: "safe-skill@official", name: "safe-skill", displayName: `${label} Safe Skill`, marketplace: "official", description: "No runs" },
+        { id: "late-trust@official", name: "late-trust", displayName: `${label} Late Trust`, marketplace: "official", description: "Server demands trust" },
+      ],
+    });
+
+    const connA = createFakeServerConnection({
+      id: "srv-stage-a",
+      kind: "home",
+      status: "open",
+      onRequest: (path, init) => {
+        const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
+        if (path.endsWith("/commodore/list")) return Response.json({ commodores: [] });
+        if (path.endsWith("/commodore/marketplaces/list")) return Response.json(catalogFor("ServerA"));
+        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+        if (path.endsWith("/commodore/plugins/auth/status")) return Response.json({ checked: true, plugins: [] });
+        if (path.endsWith("/commodore/plugins/inspect")) {
+          const id = String(body.pluginId ?? "");
+          if (id === "safe-skill@official") {
+            return new Promise<Response>((resolve) => { resolveInspectA = resolve; });
+          }
+          if (id === "late-trust@official") {
+            inspectCallsA += 1;
+            if (inspectCallsA === 1) {
+              return Response.json({ plugin: { id, name: "late-trust", displayName: "ServerA Late Trust", marketplace: "official" } });
+            }
+            return new Promise<Response>((resolve) => { resolveTrustFollowupA = resolve; });
+          }
+        }
+        if (path.endsWith("/commodore/plugins/global/set")) {
+          const id = String(body.pluginId ?? "");
+          serverAMutations.push(id);
+          if (id === "late-trust@official") {
+            return Response.json({ error: "trust_required" }, { status: 409 });
+          }
+          return Response.json({ plugins: [id], objectiveExcluded: [], installedBy: {} });
+        }
+        return Response.json({});
+      },
+    });
+
+    const connB = createFakeServerConnection({
+      id: "srv-stage-b",
+      kind: "remote",
+      status: "open",
+      onRequest: (path, init) => {
+        const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
+        if (path.endsWith("/commodore/list")) return Response.json({ commodores: [] });
+        if (path.endsWith("/commodore/marketplaces/list")) return Response.json(catalogFor("ServerB"));
+        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+        if (path.endsWith("/commodore/plugins/auth/status")) return Response.json({ checked: true, plugins: [] });
+        if (path.endsWith("/commodore/plugins/global/set") || path.endsWith("/commodore/plugins/set")) {
+          serverBMutations.push(String(body.pluginId ?? ""));
+        }
+        return Response.json({});
+      },
+    });
+
+    const fake = createFakeScreenSlots({ connections: [connA, connB], appVersion: "1.0.0", layout: "wide" });
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
+
+    const registry = createServerStoreRegistry({
+      connections: fake.slots.connections,
+      screenStorage: testStorage.storage,
+    });
+    const controller = createActiveServerController(registry);
+    const unbindController = bindActiveServerController(controller);
+    cleanups.push(() => {
+      unbindController();
+      controller.dispose();
+      registry.disposeAll();
+    });
+    const switchTo = (serverId: string) => {
+      controller.commitSwitch(controller.get(serverId));
+    };
+
+    const consoleEvents = {
+      subscribe: () => () => {},
+      onReconnect: () => () => {},
+    };
+    cleanups.push(installCommodoreState({
+      api: {
+        fetch: (path: string, init?: RequestInit) => (controller.active()?.id === "srv-stage-b" ? connB : connA).request(path, init),
+        url: (path: string) => path,
+      },
+      consoleEvents,
+      consoleState: {
+        subscribe: () => () => {},
+        getConnection: () => "live",
+      },
+      experiments: {
+        read: () => ({ commodore: true }),
+        subscribe: () => () => {},
+      },
+    } as unknown as CommodoreClientDeps));
+    cleanups.push(installCommodoreList(consoleEvents));
+    cleanups.push(installGlobalPlugins(consoleEvents));
+
+    mountNode = document.createElement("div");
+    popupHost = document.createElement("div");
+    document.body.append(mountNode, popupHost);
+    root = createRoot(mountNode);
+    act(() => {
+      root!.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
+          <GlobalPluginsStage />
+        </PopupLayerProvider>,
+      );
+    });
+    await flush();
+
+    // 1) Start install on Server A; switch to Server B while inspect is in-flight; resolve stale inspect.
+    const safeCard = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("ServerA Safe Skill"))!;
+    const safeInstallBtn = [...safeCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === "Install")!;
+    act(() => { safeInstallBtn.click(); });
+    expect(resolveInspectA).not.toBeNull();
+
+    await act(async () => {
+      switchTo("srv-stage-b");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveInspectA!(Response.json({ plugin: { id: "safe-skill@official", name: "safe-skill", displayName: "ServerA Safe Skill", marketplace: "official" } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Stale inspect must NEVER post /global/set to Server B or render a stale TrustPanel.
+    expect(serverBMutations).toEqual([]);
+    expect(mountNode!.querySelector(".commodore-palette-trust")).toBeNull();
+
+    // 2) Switch back to Server A, trigger trust_required -> deferred follow-up inspect, then switch to Server B before it resolves.
+    await act(async () => {
+      switchTo("srv-stage-a");
+      await Promise.resolve();
+    });
+    await flush();
+
+    const lateTrustCard = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("ServerA Late Trust"))!;
+    const lateTrustBtn = [...lateTrustCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === "Install")!;
+    await act(async () => {
+      lateTrustBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolveTrustFollowupA).not.toBeNull();
+
+    await act(async () => {
+      switchTo("srv-stage-b");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolveTrustFollowupA!(Response.json({
+        plugin: {
+          id: "late-trust@official",
+          name: "late-trust",
+          displayName: "ServerA Late Trust",
+          marketplace: "official",
+          runs: [{ kind: "hook", label: "PreToolUse", command: "node ./late.mjs" }],
+        },
+      }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mountNode!.querySelector(".commodore-palette-trust")).toBeNull();
+    expect(serverBMutations).toEqual([]);
+
+    // 3) Unmount while inspect is in-flight -> late resolve must not trigger /global/set.
+    await act(async () => {
+      switchTo("srv-stage-a");
+      await Promise.resolve();
+    });
+    await flush();
+    resolveInspectA = null;
+    const beforeUnmountCount = serverAMutations.length;
+    const safeCardAgain = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("ServerA Safe Skill"))!;
+    const safeInstallAgain = [...safeCardAgain.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === "Install")!;
+    act(() => { safeInstallAgain.click(); });
+    expect(resolveInspectA).not.toBeNull();
+
+    act(() => { root!.unmount(); });
+    await act(async () => {
+      resolveInspectA!(Response.json({ plugin: { id: "safe-skill@official", name: "safe-skill", displayName: "ServerA Safe Skill", marketplace: "official" } }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(serverAMutations.length).toBe(beforeUnmountCount);
+  });
 });
