@@ -10,6 +10,8 @@
       "import": "./index.ts",
       "default": "./index.ts"
     },
+    "./companion": "./features/companion/client/index.ts",
+    "./companion-chat": "./core/client/src/app/companion-chat.ts",
     "./connection": {
       "types": "./connection/index.ts",
       "import": "./connection/index.ts",
