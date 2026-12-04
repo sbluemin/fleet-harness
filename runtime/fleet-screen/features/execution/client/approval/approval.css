@@ -429,7 +429,6 @@
 .approval-card-title { font-size: var(--t-md); font-weight: var(--weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .approval-card-from { font-size: var(--t-xs); color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .approval-card-life { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-xs); color: var(--text-secondary); white-space: nowrap; flex: none; }
-.approval-op { display: inline-flex; align-items: center; height: 18px; margin-left: 6px; padding: 0 7px; border-radius: var(--radius-pill); font-size: var(--t-xs); font-weight: var(--weight-medium); box-shadow: inset 0 0 0 0.5px var(--hairline-strong); vertical-align: 1px; }
 .approval-lead { margin: 0; font-size: var(--t-md); color: var(--text-secondary); }
 .approval-replaced { margin: 0; font-size: var(--t-xs); color: var(--text-tertiary); }
 .approval-diff { border-radius: var(--radius-md); box-shadow: inset 0 0 0 0.5px var(--hairline); font-size: var(--t-md); line-height: 1.6; }

@@ -12,7 +12,7 @@ import type { ClientTheaterInboxCapability } from "../../workspace/shared/theate
 
 import { actionFailureWord, commodoreChatEntries, commodoreCliFailure, commodoreConsultationCutoff, commodoreConversationEntries, commodoreConversationLiveEntries, commodoreConversationTarget, errorWord } from "./commodore-chat.js";
 import { useCommodoreDecisionDock } from "./commodore-person-inbox.js";
-import { attachToCommodoreComposer, CommodoreClearButton, CommodoreComposer, CommodoreDescription, CommodoreIntel, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
+import { attachToCommodoreComposer, CommodoreClearButton, CommodoreComposer, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { CommodoreComposerSettings, requestCommodoreComposerSettings, type CommodoreComposerSettingsSection } from "./commodore-composer-settings.js";
@@ -488,9 +488,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
           floatingPanel
           onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
           onPanelClear={clearMapFailure}
-          editors={(pickedIntelId) => ({
+          editors={() => ({
             description: <CommodoreDescription key={commodoreId} t={t} commodoreId={commodoreId} description={view.state.description} {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})} onFail={failMap} onClear={clearMapFailure} />,
-            intel: <CommodoreIntel t={t} theaterId={commodoreId} intel={view.state.intel} sources={view.state.sources} selectedId={pickedIntelId} {...(editRequest?.target === "intel" ? { focusAddKey: editRequest.nonce } : {})} onFail={failMap} onClear={clearMapFailure} />,
           })}
           failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
           onExit={() => setCommodoreMapMode(commodoreId, "chat")}
@@ -578,13 +577,12 @@ function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly c
   const memory = useCommodoreMemory(commodoreId);
   const mapMode = useCommodoreMapMode(commodoreId);
   const description = view?.state.description.text.trim() ?? "";
-  const intelCount = view?.state.intel.length ?? 0;
   const memoryCount = memory.entries.length;
   return (
     <div className="commodore-profile-footer">
       {description ? <p className="commodore-profile-desc">{description}</p> : null}
       <div className="commodore-profile-meta">
-        <span>{t("commodore.map.countMemory", { n: memoryCount })} · {t("commodore.map.countIntel", { n: intelCount })}</span>
+        <span>{t("commodore.map.countMemory", { n: memoryCount })}</span>
         {mapMode !== "map" ? (
           <button
             type="button"
@@ -594,7 +592,7 @@ function CommodoreProfileFooter({ commodoreId, language, onClose }: { readonly c
               setCommodoreMapMode(commodoreId, "map");
             }}
           >
-            {description || intelCount > 0 ? t("commodore.edge.editInMap") : t("commodore.edge.openMap")}
+            {description ? t("commodore.edge.editInMap") : t("commodore.edge.openMap")}
           </button>
         ) : null}
       </div>

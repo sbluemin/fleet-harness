@@ -63,12 +63,6 @@ export function mapNodeRgb(palette: MapRgbPalette, node: MapNode): MapRgb {
       return palette.core;
     case "description":
       return palette.description;
-    case "intel":
-    case "intel-hub":
-    case "intel-overflow":
-      return palette.intel;
-    case "source":
-      return palette.source;
     case "objective":
       return palette.objective;
     case "branch":
@@ -79,23 +73,17 @@ export function mapNodeRgb(palette: MapRgbPalette, node: MapNode): MapRgb {
 }
 
 /**
- * 시안 radius() — 핵 22, 허브·설명 10, 주제·정보·출처 4.5, 목표·기억은 이웃 수에 따라 자란다.
- * `+N` 묶음은 시안에 없지만 수정 8-1의 고리와 함께 정보 점보다 큰 7로 둔다.
+ * 시안 radius() — 핵 22, 허브·설명 10, 주제 4.5, 목표·기억은 이웃 수에 따라 자란다.
  */
 export function mapNodeRadiusPx(node: MapNode, degree: number): number {
   switch (node.kind) {
     case "core":
       return 22;
     case "description":
-    case "intel-hub":
     case "branch":
       return 10;
     case "topic":
-    case "intel":
-    case "source":
       return 4.5;
-    case "intel-overflow":
-      return 7;
     case "objective":
       return 5 + Math.min(5, Math.max(0, degree) * 0.6);
     case "memory":
@@ -108,27 +96,22 @@ export function mapNodeDegree(graph: MapGraph, id: string): number {
   return graph.adjacent.get(id)?.length ?? 0;
 }
 
-export type MapEdgeRole = "trunk" | "branch" | "twig" | "intel" | "link" | "objective" | "source";
+export type MapEdgeRole = "trunk" | "branch" | "twig" | "link" | "objective";
 
 /**
  * 시안의 선 종류로 옮긴다 — 핵에서 나가는 구조선 trunk, 허브→주제 branch,
- * 주제→기억 twig, 정보 허브→정보 intel, 명시 링크 link, 같은 목표 objective,
- * 정보→출처 source(시안 objective 연결과 같은 자리의 보조선).
+ * 주제→기억 twig, 명시 링크 link, 같은 목표 objective.
  */
 export function mapEdgeRole(graph: MapGraph, edge: MapEdge): MapEdgeRole {
   if (edge.kind === "link") return "link";
   if (edge.kind === "objective") return "objective";
-  if (edge.kind === "source") return "source";
   if (edge.from === "core") return "trunk";
   const from = graph.byId.get(edge.from);
-  const to = graph.byId.get(edge.to);
-  if (to?.kind === "source") return "source";
-  if (from?.kind === "intel-hub") return "intel";
   if (from?.kind === "topic") return "twig";
   return "branch";
 }
 
-/** 시안 선 알파 — trunk .55 / branch .4 / twig .26 / intel .26 / link .6 / 목표 .11. */
+/** 시안 선 알파 — trunk .55 / branch .4 / twig .26 / link .6 / 목표 .11. */
 export function mapEdgeAlpha(role: MapEdgeRole): number {
   switch (role) {
     case "trunk":
@@ -136,8 +119,6 @@ export function mapEdgeAlpha(role: MapEdgeRole): number {
     case "branch":
       return 0.4;
     case "twig":
-    case "intel":
-    case "source":
       return 0.26;
     case "link":
       return 0.6;

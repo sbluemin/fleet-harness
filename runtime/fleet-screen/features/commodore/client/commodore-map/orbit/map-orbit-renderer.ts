@@ -46,10 +46,8 @@ import {
 const MIN_SECTOR = Math.PI / 9;
 /** 허브 고리는 라벨이 서로 겹치지 않게 조금 넓힌다 — 바깥 고리 대비 비율은 시안과 같다. */
 const HUB_RADIUS = 1.8;
-const INTEL_RADIUS = 2.35;
 const TOPIC_RADIUS = 2.2;
 const LEAF_RADII = [2.7, 2.95, 3.2] as const;
-const SOURCE_RADIUS = 3.6;
 const OBJECTIVE_RADIUS = 4.1;
 
 /** 시안 radius를 휴대폰 무대에 맞게 줄인 배율 — 고르기 반경도 이 보이는 크기다. */
@@ -145,29 +143,17 @@ function placeGraph(graph: MapGraph): Map<string, { x: number; y: number }> {
   const sectorOf = (branch: MapBranchKey): OrbitSector => sectors.get(branch) ?? { start: 0, end: MIN_SECTOR };
   const nodeOf = (branch: MapBranchKey): { x: number; y: number } => polar(sectorMid(sectorOf(branch)), HUB_RADIUS);
 
-  // 허브 — 설명·정보·기억 4갈래는 자기 구역의 중앙, 반지름 1.
+  // 허브 — 설명·기억 4갈래는 자기 구역의 중앙, 반지름 1.
   for (const node of graph.nodes) {
-    if (node.kind === "description" || node.kind === "intel-hub" || node.kind === "branch") {
+    if (node.kind === "description" || node.kind === "branch") {
       out.set(node.id, nodeOf(node.branch ?? "description"));
     }
   }
 
-  // 정보 갈래 — 정보·묶음은 안쪽 고리, 출처는 바깥 고리.
-  const intelSector = sectorOf("intel");
-  const intelNodes = graph.nodes.filter((node) => node.kind === "intel" || node.kind === "intel-overflow");
-  intelNodes.forEach((node, index) => {
-    const radius = node.kind === "intel-overflow" ? 1.6 : INTEL_RADIUS + (index % 2) * 0.26;
-    out.set(node.id, polar(angleAt(intelSector, index, intelNodes.length), radius));
-  });
-  const sources = graph.nodes.filter((node) => node.kind === "source");
-  sources.forEach((node, index) => {
-    out.set(node.id, polar(angleAt(intelSector, index, sources.length), SOURCE_RADIUS));
-  });
-
   // 기억 갈래 — 주제는 중간 고리, 기억은 주제 구역 안에서 세 고리를 번갈아 쓴다.
   let leafIndex = 0;
   for (const branch of MAP_BRANCH_ORDER) {
-    if (branch === "description" || branch === "intel") continue;
+    if (branch === "description") continue;
     const sector = sectorOf(branch);
     const topics = graph.nodes.filter((node) => node.kind === "topic" && node.branch === branch);
     const span = sector.end - sector.start;
@@ -252,7 +238,7 @@ export function createMapRenderer(): MapRenderer {
     let leaves = 0;
     for (const node of model.graph.nodes) {
       if (!isVisible(node.id)) continue;
-      if (node.kind === "intel" || node.kind === "memory") leaves += 1;
+      if (node.kind === "memory") leaves += 1;
     }
     if (leaves === 0) return Infinity;
     const circumference = Math.PI * 2 * state.view.k * LEAF_RADII.reduce((sum, radius) => sum + radius, 0);
@@ -265,7 +251,7 @@ export function createMapRenderer(): MapRenderer {
     const degree = model ? mapNodeDegree(model.graph, node.id) : 0;
     const enlarged = node.id === state.hover || node.id === state.selection ? 1.4 : 1;
     const base = mapNodeRadiusPx(node, degree) * ORBIT_RADIUS_SCALE * radii.density * atZoom * enlarged;
-    const leaf = node.kind === "intel" || node.kind === "memory";
+    const leaf = node.kind === "memory";
     const capped = leaf ? Math.min(base, radii.spacing * LEAF_SPACING_RATIO) : base;
     const floor = leaf ? MIN_LEAF_PX : node.kind === "core" ? MIN_NODE_PX + 2 : MIN_NODE_PX;
     return Math.max(0.01, Math.min(MAX_NODE_PX, Math.max(floor, capped)));
@@ -311,19 +297,13 @@ export function createMapRenderer(): MapRenderer {
       case "core":
         return MAP_LABEL_PRIORITY.core;
       case "description":
-      case "intel-hub":
       case "branch":
         return MAP_LABEL_PRIORITY.hub;
-      case "intel-overflow":
-        return MAP_LABEL_PRIORITY.hub;
-      case "source":
-        return MAP_LABEL_PRIORITY.secondary;
       case "topic":
         if (node.id === state.selection || node.id === state.hover) return MAP_LABEL_PRIORITY.forced;
         return zoom() >= TOPIC_LABEL_ZOOM ? MAP_LABEL_PRIORITY.zoomTopic : null;
       case "objective":
       case "memory":
-      case "intel":
         if (node.id === state.selection || node.id === state.hover) return MAP_LABEL_PRIORITY.forced;
         return focusLabels?.has(node.id) ? MAP_LABEL_PRIORITY.focus : null;
     }
@@ -473,7 +453,6 @@ export function createMapRenderer(): MapRenderer {
         { r: HUB_RADIUS, a: 0.16 },
         { r: TOPIC_RADIUS, dash: [3, 5], a: 0.14 },
         { r: LEAF_RADII[1], a: 0.15 },
-        { r: SOURCE_RADIUS, dash: [2, 5], a: 0.12 },
         { r: OBJECTIVE_RADIUS, a: 0.22 },
       ];
       for (const spec of ringSpecs) {
@@ -523,7 +502,7 @@ export function createMapRenderer(): MapRenderer {
       const cy = core ? my + (core.y - my) * 0.14 : my;
       const lw = touches ? 2.0 : role === "trunk" ? 1.9 : role === "link" ? 1.3 : role === "branch" ? 1.2 : 0.85;
       ctx.save();
-      if (edge.kind === "objective" || edge.kind === "source") ctx.setLineDash([2.5, 3.5]);
+      if (edge.kind === "objective") ctx.setLineDash([2.5, 3.5]);
       if (!light && (role === "trunk" || touches || role === "link")) {
         ctx.strokeStyle = rgbCss(color, alpha * 0.28);
         ctx.lineWidth = lw + 2.8;
@@ -557,7 +536,7 @@ export function createMapRenderer(): MapRenderer {
       const dim = focus !== null && !focus.has(node.id);
       const color = mapNodeRgb(rgb, node);
       const alpha = 0.96 * (dim ? 0.14 : 1) * (node.stale ? 0.6 : 1) * (node.kind === "topic" ? 0.78 : 1);
-      const isMajor = node.kind === "core" || node.kind === "description" || node.kind === "branch" || node.kind === "intel-hub";
+      const isMajor = node.kind === "core" || node.kind === "description" || node.kind === "branch";
 
       if (!light) {
         if (isMajor || r >= 3.5) {
@@ -595,21 +574,6 @@ export function createMapRenderer(): MapRenderer {
         }
         ctx.restore();
         drawOpticalBead(point.x, point.y, r, color, alpha, true);
-      } else if (node.kind === "intel") {
-        // 정보: 45도 회전 둥근 마름모 크리스탈
-        ctx.save();
-        ctx.translate(point.x, point.y);
-        ctx.rotate(Math.PI / 4);
-        const s = r * 1.48;
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = rgbCss(color);
-        ctx.beginPath();
-        ctx.roundRect(-s / 2, -s / 2, s, s, Math.max(1.2, s * 0.22));
-        ctx.fill();
-        ctx.strokeStyle = light ? "rgba(255,255,255,0.78)" : rgbCss(mixRgb(color, [255, 255, 255], 0.42), 0.85);
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
-        ctx.restore();
       } else if (node.kind === "objective") {
         // 목표: 바탕 채움 + 또렷한 외곽 링 + 중앙 점
         ctx.save();
@@ -626,13 +590,6 @@ export function createMapRenderer(): MapRenderer {
         ctx.arc(point.x, point.y, Math.max(1.4, r * 0.34), 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-      } else if (node.kind === "intel-overflow") {
-        // +N 묶음: 외곽 고리 + 내부 3점
-        kit.ring(point.x, point.y, r * 1.15, r * 1.15, rgbCss(color, 0.92), alpha, 1.5);
-        for (let k = 0; k < 3; k += 1) {
-          const ka = k * 2.0943951;
-          kit.dot(point.x + Math.cos(ka) * r * 0.44, point.y + Math.sin(ka) * r * 0.44, Math.max(1.3, r * 0.25), rgbCss(color), alpha);
-        }
       } else {
         if (isMajor) kit.ring(point.x, point.y, r * 1.38, r * 1.38, rgbCss(color, 0.46), alpha, 1.15);
         drawOpticalBead(point.x, point.y, r, color, alpha, isMajor);
@@ -682,7 +639,7 @@ export function createMapRenderer(): MapRenderer {
       const point = points.get(node.id);
       if (!point) continue;
       if (point.x < -40 || point.x > w + 40 || point.y < -20 || point.y > h + 20) continue;
-      const strong = node.kind === "core" || node.kind === "description" || node.kind === "branch" || node.kind === "intel-hub";
+      const strong = node.kind === "core" || node.kind === "description" || node.kind === "branch";
       const outside = focus !== null && !focus.has(node.id);
       candidates.push({
         text: node.label,

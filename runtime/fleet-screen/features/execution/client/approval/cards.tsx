@@ -166,7 +166,7 @@ export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead }: 
 export function toastText(t: (key: CoreMessageKey) => string, toast: { readonly status: string; readonly reason?: string; readonly type: string }): string {
   if (toast.reason === "item-removed") return t("approval.toast.itemRemoved");
   if (toast.reason === "replaced") return t("approval.toast.replaced");
-  if (toast.status === "approved") return t(toast.type === "computer.use" ? "approval.toast.approvedComputer" : toast.type === "commodore.intel" ? "approval.toast.approvedIntel" : "approval.toast.approvedDesc");
+  if (toast.status === "approved") return t(toast.type === "computer.use" ? "approval.toast.approvedComputer" : "approval.toast.approvedDesc");
   if (toast.status === "rejected") return t("approval.toast.rejected");
   if (toast.status === "expired") return t("approval.toast.expired");
   return t("approval.toast.withdrawn");
@@ -174,7 +174,6 @@ export function toastText(t: (key: CoreMessageKey) => string, toast: { readonly 
 
 export function announceText(t: (key: CoreMessageKey) => string, type: string): string {
   if (type === "computer.use") return t("approval.announce.computer");
-  if (type === "commodore.intel") return t("approval.announce.intel");
   return t("approval.announce.desc");
 }
 
@@ -184,8 +183,4 @@ function ComputerGlyph() {
 
 export function DescriptionGlyph() {
   return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M3 4h10M3 8h6M3 12h4" /><path d="m10.5 12.5 3-3-1.5-1.5-3 3V12.5z" /></svg>;
-}
-
-export function IntelGlyph() {
-  return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="2.5" width="10" height="11" rx="1.5" /><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" /></svg>;
 }

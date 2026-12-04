@@ -9,7 +9,7 @@ import { CommodoreAskCard } from "../../../../features/commodore/client/commodor
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { commodoreConversationSurface, commodoreHomeTheater, openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
-import { CommodoreDescription, CommodoreIntel, CommodoreSettings } from "../../../../features/commodore/client/commodore-inbox-section.js";
+import { CommodoreDescription, CommodoreSettings } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
 import { MEMORY_BRANCH_LABEL, useCommodoreMemoryTree } from "../../../../features/commodore/client/commodore-memory.js";
 import { CommodoreRoutines } from "../../../../features/commodore/client/commodore-routines.js";
@@ -1292,20 +1292,6 @@ function WorldCommodorePanelBody({
               t={t}
               commodoreId={commodoreId}
               description={view.state.description}
-              onFail={onFail}
-              onClear={onClear}
-            />
-          </section>
-
-          <section
-            className="the-world-panel-card"
-            data-empty={view.state.intel.length === 0 ? "true" : "false"}
-          >
-            <CommodoreIntel
-              t={t}
-              theaterId={commodoreId}
-              intel={view.state.intel}
-              sources={view.state.sources}
               onFail={onFail}
               onClear={onClear}
             />

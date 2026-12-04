@@ -17,7 +17,7 @@ import {
 } from "@fleet-console/ui/popup-layer";
 
 import "./approval.css";
-import { ApprovalActions, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, IntelGlyph, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
+import { ApprovalActions, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
 import { approvalAnnounce, approvalArrival, approvalItems, approvalOpen, approvalToasts, closeApprovalList, installApprovals, openApprovalList, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
 
 const COMPACT_RING_PERIM = 148;
@@ -97,8 +97,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
     const base = objectiveTitle ? t("approval.sidebarUrgentWithTitle", { title: objectiveTitle }) : t("approval.capsuleUrgent");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
   } else if (pending > 0) {
-    const first = waiting[0];
-    const base = first?.type === "commodore.intel" ? t("approval.intelTitle") : t("approval.descTitle");
+    const base = t("approval.descTitle");
     summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
   }
 
@@ -299,7 +298,7 @@ function ApprovalList() {
           {waiting.length > 0 ? (
             <section>
               <h3 className="approval-group">{t("approval.waiting")}<span>{t("approval.waitingNote")}</span></h3>
-              <div className="approval-stack">{waiting.map((item) => item.type === "commodore.intel" ? <IntelRow key={item.id} item={item} /> : <DescriptionRow key={item.id} item={item} />)}</div>
+              <div className="approval-stack">{waiting.map((item) => <DescriptionRow key={item.id} item={item} />)}</div>
             </section>
           ) : null}
         </div>
@@ -334,49 +333,6 @@ function DescriptionRow({ item }: { readonly item: ApprovalItem }) {
     >
       <ApprovalDiff now={current} after={proposed} nowLabel={t("approval.nowLabel")} afterLabel={t("approval.afterLabel")} none={t("approval.none")} />
       <ApprovalActions pending={pending} error={error} primary secondaryLabel={t("approval.reject")} primaryLabel={t("approval.approve")} onSecondary={answer("reject")} onPrimary={answer("approve")} effect={t("approval.descEffect")} />
-    </ApprovalCardFrame>
-  );
-}
-
-function IntelRow({ item }: { readonly item: ApprovalItem }) {
-  const t = useT();
-  const kind = item.payload.kind === "edit" || item.payload.kind === "remove" ? item.payload.kind : "add";
-  const targetId = text(item.payload.targetId);
-  const intelId = text(item.payload.intelId);
-  const proposed = text(item.payload.text);
-  const commodore = useCommodore(targetId);
-  const names = useSyncExternalStore(subscribeCommodoreList, readCommodoreList, readCommodoreList);
-  useEffect(() => { if (targetId) void loadCommodore(targetId); }, [targetId]);
-  const current = commodore.view?.state.intel.find((entry) => entry.id === intelId)?.text ?? null;
-  const { pending, error, answer } = useApprovalAnswer(item.id);
-  const label = t(kind === "add" ? "approval.intelAdd" : kind === "edit" ? "approval.intelEdit" : "approval.intelRemove");
-  return (
-    <ApprovalCardFrame
-      titleId={`approval-intel-${item.id}`}
-      glyph={<IntelGlyph />}
-      title={<>{t("approval.intelTitle")}<span className="approval-op">{label}</span></>}
-      from={nameOf(t, names, text(item.payload.proposerId), targetId)}
-      life={<span className="approval-card-life"><LifeRing /><span>{t("approval.until")}</span></span>}
-      replaced={item.payload.replaced === true}
-    >
-      <ApprovalDiff
-        now={kind === "add" ? null : current}
-        after={kind === "remove" ? null : proposed}
-        nowLabel={t("approval.nowLabel")}
-        afterLabel={t("approval.afterLabel")}
-        none={t("approval.none")}
-        afterNone={kind === "remove" ? t("approval.noneRemoved") : undefined}
-      />
-      <ApprovalActions
-        pending={pending}
-        error={error}
-        primary={kind !== "remove"}
-        secondaryLabel={t("approval.reject")}
-        primaryLabel={t(kind === "remove" ? "approval.remove" : "approval.approve")}
-        onSecondary={answer("reject")}
-        onPrimary={answer("approve")}
-        effect={t(kind === "add" ? "approval.intelAddEffect" : kind === "edit" ? "approval.intelEditEffect" : "approval.intelRemoveEffect", { name: commodoreName(names, targetId) })}
-      />
     </ApprovalCardFrame>
   );
 }

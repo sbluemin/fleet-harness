@@ -550,8 +550,8 @@ type Rgb = readonly [number, number, number];
 type PaletteRgb = ReturnType<typeof mapPaletteToRgb>;
 
 const Z_SPAN: Partial<Record<MapNode["kind"], number>> = {
-  core: 0, "intel-hub": 45, branch: 45, description: 35, topic: 105,
-  memory: 270, intel: 170, "intel-overflow": 170, objective: 360, source: 340,
+  core: 0, branch: 45, description: 35, topic: 105,
+  memory: 270, objective: 360,
 };
 
 function depthOf(node: MapNode): number {
@@ -564,12 +564,9 @@ function depthOf(node: MapNode): number {
 function radiusOf(node: MapNode, degree: number): number {
   switch (node.kind) {
     case "core": return 20;
-    case "branch": case "intel-hub": case "description": return 10.5;
+    case "branch": case "description": return 10.5;
     case "topic": return 5.2;
     case "objective": return 4.4 + Math.min(2.6, degree * 0.32);
-    case "source": return 5.4 + Math.min(3.4, degree * 0.42);
-    case "intel": return 5.4;
-    case "intel-overflow": return 8.2;
     case "memory": return 4.2 + Math.min(4.8, degree * 0.78);
   }
 }
@@ -577,10 +574,8 @@ function radiusOf(node: MapNode, degree: number): number {
 function shapeCodeOf(node: MapNode): number {
   switch (node.kind) {
     case "core": return 1;
-    case "branch": case "intel-hub": case "description": return 2;
-    case "intel": return 3;
+    case "branch": case "description": return 2;
     case "objective": return 4;
-    case "intel-overflow": return 5;
     default: return 0;
   }
 }
@@ -589,8 +584,6 @@ function paletteKeyOf(node: MapNode): keyof MapPalette {
   switch (node.kind) {
     case "core": return "core";
     case "description": return "description";
-    case "intel-hub": case "intel": case "intel-overflow": return "intel";
-    case "source": return "source";
     case "objective": return "objective";
     case "branch": case "topic": case "memory":
       return node.branch === "person" || node.branch === "theater" || node.branch === "lessons" || node.branch === "crew"
@@ -603,14 +596,13 @@ function relativeLuminance(rgb: Rgb): number {
   return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
 }
 
-const SECTOR_BRANCHES: readonly MapBranchKey[] = ["description", "theater", "lessons", "crew", "person", "intel"];
+const SECTOR_BRANCHES: readonly MapBranchKey[] = ["description", "theater", "lessons", "crew", "person"];
 const FALLBACK_BRANCH_ANGLE: Record<MapBranchKey, number> = {
   description: Math.PI / 2,
-  theater: Math.PI / 6,
-  lessons: -Math.PI / 6,
-  crew: -Math.PI / 2,
-  person: (-5 * Math.PI) / 6,
-  intel: (5 * Math.PI) / 6,
+  theater: Math.PI / 10,
+  lessons: (-3 * Math.PI) / 10,
+  crew: (-7 * Math.PI) / 10,
+  person: (9 * Math.PI) / 10,
 };
 
 interface EdgeRecord {
@@ -618,7 +610,7 @@ interface EdgeRecord {
   readonly b: number;
   readonly baseAlpha: number;
   readonly baseWidth: number;
-  readonly kind: "tree" | "link" | "objective" | "source";
+  readonly kind: "tree" | "link" | "objective";
   readonly isTrunk: boolean;
   readonly isBranch: boolean;
 }
@@ -1090,11 +1082,11 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       this.degree[a]! += 1;
       this.degree[b]! += 1;
       const isTrunk = nodes[a]!.kind === "core";
-      const isBranch = nodes[b]!.kind === "topic" || nodes[b]!.kind === "source";
+      const isBranch = nodes[b]!.kind === "topic";
       let baseAlpha = 0.28;
       let baseWidth = 0.9;
       if (edge.kind === "link") { baseAlpha = 0.56; baseWidth = 1.4; }
-      else if (edge.kind === "objective" || edge.kind === "source") { baseAlpha = 0.18; baseWidth = 0.9; }
+      else if (edge.kind === "objective") { baseAlpha = 0.18; baseWidth = 0.9; }
       else if (isTrunk) { baseAlpha = 0.64; baseWidth = 2.25; }
       else if (isBranch) { baseAlpha = 0.44; baseWidth = 1.3; }
       this.edgeList.push({ a, b, baseAlpha, baseWidth, kind: edge.kind, isTrunk, isBranch });
@@ -1139,7 +1131,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     const rDash = new Float32Array(totalVerts);
     for (let e = 0; e < m; e += 1) {
       const edge = this.edgeList[e]!;
-      const dash = (edge.kind === "objective" || edge.kind === "source") ? 1 : 0;
+      const dash = edge.kind === "objective" ? 1 : 0;
       const phase = ((e * 0.371) % 1);
       const vBase = e * vertsPerEdge;
       for (let s = 0; s <= EDGE_SEGMENTS; s += 1) {
@@ -1479,7 +1471,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
         const bend = Math.min(28, len * 0.10) * dir;
         cx = mx + nx * bend;
         cy = my + ny * bend;
-      } else if (edge.kind === "objective" || edge.kind === "source") {
+      } else if (edge.kind === "objective") {
         const bend = Math.min(24, len * 0.06) * dir;
         cx = mx + nx * bend;
         cy = my + ny * bend;
@@ -1649,8 +1641,9 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       const bAct = u.uBranchActive!.value as Float32Array;
       const coreX = this.coreIndex >= 0 ? this.wx[this.coreIndex]! : this.center.x;
       const coreY = this.coreIndex >= 0 ? this.wy[this.coreIndex]! : this.center.y;
+      bAct.fill(0);
       SECTOR_BRANCHES.forEach((branch, idx) => {
-        const hubId = branch === "description" ? "desc" : branch === "intel" ? "intel" : `mem:${branch}`;
+        const hubId = branch === "description" ? "desc" : `mem:${branch}`;
         const hi = this.index.get(hubId);
         const c = branch === "description" ? rgb.core : rgb[branch];
         bRgb[idx]!.set(c[0] / 255, c[1] / 255, c[2] / 255);
@@ -1784,7 +1777,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       let colA: Rgb = colors[edge.a]!;
       let colB: Rgb = colors[edge.b]!;
       if (edge.kind === "link") { colA = linkRgb; colB = linkRgb; }
-      else if (edge.kind === "objective" || edge.kind === "source") {
+      else if (edge.kind === "objective") {
         const c = touches ? linkRgb : objectiveRgb;
         colA = c; colB = c;
       } else if (!edge.isTrunk) {

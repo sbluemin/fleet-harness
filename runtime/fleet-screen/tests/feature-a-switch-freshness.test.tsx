@@ -579,7 +579,7 @@ function createDefaultAlphaState(overrides: Partial<MutableServerState> = {}): M
     records: [{ id: ALPHA_OBJECTIVE_ID, title: "Alpha Objective v1" }],
     modelRosterLabel: "Alpha Model v1",
     modelAuthSignedIn: false,
-    approvals: [{ id: "appr-a1", type: "commodore.intel", createdAt: 100, payload: { summary: "v1" } }],
+    approvals: [{ id: "appr-a1", type: "commodore.description", createdAt: 100, payload: { summary: "v1" } }],
     quotaToolbarProviders: ["claude"],
     quotaProviderOrder: ["claude", "codex"],
     quotaClaudeUsedPercent: 15,

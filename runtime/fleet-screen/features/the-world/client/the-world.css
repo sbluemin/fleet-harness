@@ -3908,8 +3908,7 @@ html[data-window-drag="true"] .the-world-root :is(
   line-height: 1.4;
 }
 
-.the-world-panel-card[data-empty="true"] .commodore-theaters-add,
-.the-world-panel-card[data-empty="true"] .objectives-commodore-intel-add {
+.the-world-panel-card[data-empty="true"] .commodore-theaters-add {
   margin-top: 2px;
   min-height: 28px;
   padding-block: 4px;
@@ -4491,7 +4490,7 @@ html[data-window-drag="true"] .the-world-root :is(
   font-weight: var(--weight-bold);
 }
 
-.the-world-console-host :is(.objectives-commodore-hint, .fc-settings-row__hint, .objectives-commodore-panel-meta, .objectives-commodore-intel-when, .objectives-commodore-intel-source, .commodore-theaters-missing) {
+.the-world-console-host :is(.objectives-commodore-hint, .fc-settings-row__hint, .objectives-commodore-panel-meta, .commodore-theaters-missing) {
   color: oklch(82% 0.012 255);
 }
 
@@ -10842,8 +10841,7 @@ html[data-window-drag="true"] .the-world-root :is(
   textarea,
   [contenteditable="true"],
   .objectives-commodore-ref-input:not([aria-disabled="true"]),
-  .objectives-commodore-description-preview:not(:disabled),
-  .objectives-commodore-intel-text.is-editable
+  .objectives-commodore-description-preview:not(:disabled)
 ) {
   cursor: text;
 }

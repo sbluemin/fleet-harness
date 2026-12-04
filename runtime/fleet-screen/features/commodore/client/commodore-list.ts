@@ -334,7 +334,7 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
 
 /**
  * 사령관 목록(`CommodoreListResponse` = `commodores[]` 요약·`order`·`sidebarLayout`)에 실제로 영향을 주는 `state` 변경만
- * 목록을 다시 읽는다. `language`·`description`·`intel*`·`sources`·`coordinates`·`commander`·`plugins`·`auto-memory`·
+ * 목록을 다시 읽는다. `language`·`description`·`coordinates`·`commander`·`plugins`·`auto-memory`·
  * `plugin-reach`·`routines`·`asks`는 `ConsoleCommodoreSummary`에 실리지 않으므로 목록을 다시 읽지 않는다.
  */
 const LIST_AFFECTING_STATE_CHANGES: ReadonlySet<CommodoreStateChange> = new Set([

@@ -561,7 +561,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     bindActiveServerForTest(storeA);
     act(() => {
       setCommodoreMapMode("comm-shared", "map");
-      setCommodoreMapSelection("comm-shared", "intel");
+      setCommodoreMapSelection("comm-shared", "mem:person");
       requestCommodoreMapEdit("comm-shared", "desc");
     });
     expect(probe.current().mode).toBe("map");
@@ -579,7 +579,7 @@ describe("feature-b (다) store multi-server isolation", () => {
     // Set distinct map state on B, then switch B -> A: clears B cleanly
     act(() => {
       setCommodoreMapMode("comm-shared", "map");
-      setCommodoreMapSelection("comm-shared", "intel");
+      setCommodoreMapSelection("comm-shared", "mem:person");
     });
     expect(probe.current().mode).toBe("map");
     act(() => {

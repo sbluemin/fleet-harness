@@ -16,10 +16,7 @@ type T = Translate<CommodoreMessageKey>;
 export function mapDisplayLabels(t: T, branchName: (branch: MemoryBranch) => string): MapDisplayLabels {
   return {
     description: t("commodore.description.label"),
-    intelHub: t("commodore.intel.label"),
     branch: branchName,
-    personSource: t("commodore.intel.fromYou"),
-    source: (label: string): string => t("commodore.map.node.source", { label }),
   };
 }
 
@@ -52,27 +49,21 @@ export interface MapPanelProps {
   readonly branchName: (branch: MemoryBranch) => string;
   readonly onSelect: (id: string) => void;
   readonly onClose: () => void;
-  /** 요약의 「+ 설명 추가 / + 정보 추가」에서 한 번에 편집까지 연다. 없으면 `onSelect`로 대신한다. */
-  readonly onQuickEdit?: (target: "desc" | "intel") => void;
+  /** 요약의 「+ 설명 추가」에서 한 번에 편집까지 연다. 없으면 `onSelect`로 대신한다. */
+  readonly onQuickEdit?: (target: "desc") => void;
   /** 요약 상태에서 패널 자체를 접는다(데스크톱 부유 인스펙터 전용). */
   readonly onDismiss?: () => void;
   /** 레일 안에서는 공용 머리(아바타·이름)가 있으니 요약 머리를 뺀다. */
   readonly compactSummary?: boolean;
   /**
-   * 사람이 고치는 설명·정보 — 데스크톱 오른쪽 사이드바가 옛 「정보」 탭의 편집 조각을 그대로 넘긴다. 있으면 설명 노드는 설명 편집을,
-   * 정보 노드는 정보 추가·수정·삭제 목록을 읽기 전용 글 대신 세우고, 요약은 비어 있는 쪽으로 가는 입구를 둔다. 없으면(폰) 읽기 전용이다.
+   * 사람이 고치는 설명 — 데스크톱 오른쪽 사이드바가 설명 편집 조각을 넘긴다. 있으면 설명 노드는 설명 편집을
+   * 읽기 전용 글 대신 세우고, 요약은 비어 있을 때 편집 입구를 둔다. 없으면(폰) 읽기 전용이다.
    */
   readonly editors?: MapPanelEditors;
 }
 
 export interface MapPanelEditors {
   readonly description: ReactNode;
-  readonly intel: ReactNode;
-}
-
-function sourceLabelOf(t: T, state: CommodoreState, sourceId: string): string {
-  if (sourceId === "person") return t("commodore.intel.fromYou");
-  return state.sources.find((source) => source.id === sourceId)?.label ?? sourceId;
 }
 
 interface CrumbItem {
@@ -146,7 +137,6 @@ function CommanderSummary({ t, commodoreId, state, entries, graph, facts, branch
   ].filter((part) => part !== null).join(" · ");
   const stats: { readonly label: string; readonly value: number }[] = [
     { label: t("commodore.map.stat.memory"), value: entries.length },
-    { label: t("commodore.map.stat.intel"), value: state.intel.length },
     { label: t("commodore.map.stat.objectives"), value: objectives },
     { label: t("commodore.map.stat.links"), value: links },
     { label: t("commodore.map.stat.stale"), value: stale },
@@ -177,21 +167,13 @@ function CommanderSummary({ t, commodoreId, state, entries, graph, facts, branch
           ? <button type="button" className="commodore-map-summary-desc" onClick={() => onSelect("desc")}>{firstDescLine}</button>
           : <p>{firstDescLine}</p>
       ) : null}
-      {/* 비어 있는 설명·정보는 바로 편집 노드로 들어갈 수 있는 뚜렷한 동작 단추로 둔다. */}
-      {editors && (!state.description.text || state.intel.length === 0) ? (
+      {/* 비어 있는 설명은 바로 편집 노드로 들어갈 수 있는 뚜렷한 동작 단추로 둔다. */}
+      {editors && !state.description.text ? (
         <div className="commodore-map-quick-actions">
-          {!state.description.text ? (
-            <button type="button" className="commodore-map-quick-btn" onClick={() => (onQuickEdit ?? onSelect)("desc")}>
-              <span className="commodore-map-quick-plus" aria-hidden="true"><PlusGlyph /></span>
-              <span>{t("commodore.description.add")}</span>
-            </button>
-          ) : null}
-          {state.intel.length === 0 ? (
-            <button type="button" className="commodore-map-quick-btn" onClick={() => (onQuickEdit ?? onSelect)("intel")}>
-              <span className="commodore-map-quick-plus" aria-hidden="true"><PlusGlyph /></span>
-              <span>{t("commodore.intel.add")}</span>
-            </button>
-          ) : null}
+          <button type="button" className="commodore-map-quick-btn" onClick={() => (onQuickEdit ?? onSelect)("desc")}>
+            <span className="commodore-map-quick-plus" aria-hidden="true"><PlusGlyph /></span>
+            <span>{t("commodore.description.add")}</span>
+          </button>
         </div>
       ) : null}
       <div className="commodore-map-stats">
@@ -316,7 +298,7 @@ export function MapPanel({ t, commodoreId, node, state, entries, graph, facts, b
   if (node && entry && node.kind === "memory") {
     title = entry.title;
     body = <MemoryDetail t={t} entry={entry} entries={entries} crumbTop={crumbTop} branchName={branchName} onSelect={onSelect} onClose={onClose} />;
-  } else if (node?.kind === "branch" && node.branch && node.branch !== "description" && node.branch !== "intel") {
+  } else if (node?.kind === "branch" && node.branch && node.branch !== "description") {
     const branchEntries = entries.filter((candidate) => candidate.branch === node.branch);
     const topics = [...new Set(branchEntries.map((candidate) => candidate.topic))].sort();
     const stale = branchEntries.filter((candidate) => Date.now() - candidate.verified > MEMORY_STALE_MS).length;
@@ -350,7 +332,7 @@ export function MapPanel({ t, commodoreId, node, state, entries, graph, facts, b
         })}
       </>
     );
-  } else if (node?.kind === "topic" && node.branch && node.branch !== "description" && node.branch !== "intel" && node.topic) {
+  } else if (node?.kind === "topic" && node.branch && node.branch !== "description" && node.topic) {
     const inTopic = entries.filter((candidate) => candidate.branch === node.branch && candidate.topic === node.topic);
     title = node.topic;
     body = (
@@ -367,64 +349,9 @@ export function MapPanel({ t, commodoreId, node, state, entries, graph, facts, b
         </section>
       </>
     );
-  } else if (node && (node.kind === "intel-hub" || node.kind === "intel")) {
-    const items = [...state.intel].sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
-    const current = node.kind === "intel" ? state.intel.find((item) => item.id === node.intelId) ?? null : null;
-    title = current ? node.label : t("commodore.map.allIntelCount", { n: items.length });
-    const trail: readonly CrumbItem[] = current
-      ? [crumbTop, { label: t("commodore.intel.label"), id: "intel" }, { label: node.label }]
-      : [crumbTop, { label: t("commodore.intel.label") }];
-    const picked = current ? (
-      <section className="commodore-map-sec commodore-map-picked" aria-label={current.text}>
-        <h3>{t("commodore.map.detail.intelPicked", { date: memoryDay(current.at), source: sourceLabelOf(t, state, current.source) })}</h3>
-        <p>{current.text}</p>
-      </section>
-    ) : null;
-    // 편집 조각이 있으면 옛 「정보」 탭의 정보 목록(수정·삭제·「+ 정보 추가」)이 읽기 전용 목록을 대신한다 — 제목은 그 목록 머리가 진다.
-    body = editors ? (
-      <>
-        <PanelNav trail={trail} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
-        {picked}
-        {editors.intel}
-        <p className="commodore-map-panel-note">{t("commodore.map.detail.intelLead", { n: items.length })}</p>
-      </>
-    ) : (
-      <>
-        <PanelNav trail={trail} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
-        <h2>{t("commodore.intel.label")}</h2>
-        <p className="commodore-map-panel-lead">{t("commodore.map.detail.intelLead", { n: items.length })}</p>
-        {picked}
-        <section className="commodore-map-sec" aria-label={t("commodore.map.allIntelCount", { n: items.length })}>
-          <h3>{t("commodore.map.allIntelCount", { n: items.length })}</h3>
-          {items.length === 0 ? <p className="commodore-map-panel-lead">{t("commodore.intel.empty")}</p> : (
-            <ul className="commodore-map-lst">
-              {items.map((item) => (
-                <EntryRow key={item.id} title={item.text} sub={memoryDay(item.at)} shape="diamond" onOpen={() => onSelect(`intel:${item.id}`)} />
-              ))}
-            </ul>
-          )}
-        </section>
-      </>
-    );
-  } else if (node?.kind === "intel-overflow") {
-    const items = [...state.intel].sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
-    title = t("commodore.map.allIntelCount", { n: items.length });
-    body = (
-      <>
-        <PanelNav trail={[crumbTop, { label: t("commodore.intel.label"), id: "intel" }, { label: title }]} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
-        <h2>{title}</h2>
-        <section className="commodore-map-sec" aria-label={title}>
-          <ul className="commodore-map-lst">
-            {items.map((item) => (
-              <EntryRow key={item.id} title={item.text} sub={`${sourceLabelOf(t, state, item.source)} · ${memoryDay(item.at)}`} shape="diamond" onOpen={() => onSelect(`intel:${item.id}`)} />
-            ))}
-          </ul>
-        </section>
-      </>
-    );
   } else if (node?.kind === "description") {
     title = t("commodore.description.label");
-    // 편집 조각이 있으면 옛 「정보」 탭의 설명 섹션(개정·눌러 고치기·저장)이 읽기 전용 글을 대신한다 — 제목은 그 섹션 머리가 진다.
+    // 편집 조각이 있으면 설명 섹션(개정·눌러 고치기·저장)이 읽기 전용 글을 대신한다 — 제목은 그 섹션 머리가 진다.
     body = editors ? (
       <>
         <PanelNav trail={[crumbTop, { label: t("commodore.description.label") }]} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
@@ -444,26 +371,6 @@ export function MapPanel({ t, commodoreId, node, state, entries, graph, facts, b
           {state.description.text ? <p>{state.description.text}</p> : <p className="commodore-map-panel-lead">{t("commodore.description.placeholder")}</p>}
         </section>
         <p className="commodore-map-panel-note">{t("commodore.map.detail.descNote")}</p>
-      </>
-    );
-  } else if (node?.kind === "source" && node.sourceId) {
-    const items = state.intel.filter((item) => item.source === node.sourceId).sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
-    title = node.label;
-    body = (
-      <>
-        <PanelNav trail={[crumbTop, { label: t("commodore.intel.label"), id: "intel" }, { label: node.label }]} closeLabel={closeLabel} onSelect={onSelect} onClose={onClose} />
-        <h2>{node.label}</h2>
-        <div className="commodore-map-panel-meta"><span>{t("commodore.map.countIntel", { n: items.length })}</span></div>
-        <section className="commodore-map-sec" aria-label={t("commodore.map.sourceIntel")}>
-          <h3>{t("commodore.map.sourceIntel")}</h3>
-          {items.length === 0 ? <p className="commodore-map-panel-lead">{t("commodore.intel.empty")}</p> : (
-            <ul className="commodore-map-lst">
-              {items.map((item) => (
-                <EntryRow key={item.id} title={item.text} sub={memoryDay(item.at)} shape="diamond" onOpen={() => onSelect(`intel:${item.id}`)} />
-              ))}
-            </ul>
-          )}
-        </section>
       </>
     );
   } else if (node?.kind === "objective" && node.objectiveId) {

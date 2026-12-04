@@ -192,7 +192,7 @@ export function useMobileAttention(state: ConsoleState, commodoreId?: string): {
   }, [approvalVersion, bindings, commodoreId, locale, scopeCommodores, state.objectiveRecordRuntime, state.objectiveRecords, t, tick, useRequests]);
 }
 
-function approvalAttentionRows(t: (key: "approval.computerTitle" | "approval.descTitle" | "approval.intelTitle" | "approval.until") => string, state: ConsoleState, commodoreId: string | undefined): MobileAttentionRow[] {
+function approvalAttentionRows(t: (key: "approval.computerTitle" | "approval.descTitle" | "approval.until") => string, state: ConsoleState, commodoreId: string | undefined): MobileAttentionRow[] {
   const rows: MobileAttentionRow[] = [];
   for (const item of approvalItems()) {
     if (item.type === "computer.use") {
@@ -203,7 +203,7 @@ function approvalAttentionRows(t: (key: "approval.computerTitle" | "approval.des
     } else {
       const targetId = typeof item.payload.targetId === "string" ? item.payload.targetId : "";
       if (commodoreId !== undefined && targetId !== commodoreId) continue;
-      rows.push({ kind: "approval", key: `approval:${item.id}`, title: t(item.type === "commodore.intel" ? "approval.intelTitle" : "approval.descTitle"), detail: t("approval.until") });
+      rows.push({ kind: "approval", key: `approval:${item.id}`, title: t("approval.descTitle"), detail: t("approval.until") });
     }
   }
   return rows;

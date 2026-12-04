@@ -1134,7 +1134,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     // Emit 3 distinct non-language state events while flight #1 is still pending.
     serverB.state.commodores.find((c) => c.commodoreId === BETA_COMMODORE_2_ID)!.description = "After 3 in-flight events";
-    for (const change of ["asks", "description", "intel"] as const) {
+    for (const change of ["asks", "description", "alias"] as const) {
       act(() => {
         serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
           op: "state",
