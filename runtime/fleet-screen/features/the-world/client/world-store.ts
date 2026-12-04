@@ -1330,7 +1330,22 @@ export function closeAllWorldModals(): void {
   emit();
 }
 
+export function hasOpenWorldModal(s: WorldStoreSnapshot = storeRef.state): boolean {
+  return (
+    s.questBoardOpen
+    || s.mailboxOpen
+    || s.roundtableOpen
+    || s.warRoomOpen
+    || s.admiralCustomizerOpen
+    || s.gazetteOpen
+    || s.stampBookOpen
+  );
+}
+
 export function setQuickJumpOpen(open: boolean): void {
+  if (open && hasOpenWorldModal(storeRef.state)) {
+    return;
+  }
   if (storeRef.state.quickJumpOpen === open && (!open || (!storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
     return;
   }
@@ -1351,6 +1366,9 @@ export function closeQuickJump(): void {
 }
 
 export function setToolsMenuOpen(open: boolean): void {
+  if (open && hasOpenWorldModal(storeRef.state)) {
+    return;
+  }
   if (storeRef.state.toolsMenuOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
     return;
   }
@@ -1371,6 +1389,9 @@ export function closeToolsMenu(): void {
 }
 
 export function setWeatherPopoverOpen(open: boolean): void {
+  if (open && hasOpenWorldModal(storeRef.state)) {
+    return;
+  }
   if (storeRef.state.weatherPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.debugPopoverOpen))) {
     return;
   }
@@ -1391,6 +1412,9 @@ export function closeWeatherPopover(): void {
 }
 
 export function setDebugPopoverOpen(open: boolean): void {
+  if (open && hasOpenWorldModal(storeRef.state)) {
+    return;
+  }
   if (storeRef.state.debugPopoverOpen === open && (!open || (!storeRef.state.quickJumpOpen && !storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen))) {
     return;
   }
@@ -1498,12 +1522,12 @@ export function dismissTopOverlayLayer(): boolean {
     closeStandup();
     return true;
   }
-  if (storeRef.state.focusTimerOpen) {
-    setFocusTimerOpen(false);
-    return true;
-  }
   if (storeRef.state.overviewMode) {
     setOverviewMode(false);
+    return true;
+  }
+  if (storeRef.state.focusTimerOpen) {
+    setFocusTimerOpen(false);
     return true;
   }
   return false;
@@ -2512,6 +2536,8 @@ export function setOverviewMode(enabled: boolean): void {
           stampBookOpen: false,
           mailboxOpen: false,
           roundtableOpen: false,
+          standupOpen: false,
+          standupFocusedCommodoreId: null,
           ...CINEMA_RESET,
           sittingAtCampfire: false,
         }

@@ -18,6 +18,7 @@ import {
   requestPlayerEmote,
   setCinemaMode,
   setEmoteWheelOpen,
+  setOverviewMode,
   setSittingAtCampfire,
   toggleCinemaMode,
   toggleEmoteWheel,
@@ -627,10 +628,13 @@ export function useWorldShortcuts({
           && !snap.chatActive
           && snap.interactionMode === "closed"
           && snap.selectedDistrictId === null
-          && !snap.focusTimerOpen
+          && !snap.standupOpen
           && snap.overviewMode;
         if (willExitOverview) {
           playOverviewToggle(false);
+          setOverviewMode(false);
+          blurStrandedHudControl(rootRef.current);
+          return;
         }
         // 통합 Esc 스택 최상위 1겹만 해제 — 유휴 상태에서 더 월드 전체를 절대 닫지 않는다.
         dismissTopOverlayLayer();

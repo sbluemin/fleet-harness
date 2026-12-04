@@ -202,7 +202,8 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
       );
     });
 
-    expect(mountNode!.querySelector('[data-mailbox-badge="pending"]')?.textContent).toBe("1 pending");
+    expect(mountNode!.querySelector('[data-mailbox-pending-redirect="true"]')).not.toBeNull();
+    expect(mountNode!.querySelector(".the-world-mailbox-card.is-urgent")).toBeNull();
     expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("2 unread news");
     const renderedLink = mountNode!.querySelector<HTMLAnchorElement>(".the-world-mailbox-item-summary a");
     expect(renderedLink?.textContent).toBe("PR #2890");
@@ -214,7 +215,7 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
       markAllBtn!.click();
     });
 
-    expect(mountNode!.querySelector('[data-mailbox-badge="pending"]')?.textContent).toBe("1 pending");
+    expect(mountNode!.querySelector('[data-mailbox-pending-redirect="true"]')).not.toBeNull();
     expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("0 unread news");
     expect(mountNode!.querySelector('button[aria-label="Mark all read"]')).toBeNull();
   });

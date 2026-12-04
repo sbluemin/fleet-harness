@@ -31,6 +31,7 @@ export interface WorldQuestBoardModalProps {
   readonly onOpenWarRoom?: (() => void) | undefined;
   readonly onOpenMailbox?: (() => void) | undefined;
   readonly onOpenGazette?: (() => void) | undefined;
+  readonly onOpenAttention?: (() => void) | undefined;
 }
 
 /**
@@ -63,6 +64,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onOpenWarRoom,
   onOpenMailbox,
   onOpenGazette,
+  onOpenAttention,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
@@ -76,9 +78,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     [data.activeMissions, data.dormantMissions],
   );
   const totalOpenOpsCount = runningMissions.length + dormantMissions.length;
-  const [tab, setTab] = useState<QuestBoardTab>(() =>
-    data.totalUrgentCount > 0 ? "urgent" : totalOpenOpsCount > 0 ? "active" : "urgent",
-  );
+  const [tab, setTab] = useState<QuestBoardTab>("active");
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -142,14 +142,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     readonly urgent?: boolean;
   }[] = [
     {
-      id: "urgent",
-      label: t("theWorld.questBoard.tabUrgent"),
-      icon: "bell",
-      tone: "amber",
-      count: data.totalUrgentCount,
-      urgent: data.totalUrgentCount > 0,
-    },
-    {
       id: "active",
       label: t("theWorld.questBoard.tabActive"),
       icon: "questMap",
@@ -162,6 +154,14 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       icon: "trophy",
       tone: "moss",
       count: data.completedMissions.length,
+    },
+    {
+      id: "urgent",
+      label: t("theWorld.questBoard.tabUrgent"),
+      icon: "bell",
+      tone: "amber",
+      count: data.totalUrgentCount,
+      urgent: data.totalUrgentCount > 0,
     },
   ];
 
@@ -275,11 +275,28 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                   </span>
                 ) : null}
               </div>
-              <div className="the-world-dialogue-sub">{t("theWorld.questBoard.subtitle")}</div>
+              <div className="the-world-dialogue-sub">{t("theWorld.questBoard.subtitleOps")}</div>
             </div>
           </div>
 
           <div className="the-world-dialogue-controls">
+            {data.totalUrgentCount > 0 && onOpenAttention ? (
+              <button
+                type="button"
+                className="the-world-btn is-attention"
+                aria-label={t("theWorld.hud.attentionDirectAria", { count: data.totalUrgentCount })}
+                onMouseEnter={() => playDistrictHover()}
+                onClick={() => {
+                  playDistrictSelect();
+                  onClose();
+                  onOpenAttention();
+                }}
+              >
+                <WorldIcon name="bell" size={13} tone="amber" />
+                <span>{t("theWorld.questBoard.openStandupBtn")}</span>
+                <span className="the-world-hud-badge">{data.totalUrgentCount}</span>
+              </button>
+            ) : null}
             {onOpenGazette ? (
               <button
                 type="button"

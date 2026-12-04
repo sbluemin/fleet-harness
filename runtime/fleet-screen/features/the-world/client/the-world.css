@@ -3838,7 +3838,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-panel-backdrop {
   position: absolute;
   inset: 0;
-  z-index: 8;
+  z-index: 12;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5548,13 +5548,13 @@ html[data-window-drag="true"] .the-world-root :is(
   box-shadow: var(--focus-face);
 }
 
-/* 별빛 하늘 비행(F) 모드 하단 중앙 안내 필 (상단 집중 타이머·온보딩 필과 비충돌) */
+/* 별빛 하늘 비행(F) 모드 하단 중앙 단일 활동 배너 슬롯 */
 .the-world-overview-banner {
   position: absolute;
-  bottom: 18px;
+  bottom: var(--space-4);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 6;
+  z-index: 10;
   max-width: calc(100% - 220px);
   display: inline-flex;
   align-items: center;
@@ -6825,24 +6825,39 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-campfire-banner {
   position: absolute;
-  top: 56px;
+  top: auto;
+  bottom: var(--space-4);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 6;
+  z-index: 10;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 5px var(--space-3);
+  padding: 6px 12px;
   border-radius: var(--radius-pill);
-  background: oklch(12% 0.014 255 / 88%);
-  backdrop-filter: blur(12px);
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 56%, oklch(100% 0 0 / 14%));
-  box-shadow: var(--shadow-floating);
-  color: oklch(96% 0.005 255);
+  background: var(--world-hud-glass, oklch(12% 0.014 255 / 72%));
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 42%, var(--world-hud-border, oklch(100% 0 0 / 16%)));
+  box-shadow: var(--world-hud-shadow, var(--shadow-floating));
+  color: var(--world-hud-ink-strong, oklch(96% 0.005 255));
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
   pointer-events: auto;
+  cursor: pointer;
+  animation: the-world-cinema-rise var(--duration-base) var(--ease-spring) both;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-campfire-banner:hover {
+  background: var(--world-hud-glass-hover, oklch(16% 0.016 255 / 86%));
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-hud-border, transparent));
+}
+
+.the-world-campfire-banner:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
 }
 
 /* 하늘 조망(M) 마을→마을 드래그 합동 연락 조준선 SVG */
@@ -8635,7 +8650,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-photo-studio-bar {
   position: absolute;
   left: 50%;
-  bottom: 20px;
+  bottom: var(--space-4);
   transform: translateX(-50%);
   z-index: 15;
   display: inline-flex;
@@ -9642,13 +9657,13 @@ html[data-window-drag="true"] .the-world-root :is(
   word-break: keep-all;
 }
 
-/* 시냇가 힐링 낚시 플로팅 HUD & 입질 강조 바 & 포획 카드 (중앙 앰비언트 채팅 210px 상단 바깥 배치) */
+/* 시냇가 힐링 낚시 플로팅 HUD — 몰입형 활동 하단 중앙 단일 슬롯 통일 */
 .the-world-fishing-hud {
   position: absolute;
   left: 50%;
-  bottom: 226px;
+  bottom: var(--space-4);
   transform: translateX(-50%);
-  z-index: 12;
+  z-index: 10;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -9769,7 +9784,34 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-tools-popover {
-  width: min(336px, calc(100 * var(--console-vw) - 24px));
+  width: min(364px, calc(100 * var(--console-vw) - 24px));
+}
+
+.the-world-tools-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.the-world-tools-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.the-world-tools-group + .the-world-tools-group {
+  padding-top: 8px;
+  border-top: 1px solid oklch(100% 0 0 / 8%);
+}
+
+.the-world-tools-group-title {
+  padding: 0 3px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.03em;
+  color: oklch(72% 0.014 252);
 }
 
 .the-world-tools-grid {
@@ -9777,6 +9819,10 @@ html[data-window-drag="true"] .the-world-root :is(
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   padding: 10px;
+}
+
+.the-world-tools-group .the-world-tools-grid {
+  padding: 0;
 }
 
 .the-world-tools-item {
@@ -12420,7 +12466,8 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-focus-timer.is-campfire {
-  top: 94px;
+  top: auto;
+  bottom: 72px;
   left: 50%;
   transform: translateX(-50%);
 }
@@ -14165,4 +14212,436 @@ html[data-window-drag="true"] .the-world-root :is(
     animation: none;
     transition: none;
   }
+}
+
+/* ── V3 · U1 · U3 · #3 · #7: 시간대 적응형 글래스 HUD · 단일 앵커 · 광장 랜드마크 · 활동 배너 통일 ── */
+
+.the-world-root {
+  --world-hud-glass: oklch(14% 0.022 258 / 58%);
+  --world-hud-glass-hover: oklch(20% 0.026 258 / 76%);
+  --world-hud-glass-active: color-mix(in oklch, var(--mongle-amber) 18%, oklch(18% 0.024 258 / 82%));
+  --world-hud-border: oklch(84% 0.032 248 / 18%);
+  --world-hud-border-highlight: oklch(94% 0.02 240 / 14%);
+  --world-hud-ink: oklch(93% 0.01 248);
+  --world-hud-ink-muted: oklch(78% 0.014 248);
+  --world-hud-ink-strong: oklch(99% 0.005 248);
+  --world-hud-attention-ink: var(--mongle-amber);
+  --world-hud-working-ink: color-mix(in oklch, var(--mongle-teal) 76%, oklch(96% 0.005 255));
+  --world-hud-sep: oklch(90% 0.02 250 / 15%);
+  --world-hud-keycap-bg: oklch(100% 0 0 / 10%);
+  --world-hud-keycap-border: oklch(90% 0.02 250 / 22%);
+  --world-hud-shadow: 0 6px 24px oklch(6% 0.02 260 / 28%), 0 1px 2px oklch(6% 0.02 260 / 16%);
+  --world-hud-recessed-bg: oklch(14% 0.02 258 / 38%);
+  --world-hud-recessed-border: oklch(84% 0.028 248 / 13%);
+  --world-hud-recessed-opacity: 0.76;
+}
+
+/* 낮: 밝은 파스텔 초원에 은은히 어우러지는 반투명 웜 프로스트 글래스 */
+.the-world-root[data-sky-phase="day"] {
+  --world-hud-glass: oklch(98.5% 0.008 98 / 66%);
+  --world-hud-glass-hover: oklch(99.5% 0.006 98 / 84%);
+  --world-hud-glass-active: color-mix(in oklch, var(--mongle-amber) 16%, oklch(99% 0.008 95 / 88%));
+  --world-hud-border: oklch(34% 0.024 145 / 15%);
+  --world-hud-border-highlight: oklch(100% 0 0 / 74%);
+  --world-hud-ink: oklch(24% 0.022 252);
+  --world-hud-ink-muted: oklch(40% 0.018 252);
+  --world-hud-ink-strong: oklch(15% 0.024 252);
+  --world-hud-attention-ink: oklch(47% 0.14 66);
+  --world-hud-working-ink: oklch(39% 0.11 182);
+  --world-hud-sep: oklch(28% 0.02 252 / 14%);
+  --world-hud-keycap-bg: oklch(26% 0.02 252 / 8%);
+  --world-hud-keycap-border: oklch(26% 0.02 252 / 16%);
+  --world-hud-shadow: 0 4px 18px oklch(24% 0.03 220 / 11%), 0 1px 2px oklch(20% 0.02 220 / 6%);
+  --world-hud-recessed-bg: oklch(98.5% 0.008 98 / 48%);
+  --world-hud-recessed-border: oklch(34% 0.024 145 / 12%);
+  --world-hud-recessed-opacity: 0.80;
+}
+
+/* 노을: 따뜻한 살구·황혼 기운이 감도는 스모크 글래스 */
+.the-world-root[data-sky-phase="sunset"] {
+  --world-hud-glass: oklch(23% 0.032 32 / 56%);
+  --world-hud-glass-hover: oklch(29% 0.036 34 / 74%);
+  --world-hud-glass-active: color-mix(in oklch, var(--mongle-amber) 24%, oklch(26% 0.032 32 / 82%));
+  --world-hud-border: oklch(88% 0.055 62 / 24%);
+  --world-hud-border-highlight: oklch(95% 0.04 68 / 22%);
+  --world-hud-ink: oklch(95% 0.015 74);
+  --world-hud-ink-muted: oklch(82% 0.02 68);
+  --world-hud-ink-strong: oklch(99% 0.008 80);
+  --world-hud-attention-ink: oklch(86% 0.13 78);
+  --world-hud-working-ink: oklch(82% 0.11 182);
+  --world-hud-sep: oklch(92% 0.04 68 / 16%);
+  --world-hud-keycap-bg: oklch(100% 0.02 70 / 12%);
+  --world-hud-keycap-border: oklch(95% 0.04 68 / 22%);
+  --world-hud-shadow: 0 6px 22px oklch(14% 0.03 25 / 26%), 0 1px 2px oklch(14% 0.03 25 / 14%);
+  --world-hud-recessed-bg: oklch(22% 0.03 32 / 40%);
+  --world-hud-recessed-border: oklch(88% 0.05 62 / 15%);
+  --world-hud-recessed-opacity: 0.76;
+}
+
+/* 밤: 차분한 별빛 남색 반투명 글래스 */
+.the-world-root[data-sky-phase="night"] {
+  --world-hud-glass: oklch(14% 0.022 258 / 56%);
+  --world-hud-glass-hover: oklch(20% 0.026 258 / 74%);
+  --world-hud-glass-active: color-mix(in oklch, var(--mongle-amber) 20%, oklch(18% 0.024 258 / 82%));
+  --world-hud-border: oklch(84% 0.035 245 / 19%);
+  --world-hud-border-highlight: oklch(92% 0.025 240 / 14%);
+  --world-hud-ink: oklch(93% 0.01 248);
+  --world-hud-ink-muted: oklch(78% 0.014 248);
+  --world-hud-ink-strong: oklch(99% 0.005 248);
+  --world-hud-attention-ink: var(--mongle-amber);
+  --world-hud-working-ink: color-mix(in oklch, var(--mongle-teal) 76%, oklch(96% 0.005 255));
+  --world-hud-sep: oklch(90% 0.02 250 / 14%);
+  --world-hud-keycap-bg: oklch(100% 0 0 / 10%);
+  --world-hud-keycap-border: oklch(90% 0.02 250 / 20%);
+  --world-hud-shadow: 0 6px 24px oklch(6% 0.02 260 / 32%), 0 1px 2px oklch(6% 0.02 260 / 18%);
+  --world-hud-recessed-bg: oklch(14% 0.02 258 / 38%);
+  --world-hud-recessed-border: oklch(84% 0.03 245 / 12%);
+  --world-hud-recessed-opacity: 0.74;
+}
+
+/* 좌상단 단일 구역 · 빠른 이동 [G] 앵커 */
+.the-world-zone-anchor {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.the-world-root.is-photo-mode .the-world-zone-anchor,
+.the-world-root.is-cinema-mode .the-world-zone-anchor {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.the-world-root.is-modal-open .the-world-hud-top,
+.the-world-root.is-modal-open .the-world-zone-anchor {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+.the-world-root.is-modal-open .the-world-hud-top *,
+.the-world-root.is-modal-open .the-world-zone-anchor * {
+  pointer-events: none;
+}
+
+.the-world-zone-anchor .the-world-zone-badge {
+  position: relative;
+  top: auto;
+  left: auto;
+  z-index: auto;
+  height: 34px;
+  padding: 0 10px 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-hud-border);
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-semibold);
+  pointer-events: auto;
+}
+
+.the-world-zone-anchor .the-world-zone-badge:hover,
+.the-world-zone-anchor .the-world-zone-badge.is-active {
+  background: var(--world-hud-glass-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-hud-border));
+}
+
+/* 상단 글래스 바 경량화 */
+.the-world-hud-top .the-world-bar {
+  gap: 2px;
+  padding: 3px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid var(--world-hud-border);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  transition: background var(--duration-base) var(--ease-soft), border-color var(--duration-base) var(--ease-soft);
+}
+
+.the-world-hud-top .the-world-bar.is-attention-bar {
+  border-color: color-mix(in oklch, var(--mongle-amber) 46%, var(--world-hud-border));
+}
+
+.the-world-hud-top .the-world-bar.is-working-bar {
+  border-color: color-mix(in oklch, var(--mongle-teal) 44%, var(--world-hud-border));
+}
+
+.the-world-hud-top .the-world-bar-sep,
+.the-world-quick-bar .the-world-bar-sep {
+  background: var(--world-hud-sep);
+  margin: 0 3px;
+}
+
+.the-world-hud-top .the-world-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  color: var(--world-hud-ink);
+  font-weight: var(--weight-medium);
+}
+
+.the-world-hud-top .the-world-btn:hover {
+  background: var(--world-hud-glass-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-hud-top .the-world-btn.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-hud-top .the-world-btn.is-attention {
+  color: var(--world-hud-attention-ink);
+  font-weight: var(--weight-semibold);
+}
+
+.the-world-hud-top .the-world-btn.is-working {
+  color: var(--world-hud-working-ink);
+  font-weight: var(--weight-semibold);
+}
+
+.the-world-hud-top .the-world-keycap,
+.the-world-zone-badge .the-world-keycap,
+.the-world-quick-bar .the-world-keycap {
+  background: var(--world-hud-keycap-bg);
+  border-color: var(--world-hud-keycap-border);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-hud-badge {
+  flex-shrink: 0;
+}
+
+.the-world-hud-badge.is-ops {
+  background: color-mix(in oklch, var(--mongle-cerulean) 24%, var(--world-hud-glass));
+  color: var(--world-hud-ink-strong);
+  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 38%, transparent);
+}
+
+.the-world-tools-meta,
+.the-world-tools-item .the-world-keycap {
+  flex-shrink: 0;
+}
+
+/* 하단 이모트 바·앰비언트 채팅 비활성 시 경량 톤으로 가라앉힘 */
+.the-world-quick-bar .the-world-bar {
+  border-radius: var(--radius-pill);
+  padding: 3px 4px;
+  background: var(--world-hud-recessed-bg);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border: 1px solid var(--world-hud-recessed-border);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  opacity: var(--world-hud-recessed-opacity);
+  transition: opacity var(--duration-fast) var(--ease-soft), background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-quick-bar:hover .the-world-bar,
+.the-world-quick-bar:focus-within .the-world-bar {
+  opacity: 1;
+  background: var(--world-hud-glass);
+  border-color: var(--world-hud-border);
+}
+
+.the-world-quick-bar .the-world-quick-btn {
+  height: 26px;
+  border-radius: var(--radius-pill);
+  color: var(--world-hud-ink);
+}
+
+.the-world-quick-bar .the-world-quick-btn:hover {
+  background: var(--world-hud-glass-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger,
+.the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn {
+  background: var(--world-hud-recessed-bg);
+  backdrop-filter: blur(14px) saturate(135%);
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  border-color: var(--world-hud-recessed-border);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink);
+  opacity: var(--world-hud-recessed-opacity);
+}
+
+.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger:hover,
+.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger:focus-visible,
+.the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn:hover,
+.the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn:focus-visible {
+  opacity: 1;
+  background: var(--world-hud-glass-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-hud-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger .the-world-keycap {
+  background: var(--world-hud-keycap-bg);
+  border-color: var(--world-hud-keycap-border);
+  color: var(--world-hud-ink-muted);
+}
+
+/* 몰입형 활동 하단 배너(비행·불멍·낚시·관전) 글래스 톤 통일 */
+.the-world-overview-banner,
+.the-world-fishing-hud,
+.the-world-cinema-pill {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 38%, var(--world-hud-border));
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-overview-banner:hover {
+  background: var(--world-hud-glass-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-hud-border));
+}
+
+.the-world-overview-banner .the-world-keycap,
+.the-world-campfire-banner .the-world-keycap,
+.the-world-cinema-pill .the-world-keycap {
+  background: var(--world-hud-keycap-bg);
+  border-color: var(--world-hud-keycap-border);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-cinema-badge,
+.the-world-root[data-sky-phase="day"] .the-world-cinema-spotlight,
+.the-world-root[data-sky-phase="day"] .the-world-cinema-icon-btn,
+.the-world-root[data-sky-phase="day"] .the-world-cinema-action-btn,
+.the-world-root[data-sky-phase="day"] .the-world-cinema-exit-btn,
+.the-world-root[data-sky-phase="day"] .the-world-cinema-hint,
+.the-world-root[data-sky-phase="day"] .the-world-fishing-hud-btn {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-cinema-count {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-cinema-sep {
+  background: var(--world-hud-sep);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-cinema-icon-btn,
+.the-world-root[data-sky-phase="day"] .the-world-cinema-exit-btn,
+.the-world-root[data-sky-phase="day"] .the-world-fishing-hud-btn {
+  background: oklch(26% 0.02 252 / 9%);
+  border-color: oklch(26% 0.02 252 / 18%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-cinema-icon-btn:hover,
+.the-world-root[data-sky-phase="day"] .the-world-cinema-exit-btn:hover,
+.the-world-root[data-sky-phase="day"] .the-world-fishing-hud-btn:hover {
+  background: oklch(26% 0.02 252 / 16%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, oklch(26% 0.02 252 / 22%));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-cinema-action-btn {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, oklch(99% 0.006 95 / 88%));
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, oklch(26% 0.02 252 / 18%));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-cinema-action-btn:hover {
+  background: color-mix(in oklch, var(--mongle-amber) 32%, oklch(99% 0.006 95 / 92%));
+}
+
+/* G 빠른 이동: 광장 핵심 랜드마크·활동 2열 섹션 */
+.the-world-fast-travel-landmarks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 2px 8px;
+  border-bottom: 1px solid oklch(100% 0 0 / 8%);
+  margin-bottom: 4px;
+}
+
+.the-world-fast-travel-section-label {
+  padding: 0 4px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.03em;
+  color: oklch(72% 0.014 252);
+}
+
+.the-world-fast-travel-landmark-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.the-world-fast-travel-landmark-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid oklch(100% 0 0 / 10%);
+  background: oklch(18% 0.02 258 / 76%);
+  color: oklch(93% 0.008 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-fast-travel-landmark-btn:hover,
+.the-world-fast-travel-landmark-btn.is-kbd-active {
+  background: oklch(25% 0.024 258 / 92%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, oklch(100% 0 0 / 16%));
+  color: oklch(99% 0.004 85);
+}
+
+.the-world-fast-travel-landmark-btn.is-attention {
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, transparent);
+}
+
+.the-world-fast-travel-landmark-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-fast-travel-landmark-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 우체통 역할 분리: 결재 대기 1줄 바로가기 안내 스트립 */
+.the-world-mailbox-pending-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 42%, oklch(100% 0 0 / 12%));
+  background: color-mix(in oklch, var(--mongle-amber) 10%, oklch(18% 0.02 258 / 86%));
+}
+
+.the-world-mailbox-pending-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  color: oklch(93% 0.008 85);
 }

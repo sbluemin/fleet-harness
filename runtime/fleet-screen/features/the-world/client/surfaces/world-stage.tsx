@@ -178,6 +178,19 @@ const CELEBRATION_TOAST_DURATION_MS = 3_800;
 const HOVER_PICK_THROTTLE_MS = 33;
 const PLAYER_HOVER_RADIUS_PX = 46;
 
+type HudSkyPhase = "day" | "sunset" | "night";
+
+function resolveHudSkyPhase(timeMode: WorldTimeMode, now = new Date()): HudSkyPhase {
+  if (timeMode === "day") return "day";
+  if (timeMode === "sunset") return "sunset";
+  if (timeMode === "night") return "night";
+  if (timeMode === "cycle") return "day";
+  const hour = now.getHours() + now.getMinutes() / 60;
+  if (hour >= 8.5 && hour <= 16.5) return "day";
+  if ((hour > 16.5 && hour < 19.5) || (hour >= 5.5 && hour < 8.5)) return "sunset";
+  return "night";
+}
+
 const TIER_NAME_KEYS: Readonly<Record<WorldDevelopmentTier, TheWorldMessageKey>> = {
   0: "theWorld.tier.0.name",
   1: "theWorld.tier.1.name",
@@ -1290,14 +1303,32 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.setCustomizerMode?.(store.admiralCustomizerOpen, customizerFocusActorId);
   }, [customizerFocusActorId, store.admiralCustomizerOpen]);
 
-  const photoSidebarCollapsed = store.photoMode && store.lifecycle === "open";
+  const immersiveSidebarCollapsed =
+    store.lifecycle === "open"
+    && (
+      store.photoMode
+      || store.cinemaMode
+      || store.overviewMode
+      || store.sittingAtCampfire
+      || store.fishingPhase !== "idle"
+    );
   useEffect(() => {
-    if (!photoSidebarCollapsed) return;
+    if (!immersiveSidebarCollapsed) return;
     deps.setSidebarTemporaryCollapsed?.(true);
     return () => {
       deps.setSidebarTemporaryCollapsed?.(false);
     };
-  }, [deps, photoSidebarCollapsed]);
+  }, [deps, immersiveSidebarCollapsed]);
+
+  const [hudSkyPhase, setHudSkyPhase] = useState<HudSkyPhase>(() => resolveHudSkyPhase(store.timeMode));
+  useEffect(() => {
+    setHudSkyPhase(resolveHudSkyPhase(store.timeMode));
+    if (store.timeMode !== "realtime") return undefined;
+    const timer = window.setInterval(() => {
+      setHudSkyPhase(resolveHudSkyPhase("realtime"));
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [store.timeMode]);
 
   useEffect(() => {
     runtimeRef.current?.setPhotoFov?.(store.photoMode ? store.photoFov : null);
@@ -1751,6 +1782,65 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       tNow("theWorld.bell.rallySpeech"),
     );
   }, [deps, toStandupPresentationState]);
+
+  // U1: [확인 필요] 직행 핸들러 — 사령관 1명 대기 시 해당 결재/검토 드로어로 직행, 2명 이상 시 아침 점호, 실행 승인 단독 시 승인 목록으로 이동
+  const handleOpenAttention = useCallback(() => {
+    const snap = getWorldStoreSnapshot();
+    if (snap.cinemaMode) setCinemaMode(false);
+    if (snap.overviewMode) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
+    }
+    closeAllWorldModals();
+    setControlsGuideOpen(false);
+    setPondViewOpen(false);
+
+    const attentionIds: string[] = [];
+    const seen = new Set<string>();
+    const pushId = (cid: string | null | undefined) => {
+      if (!cid || seen.has(cid)) return;
+      seen.add(cid);
+      attentionIds.push(cid);
+    };
+    for (const ask of questBoardData.asks) pushId(ask.commodoreId);
+    for (const rev of questBoardData.reviewMissions) pushId(rev.commodoreId);
+    for (const actor of actorsRef.current) {
+      if (actor.role === "commodore" && actor.needsAttention && actor.commodoreId) {
+        pushId(actor.commodoreId);
+      }
+    }
+
+    if (attentionIds.length >= 2) {
+      handleRingParadeBell();
+      return;
+    }
+    if (attentionIds.length === 1) {
+      const targetCid = attentionIds[0]!;
+      const targetActor = actorsRef.current.find(
+        (a) => a.role === "commodore" && a.commodoreId === targetCid,
+      );
+      if (targetActor) {
+        const hasAsk = questBoardData.asks.some((ask) => ask.commodoreId === targetCid)
+          || (targetActor.askCount ?? 0) > 0;
+        const reviewMission = questBoardData.reviewMissions.find((m) => m.commodoreId === targetCid) ?? null;
+        playMongleChirp();
+        requestApproachActor(targetActor.id);
+        if (hasAsk) {
+          openActorPanel(targetActor.id, "chat", null);
+        } else if (reviewMission?.objectiveId) {
+          openActorPanel(targetActor.id, "goals", reviewMission.objectiveId);
+        } else {
+          openActorPanel(targetActor.id, "chat", null);
+        }
+        return;
+      }
+    }
+    if (questBoardData.pendingApprovalsCount > 0) {
+      deps.openApprovals();
+      return;
+    }
+    handleRingParadeBell();
+  }, [deps, handleRingParadeBell, questBoardData.asks, questBoardData.pendingApprovalsCount, questBoardData.reviewMissions]);
 
   const handleSelectStandupCommodore = useCallback(
     (commodoreId: string) => {
@@ -3552,10 +3642,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || (!showDockInteractPrompt && questBoardData.totalUrgentCount === 0 && snapshot.attentionCount === 0)
     );
 
+  const activeQuestCount = questBoardData.dormantMissions
+    ? questBoardData.activeMissions.length + questBoardData.dormantMissions.length
+    : questBoardData.activeMissions.length;
+
   return (
     <div
       ref={rootRef}
       className={`the-world-root${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${panelMode !== null ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
+      data-sky-phase={hudSkyPhase}
       data-flying={store.overviewMode ? "true" : undefined}
       data-quality={store.graphicsQuality}
       data-motion-scope="independent"
@@ -3730,7 +3825,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               </>
             );
           })() : null}
-          {store.overviewMode && store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode && !toastMessage && !celebrationToast ? (
+          {store.overviewMode && store.interactionMode === "closed" && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (
             <button
               type="button"
               className="the-world-overview-banner"
@@ -3739,6 +3834,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             >
               <WorldIcon name="sparkle" size={14} tone="amber" />
               <span>{t("theWorld.flight.banner")}</span>
+              <kbd className="the-world-keycap">Esc</kbd>
             </button>
           ) : null}
           {store.overviewMode && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (
@@ -4149,6 +4245,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             >
               <WorldIcon name="fire" size={14} tone="amber" />
               <span>{t("theWorld.campfire.sittingBanner")}</span>
+              <kbd className="the-world-keycap">Esc</kbd>
             </button>
           ) : null}
           <WorldFocusTimer
@@ -4239,10 +4336,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || pondViewOpen
               || store.standupOpen
               || store.sittingAtCampfire
+              || store.fishingPhase !== "idle"
               || store.cinemaMode
               || (store.overviewMode && !store.chatActive)
             }
             urgentQuestCount={questBoardData.totalUrgentCount}
+            activeQuestCount={activeQuestCount}
+            onOpenAttention={handleOpenAttention}
+            anyModalOpen={anyModalOpen}
             unreadMailCount={unreadMailCount}
             pendingMailCount={mailboxCounts.pendingDecisions}
             unreadNewsMailCount={mailboxCounts.unreadNews}
@@ -4342,6 +4443,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || store.standupOpen
               || pondViewOpen
               || store.interactionMode === "radial"
+              || (store.sittingAtCampfire && !store.chatActive)
+              || (store.fishingPhase !== "idle" && !store.chatActive)
               || (store.overviewMode && !store.chatActive)
             }
             onStatusBanner={pushToast}
@@ -4429,6 +4532,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenDialogue={handleTalkFromMailbox}
               onOpenWarRoom={handleOpenWarRoom}
               onOpenGazette={handleOpenGazette}
+              onOpenAttention={handleOpenAttention}
               onClose={handleCloseMailbox}
             />
           ) : null}
@@ -4464,6 +4568,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenWarRoom={handleOpenWarRoom}
               onOpenMailbox={handleOpenMailbox}
               onOpenGazette={handleOpenGazette}
+              onOpenAttention={handleOpenAttention}
             />
           ) : null}
           {store.warRoomOpen ? (

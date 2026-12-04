@@ -48,6 +48,7 @@ export interface WorldMailboxProps {
   readonly onOpenDialogue?: ((actorId: string) => void) | undefined;
   readonly onOpenWarRoom?: (() => void) | undefined;
   readonly onOpenGazette?: (() => void) | undefined;
+  readonly onOpenAttention?: (() => void) | undefined;
   readonly onClose: () => void;
 }
 
@@ -184,21 +185,20 @@ export const WorldMailbox = memo(function WorldMailbox({
   locale,
   questData,
   snapshot,
-  deps,
+  deps: _deps,
   reportItems,
-  onAnswerAsk,
+  onAnswerAsk: _onAnswerAsk,
   onWarpToVillage,
   onOpenDialogue,
   onOpenWarRoom,
   onOpenGazette,
+  onOpenAttention,
   onClose,
 }: WorldMailboxProps) {
   const t = getWorldT(locale);
   const readKeys = useMailboxReadKeys();
   const readKeySet = useMemo(() => new Set(readKeys), [readKeys]);
   const [filter, setFilter] = useState<MailboxFilter>("all");
-  const [askDrafts, setAskDrafts] = useState<Readonly<Record<string, string>>>({});
-  const [sendingAskId, setSendingAskId] = useState<string | null>(null);
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -261,33 +261,6 @@ export const WorldMailbox = memo(function WorldMailbox({
     return map;
   }, [snapshot.villages]);
 
-  const askCommodores = useMemo(() => {
-    const seen = new Set<string>();
-    const groups: {
-      readonly commodoreId: string;
-      readonly actorId: string;
-      readonly name: string;
-      readonly tone: IdentityTone;
-      readonly actor: WorldActorSpec | null;
-      readonly asks: readonly WorldQuestAskSummary[];
-    }[] = [];
-    for (const ask of questData.asks) {
-      if (seen.has(ask.commodoreId)) continue;
-      seen.add(ask.commodoreId);
-      const groupAsks = questData.asks.filter((item) => item.commodoreId === ask.commodoreId);
-      const actor = actorByCommodoreId.get(ask.commodoreId) ?? actorById.get(ask.commodoreActorId) ?? null;
-      groups.push({
-        commodoreId: ask.commodoreId,
-        actorId: ask.commodoreActorId,
-        name: ask.commodoreName,
-        tone: ask.commodoreTone,
-        actor,
-        asks: groupAsks,
-      });
-    }
-    return groups;
-  }, [actorByCommodoreId, actorById, questData.asks]);
-
   const newsItems = useMemo<readonly WorldMailboxItem[]>(() => {
     const list: WorldMailboxItem[] = [];
     for (const mission of questData.completedMissions) {
@@ -334,9 +307,10 @@ export const WorldMailbox = memo(function WorldMailbox({
   const pendingDecisionCount =
     questData.asks.length + questData.pendingApprovalsCount + questData.reviewMissions.length;
   const unreadNewsCount = unreadNewsKeys.length;
-  const totalItemCount = pendingDecisionCount + newsItems.length;
-  const isEmpty = totalItemCount === 0;
-  const isUnreadFilterEmpty = !isEmpty && filter === "unread" && unreadNewsCount === 0;
+  const totalItemCount = newsItems.length;
+  const isEmpty = newsItems.length === 0 && pendingDecisionCount === 0;
+  const isNewsEmptyOnly = newsItems.length === 0 && pendingDecisionCount > 0;
+  const isUnreadFilterEmpty = !isEmpty && !isNewsEmptyOnly && filter === "unread" && unreadNewsCount === 0;
 
   if (!open) return null;
 
@@ -369,27 +343,6 @@ export const WorldMailbox = memo(function WorldMailbox({
     return null;
   };
 
-  const handleFallbackAskSubmit = async (ask: WorldQuestAskSummary) => {
-    const text = (askDrafts[ask.id] ?? "").trim();
-    if (!text || sendingAskId) return;
-    setSendingAskId(ask.id);
-    try {
-      let ok = false;
-      if (onAnswerAsk) {
-        const res = await onAnswerAsk(ask, text);
-        ok = res !== false;
-      } else if (deps) {
-        const res = await deps.sendMessageToCommodore(ask.commodoreId, text);
-        ok = res.ok;
-      }
-      if (ok) {
-        setAskDrafts((prev) => ({ ...prev, [ask.id]: "" }));
-      }
-    } finally {
-      setSendingAskId(null);
-    }
-  };
-
   const markAllLabel = t("theWorld.mailbox.markAllRead");
   const warpBtnLabel = t("theWorld.mailbox.warpVillage");
   const talkBtnLabel = t("theWorld.questBoard.openDialogue");
@@ -420,11 +373,6 @@ export const WorldMailbox = memo(function WorldMailbox({
               <div className="the-world-dialogue-name-row">
                 <h2 className="the-world-dialogue-name">{t("theWorld.mailbox.title")}</h2>
                 <div className="the-world-mailbox-badges">
-                  {pendingDecisionCount > 0 ? (
-                    <span className="the-world-dialogue-badge is-attention" data-mailbox-badge="pending">
-                      {t("theWorld.mailbox.pendingBadge", { count: pendingDecisionCount })}
-                    </span>
-                  ) : null}
                   {(newsItems.length > 0 || pendingDecisionCount > 0) ? (
                     <span
                       className={`the-world-dialogue-badge${unreadNewsCount > 0 ? " is-unread" : " is-clear"}`}
@@ -581,222 +529,41 @@ export const WorldMailbox = memo(function WorldMailbox({
             </div>
           ) : (
             <>
-              {/* 섹션 1: 결재 대기 편지 (Pending Asks, Approvals & Review Missions) */}
-              {filter === "all" && pendingDecisionCount > 0 ? (
-                <section className="the-world-mailbox-section">
-                  <h3 className="the-world-mailbox-section-title">
+              {/* 결재 대기는 확인 필요·아침 점호로 역할을 분리하고, 우체통에서는 중복 카드 대신 1줄 바로가기만 제공 */}
+              {pendingDecisionCount > 0 ? (
+                <div className="the-world-mailbox-pending-strip" data-mailbox-pending-redirect="true">
+                  <div className="the-world-mailbox-pending-copy">
                     <WorldIcon name="bell" size={13} tone="amber" />
-                    <span>{t("theWorld.mailbox.pendingHeading")}</span>
-                    <span className="the-world-qb-tab-count is-urgent">{pendingDecisionCount}</span>
-                  </h3>
-
-                  {questData.pendingApprovalsCount > 0 && deps ? (
-                    <div className="the-world-qb-approval-banner">
-                      <span>
-                        {t("theWorld.questBoard.approvalsDesc", { count: questData.pendingApprovalsCount })}
-                      </span>
-                      <button
-                        type="button"
-                        className="the-world-btn is-attention"
-                        onClick={() => {
-                          onClose();
-                          deps.openApprovals();
-                        }}
-                      >
-                        <WorldIcon name="bell" size={13} tone="amber" />
-                        <span>{t("theWorld.questBoard.openApprovals")}</span>
-                      </button>
-                    </div>
-                  ) : null}
-
-                  <div className="the-world-mailbox-list">
-                    {askCommodores.map((group) => {
-                      const village = findVillage(group.commodoreId);
-                      return (
-                        <article key={group.commodoreId} className="the-world-mailbox-card is-urgent">
-                          <div className="the-world-mailbox-card-head">
-                            <div className="the-world-mailbox-card-owner">
-                              {group.actor ? (
-                                <MongleAvatar
-                                  base={group.actor.baseId}
-                                  tone={group.actor.tone}
-                                  role={group.actor.role}
-                                  state={group.actor.state}
-                                  activity={group.actor.activity}
-                                  size={22}
-                                  label={group.name}
-                                  decorative
-                                />
-                              ) : (
-                                <span className="the-world-tone-dot" data-tone={group.tone} />
-                              )}
-                              <span className="the-world-mailbox-card-name">{group.name}</span>
-                              <span className="the-world-qb-tab-count is-urgent">{group.asks.length}</span>
-                            </div>
-                            <div className="the-world-mailbox-card-actions">
-                              {village && onWarpToVillage ? (
-                                <button
-                                  type="button"
-                                  className="the-world-btn"
-                                  onClick={() => {
-                                    playDistrictSelect();
-                                    onClose();
-                                    onWarpToVillage(village);
-                                  }}
-                                >
-                                  <WorldIcon name="compass" size={12} tone="cerulean" />
-                                  <span>{warpBtnLabel}</span>
-                                </button>
-                              ) : null}
-                              {onOpenDialogue ? (
-                                <button
-                                  type="button"
-                                  className="the-world-btn"
-                                  onClick={() => {
-                                    playDistrictSelect();
-                                    onClose();
-                                    onOpenDialogue(group.actorId);
-                                  }}
-                                >
-                                  <WorldIcon name="chat" size={12} tone="amber" />
-                                  <span>{talkBtnLabel}</span>
-                                </button>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          {deps ? (
-                            <div className="the-world-qb-ask-inline the-world-asks-stack">
-                              {deps.renderCommodoreAsks(group.commodoreId)}
-                            </div>
-                          ) : (
-                            <div className="the-world-mailbox-ask-fallbacks">
-                              {group.asks.map((ask) => (
-                                <div key={ask.id} className="the-world-mailbox-ask-row">
-                                  <p className="the-world-mailbox-ask-text">
-                                    <WorldInlineMarkdown text={ask.firstQuestion || ask.reason} />
-                                  </p>
-                                  <form
-                                    className="the-world-mailbox-ask-form"
-                                    onSubmit={(e) => {
-                                      e.preventDefault();
-                                      void handleFallbackAskSubmit(ask);
-                                    }}
-                                  >
-                                    <input
-                                      type="text"
-                                      className="the-world-input"
-                                      value={askDrafts[ask.id] ?? ""}
-                                      placeholder={t("theWorld.mailbox.replyPlaceholder")}
-                                      disabled={sendingAskId === ask.id}
-                                      onKeyDown={(e) => {
-                                        e.stopPropagation();
-                                        if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
-                                          e.preventDefault();
-                                        }
-                                      }}
-                                      onChange={(e) =>
-                                        setAskDrafts((prev) => ({ ...prev, [ask.id]: e.target.value }))
-                                      }
-                                    />
-                                    <button
-                                      type="submit"
-                                      className="the-world-btn is-active"
-                                      disabled={sendingAskId === ask.id || !(askDrafts[ask.id] ?? "").trim()}
-                                    >
-                                      {t("theWorld.rpg.send")}
-                                    </button>
-                                  </form>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
-                    {questData.reviewMissions.map((mission) => {
-                      const village = findVillage(mission.commodoreId ?? undefined);
-                      const actor = findActor(mission.commodoreId ?? undefined, mission.commodoreActorId ?? undefined);
-                      return (
-                        <article key={`review:${mission.id}`} className="the-world-mailbox-card is-urgent">
-                          <div className="the-world-mailbox-card-head">
-                            <div className="the-world-mailbox-card-owner">
-                              {actor ? (
-                                <MongleAvatar
-                                  base={actor.baseId}
-                                  tone={actor.tone}
-                                  role={actor.role}
-                                  state={actor.state}
-                                  activity={actor.activity}
-                                  size={22}
-                                  label={mission.commodoreName}
-                                  decorative
-                                />
-                              ) : (
-                                <span className="the-world-tone-dot" data-tone={mission.commodoreTone} />
-                              )}
-                              <span className="the-world-mailbox-card-name">{mission.title}</span>
-                              <span className="the-world-mailbox-kind-pill is-review">
-                                {t("theWorld.mailbox.reviewKind")}
-                              </span>
-                            </div>
-                            <div className="the-world-mailbox-card-actions">
-                              {deps && mission.commodoreId && mission.objectiveId ? (
-                                <button
-                                  type="button"
-                                  className="the-world-btn is-attention"
-                                  onClick={() => {
-                                    playDistrictSelect();
-                                    onClose();
-                                    deps.openObjectiveInConsole(mission.commodoreId!, mission.objectiveId!);
-                                  }}
-                                >
-                                  <WorldIcon name="scroll" size={12} tone="amber" />
-                                  <span>{t("theWorld.mailbox.openReviewBtn")}</span>
-                                </button>
-                              ) : null}
-                              {village && onWarpToVillage ? (
-                                <button
-                                  type="button"
-                                  className="the-world-btn"
-                                  onClick={() => {
-                                    playDistrictSelect();
-                                    onClose();
-                                    onWarpToVillage(village);
-                                  }}
-                                >
-                                  <WorldIcon name="compass" size={12} tone="cerulean" />
-                                  <span>{warpBtnLabel}</span>
-                                </button>
-                              ) : null}
-                              {mission.commodoreActorId && onOpenDialogue ? (
-                                <button
-                                  type="button"
-                                  className="the-world-btn"
-                                  onClick={() => {
-                                    playDistrictSelect();
-                                    onClose();
-                                    onOpenDialogue(mission.commodoreActorId!);
-                                  }}
-                                >
-                                  <WorldIcon name="chat" size={12} tone="amber" />
-                                  <span>{talkBtnLabel}</span>
-                                </button>
-                              ) : null}
-                            </div>
-                          </div>
-                          <p className="the-world-mailbox-ask-text">
-                            <strong className="the-world-mailbox-item-sender">{mission.commodoreName}</strong>
-                            {mission.progressTotal > 0 ? ` · ${mission.progressDone}/${mission.progressTotal}` : ""}
-                          </p>
-                        </article>
-                      );
-                    })}
+                    <span>{t("theWorld.mailbox.pendingRedirectText", { count: pendingDecisionCount })}</span>
                   </div>
-                </section>
+                  {onOpenAttention ? (
+                    <button
+                      type="button"
+                      className="the-world-btn is-attention"
+                      onClick={() => {
+                        playDistrictSelect();
+                        onClose();
+                        onOpenAttention();
+                      }}
+                    >
+                      <WorldIcon name="bell" size={12} tone="amber" />
+                      <span>{t("theWorld.mailbox.pendingRedirectBtn")}</span>
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
 
-              {/* 섹션 2: 사령관 최근 보고 & 완료 소식 */}
+              {isNewsEmptyOnly ? (
+                <div className="the-world-mailbox-empty">
+                  <div className="the-world-mailbox-empty-icon" aria-hidden="true">
+                    <WorldIcon name="mail" size={26} tone="teal" />
+                  </div>
+                  <p className="the-world-mailbox-empty-title">{t("theWorld.mailbox.emptyTitle")}</p>
+                  <p className="the-world-mailbox-empty-desc">{t("theWorld.mailbox.subtitle")}</p>
+                </div>
+              ) : null}
+
+              {/* 도착 보고 & 완료 소식 */}
               {visibleNewsItems.length > 0 ? (
                 <section className="the-world-mailbox-section">
                   <h3 className="the-world-mailbox-section-title">
