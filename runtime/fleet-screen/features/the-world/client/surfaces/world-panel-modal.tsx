@@ -30,6 +30,10 @@ import {
   setInspectedObjectiveId,
   useWorldStore,
 } from "../world-store.js";
+import {
+  formatCommodoreStatusLabel,
+  resolveCommodoreStatusFromActor,
+} from "../../shared/commodore-status-projection.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 
 const STATE_LABEL_KEY: Record<WorldActorSpec["state"], TheWorldMessageKey> = {
@@ -108,6 +112,7 @@ export interface WorldPanelModalProps {
   readonly inspectedObjectiveId: string | null;
   readonly deps: TheWorldClientDeps;
   readonly districts?: readonly WorldDistrictSpec[] | undefined;
+  readonly onSwitchActor?: ((actor: WorldActorSpec, mode: WorldActorPanelMode) => void) | undefined;
   readonly onJumpToDistrict?: ((theaterId: string) => void) | undefined;
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
 }
@@ -125,6 +130,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   inspectedObjectiveId,
   deps,
   districts,
+  onSwitchActor,
   onJumpToDistrict,
   onStatusBanner,
 }: WorldPanelModalProps) {
@@ -274,24 +280,37 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       const delta = event.key === "ArrowRight" ? 1 : -1;
       const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
       playDistrictHover();
-      openActorPanel(next.id, mode, null);
+      if (onSwitchActor) onSwitchActor(next, mode);
+      else openActorPanel(next.id, mode, null);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [actor.id, commodoreActors, mode, showQuickSwitch]);
+  }, [actor.id, commodoreActors, mode, onSwitchActor, showQuickSwitch]);
 
   const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
   const activeObjectiveId = inspectedObjectiveId
     ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
 
   const isChatMode = mode === "chat" && (!isCommodore || !inspectedObjectiveId);
-  const statusKind = actor.state === "error"
-    ? "error"
-    : actor.needsAttention
-      ? "attention"
-      : actor.state === "running"
-        ? "working"
-        : "idle";
+  const commodoreStatus = isCommodore ? resolveCommodoreStatusFromActor(actor) : null;
+  const statusKind = commodoreStatus
+    ? (commodoreStatus.kind === "decision"
+        ? "attention"
+        : commodoreStatus.kind === "running" || commodoreStatus.kind === "queued"
+          ? "working"
+          : commodoreStatus.kind === "error"
+            ? "error"
+            : "idle")
+    : actor.state === "error"
+      ? "error"
+      : actor.needsAttention
+        ? "attention"
+        : actor.state === "running"
+          ? "working"
+          : "idle";
+  const statusLabel = commodoreStatus
+    ? formatCommodoreStatusLabel(commodoreStatus, deps.commodore.language())
+    : t(STATE_LABEL_KEY[actor.state]);
 
   const tabs = isCommodore ? COMMODORE_TABS : OBJECTIVE_ACTOR_TABS;
   const effectiveObjectiveTab: "goal" | "crew" = mode === "info" ? "crew" : "goal";
@@ -378,11 +397,13 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               <span className="the-world-drawer-name">{actor.name}</span>
               <span className={`the-world-rpg-status is-${statusKind}`}>
                 <span className="the-world-rpg-status-dot" aria-hidden="true" />
-                <span>{t(STATE_LABEL_KEY[actor.state])}</span>
+                <span>{statusLabel}</span>
               </span>
             </div>
             {actor.modelLabel ? (
-              <span className="the-world-drawer-model">{actor.modelLabel}</span>
+              <span className="the-world-drawer-model" title={actor.modelTitle ?? actor.modelLabel}>
+                {actor.modelLabel}
+              </span>
             ) : null}
           </div>
         </div>
@@ -457,7 +478,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 onClick={() => {
                   if (isCurrent) return;
                   playDistrictHover();
-                  openActorPanel(item.id, mode, null);
+                  if (onSwitchActor) onSwitchActor(item, mode);
+                  else openActorPanel(item.id, mode, null);
                 }}
               >
                 <MongleAvatar

@@ -337,15 +337,21 @@ export const WorldSkyCommand = memo(function WorldSkyCommand({
               <span>{t("theWorld.skyCmd.openNotebook")}</span>
             </button>
 
-            {activeOperationFlag && activeOperationFlag.villageId === menuVillage.id ? (
+            {activeOperationFlag
+              && (menuDistrict
+                ? activeOperationFlag.districtId === menuDistrict.id
+                : activeOperationFlag.villageId === menuVillage.id) ? (
               <button
                 type="button"
                 className="the-world-sky-cmd-btn is-opflag-clear"
                 onClick={() => {
                   playDistrictSelect();
-                  if (onClearOperationFlag) onClearOperationFlag();
-                  else setOperationFlag(null);
-                  onStatusBanner(t("theWorld.opFlag.clearedToast"));
+                  if (onClearOperationFlag) {
+                    onClearOperationFlag();
+                  } else {
+                    setOperationFlag(null);
+                    onStatusBanner(t("theWorld.opFlag.clearedToast"));
+                  }
                   onCloseQuickMenu();
                 }}
               >

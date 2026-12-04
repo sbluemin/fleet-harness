@@ -14,8 +14,14 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
-import { markMailboxRead, useMailboxReadKeys } from "../world-store.js";
+import {
+  activateChat,
+  markMailboxRead,
+  setAmbientChatCollapsed,
+  useMailboxReadKeys,
+} from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
+import { hasSafeHttpLink, WorldInlineMarkdown } from "./world-inline-markdown.js";
 
 export interface WorldMailboxItem {
   readonly key: string;
@@ -55,31 +61,102 @@ export function mailboxReportKey(reportKey: string): string {
   return `report:${reportKey}`;
 }
 
+export interface WorldMailboxCounts {
+  /** 결재 대기 건수 (질문 · 승인 대기 · 검토 대기 — 액션 처리로 해소) */
+  readonly pendingDecisions: number;
+  /** 안 읽은 소식 건수 (완료 보고 · 명시 사령관 보고 중 미읽음 — 읽음 처리로 0이 됨) */
+  readonly unreadNews: number;
+  /** 전체 주의 필요 합계 (3D 우체통 깃발 · HUD 표시 여부 판단용) */
+  readonly total: number;
+}
+
+const EXPLICIT_REPORT_TAG_RE =
+  /^\[(보고|리포트|브리핑|요약|완료|결과|report|summary|briefing|status|update|done|completed)\]/i;
+const OPENUI_BLOCK_FENCE_RE = /^`{3,}\s*openui-lang\b/im;
+const EXPLICIT_REPORT_HEADING_RE = /^#{1,6}\s+\S/m;
+const EXPLICIT_REPORT_PREFIX_KO_RE =
+  /^(?:[^\n:：]{0,18}?(?:완료\s*보고|진행\s*보고|상태\s*보고|결과\s*보고|작업\s*보고|보고서|리포트|브리핑|보고|요약))\s*[:：\-—]/m;
+const EXPLICIT_REPORT_PREFIX_EN_RE =
+  /^(?:(?:final|status|progress|task|daily|mission)?\s*(?:report|summary|briefing|update|recap))\s*[:\-—]/im;
+const STRUCTURED_LIST_OR_TABLE_RE = /^(?:[-*•]\s+\S|\d+[.)]\s+\S|\|.+\|)/;
+const STRUCTURED_KV_LINE_RE = /^[^:\n]{1,24}:\s+\S+/;
+
 /**
- * 미확인 우편 개수 계산기 (HUD 배지 · 3D 빨간 깃발 · 우체통 모달 공통 기준).
- * - 결재 대기 질문(`asks`)과 승인 대기(`pendingApprovalsCount`)는 처리 완료 전까지 항상 미확인으로 집계한다.
- * - 완료 작전(`completedMissions`) 및 사령관 보고(`reportItems`)는 `readKeys`에 없을 때만 미확인으로 집계한다.
+ * 사령관 발화가 우체통에 적재할 '명시 보고'인지 판정한다.
+ * - 일반 1줄 채팅 응답은 대화 피드(`world-chat-log`)에만 남기고 우체통에는 적재하지 않는다.
+ * - 허용 기준: ① 안전한 http/https 링크 포함 ② OpenUI 카드 블록 포함 ③ 보고/리포트/요약 형식·헤더·태그 ④ 구조화된 다중 줄 요약.
+ */
+export function isExplicitMailboxReport(rawText: string): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+  if (OPENUI_BLOCK_FENCE_RE.test(trimmed)) return true;
+  if (hasSafeHttpLink(trimmed)) return true;
+  if (
+    EXPLICIT_REPORT_TAG_RE.test(trimmed)
+    || EXPLICIT_REPORT_HEADING_RE.test(trimmed)
+    || EXPLICIT_REPORT_PREFIX_KO_RE.test(trimmed)
+    || EXPLICIT_REPORT_PREFIX_EN_RE.test(trimmed)
+  ) {
+    return true;
+  }
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length >= 2) {
+    if (lines.some((line) => STRUCTURED_LIST_OR_TABLE_RE.test(line))) {
+      return true;
+    }
+    const kvCount = lines.filter((line) => STRUCTURED_KV_LINE_RE.test(line)).length;
+    if (kvCount >= 2) {
+      return true;
+    }
+  }
+  return lines.length >= 3 && trimmed.length >= 120;
+}
+
+/**
+ * 우체통 계층별 카운트 계산기 (HUD 배지 · 3D 빨간 깃발 · 우체통 모달 공통 기준).
+ * - `pendingDecisions`: 결재 대기 질문(`asks`), 승인 대기(`pendingApprovalsCount`), 검토 대기(`reviewMissions`) — 액션 처리로 해소.
+ * - `unreadNews`: 완료 작전(`completedMissions`) 및 사령관 명시 보고(`reportItems`) 중 `readKeys`에 없는 건수 — '모두 읽음'으로 0이 됨.
+ */
+export function computeMailboxCounts(
+  questData: WorldQuestBoardData,
+  readKeys: readonly string[],
+  reportItems?: readonly WorldMailboxItem[],
+): WorldMailboxCounts {
+  const readSet = new Set(readKeys);
+  const pendingDecisions =
+    questData.asks.length + questData.pendingApprovalsCount + questData.reviewMissions.length;
+  let unreadNews = 0;
+  for (const mission of questData.completedMissions) {
+    if (!readSet.has(mailboxMissionKey(mission.id))) {
+      unreadNews += 1;
+    }
+  }
+  if (reportItems) {
+    for (const item of reportItems) {
+      if (!readSet.has(mailboxReportKey(item.key))) {
+        unreadNews += 1;
+      }
+    }
+  }
+  return {
+    pendingDecisions,
+    unreadNews,
+    total: pendingDecisions + unreadNews,
+  };
+}
+
+/**
+ * 미확인 우편 총합 계산기 (하위 호환 및 3D 빨간 깃발 표시 여부 판단용).
  */
 export function computeMailboxUnreadCount(
   questData: WorldQuestBoardData,
   readKeys: readonly string[],
   reportItems?: readonly WorldMailboxItem[],
 ): number {
-  const readSet = new Set(readKeys);
-  let count = questData.asks.length + questData.pendingApprovalsCount;
-  for (const mission of questData.completedMissions) {
-    if (!readSet.has(mailboxMissionKey(mission.id))) {
-      count += 1;
-    }
-  }
-  if (reportItems) {
-    for (const item of reportItems) {
-      if (!readSet.has(mailboxReportKey(item.key))) {
-        count += 1;
-      }
-    }
-  }
-  return count;
+  return computeMailboxCounts(questData, readKeys, reportItems).total;
 }
 
 function formatRelativeTime(timestamp: number, t: Translate<TheWorldMessageKey>): string {
@@ -254,13 +331,21 @@ export const WorldMailbox = memo(function WorldMailbox({
     [filter, newsItems, readKeySet],
   );
 
-  const pendingDecisionCount = questData.asks.length + questData.pendingApprovalsCount;
+  const pendingDecisionCount =
+    questData.asks.length + questData.pendingApprovalsCount + questData.reviewMissions.length;
+  const unreadNewsCount = unreadNewsKeys.length;
   const totalItemCount = pendingDecisionCount + newsItems.length;
-  const totalUnread = pendingDecisionCount + unreadNewsKeys.length;
   const isEmpty = totalItemCount === 0;
-  const isUnreadFilterEmpty = !isEmpty && filter === "unread" && totalUnread === 0;
+  const isUnreadFilterEmpty = !isEmpty && filter === "unread" && unreadNewsCount === 0;
 
   if (!open) return null;
+
+  const handleOpenRecentChat = () => {
+    playDistrictSelect();
+    onClose();
+    setAmbientChatCollapsed(false);
+    activateChat();
+  };
 
   const findVillage = (commodoreId?: string, villageId?: string): WorldVillageSpec | null => {
     if (villageId) {
@@ -334,11 +419,21 @@ export const WorldMailbox = memo(function WorldMailbox({
             <div className="the-world-dialogue-meta">
               <div className="the-world-dialogue-name-row">
                 <h2 className="the-world-dialogue-name">{t("theWorld.mailbox.title")}</h2>
-                {totalUnread > 0 ? (
-                  <span className="the-world-dialogue-badge is-attention">
-                    {t("theWorld.mailbox.unreadBadge", { count: totalUnread })}
-                  </span>
-                ) : null}
+                <div className="the-world-mailbox-badges">
+                  {pendingDecisionCount > 0 ? (
+                    <span className="the-world-dialogue-badge is-attention" data-mailbox-badge="pending">
+                      {t("theWorld.mailbox.pendingBadge", { count: pendingDecisionCount })}
+                    </span>
+                  ) : null}
+                  {(newsItems.length > 0 || pendingDecisionCount > 0) ? (
+                    <span
+                      className={`the-world-dialogue-badge${unreadNewsCount > 0 ? " is-unread" : " is-clear"}`}
+                      data-mailbox-badge="unread-news"
+                    >
+                      {t("theWorld.mailbox.unreadNewsBadge", { count: unreadNewsCount })}
+                    </span>
+                  ) : null}
+                </div>
               </div>
               <div className="the-world-dialogue-sub">{t("theWorld.mailbox.subtitle")}</div>
             </div>
@@ -399,11 +494,20 @@ export const WorldMailbox = memo(function WorldMailbox({
                 }}
               >
                 <span>{t("theWorld.mailbox.filterUnread")}</span>
-                <span className={`the-world-mailbox-filter-count${totalUnread > 0 ? " is-urgent" : ""}`}>
-                  {totalUnread}
+                <span className={`the-world-mailbox-filter-count${unreadNewsCount > 0 ? " is-unread" : ""}`}>
+                  {unreadNewsCount}
                 </span>
               </button>
             </div>
+            <button
+              type="button"
+              className="the-world-btn"
+              aria-label={t("theWorld.mailbox.recentChatAria")}
+              onClick={handleOpenRecentChat}
+            >
+              <WorldIcon name="chat" size={12} tone="cerulean" />
+              <span>{t("theWorld.mailbox.recentChatBtn")}</span>
+            </button>
           </div>
         ) : null}
 
@@ -415,38 +519,45 @@ export const WorldMailbox = memo(function WorldMailbox({
               </div>
               <p className="the-world-mailbox-empty-title">{t("theWorld.mailbox.emptyTitle")}</p>
               <p className="the-world-mailbox-empty-desc">{t("theWorld.mailbox.emptyDesc")}</p>
-              {(onOpenWarRoom || onOpenGazette) ? (
-                <div className="the-world-empty-actions">
-                  {onOpenWarRoom ? (
-                    <button
-                      type="button"
-                      className="the-world-btn"
-                      onClick={() => {
-                        playDistrictSelect();
-                        onClose();
-                        onOpenWarRoom();
-                      }}
-                    >
-                      <WorldIcon name="warRoom" size={13} tone="teal" />
-                      <span>{t("theWorld.mailbox.openWarRoomBtn")}</span>
-                    </button>
-                  ) : null}
-                  {onOpenGazette ? (
-                    <button
-                      type="button"
-                      className="the-world-btn"
-                      onClick={() => {
-                        playDistrictSelect();
-                        onClose();
-                        onOpenGazette();
-                      }}
-                    >
-                      <WorldIcon name="gazette" size={13} tone="amber" />
-                      <span>{t("theWorld.mailbox.openGazetteBtn")}</span>
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
+              <div className="the-world-empty-actions">
+                <button
+                  type="button"
+                  className="the-world-btn"
+                  aria-label={t("theWorld.mailbox.recentChatAria")}
+                  onClick={handleOpenRecentChat}
+                >
+                  <WorldIcon name="chat" size={13} tone="cerulean" />
+                  <span>{t("theWorld.mailbox.recentChatBtn")}</span>
+                </button>
+                {onOpenWarRoom ? (
+                  <button
+                    type="button"
+                    className="the-world-btn"
+                    onClick={() => {
+                      playDistrictSelect();
+                      onClose();
+                      onOpenWarRoom();
+                    }}
+                  >
+                    <WorldIcon name="warRoom" size={13} tone="teal" />
+                    <span>{t("theWorld.mailbox.openWarRoomBtn")}</span>
+                  </button>
+                ) : null}
+                {onOpenGazette ? (
+                  <button
+                    type="button"
+                    className="the-world-btn"
+                    onClick={() => {
+                      playDistrictSelect();
+                      onClose();
+                      onOpenGazette();
+                    }}
+                  >
+                    <WorldIcon name="gazette" size={13} tone="amber" />
+                    <span>{t("theWorld.mailbox.openGazetteBtn")}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
           ) : isUnreadFilterEmpty ? (
             <div className="the-world-mailbox-empty">
@@ -470,8 +581,8 @@ export const WorldMailbox = memo(function WorldMailbox({
             </div>
           ) : (
             <>
-              {/* 섹션 1: 결재 대기 편지 (Pending Asks & Approvals) */}
-              {(askCommodores.length > 0 || questData.pendingApprovalsCount > 0) ? (
+              {/* 섹션 1: 결재 대기 편지 (Pending Asks, Approvals & Review Missions) */}
+              {filter === "all" && pendingDecisionCount > 0 ? (
                 <section className="the-world-mailbox-section">
                   <h3 className="the-world-mailbox-section-title">
                     <WorldIcon name="bell" size={13} tone="amber" />
@@ -563,7 +674,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                               {group.asks.map((ask) => (
                                 <div key={ask.id} className="the-world-mailbox-ask-row">
                                   <p className="the-world-mailbox-ask-text">
-                                    {ask.firstQuestion || ask.reason}
+                                    <WorldInlineMarkdown text={ask.firstQuestion || ask.reason} />
                                   </p>
                                   <form
                                     className="the-world-mailbox-ask-form"
@@ -600,6 +711,84 @@ export const WorldMailbox = memo(function WorldMailbox({
                               ))}
                             </div>
                           )}
+                        </article>
+                      );
+                    })}
+                    {questData.reviewMissions.map((mission) => {
+                      const village = findVillage(mission.commodoreId ?? undefined);
+                      const actor = findActor(mission.commodoreId ?? undefined, mission.commodoreActorId ?? undefined);
+                      return (
+                        <article key={`review:${mission.id}`} className="the-world-mailbox-card is-urgent">
+                          <div className="the-world-mailbox-card-head">
+                            <div className="the-world-mailbox-card-owner">
+                              {actor ? (
+                                <MongleAvatar
+                                  base={actor.baseId}
+                                  tone={actor.tone}
+                                  role={actor.role}
+                                  state={actor.state}
+                                  activity={actor.activity}
+                                  size={22}
+                                  label={mission.commodoreName}
+                                  decorative
+                                />
+                              ) : (
+                                <span className="the-world-tone-dot" data-tone={mission.commodoreTone} />
+                              )}
+                              <span className="the-world-mailbox-card-name">{mission.title}</span>
+                              <span className="the-world-mailbox-kind-pill is-review">
+                                {t("theWorld.mailbox.reviewKind")}
+                              </span>
+                            </div>
+                            <div className="the-world-mailbox-card-actions">
+                              {deps && mission.commodoreId && mission.objectiveId ? (
+                                <button
+                                  type="button"
+                                  className="the-world-btn is-attention"
+                                  onClick={() => {
+                                    playDistrictSelect();
+                                    onClose();
+                                    deps.openObjectiveInConsole(mission.commodoreId!, mission.objectiveId!);
+                                  }}
+                                >
+                                  <WorldIcon name="scroll" size={12} tone="amber" />
+                                  <span>{t("theWorld.mailbox.openReviewBtn")}</span>
+                                </button>
+                              ) : null}
+                              {village && onWarpToVillage ? (
+                                <button
+                                  type="button"
+                                  className="the-world-btn"
+                                  onClick={() => {
+                                    playDistrictSelect();
+                                    onClose();
+                                    onWarpToVillage(village);
+                                  }}
+                                >
+                                  <WorldIcon name="compass" size={12} tone="cerulean" />
+                                  <span>{warpBtnLabel}</span>
+                                </button>
+                              ) : null}
+                              {mission.commodoreActorId && onOpenDialogue ? (
+                                <button
+                                  type="button"
+                                  className="the-world-btn"
+                                  onClick={() => {
+                                    playDistrictSelect();
+                                    onClose();
+                                    onOpenDialogue(mission.commodoreActorId!);
+                                  }}
+                                >
+                                  <WorldIcon name="chat" size={12} tone="amber" />
+                                  <span>{talkBtnLabel}</span>
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                          <p className="the-world-mailbox-ask-text">
+                            <strong className="the-world-mailbox-item-sender">{mission.commodoreName}</strong>
+                            {mission.progressTotal > 0 ? ` · ${mission.progressDone}/${mission.progressTotal}` : ""}
+                          </p>
                         </article>
                       );
                     })}
@@ -661,7 +850,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                                   {" · "}
                                 </>
                               ) : null}
-                              {item.summary}
+                              <WorldInlineMarkdown text={item.summary} />
                             </p>
                           </div>
 
@@ -710,20 +899,20 @@ export const WorldMailbox = memo(function WorldMailbox({
                                 }}
                               >
                                 <WorldIcon name="chat" size={12} tone="amber" />
-                                <span>{talkBtnLabel}</span>
-                              </button>
-                            ) : null}
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                </section>
-              ) : null}
-            </>
-          )}
-        </div>
-      </section>
-    </div>
-  );
-});
+                                  <span>{talkBtnLabel}</span>
+                                </button>
+                              ) : null}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ) : null}
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  });

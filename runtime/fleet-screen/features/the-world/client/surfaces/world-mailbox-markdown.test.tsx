@@ -1,0 +1,221 @@
+// @vitest-environment jsdom
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { WorldQuestBoardData, WorldSnapshot } from "../../shared/world-types.js";
+import { resetWorldProgressData } from "../world-store.js";
+import { parseInlineMarkdownLinks, WorldInlineMarkdown } from "./world-inline-markdown.js";
+import {
+  computeMailboxCounts,
+  isExplicitMailboxReport,
+  mailboxMissionKey,
+  mailboxReportKey,
+  WorldMailbox,
+  type WorldMailboxItem,
+} from "./world-mailbox.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const SAMPLE_SNAPSHOT: WorldSnapshot = {
+  zones: [],
+  villages: [],
+  actors: [
+    {
+      id: "commodore:c1",
+      role: "commodore",
+      name: "Atlas",
+      subtitle: "Commodore",
+      zoneId: "plaza",
+      homeX: 0,
+      homeZ: 0,
+      baseId: 0,
+      shape: "bang",
+      tone: "amber",
+      quaker: null,
+      hat: null,
+      state: "idle",
+      activity: null,
+      needsAttention: true,
+      summaryLines: [],
+      commodoreId: "c1",
+    },
+  ],
+  activeCount: 1,
+  totalPopulation: 1,
+  attentionCount: 1,
+};
+
+const SAMPLE_QUEST_DATA: WorldQuestBoardData = {
+  asks: [
+    {
+      id: "ask-1",
+      askId: "ask-1",
+      objectiveId: null,
+      commodoreId: "c1",
+      commodoreActorId: "commodore:c1",
+      commodoreName: "Atlas",
+      commodoreTone: "amber",
+      reason: "Approve deployment plan?",
+      firstQuestion: "Approve deployment plan?",
+      questionCount: 1,
+      at: 1000,
+    },
+  ],
+  pendingApprovalsCount: 0,
+  pendingApprovals: [],
+  reviewMissions: [],
+  activeMissions: [],
+  completedMissions: [
+    {
+      id: "m-done-1",
+      objectiveId: "obj-1",
+      title: "Ship P0 fix",
+      commodoreId: "c1",
+      commodoreActorId: "commodore:c1",
+      commodoreName: "Atlas",
+      commodoreTone: "amber",
+      status: "completed",
+      progressDone: 2,
+      progressTotal: 2,
+      personWaiting: false,
+      activityAt: 2000,
+      doneAt: 2000,
+    },
+  ],
+  totalUrgentCount: 1,
+};
+
+const SAMPLE_REPORTS: readonly WorldMailboxItem[] = [
+  {
+    key: "commodore:c1:seq:1",
+    kind: "report",
+    title: "Atlas's Latest Report",
+    summary: "리뷰 완료: [PR #2890](https://github.com/sbluemin/fleet-harness/pull/2890) 및 https://example.com/meadow.",
+    commodoreId: "c1",
+    commodoreName: "Atlas",
+    commodoreTone: "amber",
+    actorId: "commodore:c1",
+    at: 3000,
+  },
+];
+
+describe("WorldInlineMarkdown security & rendering contract", () => {
+  let mountNode: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    resetWorldProgressData();
+    mountNode = document.createElement("div");
+    document.body.appendChild(mountNode);
+    root = createRoot(mountNode);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root?.unmount();
+    });
+    mountNode?.remove();
+    mountNode = null;
+    root = null;
+  });
+
+  it("renders http/https markdown and bare links safely and blocks unsafe schemes", () => {
+    const unsafeText = [
+      "[PR #2890](https://github.com/sbluemin/fleet-harness/pull/2890)",
+      "[XSS](javascript:alert(1))",
+      "[Data](data:text/html,<script>alert(1)</script>)",
+      "[VB](vbscript:msgbox(1))",
+      "[ProtoRel](//evil.example/x)",
+      "참고: https://example.com/meadow.",
+    ].join(" ");
+
+    const tokens = parseInlineMarkdownLinks(unsafeText);
+    const links = tokens.filter((t) => t.kind === "link");
+    expect(links).toEqual([
+      { kind: "link", label: "PR #2890", href: "https://github.com/sbluemin/fleet-harness/pull/2890" },
+      { kind: "link", label: "https://example.com/meadow", href: "https://example.com/meadow" },
+    ]);
+
+    const onCardClick = vi.fn();
+    act(() => {
+      root!.render(
+        <div onClick={onCardClick}>
+          <WorldInlineMarkdown text={unsafeText} />
+        </div>,
+      );
+    });
+
+    const anchors = Array.from(mountNode!.querySelectorAll("a"));
+    expect(anchors).toHaveLength(2);
+    expect(anchors[0]!.getAttribute("href")).toBe("https://github.com/sbluemin/fleet-harness/pull/2890");
+    expect(anchors[0]!.textContent).toBe("PR #2890");
+    expect(anchors[0]!.getAttribute("target")).toBe("_blank");
+    expect(anchors[0]!.getAttribute("rel")).toBe("noopener noreferrer");
+
+    expect(anchors[1]!.getAttribute("href")).toBe("https://example.com/meadow");
+    expect(mountNode!.textContent).toContain("[XSS](javascript:alert(1))");
+    expect(mountNode!.textContent).toContain("[Data](data:text/html,<script>alert(1)</script>)");
+    expect(mountNode!.textContent).toContain("[VB](vbscript:msgbox(1))");
+
+    act(() => {
+      anchors[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    expect(onCardClick).not.toHaveBeenCalled();
+  });
+
+  it("excludes casual 1-line chat replies from mailbox reports while admitting explicit reports", () => {
+    expect(isExplicitMailboxReport("이상 없습니다.")).toBe(false);
+    expect(isExplicitMailboxReport("알겠습니다, 바로 확인해 볼게요.")).toBe(false);
+    expect(isExplicitMailboxReport("Sounds good, on it!")).toBe(false);
+    expect(isExplicitMailboxReport("[XSS](javascript:alert(1)) 확인")).toBe(false);
+
+    expect(isExplicitMailboxReport("[PR #2890](https://github.com/sbluemin/fleet-harness/pull/2890) 확인 완료")).toBe(true);
+    expect(isExplicitMailboxReport("상태 보고: 빌드와 테스트가 모두 통과했습니다.")).toBe(true);
+    expect(isExplicitMailboxReport("Summary: all checks green")).toBe(true);
+    expect(isExplicitMailboxReport("## 작업 결과\n- typecheck 통과\n- build 통과")).toBe(true);
+    expect(isExplicitMailboxReport("요약\n```openui-lang\nroot = Card(\"현황\", [])\n```")).toBe(true);
+  });
+
+  it("separates pending decisions from unread news and zeroes unread news on Mark all read", () => {
+    const initial = computeMailboxCounts(SAMPLE_QUEST_DATA, [], SAMPLE_REPORTS);
+    expect(initial).toEqual({ pendingDecisions: 1, unreadNews: 2, total: 3 });
+
+    const afterRead = computeMailboxCounts(
+      SAMPLE_QUEST_DATA,
+      [mailboxMissionKey("m-done-1"), mailboxReportKey("commodore:c1:seq:1")],
+      SAMPLE_REPORTS,
+    );
+    expect(afterRead).toEqual({ pendingDecisions: 1, unreadNews: 0, total: 1 });
+
+    act(() => {
+      root!.render(
+        <WorldMailbox
+          open
+          locale="en"
+          questData={SAMPLE_QUEST_DATA}
+          snapshot={SAMPLE_SNAPSHOT}
+          reportItems={SAMPLE_REPORTS}
+          onClose={() => {}}
+        />,
+      );
+    });
+
+    expect(mountNode!.querySelector('[data-mailbox-badge="pending"]')?.textContent).toBe("1 pending");
+    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("2 unread news");
+    const renderedLink = mountNode!.querySelector<HTMLAnchorElement>(".the-world-mailbox-item-summary a");
+    expect(renderedLink?.textContent).toBe("PR #2890");
+    expect(renderedLink?.getAttribute("href")).toBe("https://github.com/sbluemin/fleet-harness/pull/2890");
+
+    const markAllBtn = mountNode!.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]');
+    expect(markAllBtn).not.toBeNull();
+    act(() => {
+      markAllBtn!.click();
+    });
+
+    expect(mountNode!.querySelector('[data-mailbox-badge="pending"]')?.textContent).toBe("1 pending");
+    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("0 unread news");
+    expect(mountNode!.querySelector('button[aria-label="Mark all read"]')).toBeNull();
+  });
+});

@@ -36,6 +36,10 @@ import {
 import type { CommodoreClientDeps } from "../../../../features/commodore/client/deps.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import {
+  formatCommodoreStatusLabel,
+  resolveCommodoreStatus,
+} from "../../../../features/the-world/shared/commodore-status-projection.js";
+import {
   AgentChatTranscript,
   AgentConversation,
   AgentDecisionCard,
@@ -504,22 +508,23 @@ function CompanionCommodoreConversation({
       Ledger={AgentLedger}
       renderFrame={(conversationNode, paneState) => {
         const run = paneState.view?.run;
-        let statusText: string = strings.statusReady;
+        const openAsksCount = (paneState.view?.state.asks ?? []).filter((ask) => ask && !ask.settled).length;
+        const resolvedStatus = resolveCommodoreStatus({ run, openAsksCount });
+
+        let statusText: string = formatCommodoreStatusLabel(resolvedStatus, locale);
         let statusTone: "idle" | "live" | "warn" | "error" = "idle";
         if (connection === "connecting" || serverStatus === "connecting") {
           statusText = strings.statusConnecting;
         } else if (connection === "offline" || serverStatus === "closed") {
           statusText = strings.statusOffline;
           statusTone = "warn";
-        } else if (paneState.turning) {
-          statusText = strings.statusWorking;
-          statusTone = "live";
-        } else if (run?.phase === "error") {
-          statusText = run.reason ? errorWord(t, run.reason) : t("commodore.meta.error");
-          statusTone = "error";
-        } else if (run?.phase === "retrying") {
-          statusText = run.reason ? errorWord(t, run.reason) : t("commodore.meta.error");
+        } else if (resolvedStatus.kind === "decision") {
           statusTone = "warn";
+        } else if (resolvedStatus.kind === "running") {
+          statusTone = "live";
+        } else if (resolvedStatus.kind === "error") {
+          statusText = run?.reason ? errorWord(t, run.reason) : statusText;
+          statusTone = resolvedStatus.isRetrying ? "warn" : "error";
         }
 
         return (

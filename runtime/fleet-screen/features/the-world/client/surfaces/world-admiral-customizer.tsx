@@ -15,6 +15,7 @@ import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   COSMETIC_UNLOCK_THRESHOLDS,
   isCosmeticUnlocked,
+  setAdmiralCustomizerFocusCommodoreId,
   setAdmiralCustomizerTab,
   setCommodoreGift,
   setStampBookOpen,
@@ -26,7 +27,7 @@ export interface WorldAdmiralCustomizerProps {
   readonly style: WorldAdmiralStyle;
   readonly locale: ConsoleLocale | undefined;
   readonly onChangeStyle: (patch: Partial<WorldAdmiralStyle>) => void;
-  readonly onPreviewChange?: (() => void) | undefined;
+  readonly onPreviewChange?: ((view?: "front" | "back") => void) | undefined;
   readonly onClose: () => void;
   /** 시즌2: 사령관 선물 탭에 표시할 사령관 액터 목록. */
   readonly commodores?: readonly WorldActorSpec[] | undefined;
@@ -167,12 +168,17 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
   );
 
   useEffect(() => {
-    if (tab !== "gifts" || !focusedCommodoreId) return;
+    if (tab !== "gifts") return;
+    if (!focusedCommodoreId && giftableCommodores[0]) {
+      setAdmiralCustomizerFocusCommodoreId(giftableCommodores[0].commodoreId);
+      return;
+    }
+    if (!focusedCommodoreId) return;
     const id = window.requestAnimationFrame(() => {
       focusedGiftCardRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [focusedCommodoreId, tab]);
+  }, [focusedCommodoreId, giftableCommodores, tab]);
 
   const handleLockedCosmeticClick = (requiredCount: number) => {
     playDistrictHover();
@@ -197,6 +203,7 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
 
   const handleGiftSelect = (commodoreId: string, hat: WorldAdmiralHat | null, commodoreName: string) => {
     playDistrictSelect();
+    setAdmiralCustomizerFocusCommodoreId(commodoreId);
     if (onGiftHat) {
       onGiftHat(commodoreId, hat, commodoreName);
     } else {
@@ -303,7 +310,7 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
                     onClick={() => {
                       playDistrictHover();
                       onChangeStyle({ tone });
-                      onPreviewChange?.();
+                      onPreviewChange?.("front");
                     }}
                   >
                     <span className="the-world-admiral-swatch-dot" data-tone={tone} />
@@ -342,7 +349,7 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
                       }
                       playDistrictSelect();
                       onChangeStyle({ hat: hat.id });
-                      onPreviewChange?.();
+                      onPreviewChange?.("front");
                     }}
                   >
                     <WorldIcon name={hat.icon} size={14} tone={active ? "amber" : hat.tone} />
@@ -388,7 +395,7 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
                       }
                       playDistrictSelect();
                       onChangeStyle({ cape: cape.id });
-                      onPreviewChange?.();
+                      onPreviewChange?.("back");
                     }}
                   >
                     <WorldIcon name={cape.icon} size={14} tone={active ? "amber" : cape.tone} />
@@ -476,8 +483,19 @@ export const WorldAdmiralCustomizer = memo(function WorldAdmiralCustomizer({
                     data-tone={actor.tone}
                   >
                     <div className="the-world-gift-card-head">
-                      <span className="the-world-gazette-tone-dot" data-tone={actor.tone} aria-hidden="true" />
-                      <span className="the-world-gift-card-name">{actor.name}</span>
+                      <button
+                        type="button"
+                        className="the-world-gift-card-head-btn"
+                        aria-label={t("theWorld.admiral.giftFocusAria", { name: actor.name })}
+                        aria-pressed={isFocused}
+                        onClick={() => {
+                          playDistrictHover();
+                          setAdmiralCustomizerFocusCommodoreId(actor.commodoreId);
+                        }}
+                      >
+                        <span className="the-world-gazette-tone-dot" data-tone={actor.tone} aria-hidden="true" />
+                        <span className="the-world-gift-card-name">{actor.name}</span>
+                      </button>
                     </div>
                     <div
                       className="the-world-gift-pills"

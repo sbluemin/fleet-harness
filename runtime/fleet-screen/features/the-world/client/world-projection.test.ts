@@ -237,12 +237,12 @@ describe("world and companion shared commodore projection", () => {
       needsAttention: true,
       askCount: 2,
     });
-    // Blank alias/label falls back to locale-matched base name; retrying preserves existing World idle state.
+    // Blank alias/label falls back to locale-matched base name; retrying maps to unified error state (P0-2).
     expect(companionActors[2]).toMatchObject({
       name: "Cloud",
       baseId: 2,
       hat: null,
-      state: "idle",
+      state: "error",
       workStep: null,
     });
     expect(companionActors[3]).toMatchObject({

@@ -24,7 +24,7 @@ import {
 } from "three";
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
-import type { WorldActorSpec, WorldVillageSpec } from "../../shared/world-types.js";
+import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 
 /**
@@ -108,6 +108,8 @@ export interface LivingWorkflowFx {
   setLandingPreview(position: LandingPreviewInput | null): void;
   /** 두 마을 사이를 잇는 빛나는 포물선 합동 작전 별빛 아치를 6.5초간 연출한다. */
   spawnJointMissionArch(fromX: number, fromZ: number, toX: number, toZ: number, colorHex?: number): void;
+  /** 그래픽 품질(`auto` / `high` / `eco`)에 맞춰 공방 불꽃·파티클 밀도를 조절한다. */
+  setGraphicsQuality(quality: WorldGraphicsQuality): void;
   /** 매 프레임 리빙 워크플로우 FX를 갱신한다 (비활성 FX는 visible=false로 Draw Call 0 유지). */
   update(
     dt: number,
@@ -592,6 +594,7 @@ export function createLivingWorkflowFx(
   scene.add(root);
 
   // 1. 긴급 황금 오로라 비콘 기둥 (외곽 오로라 + 내부 코어 빔, 2 InstancedMesh 풀 — 건물 지붕 가림 최소화를 위해 슬림화)
+  let currentGraphicsQuality: WorldGraphicsQuality = "auto";
   const outerPillarGeo = new CylinderGeometry(0.56, 0.88, 17.5, 20, 1, true);
   outerPillarGeo.translate(0, 8.75, 0);
   const innerPillarGeo = new CylinderGeometry(0.20, 0.36, 17.5, 14, 1, true);
@@ -2013,8 +2016,9 @@ export function createLivingWorkflowFx(
         tmpColor.setHex(wv.accentHex).multiplyScalar(0.92);
         workHoloRingInst.setColorAt(i, tmpColor);
 
-        for (let s = 0; s < WORK_SPARKS_PER_VILLAGE && sparkWrite < MAX_WORK_SPARKS; s += 1) {
-          const life = ((elapsed * 0.44 + s / WORK_SPARKS_PER_VILLAGE + i * 0.17) % 1 + 1) % 1;
+        const sparksPerVillage = currentGraphicsQuality === "eco" ? 2 : WORK_SPARKS_PER_VILLAGE;
+        for (let s = 0; s < sparksPerVillage && sparkWrite < MAX_WORK_SPARKS; s += 1) {
+          const life = ((elapsed * 0.44 + s / sparksPerVillage + i * 0.17) % 1 + 1) % 1;
           const orbR = 0.65 + Math.sin(life * Math.PI) * Math.min(1.9, wv.radius * 0.34);
           const orbA = life * Math.PI * 2.6 + s * 1.25 + i * 0.9;
           const sx = wv.x + Math.cos(orbA) * orbR;
@@ -2303,6 +2307,9 @@ export function createLivingWorkflowFx(
     setOperationFlag,
     setLandingPreview,
     spawnJointMissionArch,
+    setGraphicsQuality(quality) {
+      currentGraphicsQuality = quality;
+    },
     update,
     dispose,
   };

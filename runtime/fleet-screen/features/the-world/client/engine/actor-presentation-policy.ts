@@ -1,5 +1,6 @@
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
+import type { CommodoreStatusKind } from "../../shared/commodore-status-projection.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 
 /**
@@ -88,6 +89,62 @@ export interface ActorPoseSurface {
   readonly blush: number;
 }
 
+/**
+ * P2-1 광장 아침 점호(Morning Standup) 사령관 상태별 동작·표정 우선순위 순수 정책 입력.
+ *
+ * P0-2 통일 상태 체계(`decision > running > queued > error > idle`) 기준 우선순위 (높음 → 낮음):
+ * 1. 항목 처리 직후 축하(`celebrating`) → `cheer` + `happy`
+ * 2. 확인 필요(`decision` 또는 `attentionCount > 0`) → 포커스 시 `talk` + `surprised`, 비포커스 시 `wave` + `surprised`
+ * 3. 확인 완료(`isCleared`) → 포커스 시 `clap` + `happy`, 비포커스 시 `idle` + `happy`
+ * 4. 작업 중(`running`) → 포커스 시 `talk` + `focused`, 비포커스 시 `work-think` + `focused`
+ * 5. 전달 대기(`queued`) → 포커스 시 `wave` + `focused`, 비포커스 시 `idle` + `focused`
+ * 6. 오류(`error`) → `shake` + `surprised`
+ * 7. 대기 중(`idle`) → 포커스 시 `wave` + `happy`, 비포커스 시 `idle` + `normal`
+ */
+export interface StandupPresentationPolicyInput {
+  readonly status: CommodoreStatusKind;
+  readonly isFocused: boolean;
+  readonly isCleared: boolean;
+  readonly attentionCount: number;
+  readonly celebrating: boolean;
+}
+
+export type StandupPresentationPose = ActorPoseSurface;
+
+export function resolveStandupPresentationPose(
+  input: StandupPresentationPolicyInput,
+): StandupPresentationPose {
+  if (input.celebrating) {
+    return { worldAnim: "cheer", expression: "happy", blush: 0.9 };
+  }
+  if (input.status === "decision" || input.attentionCount > 0) {
+    return input.isFocused
+      ? { worldAnim: "talk", expression: "surprised", blush: 0.42 }
+      : { worldAnim: "wave", expression: "surprised", blush: 0.36 };
+  }
+  if (input.isCleared) {
+    return input.isFocused
+      ? { worldAnim: "clap", expression: "happy", blush: 0.68 }
+      : { worldAnim: "idle", expression: "happy", blush: 0.45 };
+  }
+  if (input.status === "running") {
+    return input.isFocused
+      ? { worldAnim: "talk", expression: "focused", blush: 0.16 }
+      : { worldAnim: "work-think", expression: "focused", blush: 0.08 };
+  }
+  if (input.status === "queued") {
+    return input.isFocused
+      ? { worldAnim: "wave", expression: "focused", blush: 0.24 }
+      : { worldAnim: "idle", expression: "focused", blush: 0.14 };
+  }
+  if (input.status === "error") {
+    return { worldAnim: "shake", expression: "surprised", blush: 0.2 };
+  }
+  return input.isFocused
+    ? { worldAnim: "wave", expression: "happy", blush: 0.48 }
+    : { worldAnim: "idle", expression: "normal", blush: 0.12 };
+}
+
 export interface ActorPresentationInput {
   readonly state: MongleState;
   readonly activity?: MongleActivity | null | undefined;
@@ -109,6 +166,8 @@ export interface ActorPresentationInput {
   readonly emoteKind?: ActorEmoteKind | null | undefined;
   readonly emoteRemainingSec?: number | undefined;
   readonly emoteElapsedSec?: number | undefined;
+  /** P2-1 광장 아침 점호 참여 상태(정지 중일 때 `resolveStandupPresentationPose` 우선 적용). */
+  readonly standup?: StandupPresentationPolicyInput | null | undefined;
   /** 깜짝 반응 활성 여부. */
   readonly surprised?: boolean | undefined;
   /** 우천 빗물 털기 활성 여부(월드 장면 문맥). */
@@ -258,6 +317,8 @@ export function resolveActorPresentation(input: ActorPresentationInput): ActorPr
         blush: emoteKind === "spin" ? 0.92 : emoteKind === "twirl" ? 0.86 : 0.80,
       };
     }
+  } else if (input.standup && !input.moving) {
+    base = resolveStandupPresentationPose(input.standup);
   } else if (input.surprised) {
     base = { worldAnim: "idle", expression: "surprised", blush: 0.35 };
   } else if (input.shaking) {

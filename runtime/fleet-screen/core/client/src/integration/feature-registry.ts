@@ -30,6 +30,7 @@ import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } fro
 import { createTheWorldClient } from "../../../../features/the-world/client/index.js";
 import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
+import { setSideBarTemporaryCompact } from "../../../../features/workspace/client/sidebar/objective-records-side-bar-store.js";
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import { getViewModeSnapshot } from "./view-mode-store.js";
@@ -110,6 +111,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       }
     },
     closeCommandBoard: () => { closeCommandBoard(); closeStageView(); },
+    setSidebarTemporaryCollapsed: setSideBarTemporaryCompact,
     desktopCompanion: {
       isEnabled: () =>
         getGlobalSettingsStoreState().state?.experiments.theWorld === true
@@ -156,7 +158,9 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         useWorldTaskforces: bridge.useWorldTaskforces,
         openTaskforceInConsole: bridge.openTaskforceInConsole,
         openCreateTaskforce: bridge.openCreateTaskforce,
+        openTaskforceSettings: bridge.openTaskforceSettingsInConsole,
         isTaskforceEnabled: bridge.isTaskforceEnabled,
+        syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
         useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,
         renderActorConversation: bridge.renderActorConversation,

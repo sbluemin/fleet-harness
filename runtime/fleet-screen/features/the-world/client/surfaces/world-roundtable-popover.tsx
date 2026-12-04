@@ -15,6 +15,7 @@ export interface WorldRoundtablePopoverProps {
   readonly locale?: ConsoleLocale | undefined;
   readonly onOpenTaskforce: (taskforceId: string) => void;
   readonly onCreateTaskforce?: (() => void) | undefined;
+  readonly onOpenTaskforceSettings?: (() => void) | undefined;
   readonly onOpenWarRoom: () => void;
   readonly onClose: () => void;
 }
@@ -33,6 +34,7 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
   locale,
   onOpenTaskforce,
   onCreateTaskforce,
+  onOpenTaskforceSettings,
   onOpenWarRoom,
   onClose,
 }: WorldRoundtablePopoverProps) {
@@ -186,6 +188,15 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
               >
                 <WorldIcon name="recruit" size={14} tone="inherit" />
                 <span>{t("theWorld.roundtable.createBtn")}</span>
+              </button>
+            ) : !taskforceEnabled && onOpenTaskforceSettings ? (
+              <button
+                type="button"
+                className="the-world-primary-action"
+                onClick={onOpenTaskforceSettings}
+              >
+                <WorldIcon name="settings" size={14} tone="inherit" />
+                <span>{t("theWorld.roundtable.openSettingsBtn")}</span>
               </button>
             ) : null}
             <button

@@ -36,6 +36,7 @@ import {
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
   type WorldDistrictSpec,
+  type WorldGraphicsQuality,
   type WorldVillageBiome,
   type WorldVillageSpec,
   type WorldWeatherMode,
@@ -226,6 +227,10 @@ export interface MeadowSceneHandle {
   setDispatchFlags(flags: readonly { readonly x: number; readonly z: number; readonly tone: IdentityTone }[]): void;
   /** 날씨 모드를 시냇물 빗방울 파문과 나비 생태계 가시성에 반영한다. */
   setWeather(mode: WorldWeatherMode): void;
+  /** 그래픽 품질(`auto` / `high` / `eco`)에 맞춰 연기·바이옴 입자·생태계 부하를 조절한다. */
+  setGraphicsQuality(quality: WorldGraphicsQuality): void;
+  /** 현재 프레임에 활성화된 굴뚝 연기 인스턴스 수를 반환한다(성능 진단용). */
+  getActiveSmokeCount(): number;
   /** 제독 메모가 저장된 Theater 구역 상단에 황금 메모 핀을 씬 리빌드 없이 동기화한다. */
   setDistrictNotePins(pins: readonly { readonly x: number; readonly z: number }[]): void;
   /** 좌표가 동/서 아치 목교 데크 위인지 판별한다 (발소리 SFX 구분용). */
@@ -6880,6 +6885,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const terrainDayTint = new Color(0xffffff);
   const terrainNightTint = new Color(0x6d8ab8);
 
+  let currentGraphicsQuality: WorldGraphicsQuality = "auto";
   const navGrid = createWorldNavGrid();
 
   scene.add(root);
@@ -7097,6 +7103,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     setMailboxUnread(hasUnread) {
       mailboxHasUnread = hasUnread;
       mailboxUnreadGroup.visible = hasUnread;
+    },
+    setGraphicsQuality(quality) {
+      currentGraphicsQuality = quality;
+    },
+    getActiveSmokeCount() {
+      return smokeInstanced.count + activeSmokeInst.count;
     },
     syncPondFish(speciesIds) {
       const limit = Math.min(speciesIds.length, MAX_POND_FISH);
@@ -7420,12 +7432,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
 
       // 활성 작업 구역 지붕 굴뚝 연기 입자 (부드러운 몽글 빌보드, 단일 InstancedMesh 1 draw call, 비활성 시 0)
+      const isEcoQuality = currentGraphicsQuality === "eco";
       if (activeChimneySmokes.length > 0) {
+        const puffsPerRoof = isEcoQuality ? 1 : SMOKE_PUFFS_PER_ROOF;
         let smokeIdx = 0;
         for (let i = 0; i < activeChimneySmokes.length; i += 1) {
           const cs = activeChimneySmokes[i]!;
-          for (let p = 0; p < SMOKE_PUFFS_PER_ROOF; p += 1) {
-            const life = ((elapsed * 0.28 + cs.phase * 0.37 + p / SMOKE_PUFFS_PER_ROOF) % 1 + 1) % 1;
+          for (let p = 0; p < puffsPerRoof; p += 1) {
+            const life = ((elapsed * 0.28 + cs.phase * 0.37 + p / puffsPerRoof) % 1 + 1) % 1;
             const driftX = life * 0.68 + Math.sin(elapsed * 1.45 + cs.phase + p * 1.7) * 0.12;
             const driftZ = -life * 0.28 + Math.cos(elapsed * 1.15 + cs.phase + p) * 0.10;
             const sy = cs.y + life * 2.45;
@@ -7445,12 +7459,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             smokeIdx += 1;
           }
         }
+        activeSmokeInst.count = smokeIdx;
+        activeSmokeInst.visible = smokeIdx > 0;
         activeSmokeInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 살아있는 생태계 1: 파스텔 나비 16마리 (비/눈/야간 자동 숨김)
+      // 살아있는 생태계 1: 파스텔 나비 16마리 (비/눈/야간/eco 자동 숨김)
       const butterfliesVisible =
-        currentWeather !== "rain" && currentWeather !== "snow" && nightFactor <= 0.45 && butterflyLayers.length > 0;
+        !isEcoQuality && currentWeather !== "rain" && currentWeather !== "snow" && nightFactor <= 0.45 && butterflyLayers.length > 0;
       ecosystemButterflyGroup.visible = butterfliesVisible;
       if (butterfliesVisible) {
         for (let i = 0; i < butterflySeeds.length; i += 1) {
@@ -7639,7 +7655,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         d.wakeMesh.scale.set(wakeSc, 1, wakeSc);
       }
 
-      // 살아있는 생태계 4: 하늘 지브리 하얀 철새 떼 8마리 (유기적 리사주/S곡선 선회 + 날갯짓, 0-GC)
+      // 살아있는 생태계 4: 하늘 지브리 하얀 철새 떼 8마리 (eco 모드에서는 숨김)
+      skyBirdsGroup.visible = !isEcoQuality;
+      if (!isEcoQuality) {
       for (let i = 0; i < skyBirds.length; i += 1) {
         const b = skyBirds[i]!;
         const bt = elapsed - b.timeLag;
@@ -7664,10 +7682,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.wingL.rotation.z = -flapAng;
         b.wingR.rotation.z = flapAng;
       }
+      }
 
       // 살아있는 생태계 5: 바이옴별 국지 낙화·단풍·눈송이·민들레 단일 InstancedMesh (1 draw call, 0-GC)
-      if (activeBiomeParticleCount > 0) {
-        for (let i = 0; i < activeBiomeParticleCount; i += 1) {
+      const effectiveBiomeCount = isEcoQuality
+        ? Math.ceil(activeBiomeParticleCount * 0.35)
+        : activeBiomeParticleCount;
+      biomeParticleInst.count = effectiveBiomeCount;
+      biomeParticleInst.visible = effectiveBiomeCount > 0;
+      if (effectiveBiomeCount > 0) {
+        for (let i = 0; i < effectiveBiomeCount; i += 1) {
           const p = biomeParticleSlots[i]!;
           const rawLife = (elapsed * p.fallSpeed + p.phase) % 1;
           const life = rawLife < 0 ? rawLife + 1 : rawLife;
@@ -7700,8 +7724,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
 
       // 굴뚝 연기 뭉게 피어오름 (중앙 길드 회관 + 마을 굴뚝 부드러운 빌보드 1 draw call InstancedMesh)
-      const puffCount = Math.min(smokePuffs.length, MAX_SMOKE_PUFFS);
+      const rawPuffCount = Math.min(smokePuffs.length, MAX_SMOKE_PUFFS);
+      const puffCount = isEcoQuality ? Math.ceil(rawPuffCount * 0.35) : rawPuffCount;
       smokeInstanced.count = puffCount;
+      smokeInstanced.visible = puffCount > 0;
       if (puffCount > 0) {
         const cozyNightBoost = 1 + nightFactor * 0.24;
         for (let i = 0; i < puffCount; i += 1) {

@@ -45,6 +45,7 @@ import { BROOK_BRIDGES, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
+import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 
 /**
  * 사령관 · 지휘관 · 구성원 자율 생활 생태계 및 합동 연출 디렉터.
@@ -340,6 +341,17 @@ export interface ChoreographyDirector {
   triggerWelcomeBriefing(playerX: number, playerZ: number, speech: string): string | null;
   /** 하늘 별빛 링 통과 시 비행 중인 동행 편대 전원에게 동기화 배럴롤 + 황금 스파클 버스트 발동. */
   triggerSquadronRingBoost(): number;
+  /** P2-1 광장 아침 점호 참여 사령관 상태 동기화 및 광장 대형 유지/해제. */
+  syncStandupParticipants(
+    participants: readonly StandupActorPresentationState[],
+    active: boolean,
+  ): void;
+  /** P2-1 광장 아침 점호 전용 북쪽 아치형 집결(우물·모닥불 회피, 원거리 사령관 신속 합류로 1~2초 내 안착). */
+  rallyForStandup(viewerX?: number, viewerZ?: number): void;
+  /** P2-1 광장 아침 점호 중 포커스된 사령관에 시선·반응 연출 적용. */
+  focusStandupActor(actor: StandupActorPresentationState): void;
+  /** P2-1 광장 아침 점호 항목 1건 처리(또는 전원 완료) 축하 연출 적용. */
+  celebrateStandupItem(actorId: string, allCleared?: boolean): void;
   update(
     dt: number,
     elapsed: number,
@@ -485,6 +497,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     return steerOutScratch;
   }
   const animStates = new Map<string, ActorAnimState>();
+  let standupActive = false;
+  const standupParticipants = new Map<
+    string,
+    { state: StandupActorPresentationState; celebrateTimer: number }
+  >();
   const huddleActivityTracker = new Map<string, { activity: string; calloutCooldown: number }>();
   const huddleGroupsScratch = new Map<string, LiveActorMotion[]>();
   const huddleSlotScratch = new Map<string, { x: number; z: number; hubX: number; hubZ: number }>();
@@ -1873,6 +1890,140 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     return boosted;
   }
 
+  function syncStandupParticipants(
+    participants: readonly StandupActorPresentationState[],
+    active: boolean,
+  ): void {
+    const wasActive = standupActive;
+    standupActive = active;
+    if (!active) {
+      standupParticipants.clear();
+      if (wasActive) {
+        // 점호 종료 시 광장 집결 유지 타이머를 짧게 마무리해 사령관들이 자연스럽게 마을 순찰로 복귀하도록 한다.
+        for (const ps of patrolStates.values()) {
+          if (ps.rallying && ps.rallyArrived) {
+            ps.rallyHoldTimer = Math.min(ps.rallyHoldTimer, 0.6);
+          }
+        }
+      }
+      return;
+    }
+
+    const nextIds = new Set<string>();
+    for (const p of participants) {
+      nextIds.add(p.actorId);
+      const existing = standupParticipants.get(p.actorId);
+      if (existing) {
+        existing.state = p;
+      } else {
+        standupParticipants.set(p.actorId, { state: p, celebrateTimer: 0 });
+      }
+    }
+    for (const id of [...standupParticipants.keys()]) {
+      if (!nextIds.has(id)) {
+        standupParticipants.delete(id);
+      }
+    }
+  }
+
+  function rallyForStandup(viewerX = 0.5, viewerZ = 5.0): void {
+    const commodores = motionList.filter((m) => m.spec.role === "commodore");
+    if (commodores.length === 0) return;
+
+    // 중앙 길드 회관(0, -7.2) 앞 열린 석재 마당 북쪽 아치에 배치 (우물(-3.8, -1.4)·모닥불(2.8, 1.0) 완전 회피)
+    const count = commodores.length;
+    const arcCenterX = 0.5;
+    const arcCenterZ = 0.8;
+    const arcRadius = count <= 4 ? 3.2 : Math.min(3.9, 3.2 + (count - 4) * 0.22);
+    const startAngle = (-130 * Math.PI) / 180;
+    const endAngle = (-50 * Math.PI) / 180;
+
+    // 기존 X 좌표 순으로 정렬해 사령관끼리 동선 교차 없이 매끄럽게 자리 잡도록 한다.
+    const ordered = [...commodores].sort((a, b) => a.x - b.x);
+    for (let i = 0; i < count; i += 1) {
+      const m = ordered[i]!;
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      const angle = startAngle + (endAngle - startAngle) * t;
+      const rawX = arcCenterX + Math.cos(angle) * arcRadius;
+      const rawZ = arcCenterZ + Math.sin(angle) * arcRadius;
+      const slot = navGrid ? navGrid.snapToOpen(rawX, rawZ, true) : { x: rawX, z: rawZ };
+
+      const distToSlot = Math.hypot(m.x - slot.x, m.z - slot.z);
+      if (distToSlot > 9.0) {
+        // 원거리 사령관은 슬롯 바깥쪽(~3.0m) 충돌 없는 지점으로 별빛 버스트와 함께 신속 합류 후 짧은 조깅으로 안착
+        const stageRawX = slot.x + Math.cos(angle) * 3.0;
+        const stageRawZ = slot.z + Math.sin(angle) * 3.0;
+        const stagePos = navGrid
+          ? navGrid.snapToOpen(stageRawX, stageRawZ, true)
+          : { x: stageRawX, z: stageRawZ };
+        m.x = stagePos.x;
+        m.z = stagePos.z;
+        spawnBurst(m.x, 1.4, m.z, 0xfde047, 10);
+      }
+
+      const ps = getOrCreatePatrolState(m);
+      ps.chatPauseTimer = 0;
+      ps.workingCommute = false;
+      ps.rallying = true;
+      ps.rallyArrived = false;
+      ps.rallyHoldTimer = 20.0;
+      ps.rallySpeech = null;
+      ps.rallyEmote = "wave";
+      ps.awayFromHome = true;
+      ps.stuckTimer = 0;
+      ps.progressCheckTimer = 0;
+      ps.progressCheckX = m.x;
+      ps.progressCheckZ = m.z;
+      ps.goalDistCheckPrev = Infinity;
+      ps.replanCount = 0;
+      ps.route = [];
+      ps.faceX = viewerX;
+      ps.faceZ = viewerZ;
+      m.tx = slot.x;
+      m.tz = slot.z;
+    }
+  }
+
+  function focusStandupActor(actor: StandupActorPresentationState): void {
+    for (const [id, entry] of standupParticipants.entries()) {
+      entry.state = {
+        ...entry.state,
+        isFocused: id === actor.actorId,
+      };
+    }
+    if (!standupParticipants.has(actor.actorId)) {
+      standupParticipants.set(actor.actorId, { state: actor, celebrateTimer: 0 });
+    }
+    const m = motions.get(actor.actorId);
+    if (m) {
+      m.hopBoost = Math.max(m.hopBoost, 0.92);
+      m.yaw = Math.atan2(lastPlayerX - m.x, lastPlayerZ - m.z);
+    }
+  }
+
+  function celebrateStandupItem(actorId: string, allCleared = false): void {
+    const duration = allCleared ? 3.2 : 2.2;
+    const target = standupParticipants.get(actorId);
+    if (target) {
+      target.celebrateTimer = Math.max(target.celebrateTimer, duration);
+    }
+    const m = motions.get(actorId);
+    if (m) {
+      m.hopBoost = Math.max(m.hopBoost, 1.45);
+      triggerActorEmote(actorId, "cheer", duration);
+    }
+    if (allCleared) {
+      for (const [id, entry] of standupParticipants.entries()) {
+        entry.celebrateTimer = Math.max(entry.celebrateTimer, 3.0);
+        const pm = motions.get(id);
+        if (pm) {
+          pm.hopBoost = Math.max(pm.hopBoost, 1.25);
+          triggerActorEmote(id, "cheer", 2.8);
+        }
+      }
+    }
+  }
+
   let lastCommandNonce = 0;
 
   const director: ChoreographyDirector = {
@@ -2026,6 +2177,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     triggerAdmiralEmoteReaction,
     triggerWelcomeBriefing,
     triggerSquadronRingBoost,
+    syncStandupParticipants,
+    rallyForStandup,
+    focusStandupActor,
+    celebrateStandupItem,
     handleCommand(cmd) {
       if (cmd.nonce === lastCommandNonce) return false;
       lastCommandNonce = cmd.nonce;
@@ -2783,7 +2938,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             const distToTarget = Math.hypot(m.tx - m.x, m.tz - m.z);
             const baseRallySpeed = ps.rallySpeech ? 4.8 : 4.2;
             if (ps.rallyArrived) {
-              ps.rallyHoldTimer -= dt;
+              if (standupActive && standupParticipants.has(m.spec.id)) {
+                // 아침 점호 의식이 열려 있는 동안에는 사령관이 광장 반원 대형을 유지한다.
+                ps.rallyHoldTimer = Math.max(ps.rallyHoldTimer, 2.0);
+              } else {
+                ps.rallyHoldTimer -= dt;
+              }
               patrolFaceX = ps.faceX;
               patrolFaceZ = ps.faceZ;
               if (ps.rallyHoldTimer <= 0) {
@@ -3661,6 +3821,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           }
         }
 
+        const standupEntry = standupActive ? standupParticipants.get(m.spec.id) ?? null : null;
+        if (standupEntry && standupEntry.celebrateTimer > 0) {
+          standupEntry.celebrateTimer = Math.max(0, standupEntry.celebrateTimer - dt);
+        }
+
         // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정(단일 캐릭터 연출 정책 호출)
         const presentation = resolveActorPresentation({
           state: m.spec.state,
@@ -3675,6 +3840,15 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           emoteKind: anim.emoteKind,
           emoteRemainingSec: anim.emoteTimer,
           emoteElapsedSec: anim.emoteElapsed,
+          standup: standupEntry
+            ? {
+                status: standupEntry.state.status,
+                isFocused: standupEntry.state.isFocused,
+                isCleared: standupEntry.state.isCleared,
+                attentionCount: standupEntry.state.attentionCount,
+                celebrating: standupEntry.celebrateTimer > 0,
+              }
+            : null,
           surprised: anim.surprisedTimer > 0,
           shaking: anim.shakeTimer > 0,
           bantering: anim.banterTimer > 0,
@@ -3683,12 +3857,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           inAttentionRange: distToPlayer < WORLD_ATTENTION_BECKON_RANGE,
         });
 
-        m.gazeTargetX = presentation.attentionBeckon
+        m.gazeTargetX = (standupEntry && !m.moving) || presentation.attentionBeckon
           ? playerPos.x
           : anim.banterTimer > 0
             ? anim.banterPartnerX
             : null;
-        m.gazeTargetZ = presentation.attentionBeckon
+        m.gazeTargetZ = (standupEntry && !m.moving) || presentation.attentionBeckon
           ? playerPos.z
           : anim.banterTimer > 0
             ? anim.banterPartnerZ
@@ -3950,6 +4124,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       crewNavStates.clear();
       navSteerStates.clear();
       animStates.clear();
+      standupActive = false;
+      standupParticipants.clear();
       huddleActivityTracker.clear();
       huddleGroupsScratch.clear();
       huddleSlotScratch.clear();

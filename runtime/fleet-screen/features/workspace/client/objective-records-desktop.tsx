@@ -104,6 +104,13 @@ export function ObjectiveRecordsDesktop({
       if (!shouldHandleObjectiveRecordsKeyboardShortcut()) return;
       if (isShortcutRecording()) return;
       if (isBlockingDialogOpen()) return;
+      // 더 월드 드로어·구역 인스펙터가 열려 있을 때는 자체 Alt+좌우 전환에 양보한다.
+      if (
+        document.documentElement.getAttribute("data-the-world-open") === "true"
+        && document.querySelector(".the-world-drawer, .the-world-district-card") !== null
+      ) {
+        return;
+      }
       const active = document.activeElement;
       const editing = active instanceof HTMLElement
         && active.matches("input, textarea, [contenteditable='true']")

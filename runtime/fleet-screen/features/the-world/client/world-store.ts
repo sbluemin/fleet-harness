@@ -22,7 +22,6 @@ import type {
   WorldCameraMode,
   WorldChoreographyCommand,
   WorldChoreographyKind,
-  WorldDispatchFlag,
   WorldGraphicsQuality,
   WorldInteractionMode,
   WorldLifecycleState,
@@ -40,6 +39,11 @@ import {
   type WorldFishingPhase,
   type WorldFishRarity,
 } from "../shared/world-fish-catalog.js";
+import {
+  getAmbiancePresetById,
+  type WorldAmbiancePreset,
+  type WorldAmbiancePresetId,
+} from "./world-ambiance-presets.js";
 
 export type { WorldFishId, WorldFishingPhase, WorldFishRarity };
 
@@ -836,6 +840,8 @@ export interface WorldStoreSnapshot {
   readonly stampBookOpen: boolean;
   readonly mailboxOpen: boolean;
   readonly roundtableOpen: boolean;
+  readonly standupOpen: boolean;
+  readonly standupFocusedCommodoreId: string | null;
   readonly focusTimerOpen: boolean;
   readonly focusTodaySessions: number;
   readonly unlockedStamps: readonly WorldStampId[];
@@ -851,6 +857,7 @@ export interface WorldStoreSnapshot {
   readonly ambientChatCollapsed: boolean;
   readonly minimapCollapsed: boolean;
   readonly photoMode: boolean;
+  readonly photoFov: number;
   readonly sittingAtCampfire: boolean;
   readonly weatherMode: WorldWeatherMode;
   readonly admiralStyle: WorldAdmiralStyle;
@@ -858,7 +865,6 @@ export interface WorldStoreSnapshot {
   readonly villageLandmarks: Readonly<Record<string, WorldVillageLandmark>>;
   readonly villageEmblems: Readonly<Record<string, WorldVillageEmblem>>;
   readonly districtStyles: Readonly<Record<string, 0 | 1 | 2>>;
-  readonly dispatchFlags: Readonly<Record<string, WorldDispatchFlag>>;
   readonly operationFlag: WorldOperationFlag | null;
   readonly districtNotes: Readonly<Record<string, string>>;
   readonly rallyNonce: number;
@@ -883,6 +889,10 @@ export interface WorldStoreSnapshot {
   readonly localSpeeches: Readonly<Record<string, { readonly text: string; readonly nonce: number }>>;
 }
 
+export const DEFAULT_PHOTO_FOV = 44;
+export const MIN_PHOTO_FOV = 24;
+export const MAX_PHOTO_FOV = 75;
+
 const CLOSED_HUD_POPOVERS = {
   quickJumpOpen: false,
   toolsMenuOpen: false,
@@ -897,6 +907,11 @@ const CINEMA_RESET = {
   cinemaSpotlightActorId: null,
   cinemaSpotlightIndex: 0,
   cinemaSpotlightTotal: 0,
+} as const;
+
+const STANDUP_RESET = {
+  standupOpen: false,
+  standupFocusedCommodoreId: null,
 } as const;
 
 function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
@@ -950,6 +965,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...STANDUP_RESET,
     focusTimerOpen: false,
     focusTodaySessions: readInitialFocusTodaySessions(serverStore),
     unlockedStamps: readInitialUnlockedStamps(serverStore),
@@ -960,6 +976,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
     photoMode: false,
+    photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
     weatherMode: prefs.weatherMode,
     admiralStyle: prefs.admiralStyle,
@@ -967,7 +984,6 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     villageLandmarks: readInitialVillageLandmarks(serverStore),
     villageEmblems: readInitialVillageEmblems(serverStore),
     districtStyles: readInitialDistrictStyles(serverStore),
-    dispatchFlags: {},
     operationFlag: readInitialOperationFlag(serverStore),
     districtNotes: readInitialDistrictNotes(serverStore),
     rallyNonce: 0,
@@ -1268,6 +1284,52 @@ export function closeAllHudPopovers(): boolean {
   return true;
 }
 
+export function closeAllWorldModals(): void {
+  const s = storeRef.state;
+  if (
+    !s.questBoardOpen
+    && !s.warRoomOpen
+    && !s.mailboxOpen
+    && !s.gazetteOpen
+    && !s.stampBookOpen
+    && !s.admiralCustomizerOpen
+    && !s.roundtableOpen
+    && s.selectedActorId === null
+    && s.interactionMode === "closed"
+    && s.inspectedObjectiveId === null
+    && s.selectedDistrictId === null
+    && s.districtContextMenu === null
+    && !s.emoteWheelOpen
+    && s.skyQuickMenu === null
+    && !s.chatActive
+    && !s.cinemaMode
+    && !s.photoMode
+  ) {
+    return;
+  }
+  storeRef.state = {
+    ...s,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    mailboxOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    admiralCustomizerOpen: false,
+    roundtableOpen: false,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    chatActive: false,
+    photoMode: false,
+    ...CINEMA_RESET,
+  };
+  emit();
+}
+
 export function setQuickJumpOpen(open: boolean): void {
   if (storeRef.state.quickJumpOpen === open && (!open || (!storeRef.state.toolsMenuOpen && !storeRef.state.weatherPopoverOpen && !storeRef.state.debugPopoverOpen))) {
     return;
@@ -1432,6 +1494,10 @@ export function dismissTopOverlayLayer(): boolean {
     closeActorInteraction();
     return true;
   }
+  if (storeRef.state.standupOpen) {
+    closeStandup();
+    return true;
+  }
   if (storeRef.state.focusTimerOpen) {
     setFocusTimerOpen(false);
     return true;
@@ -1472,10 +1538,12 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...STANDUP_RESET,
     focusTimerOpen: false,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
+    photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
     overviewMode: false,
     fishingPhase: "idle",
@@ -1521,10 +1589,12 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...STANDUP_RESET,
     focusTimerOpen: false,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
+    photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
     overviewMode: false,
     fishingPhase: "idle",
@@ -1558,6 +1628,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
         stampBookOpen: false,
         mailboxOpen: false,
         roundtableOpen: false,
+        ...STANDUP_RESET,
         focusTimerOpen: false,
         ...CINEMA_RESET,
         chatActive: false,
@@ -1750,6 +1821,7 @@ export function setPhotoMode(enabled: boolean): void {
   storeRef.state = {
     ...storeRef.state,
     photoMode: enabled,
+    photoFov: DEFAULT_PHOTO_FOV,
     ...(enabled
       ? {
           ...CLOSED_HUD_POPOVERS,
@@ -1779,6 +1851,18 @@ export function setPhotoMode(enabled: boolean): void {
 
 export function togglePhotoMode(): void {
   setPhotoMode(!storeRef.state.photoMode);
+}
+
+export function setPhotoFov(fov: number): void {
+  if (!Number.isFinite(fov)) return;
+  const clamped = Math.round(Math.max(MIN_PHOTO_FOV, Math.min(MAX_PHOTO_FOV, fov)));
+  if (storeRef.state.photoFov === clamped) return;
+  storeRef.state = { ...storeRef.state, photoFov: clamped };
+  emit();
+}
+
+export function resetPhotoFov(): void {
+  setPhotoFov(DEFAULT_PHOTO_FOV);
 }
 
 export function setWeatherMode(mode: WorldWeatherMode): void {
@@ -2102,6 +2186,16 @@ export function setAdmiralCustomizerTab(tab: "self" | "gifts"): void {
   emit();
 }
 
+export function setAdmiralCustomizerFocusCommodoreId(commodoreId: string | null): void {
+  const next = commodoreId && commodoreId.length > 0 ? commodoreId : null;
+  if (storeRef.state.admiralCustomizerFocusCommodoreId === next) return;
+  storeRef.state = {
+    ...storeRef.state,
+    admiralCustomizerFocusCommodoreId: next,
+  };
+  emit();
+}
+
 export function openAdmiralCustomizer(options?: {
   readonly tab?: "self" | "gifts";
   readonly focusCommodoreId?: string | null;
@@ -2205,7 +2299,54 @@ export function requestRallyAll(): void {
     roundtableOpen: false,
     ...CINEMA_RESET,
     photoMode: false,
+    photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
+  };
+  emit();
+}
+
+export function openStandup(focusedCommodoreId?: string | null): void {
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    standupOpen: true,
+    standupFocusedCommodoreId: focusedCommodoreId ?? storeRef.state.standupFocusedCommodoreId,
+    interactionMode: "closed",
+    selectedActorId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    chatActive: false,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    roundtableOpen: false,
+    ...CINEMA_RESET,
+    photoMode: false,
+    sittingAtCampfire: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function closeStandup(): void {
+  if (!storeRef.state.standupOpen && storeRef.state.standupFocusedCommodoreId === null) return;
+  storeRef.state = {
+    ...storeRef.state,
+    ...STANDUP_RESET,
+  };
+  emit();
+}
+
+export function setStandupFocusedCommodore(commodoreId: string | null): void {
+  if (storeRef.state.standupFocusedCommodoreId === commodoreId) return;
+  storeRef.state = {
+    ...storeRef.state,
+    standupFocusedCommodoreId: commodoreId,
   };
   emit();
 }
@@ -2279,31 +2420,6 @@ export function cycleDistrictStyleVariant(districtId: string, currentVariant: 0 
   const next = ((currentVariant + 1) % 3) as 0 | 1 | 2;
   setDistrictStyleVariant(districtId, next);
   return next;
-}
-
-export function placeDispatchFlag(districtId: string, label: string): void {
-  if (!districtId) return;
-  const trimmed = label.trim().slice(0, 80);
-  storeRef.state = {
-    ...storeRef.state,
-    dispatchFlags: {
-      ...storeRef.state.dispatchFlags,
-      [districtId]: {
-        districtId,
-        label: trimmed,
-        createdAt: Date.now(),
-      },
-    },
-  };
-  emit();
-}
-
-export function clearDispatchFlag(districtId: string): void {
-  if (!storeRef.state.dispatchFlags[districtId]) return;
-  const next = { ...storeRef.state.dispatchFlags };
-  delete next[districtId];
-  storeRef.state = { ...storeRef.state, dispatchFlags: next };
-  emit();
 }
 
 export function openQuestBoard(): void {
@@ -2419,6 +2535,32 @@ export function setAuroraEnabled(enabled: boolean): void {
 
 export function toggleAuroraEnabled(): void {
   setAuroraEnabled(!storeRef.state.auroraEnabled);
+}
+
+/**
+ * 1클릭 분위기 프리셋 적용: 시간대(`timeMode`) · 날씨(`weatherMode`) · 오로라(`auroraEnabled`)를 일괄 반영한다.
+ */
+export function applyAmbiancePreset(presetId: WorldAmbiancePresetId): WorldAmbiancePreset | null {
+  const preset = getAmbiancePresetById(presetId);
+  if (!preset) return null;
+  const cur = storeRef.state;
+  if (
+    cur.timeMode === preset.timeMode
+    && cur.weatherMode === preset.weatherMode
+    && cur.auroraEnabled === preset.auroraEnabled
+  ) {
+    return preset;
+  }
+  persistWeatherMode(preset.weatherMode);
+  persistAuroraEnabled(preset.auroraEnabled);
+  storeRef.state = {
+    ...cur,
+    timeMode: preset.timeMode,
+    weatherMode: preset.weatherMode,
+    auroraEnabled: preset.auroraEnabled,
+  };
+  emit();
+  return preset;
 }
 
 export function setFishingState(
@@ -3035,7 +3177,6 @@ export function resetWorldProgressData(): void {
     districtStyles: {},
     admiralStyle: DEFAULT_ADMIRAL_STYLE,
     commodoreGifts: {},
-    dispatchFlags: {},
     operationFlag: null,
   };
   emitBucket(bucket, server);

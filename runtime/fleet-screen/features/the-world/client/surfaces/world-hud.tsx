@@ -4,6 +4,10 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEven
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
+import {
+  formatCommodoreStatusLabel,
+  resolveCommodoreStatusFromActor,
+} from "../../shared/commodore-status-projection.js";
 import type {
   WorldCameraMode,
   WorldDistrictSpec,
@@ -23,7 +27,9 @@ import {
 } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
+  applyAmbiancePreset,
   closeAllHudPopovers,
+  closeAllWorldModals,
   cycleGraphicsQuality,
   openActorPanel,
   openAdmiralCustomizer,
@@ -59,6 +65,11 @@ import {
   useWorldStore,
   WORLD_STAMP_IDS,
 } from "../world-store.js";
+import {
+  findMatchingAmbiancePreset,
+  WORLD_AMBIANCE_PRESETS,
+  type WorldAmbiancePreset,
+} from "../world-ambiance-presets.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
@@ -73,6 +84,24 @@ function blurIfPointerClick(event: MouseEvent<HTMLButtonElement>): void {
   if (event.detail > 0) {
     event.currentTarget.blur();
   }
+}
+
+function hasUnsavedDrawerDraft(anchor: HTMLElement | null): boolean {
+  const root = anchor?.closest(".the-world-root") ?? anchor?.ownerDocument ?? null;
+  const drawer = root?.querySelector(".the-world-drawer") ?? null;
+  if (!drawer) return false;
+  const fields = drawer.querySelectorAll<HTMLElement>(
+    'textarea:not([disabled]):not([readonly]), input:not([disabled]):not([readonly]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="search"]), [contenteditable="true"], [contenteditable=""]',
+  );
+  for (const el of fields) {
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+      if (el.value.trim().length > 0) return true;
+    } else if (el.isContentEditable) {
+      const text = (el.textContent ?? "").replace(/\u200b/g, "").trim();
+      if (text.length > 0) return true;
+    }
+  }
+  return false;
 }
 
 function pinnedVillageKey(village: WorldVillageSpec): string {
@@ -198,6 +227,8 @@ export interface WorldHudProps {
   readonly onChatCinemaSpotlight?: ((actorId: string) => void) | undefined;
   readonly onToggleBgm?: (() => void) | undefined;
   readonly unreadMailCount?: number | undefined;
+  readonly pendingMailCount?: number | undefined;
+  readonly unreadNewsMailCount?: number | undefined;
   readonly onOpenMailbox?: (() => void) | undefined;
   readonly onRingParadeBell?: (() => void) | undefined;
   readonly villages?: readonly WorldVillageSpec[] | undefined;
@@ -252,7 +283,10 @@ export const WorldHud = memo(function WorldHud({
   onChatCinemaSpotlight,
   onToggleBgm,
   unreadMailCount = 0,
+  pendingMailCount,
+  unreadNewsMailCount,
   onOpenMailbox,
+  onRingParadeBell,
   villages: villagesProp,
   onWarpTo,
   onWarpToDistrict,
@@ -291,9 +325,32 @@ export const WorldHud = memo(function WorldHud({
     : store.quickJumpOpen;
 
   const effectiveUrgentCount = urgentQuestCount ?? snapshot.attentionCount;
-  const effectiveUnreadMail = Math.max(0, unreadMailCount);
+  const hasSplitMailCounts = pendingMailCount !== undefined || unreadNewsMailCount !== undefined;
+  const effectivePendingMail = Math.max(0, pendingMailCount ?? 0);
+  const effectiveUnreadNewsMail = Math.max(
+    0,
+    hasSplitMailCounts ? (unreadNewsMailCount ?? 0) : unreadMailCount,
+  );
+  const effectiveUnreadMail = hasSplitMailCounts
+    ? effectivePendingMail + effectiveUnreadNewsMail
+    : Math.max(0, unreadMailCount);
+  const mailboxButtonAria = hasSplitMailCounts && effectiveUnreadMail > 0
+    ? t("theWorld.mailbox.hudAriaWithCounts", {
+        pending: effectivePendingMail,
+        unread: effectiveUnreadNewsMail,
+      })
+    : t("theWorld.hud.mailboxAria");
   const effectiveVillages = villagesProp ?? snapshot.villages;
   const attentionActor = snapshot.actors.find((a) => a.needsAttention) ?? null;
+  const actorByCommodoreId = useMemo(() => {
+    const map = new Map<string, (typeof snapshot.actors)[number]>();
+    for (const actor of snapshot.actors) {
+      if (actor.role === "commodore" && actor.commodoreId) {
+        map.set(actor.commodoreId, actor);
+      }
+    }
+    return map;
+  }, [snapshot.actors]);
   const workingActors = useMemo(
     () => snapshot.actors.filter((a) => a.role === "commodore" && a.state === "running"),
     [snapshot.actors],
@@ -358,6 +415,13 @@ export const WorldHud = memo(function WorldHud({
     }
   }, [fastTravelOpenProp, onToggleFastTravel]);
 
+  const guardDrawerDraftBeforeSwitch = useCallback((): boolean => {
+    if (!hasUnsavedDrawerDraft(hudTopRef.current)) return true;
+    closeAllPopovers();
+    onStatusBanner(t("theWorld.hud.draftProtectedToast"));
+    return false;
+  }, [closeAllPopovers, onStatusBanner, t]);
+
   const handleToggleFastTravel = useCallback(() => {
     playDistrictHover();
     if (isFastTravelOpen) {
@@ -401,24 +465,32 @@ export const WorldHud = memo(function WorldHud({
     let attentionCount = 0;
     let workingCount = 0;
     for (const village of effectiveVillages) {
+      const actor = actorByCommodoreId.get(village.commodoreId);
+      const actorStatus = actor ? resolveCommodoreStatusFromActor(actor) : null;
       if (pinnedSet.has(pinnedVillageKey(village))) pinnedCount += 1;
       for (const district of village.districts) {
         if (pinnedSet.has(pinnedDistrictKey(district))) pinnedCount += 1;
       }
       if (
-        village.hasError
+        actorStatus?.kind === "decision"
+        || actorStatus?.kind === "error"
+        || village.hasError
         || village.needsAttention
         || village.openAsksCount > 0
         || village.districts.some((d) => d.needsAttention)
       ) {
         attentionCount += 1;
       }
-      if (Boolean(village.workStep) || village.districts.some((d) => Boolean(d.activeWorkStep))) {
+      if (
+        actorStatus?.isRunning
+        || Boolean(village.workStep)
+        || village.districts.some((d) => Boolean(d.activeWorkStep))
+      ) {
         workingCount += 1;
       }
     }
     return { pinnedCount, attentionCount, workingCount };
-  }, [effectiveVillages, pinnedSet]);
+  }, [actorByCommodoreId, effectiveVillages, pinnedSet]);
 
   const showFastTravelFilters =
     fastTravelFilterCounts.pinnedCount > 0
@@ -445,16 +517,21 @@ export const WorldHud = memo(function WorldHud({
     }[] = [];
 
     for (const village of effectiveVillages) {
+      const actor = actorByCommodoreId.get(village.commodoreId);
+      const actorStatus = actor ? resolveCommodoreStatusFromActor(actor) : null;
       const villagePinned = pinnedSet.has(pinnedVillageKey(village));
       const pinnedDistricts = village.districts.filter((d) => pinnedSet.has(pinnedDistrictKey(d)));
       const hasPinnedDistrict = pinnedDistricts.length > 0;
       const villageAttention =
-        village.hasError
+        actorStatus?.kind === "decision"
+        || actorStatus?.kind === "error"
+        || village.hasError
         || village.needsAttention
         || village.openAsksCount > 0
         || village.districts.some((d) => d.needsAttention);
       const villageWorking =
-        Boolean(village.workStep)
+        actorStatus?.isRunning === true
+        || Boolean(village.workStep)
         || village.districts.some((d) => Boolean(d.activeWorkStep));
 
       if (fastTravelFilter === "pinned" && !villagePinned && !hasPinnedDistrict) continue;
@@ -504,7 +581,7 @@ export const WorldHud = memo(function WorldHud({
     }
 
     return results;
-  }, [effectiveVillages, fastTravelFilter, normalizedQuery, pinnedSet]);
+  }, [actorByCommodoreId, effectiveVillages, fastTravelFilter, normalizedQuery, pinnedSet]);
 
   const fastTravelNavItems = useMemo(() => {
     const items: (
@@ -608,17 +685,20 @@ export const WorldHud = memo(function WorldHud({
   }, [expandedVillageIds, filteredVillages, isFastTravelOpen, updateListScrollHint]);
 
   const handleWarpDestination = (x: number, z: number, label: string, toastText?: string) => {
+    if (!guardDrawerDraftBeforeSwitch()) return;
     closeAllPopovers();
     playWarp();
     if (onWarpTo) {
       onWarpTo(x, z, label);
     } else {
+      closeAllWorldModals();
       requestWorldTeleport(x, z);
       onStatusBanner(toastText ?? t("theWorld.stage.warpVillageToast", { name: label }));
     }
   };
 
   const handleWarpDistrict = (district: WorldDistrictSpec, village: WorldVillageSpec) => {
+    if (!guardDrawerDraftBeforeSwitch()) return;
     closeAllPopovers();
     playWarp();
     if (onWarpToDistrict) {
@@ -630,6 +710,7 @@ export const WorldHud = memo(function WorldHud({
     if (onWarpTo) {
       onWarpTo(approachX, approachZ, `${village.label} · ${district.label}`);
     } else {
+      closeAllWorldModals();
       requestWorldTeleport(approachX, approachZ);
       onStatusBanner(t("theWorld.stage.warpVillageToast", { name: `${village.label} · ${district.label}` }));
     }
@@ -637,12 +718,14 @@ export const WorldHud = memo(function WorldHud({
   };
 
   const handleWarpAndChat = (village: WorldVillageSpec, district?: WorldDistrictSpec) => {
+    if (!guardDrawerDraftBeforeSwitch()) return;
     closeAllPopovers();
     playWarp();
     if (onWarpAndChat) {
       onWarpAndChat(village, district);
       return;
     }
+    closeAllWorldModals();
     const wx = district ? district.x : village.x + Math.cos(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
     const wz = district ? district.z : village.z + Math.sin(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
     requestWorldTeleport(wx, wz);
@@ -679,6 +762,7 @@ export const WorldHud = memo(function WorldHud({
   };
 
   const handleOpenMailbox = () => {
+    if (!store.mailboxOpen && !guardDrawerDraftBeforeSwitch()) return;
     closeAllPopovers();
     playDistrictSelect();
     if (onOpenMailbox) onOpenMailbox();
@@ -695,6 +779,15 @@ export const WorldHud = memo(function WorldHud({
     playDistrictHover();
     if (onSelectTimeMode) onSelectTimeMode(mode);
     else setWorldTimeMode(mode);
+  };
+
+  const activeAmbiancePresetId = findMatchingAmbiancePreset(activeTime, activeWeather, store.auroraEnabled);
+
+  const handleSelectAmbiancePreset = (preset: WorldAmbiancePreset) => {
+    playDistrictSelect();
+    applyAmbiancePreset(preset.id);
+    if (onSelectWeather) onSelectWeather(preset.weatherMode);
+    if (onSelectTimeMode) onSelectTimeMode(preset.timeMode);
   };
 
   const handleOpenCustomizer = () => {
@@ -833,6 +926,7 @@ export const WorldHud = memo(function WorldHud({
                 aria-label={t("theWorld.hud.questBoardAria")}
                 onClick={(e) => {
                   blurIfPointerClick(e);
+                  if (!store.questBoardOpen && !guardDrawerDraftBeforeSwitch()) return;
                   closeAllPopovers();
                   playDistrictSelect();
                   openQuestBoard();
@@ -858,6 +952,7 @@ export const WorldHud = memo(function WorldHud({
                 title={t("theWorld.hud.workingTitle")}
                 onClick={(e) => {
                   blurIfPointerClick(e);
+                  if (!guardDrawerDraftBeforeSwitch()) return;
                   closeAllPopovers();
                   playDistrictSelect();
                   const actor = workingActors[workingCycleIdxRef.current % workingActors.length]!;
@@ -868,7 +963,7 @@ export const WorldHud = memo(function WorldHud({
                 <span className="the-world-working-dot" aria-hidden="true" />
                 <span>
                   {workingActors.length === 1
-                    ? t("theWorld.hud.workingSingle", { name: workingActors[0]!.name })
+                    ? `${workingActors[0]!.name} · ${formatCommodoreStatusLabel(resolveCommodoreStatusFromActor(workingActors[0]!), locale)}`
                     : t("theWorld.hud.workingMulti", { count: workingActors.length })}
                 </span>
               </button>
@@ -885,6 +980,7 @@ export const WorldHud = memo(function WorldHud({
               title={t("theWorld.hud.warRoomTitle")}
               onClick={(e) => {
                 blurIfPointerClick(e);
+                if (!store.warRoomOpen && !guardDrawerDraftBeforeSwitch()) return;
                 closeAllPopovers();
                 playDistrictSelect();
                 if (onOpenWarRoom) onOpenWarRoom();
@@ -903,6 +999,7 @@ export const WorldHud = memo(function WorldHud({
               title={t("theWorld.hud.questBoardTitle")}
               onClick={(e) => {
                 blurIfPointerClick(e);
+                if (!store.questBoardOpen && !guardDrawerDraftBeforeSwitch()) return;
                 closeAllPopovers();
                 playDistrictSelect();
                 openQuestBoard();
@@ -927,6 +1024,7 @@ export const WorldHud = memo(function WorldHud({
               title={t("theWorld.hud.overviewTitle")}
               onClick={(e) => {
                 blurIfPointerClick(e);
+                if (!store.overviewMode && !guardDrawerDraftBeforeSwitch()) return;
                 closeAllPopovers();
                 playOverviewToggle(!store.overviewMode);
                 toggleOverviewMode();
@@ -936,21 +1034,36 @@ export const WorldHud = memo(function WorldHud({
               <span>{t("theWorld.hud.overviewLabel")}</span>
             </button>
 
-            {/* 미확인 우편이 있을 때만 상시 노출되는 컴팩트 우체통 배지 */}
+            {/* 결재 대기 또는 안 읽은 소식이 있을 때만 상시 노출되는 컴팩트 우체통 배지 */}
             {effectiveUnreadMail > 0 ? (
               <button
                 type="button"
-                className={`the-world-btn is-attention${store.mailboxOpen ? " is-active" : ""}`}
-                aria-label={t("theWorld.hud.mailboxAria")}
+                className={`the-world-btn${effectivePendingMail > 0 ? " is-attention" : ""}${store.mailboxOpen ? " is-active" : ""}`}
+                aria-label={mailboxButtonAria}
                 aria-pressed={store.mailboxOpen}
-                title={t("theWorld.hud.mailboxLabel")}
+                title={mailboxButtonAria}
                 onClick={(e) => {
                   blurIfPointerClick(e);
                   handleOpenMailbox();
                 }}
               >
-                <WorldIcon name="mail" size={14} tone="amber" />
-                <span className="the-world-hud-badge">{effectiveUnreadMail}</span>
+                <WorldIcon name="mail" size={14} tone={effectivePendingMail > 0 ? "amber" : "teal"} />
+                {hasSplitMailCounts ? (
+                  <>
+                    {effectivePendingMail > 0 ? (
+                      <span className="the-world-hud-badge is-pending" data-mailbox-hud="pending">
+                        {t("theWorld.mailbox.hudPendingShort", { count: effectivePendingMail })}
+                      </span>
+                    ) : null}
+                    {effectiveUnreadNewsMail > 0 ? (
+                      <span className="the-world-hud-badge is-unread" data-mailbox-hud="unread">
+                        {t("theWorld.mailbox.hudUnreadShort", { count: effectiveUnreadNewsMail })}
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="the-world-hud-badge">{effectiveUnreadMail}</span>
+                )}
               </button>
             ) : null}
 
@@ -1002,6 +1115,7 @@ export const WorldHud = memo(function WorldHud({
               title={t("theWorld.hud.guideTitle")}
               onClick={(e) => {
                 blurIfPointerClick(e);
+                if (!controlsGuideOpen && !guardDrawerDraftBeforeSwitch()) return;
                 closeAllPopovers();
                 playDistrictSelect();
                 onToggleControlsGuide?.();
@@ -1074,7 +1188,22 @@ export const WorldHud = memo(function WorldHud({
                 value={fastTravelQuery}
                 onChange={(e) => setFastTravelQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+                  const composing = e.nativeEvent.isComposing || e.keyCode === 229 || e.key === "Process";
+                  if (
+                    !composing
+                    && !e.repeat
+                    && !e.metaKey
+                    && !e.ctrlKey
+                    && !e.altKey
+                    && !e.shiftKey
+                    && fastTravelQuery.length === 0
+                    && (e.code === "KeyG" || (e.code === "" && e.key.toLowerCase() === "g"))
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeAllPopovers();
+                    return;
+                  }
                   if (!composing && e.key === "ArrowDown" && fastTravelNavItems.length > 0) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1287,20 +1416,34 @@ export const WorldHud = memo(function WorldHud({
                   const vSelected = vIdx !== undefined && fastTravelActiveIdx === vIdx;
                   const vPinKey = pinnedVillageKey(village);
                   const isVillagePinned = pinnedSet.has(vPinKey);
-                  const statusKind = village.hasError
-                    ? "error"
+                  const actor = actorByCommodoreId.get(village.commodoreId);
+                  const resolvedStatus = actor
+                    ? resolveCommodoreStatusFromActor(actor)
+                    : null;
+                  const statusKind = resolvedStatus
+                    ? (resolvedStatus.kind === "decision"
+                        ? "attention"
+                        : resolvedStatus.kind === "running" || resolvedStatus.kind === "queued"
+                          ? "working"
+                          : resolvedStatus.kind === "error"
+                            ? "error"
+                            : "idle")
                     : village.needsAttention || village.openAsksCount > 0
                       ? "attention"
                       : village.workStep
                         ? "working"
-                        : "idle";
-                  const statusLabel = statusKind === "error"
-                    ? t("theWorld.fastTravel.statusError")
+                        : village.hasError
+                          ? "error"
+                          : "idle";
+                  const statusLabel = resolvedStatus
+                    ? formatCommodoreStatusLabel(resolvedStatus, locale)
                     : statusKind === "attention"
                       ? t("theWorld.fastTravel.statusAttention")
                       : statusKind === "working"
                         ? t("theWorld.fastTravel.statusWorking")
-                        : t("theWorld.fastTravel.statusIdle");
+                        : statusKind === "error"
+                          ? t("theWorld.fastTravel.statusError")
+                          : t("theWorld.fastTravel.statusIdle");
                   const isExpanded =
                     (normalizedQuery.length > 0 && matchedDistricts.length > 0)
                     || (fastTravelFilter === "pinned" && hasPinnedDistrict)
@@ -1548,15 +1691,46 @@ export const WorldHud = memo(function WorldHud({
             </header>
 
             <div className="the-world-tools-grid">
+              {onRingParadeBell ? (
+                <button
+                  type="button"
+                  className={`the-world-tools-item${store.standupOpen ? " is-active" : ""}${snapshot.attentionCount > 0 ? " is-attention" : ""}`}
+                  aria-label={t("theWorld.standup.toolAria")}
+                  onClick={() => {
+                    closeAllPopovers();
+                    onRingParadeBell();
+                  }}
+                >
+                  <WorldIcon name="bell" size={14} tone="amber" />
+                  <span className="the-world-tools-item-label">{t("theWorld.standup.toolLabel")}</span>
+                  {snapshot.attentionCount > 0 ? (
+                    <span className="the-world-hud-badge">{snapshot.attentionCount}</span>
+                  ) : null}
+                </button>
+              ) : null}
+
               <button
                 type="button"
-                className={`the-world-tools-item${store.mailboxOpen ? " is-active" : ""}${effectiveUnreadMail > 0 ? " is-attention" : ""}`}
-                aria-label={t("theWorld.hud.mailboxAria")}
+                className={`the-world-tools-item${store.mailboxOpen ? " is-active" : ""}${effectivePendingMail > 0 ? " is-attention" : ""}`}
+                aria-label={mailboxButtonAria}
                 onClick={handleOpenMailbox}
               >
-                <WorldIcon name="mail" size={14} tone="amber" />
+                <WorldIcon name="mail" size={14} tone={effectivePendingMail > 0 ? "amber" : "teal"} />
                 <span className="the-world-tools-item-label">{t("theWorld.hud.mailboxLabel")}</span>
-                {effectiveUnreadMail > 0 ? (
+                {hasSplitMailCounts ? (
+                  <span className="the-world-hud-badge-group">
+                    {effectivePendingMail > 0 ? (
+                      <span className="the-world-hud-badge is-pending">
+                        {t("theWorld.mailbox.hudPendingShort", { count: effectivePendingMail })}
+                      </span>
+                    ) : null}
+                    {effectiveUnreadNewsMail > 0 ? (
+                      <span className="the-world-hud-badge is-unread">
+                        {t("theWorld.mailbox.hudUnreadShort", { count: effectiveUnreadNewsMail })}
+                      </span>
+                    ) : null}
+                  </span>
+                ) : effectiveUnreadMail > 0 ? (
                   <span className="the-world-hud-badge">{effectiveUnreadMail}</span>
                 ) : null}
               </button>
@@ -1583,6 +1757,7 @@ export const WorldHud = memo(function WorldHud({
                 className={`the-world-tools-item${store.stampBookOpen ? " is-active" : ""}`}
                 aria-label={t("theWorld.stamps.hudAria")}
                 onClick={() => {
+                  if (!store.stampBookOpen && !guardDrawerDraftBeforeSwitch()) return;
                   closeAllPopovers();
                   playDistrictSelect();
                   toggleStampBook();
@@ -1600,6 +1775,7 @@ export const WorldHud = memo(function WorldHud({
                 className={`the-world-tools-item${store.photoMode ? " is-active" : ""}`}
                 aria-label={t("theWorld.hud.photoModeAria")}
                 onClick={() => {
+                  if (!store.photoMode && !guardDrawerDraftBeforeSwitch()) return;
                   closeAllPopovers();
                   playPhotoShutter();
                   togglePhotoMode();
@@ -1615,6 +1791,7 @@ export const WorldHud = memo(function WorldHud({
                 className={`the-world-tools-item${store.gazetteOpen ? " is-active" : ""}`}
                 aria-label={t("theWorld.hud.gazetteAria")}
                 onClick={() => {
+                  if (!store.gazetteOpen && !guardDrawerDraftBeforeSwitch()) return;
                   closeAllPopovers();
                   playDistrictSelect();
                   if (onOpenGazette) onOpenGazette();
@@ -1666,6 +1843,7 @@ export const WorldHud = memo(function WorldHud({
                 className={`the-world-tools-item${store.cinemaMode ? " is-active" : ""}`}
                 aria-label={t("theWorld.hud.cinemaAria")}
                 onClick={() => {
+                  if (!store.cinemaMode && !guardDrawerDraftBeforeSwitch()) return;
                   closeAllPopovers();
                   playDistrictSelect();
                   if (onToggleCinemaMode) onToggleCinemaMode();
@@ -1682,6 +1860,7 @@ export const WorldHud = memo(function WorldHud({
                 className={`the-world-tools-item${store.emoteWheelOpen ? " is-active" : ""}`}
                 aria-label={t("theWorld.emote.wheelAria")}
                 onClick={() => {
+                  if (!store.emoteWheelOpen && !guardDrawerDraftBeforeSwitch()) return;
                   closeAllPopovers();
                   playDistrictSelect();
                   toggleEmoteWheel();
@@ -1829,6 +2008,32 @@ export const WorldHud = memo(function WorldHud({
             </header>
 
             <div className="the-world-debug-body">
+              <div className="the-world-debug-section">
+                <span className="the-world-debug-label">{t("theWorld.ambiance.label")}</span>
+                <div
+                  className="the-world-ambiance-grid"
+                  role="group"
+                  aria-label={t("theWorld.ambiance.groupAria")}
+                >
+                  {WORLD_AMBIANCE_PRESETS.map((preset) => {
+                    const active = activeAmbiancePresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className={`the-world-debug-pill the-world-ambiance-pill${active ? " is-active" : ""}`}
+                        data-ambiance-preset={preset.id}
+                        aria-pressed={active}
+                        onClick={() => handleSelectAmbiancePreset(preset)}
+                      >
+                        <WorldIcon name={preset.icon} size={13} tone={active ? "amber" : preset.tone} />
+                        <span>{t(preset.labelKey)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="the-world-debug-section">
                 <span className="the-world-debug-label">{t("theWorld.weather.label")}</span>
                 <div className="the-world-debug-pills" role="group" aria-label={t("theWorld.weather.groupAria")}>
@@ -2172,6 +2377,26 @@ export const WorldHud = memo(function WorldHud({
             >
               <WorldIcon name="music" size={13} tone={store.bgmEnabled ? "amber" : "inherit"} />
             </button>
+
+            {canStep || onToggleCinemaPaused ? (
+              <>
+                <span className="the-world-cinema-sep" aria-hidden="true" />
+                <span className="the-world-cinema-hints">
+                  {canStep ? (
+                    <span className="the-world-cinema-hint">
+                      <kbd className="the-world-keycap">←/→</kbd>
+                      <span>{t("theWorld.cinema.hintSwitch")}</span>
+                    </span>
+                  ) : null}
+                  {onToggleCinemaPaused ? (
+                    <span className="the-world-cinema-hint">
+                      <kbd className="the-world-keycap">Space</kbd>
+                      <span>{t("theWorld.cinema.hintPin")}</span>
+                    </span>
+                  ) : null}
+                </span>
+              </>
+            ) : null}
 
             <span className="the-world-cinema-sep" aria-hidden="true" />
 

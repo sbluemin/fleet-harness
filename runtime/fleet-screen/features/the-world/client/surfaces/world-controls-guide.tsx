@@ -1,5 +1,5 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { usePopupDismiss, usePopupLayer } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
@@ -129,6 +129,47 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  const popupLayer = usePopupLayer();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const composing = event.isComposing || event.keyCode === 229 || event.key === "Process";
+      if (
+        event.defaultPrevented
+        || composing
+        || event.repeat
+        || event.metaKey
+        || event.ctrlKey
+        || event.altKey
+        || query.length > 0
+      ) {
+        return;
+      }
+      const isGuideToggleKey = event.key === "?"
+        || (!event.shiftKey && (event.code === "KeyH" || (event.code === "" && event.key.toLowerCase() === "h")));
+      if (!isGuideToggleKey) return;
+      if (event.target instanceof HTMLElement && event.target !== searchInputRef.current) {
+        const tag = event.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) {
+          return;
+        }
+      }
+      const hasForeignModal = Array.from(document.querySelectorAll('[aria-modal="true"]:not([hidden])')).some(
+        (el) => !panelRef.current?.contains(el),
+      );
+      if (hasForeignModal) return;
+      const popupDoc = popupLayer?.getPopupDocument() ?? null;
+      if (popupDoc && popupDoc !== document && popupDoc.querySelector('[aria-modal="true"]:not([hidden])') !== null) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose, open, popupLayer, query.length]);
 
   usePopupDismiss({
     open,
@@ -201,13 +242,27 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
                 e.stopPropagation();
-                if (e.key === "Escape" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                const composing = e.nativeEvent.isComposing || e.keyCode === 229 || e.key === "Process";
+                if (composing) return;
+                if (e.key === "Escape") {
                   e.preventDefault();
                   if (query.trim().length > 0) {
                     setQuery("");
                   } else {
                     onClose();
                   }
+                  return;
+                }
+                if (
+                  query.length === 0
+                  && !e.repeat
+                  && !e.metaKey
+                  && !e.ctrlKey
+                  && !e.altKey
+                  && (e.key === "?" || (!e.shiftKey && (e.code === "KeyH" || (e.code === "" && e.key.toLowerCase() === "h"))))
+                ) {
+                  e.preventDefault();
+                  onClose();
                 }
               }}
               placeholder={t("theWorld.guide.searchPlaceholder")}

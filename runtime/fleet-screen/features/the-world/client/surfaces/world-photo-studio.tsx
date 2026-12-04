@@ -1,21 +1,55 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
+import type { WorldTimeMode, WorldWeatherMode } from "../../shared/world-types.js";
 import {
   playCameraShutter,
+  playDistrictHover,
   playEmoteSparkle,
   playPhotoShutter,
 } from "../engine/world-audio.js";
-import { getWorldT } from "../i18n/index.js";
+import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
   clearPhotoSnapshotPreview,
+  DEFAULT_PHOTO_FOV,
+  MAX_PHOTO_FOV,
+  MIN_PHOTO_FOV,
+  resetPhotoFov,
+  setPhotoFov,
   setPhotoSnapshotPreview,
+  setWeatherMode,
+  setWorldTimeMode,
+  useWorldStore,
   type WorldPhotoSnapshotPreview,
 } from "../world-store.js";
-import { WorldIcon } from "./world-icons.js";
+import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 
 const FLASH_DURATION_MS = 350;
 const POLAROID_PREVIEW_MS = 5_500;
+
+const PHOTO_TIME_MODES: readonly {
+  readonly id: WorldTimeMode;
+  readonly key: TheWorldMessageKey;
+  readonly icon: WorldIconName;
+  readonly tone: WorldIconTone;
+}[] = [
+  { id: "realtime", key: "theWorld.hud.timeAuto", icon: "clock", tone: "cerulean" },
+  { id: "day", key: "theWorld.hud.timeDay", icon: "sun", tone: "amber" },
+  { id: "sunset", key: "theWorld.hud.timeSunset", icon: "sunset", tone: "rose" },
+  { id: "night", key: "theWorld.hud.timeNight", icon: "moon", tone: "indigo" },
+];
+
+const PHOTO_WEATHER_MODES: readonly {
+  readonly id: WorldWeatherMode;
+  readonly key: TheWorldMessageKey;
+  readonly icon: WorldIconName;
+  readonly tone: WorldIconTone;
+}[] = [
+  { id: "clear", key: "theWorld.weather.clear", icon: "sun", tone: "amber" },
+  { id: "sakura", key: "theWorld.weather.sakura", icon: "sakura", tone: "rose" },
+  { id: "rain", key: "theWorld.weather.rain", icon: "rain", tone: "cerulean" },
+  { id: "snow", key: "theWorld.weather.snow", icon: "snow", tone: "teal" },
+];
 
 export interface WorldPhotoStudioProps {
   readonly open: boolean;
@@ -23,6 +57,13 @@ export interface WorldPhotoStudioProps {
   readonly snapshotPreview: WorldPhotoSnapshotPreview | null;
   readonly zoneLabel?: string | undefined;
   readonly villageCount?: number | undefined;
+  readonly fov?: number | undefined;
+  readonly onChangeFov?: ((fov: number) => void) | undefined;
+  readonly onResetFov?: (() => void) | undefined;
+  readonly timeMode?: WorldTimeMode | undefined;
+  readonly onChangeTimeMode?: ((mode: WorldTimeMode) => void) | undefined;
+  readonly weatherMode?: WorldWeatherMode | undefined;
+  readonly onChangeWeatherMode?: ((mode: WorldWeatherMode) => void) | undefined;
   readonly onGroupPose: () => void;
   readonly onCapture: () => string | null;
   readonly onExit: () => void;
@@ -115,11 +156,22 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
   snapshotPreview,
   zoneLabel,
   villageCount = 0,
+  fov: fovProp,
+  onChangeFov,
+  onResetFov,
+  timeMode: timeModeProp,
+  onChangeTimeMode,
+  weatherMode: weatherModeProp,
+  onChangeWeatherMode,
   onGroupPose,
   onCapture,
   onExit,
   onStatusBanner,
 }: WorldPhotoStudioProps) {
+  const store = useWorldStore();
+  const activeFov = fovProp ?? store.photoFov;
+  const activeTime = timeModeProp ?? store.timeMode;
+  const activeWeather = weatherModeProp ?? store.weatherMode;
   const t = getWorldT(locale);
   const [flashNonce, setFlashNonce] = useState(0);
   const [flashing, setFlashing] = useState(false);
@@ -225,6 +277,29 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
     onExit();
   }, [onExit]);
 
+  const handleFovInput = useCallback((nextFov: number) => {
+    if (onChangeFov) onChangeFov(nextFov);
+    else setPhotoFov(nextFov);
+  }, [onChangeFov]);
+
+  const handleFovReset = useCallback(() => {
+    playDistrictHover();
+    if (onResetFov) onResetFov();
+    else resetPhotoFov();
+  }, [onResetFov]);
+
+  const handleSelectTime = useCallback((mode: WorldTimeMode) => {
+    playDistrictHover();
+    if (onChangeTimeMode) onChangeTimeMode(mode);
+    else setWorldTimeMode(mode);
+  }, [onChangeTimeMode]);
+
+  const handleSelectWeather = useCallback((mode: WorldWeatherMode) => {
+    playDistrictHover();
+    if (onChangeWeatherMode) onChangeWeatherMode(mode);
+    else setWeatherMode(mode);
+  }, [onChangeWeatherMode]);
+
   if (!open && !flashing && !snapshotPreview) return null;
 
   return (
@@ -258,54 +333,133 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
           onPointerDown={(e) => e.stopPropagation()}
           onWheel={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            className="the-world-photo-studio-btn is-pose"
-            onClick={handleGroupPose}
-          >
-            <WorldIcon name="cheer" size={14} tone="teal" />
-            <span>{t("theWorld.photo.groupPose")}</span>
-          </button>
+          <div className="the-world-photo-studio-controls">
+            <div className="the-world-photo-studio-fov">
+              <label className="the-world-photo-studio-control-label" htmlFor="the-world-photo-fov-slider">
+                {t("theWorld.photo.fovLabel")}
+              </label>
+              <input
+                id="the-world-photo-fov-slider"
+                className="the-world-photo-studio-slider"
+                type="range"
+                min={MIN_PHOTO_FOV}
+                max={MAX_PHOTO_FOV}
+                step={1}
+                value={activeFov}
+                aria-label={t("theWorld.photo.fovSliderAria")}
+                onChange={(e) => handleFovInput(Number(e.target.value))}
+              />
+              <span className="the-world-photo-studio-fov-value">{activeFov}°</span>
+              <button
+                type="button"
+                className="the-world-photo-studio-mini-btn"
+                aria-label={t("theWorld.photo.fovResetAria")}
+                disabled={activeFov === DEFAULT_PHOTO_FOV}
+                onClick={handleFovReset}
+              >
+                {t("theWorld.photo.fovReset")}
+              </button>
+            </div>
 
-          <button
-            type="button"
-            className={`the-world-photo-studio-btn is-frame${postcardFrame ? " is-active" : ""}`}
-            aria-label={t("theWorld.photo.frameAria")}
-            aria-pressed={postcardFrame}
-            onClick={() => setPostcardFrame((prev) => !prev)}
-          >
-            <WorldIcon name="sparkle" size={13} tone={postcardFrame ? "amber" : "inherit"} />
-            <span>{postcardFrame ? t("theWorld.photo.frameOn") : t("theWorld.photo.frameOff")}</span>
-          </button>
+            <span className="the-world-photo-studio-sep" aria-hidden="true" />
 
-          <button
-            type="button"
-            className="the-world-photo-studio-btn is-snap"
-            onClick={handleCapture}
-          >
-            <WorldIcon name="camera" size={14} tone="inherit" />
-            <span>{t("theWorld.photo.snap")}</span>
-          </button>
+            <div
+              className="the-world-photo-studio-group"
+              role="group"
+              aria-label={t("theWorld.photo.timeGroupAria")}
+            >
+              {PHOTO_TIME_MODES.map((item) => {
+                const active = activeTime === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`the-world-photo-studio-pill${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => handleSelectTime(item.id)}
+                  >
+                    <WorldIcon name={item.icon} size={12} tone={active ? "amber" : item.tone} />
+                    <span>{t(item.key)}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <button
-            type="button"
-            className="the-world-photo-studio-btn is-copy"
-            aria-label={t("theWorld.photo.copyAria")}
-            onClick={handleCopyClipboard}
-          >
-            <WorldIcon name="mail" size={13} tone="cerulean" />
-            <span>{t("theWorld.photo.copyBtn")}</span>
-          </button>
+            <span className="the-world-photo-studio-sep" aria-hidden="true" />
 
-          <button
-            type="button"
-            className="the-world-photo-studio-btn is-exit"
-            aria-label={t("theWorld.photoMode.exitAria")}
-            onClick={handleExit}
-          >
-            <WorldIcon name="close" size={13} tone="inherit" />
-            <span>{t("theWorld.photo.exit")}</span>
-          </button>
+            <div
+              className="the-world-photo-studio-group"
+              role="group"
+              aria-label={t("theWorld.photo.weatherGroupAria")}
+            >
+              {PHOTO_WEATHER_MODES.map((item) => {
+                const active = activeWeather === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`the-world-photo-studio-pill${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => handleSelectWeather(item.id)}
+                  >
+                    <WorldIcon name={item.icon} size={12} tone={active ? "amber" : item.tone} />
+                    <span>{t(item.key)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="the-world-photo-studio-actions">
+            <button
+              type="button"
+              className="the-world-photo-studio-btn is-pose"
+              onClick={handleGroupPose}
+            >
+              <WorldIcon name="cheer" size={14} tone="teal" />
+              <span>{t("theWorld.photo.groupPose")}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`the-world-photo-studio-btn is-frame${postcardFrame ? " is-active" : ""}`}
+              aria-label={t("theWorld.photo.frameAria")}
+              aria-pressed={postcardFrame}
+              onClick={() => setPostcardFrame((prev) => !prev)}
+            >
+              <WorldIcon name="sparkle" size={13} tone={postcardFrame ? "amber" : "inherit"} />
+              <span>{postcardFrame ? t("theWorld.photo.frameOn") : t("theWorld.photo.frameOff")}</span>
+            </button>
+
+            <button
+              type="button"
+              className="the-world-photo-studio-btn is-snap"
+              onClick={handleCapture}
+            >
+              <WorldIcon name="camera" size={14} tone="inherit" />
+              <span>{t("theWorld.photo.snap")}</span>
+            </button>
+
+            <button
+              type="button"
+              className="the-world-photo-studio-btn is-copy"
+              aria-label={t("theWorld.photo.copyAria")}
+              onClick={handleCopyClipboard}
+            >
+              <WorldIcon name="mail" size={13} tone="cerulean" />
+              <span>{t("theWorld.photo.copyBtn")}</span>
+            </button>
+
+            <button
+              type="button"
+              className="the-world-photo-studio-btn is-exit"
+              aria-label={t("theWorld.photoMode.exitAria")}
+              onClick={handleExit}
+            >
+              <WorldIcon name="close" size={13} tone="inherit" />
+              <span>{t("theWorld.photo.exit")}</span>
+            </button>
+          </div>
         </div>
       ) : null}
     </>

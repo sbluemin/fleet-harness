@@ -3,7 +3,19 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
-import type { WorldSnapshot, WorldVillageSpec } from "../../shared/world-types.js";
+import {
+  COMMODORE_STATUS_PRIORITY,
+  formatCommodoreStatusLabel,
+  resolveCommodoreStatusFromActor,
+} from "../../shared/commodore-status-projection.js";
+import {
+  compareVillagesByActivity,
+  compareVillagesByTerritory,
+  computeVillageActivityRank,
+  type WorldVillageActivityRank,
+} from "../../shared/world-activity-rank.js";
+import { aggregateWorldTheaters } from "../../shared/world-theater-aggregation.js";
+import type { WorldActorSpec, WorldQuestBoardData, WorldSnapshot, WorldVillageSpec } from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { usePinnedDestinations } from "../world-store.js";
@@ -11,6 +23,7 @@ import { WorldIcon } from "./world-icons.js";
 
 export interface WorldWarRoomProps {
   readonly snapshot: WorldSnapshot;
+  readonly questData?: WorldQuestBoardData | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly onClose: () => void;
   readonly onRallyAll: () => void;
@@ -26,6 +39,7 @@ type WarRoomSortMode = "tier" | "activity";
 
 interface RankedVillage {
   readonly village: WorldVillageSpec;
+  readonly activityRank: WorldVillageActivityRank;
   readonly totalEntries: number;
   readonly statusPriority: number;
 }
@@ -52,11 +66,15 @@ const BROADCAST_PRESETS: readonly {
   },
 ];
 
-function computeVillageStatusPriority(village: WorldVillageSpec): number {
-  if (village.hasError) return 3;
-  if (village.needsAttention || village.openAsksCount > 0) return 2;
-  if (village.workStep) return 1;
-  return 0;
+function computeVillageStatusPriority(
+  village: WorldVillageSpec,
+  actor: WorldActorSpec | undefined,
+): number {
+  if (actor) return resolveCommodoreStatusFromActor(actor).priority;
+  if (village.needsAttention || village.openAsksCount > 0) return COMMODORE_STATUS_PRIORITY.decision;
+  if (village.workStep) return COMMODORE_STATUS_PRIORITY.running;
+  if (village.hasError) return COMMODORE_STATUS_PRIORITY.error;
+  return COMMODORE_STATUS_PRIORITY.idle;
 }
 
 /**
@@ -70,6 +88,7 @@ function computeVillageStatusPriority(village: WorldVillageSpec): number {
  */
 export const WorldWarRoom = memo(function WorldWarRoom({
   snapshot,
+  questData,
   locale,
   onClose,
   onRallyAll,
@@ -80,7 +99,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   const t = getWorldT(locale);
   const pinnedDestinations = usePinnedDestinations();
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
-  const [sortMode, setSortMode] = useState<WarRoomSortMode>("tier");
+  const [sortMode, setSortMode] = useState<WarRoomSortMode>("activity");
   const [broadcastDraft, setBroadcastDraft] = useState("");
   const [selectedTargetIds, setSelectedTargetIds] = useState<readonly string[] | null>(null);
   const [sending, setSending] = useState(false);
@@ -135,52 +154,38 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     return map;
   }, [snapshot.actors]);
 
-  const { rankedVillages, totalDistricts, totalEntries, topTier } = useMemo(() => {
-    let districts = 0;
-    let entries = 0;
-    let maxTier = 0;
+  const {
+    rankedVillages,
+    theaterSummary,
+    topActivityLevel,
+  } = useMemo(() => {
+    const summary = aggregateWorldTheaters(snapshot.villages);
+    let maxActivityLevel = 0;
     const ranked: RankedVillage[] = snapshot.villages.map((village) => {
       let villageEntries = 0;
       for (const d of village.districts) {
         villageEntries += d.totalEntries;
-        if (d.tier > maxTier) maxTier = d.tier;
       }
-      if (village.overallTier > maxTier) maxTier = village.overallTier;
-      districts += village.districts.length;
-      entries += villageEntries;
+      const activityRank = computeVillageActivityRank(village, questData);
+      if (activityRank.level > maxActivityLevel) maxActivityLevel = activityRank.level;
       return {
         village,
+        activityRank,
         totalEntries: villageEntries,
-        statusPriority: computeVillageStatusPriority(village),
+        statusPriority: computeVillageStatusPriority(village, actorByCommodoreId.get(village.commodoreId)),
       };
     });
-    ranked.sort((a, b) => {
-      if (sortMode === "activity") {
-        if (b.statusPriority !== a.statusPriority) {
-          return b.statusPriority - a.statusPriority;
-        }
-        if (b.village.openAsksCount !== a.village.openAsksCount) {
-          return b.village.openAsksCount - a.village.openAsksCount;
-        }
-        if (b.village.activeObjectiveCount !== a.village.activeObjectiveCount) {
-          return b.village.activeObjectiveCount - a.village.activeObjectiveCount;
-        }
-      }
-      if (b.village.overallTier !== a.village.overallTier) {
-        return b.village.overallTier - a.village.overallTier;
-      }
-      if (b.totalEntries !== a.totalEntries) {
-        return b.totalEntries - a.totalEntries;
-      }
-      return b.village.districts.length - a.village.districts.length;
-    });
+    ranked.sort((a, b) =>
+      sortMode === "activity"
+        ? compareVillagesByActivity(a, b)
+        : compareVillagesByTerritory(a, b),
+    );
     return {
       rankedVillages: ranked,
-      totalDistricts: districts,
-      totalEntries: entries,
-      topTier: maxTier,
+      theaterSummary: summary,
+      topActivityLevel: maxActivityLevel,
     };
-  }, [snapshot.villages, sortMode]);
+  }, [actorByCommodoreId, questData, snapshot.villages, sortMode]);
 
   const allCommodoreIds = useMemo(
     () => rankedVillages.map((item) => item.village.commodoreId),
@@ -303,17 +308,32 @@ export const WorldWarRoom = memo(function WorldWarRoom({
             </div>
             <div className="the-world-wr-kpi">
               <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiDistricts")}</span>
-              <span className="the-world-wr-kpi-val">{totalDistricts}</span>
+              <span className="the-world-wr-kpi-val">{theaterSummary.uniqueDistrictCount}</span>
+              {theaterSummary.hasSharedTheaters ? (
+                <span className="the-world-wr-kpi-sub">
+                  {t("theWorld.warRoom.kpiDistrictsSharedSub", {
+                    unique: theaterSummary.uniqueDistrictCount,
+                    assigned: theaterSummary.assignedDistrictCount,
+                  })}
+                </span>
+              ) : null}
             </div>
             <div className="the-world-wr-kpi">
               <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiEntries")}</span>
               <span className="the-world-wr-kpi-val">
-                {t("theWorld.warRoom.entriesCount", { count: totalEntries.toLocaleString() })}
+                {t("theWorld.warRoom.entriesCount", { count: theaterSummary.uniqueTotalEntries.toLocaleString() })}
               </span>
+              {theaterSummary.hasSharedTheaters ? (
+                <span className="the-world-wr-kpi-sub">
+                  {t("theWorld.warRoom.kpiEntriesSharedSub", { count: theaterSummary.sharedTheaterCount })}
+                </span>
+              ) : null}
             </div>
             <div className="the-world-wr-kpi is-emphasis">
-              <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiTopTier")}</span>
-              <span className="the-world-wr-kpi-val">{t("theWorld.tier.badge", { tier: topTier })}</span>
+              <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiTopActivity")}</span>
+              <span className="the-world-wr-kpi-val">
+                {topActivityLevel > 0 ? t("theWorld.activityRank.badge", { level: topActivityLevel }) : "—"}
+              </span>
             </div>
           </div>
 
@@ -342,17 +362,6 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 <div className="the-world-wr-sort" role="group" aria-label={t("theWorld.warRoom.sortAria")}>
                   <button
                     type="button"
-                    className={`the-world-wr-sort-btn${sortMode === "tier" ? " is-active" : ""}`}
-                    aria-pressed={sortMode === "tier"}
-                    onClick={() => {
-                      playDistrictHover();
-                      setSortMode("tier");
-                    }}
-                  >
-                    {t("theWorld.warRoom.sortTier")}
-                  </button>
-                  <button
-                    type="button"
                     className={`the-world-wr-sort-btn${sortMode === "activity" ? " is-active" : ""}`}
                     aria-pressed={sortMode === "activity"}
                     onClick={() => {
@@ -361,6 +370,17 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                     }}
                   >
                     {t("theWorld.warRoom.sortActivity")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`the-world-wr-sort-btn${sortMode === "tier" ? " is-active" : ""}`}
+                    aria-pressed={sortMode === "tier"}
+                    onClick={() => {
+                      playDistrictHover();
+                      setSortMode("tier");
+                    }}
+                  >
+                    {t("theWorld.warRoom.sortTier")}
                   </button>
                 </div>
               ) : null}
@@ -377,36 +397,60 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 className="the-world-wr-ranking"
                 onScroll={updateRankingScrollHint}
               >
-                {rankedVillages.map(({ village, totalEntries: vEntries }, idx) => {
+                {rankedVillages.map(({ village, activityRank, totalEntries: vEntries }, idx) => {
                   const actor = actorByCommodoreId.get(village.commodoreId) ?? null;
-                  const statusKind = village.hasError
-                    ? "error"
+                  const resolvedStatus = actor ? resolveCommodoreStatusFromActor(actor) : null;
+                  const statusKind = resolvedStatus
+                    ? (resolvedStatus.kind === "decision"
+                        ? "attention"
+                        : resolvedStatus.kind === "running" || resolvedStatus.kind === "queued"
+                          ? "working"
+                          : resolvedStatus.kind === "error"
+                            ? "error"
+                            : "idle")
                     : village.needsAttention || village.openAsksCount > 0
                       ? "attention"
                       : village.workStep
                         ? "working"
-                        : "idle";
-                  const statusLabel = statusKind === "error"
-                    ? t("theWorld.fastTravel.statusError")
+                        : village.hasError
+                          ? "error"
+                          : "idle";
+                  const statusLabel = resolvedStatus
+                    ? formatCommodoreStatusLabel(resolvedStatus, locale)
                     : statusKind === "attention"
                       ? t("theWorld.fastTravel.statusAttention")
                       : statusKind === "working"
                         ? t("theWorld.fastTravel.statusWorking")
-                        : t("theWorld.fastTravel.statusIdle");
+                        : statusKind === "error"
+                          ? t("theWorld.fastTravel.statusError")
+                          : t("theWorld.fastTravel.statusIdle");
+                  const sharedDistrictCount = theaterSummary.sharedDistrictsByCommodore.get(village.commodoreId) ?? 0;
                   const metaParts = [
+                    ...(activityRank.completedCount > 0
+                      ? [t("theWorld.warRoom.completedCount", { count: activityRank.completedCount })]
+                      : []),
+                    ...(activityRank.activeCount > 0
+                      ? [t("theWorld.warRoom.activeObjectivesCount", { count: activityRank.activeCount })]
+                      : []),
+                    ...(activityRank.openAsksCount > 0
+                      ? [t("theWorld.warRoom.asksCount", { count: activityRank.openAsksCount })]
+                      : []),
                     village.districts.length === 1
                       ? t("theWorld.warRoom.districtsCountOne")
                       : t("theWorld.warRoom.districtsCount", { count: village.districts.length }),
+                    ...(sharedDistrictCount > 0
+                      ? [t("theWorld.warRoom.sharedDistrictsCount", { count: sharedDistrictCount })]
+                      : []),
                     ...(vEntries > 0
                       ? [t("theWorld.warRoom.entriesCount", { count: vEntries.toLocaleString() })]
                       : []),
-                    ...(village.activeObjectiveCount > 0
-                      ? [t("theWorld.warRoom.activeObjectivesCount", { count: village.activeObjectiveCount })]
-                      : []),
-                    ...(village.openAsksCount > 0
-                      ? [t("theWorld.warRoom.asksCount", { count: village.openAsksCount })]
-                      : []),
                   ];
+                  const rankTooltip = t("theWorld.activityRank.tooltip", {
+                    level: activityRank.level,
+                    score: activityRank.score,
+                    completed: activityRank.completedCount,
+                    active: activityRank.activeCount,
+                  });
                   return (
                     <div
                       key={village.id}
@@ -461,8 +505,17 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         <span className={`the-world-fast-travel-status is-${statusKind}`}>
                           {statusLabel}
                         </span>
-                        <span className="the-world-district-tier-pill" data-tone={village.tone}>
-                          {t("theWorld.tier.badge", { tier: village.overallTier })}
+                        <span className="the-world-wr-rank-badges">
+                          <span
+                            className="the-world-activity-rank-pill"
+                            data-level={activityRank.level}
+                            title={rankTooltip}
+                          >
+                            {t("theWorld.activityRank.badge", { level: activityRank.level })}
+                          </span>
+                          <span className="the-world-district-tier-pill" data-tone={village.tone}>
+                            {t("theWorld.territory.badge", { tier: village.overallTier })}
+                          </span>
                         </span>
                       </button>
 

@@ -310,7 +310,7 @@ export interface WorldQuestMissionSummary {
   readonly commodoreActorId: string | null;
   readonly commodoreName: string;
   readonly commodoreTone: IdentityTone;
-  readonly status: "review" | "active" | "completed";
+  readonly status: "review" | "active" | "dormant" | "completed";
   readonly progressDone: number;
   readonly progressTotal: number;
   readonly personWaiting: boolean;
@@ -324,6 +324,7 @@ export interface WorldQuestBoardData {
   readonly pendingApprovals: readonly WorldQuestApprovalSummary[];
   readonly reviewMissions: readonly WorldQuestMissionSummary[];
   readonly activeMissions: readonly WorldQuestMissionSummary[];
+  readonly dormantMissions?: readonly WorldQuestMissionSummary[] | undefined;
   readonly completedMissions: readonly WorldQuestMissionSummary[];
   readonly totalUrgentCount: number;
 }
@@ -346,6 +347,7 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly rootObjectiveId?: string | undefined;
   readonly missions?: readonly WorldMissionItem[] | undefined;
   readonly modelLabel?: string | undefined;
+  readonly modelTitle?: string | undefined;
   readonly theaterLabels?: readonly string[] | undefined;
   readonly askCount?: number | undefined;
   readonly summaryLines: readonly string[];

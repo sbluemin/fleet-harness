@@ -8,6 +8,8 @@ import type { ServerStore } from "../runtime/server-store.js";
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
 import { commodoreConversationSurface, commodoreHomeTheater, openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
+import { setZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
+import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { CommodoreDescription, CommodoreSettings } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
@@ -30,7 +32,12 @@ import {
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import type { CommodoreLiveEvent, CommodoreRunStep, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import {
+  formatCommodoreStatusLabel,
+  formatCommodoreStepLabel,
+  resolveCommodoreStatus,
+} from "../../../../features/the-world/shared/commodore-status-projection.js";
 import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
 import { OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
@@ -82,17 +89,6 @@ import { TasksCommanderList } from "../../../../features/workspace/client/comman
  * 사령관(Commodore) 기록·라이브 스트리밍·질문·설정·목표·루틴·기억과
  * 목표(Objective) 그룹 타임라인·보드 패널을 더 월드 안에서 콘솔 이탈 없이 직접 소비할 수 있게 투영한다.
  */
-
-const STEP_LABEL_KEYS: Record<CommodoreRunStep, TheWorldMessageKey> = {
-  think: "theWorld.bridge.stepThink",
-  read: "theWorld.bridge.stepRead",
-  edit: "theWorld.bridge.stepEdit",
-  run: "theWorld.bridge.stepRun",
-  fetch: "theWorld.bridge.stepFetch",
-  delegate: "theWorld.bridge.stepDelegate",
-  text: "theWorld.bridge.stepText",
-  compact: "theWorld.bridge.stepCompact",
-};
 
 const MAX_GLOBAL_FEED = 180;
 
@@ -313,7 +309,7 @@ function projectCommodoreEntries(
         channel: "action",
         kind: "action",
         ...baseActor,
-        badge: wt("theWorld.bridge.phaseTurn"),
+        badge: formatCommodoreStepLabel(null, locale),
         text: ev.name,
         streaming: true,
       });
@@ -822,9 +818,10 @@ export function useActorConversation(actor: WorldActorSpec): WorldActorConversat
     const wt = getWorldT(locale);
     if (isCommodore && commodoreId) {
       const entries = projectCommodoreEntries(actor, comm.entries, comm.live, locale);
-      const working = comm.view?.run.phase === "turn";
-      const step = comm.view?.run.step;
-      const stepLabel = working ? (step ? wt(STEP_LABEL_KEYS[step]) : wt("theWorld.rpg.thinking")) : null;
+      const openAsksCount = openAsks(commodoreId).length;
+      const status = resolveCommodoreStatus({ run: comm.view?.run, openAsksCount });
+      const working = status.isRunning;
+      const stepLabel = working ? formatCommodoreStepLabel(status.step, locale) : null;
       return {
         entries,
         loading: !comm.transcriptLoaded,
@@ -835,7 +832,7 @@ export function useActorConversation(actor: WorldActorSpec): WorldActorConversat
         stopTurn,
         retryTurn,
         skipFailed,
-        openAsksCount: openAsks(commodoreId).length,
+        openAsksCount,
       };
     }
 
@@ -1258,13 +1255,10 @@ function WorldCommodorePanelBody({
             <span className="the-world-drawer-stat">
               <span className="the-world-drawer-stat-label">{wt("theWorld.bridge.statPhase")}</span>
               <strong className="the-world-drawer-stat-value">
-                {run.phase === "turn"
-                  ? wt("theWorld.bridge.phaseTurn")
-                  : run.phase === "error"
-                    ? wt("theWorld.bridge.phaseError")
-                    : run.phase === "retrying"
-                      ? wt("theWorld.bridge.phaseRetrying")
-                      : wt("theWorld.bridge.phaseIdle")}
+                {formatCommodoreStatusLabel(
+                  resolveCommodoreStatus({ run, openAsksCount: openAsks(commodoreId).length }),
+                  locale,
+                )}
               </strong>
             </span>
             <span className="the-world-drawer-stat">
@@ -1450,8 +1444,18 @@ export function openCreateTaskforce(): void {
   requestTaskforceCreate();
 }
 
+export function openTaskforceSettingsInConsole(): void {
+  openSettingsSurface("experiments");
+}
+
 export function isTaskforceEnabled(): boolean {
   return getGlobalSettingsStoreState().state?.experiments.taskforce === true;
+}
+
+export function syncSelectedCommodoreInConsole(commodoreId: string): void {
+  if (!commodoreId) return;
+  setZoneCommodore(commodoreId);
+  openCommodoreConversation(commodoreId);
 }
 
 export function useWorldCommandBoardCounts(): WorldCommandBoardSummary {
@@ -1543,7 +1547,17 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
 
       const reviewMissions: WorldQuestMissionSummary[] = [];
       const activeMissions: WorldQuestMissionSummary[] = [];
+      const dormantMissions: WorldQuestMissionSummary[] = [];
       const completedMissions: WorldQuestMissionSummary[] = [];
+
+      const resolveObjectiveId = (cluster: (typeof clusters)[number]): string | null => {
+        const raw = cluster.root
+          ?? cluster.avatarObjectiveId
+          ?? (cluster.row?.fold && cluster.row.fold.length > 0 ? cluster.row.fold[0] : undefined)
+          ?? (cluster.id.startsWith("objective:") ? cluster.id : undefined);
+        if (!raw) return null;
+        return raw.startsWith("objective:") ? raw.slice("objective:".length) : raw;
+      };
 
       for (const cluster of clusters) {
         if (cluster.row?.commodore) continue;
@@ -1554,18 +1568,19 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
           || cluster.row?.personTurnAt !== undefined
           || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting"))
         );
+        const isDormant = !isDone && !personWaiting && cluster.row?.glyph === "fresh";
         const progressTotal = cluster.row?.progress?.total ?? cluster.members.length;
         const progressDone = cluster.row?.progress?.done ?? cluster.members.filter((m) => m.progress === "done").length;
 
         const summary: WorldQuestMissionSummary = {
           id: cluster.id,
-          objectiveId: cluster.root ?? null,
+          objectiveId: resolveObjectiveId(cluster),
           title: cluster.title,
           commodoreId: cluster.commodoreId ?? null,
           commodoreActorId: ownerActor?.id ?? null,
           commodoreName: ownerActor?.name ?? getWorldT(activeLocale())("theWorld.role.commodore"),
           commodoreTone: ownerActor?.tone ?? "moss",
-          status: isDone ? "completed" : personWaiting ? "review" : "active",
+          status: isDone ? "completed" : personWaiting ? "review" : isDormant ? "dormant" : "active",
           progressDone,
           progressTotal,
           personWaiting,
@@ -1575,11 +1590,13 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
 
         if (isDone) completedMissions.push(summary);
         else if (personWaiting) reviewMissions.push(summary);
+        else if (isDormant) dormantMissions.push(summary);
         else activeMissions.push(summary);
       }
 
       reviewMissions.sort((a, b) => b.activityAt - a.activityAt);
       activeMissions.sort((a, b) => b.activityAt - a.activityAt);
+      dormantMissions.sort((a, b) => b.activityAt - a.activityAt);
       completedMissions.sort((a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt));
 
       const cappedCompleted = completedMissions.length > 30 ? completedMissions.slice(0, 30) : completedMissions;
@@ -1591,6 +1608,7 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
         pendingApprovals,
         reviewMissions,
         activeMissions,
+        dormantMissions,
         completedMissions: cappedCompleted,
         totalUrgentCount,
       };

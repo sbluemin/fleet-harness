@@ -344,10 +344,29 @@ describe("desktop companion 3D actors", () => {
     expect(getCompanionT("ko")("companion.overlay.canvasAria")).toBe("Fleet 데스크톱 컴패니언 3D 오버레이");
     expect(getCompanionT("en")("companion.overlay.canvasAria")).toBe("Fleet Desktop Companion 3D Overlay");
 
-    // SSE run 이벤트 수신 시 즉시 running + activity(edit)로 반영된다.
+    // SSE run 이벤트에서 step이 비어 있으면 delegate로 오표기하지 않고 running + activity(null)로 반영된다.
     await vi.waitFor(() => {
       expect(sseControllers).toHaveLength(1);
     });
+    sseControllers[0]!.push(
+      `event: ${COMMODORE_CHANNEL}\n`
+        + `data: ${JSON.stringify({
+          op: "run",
+          commodoreId: "comm-real-1",
+          theaterIds: ["th-1"],
+          run: {
+            phase: "turn",
+            totals: { ...EMPTY_RUN_TOTALS, session: 2, actions: 0 },
+          },
+        })}\n\n`,
+    );
+
+    await vi.waitFor(() => {
+      expect(source.getActors()[0]?.state).toBe("running");
+      expect(source.getActors()[0]?.activity).toBeNull();
+    });
+
+    // SSE run 이벤트 수신 시 즉시 running + activity(edit)로 반영된다.
     sseControllers[0]!.push(
       `event: ${COMMODORE_CHANNEL}\n`
         + `data: ${JSON.stringify({

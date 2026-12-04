@@ -3,6 +3,10 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import {
+  formatCommodoreStatusLabel,
+  resolveCommodoreStatusFromActor,
+} from "../../shared/commodore-status-projection.js";
 import type { WorldActorSpec, WorldScreenLabel } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playCompanionCall, playDistrictSelect } from "../engine/world-audio.js";
@@ -322,23 +326,45 @@ export function WorldRadialMenu({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [actions, activeIndex]);
 
-  // 스테이지 경계·상단 HUD·하단 도크 밖으로 페탈이 잘리지 않도록 중심 좌표를 안전 영역으로 클램프
+  // 스테이지 경계·상단 HUD·하단 도크 밖으로 페탈이 잘리지 않고 캐릭터 본체·얼굴을 가리지 않도록 반경·중심 좌표를 계산
   const stageEl = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".the-world-root") : null;
   const area = getConsoleAreaRect();
   const vw = stageEl?.clientWidth || area.width || 1280;
   const vh = stageEl?.clientHeight || area.height || 800;
-  const rx = actions.length >= 7 ? 184 : actions.length >= 6 ? 172 : 158;
-  const ry = actions.length >= 7 ? 136 : actions.length >= 6 ? 126 : 114;
 
-  const minX = Math.min(vw * 0.5, rx + 88);
-  const maxX = Math.max(vw * 0.5, vw - rx - 88);
-  const minY = Math.min(vh * 0.5, ry + 92);
-  const maxY = Math.max(vh * 0.5, vh - ry - 86);
+  const charRadius = anchorLabel
+    ? Math.max(48, Math.min(82, Math.round(anchorLabel.hitRadius * 1.15)))
+    : 58;
+  const apertureDiameter = Math.max(118, Math.min(164, charRadius * 2));
+  const apertureRadius = apertureDiameter * 0.5;
+
+  const baseRx = actions.length >= 7 ? 192 : actions.length >= 6 ? 180 : 164;
+  const baseRy = actions.length >= 7 ? 148 : actions.length >= 6 ? 138 : 126;
+  const maxFitRx = Math.max(120, vw * 0.5 - 104);
+  const maxFitRy = Math.max(108, vh * 0.5 - 110);
+  const rx = Math.min(maxFitRx, Math.max(baseRx, apertureRadius + 108));
+  const ry = Math.min(maxFitRy, Math.max(baseRy, apertureRadius + 64));
+
+  // 캐릭터 발밑(하단 오프셋)에 이름·상태 필을 배치해 얼굴·몸통을 가리지 않으면서 하단 페탈과도 겹치지 않게 유지
+  const pillOffsetY = Math.min(
+    Math.round(ry - 34),
+    Math.max(Math.round(apertureRadius + 14), Math.round(charRadius * 1.12) + 10),
+  );
+  const footnoteTop = Math.round(ry + 32);
+
+  const petalHalfW = 94;
+  const minX = Math.min(vw * 0.5, rx + petalHalfW);
+  const maxX = Math.max(vw * 0.5, vw - rx - petalHalfW);
+  const minY = Math.min(vh * 0.5, ry + 72);
+  const maxY = Math.max(vh * 0.5, vh - footnoteTop - 56);
 
   const rawX = anchorLabel ? anchorLabel.hitX : vw * 0.5;
   const rawY = anchorLabel ? anchorLabel.hitY : vh * 0.5;
   const cx = Math.max(minX, Math.min(maxX, rawX));
   const cy = Math.max(minY, Math.min(maxY, rawY));
+
+  const svgHalfW = Math.ceil(rx + 28);
+  const svgHalfH = Math.ceil(ry + 28);
 
   const petalCoords = actions.map((_, index) => {
     const angle = -Math.PI * 0.5 + (index / actions.length) * Math.PI * 2;
@@ -359,44 +385,61 @@ export function WorldRadialMenu({
       }}
     >
       <div ref={rootRef} className="the-world-radial-root" style={{ left: `${cx}px`, top: `${cy}px` }}>
-        <svg className="the-world-radial-svg" viewBox="-220 -180 440 360" aria-hidden="true">
-          <ellipse className="the-world-radial-ring" cx="0" cy="0" rx={rx * 0.68} ry={ry * 0.68} />
-          {petalCoords.map((pt, idx) => (
-            <line
-              key={actions[idx]!.id}
-              className={`the-world-radial-spoke${activeIndex === idx ? " is-active" : ""}`}
-              x1={pt.x * 0.34}
-              y1={pt.y * 0.34}
-              x2={pt.x * 0.78}
-              y2={pt.y * 0.78}
-            />
-          ))}
+        <svg
+          className="the-world-radial-svg"
+          viewBox={`${-svgHalfW} ${-svgHalfH} ${svgHalfW * 2} ${svgHalfH * 2}`}
+          style={{
+            left: `${-svgHalfW}px`,
+            top: `${-svgHalfH}px`,
+            width: `${svgHalfW * 2}px`,
+            height: `${svgHalfH * 2}px`,
+          }}
+          aria-hidden="true"
+        >
+          <ellipse className="the-world-radial-ring" cx="0" cy="0" rx={rx * 0.72} ry={ry * 0.72} />
+          {petalCoords.map((pt, idx) => {
+            const petalDist = Math.hypot(pt.x, pt.y) || 1;
+            const innerT = Math.min(0.62, (apertureRadius + 6) / petalDist);
+            return (
+              <line
+                key={actions[idx]!.id}
+                className={`the-world-radial-spoke${activeIndex === idx ? " is-active" : ""}`}
+                x1={pt.x * innerT}
+                y1={pt.y * innerT}
+                x2={pt.x * 0.78}
+                y2={pt.y * 0.78}
+              />
+            );
+          })}
         </svg>
 
         <button
           type="button"
           className="the-world-radial-aperture"
           data-tone={actor.tone}
+          style={{ width: `${apertureDiameter}px`, height: `${apertureDiameter}px` }}
           aria-label={t("theWorld.radial.closeAria")}
           onClick={closeActorInteraction}
-        >
-          <span className="the-world-radial-hub-pill">
-            <MongleAvatar
-              base={actor.baseId}
-              tone={actor.tone}
-              role={actor.role}
-              state={actor.state}
-              activity={actor.activity}
-              size={20}
-              label={actor.name}
-              decorative
-            />
-            <span className="the-world-radial-hub-name">{actor.name}</span>
-            <span className="the-world-radial-hub-meta">
-              {t(ROLE_LABEL_KEY[actor.role])} · {t(STATE_LABEL_KEY[actor.state])}
-            </span>
+        />
+
+        <div className="the-world-radial-hub-pill" style={{ top: `${pillOffsetY}px` }}>
+          <MongleAvatar
+            base={actor.baseId}
+            tone={actor.tone}
+            role={actor.role}
+            state={actor.state}
+            activity={actor.activity}
+            size={20}
+            label={actor.name}
+            decorative
+          />
+          <span className="the-world-radial-hub-name">{actor.name}</span>
+          <span className="the-world-radial-hub-meta">
+            {t(ROLE_LABEL_KEY[actor.role])} · {actor.role === "commodore"
+              ? formatCommodoreStatusLabel(resolveCommodoreStatusFromActor(actor), deps.commodore.language())
+              : t(STATE_LABEL_KEY[actor.state])}
           </span>
-        </button>
+        </div>
 
         {actions.map((action, idx) => {
           const pt = petalCoords[idx]!;
@@ -424,7 +467,7 @@ export function WorldRadialMenu({
           );
         })}
 
-        <div className="the-world-radial-footnote" aria-hidden="true">
+        <div className="the-world-radial-footnote" style={{ top: `${footnoteTop}px` }} aria-hidden="true">
           {t("theWorld.radial.footnote", { count: actions.length })}
         </div>
       </div>

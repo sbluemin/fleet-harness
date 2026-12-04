@@ -5,7 +5,7 @@ import { memo, useEffect, useRef } from "react";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { WorldIcon, type WorldIconName } from "./world-icons.js";
 
-export type WorldAdmiralEmoteKind = "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit";
+export type WorldAdmiralEmoteKind = "wave" | "cheer" | "twirl" | "clap" | "stardust" | "sit";
 
 const PETAL_RADIUS_PX = 104;
 
@@ -17,10 +17,10 @@ const EMOTE_PETALS: readonly {
   readonly icon: WorldIconName;
   readonly angleDeg: number;
 }[] = [
-  { id: "cheer", keyLabel: "1", code: "Digit1", labelKey: "theWorld.emote.cheer", icon: "cheer", angleDeg: -90 },
-  { id: "wave", keyLabel: "2", code: "Digit2", labelKey: "theWorld.emote.wave", icon: "greet", angleDeg: -30 },
-  { id: "clap", keyLabel: "3", code: "Digit3", labelKey: "theWorld.emote.clap", icon: "highfive", angleDeg: 30 },
-  { id: "twirl", keyLabel: "4", code: "Digit4", labelKey: "theWorld.emote.twirl", icon: "spin", angleDeg: 90 },
+  { id: "wave", keyLabel: "1", code: "Digit1", labelKey: "theWorld.emote.wave", icon: "greet", angleDeg: -90 },
+  { id: "cheer", keyLabel: "2", code: "Digit2", labelKey: "theWorld.emote.cheer", icon: "cheer", angleDeg: -30 },
+  { id: "twirl", keyLabel: "3", code: "Digit3", labelKey: "theWorld.emote.twirl", icon: "spin", angleDeg: 30 },
+  { id: "clap", keyLabel: "4", code: "Digit4", labelKey: "theWorld.emote.clap", icon: "highfive", angleDeg: 90 },
   { id: "stardust", keyLabel: "5", code: "Digit5", labelKey: "theWorld.emote.stardust", icon: "sparkle", angleDeg: 150 },
   { id: "sit", keyLabel: "6", code: "Digit6", labelKey: "theWorld.emote.sit", icon: "fire", angleDeg: 210 },
 ];
