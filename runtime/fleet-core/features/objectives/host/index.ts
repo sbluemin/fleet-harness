@@ -1,7 +1,8 @@
 export { createObjectiveStorage } from "./storage.js";
 
 import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, type ObjectiveGroupedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { CommodoreBoardAdapter } from "../shared/commodore-board.js";
+import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence } from "../shared/commodore-board.js";
+import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 import { createCommodoreBoardWatch } from "./commodore-board.js";
 import { createCommodoreBoardTools } from "./console-tools.js";
@@ -166,6 +167,24 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
         const objective = store.find(id);
         return objective?.commodoreId === commodoreId ? { id: objective.id, commodoreId, title: objective.title, ...(objective.removed ? { removed: true as const } : {}) } : null;
       },
+      memoryEvidence: (commodoreId, objectiveIds, options) => {
+        const picked = new Map<string, Objective>();
+        for (const id of objectiveIds.slice(0, 20)) {
+          if (picked.has(id)) continue;
+          const found = store.find(id);
+          if (found && found.commodoreId === commodoreId) picked.set(found.id, found);
+        }
+        const recentLimit = Math.max(0, Math.min(5, options?.recentLimit ?? 0));
+        if (recentLimit > 0) {
+          const recent = [...store.records(commodoreId)]
+            .sort((a, b) => objectiveUpdatedAt(b) - objectiveUpdatedAt(a))
+            .slice(0, recentLimit);
+          for (const found of recent) {
+            if (!picked.has(found.id)) picked.set(found.id, found);
+          }
+        }
+        return [...picked.values()].map(formatBoardMemoryEvidence);
+      },
       // 목표 라우트가 남긴 언어 중 가장 최근 것 — 사령관에 저장된 언어가 없을 때만 쓴다.
       language: (commodoreId) => {
         const latest = deps.objectiveRecords.list().filter((node) => node.commodoreId === commodoreId && (node.objectiveLanguage === "ko" || node.objectiveLanguage === "en")).sort((a, b) => b.ts.updatedAt - a.ts.updatedAt)[0];
@@ -219,3 +238,47 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
   }
 }
 export type ObjectivesFeature = ReturnType<typeof createObjectivesFeature>;
+
+const MAX_BOARD_EVIDENCE_SUMMARY = 400;
+
+function objectiveUpdatedAt(objective: Objective): number {
+  return objective.boardUpdatedAt ?? objective.done?.at ?? objective.removed?.at ?? objective.createdAt;
+}
+
+function formatBoardMemoryEvidence(objective: Objective): CommodoreBoardMemoryEvidence {
+  const status: CommodoreBoardMemoryEvidence["status"] = objective.removed ? "removed" : objective.archived ? "archived" : objective.done ? "done" : "open";
+  const parts: string[] = [`status=${status}`];
+  if (objective.removed?.reason) parts.push(`removed: ${objective.removed.reason}`);
+  if (objective.removed?.mergedInto) parts.push(`mergedInto: ${objective.removed.mergedInto.id}`);
+  for (const decision of objective.decisions.slice(-2)) {
+    const chosen = decision.question.options.filter((option) => decision.answer.selectedOptionIds.includes(option.id)).map((option) => option.label);
+    const label = [decision.question.header ?? decision.question.text, chosen.length ? chosen.join(", ") : null].filter(Boolean).join(" -> ");
+    if (label) parts.push(`decision: ${label}`);
+  }
+  const metCount = objective.criteria.filter((criterion) => criterion.met).length;
+  if (objective.criteria.length > 0) parts.push(`criteria: ${metCount}/${objective.criteria.length} met`);
+  for (const result of objective.results.slice(-2)) {
+    const ref = result.kind === "pr" ? `PR #${result.number}` : result.label || result.kind;
+    if (ref) parts.push(`result: ${ref}`);
+  }
+  const retro = objective.handoff?.retrospective;
+  if (retro) {
+    for (const point of [...retro.wentWell.slice(0, 1).map((item) => item.point), ...retro.fellShort.slice(0, 1).map((item) => item.point)]) {
+      if (point.trim()) parts.push(`handoff: ${point}`);
+    }
+  }
+  const raw = parts.join(" | ").replace(/\s+/gu, " ").trim();
+  const masked = raw
+    .replace(/\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}/giu, "$1 ***")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/gu, "sk-***")
+    .replace(/\/(?:Users|home)\/[^/\s"']+/gu, "/$HOME")
+    .replace(/[A-Za-z]:\\Users\\[^\\\s"']+/gu, "C:\\Users\\***");
+  const summary = masked.length > MAX_BOARD_EVIDENCE_SUMMARY ? `${masked.slice(0, MAX_BOARD_EVIDENCE_SUMMARY - 1)}…` : masked;
+  return {
+    objectiveId: objective.id,
+    title: objective.title.slice(0, 120),
+    status,
+    updatedAt: objectiveUpdatedAt(objective),
+    summary,
+  };
+}

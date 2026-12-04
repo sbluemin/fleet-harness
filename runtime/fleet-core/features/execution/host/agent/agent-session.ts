@@ -70,6 +70,8 @@ export interface AgentSessionHostPolicy { readonly workspace?: boolean }
 interface SessionResources {
   readonly cwd: string;
   readonly resident: boolean;
+  /** 비상주 전용 세션에서도 내장 도구·MCP 상속을 런타임 프로필로 닫는다. */
+  readonly isolateTools?: true;
   release?(): Promise<void>;
 }
 
@@ -322,6 +324,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         ...(options.callerSessionId === undefined ? {} : { callerSessionId: options.callerSessionId }),
         instructions: options.systemPrompt,
         cwd, resident: resources.resident,
+        ...(resources.isolateTools ? { isolateTools: true as const } : {}),
         continuation: options.continuation, settlement: options.settlement,
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }),

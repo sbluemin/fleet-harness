@@ -1,7 +1,8 @@
 import { promises as fs } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentContextBreakdown, AgentInput, AgentSession } from "../../shared/agent.js";
-import { createAgentSessionHost, type AgentSessionHostDeps, type InternalSessionOptions } from "./agent-session.js";
+import { createAgentSessionHost, type AgentSessionHostDeps, type InternalAgentSession, type InternalSessionOptions } from "./agent-session.js";
 
 export { type AgentWorkspace, type WorkspaceBuiltin } from "./agent-session.js";
 
@@ -17,6 +18,21 @@ export interface ConsoleResidentAgentHost {
 }
 export type ConsoleResidentAgentDeps = AgentSessionHostDeps & { readonly resolveExecutablePath: () => Promise<string> };
 
+/** 단기 격리 세션 옵션 — 도구·작업 폴더·사용자 홈·상주 세션과 분리된 단발 실행만 허용한다. */
+export interface ConsoleIsolatedOptions extends Pick<InternalSessionOptions, "model" | "effort" | "systemPrompt" | "sessionName" | "timeoutMs" | "maxTurns" | "maxBudgetUsd" | "onEvent"> {
+  readonly continuation: "oneshot";
+  readonly settlement: "result-required";
+  readonly timeoutMs: number;
+  readonly autoMemoryEnabled: false;
+  readonly tools?: {
+    readonly builtins?: readonly [];
+    readonly custom?: readonly [];
+  };
+}
+export interface ConsoleIsolatedAgentHost {
+  createSession(options: ConsoleIsolatedOptions): Promise<InternalAgentSession>;
+}
+
 /** Console 내부 전용 상주 대화. cwd는 빌리고 사용자의 CLI 홈은 소유하거나 지우지 않는다. */
 export function createConsoleResidentAgentHost(deps: ConsoleResidentAgentDeps): ConsoleResidentAgentHost & { dispose(): Promise<void> } {
   const host = createAgentSessionHost(deps, async (options) => {
@@ -30,6 +46,36 @@ export function createConsoleResidentAgentHost(deps: ConsoleResidentAgentDeps): 
       const session = await host.createSession(options);
       return { ...session, steer: (input, id) => session.steer!(input, id), contextUsage: () => session.contextUsage!() };
     },
+    dispose: () => host.dispose(),
+  };
+}
+
+/**
+ * Console 내부 단기 격리 실행 — 사령관 상주 세션과 분리된 임시 cwd·격리 홈·도구 0개·SDK 자동 메모리 비활성으로 실행한다.
+ * 사용자 홈 MCP·플러그인·셸·작업 폴더를 열지 않으며, agy 런타임도 내장 도구·MCP 상속을 프로필로 차단한다.
+ */
+export function createConsoleIsolatedAgentHost(deps: ConsoleResidentAgentDeps): ConsoleIsolatedAgentHost & { dispose(): Promise<void> } {
+  const host = createAgentSessionHost(deps, async (options) => {
+    if (
+      options.continuation !== "oneshot"
+      || options.settlement !== "result-required"
+      || options.timeoutMs === undefined
+      || options.autoMemoryEnabled !== false
+      || options.cwd !== undefined
+      || options.workspace !== undefined
+      || options.callerSessionId !== undefined
+      || (options.tools?.builtins?.length ?? 0) > 0
+      || (options.tools?.custom?.length ?? 0) > 0
+      || options.tools?.browser !== undefined
+      || options.tools?.computerUse !== undefined
+    ) {
+      throw new Error("isolated_options_invalid");
+    }
+    const scratch = await fs.mkdtemp(path.join(tmpdir(), "fleet-commodore-memory-"));
+    return { cwd: scratch, resident: false, isolateTools: true, release: () => fs.rm(scratch, { recursive: true, force: true }) };
+  });
+  return {
+    createSession: (options) => host.createSession(options),
     dispose: () => host.dispose(),
   };
 }

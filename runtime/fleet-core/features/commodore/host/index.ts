@@ -31,7 +31,8 @@ import type { CommodoreBoardAdapter, CommodoreBoardHost } from "../../objectives
 import type { CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { TaskforceEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
-import { createConsoleResidentAgentHost, type ConsoleResidentAgentDeps } from "../../execution/host/agent/console-resident.js";
+import { createConsoleIsolatedAgentHost, createConsoleResidentAgentHost, type ConsoleResidentAgentDeps } from "../../execution/host/agent/console-resident.js";
+import type { MemoryConsolidationStorePort } from "./memory-consolidation-types.js";
 import { createCommodoreRoutes, commodoreActive } from "./routes.js";
 import { createCommodoreStore } from "./store.js";
 import { createTaskforceFeature } from "./taskforce/index.js";
@@ -63,6 +64,8 @@ export interface CommodoreFeatureDeps {
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly agent: ConsoleResidentAgentDeps;
+  /** 저장소 정리 포트 — 생략 시 `store.memoryConsolidation`을 확인하며 없으면 fail-closed. */
+  readonly memoryConsolidation?: MemoryConsolidationStorePort;
   /** 마켓플레이스 받기·설치에 쓰는 `claude` CLI 를 Console 수명에 묶어 띄운다. */
   readonly processes?: OwnedProcessPort;
   /** 콘솔 승인 코어. 있으면 설명 변경 제안을 등록한다. 실험 스위치가 아니다. */
@@ -100,6 +103,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const releaseChannel = deps.events.registerSseChannel(COMMODORE_CHANNEL);
   const releaseSidebarChannel = deps.events.registerSseChannel(COMMODORE_SIDEBAR_CHANNEL);
   const agent = createConsoleResidentAgentHost(deps.agent);
+  const isolatedAgent = createConsoleIsolatedAgentHost(deps.agent);
   const emit = (event: CommodoreEvent | TaskforceEvent) => {
     deps.events.publish(COMMODORE_CHANNEL, event);
   };
@@ -166,7 +170,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   selectedPlugins = () => entities.ids().flatMap((id) => store.read(id)?.plugins ?? []);
   const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), ...(deps.created ? { created: deps.created } : {}) });
   const supervisor = createCommodoreSupervisor({
-    store, agent, board: () => board, theaterIds, cwd: entities.dirOf, isDeleting: ownership.isDeleting,
+    store, agent, isolatedAgent, ...(deps.memoryConsolidation ? { memoryConsolidation: deps.memoryConsolidation } : {}), board: () => board, theaterIds, cwd: entities.dirOf, isDeleting: ownership.isDeleting,
     ...(deps.attachments ? { attachments: deps.attachments } : {}),
     experiments: () => deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS,
     ...(deps.experiments?.subscribe ? { subscribeExperiments: deps.experiments.subscribe } : {}),
@@ -395,7 +399,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       store.setTheaters(id, entities.theatersOf(id).filter((row) => row.path !== root));
     },
     acceptsMessage: (id) => supervisor.acceptsMessage(id),
-    run: (id) => supervisor.status(id), retry: (id) => supervisor.retry(id), retryNewSession: (id) => supervisor.retryNewSession(id), skipFailed: (id) => supervisor.skipFailed(id), stopTurn: (id) => supervisor.stopTurn(id), clear: (id) => supervisor.clear(id),
+    run: (id) => supervisor.status(id), retry: (id) => supervisor.retry(id), retryNewSession: (id) => supervisor.retryNewSession(id), skipFailed: (id) => supervisor.skipFailed(id), stopTurn: (id) => supervisor.stopTurn(id), clear: (id) => supervisor.clear(id), consolidateMemory: (id) => supervisor.consolidateMemory(id),
     boardReady: () => board !== null,
     objective: (id) => {
       for (const commodoreId of entities.ids()) {
@@ -439,7 +443,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     async dispose() {
       if (disposed) return;
       disposed = true;
-      try { await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
+      try { await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await isolatedAgent.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
     },
   };
 }

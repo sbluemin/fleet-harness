@@ -15,6 +15,7 @@ import { aliasNote, commodoreSystemPrompt, memoryNote, messageNote, replacementN
 import type { CommodoreStore } from "./store.js";
 import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
+import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 사령관 세션 — Console 내부 상주 자식을 매번 새 대화로 연다. 제품 기록·기억만 다음 세션으로 이어진다. */
@@ -67,6 +68,8 @@ export interface CommodoreSessionOptions {
   readonly taskforce?: CommodoreTaskforceLedger;
   /** 설명 변경 제안. 없으면 그 제안 도구를 싣지 않는다. */
   readonly proposals?: import("./description-proposals.js").CommodoreDescriptionProposals;
+  /** 사령관 대화 턴에서 수동 메모리 정리를 다음 유휴 기회에 예약한다. */
+  readonly requestMemoryConsolidation?: () => MemoryConsolidationRequestResult;
   /**
    * Console의 로컬 오류 로그(`errors.jsonl`) 포트 — 호스트(조립부)가 건넨다.
    * 턴 실패의 원문은 여기 남고 화면에는 안전한 1줄 요약만 간다. 없으면 기록하지 않는다.
@@ -309,7 +312,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
-    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}) });
+    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
     // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
     const selected = options.plugins?.() ?? [];
