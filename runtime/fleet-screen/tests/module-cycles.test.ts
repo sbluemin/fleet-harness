@@ -167,19 +167,6 @@ const ALLOWED_CYCLE_GROUPS: readonly AllowedCycleGroup[] = [
       "features/commodore/client/openui-ports.ts -> features/commodore/client/commodore-reference-input.tsx",
     ],
   },
-  {
-    id: "scc-5-objectives-board-actions-and-inbox",
-    reason: "목표 보드 어댑터(board-commodore)·행동(board-actions)·인계 인박스/후속 컴포넌트 간 기존 상호 참조",
-    edges: [
-      "features/objectives/client/board-actions.tsx -> features/objectives/client/board-commodore.tsx",
-      "features/objectives/client/board-commodore.tsx -> features/objectives/client/conversation.ts",
-      "features/objectives/client/board-commodore.tsx -> features/objectives/client/handed-followups.tsx",
-      "features/objectives/client/board-commodore.tsx -> features/objectives/client/handed-inbox.tsx",
-      "features/objectives/client/conversation.ts -> features/objectives/client/board-commodore.tsx",
-      "features/objectives/client/handed-followups.tsx -> features/objectives/client/board-actions.tsx",
-      "features/objectives/client/handed-inbox.tsx -> features/objectives/client/board-actions.tsx",
-    ],
-  },
 ];
 
 function collectProductFiles(dir: string, out: string[] = []): string[] {
