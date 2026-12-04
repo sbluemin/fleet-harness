@@ -210,13 +210,16 @@ export interface ShellSlot {
   readonly back: BackNavigation | null;
   /** Start, restart and stop of a Console this runtime manages. Null elsewhere. */
   readonly managed: ManagedConsoleControls | null;
-  /** Optional Desktop Companion overlay toggle (Desktop-only, experimental, off by default). Null/undefined outside Desktop. */
+  /** Optional Desktop Companion controls (Desktop-only, experimental, off by default). Null/undefined outside Desktop. */
   readonly companion?: DesktopCompanionControls | null;
 }
 
 export interface DesktopCompanionControls {
+  /** Whether Desktop Companion entry is allowed (enables the hover entry chip on The World row without launching immediately). */
   readonly enabled: SlotValue<boolean>;
   setEnabled(enabled: boolean): void;
+  /** Enter Desktop Companion (minimizes Fleet Desktop to tray and activates the overlay). */
+  enter(): void;
 }
 
 export interface WindowControls {

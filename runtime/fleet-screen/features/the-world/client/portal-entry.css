@@ -5,6 +5,12 @@
  * 함께 로드되도록 분리해, 더 월드를 쓰지 않는 일반 콘솔의 초기 CSS 및 셀렉터 비용을 최소화한다.
  */
 
+.the-world-portal-line {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
 .the-world-portal-btn {
   display: flex;
   align-items: center;
@@ -21,12 +27,105 @@
   font-weight: var(--weight-medium);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft),
+    padding-right var(--duration-base) var(--ease-spring);
 }
 
+.the-world-portal-line:has(.the-world-companion-chip):hover > .the-world-portal-btn,
+.the-world-portal-line:has(.the-world-companion-chip):focus-within > .the-world-portal-btn {
+  padding-right: 78px;
+}
+
+.the-world-portal-line:hover > .the-world-portal-btn,
 .the-world-portal-btn:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
+}
+
+/* 「더 월드」 행 끝의 데스크톱 컴패니언 진입 칩 — 무테 미니멀(border 없음, 평소 투명·숨김 → hover/focus-within 슬라이드+페이드). */
+.the-world-companion-chip {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(4px, -50%);
+  transition:
+    opacity var(--duration-fast) var(--ease-spring) 80ms,
+    transform var(--duration-base) var(--ease-spring) 80ms,
+    background var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-companion-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.the-world-portal-line:hover .the-world-companion-chip,
+.the-world-portal-line:focus-within .the-world-companion-chip {
+  opacity: 1;
+  pointer-events: auto;
+  color: var(--text-secondary);
+  transform: translate(0, -50%);
+}
+
+.the-world-companion-chip:hover {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+
+.the-world-companion-chip:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(0, -50%);
+  transition-delay: 0ms;
+  outline: none;
+  box-shadow: var(--focus-face);
+  color: var(--text-primary);
+}
+
+@media (hover: none) {
+  .the-world-portal-line:has(.the-world-companion-chip) > .the-world-portal-btn {
+    padding-right: 78px;
+  }
+  .the-world-companion-chip {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(0, -50%);
+  }
+}
+
+@media (forced-colors: active) {
+  .the-world-companion-chip:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-portal-btn,
+  .the-world-companion-chip {
+    transition: none;
+  }
 }
 
 .the-world-portal-btn.is-active {

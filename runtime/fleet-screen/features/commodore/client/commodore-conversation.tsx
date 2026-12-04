@@ -1,49 +1,31 @@
-import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
-import { commodoreName, messageCommodore, renameCommodore, useCommodoreName } from "./commodore-state.js";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { commodoreName, renameCommodore } from "./commodore-state.js";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
-import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
-import type { Translate } from "@fleet-console/i18n";
 import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
-import { actionFailureWord, commodoreChatEntries, commodoreCliFailure, commodoreConsultationCutoff, commodoreConversationEntries, commodoreConversationLiveEntries, commodoreConversationTarget, errorWord } from "./commodore-chat.js";
-import { useCommodoreDecisionDock } from "./commodore-person-inbox.js";
-import { attachToCommodoreComposer, CommodoreClearButton, CommodoreComposer, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
-import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
-import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { actionFailureWord } from "./commodore-chat.js";
+import { CommodoreChatPane } from "./commodore-chat-pane.js";
+import { attachToCommodoreComposer, CommodoreClearButton, CommodoreDescription } from "./commodore-inbox-section.js";
 import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
-import { openReferencedObjective, useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
-import { commodoreMongleState, commodoreSummary } from "./commodore-header.js";
-import { useCommodoreMongleActivity } from "./commodore-avatar.js";
+import { openReferencedObjective, useCommodoreReferenceHost } from "./commodore-reference-input.js";
+import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { mapPanelFacts } from "./commodore-map/map-panel.js";
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
-import { COMMODORE_INBOX_SECTION_ID, commodoreConversationRenderer, commodoreLedgerRenderer, loadCommodore, loadTranscript, noteCommodoreLanguage, openCommodoreMobile, readCommodore, retryCommodore, retryCommodoreNewSession, skipCommodoreFailed, subscribeCommodore, transcriptNeeded, useCommodore, useCommodoreMemory } from "./commodore-state.js";
+import { COMMODORE_INBOX_SECTION_ID, loadCommodore, openCommodoreMobile, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
-import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
 import { readCommodoreList, setZoneCommodore, useZoneCommodore } from "./commodore-list.js";
-import {
-  COMMODORE_SURFACE_ID,
-  COMMODORE_UUID,
-  consumeCommodoreReveal,
-  openCommodoreConversation,
-  openCommodoreTheaterSettings,
-  readCommodoreConversationParams,
-  useCommodoreReveal,
-} from "./commodore-conversation-nav.js";
-import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
-import { getT, type CommodoreMessageKey } from "./i18n/index.js";
+import { COMMODORE_SURFACE_ID, COMMODORE_UUID, consumeCommodoreReveal, openCommodoreTheaterSettings, readCommodoreConversationParams, useCommodoreReveal } from "./commodore-conversation-nav.js";
+import { getT } from "./i18n/index.js";
 import { ComputerScreenShare } from "../../computer-use/client/computer-screen-share.js";
 import { SpeakerMark } from "../../execution/client/agent/chat/group/speaker-mark.js";
 import { getGroupT } from "../../execution/client/agent/chat/group/group-chat-i18n.js";
-import { readTheater, subscribeObjective, useObjectiveTheater } from "./board.js";
-
-type T = Translate<CommodoreMessageKey>;
+import { readTheater, subscribeObjective } from "./board.js";
 
 /**
  * 대화 중심 화면(Console 실험 기능)의 사령관 — 가운데 칸에 기록과 입력이 서고, 우측 사이드바 없이 채팅창 내부에
@@ -169,26 +151,21 @@ export function CommodoreGroupComposerSettings({ commodoreId, language, onFailur
   return view ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={(error) => onFailure(actionFailureWord(t, error))} onClear={() => onFailure(null)} /> : null;
 }
 
-/** 드러낼 시각이 읽은 기록 창보다 앞이면 이전 쪽을 이만큼까지 더 읽는다 — 한 요청이 기록 전체를 끌어오지 않게. */
-const REVEAL_PAGE_LIMIT = 10;
-
 /**
- * 가운데 칸의 사령관 대화 — Objective 대화와 같은 화면(호스트 `ctx.chat.Conversation`)이다. 사람의 말·사령관의 글은 말풍선,
- * 보드에 쓴 행위는 가운데 행위 줄(펼치면 이유, 누르면 그 목표), 세션 교대·실패는 노트 줄이다. 입력·지우기·읽기 전용 돌아가기는
- * 이 플러그인의 것을 그 화면의 입력 자리에 세운다. 접힌 턴 줄과 곁 칸 이음매는 Inbox 시트의 기록(`CommodoreLog`)에만 남는다.
+ * 가운데 칸의 사령관 대화 — 공유 사령관 대화 본문(`CommodoreChatPane`) 위에 메인 창 전용
+ * 신경망 지도(`CommodoreMapScreen`), 컴포저 설정(`CommodoreComposerSettings`), 화면공유 미리보기,
+ * 보드 행위·OpenUI 탐색 경로를 얹는다.
  */
 function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap, language, onBack }: { readonly commodoreId: string; readonly theaterId: string | null; readonly readOnly: boolean; readonly startMap: { readonly node: string | null } | null; readonly language: "en" | "ko"; readonly onBack: () => void }) {
   const t = getT(language);
-  noteCommodoreLanguage(language);
-  const { view, entries, live, hasMore, transcriptLoaded, transcriptError, clearedAt } = useCommodore(commodoreId);
-  const board = useObjectiveTheater(commodoreId);
   const reveal = useCommodoreReveal(commodoreId);
-  const failure = useConversationFailure(commodoreId) ?? (transcriptError ? actionFailureWord(t, new Error(transcriptError)) : null);
-  const setFailure = (next: string | null) => setConversationFailure(commodoreId, next);
-  useEffect(() => {
-    void loadCommodore(commodoreId);
-    if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
-  }, [commodoreId]);
+  const failure = useConversationFailure(commodoreId);
+  const setFailure = useCallback((next: string | null) => setConversationFailure(commodoreId, next), [commodoreId]);
+  const fail = useCallback((error: unknown) => setFailure(actionFailureWord(t, error)), [setFailure, t]);
+  const clearFailure = useCallback(() => setFailure(null), [setFailure]);
+  const ledgerOpen = useCommodoreLedger(commodoreId);
+  const setLedgerOpen = useCallback((open: boolean) => setCommodoreLedger(commodoreId, open), [commodoreId]);
+
   // 다시 들어오면 채팅으로 시작한다 — 신경망으로 연 대화(없어진 「정보」 칸 주소)만 신경망에서 그 노드를 고른 채 시작한다.
   const startMapRef = useRef(startMap);
   startMapRef.current = startMap;
@@ -198,54 +175,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
     setCommodoreMapMode(commodoreId, "map");
     setCommodoreMapSelection(commodoreId, landing.node);
   }, [commodoreId]);
-  const fail = (error: unknown) => setFailure(actionFailureWord(t, error));
-  const run = view?.run;
-  const { meta, routine } = commodoreSummary(t, view, board.objectives);
-  const Conversation = commodoreConversationRenderer();
-  const speakerSection = useCommodoreSpeakerSection(commodoreId);
-  const screenTheaterId = theaterId ?? "";
-  const index = useCommodoreObjectiveIndex(commodoreId);
-  const name = useCommodoreName(commodoreId, t);
-  // 자문 줄도 읽은 기록 쪽을 따른다 — 이전 쪽의 자문은 위로 올려 그 쪽을 읽을 때 함께 선다.
-  const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
-  const confirmed = useMemo(() => commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, name, consultationCutoff), [t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, name, consultationCutoff]);
-  const items = useMemo(() => commodoreConversationLiveEntries(t, entries, live, confirmed, name, commodoreId), [t, entries, live, confirmed, name, commodoreId]);
-  // 사령관이 턴을 도는 동안 진행 줄이 서고, 최신 말풍선의 몽글도 작업 중 얼굴이다.
-  const turning = run?.phase === "turn";
-  const speaker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name, commodoreId }), [name, commodoreId]);
-  const participants = useMemo<readonly ConversationParticipant[]>(() => commodoreParticipants(speaker, turning, confirmed), [speaker, turning, confirmed]);
-  const [peerLedger, setPeerLedger] = useState<ConversationSpeaker | null>(null);
-  useEffect(() => setPeerLedger(null), [commodoreId]);
-  const working = useMemo<readonly ConversationSpeaker[]>(() => (turning ? [speaker] : []), [speaker, turning]);
-  // 진행 줄의 이름 뒤 낱말 — 아바타가 연기하는 것과 같은 턴의 계열이다.
-  const activity = useCommodoreMongleActivity(turning ? commodoreId : null);
-  const dockRef = useRef<HTMLElement | null>(null);
-  useConversationDockHeight(dockRef);
 
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const readOlder = () => {
-    if (loadingOlder) return;
-    setLoadingOlder(true);
-    void loadTranscript(commodoreId, { older: true }).finally(() => setLoadingOlder(false));
-  };
-  // 곁 칸·목표 대화가 가리킨 시각이 읽은 창보다 앞이면, 그 시각에 닿을 때까지 이전 쪽을 읽는다(상한 있음).
-  const revealPages = useRef<{ nonce: number; pages: number }>({ nonce: -1, pages: 0 });
-  useEffect(() => {
-    if (!reveal || !hasMore || loadingOlder) return;
-    const firstAt = entries[0]?.at;
-    if (firstAt !== undefined && firstAt <= reveal.at) return;
-    if (revealPages.current.nonce !== reveal.nonce) revealPages.current = { nonce: reveal.nonce, pages: 0 };
-    if (revealPages.current.pages >= REVEAL_PAGE_LIMIT) return;
-    revealPages.current.pages += 1;
-    readOlder();
-  }, [reveal, hasMore, entries, loadingOlder]); // eslint-disable-line react-hooks/exhaustive-deps -- readOlder 는 위 값만 읽는다.
-  const target = reveal ? commodoreConversationTarget(items, reveal.at) : null;
-  const revealEntry = useMemo<AgentConversationProps["reveal"]>(() => (reveal && target ? {
-    entryId: target,
-    nonce: reveal.nonce,
-    // 대화가 그 줄을 찾은 뒤에만 소비한다. 데이터에 id 가 있어도 아직 노드가 없으면 요청은 남는다.
-    applied: () => consumeCommodoreReveal(reveal.nonce),
-  } : null), [reveal, target]);
+  const screenTheaterId = theaterId ?? "";
   const references = useCommodoreReferenceHost(t, commodoreId);
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, undefined, openCommodoreConversation);
   // 행위 줄과 기록 참조는 가운데 칸의 목표 대화로 간다. 우측 사령관 패널의 열림은 바꾸지 않는다.
@@ -257,153 +188,68 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
     },
   }), [t, screenTheaterId, references]);
 
-  // 원장 — 그룹 대화처럼 사령관 이름·진행 줄 표식과 낱말이 연다. 연 순간 도는 턴이 있으면 그 턴을 드러낸다. 원장에 설 턴이 없으면
-  // 열 원장이 없으므로 입구를 주지 않는다(눌리는 척하지 않는다). 읽은 창은 아무 줄에서나 시작하므로(쪽·보관 상한) 깨움 줄이 아니라
-  // 턴을 이루는 줄과 지금의 실행 상태로 가린다 — 창이 턴 한가운데서 시작해도 도는 턴의 원장은 열린다.
-  const Ledger = commodoreLedgerRenderer();
-  const ledgerOpen = useCommodoreLedger(commodoreId) && Ledger !== null;
-  // 원장이 대화를 대신 그릴 때는 GroupConversation 의 applied 가 없다. 줄이 잡힌 뒤에만 소비한다.
-  useEffect(() => {
-    if (!reveal || !ledgerOpen || target === null) return;
-    const nonce = reveal.nonce;
-    const frame = requestAnimationFrame(() => consumeCommodoreReveal(nonce));
-    return () => cancelAnimationFrame(frame);
-  }, [reveal, ledgerOpen, target]);
-  const hasTurn = turning || entries.some((entry) => entry.kind === "wake" || entry.kind === "text" || entry.kind === "tool" || entry.kind === "result" || entry.kind === "ask");
-  // 도는 턴의 시작 — 그 깨움이 창 밖이면 창의 첫 줄에서 그 턴이 이어진다(`commodoreChatEntries` 가 거기서 턴을 연다).
-  const runningAt = turning ? entries.findLast((entry) => entry.kind === "wake")?.at ?? entries[0]?.at : undefined;
-  const [ledgerReveal, setLedgerReveal] = useState<{ readonly at: number; readonly nonce: number } | null>(null);
-  const showInLedger = (at: number) => setLedgerReveal((previous) => ({ at, nonce: (previous?.nonce ?? 0) + 1 }));
-  const openLedger = useMemo<AgentConversationProps["openLedger"]>(() => ((hasTurn || participants.length > 1) && Ledger ? (target) => {
-    if (target.commodoreId && target.commodoreId !== commodoreId) { setPeerLedger(target); return; }
-    if (runningAt !== undefined) showInLedger(runningAt); else setLedgerReveal(null);
-    setCommodoreLedger(commodoreId, true);
-  } : null), [hasTurn, Ledger, runningAt, commodoreId, participants.length]);
-  // 원장이 열린 채 곁 칸·목표 대화가 턴을 가리키면 그 요청은 원장이 받는다 — 대화는 지금 그려지지 않는다. 앞쪽 읽기는 위의 같은 효과가 맡는다.
-  useEffect(() => {
-    if (reveal && ledgerOpen) showInLedger(reveal.at);
-  }, [reveal?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps -- 새 요청(nonce)에만 옮긴다.
-  const ledgerEntries = useMemo(() => (ledgerOpen ? commodoreChatEntries(t, commodoreId, entries, live, view?.state.asks, index) : []), [ledgerOpen, t, commodoreId, entries, live, view?.state.asks, index]);
-  // 원장 바닥 줄의 좌표 — 그 세션이 실제로 도는 모델·강도다(Objective 원장이 세션 payload 의 좌표를 그리는 것과 같다). 열린 세션이면
-  // 감독자가 푼 좌표, 아니면 기록의 마지막 세션 줄. 설정값으로 대신하지 않는다 — 설정은 다음 교대에서야 세션이 된다. 모르면 그리지 않는다.
-  const lastSession = useMemo(() => entries.findLast((entry) => entry.kind === "session" && entry.model !== undefined), [entries]);
-  const ledgerCoordinates = useMemo(() => {
-    const live = run?.session;
-    if (live) return { model: live.model, effort: live.effort ?? null };
-    return lastSession?.kind === "session" && lastSession.model ? { model: lastSession.model, effort: lastSession.effort ?? null } : null;
-  }, [run?.session, lastSession]);
-
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => { setSettingsOpen(false); }, [commodoreId]);
-  // 답 단추는 기존 사령관 메시지 API로 보내고, 초안 단추는 입력창에만 채운다. 읽기 전용이면 둘 다 주지 않는다.
-  const sendOpenUI = useCallback((text: string) => { void messageCommodore(commodoreId, text).catch(() => {}); }, [commodoreId]);
-  const draftOpenUI = useCallback((text: string) => { fillCommodoreComposerDraft(commodoreId, text); }, [commodoreId]);
-  // 사령관의 지금 상태는 빈 입력의 자리표가 말한다. 읽기 전용이면 입력 대신 돌아가기가 선다.
-  // 결정 대기함 — 한 줄 바와 펼친 내용이 대화 독 안에 선다(`decision`). 읽기 전용에는 없다.
-  const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, onEnded: fail });
-  const dock = readOnly ? null : decision;
-  const renderComposer = (trailing?: ReactNode) => (
-    <footer ref={dockRef} className="objectives-commodore-foot">
-      {failure ? <p className="objectives-commodore-failure" role="alert">{failure}</p> : null}
-      {readOnly
-        ? <button type="button" className="objectives-commodore-conversation-back" onClick={onBack}>{t("commodore.conversation.back")}</button>
-        : <CommodoreComposer t={t} theaterId={commodoreId} active={view?.boardReady === true && view.enabled} running={run?.phase === "turn"} placeholder={[...meta.map((part) => part.text), routine].filter(Boolean).join(" · ")} trailing={trailing} onFail={fail} onClear={() => setFailure(null)} cliGate cliFailure={commodoreCliFailure(entries)} />}
-    </footer>
-  );
-  const topSettings = !readOnly && view ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={() => setFailure(null)} onOpenChange={setSettingsOpen} /> : null;
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
   const [mapFailure, setMapFailure] = useState<string | null>(null);
   useEffect(() => { setMapFailure(null); }, [commodoreId]);
   const failMap = useCallback((error: unknown) => setMapFailure(actionFailureWord(t, error)), [t]);
   const clearMapFailure = useCallback(() => setMapFailure(null), []);
+
+  const { view } = useCommodore(commodoreId);
+  const topSettings = !readOnly && view ? (
+    <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} />
+  ) : null;
+  const mapScreen = mapMode === "map" && view ? (
+    <CommodoreMapScreen
+      t={t}
+      commodoreId={commodoreId}
+      state={view.state}
+      facts={mapPanelFacts(view.run, view.defaults.model)}
+      floatingPanel
+      onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
+      onPanelClear={clearMapFailure}
+      editors={() => ({
+        description: <CommodoreDescription key={commodoreId} t={t} commodoreId={commodoreId} description={view.state.description} {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})} onFail={failMap} onClear={clearMapFailure} />,
+      })}
+      failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
+      onExit={() => setCommodoreMapMode(commodoreId, "chat")}
+    />
+  ) : null;
+
   return (
-    <div className="objectives-commodore-conversation" data-map-with-rail={mapMode === "map" && !readOnly ? "" : undefined} data-settings-open={settingsOpen ? "true" : undefined}>
-      {/* 맨 위 줄은 가운데 칸의 투명 오버레이다(머리 pill 과 그 옆 기록 비우기 단추가 떠 있다 — descriptor 의 actions) — 대화는 그
-          밑으로 흘러 올라간다. */}
-      {/* CLI 원인 실패는 「오류 · …」 대신 원인·해결 카드가 받는다. C1 상태 줄과 같은 문구를 쓴다. */}
-      {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
-        <div className="objectives-commodore-retry">
-          <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
-          <button type="button" className="objectives-commodore-text-button" onClick={() => { setFailure(null); void retryCommodore(commodoreId).catch(fail); }}>{t("commodore.drawer.retryNow")}</button>
-          <button type="button" className="objectives-commodore-text-button" onClick={() => { setFailure(null); void retryCommodoreNewSession(commodoreId).catch(fail); }}>{t("commodore.drawer.retryNewSession")}</button>
-          {/* 대기 중인 실패 메시지가 있을 때만 — 대화를 지우지 않고 그 말만 빼고 이어 간다. */}
-          {run.failedMessage ? <button type="button" className="objectives-commodore-text-button" onClick={() => { setFailure(null); void skipCommodoreFailed(commodoreId).catch(fail); }}>{t("commodore.drawer.skipFailed")}</button> : null}
-        </div>
-      ) : null}
-      {mapMode === "map" && view ? (
-        <CommodoreMapScreen
-          t={t}
-          commodoreId={commodoreId}
-          state={view.state}
-          facts={mapPanelFacts(view.run, view.defaults.model)}
-          floatingPanel
-          onQuickEdit={(target) => { clearMapFailure(); requestCommodoreMapEdit(commodoreId, target); }}
-          onPanelClear={clearMapFailure}
-          editors={() => ({
-            description: <CommodoreDescription key={commodoreId} t={t} commodoreId={commodoreId} description={view.state.description} {...(editRequest?.target === "desc" ? { autoEditKey: editRequest.nonce } : {})} onFail={failMap} onClear={clearMapFailure} />,
-          })}
-          failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
-          onExit={() => setCommodoreMapMode(commodoreId, "chat")}
-        />
-      ) : null}
-      {mapMode === "chat" ? (
-        <>{peerLedger ? <div className="objectives-commodore-ledger" data-commodore-ledger=""><CommodorePeerLedger speaker={peerLedger} language={language} onBack={() => setPeerLedger(null)} /></div> : ledgerOpen && Ledger ? (
-        // 그룹 대화가 지휘관 원장을 여는 그 틀·본문·바닥 줄(호스트 `ctx.chat.Ledger`)이다. 이 상자는 머리 pill 오버레이 밑자리만 진다.
-        <div className="objectives-commodore-ledger" data-commodore-ledger="">
-          <Ledger
-            speaker={speaker}
-            commodoreId={commodoreId}
-            language={language}
-            onBack={() => setCommodoreLedger(commodoreId, false)}
-            entries={ledgerEntries}
-            reveal={ledgerReveal}
-            older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-            references={references} openUIOpen={openUIOpen}
-            coordinates={ledgerCoordinates}
-            openui
-          />
-        </div>
-      ) : (
-      <div className="objectives-commodore-conversation-log">
-        {Conversation ? (
-          <Conversation
-            entries={items}
-            participants={participants}
-            speakerMarks={false}
-            working={working}
-            language={language}
-            commodoreId={commodoreId}
-            speakerSection={speakerSection}
-            commodoreActivity={activity}
-            loading={!transcriptLoaded}
-            empty={t("commodore.log.empty")}
-            older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-            reveal={revealEntry}
-            openBoardAction={openBoardAction}
-            boardActionFlow
-            openLedger={openLedger}
-            references={references} openUIOpen={openUIOpen}
-            cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}
-            decision={dock}
-            composer={readOnly ? renderComposer(null) : ({ trailing }) => renderComposer(trailing)}
-            composerTopEnd={topSettings}
-            composerTopEntries={!readOnly}
-            {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
-          />
-        ) : renderComposer(null)}
-      </div>
-      )}</>
-      ) : null}
-      {/* 사령관이 컴퓨터를 쓰는 동안의 화면공유 미리보기 — 목표 대화와 같은 카드이고, 조작자 칩은 그룹 대화의 것을 그대로 쓴다. 영상은 로컬 Desktop 셸만 가진다. */}
-      {mapMode === "chat" ? (
-        <ComputerScreenShare
-          commodoreId={commodoreId}
-          className="is-commodore"
-          actor={() => <span className="group-share-actor"><span className="group-share-actor-dot" aria-hidden="true" /><SpeakerMark speaker={speaker} size="sm" />{getGroupT(language)("group.share.actor", { name: speaker.name })}</span>}
-        />
-      ) : null}
-    </div>
+    <CommodoreChatPane
+      commodoreId={commodoreId}
+      language={language}
+      readOnly={readOnly}
+      onBack={onBack}
+      reveal={reveal}
+      onConsumeReveal={consumeCommodoreReveal}
+      openBoardAction={openBoardAction}
+      openUIOpen={openUIOpen}
+      composerTopEnd={topSettings}
+      composerTopEntries={!readOnly}
+      ledgerOpen={ledgerOpen}
+      onLedgerOpenChange={setLedgerOpen}
+      failure={failure}
+      onFailureChange={setFailure}
+      alternateBody={mapScreen}
+      dataSettingsOpen={settingsOpen}
+      renderFrame={(conversationNode, paneState) => (
+        <>
+          {conversationNode}
+          {/* 사령관이 컴퓨터를 쓰는 동안의 화면공유 미리보기 — 목표 대화와 같은 카드이고, 조작자 칩은 그룹 대화의 것을 그대로 쓴다. 영상은 로컬 Desktop 셸만 가진다. */}
+          {mapMode === "chat" ? (
+            <ComputerScreenShare
+              commodoreId={commodoreId}
+              className="is-commodore"
+              actor={() => <span className="group-share-actor"><span className="group-share-actor-dot" aria-hidden="true" /><SpeakerMark speaker={paneState.speaker} size="sm" />{getGroupT(language)("group.share.actor", { name: paneState.speaker.name })}</span>}
+            />
+          ) : null}
+        </>
+      )}
+    />
   );
 }
 

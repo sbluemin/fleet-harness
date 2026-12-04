@@ -32,6 +32,25 @@ export function TheWorldGlyph({ size, strokeWidth = 1.4 }: { readonly size?: num
   );
 }
 
+function DesktopCompanionGlyph() {
+  return (
+    <svg
+      width={12}
+      height={12}
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="1.6" y="2.3" width="10.8" height="7.4" rx="1.6" />
+      <path d="M5 12h4M7 9.7V12" />
+    </svg>
+  );
+}
+
 function readWorldOpen(): boolean {
   return getWorldStoreSnapshot().lifecycle !== "closed";
 }
@@ -117,6 +136,16 @@ function PortalDockEntryContent({
 }) {
   const hasAttention = useHasWorldAttention(deps);
   const worldOpen = useSyncExternalStore(subscribeWorldStore, readWorldOpen, readWorldOpen);
+  const companionPort = deps.desktopCompanion ?? null;
+  const subscribeCompanion = useCallback(
+    (listener: () => void) => (companionPort ? companionPort.subscribeEnabled(listener) : () => undefined),
+    [companionPort],
+  );
+  const readCompanionEnabled = useCallback(
+    () => (companionPort ? companionPort.isEnabled() : false),
+    [companionPort],
+  );
+  const companionEnabled = useSyncExternalStore(subscribeCompanion, readCompanionEnabled, readCompanionEnabled);
   const t = getPortalT(locale ?? deps.commodore.language());
 
   const handleToggle = () => {
@@ -150,7 +179,7 @@ function PortalDockEntryContent({
     );
   }
 
-  return (
+  const portalButton = (
     <button
       type="button"
       className={`the-world-portal-btn${worldOpen ? " is-active" : ""}`}
@@ -165,5 +194,26 @@ function PortalDockEntryContent({
       <span className="the-world-portal-label">{t("portal.label")}</span>
       {hasAttention ? <span className="the-world-portal-attention" aria-hidden="true" /> : null}
     </button>
+  );
+
+  if (!companionEnabled || !companionPort) {
+    return portalButton;
+  }
+
+  return (
+    <div className="the-world-portal-line">
+      {portalButton}
+      <button
+        type="button"
+        className="the-world-companion-chip"
+        data-companion-entry-chip=""
+        title={t("portal.companionTitle")}
+        aria-label={t("portal.companionAria")}
+        onClick={() => companionPort.enter()}
+      >
+        <DesktopCompanionGlyph />
+        <span className="the-world-companion-chip-label">{t("portal.companionLabel")}</span>
+      </button>
+    </div>
   );
 }

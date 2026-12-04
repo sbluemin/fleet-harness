@@ -3,16 +3,12 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
-  type ReactNode,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
 import { setPopupLayerFallbackWarning } from "@fleet-console/ui/popup-layer";
-import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 import "../styles/theme.css";
@@ -22,51 +18,29 @@ import "../../../../features/commodore/client/commodore.css";
 import "./companion-chat.css";
 
 import type { DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
-import { installCommodoreBoard, useObjectiveTheater } from "../../../../features/commodore/client/board.js";
-import { CommodoreAvatar, useCommodoreMongleActivity } from "../../../../features/commodore/client/commodore-avatar.js";
-import {
-  actionFailureWord,
-  commodoreChatEntries,
-  commodoreCliFailure,
-  commodoreConsultationCutoff,
-  commodoreConversationEntries,
-  commodoreConversationLiveEntries,
-  errorWord,
-} from "../../../../features/commodore/client/commodore-chat.js";
-import { CommodoreCliFailureCard } from "../../../../features/commodore/client/commodore-cli-status.js";
+import { installCommodoreBoard } from "../../../../features/commodore/client/board.js";
+import { CommodoreAvatar } from "../../../../features/commodore/client/commodore-avatar.js";
+import { errorWord } from "../../../../features/commodore/client/commodore-chat.js";
+import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
 import { focusCommodoreComposer } from "../../../../features/commodore/client/commodore-composer-bridge.js";
-import { commodoreMongleState, commodoreSummary } from "../../../../features/commodore/client/commodore-header.js";
-import { CommodoreComposer, fillCommodoreComposerDraft } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { installCommodoreList, readCommodoreList, refreshCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { CommodorePeerLedger, commodoreParticipants } from "../../../../features/commodore/client/commodore-peer-ledger.js";
-import { useCommodoreDecisionDock } from "../../../../features/commodore/client/commodore-person-inbox.js";
-import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "../../../../features/commodore/client/commodore-reference-input.js";
 import {
   installCommodoreState,
   loadCommodore,
   loadTranscript,
-  messageCommodore,
   noteCommodoreLanguage,
   readCommodore,
-  retryCommodore,
-  retryCommodoreNewSession,
-  skipCommodoreFailed,
   transcriptNeeded,
   useCommodore,
-  useCommodoreName,
 } from "../../../../features/commodore/client/commodore-state.js";
 import type { CommodoreClientDeps } from "../../../../features/commodore/client/deps.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
-import { useCommodoreSpeakerSection } from "../../../../features/commodore/client/sidebar-sections.js";
 import {
   AgentChatTranscript,
   AgentConversation,
   AgentDecisionCard,
   AgentLedger,
 } from "../../../../features/execution/client/agent/index.js";
-import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
-import type { ConversationParticipant, ConversationSpeaker } from "../../../../features/execution/shared/conversation/types.js";
-import { useConversationDockHeight } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import {
   closeConversationSurface,
   getConversationSurface,
@@ -474,34 +448,9 @@ function CompanionCommodoreConversation({
 }) {
   const t = getCommodoreT(locale);
   const strings = companionStrings(locale);
-  noteCommodoreLanguage(locale);
-
-  const { view, entries, live, hasMore, transcriptLoaded, transcriptError, clearedAt } = useCommodore(commodoreId);
-  const board = useObjectiveTheater(commodoreId);
-  const resolvedName = useCommodoreName(commodoreId, t);
-  const hasAuthoritativeName = Boolean(
-    view?.state.alias
-    || readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias,
-  );
-  const title = hasAuthoritativeName ? resolvedName : (displayLabel ?? resolvedName);
-
-  const [failure, setFailure] = useState<string | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [ledgerOpen, setLedgerOpen] = useState(false);
-  const [peerLedger, setPeerLedger] = useState<ConversationSpeaker | null>(null);
-
-  useEffect(() => {
-    setFailure(null);
-    setLedgerOpen(false);
-    setPeerLedger(null);
-  }, [commodoreId]);
-
-  const activeFailure = failure ?? (transcriptError ? actionFailureWord(t, new Error(transcriptError)) : null);
-  const fail = useCallback((error: unknown) => {
-    setFailure(actionFailureWord(t, error));
-  }, [t]);
-
+  const { view } = useCommodore(commodoreId);
   const hasView = view !== null;
+
   useEffect(() => {
     if (serverStatus !== "open" && serverStatus !== "reconnecting") return;
     void loadCommodore(commodoreId, !hasView);
@@ -545,240 +494,81 @@ function CompanionCommodoreConversation({
     return () => window.removeEventListener("focus", onWindowFocus);
   }, [commodoreId, containerRef]);
 
-  const run = view?.run;
-  const turning = run?.phase === "turn";
-  const { meta, routine } = commodoreSummary(t, view, board.objectives);
-  const speakerSection = useCommodoreSpeakerSection(commodoreId);
-  const index = useCommodoreObjectiveIndex(commodoreId);
-  const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
-  const confirmed = useMemo(
-    () => commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, title, consultationCutoff),
-    [t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, title, consultationCutoff],
-  );
-  const items = useMemo(
-    () => commodoreConversationLiveEntries(t, entries, live, confirmed, title, commodoreId),
-    [t, entries, live, confirmed, title, commodoreId],
-  );
-  const speaker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name: title, commodoreId }), [title, commodoreId]);
-  const participants = useMemo<readonly ConversationParticipant[]>(
-    () => commodoreParticipants(speaker, turning, confirmed),
-    [speaker, turning, confirmed],
-  );
-  const working = useMemo<readonly ConversationSpeaker[]>(() => (turning ? [speaker] : []), [speaker, turning]);
-  const activity = useCommodoreMongleActivity(turning ? commodoreId : null);
-  const references = useCommodoreReferenceHost(t, commodoreId);
-  const dockRef = useRef<HTMLElement | null>(null);
-  useConversationDockHeight(dockRef);
-
-  const readOlder = useCallback(() => {
-    if (loadingOlder) return;
-    setLoadingOlder(true);
-    void loadTranscript(commodoreId, { older: true }).finally(() => setLoadingOlder(false));
-  }, [commodoreId, loadingOlder]);
-
-  const hasTurn = turning || entries.some(
-    (entry) => entry.kind === "wake" || entry.kind === "text" || entry.kind === "tool" || entry.kind === "result" || entry.kind === "ask",
-  );
-  const openLedger = useMemo<AgentConversationProps["openLedger"]>(
-    () => (hasTurn || participants.length > 1
-      ? (target) => {
-        if (target.commodoreId && target.commodoreId !== commodoreId) {
-          setPeerLedger(target);
-          return;
-        }
-        setLedgerOpen(true);
-      }
-      : null),
-    [hasTurn, participants.length, commodoreId],
-  );
-  const ledgerEntries = useMemo(
-    () => (ledgerOpen ? commodoreChatEntries(t, commodoreId, entries, live, view?.state.asks, index) : []),
-    [ledgerOpen, t, commodoreId, entries, live, view?.state.asks, index],
-  );
-  const lastSession = useMemo(
-    () => entries.findLast((entry) => entry.kind === "session" && entry.model !== undefined),
-    [entries],
-  );
-  const ledgerCoordinates = useMemo(() => {
-    const liveSession = run?.session;
-    if (liveSession) return { model: liveSession.model, effort: liveSession.effort ?? null };
-    return lastSession?.kind === "session" && lastSession.model
-      ? { model: lastSession.model, effort: lastSession.effort ?? null }
-      : null;
-  }, [run?.session, lastSession]);
-
-  const sendOpenUI = useCallback((text: string) => {
-    void messageCommodore(commodoreId, text).catch(() => undefined);
-  }, [commodoreId]);
-  const draftOpenUI = useCallback((text: string) => {
-    fillCommodoreComposerDraft(commodoreId, text);
-  }, [commodoreId]);
-
-  const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language: locale, onEnded: fail });
-  const mongleState = commodoreMongleState(view, board.objectives, decision !== null);
-
-  let statusText: string = strings.statusReady;
-  let statusTone: "idle" | "live" | "warn" | "error" = "idle";
-  if (connection === "connecting" || serverStatus === "connecting") {
-    statusText = strings.statusConnecting;
-  } else if (connection === "offline" || serverStatus === "closed") {
-    statusText = strings.statusOffline;
-    statusTone = "warn";
-  } else if (turning) {
-    statusText = strings.statusWorking;
-    statusTone = "live";
-  } else if (run?.phase === "error") {
-    statusText = run.reason ? errorWord(t, run.reason) : t("commodore.meta.error");
-    statusTone = "error";
-  } else if (run?.phase === "retrying") {
-    statusText = run.reason ? errorWord(t, run.reason) : t("commodore.meta.error");
-    statusTone = "warn";
-  }
-
-  const composerPlaceholder = [...meta.map((part) => part.text), routine].filter(Boolean).join(" · ");
-  const renderComposer = (trailing?: ReactNode) => (
-    <footer ref={dockRef} className="objectives-commodore-foot">
-      {activeFailure ? <p className="objectives-commodore-failure" role="alert">{activeFailure}</p> : null}
-      <CommodoreComposer
-        t={t}
-        theaterId={commodoreId}
-        active={view?.boardReady === true && view.enabled}
-        running={turning}
-        {...(composerPlaceholder ? { placeholder: composerPlaceholder } : {})}
-        trailing={trailing}
-        onFail={fail}
-        onClear={() => setFailure(null)}
-        cliGate
-        cliFailure={commodoreCliFailure(entries)}
-      />
-    </footer>
-  );
-
   return (
-    <>
-      <header className="companion-chat-head">
-        <div className="companion-chat-identity">
-          <CommodoreAvatar
-            commodoreId={commodoreId}
-            state={mongleState}
-            size={24}
-            label={title}
-            decorative
-            figure
-          />
-          <div className="companion-chat-titles">
-            <h1 className="companion-chat-name" data-companion-chat-title="">{title}</h1>
-            <p className="companion-chat-status" data-tone={statusTone}>{statusText}</p>
-          </div>
-        </div>
-        <div className="companion-chat-actions">
-          {onOpenMainWindow ? (
-            <button
-              type="button"
-              className="companion-chat-head-btn"
-              data-companion-chat-open-main="true"
-              onClick={() => onOpenMainWindow(commodoreId)}
-            >
-              {strings.openConsoleLabel}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="companion-chat-head-btn is-close"
-            data-companion-chat-close="true"
-            aria-label={strings.closeLabel}
-            title={strings.closeLabel}
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
-      </header>
-      <div className="companion-chat-body">
-        <div className="objectives-commodore-conversation">
-          {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
-            <div className="objectives-commodore-retry">
-              <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>
-              <button
-                type="button"
-                className="objectives-commodore-text-button"
-                onClick={() => {
-                  setFailure(null);
-                  void retryCommodore(commodoreId).catch(fail);
-                }}
-              >
-                {t("commodore.drawer.retryNow")}
-              </button>
-              <button
-                type="button"
-                className="objectives-commodore-text-button"
-                onClick={() => {
-                  setFailure(null);
-                  void retryCommodoreNewSession(commodoreId).catch(fail);
-                }}
-              >
-                {t("commodore.drawer.retryNewSession")}
-              </button>
-              {run.failedMessage ? (
+    <CommodoreChatPane
+      commodoreId={commodoreId}
+      language={locale}
+      displayLabel={displayLabel}
+      autoLoad={false}
+      Conversation={AgentConversation}
+      Ledger={AgentLedger}
+      renderFrame={(conversationNode, paneState) => {
+        const run = paneState.view?.run;
+        let statusText: string = strings.statusReady;
+        let statusTone: "idle" | "live" | "warn" | "error" = "idle";
+        if (connection === "connecting" || serverStatus === "connecting") {
+          statusText = strings.statusConnecting;
+        } else if (connection === "offline" || serverStatus === "closed") {
+          statusText = strings.statusOffline;
+          statusTone = "warn";
+        } else if (paneState.turning) {
+          statusText = strings.statusWorking;
+          statusTone = "live";
+        } else if (run?.phase === "error") {
+          statusText = run.reason ? errorWord(t, run.reason) : t("commodore.meta.error");
+          statusTone = "error";
+        } else if (run?.phase === "retrying") {
+          statusText = run.reason ? errorWord(t, run.reason) : t("commodore.meta.error");
+          statusTone = "warn";
+        }
+
+        return (
+          <>
+            <header className="companion-chat-head">
+              <div className="companion-chat-identity">
+                <CommodoreAvatar
+                  commodoreId={commodoreId}
+                  state={paneState.mongleState}
+                  size={24}
+                  label={paneState.title}
+                  decorative
+                  figure
+                />
+                <div className="companion-chat-titles">
+                  <h1 className="companion-chat-name" data-companion-chat-title="">{paneState.title}</h1>
+                  <p className="companion-chat-status" data-tone={statusTone}>{statusText}</p>
+                </div>
+              </div>
+              <div className="companion-chat-actions">
+                {onOpenMainWindow ? (
+                  <button
+                    type="button"
+                    className="companion-chat-head-btn"
+                    data-companion-chat-open-main="true"
+                    onClick={() => onOpenMainWindow(commodoreId)}
+                  >
+                    {strings.openConsoleLabel}
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className="objectives-commodore-text-button"
-                  onClick={() => {
-                    setFailure(null);
-                    void skipCommodoreFailed(commodoreId).catch(fail);
-                  }}
+                  className="companion-chat-head-btn is-close"
+                  data-companion-chat-close="true"
+                  aria-label={strings.closeLabel}
+                  title={strings.closeLabel}
+                  onClick={onClose}
                 >
-                  {t("commodore.drawer.skipFailed")}
+                  ×
                 </button>
-              ) : null}
+              </div>
+            </header>
+            <div className="companion-chat-body">
+              {conversationNode}
             </div>
-          ) : null}
-          {peerLedger ? (
-            <div className="objectives-commodore-ledger" data-commodore-ledger="">
-              <CommodorePeerLedger speaker={peerLedger} language={locale} onBack={() => setPeerLedger(null)} />
-            </div>
-          ) : ledgerOpen ? (
-            <div className="objectives-commodore-ledger" data-commodore-ledger="">
-              <AgentLedger
-                speaker={speaker}
-                commodoreId={commodoreId}
-                language={locale}
-                onBack={() => setLedgerOpen(false)}
-                entries={ledgerEntries}
-                older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-                references={references}
-                coordinates={ledgerCoordinates}
-                openui
-              />
-            </div>
-          ) : (
-            <div className="objectives-commodore-conversation-log">
-              <AgentConversation
-                entries={items}
-                participants={participants}
-                speakerMarks={false}
-                working={working}
-                language={locale}
-                commodoreId={commodoreId}
-                speakerSection={speakerSection}
-                commodoreActivity={activity}
-                loading={!transcriptLoaded}
-                empty={t("commodore.log.empty")}
-                older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-                boardActionFlow
-                openLedger={openLedger}
-                references={references}
-                cards={<CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}
-                decision={decision}
-                composer={({ trailing }) => renderComposer(trailing)}
-                onOpenUISend={sendOpenUI}
-                onOpenUIDraft={draftOpenUI}
-              />
-            </div>
-          )}
-        </div>
-      </div>
-    </>
+          </>
+        );
+      }}
+    />
   );
 }
 

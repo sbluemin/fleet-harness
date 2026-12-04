@@ -12,6 +12,9 @@ export type TheWorldPortalKey =
   | "portal.aria"
   | "portal.exitTitle"
   | "portal.exitAria"
+  | "portal.companionLabel"
+  | "portal.companionTitle"
+  | "portal.companionAria"
   | "stage.loadingTitle"
   | "stage.loadingSub"
   | "stage.returnConsole"
@@ -25,6 +28,9 @@ const EN: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.aria": "Enter The World",
   "portal.exitTitle": "Return to Console (⌘⇧W)",
   "portal.exitAria": "Return from The World to Fleet Console",
+  "portal.companionLabel": "Companion",
+  "portal.companionTitle": "Enter Desktop Companion (moves Fleet Desktop to tray)",
+  "portal.companionAria": "Enter Desktop Companion",
   "stage.loadingTitle": "Preparing Starlight Meadow",
   "stage.loadingSub": "Loading 3D villages and gathering Commodores…",
   "stage.returnConsole": "Return to Console",
@@ -39,6 +45,9 @@ const KO: Readonly<Record<TheWorldPortalKey, string>> = {
   "portal.aria": "더 월드로 들어가기",
   "portal.exitTitle": "콘솔로 돌아가기 (⌘⇧W)",
   "portal.exitAria": "더 월드에서 플릿 콘솔로 돌아가기",
+  "portal.companionLabel": "컴패니언",
+  "portal.companionTitle": "데스크톱 컴패니언 진입 (메인 창은 트레이로 이동)",
+  "portal.companionAria": "데스크톱 컴패니언 진입",
   "stage.loadingTitle": "별빛 초원을 준비하고 있어요",
   "stage.loadingSub": "3D 마을과 사령관들을 불러오는 중입니다…",
   "stage.returnConsole": "콘솔로 돌아가기",

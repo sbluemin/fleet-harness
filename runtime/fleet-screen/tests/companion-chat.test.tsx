@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  CommodoreAsk,
   CommodoreEvent,
   CommodoreStateView,
   CommodoreTranscriptEntry,
@@ -18,6 +20,9 @@ import {
 } from "../core/client/src/runtime/fake-slots.js";
 import { hasScreenStorage } from "../core/client/src/runtime/screen-runtime.js";
 import { fillCommodoreComposerDraft } from "../features/commodore/client/commodore-inbox-section.js";
+import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";
+import { PortalDockEntry } from "../features/the-world/client/surfaces/portal-dock-entry.js";
+import { exitTheWorld, getWorldStoreSnapshot } from "../features/the-world/client/world-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,7 +38,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function makeCommodoreView(commodoreId: string, alias: string, theaterId: string): CommodoreStateView {
+function makeCommodoreView(
+  commodoreId: string,
+  alias: string,
+  theaterId: string,
+  asks: CommodoreAsk[] = [],
+): CommodoreStateView {
   return {
     boardReady: true,
     commodoreId,
@@ -41,7 +51,7 @@ function makeCommodoreView(commodoreId: string, alias: string, theaterId: string
     state: {
       alias,
       description: { text: "", rev: 0, updatedAt: 0 },
-      asks: [],
+      asks,
     },
     enabled: true,
     defaults: { model: "opus[1m]", effort: "high" },
@@ -50,7 +60,7 @@ function makeCommodoreView(commodoreId: string, alias: string, theaterId: string
       phase: "idle",
       totals: { session: 1, costUsd: 0, actions: 0 },
     },
-    asks: { open: 0, objectives: {} },
+    asks: { open: asks.filter((ask) => !ask.settled).length, objectives: {} },
   };
 }
 
@@ -61,13 +71,13 @@ interface CompanionFixture {
   emitCommodoreEvent(event: CommodoreEvent): void;
 }
 
-function createCompanionFixture(): CompanionFixture {
+function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[] }): CompanionFixture {
   const sentMessages: Array<{ readonly commodoreId: string; readonly text: string }> = [];
   const requestedPaths: Array<{ readonly method: string; readonly path: string }> = [];
   let nextSeq = 10;
 
   const views: Record<string, CommodoreStateView> = {
-    [COMMODORE_A]: makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A),
+    [COMMODORE_A]: makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A, options?.asksA ?? []),
     [COMMODORE_B]: makeCommodoreView(COMMODORE_B, "Beta Commodore", THEATER_B),
   };
   const transcripts: Record<string, CommodoreTranscriptEntry[]> = {
@@ -460,5 +470,163 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(40);
     expect(root.querySelector("[data-companion-chat-root]")?.getAttribute("data-open")).toBe("false");
     expect(root.contains(document.activeElement)).toBe(false);
+  });
+
+  it("renders pending commodore decision state via shared CommodoreChatPane and isolates it across commodore switches", async () => {
+    const fixture = createCompanionFixture({
+      asksA: [
+        {
+          id: "ask-alpha-1",
+          at: 1_700_000_005_000,
+          reason: "Confirm popup width",
+          objectiveId: null,
+          questions: [
+            {
+              id: "q1",
+              text: "Approve 460 DIP companion popup?",
+              options: [{ id: "yes", label: "Approve" }],
+              multiSelect: false,
+            },
+          ],
+        },
+      ],
+    });
+    const { slots } = createFakeScreenSlots({
+      connections: [fixture.connection],
+      home: fixture.connection,
+      preferred: "home",
+      layout: "wide",
+    });
+
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A },
+        initialLocale: "en",
+        onClose: () => undefined,
+      });
+    });
+    await flushUi(80);
+    expect(root.textContent).toContain("Approve 460 DIP companion popup?");
+
+    act(() => {
+      handle?.setTarget({ open: true, commodoreId: COMMODORE_B });
+    });
+    await flushUi(80);
+    expect(root.textContent).not.toContain("Approve 460 DIP companion popup?");
+    expect(root.textContent).toContain("Beta standing by.");
+  });
+});
+
+describe("PortalDockEntry Desktop Companion hover entry chip", () => {
+  let host: HTMLDivElement;
+  let reactRoot: Root | null = null;
+
+  beforeEach(() => {
+    exitTheWorld({ reducedMotion: true });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (reactRoot) {
+      const closing = reactRoot;
+      reactRoot = null;
+      act(() => {
+        closing.unmount();
+      });
+    }
+    exitTheWorld({ reducedMotion: true });
+    host.remove();
+  });
+
+  function createPortalDeps(companion?: TheWorldCoreDeps["desktopCompanion"]): TheWorldCoreDeps {
+    return {
+      isEnabled: () => true,
+      subscribeEnabled: () => () => undefined,
+      commodore: {
+        language: () => "ko",
+        read: () => ({ view: null, asks: [], active: false, turning: false }),
+        subscribe: () => () => undefined,
+        load: async () => undefined,
+        open: () => undefined,
+      } as unknown as TheWorldCoreDeps["commodore"],
+      readCommodores: () => [],
+      subscribeCommodores: () => () => undefined,
+      clusters: {
+        get: () => [],
+        subscribe: () => () => undefined,
+      },
+      readObjectiveRecords: () => [],
+      subscribeObjectiveRecords: () => () => undefined,
+      getViewedCommodoreId: () => null,
+      getActiveObjectiveId: () => null,
+      isMobileLayout: () => false,
+      isReducedMotion: () => true,
+      isLowerUnfocusedFrameRate: () => false,
+      getAvatarFuzz: () => 1,
+      openCommodoreInConsole: () => undefined,
+      openObjectiveInConsole: () => undefined,
+      sendMessageToCommodore: async () => ({ ok: true }),
+      sendMessageToObjective: async () => ({ ok: true }),
+      desktopCompanion: companion,
+    };
+  }
+
+  it("hides the chip while companion is disabled, reveals sibling chip on enable without entering, and keeps The World click independent", () => {
+    let companionEnabled = false;
+    const listeners = new Set<() => void>();
+    const enter = vi.fn();
+    const deps = createPortalDeps({
+      isEnabled: () => companionEnabled,
+      subscribeEnabled: (listener) => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      enter,
+    });
+
+    reactRoot = createRoot(host);
+    act(() => {
+      reactRoot?.render(<PortalDockEntry deps={deps} locale="ko" />);
+    });
+
+    // Disabled -> single The World button, no companion chip.
+    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+    expect(enter).not.toHaveBeenCalled();
+
+    // Enabling Desktop Companion only allows entry; it must NOT call enter() automatically.
+    act(() => {
+      companionEnabled = true;
+      for (const listener of listeners) listener();
+    });
+    const portalBtn = host.querySelector<HTMLButtonElement>(".the-world-portal-btn");
+    const chipBtn = host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]");
+    expect(portalBtn).not.toBeNull();
+    expect(chipBtn).not.toBeNull();
+    // Sibling buttons (never nested <button> inside <button>).
+    expect(portalBtn?.contains(chipBtn)).toBe(false);
+    expect(enter).not.toHaveBeenCalled();
+
+    // Clicking the chip invokes enter() without entering The World.
+    act(() => {
+      chipBtn?.click();
+    });
+    expect(enter).toHaveBeenCalledTimes(1);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
+
+    // Clicking The World button preserves original behavior without invoking enter().
+    act(() => {
+      portalBtn?.click();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).not.toBe("closed");
+    expect(enter).toHaveBeenCalledTimes(1);
+
+    // Compact sidebar omits the sibling chip.
+    act(() => {
+      reactRoot?.render(<PortalDockEntry deps={deps} compact locale="ko" />);
+    });
+    expect(host.querySelector(".the-world-portal-compact")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
   });
 });
