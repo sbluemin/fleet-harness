@@ -72,7 +72,7 @@ export function CommodoreTheaters({ commodoreId, phone = false }: { readonly com
             </div>
           ))}
           <button type="button" data-press="r1" className="objectives-cm-gr commodore-theaters-phone-add" disabled={busy} onClick={pickFolder}>
-            <span className="objectives-cm-intel-plus" aria-hidden="true"><PlusGlyph /></span>
+            <span className="objectives-cm-add-plus" aria-hidden="true"><PlusGlyph /></span>
             <span className="objectives-cm-gr-tx">{t("theaterInbox.theaters.add")}</span>
           </button>
         </div>

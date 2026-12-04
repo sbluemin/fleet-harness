@@ -17,22 +17,15 @@ import {
   MAX_ASK_REASON,
   MAX_COMMODORE_REFERENCES,
   MAX_DESCRIPTION,
-  MAX_INTEL_ITEMS,
-  MAX_INTEL_TEXT,
   MAX_KEPT_ASKS,
   MAX_ROUTINES,
   MAX_SCOPE_ITEMS,
-  MAX_SOURCE_LABEL,
-  MAX_SOURCE_LOCATOR,
-  MAX_SOURCES,
   MAX_TRANSCRIPT_DETAIL,
   MAX_TRANSCRIPT_PAGE,
   MAX_TRANSCRIPT_TEXT,
   type CommodoreAsk,
   type CommodoreDescription,
-  type CommodoreIntel,
   type CommodoreRoutine,
-  type CommodoreSource,
   type CommodoreState,
   type CommodoreTranscriptEntry,
   type RoutineInput,
@@ -52,25 +45,6 @@ export const routineInputSchema = z.object({ name: z.string().trim().min(1).max(
 export const commodoreRoutineSchema = routineInputSchema.extend({
   id: ids, enabled: z.boolean(), pausedBy: z.literal("person").optional(),
   createdAt: routineTimestamp, updatedAt: routineTimestamp, lastRunAt: routineTimestamp.optional(),
-}).strict();
-
-export const commodoreSourceSchema = z.object({
-  id: ids,
-  /** 사령관의 읽기 전용 도구가 아는 종류 — GitHub 이슈 목록 또는 URL 한 개. */
-  kind: z.enum(["github-issues", "url"]),
-  label: z.string().trim().min(1).max(MAX_SOURCE_LABEL),
-  /** 종류에 따라 `owner/repo` 또는 URL. 자격증명은 두지 않는다. */
-  locator: z.string().trim().min(1).max(MAX_SOURCE_LOCATOR),
-}).strict();
-
-export const commodoreIntelSchema = z.object({
-  id: ids,
-  at: z.number().int().nonnegative(),
-  /** 누가 넣었는가 — 사람이 추가하면 `person`, 사령관이 출처에서 읽어 오면 그 출처 id. */
-  source: z.string().min(1).max(128),
-  text: z.string().min(1).max(MAX_INTEL_TEXT),
-  /** 사람이 본문을 마지막으로 고친 시각 — 고친 적이 없으면 없다. id·출처·자리(`at`)는 고쳐도 그대로다. */
-  editedAt: z.number().int().nonnegative().optional(),
 }).strict();
 
 export const commodoreDescriptionSchema = z.object({
@@ -106,8 +80,6 @@ export const commodoreStateSchema = z.object({
   /** 사람이 지정한 사령관 이름. Theater 연결과는 독립된 UUID의 속성이다. */
   alias: z.string().refine((value) => normalizeCommodoreAlias(value) === value).optional(),
   description: commodoreDescriptionSchema,
-  intel: z.array(commodoreIntelSchema).max(MAX_INTEL_ITEMS),
-  sources: z.array(commodoreSourceSchema).max(MAX_SOURCES),
   /** Theater 별 모델·강도. 없으면 실험 기능 행의 기본 좌표. 다음 턴부터 적용된다. */
   model: modelId.optional(),
   effort: effort.optional(),
@@ -203,11 +175,9 @@ type DeepReadonly<T> = T extends readonly (infer U)[]
 const _commodoreSchemasMatchProtocol: readonly [
   AssertSame<z.output<typeof routineInputSchema>, RoutineInput>,
   AssertSame<z.output<typeof commodoreRoutineSchema>, CommodoreRoutine>,
-  AssertSame<z.output<typeof commodoreSourceSchema>, CommodoreSource>,
-  AssertSame<z.output<typeof commodoreIntelSchema>, CommodoreIntel>,
   AssertSame<z.output<typeof commodoreDescriptionSchema>, CommodoreDescription>,
   AssertSame<z.output<typeof commodoreAskSchema>, CommodoreAsk>,
   AssertSame<z.output<typeof commodoreStateSchema>, CommodoreState>,
   AssertSame<DeepReadonly<z.output<typeof commodoreTranscriptEntrySchema>>, CommodoreTranscriptEntry>,
-] = [true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true];
 void _commodoreSchemasMatchProtocol;

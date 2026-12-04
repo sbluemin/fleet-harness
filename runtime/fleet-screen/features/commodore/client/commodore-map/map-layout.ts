@@ -26,22 +26,20 @@ export interface MapLayout {
 export function mapNodeSize(kind: MapNodeKind): number {
   switch (kind) {
     case "core": return 1;
-    case "branch": case "intel-hub": return 0.55;
+    case "branch": return 0.55;
     case "description": return 0.5;
-    case "topic": case "source": case "objective": return 0.4;
-    case "intel-overflow": return 0.38;
-    case "intel": case "memory": return 0.3;
+    case "topic": case "objective": return 0.4;
+    case "memory": return 0.3;
   }
 }
 
-/** 시안 갈래 각도(도, 0° = +x, y는 아래가 +) — 시안 ANG 그대로 둔다. */
+/** 시안 갈래 각도(도, 0° = +x, y는 아래가 +) — 설명·기억 4갈래를 균등하게 둔다. */
 const MOCKUP_ANGLE: Record<MapBranchKey, number> = {
   description: -90,
-  theater: -30,
-  lessons: 30,
-  crew: 90,
-  person: 150,
-  intel: 210,
+  theater: -18,
+  lessons: 54,
+  crew: 126,
+  person: 198,
 };
 
 const DEG = Math.PI / 180;
@@ -54,10 +52,10 @@ const MOCKUP_UNIT = 280;
 function mockupMass(kind: MapNodeKind): number {
   switch (kind) {
     case "core": return 3;
-    case "description": case "intel-hub": case "branch": return 2;
+    case "description": case "branch": return 2;
     case "topic": return 1.2;
     case "objective": return 1.5;
-    case "memory": case "intel": case "intel-overflow": case "source": return 1;
+    case "memory": return 1;
   }
 }
 
@@ -67,18 +65,16 @@ const MOCKUP_SPRING: Record<string, SpringSpec> = {
   trunk: [104, 0.09],
   branch: [62, 0.07],
   twig: [36, 0.09],
-  intel: [46, 0.07],
   link: [150, 0.006],
   linkTarget: [120, 0.008],
 };
 
 function springOf(fromKind: MapNodeKind, toKind: MapNodeKind, edgeKind: string): SpringSpec {
   if (edgeKind === "link") return MOCKUP_SPRING.link!;
-  if (edgeKind === "objective" || edgeKind === "source") return MOCKUP_SPRING.linkTarget!;
+  if (edgeKind === "objective") return MOCKUP_SPRING.linkTarget!;
   if (fromKind === "core") return MOCKUP_SPRING.trunk!;
   if (toKind === "topic") return MOCKUP_SPRING.branch!;
-  if (toKind === "memory") return MOCKUP_SPRING.twig!;
-  return MOCKUP_SPRING.intel!;
+  return MOCKUP_SPRING.twig!;
 }
 
 /** 시안 앵커 [구역 각도, 반경, 당김] — 갈래마다 구역을 잡는다. */
@@ -87,12 +83,9 @@ function anchorOf(kind: MapNodeKind, branch: MapBranchKey | null): readonly [num
   switch (kind) {
     case "core": return null;
     case "description": return [angle("description"), 104, 0.08];
-    case "intel-hub": return [angle("intel"), 110, 0.08];
     case "branch": return branch === null ? null : [angle(branch), 112, 0.08];
     case "topic": return branch === null ? null : [angle(branch), 200, 0.01];
     case "memory": return branch === null ? null : [angle(branch), 290, 0.006];
-    case "intel": case "intel-overflow": return [angle("intel"), 190, 0.012];
-    case "source": return [angle("intel"), 190, 0.012];
     case "objective": return null;
   }
 }

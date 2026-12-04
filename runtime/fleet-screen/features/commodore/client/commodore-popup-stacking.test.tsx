@@ -427,7 +427,6 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
               state: {
                 commodoreId: "cmd-r1",
                 description: "",
-                intel: [],
                 asks: [],
                 routines: [{
                   id: "rtn-1",
@@ -614,7 +613,6 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
               state: {
                 commodoreId: "cmd-m1",
                 description: "",
-                intel: [],
                 asks: [],
                 routines: [],
               },

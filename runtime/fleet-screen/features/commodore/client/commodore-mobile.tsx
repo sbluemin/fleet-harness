@@ -1,6 +1,5 @@
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
 import { useMobileContextRailScope } from "../../workspace/client/conversation/context-rail/mobile.js";
-import { PlusGlyph } from "@fleet-console/ui/react";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import { openOwnedObjectiveOnPhone } from "./board.js";
@@ -43,7 +42,7 @@ import { useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.
 import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
 import { RoutingPoolGlyphStack, RoutingPoolHelpButton, RoutingPoolPanel, useRoutingPoolData } from "./commodore-routing-pool.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
-import { CommodoreComposer, CommodoreDescription, CommodoreSessionSettings, fillCommodoreComposerDraft, focusAtEnd, useCommodoreIntelAdd, type CommodorePendingMessage } from "./commodore-inbox-section.js";
+import { CommodoreComposer, CommodoreDescription, CommodoreSessionSettings, fillCommodoreComposerDraft, type CommodorePendingMessage } from "./commodore-inbox-section.js";
 import {
   commodoreComposerTopEntriesRenderer,
   commodoreConversationRenderer,
@@ -57,7 +56,6 @@ import {
   openCommodoreMobile,
   readCommodore,
   transcriptNeeded,
-  removeCommodoreIntel,
   retryCommodore,
   retryCommodoreNewSession,
   skipCommodoreFailed,
@@ -68,8 +66,6 @@ import {
   useCommodoreEnabled,
   useCommodoreExperimentKnown,
   useCommodoreRoster,
-  INTEL_EDIT_ATTRIBUTE,
-  useCommodoreIntelEdits,
   useCommodoreMemory,
   useCommodoreMobileTab,
   useCommodoreMobilePanelRequest,
@@ -702,7 +698,7 @@ function CommodoreMobileLog({ t, language, theaterId, view, entries, live, hasMo
   );
 }
 
-/* ── 정보 화면의 설명·정보(CM-2c) ─────────────────────────────────────── */
+/* ── 정보 화면의 설명(CM-2c) ──────────────────────────────────────────── */
 
 interface TabProps {
   readonly t: T;
@@ -714,78 +710,13 @@ interface TabProps {
   readonly onClear: () => void;
 }
 
-/** 정보 화면 머리 — 설명 입력과 그 아래 정보 목록. 기억 트리가 이 아래에 이어 선다. */
+/** 정보 화면 머리 — 설명 입력. 기억 트리가 이 아래에 이어 선다. */
 function CommodoreMobileDescription({ t, theaterId, view, online, failure, onFail, onClear }: TabProps) {
-  // 실패는 그 일을 한 섹션 곁에 남긴다.
-  const [failedAt, setFailedAt] = useState<"description" | "intel">("description");
-  const failIn = (part: "description" | "intel") => (error: unknown) => { setFailedAt(part); onFail(error); };
   return (
     <>
-      <CommodoreDescription key={theaterId} t={t} commodoreId={theaterId} description={view.state.description} phone online={online} onFail={failIn("description")} onClear={onClear} />
-      {failure && failedAt === "description" ? <p className="objectives-cm-note" role="alert">{failure}</p> : null}
-      <CommodoreMobileIntel t={t} theaterId={theaterId} view={view} online={online} failure={failedAt === "intel" ? failure : null} onFail={failIn("intel")} onClear={onClear} />
-    </>
-  );
-}
-
-/* ── 정보 화면의 정보 목록(CM-2d) ──────────────────────────────────────── */
-
-function CommodoreMobileIntel({ t, theaterId, view, online, failure, onFail, onClear }: TabProps) {
-  const { intel, sources } = view.state;
-  const adder = useCommodoreIntelAdd(theaterId, { phone: true, online, onFail, onClear });
-  const editing = useCommodoreIntelEdits(theaterId, intel, { onClear });
-  const sourceLabel = (source: string) => source === "person" ? t("commodore.intel.fromYou") : sources.find((candidate) => candidate.id === source)?.label ?? source;
-  const day = (at: number) => { const date = new Date(at); return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
-  return (
-    <section className="objectives-commodore-panel-section">
-      <h3 className="objectives-commodore-panel-title">{t("commodore.intel.label")}</h3>
-      {intel.length === 0 ? <p className="objectives-cm-secnote">{t("commodore.intel.empty")}</p> : null}
+      <CommodoreDescription key={theaterId} t={t} commodoreId={theaterId} description={view.state.description} phone online={online} onFail={onFail} onClear={onClear} />
       {failure ? <p className="objectives-cm-note" role="alert">{failure}</p> : null}
-      <div ref={editing.listRef} className="objectives-cm-grp">
-        {intel.map((item) => {
-          const edit = editing.edits[item.id];
-          // 출처와 「수정됨」 사이는 끊기지 않는 공백 — 표시가 줄 끝에서 홀로 떨어지지 않는다.
-          const meta = `${day(item.at)} · ${sourceLabel(item.source)}${item.editedAt !== undefined ? `\u00a0·\u00a0${t("commodore.intel.edited")}` : ""}`;
-          // 폰 자판의 Enter 는 줄바꿈이다 — 저장·취소는 단추로 한다.
-          if (edit) return (
-            <div key={item.id} className="objectives-cm-gr is-editing">
-              <textarea
-                ref={focusAtEnd}
-                className="objectives-cm-field objectives-cm-intel-field"
-                value={edit.draft}
-                maxLength={4_000}
-                readOnly={edit.saving}
-                aria-label={t("commodore.intel.editField")}
-                onChange={(event) => editing.change(item.id, event.target.value)}
-                onKeyDown={(event) => { if (event.key === "Escape" && !edit.saving) { event.preventDefault(); event.stopPropagation(); editing.cancel(item.id); } }}
-              />
-              {edit.error ? <p className="objectives-cm-note" role="alert">{t("commodore.failed", { code: errorWord(t, edit.error) })}</p> : null}
-              <div className="objectives-cm-crow">
-                <span className="objectives-cm-secnote is-grow objectives-cm-intel-meta">{meta}</span>
-                <button type="button" data-press="r3" className="objectives-cm-pill" disabled={edit.saving} onClick={() => editing.cancel(item.id)}>{t("commodore.intel.cancel")}</button>
-                <button type="button" data-press="r3" className="objectives-cm-pill is-inverse" disabled={edit.saving || !online || !edit.draft.trim() || edit.draft.trim() === item.text} onClick={() => editing.save(item.id)}>{t(edit.saving ? "commodore.intel.saving" : "commodore.intel.save")}</button>
-              </div>
-            </div>
-          );
-          return (
-            <div key={item.id} className="objectives-cm-gr">
-              <span className="objectives-cm-gr-tx objectives-cm-intel-tx" onClick={() => { if (online && !window.getSelection()?.toString()) editing.open(item.id); }}>{item.text}<small className="objectives-cm-intel-meta">{meta}</small></span>
-              {/* 단추 둘은 세로로 쌓아 본문 칸을 넓게 둔다. */}
-              <span className="objectives-cm-intel-actions">
-                <button type="button" data-press="r1" className="objectives-cm-tbtn" {...{ [INTEL_EDIT_ATTRIBUTE]: item.id }} aria-label={t("commodore.intel.editAria")} disabled={!online} onClick={() => editing.open(item.id)}>{t("commodore.intel.edit")}</button>
-                <button type="button" data-press="r1" className="objectives-cm-tbtn" aria-label={t("commodore.intel.removeAria")} disabled={!online} onClick={() => { onClear(); void removeCommodoreIntel(theaterId, item.id).catch(onFail); }}>{t("commodore.intel.remove")}</button>
-              </span>
-            </div>
-          );
-        })}
-        {/* 「+ 정보 추가」 — 목록 맨 아래 같은 묶음의 한 줄. 화면 키보드의 Enter 는 줄바꿈이라 글이 있으면 곁에 「추가」가 선다. */}
-        <div className="objectives-cm-gr objectives-cm-intel-add">
-          <span className="objectives-cm-intel-plus" aria-hidden="true"><PlusGlyph /></span>
-          <textarea {...adder.field} readOnly={adder.adding || !online} aria-label={t("commodore.intel.add")} placeholder={t("commodore.intel.add")} />
-          {adder.draft.trim() ? <button type="button" data-press="r1" className="objectives-cm-tbtn" disabled={adder.adding || !online} onClick={adder.add}>{t("commodore.intel.addShort")}</button> : null}
-        </div>
-      </div>
-    </section>
+    </>
   );
 }
 

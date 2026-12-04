@@ -11,8 +11,6 @@ export interface MapPalette {
   /** 핵 — 사령관 아바타 정체성 톤(없으면 `--map-core`). */
   readonly core: string;
   readonly description: string;
-  readonly intel: string;
-  readonly source: string;
   readonly objective: string;
   /** 명시 링크 선 — text-2(aurora 금지). */
   readonly link: string;
@@ -36,8 +34,6 @@ export interface MapPalette {
 export const MAP_TOKENS: Record<keyof MapPalette, string> = {
   core: "--map-core",
   description: "--map-description",
-  intel: "--map-intel",
-  source: "--map-source",
   objective: "--map-objective",
   link: "--map-link",
   person: "--map-branch-person",
@@ -57,8 +53,6 @@ export const MAP_TOKENS: Record<keyof MapPalette, string> = {
 const MAP_FALLBACKS: Record<keyof MapPalette, string> = {
   core: "oklch(82% 0.07 190)",
   description: "oklch(82% 0.07 190)",
-  intel: "oklch(72% 0.035 230)",
-  source: "oklch(69% 0.032 230)",
   objective: "oklch(68% 0.018 245)",
   link: "oklch(78% 0.02 240)",
   person: "oklch(81% 0.125 74)",

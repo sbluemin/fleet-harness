@@ -148,26 +148,12 @@
 .objectives-cm-gr-tx { flex: 1; min-width: 0; font-size: var(--m-fs-list); overflow-wrap: anywhere; }
 .objectives-cm-gr-tx small { display: block; margin-top: 1px; color: var(--m-text-muted); font-size: var(--m-fs-caption); }
 .objectives-cm-gr-tx small.is-mono { font-family: var(--m-mono); }
-.objectives-cm-intel-tx { white-space: pre-wrap; }
-/* 날짜·출처·「수정됨」 줄은 낱말 중간에서 끊지 않는다(한국어 포함). 단추 둘은 세로로 쌓아 본문 칸을 넓게 둔다. */
-.objectives-cm-intel-meta { word-break: keep-all; overflow-wrap: break-word; }
-.objectives-cm-intel-actions { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 2px; }
 .objectives-cm-gr.is-editing { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; }
-.objectives-cm-intel-field { min-height: 104px; max-height: 280px; field-sizing: content; }
-.objectives-cm-intel-field[readonly] { opacity: .6; }
-/* 「+ 정보 추가」 — 정보 묶음 맨 아래 줄. 테두리 없는 입력의 자리표가 이름을 대신하고, 입력은 내용만큼 자란다. */
-.objectives-cm-gr.objectives-cm-intel-add { align-items: flex-start; min-height: 52px; padding-block: 14px; }
-.objectives-cm-intel-plus { display: inline-grid; place-items: center; flex: none; width: 18px; height: 1.45em; color: var(--m-text-nav); font-size: var(--m-fs-list); line-height: 1; }
-.objectives-cm-intel-plus svg { display: block; width: 18px; height: 18px; }
+.objectives-cm-add-plus { display: inline-grid; place-items: center; flex: none; width: 18px; height: 1.45em; color: var(--m-text-nav); font-size: var(--m-fs-list); line-height: 1; }
+.objectives-cm-add-plus svg { display: block; width: 18px; height: 18px; }
 .objectives-cm-gr.commodore-theaters-phone-add { align-items: center; }
 .objectives-cm-gr.commodore-theaters-phone-add:hover:not(:disabled) { background: var(--wash-hover); }
-/* 빈 추가 행의 호버만 밝힌다. 편집 중인 텍스트 필드는 배경을 유지한다. */
-.objectives-cm-gr.objectives-cm-intel-add:hover:not(:focus-within):has(textarea:placeholder-shown:not(:disabled):not([readonly])) { background: var(--wash-hover); }
-.objectives-cm-intel-add textarea { flex: 1; min-width: 0; max-height: 280px; padding: 0; border: 0; outline: none; resize: none; background: transparent; color: var(--m-text); font-family: var(--m-sans); font-size: var(--m-fs-list); line-height: 1.45; field-sizing: content; user-select: text; }
-.objectives-cm-intel-add textarea::placeholder { color: var(--m-text-nav); }
-.objectives-cm-intel-add:focus-within textarea::placeholder { color: var(--m-text-muted); }
-.objectives-cm-intel-add textarea[readonly] { opacity: .6; }
-/* 설정 맨 위의 Theater — 정보 묶음과 같은 줄. 「+ Theater 추가」는 누르면 곧바로 폴더를 고르는 줄 단추다. */
+/* 설정 맨 위의 Theater — 「+ Theater 추가」는 누르면 곧바로 폴더를 고르는 줄 단추다. */
 .commodore-theaters.is-phone { display: grid; gap: 8px; min-width: 0; }
 .objectives-cm-gr.commodore-theaters-phone-add { width: 100%; min-height: 52px; border: 0; color: var(--m-text-nav); font: inherit; text-align: start; }
 .objectives-cm-gr.commodore-theaters-phone-add:disabled { opacity: .6; }

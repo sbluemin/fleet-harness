@@ -8,7 +8,7 @@ import { registerConnectionSwitchReset } from "../../../../core/client/src/runti
  */
 
 export type CommodoreMapMode = "chat" | "map";
-export type CommodoreMapEditTarget = "desc" | "intel";
+export type CommodoreMapEditTarget = "desc";
 
 export interface CommodoreMapEditRequest {
   readonly target: CommodoreMapEditTarget;
@@ -71,7 +71,7 @@ export function setCommodoreMapSelection(commodoreId: string, selectedId: string
   write(commodoreId, { mode: read(commodoreId).mode, selectedId, editRequest: null });
 }
 
-/** 요약·빈 상태의 「+ 설명 추가 / + 정보 추가」에서 한 번 클릭으로 해당 노드 선택과 편집 포커스를 함께 연다. */
+/** 요약·빈 상태의 「+ 설명 추가」에서 한 번 클릭으로 해당 노드 선택과 편집 포커스를 함께 연다. */
 export function requestCommodoreMapEdit(commodoreId: string, target: CommodoreMapEditTarget): void {
   nextEditNonce += 1;
   write(commodoreId, { mode: read(commodoreId).mode, selectedId: target, editRequest: { target, nonce: nextEditNonce } });

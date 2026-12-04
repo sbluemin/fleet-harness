@@ -5,21 +5,23 @@ import { isDeepStrictEqual } from "node:util";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { createCommodoreImages } from "./images.js";
-import { createCommodoreMemory, type CommodoreMemory } from "./memory.js";
+import { hasPendingLegacyIntel, preservePendingLegacyIntel } from "./intel-migration.js";
+import { createCommodoreMemory, writeFileAtomic, type CommodoreMemory } from "./memory.js";
+export { writeFileAtomic } from "./memory.js";
 
 import { commodoreTheatersSchema } from "./entities.js";
 import { CommodoreStoreError } from "./errors.js";
 import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_INTEL_ITEMS, MAX_INTEL_TEXT, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreIntel, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchema } from "./schemas/types.js";
 
 /**
  * 사령관 상태 저장소 — Console 데이터의 `commodore/<UUID>/` 하나.
  *
  * ```
- * commodore/state.json         자율 운영·설명·정보·정보 출처·Theater 별 좌표
+ * commodore/state.json         자율 운영·설명·Theater 별 좌표
  * commodore/transcript.jsonl   사령관 기록(한 줄 한 항목, seq 단조 증가)
  * commodore/images/<메시지>/<첨부>.<확장자>   기록을 따라 보존·정리하는 이미지 사본
  * commodore/memory/…           사령관만 쓰는 fleet-memory(`memory.ts`)
@@ -63,10 +65,6 @@ export interface CommodoreStore {
   routineNoticesRead(commodoreId: string, noticeIds: readonly string[]): void;
   /** 본문이 그대로면 rev 도 그대로다 — 같은 설명을 다시 저장해 사령관을 깨우지 않는다. */
   setDescription(commodoreId: string, text: string): CommodoreState;
-  addIntel(commodoreId: string, input: { readonly text: string; readonly source?: string }): { readonly state: CommodoreState; readonly item: CommodoreIntel };
-  /** 사람이 항목 본문을 고친다 — id·출처·자리는 그대로, `editedAt` 이 남는다. 본문이 그대로면 사건도 없다(사령관을 헛되이 깨우지 않는다). */
-  editIntel(commodoreId: string, intelId: string, text: string): { readonly state: CommodoreState; readonly item: CommodoreIntel };
-  removeIntel(commodoreId: string, intelId: string): CommodoreState;
   setCoordinates(commodoreId: string, coordinates: CommodoreCoordinates | null): CommodoreState;
   setAutoMemoryEnabled(commodoreId: string, enabled: boolean): CommodoreState;
   /** 사령관이 만드는 목표의 지휘관 모델·강도·속도 — null 은 「라우팅」이다. */
@@ -82,7 +80,7 @@ export interface CommodoreStore {
   setLanguage(commodoreId: string, language: "en" | "ko"): CommodoreState;
   /** 누적 셈을 더한다(세션 +1, 비용 +, 행위 +). 감독자가 턴 결과마다 부른다. */
   addRunTotals(commodoreId: string, delta: Partial<CommodoreRunTotals>): CommodoreState;
-  /** 감독자가 세션을 거둔 뒤 부른다. 기록 파일을 지우되 설명·인텔·설정은 보존한다. */
+  /** 감독자가 세션을 거둔 뒤 부른다. 기록 파일을 지우되 설명·설정은 보존한다. */
   transcriptClear(commodoreId: string): CommodoreState;
   readonly images: ReturnType<typeof createCommodoreImages>;
   /** fleet-memory — 쓰기는 사령관 도구만, 화면은 읽기만 한다. 바뀌면 `memory` 사건이 나간다. */
@@ -109,7 +107,7 @@ export interface CommodoreStore {
   askRead(commodoreId: string, askIds: readonly string[]): CommodoreState;
   /** 저장된 상태를 읽을 수 있는 사령관 — 재시작 복원이 읽는다. 폴더를 읽을 수 없는 Theater 는 빠진다. */
   availableCommodores(): readonly string[];
-  /** 서버 안 구독 — 감독자가 설명·정보 변경을 깨움 이유로 받는다. 브라우저 방송(`emit`)과 별개다. */
+  /** 서버 안 구독 — 감독자가 설명 변경을 깨움 이유로 받는다. 브라우저 방송(`emit`)과 별개다. */
   subscribe(listener: (event: CommodoreEvent) => void): () => void;
 }
 
@@ -149,6 +147,7 @@ const DEFAULT_PAGE = 200;
 export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreStore {
   const now = options.now ?? Date.now;
   const states = new Map<string, CommodoreState>();
+  const pendingLegacyIntel = new Map<string, { readonly intel: unknown; readonly sources?: unknown } | null>();
   const lastSeq = new Map<string, number>();
   const lastMessages = new Map<string, CommodoreLastMessage | null>();
   const lastResponses = new Map<string, CommodoreLastMessage | null>();
@@ -186,9 +185,10 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   const load = (commodoreId: string): CommodoreState => {
     const cached = states.get(commodoreId);
     if (cached) return cached;
-    const state = readStateFile(stateFile(commodoreId));
-    states.set(commodoreId, state);
-    return state;
+    const loaded = readStateFile(stateFile(commodoreId));
+    states.set(commodoreId, loaded.state);
+    pendingLegacyIntel.set(commodoreId, loaded.legacyIntel);
+    return loaded.state;
   };
 
   const broadcast = (event: CommodoreEvent) => {
@@ -199,16 +199,23 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   };
 
   /** 상태 한 건을 검증해 쓰고, 성공한 뒤에만 캐시를 갈고 방송한다. */
-  const commit = (commodoreId: string, next: CommodoreState, change: CommodoreStateChange, intelId?: string, removedIntel?: Pick<CommodoreIntel, "id" | "text">, nextTheaters?: readonly { readonly path: string }[]): CommodoreState => {
+  const commit = (commodoreId: string, next: CommodoreState, change: CommodoreStateChange, nextTheaters?: readonly { readonly path: string }[]): CommodoreState => {
     const parsed = commodoreStateSchema.safeParse(next);
     if (!parsed.success) throw new CommodoreStoreError("invalid_request");
     const file = stateFile(commodoreId);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const theaters = commodoreTheatersSchema.parse(nextTheaters ?? options.theatersOf(commodoreId));
-    writeFileAtomic(file, JSON.stringify({ ...parsed.data, theaters }));
+    const basePayload: Record<string, unknown> = { ...parsed.data, theaters };
+    const cachedLegacy = pendingLegacyIntel.get(commodoreId);
+    const payload = cachedLegacy === undefined
+      ? preservePendingLegacyIntel(file, basePayload)
+      : cachedLegacy === null
+        ? basePayload
+        : { ...basePayload, ...cachedLegacy };
+    writeFileAtomic(file, JSON.stringify(payload));
     if (nextTheaters) options.replaceTheatersInIndex?.(commodoreId, theaters);
     states.set(commodoreId, parsed.data);
-    broadcast({ op: "state", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), state: parsed.data, change, ...(intelId ? { intelId } : {}), ...(removedIntel ? { removedIntel } : {}) });
+    broadcast({ op: "state", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), state: parsed.data, change });
     return parsed.data;
   };
 
@@ -246,7 +253,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   });
 
   return {
-    forget(commodoreId) { states.delete(commodoreId); lastSeq.delete(commodoreId); lastMessages.delete(commodoreId); lastResponses.delete(commodoreId); },
+    forget(commodoreId) { states.delete(commodoreId); pendingLegacyIntel.delete(commodoreId); lastSeq.delete(commodoreId); lastMessages.delete(commodoreId); lastResponses.delete(commodoreId); },
     read(commodoreId) {
       try { return load(commodoreId); }
       catch (error) {
@@ -258,7 +265,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       if (!options.replaceTheatersInIndex) throw new CommodoreStoreError("commodore_unavailable");
       const current = load(commodoreId);
       if (isDeepStrictEqual(options.theatersOf(commodoreId), rows)) return current;
-      return commit(commodoreId, current, "theaters", undefined, undefined, rows);
+      return commit(commodoreId, current, "theaters", rows);
     },
     announceCreated(commodoreId) { broadcast({ op: "state", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), state: load(commodoreId), change: "created" }); },
     setAlias(commodoreId, alias) {
@@ -319,34 +326,6 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const current = load(commodoreId);
       if (current.description.text === text) return current;
       return commit(commodoreId, { ...current, description: { text, rev: current.description.rev + 1, updatedAt: now() } }, "description");
-    },
-    addIntel(commodoreId, input) {
-      const text = input.text.trim();
-      if (!text || text.length > MAX_INTEL_TEXT) throw new CommodoreStoreError("invalid_request");
-      const current = load(commodoreId);
-      const item: CommodoreIntel = { id: `i_${randomUUID().slice(0, 8)}`, at: now(), source: input.source?.trim() || "person", text };
-      // 최신이 앞이다 — 사령관 도구가 "지난번 이후" 를 앞에서부터 읽는다. 상한을 넘으면 가장 오래된 것이 떨어진다.
-      const intel = [item, ...current.intel].slice(0, MAX_INTEL_ITEMS);
-      return { state: commit(commodoreId, { ...current, intel }, "intel", item.id), item };
-    },
-    editIntel(commodoreId, intelId, input) {
-      const text = input.trim();
-      if (!text || text.length > MAX_INTEL_TEXT) throw new CommodoreStoreError("invalid_request");
-      const current = load(commodoreId);
-      const index = current.intel.findIndex((entry) => entry.id === intelId);
-      if (index < 0) throw new CommodoreStoreError("unknown_intel");
-      const existing = current.intel[index]!;
-      if (existing.text === text) return { state: current, item: existing };
-      const item: CommodoreIntel = { ...existing, text, editedAt: now() };
-      const intel = current.intel.map((entry, at) => (at === index ? item : entry));
-      return { state: commit(commodoreId, { ...current, intel }, "intel-edited", intelId), item };
-    },
-    removeIntel(commodoreId, intelId) {
-      const current = load(commodoreId);
-      const item = current.intel.find((entry) => entry.id === intelId);
-      if (!item) throw new CommodoreStoreError("unknown_intel");
-      const intel = current.intel.filter((entry) => entry.id !== intelId);
-      return commit(commodoreId, { ...current, intel }, "intel-removed", intelId, { id: item.id, text: item.text });
     },
     setCoordinates(commodoreId, coordinates) {
       const current = load(commodoreId);
@@ -559,17 +538,24 @@ function foldCommodoreModels(state: CommodoreState): CommodoreState {
   return { ...state, ...(model ? { model } : {}), ...(commanderModel ? { commanderModel } : {}) };
 }
 
-function readStateFile(file: string): CommodoreState {
+function readStateFile(file: string): { readonly state: CommodoreState; readonly legacyIntel: { readonly intel: unknown; readonly sources?: unknown } | null } {
   const raw = readContainedFile(path.dirname(file), file, "state");
-  if (raw === null) return EMPTY_COMMODORE_STATE;
+  if (raw === null) return { state: EMPTY_COMMODORE_STATE, legacyIntel: null };
   try {
-    const { theaters: _theaters, ...state } = JSON.parse(raw);
-    const parsed = commodoreStateSchema.safeParse(migrateCommodoreState(state));
-    if (parsed.success) return foldCommodoreModels(parsed.data);
+    const record: unknown = JSON.parse(raw);
+    if (record && typeof record === "object" && !Array.isArray(record)) {
+      const obj = record as Record<string, unknown>;
+      const { theaters: _theaters, ...state } = obj;
+      const legacyIntel = hasPendingLegacyIntel(obj)
+        ? { intel: obj.intel, ...(Object.hasOwn(obj, "sources") && obj.sources !== undefined ? { sources: obj.sources } : {}) }
+        : null;
+      const parsed = commodoreStateSchema.safeParse(migrateCommodoreState(state));
+      if (parsed.success) return { state: foldCommodoreModels(parsed.data), legacyIntel };
+    }
   } catch { /* 아래에서 치운다 */ }
   console.warn(`[objectives] commodore state unreadable, set aside: ${file}`);
   try { fs.renameSync(file, `${file}.broken-${Date.now()}-${randomUUID()}`); } catch { /* 치우지 못해도 빈 상태로 간다 */ }
-  return EMPTY_COMMODORE_STATE;
+  return { state: EMPTY_COMMODORE_STATE, legacyIntel: null };
 }
 
 /** 깨진 줄은 건너뛴다 — 기록은 보여 주는 것이지 상태가 아니라 한 줄의 손상이 전체를 막지 않는다. */
@@ -598,17 +584,4 @@ function compactIfLarge(file: string): readonly CommodoreTranscriptEntry[] | und
   const kept = entries.filter((entry, index) => index >= half || (entry.kind === "received" && !read.has(entry.seq)));
   writeFileAtomic(file, kept.map((entry) => JSON.stringify(entry)).join("\n") + (kept.length ? "\n" : ""));
   return kept;
-}
-
-/** tmp→rename. tmp 는 매번 새 이름으로 배타 생성해 이미 있는 자리(특히 밖을 가리키는 링크)를 따라가며 쓰지 않는다. */
-export function writeFileAtomic(file: string, data: string): void {
-  const tmp = `${file}.${process.pid}-${randomUUID()}.tmp`;
-  try {
-    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
-    try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
-    fs.renameSync(tmp, file);
-  } catch (error) {
-    try { fs.unlinkSync(tmp); } catch { /* 없으면 그만 */ }
-    throw error;
-  }
 }

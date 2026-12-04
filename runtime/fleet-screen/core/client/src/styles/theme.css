@@ -111,8 +111,6 @@
      신호 토큰(aurora·warn·coral·positive)을 범주색에 쓰지 않는다. */
   --map-core: var(--mongle-teal);
   --map-description: var(--mongle-teal);
-  --map-intel: oklch(72% 0.035 230);
-  --map-source: oklch(69% 0.032 230);
   --map-objective: oklch(68% 0.018 245);
   --map-link: oklch(78% 0.02 240);
   --map-branch-person: oklch(81% 0.125 74);
@@ -649,11 +647,9 @@
   --map-core: oklch(52% 0.115 190);
   --map-description: oklch(52% 0.115 190);
   --map-branch-person: oklch(58% 0.14 68);
-  --map-intel: oklch(48% 0.038 232);
   --map-branch-theater: oklch(50% 0.145 250);
   --map-branch-lessons: oklch(50% 0.155 316);
   --map-branch-crew: oklch(54% 0.13 128);
-  --map-source: oklch(48% 0.038 232);
   --map-objective: oklch(52% 0.018 245);
   --map-link: oklch(48% 0.02 240);
   --map-stage-core: oklch(99.2% 0.003 90);
@@ -1148,12 +1144,10 @@
   /* 사령관 지도 갈래 범주 — 모바일 극성별 --m-map-* 값을 가리킨다. */
   --map-core: var(--m-map-core);
   --map-description: var(--m-map-description);
-  --map-intel: var(--m-map-intel);
   --map-branch-person: var(--m-map-branch-person);
   --map-branch-theater: var(--m-map-branch-theater);
   --map-branch-lessons: var(--m-map-branch-lessons);
   --map-branch-crew: var(--m-map-branch-crew);
-  --map-source: var(--m-map-source);
   --map-objective: var(--m-map-objective);
   --map-link: var(--m-map-link);
   --map-stage-core: var(--m-map-stage-core);
@@ -1338,12 +1332,10 @@
   /* 사령관 지도 갈래 범주 — 생체 시냅스 광학 + 극좌표(모바일 다크). */
   --m-map-core: var(--mongle-teal);
   --m-map-description: var(--mongle-teal);
-  --m-map-intel: oklch(72% 0.035 230);
   --m-map-branch-person: oklch(81% 0.125 74);
   --m-map-branch-theater: oklch(75% 0.125 248);
   --m-map-branch-lessons: oklch(76% 0.135 316);
   --m-map-branch-crew: oklch(82% 0.115 118);
-  --m-map-source: oklch(69% 0.032 230);
   --m-map-objective: oklch(68% 0.018 245);
   --m-map-link: oklch(78% 0.02 240);
   --m-map-stage-core: oklch(19.5% 0.012 245);
@@ -1415,12 +1407,10 @@
   /* 사령관 지도 갈래 범주 — 생체 시냅스 광학 + 극좌표(모바일 라이트). */
   --m-map-core: oklch(52% 0.115 190);
   --m-map-description: oklch(52% 0.115 190);
-  --m-map-intel: oklch(48% 0.038 232);
   --m-map-branch-person: oklch(58% 0.14 68);
   --m-map-branch-theater: oklch(50% 0.145 250);
   --m-map-branch-lessons: oklch(50% 0.155 316);
   --m-map-branch-crew: oklch(54% 0.13 128);
-  --m-map-source: oklch(48% 0.038 232);
   --m-map-objective: oklch(52% 0.018 245);
   --m-map-link: oklch(48% 0.02 240);
   --m-map-stage-core: oklch(99.2% 0.003 90);

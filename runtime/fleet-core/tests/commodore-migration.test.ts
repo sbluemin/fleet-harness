@@ -10,8 +10,20 @@ import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
 import { createCommodoreFeature, type CommodoreFeatureDeps } from "../features/commodore/host/index.js";
+import {
+  INTEL_MIGRATION_BRANCH,
+  INTEL_MIGRATION_TOPIC,
+  legacyIntelBaseSlug,
+  migrateCommodoreIntel,
+  preservePendingLegacyIntel,
+} from "../features/commodore/host/intel-migration.js";
+import { MAX_MEMORY_ENTRIES, listMemoryEntries, serializeMemoryEntry } from "../features/commodore/host/memory.js";
 import { migrateCommodoreData } from "../features/commodore/host/migrate.js";
 import { migrateCommodoreState } from "../features/commodore/host/state-migration.js";
+import { createCommodoreStore } from "../features/commodore/host/store.js";
+import { createCommodoreCreator } from "../features/commodore/host/creation.js";
+import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
+import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
@@ -457,4 +469,386 @@ it("moves recovered registration aliases to their UUID owners and resumes cleanu
     expect(() => blocked.issueForAlias(workspaceHash(blockedRoot))).toThrow("theater_unavailable");
     expect(fs.existsSync(blockedEntities) ? fs.readdirSync(blockedEntities) : []).toEqual(blockedBefore);
   } finally { warn.mockRestore(); fs.rmSync(temp, { recursive: true, force: true }); }
+});
+
+/** 구형 사령관 intel의 메모리('정보') 1회 이관, 충돌 보존, 단계별 중단 복구, 미완료 시 원본 보호, 개별 삭제·재기동 멱등성을 한 격리 경계에서 검증한다. */
+it("migrates legacy commodore intel into per-commodore memory topic '정보' once, survives collisions and interruptions without loss or duplicates, and preserves pending intel on store writes", async () => {
+  const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-intel-migration-")));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  let feature: ReturnType<typeof createCommodoreFeature> | undefined;
+  try {
+    const data = path.join(temp, "console");
+    const entitiesRoot = path.join(data, "commodore");
+    const write = (file: string, value: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, value); };
+    const makeTheater = (name: string) => {
+      const dir = path.join(temp, "theaters", name);
+      fs.mkdirSync(dir, { recursive: true });
+      return fs.realpathSync.native(dir);
+    };
+
+    const alphaId = randomUUID();
+    const betaId = randomUUID();
+    const emptyId = randomUUID();
+    const symlinkId = randomUUID();
+    const corruptId = randomUUID();
+    const overCapId = randomUUID();
+
+    const alphaRoot = makeTheater("alpha");
+    const betaRoot = makeTheater("beta");
+    const emptyRoot = makeTheater("empty");
+    const legacyWsRoot = makeTheater("legacy-ws");
+
+    const alphaDir = path.join(entitiesRoot, alphaId);
+    const betaDir = path.join(entitiesRoot, betaId);
+    const emptyDir = path.join(entitiesRoot, emptyId);
+    const symlinkDir = path.join(entitiesRoot, symlinkId);
+    const corruptDir = path.join(entitiesRoot, corruptId);
+    const overCapDir = path.join(entitiesRoot, overCapId);
+
+    const collideId = "i_collide";
+    const editedId = "i_edited";
+    const handoffId = "i_handoff";
+    const collideSlug = legacyIntelBaseSlug(collideId);
+    const editedSlug = legacyIntelBaseSlug(editedId);
+    const handoffSlug = legacyIntelBaseSlug(handoffId);
+
+    // Alpha: 기존 메모리(다른 갈래 + 같은 topic/slug 직접 충돌!)와 구형 intel 3건(긴 첫 줄·4000자 미만 장문·## 제목 포함·수정 시각·sources 참조)
+    const existingToneEntry = {
+      ref: "person/선호/tone",
+      branch: "person" as const,
+      topic: "선호",
+      slug: "tone",
+      title: "답변 톤",
+      description: "결론부터 짧게",
+      why: "사람 선호",
+      how: "불필요한 서론을 생략한다.",
+      sources: [],
+      links: [],
+      created: 1_690_000_000_000,
+      updated: 1_690_000_000_000,
+      verified: 1_690_000_000_000,
+    };
+    const collidingExistingEntry = {
+      ref: `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${collideSlug}`,
+      branch: INTEL_MIGRATION_BRANCH,
+      topic: INTEL_MIGRATION_TOPIC,
+      slug: collideSlug,
+      title: "기존 정보 메모리",
+      description: "덮어쓰면 안 되는 기존 항목",
+      why: "기존 사령관이 직접 기록한 사실",
+      how: "이 기존 본문은 그대로 유지되어야 한다.",
+      sources: [],
+      links: [],
+      created: 1_695_000_000_000,
+      updated: 1_695_000_000_000,
+      verified: 1_695_000_000_000,
+    };
+    write(path.join(alphaDir, "memory", "person", "선호", "tone.md"), serializeMemoryEntry(existingToneEntry));
+    write(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${collideSlug}.md`), serializeMemoryEntry(collidingExistingEntry));
+    write(path.join(alphaDir, "memory", "MEMORY.md"), "# fleet-memory\n\n## person\n### 선호\n- old index\n");
+
+    const longFirstLine = "첫 줄은 80자를 넘는 긴 제목이어서 title은 말줄임으로 잘리지만 description은 200자 안쪽이라 원문을 그대로 보존해야 한다 (1234567890)";
+    expect(longFirstLine.length).toBeGreaterThan(80);
+    expect(longFirstLine.length).toBeLessThan(200);
+    const longDetail = "세부 맥락 ".repeat(300).trim(); // > MAX_MEMORY_BODY(1500), <= MAX_INTEL_TEXT(4000)
+    const collideText = [
+      longFirstLine,
+      "## 배포 주의",
+      "```bash",
+      "## 코드 블록 안의 샵 주석",
+      "pnpm build",
+      "```",
+      "## How to apply",
+      longDetail,
+    ].join("\n");
+    expect(collideText.length).toBeGreaterThan(1_500);
+    expect(collideText.length).toBeLessThanOrEqual(4_000);
+
+    const editedCreatedAt = Date.parse("2026-01-10T00:00:00.000Z");
+    const editedUpdatedAt = Date.parse("2026-02-20T12:30:00.000Z");
+    const alphaSources = [{ id: "s_gh", kind: "github-issues", label: "Fleet Issues", locator: "example/fleet" }];
+    const alphaIntel = [
+      { id: collideId, at: 1_700_000_000_000, source: "person", text: collideText },
+      { id: editedId, at: editedCreatedAt, editedAt: editedUpdatedAt, source: "s_gh", text: "릴리스 차단 이슈 추적\n마일스톤 v2 확인" },
+      { id: handoffId, at: 1_700_020_000_000, source: `commodore:${betaId}`, text: "인계 메모 제목\n인계 본문 둘째 줄" },
+    ];
+    const alphaStateFile = path.join(alphaDir, "state.json");
+    write(alphaStateFile, JSON.stringify({
+      ...EMPTY_COMMODORE_STATE,
+      alias: "Alpha",
+      description: { text: "Alpha standing description", rev: 2, updatedAt: 1_700_000_000_000 },
+      intel: alphaIntel,
+      sources: alphaSources,
+      theaters: [{ path: alphaRoot }],
+    }));
+
+    // Beta: 별도 사령관의 고유 intel(교차 격리 + 구형 스키마가 허용하는 공백·유니코드 id/source 보존 검증)
+    const betaIntelId = "한글 ID / Mixed Case";
+    write(path.join(betaDir, "state.json"), JSON.stringify({
+      ...EMPTY_COMMODORE_STATE,
+      alias: "Beta",
+      intel: [{ id: betaIntelId, at: 1_700_030_000_000, source: "custom source: 팀 노트", text: "베타 전용 정보\n베타 본문" }],
+      theaters: [{ path: betaRoot }],
+    }));
+
+    // Empty: intel이 빈 사령관은 memory/나 state.json을 건드리지 않는다.
+    const emptyStateFile = path.join(emptyDir, "state.json");
+    const emptyStateRaw = JSON.stringify({ ...EMPTY_COMMODORE_STATE, alias: "Empty", theaters: [{ path: emptyRoot }] });
+    write(emptyStateFile, emptyStateRaw);
+
+    // Legacy pre-UUID workspace: migrateCommodoreData 이동 뒤에도 intel이 보존·이관되어야 한다.
+    const legacyWsDir = path.join(data, "workspaces", "legacy-intel-ws");
+    write(path.join(legacyWsDir, "cwd.json"), JSON.stringify({ cwd: legacyWsRoot }));
+    write(path.join(legacyWsDir, "objectives", "commodore", "state.json"), JSON.stringify({
+      ...EMPTY_COMMODORE_STATE,
+      intel: [{ id: "i_ws", at: 1_700_040_000_000, source: "person", text: "구형 워크스페이스 정보\n이동 후에도 보존" }],
+    }));
+
+    // Symlink blocked: 밖을 가리키는 memory/theater/정보 링크는 따라가지 않고 원본을 보존한다.
+    const outsideDir = path.join(temp, "outside-secret");
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const symlinkIntel = [{ id: "i_link", at: 1_700_050_000_000, source: "person", text: "링크 차단 정보\n밖에 쓰이면 안 됨" }];
+    const symlinkStateFile = path.join(symlinkDir, "state.json");
+    write(symlinkStateFile, JSON.stringify({ ...EMPTY_COMMODORE_STATE, intel: symlinkIntel, theaters: [] }));
+    fs.mkdirSync(path.join(symlinkDir, "memory", INTEL_MIGRATION_BRANCH), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(symlinkDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC), "dir");
+
+    // Corrupt intel: 한 항목이라도 규격 밖이면 fail-closed로 원본 보존(부분 유실 금지)
+    const corruptIntel = [
+      { id: "i_good", at: 1_700_060_000_000, source: "person", text: "정상 항목" },
+      { id: "i_bad", at: 1_700_060_000_001, source: "person", text: "   " },
+    ];
+    const corruptStateFile = path.join(corruptDir, "state.json");
+    write(corruptStateFile, JSON.stringify({ ...EMPTY_COMMODORE_STATE, intel: corruptIntel, theaters: [] }));
+
+    // Over-capacity: 기존 메모리 + 이관 항목이 MAX_MEMORY_ENTRIES(200)를 넘겨도 누락 없이 보존된다.
+    for (let index = 0; index < MAX_MEMORY_ENTRIES; index += 1) {
+      const slug = `seed-${String(index).padStart(3, "0")}`;
+      write(path.join(overCapDir, "memory", "lessons", "archive", `${slug}.md`), serializeMemoryEntry({
+        ref: `lessons/archive/${slug}`,
+        branch: "lessons",
+        topic: "archive",
+        slug,
+        title: `Existing ${index}`,
+        description: `Desc ${index}`,
+        why: "Seed",
+        how: "Keep",
+        sources: [],
+        links: [],
+        created: 1_680_000_000_000 + index,
+        updated: 1_680_000_000_000 + index,
+        verified: 1_680_000_000_000 + index,
+      }));
+    }
+    write(path.join(overCapDir, "state.json"), JSON.stringify({
+      ...EMPTY_COMMODORE_STATE,
+      intel: [
+        { id: "i_over_1", at: 1_700_070_000_000, source: "person", text: "상한 초과 이관 1" },
+        { id: "i_over_2", at: 1_700_070_000_001, source: "person", text: "상한 초과 이관 2" },
+      ],
+      theaters: [],
+    }));
+
+    // 1단계 중단: Alpha의 첫 항목(충돌 회피 -2.md)을 쓴 뒤 두 번째 항목 쓰기에서 중단. Beta·OverCap은 영향 없이 완료.
+    const nativeRename = fs.renameSync.bind(fs);
+    const failMidBatch = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to) === path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${editedSlug}.md`)) {
+        throw Object.assign(new Error("interrupted_mid_batch"), { code: "EIO" });
+      }
+      nativeRename(from, to);
+    });
+    let stage1: ReturnType<typeof migrateCommodoreIntel>;
+    try { stage1 = migrateCommodoreIntel(data); } finally { failMidBatch.mockRestore(); }
+    expect(stage1.unresolved).toBe(3); // alpha(EIO) + symlink + corrupt
+    expect(stage1.migratedCommodores).toBe(2); // beta + overCap
+    expect(JSON.parse(fs.readFileSync(alphaStateFile, "utf8")).intel).toEqual(alphaIntel);
+    expect(fs.existsSync(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${collideSlug}-2.md`))).toBe(true);
+    expect(fs.existsSync(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${editedSlug}.md`))).toBe(false);
+    const betaStateAfter = JSON.parse(fs.readFileSync(path.join(betaDir, "state.json"), "utf8"));
+    expect(betaStateAfter).not.toHaveProperty("intel");
+    expect(betaStateAfter).not.toHaveProperty("sources");
+    expect(fs.existsSync(path.join(emptyDir, "memory"))).toBe(false);
+    expect(fs.readFileSync(emptyStateFile, "utf8")).toBe(emptyStateRaw);
+    expect(fs.readdirSync(outsideDir)).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(symlinkStateFile, "utf8")).intel).toEqual(symlinkIntel);
+    expect(fs.existsSync(path.join(corruptDir, "memory"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(corruptStateFile, "utf8")).intel).toEqual(corruptIntel);
+    expect(listMemoryEntries(path.join(overCapDir, "memory"))).toHaveLength(MAX_MEMORY_ENTRIES + 2);
+    const overCapStateAfter = JSON.parse(fs.readFileSync(path.join(overCapDir, "state.json"), "utf8"));
+    expect(overCapStateAfter).not.toHaveProperty("intel");
+    expect(overCapStateAfter).not.toHaveProperty("sources");
+
+    // 2단계 중단: 재시도 시 충돌 회피한 -2.md를 중복(-3.md) 없이 재사용하고, MEMORY.md 갱신에서 중단.
+    const failIndex = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to) === path.join(alphaDir, "memory", "MEMORY.md")) {
+        throw Object.assign(new Error("interrupted_index_write"), { code: "EIO" });
+      }
+      nativeRename(from, to);
+    });
+    try { expect(migrateCommodoreIntel(data).unresolved).toBe(3); } finally { failIndex.mockRestore(); }
+    expect(fs.existsSync(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${collideSlug}-3.md`))).toBe(false);
+    expect(fs.existsSync(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${editedSlug}.md`))).toBe(true);
+    expect(fs.existsSync(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${handoffSlug}.md`))).toBe(true);
+    expect(JSON.parse(fs.readFileSync(alphaStateFile, "utf8")).intel).toEqual(alphaIntel);
+
+    // 3단계 중단: MEMORY.md까지 커밋한 뒤 state.json 비우기 직전에 중단.
+    const failClear = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to) === alphaStateFile) throw Object.assign(new Error("interrupted_state_clear"), { code: "EIO" });
+      nativeRename(from, to);
+    });
+    try { expect(migrateCommodoreIntel(data).unresolved).toBe(3); } finally { failClear.mockRestore(); }
+    expect(fs.readFileSync(path.join(alphaDir, "memory", "MEMORY.md"), "utf8")).toContain("인계 메모 제목");
+    expect(JSON.parse(fs.readFileSync(alphaStateFile, "utf8")).intel).toEqual(alphaIntel);
+
+    // 미완료 상태에서 일반 store 쓰기가 구형 intel·sources를 지우지 않음을 검증(스키마 제거 뒤 payload와 현행 store 둘 다 확인).
+    const strippedPayload = { description: { text: "Updated while pending", rev: 3, updatedAt: 1_700_100_000_000 }, theaters: [{ path: alphaRoot }] };
+    expect(preservePendingLegacyIntel(alphaStateFile, strippedPayload)).toEqual({ ...strippedPayload, intel: alphaIntel, sources: alphaSources });
+    const pendingStore = createCommodoreStore({
+      dirOf: (id) => (id === alphaId ? alphaDir : null),
+      theatersOf: () => [{ path: alphaRoot }],
+      theaterIdsOf: () => [workspaceHash(alphaRoot)],
+      emit: () => {},
+    });
+    pendingStore.setAlias(alphaId, "Alpha Renamed");
+    expect(JSON.parse(fs.readFileSync(alphaStateFile, "utf8"))).toMatchObject({ alias: "Alpha Renamed", intel: alphaIntel, sources: alphaSources });
+
+    // 링크·손상 제거 전 정상 기동: createCommodoreFeature가 workspace 이동 + Alpha 이관 완료까지 수행한다.
+    let request: unknown;
+    let response: { status: number; value: unknown } | undefined;
+    const deps = {
+      paths: { consoleDataDir: data, workspaceHash },
+      events: { registerSseChannel: () => () => undefined, publish: () => undefined },
+      http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
+      security: { isTerminalAuthorized: () => true },
+      agent: { baseUrl: () => null, resolveExecutablePath: async () => { throw new Error("No CLI must execute"); } },
+    } as unknown as CommodoreFeatureDeps;
+    feature = createCommodoreFeature(deps);
+    const call = async (name: string, body: unknown, status = 200) => {
+      request = body;
+      await feature!.routes.find((route) => route.name === name)!.handler({ req: { method: "POST" } as never, res: {} as never, pathname: name });
+      expect(response!.status).toBe(status);
+      return response!.value as Record<string, unknown>;
+    };
+
+    // Alpha: 원본 비움, 기존 필드(alias·description) 보존, 충돌 기존 메모리 보존 + 이관 3건(총 5건, 중복 없음)
+    const alphaStateAfter = JSON.parse(fs.readFileSync(alphaStateFile, "utf8"));
+    expect(alphaStateAfter).toMatchObject({ alias: "Alpha Renamed", description: { text: "Alpha standing description", rev: 2 } });
+    expect(alphaStateAfter).not.toHaveProperty("intel");
+    expect(alphaStateAfter).not.toHaveProperty("sources");
+    // 완료(원시 키 제거) 뒤에는 preservePendingLegacyIntel이 더 이상 구형 필드를 끌고 가지 않는다.
+    expect(preservePendingLegacyIntel(alphaStateFile, strippedPayload)).toEqual(strippedPayload);
+
+    const alphaMemoryResponse = await call("commodore/memory", { commodoreId: alphaId });
+    const alphaEntries = alphaMemoryResponse.entries as ReturnType<typeof listMemoryEntries>;
+    expect(alphaEntries).toHaveLength(5);
+    expect(alphaEntries.find((entry) => entry.ref === existingToneEntry.ref)).toEqual(existingToneEntry);
+    expect(alphaEntries.find((entry) => entry.ref === collidingExistingEntry.ref)).toEqual(collidingExistingEntry);
+
+    const migratedCollide = alphaEntries.find((entry) => entry.ref === `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${collideSlug}-2`)!;
+    expect(migratedCollide).toBeDefined();
+    expect(migratedCollide.title.length).toBeLessThanOrEqual(80);
+    expect(migratedCollide.title.endsWith("…")).toBe(true);
+    expect(migratedCollide.description).toBe(longFirstLine);
+    expect(migratedCollide.how).toBe(collideText);
+    expect(migratedCollide.why).toContain("person");
+    expect(migratedCollide.why).toContain(new Date(1_700_000_000_000).toISOString());
+    expect(migratedCollide.created).toBe(1_700_000_000_000);
+    expect(migratedCollide.updated).toBe(1_700_000_000_000);
+    expect(migratedCollide.verified).toBe(1_700_000_000_000);
+
+    const migratedEdited = alphaEntries.find((entry) => entry.ref === `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${editedSlug}`)!;
+    expect(migratedEdited).toMatchObject({
+      title: "릴리스 차단 이슈 추적",
+      description: "릴리스 차단 이슈 추적",
+      how: "릴리스 차단 이슈 추적\n마일스톤 v2 확인",
+      created: editedCreatedAt,
+      updated: editedUpdatedAt,
+      verified: editedCreatedAt,
+    });
+    expect(migratedEdited.why).toContain("Fleet Issues (example/fleet, s_gh)");
+    expect(migratedEdited.why).toContain(new Date(editedCreatedAt).toISOString());
+    expect(migratedEdited.why).toContain(new Date(editedUpdatedAt).toISOString());
+
+    const migratedHandoff = alphaEntries.find((entry) => entry.ref === `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${handoffSlug}`)!;
+    expect(migratedHandoff).toMatchObject({
+      title: "인계 메모 제목",
+      description: "인계 메모 제목",
+      how: "인계 메모 제목\n인계 본문 둘째 줄",
+      created: 1_700_020_000_000,
+      updated: 1_700_020_000_000,
+      verified: 1_700_020_000_000,
+    });
+    expect(migratedHandoff.why).toContain(`commodore:${betaId}`);
+
+    const alphaIndex = fs.readFileSync(path.join(alphaDir, "memory", "MEMORY.md"), "utf8");
+    expect(alphaIndex).toContain("### 선호");
+    expect(alphaIndex).toContain("### 정보");
+    expect(alphaIndex).toContain("기존 정보 메모리");
+    expect(alphaIndex).toContain("릴리스 차단 이슈 추적");
+    expect(alphaIndex).toContain("(verified 2026-01-10)");
+    expect(alphaIndex).not.toContain("(verified 2026-02-20)");
+    expect(alphaIndex).toContain("인계 메모 제목");
+    expect(alphaIndex).not.toContain("베타 전용 정보");
+
+    // Beta & 구형 workspace 격리 이관 확인
+    const betaEntries = (await call("commodore/memory", { commodoreId: betaId })).entries as ReturnType<typeof listMemoryEntries>;
+    expect(betaEntries.map((entry) => ({ ref: entry.ref, title: entry.title, topic: entry.topic }))).toEqual([
+      { ref: `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${legacyIntelBaseSlug(betaIntelId)}`, title: "베타 전용 정보", topic: INTEL_MIGRATION_TOPIC },
+    ]);
+    expect(betaEntries[0]!.why).toContain("custom source: 팀 노트");
+    const ownership = createCommodoreOwnership(deps.paths);
+    const legacyWsOwner = ownership.legacyOwners(workspaceHash(legacyWsRoot))[0]!;
+    expect(legacyWsOwner).toEqual(expect.any(String));
+    const legacyWsEntries = (await call("commodore/memory", { commodoreId: legacyWsOwner })).entries as ReturnType<typeof listMemoryEntries>;
+    expect(legacyWsEntries.map((entry) => ({ title: entry.title, topic: entry.topic }))).toEqual([
+      { title: "구형 워크스페이스 정보", topic: INTEL_MIGRATION_TOPIC },
+    ]);
+    const legacyWsStateAfter = JSON.parse(fs.readFileSync(path.join(entitiesRoot, legacyWsOwner, "state.json"), "utf8"));
+    expect(legacyWsStateAfter).not.toHaveProperty("intel");
+    expect(legacyWsStateAfter).not.toHaveProperty("sources");
+
+    // 사령관 메모리 도구로 '정보' 목록 식별·개별 삭제 가능하고, 삭제 뒤 재구동해도 되살아나지 않는다.
+    const alphaStore = createCommodoreStore({
+      dirOf: ownership.entities.dirOf, theatersOf: ownership.entities.theatersOf,
+      theaterIdsOf: () => [], emit: () => {},
+    });
+    const create = createCommodoreCreator({ ownership, store: alphaStore, sendMessage: createCommodoreMessenger({
+      store: alphaStore, assertWritable: ownership.assertWritable, acceptsMessage: () => true,
+    }) });
+    const { commodoreId: recipient } = await create(alphaId, { alias: "Successor", theaters: [], description: "", handoff: "See the selected memory", memoryRefs: [migratedCollide.ref] });
+    expect(alphaStore.memory.read(recipient, migratedCollide.ref)).toEqual(migratedCollide);
+    const memoryTool = createCommodoreTools({ commodoreId: alphaId, theaterRoot: alphaRoot, store: alphaStore }).find((tool) => tool.name === "memory")!;
+    const listed = (await memoryTool.execute({ action: "list" }, { cwd: alphaRoot }) as { structuredContent: { entries: readonly { ref: string; title: string }[] } }).structuredContent;
+    expect(listed.entries.filter((entry) => entry.ref.startsWith(`${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/`)).map((entry) => entry.title)).toContain("인계 메모 제목");
+    const viewedCollide = (await memoryTool.execute({ action: "view", ref: migratedCollide.ref }, { cwd: alphaRoot }) as { structuredContent: { how: string; created: string; verified: string } }).structuredContent;
+    expect(viewedCollide.how).toBe(collideText);
+    const viewedEdited = (await memoryTool.execute({ action: "view", ref: migratedEdited.ref }, { cwd: alphaRoot }) as { structuredContent: { created: string; updated: string; verified: string } }).structuredContent;
+    expect(viewedEdited).toMatchObject({ created: new Date(editedCreatedAt).toISOString(), updated: new Date(editedUpdatedAt).toISOString(), verified: new Date(editedCreatedAt).toISOString() });
+    const deleted = (await memoryTool.execute({ action: "delete", ref: migratedHandoff.ref, reason: "handover no longer needed" }, { cwd: alphaRoot }) as { isError?: boolean; structuredContent: { deleted: boolean } });
+    expect(deleted.isError).not.toBe(true);
+    expect(deleted.structuredContent.deleted).toBe(true);
+    expect(fs.readFileSync(path.join(alphaDir, "memory", "MEMORY.md"), "utf8")).not.toContain("인계 메모 제목");
+
+    // 링크·손상 해소 후 재구동: 완료된 사령관은 재이관·중복·삭제 항목 부활이 없고, 보류됐던 사령관만 정상 완료된다.
+    fs.unlinkSync(path.join(symlinkDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC));
+    write(corruptStateFile, JSON.stringify({ ...EMPTY_COMMODORE_STATE, intel: [{ id: "i_good", at: 1_700_060_000_000, source: "person", text: "복구된 항목" }], theaters: [] }));
+    await feature.dispose();
+    feature = createCommodoreFeature(deps);
+    expect(listMemoryEntries(path.join(alphaDir, "memory"))).toHaveLength(4);
+    expect(listMemoryEntries(path.join(alphaDir, "memory")).some((entry) => entry.ref === migratedHandoff.ref)).toBe(false);
+    expect(listMemoryEntries(path.join(symlinkDir, "memory")).map((entry) => entry.title)).toEqual(["링크 차단 정보"]);
+    const symlinkStateAfter = JSON.parse(fs.readFileSync(symlinkStateFile, "utf8"));
+    expect(symlinkStateAfter).not.toHaveProperty("intel");
+    expect(symlinkStateAfter).not.toHaveProperty("sources");
+    expect(listMemoryEntries(path.join(corruptDir, "memory")).map((entry) => entry.title)).toEqual(["복구된 항목"]);
+    const corruptStateAfter = JSON.parse(fs.readFileSync(corruptStateFile, "utf8"));
+    expect(corruptStateAfter).not.toHaveProperty("intel");
+    expect(corruptStateAfter).not.toHaveProperty("sources");
+    expect(migrateCommodoreIntel(data)).toEqual({ migratedCommodores: 0, migratedEntries: 0, unresolved: 0 });
+    expect(warn).toHaveBeenCalled();
+  } finally {
+    await feature?.dispose();
+    vi.restoreAllMocks();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

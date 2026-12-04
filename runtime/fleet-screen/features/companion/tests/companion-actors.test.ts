@@ -325,8 +325,6 @@ describe("desktop companion 3D actors", () => {
           change: "asks",
           state: {
             description: { text: "", rev: 0, updatedAt: 0 },
-            intel: [],
-            sources: [],
             asks: [{ id: "ask-1", at: 1, reason: "confirm", objectiveId: null, questions: [] }],
           },
         })}\n\n`,
@@ -356,8 +354,6 @@ describe("desktop companion 3D actors", () => {
           change: "asks",
           state: {
             description: { text: "", rev: 0, updatedAt: 0 },
-            intel: [],
-            sources: [],
             asks: [],
           },
         })}\n\n`,

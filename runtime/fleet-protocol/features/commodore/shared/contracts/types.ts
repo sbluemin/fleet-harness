@@ -5,8 +5,8 @@ import type { ContextRowOrigin, ContextRowOriginKind } from "../../../workspace/
 /**
  * 사령관(Commodore) — UUID마다 하나, Console feature가 소유하는 자율 운영 상태의 브라우저 투영.
  *
- * Console 데이터의 `commodore/<UUID>/`에 산다: `state.json` 한 건(자율 운영·설명·정보·정보 출처·
- * Theater 별 모델 좌표)과 `transcript.jsonl`(사령관 기록). 사람의 「설명」과 「정보」는 사령관 전용 도구로만 읽히고 시스템
+ * Console 데이터의 `commodore/<UUID>/`에 산다: `state.json` 한 건(자율 운영·설명·
+ * Theater 별 모델 좌표)과 `transcript.jsonl`(사령관 기록). 사람의 「설명」은 사령관 전용 도구로만 읽히고 시스템
  * 프롬프트나 깨움 턴에는 실리지 않는다 — 그래서 상태의 진실은 이 파일이고, 세션은 매번 여기서 다시 읽는다. 서버 전용 `theaters: [{ path }]` 연결은 이 DTO에 실리지 않는다.
  */
 
@@ -14,13 +14,6 @@ export const COMMODORE_CHANNEL = "commodore";
 
 /** 설명 원문 상한. 사령관 도구가 통째로 돌려주므로 한 턴에 읽히는 크기여야 한다. */
 export const MAX_DESCRIPTION = 8_000;
-/** 정보 항목 하나의 본문 상한. */
-export const MAX_INTEL_TEXT = 4_000;
-/** 보관하는 정보 항목 수 — 넘치면 오래된 것부터 떨어진다(정보는 근거이지 명령이 아니라 유실이 상태를 깨지 않는다). */
-export const MAX_INTEL_ITEMS = 500;
-export const MAX_SOURCES = 32;
-export const MAX_SOURCE_LABEL = 120;
-export const MAX_SOURCE_LOCATOR = 512;
 /** 기록 읽기의 한 쪽 상한. */
 export const MAX_TRANSCRIPT_PAGE = 500;
 /** 기록 본문 조각 상한 — 한 항목의 text 는 이 길이로 잘린다. */
@@ -59,25 +52,6 @@ export interface CommodoreRoutine extends RoutineInput {
 }
 
 export type RoutineUpdate = Partial<RoutineInput> & { enabled?: boolean | undefined };
-
-export interface CommodoreSource {
-  id: string;
-  /** 사령관의 읽기 전용 도구가 아는 종류 — GitHub 이슈 목록 또는 URL 한 개. */
-  kind: "github-issues" | "url";
-  label: string;
-  /** 종류에 따라 `owner/repo` 또는 URL. 자격증명은 두지 않는다. */
-  locator: string;
-}
-
-export interface CommodoreIntel {
-  id: string;
-  at: number;
-  /** 누가 넣었는가 — 사람이 추가하면 `person`, 사령관이 출처에서 읽어 오면 그 출처 id. */
-  source: string;
-  text: string;
-  /** 사람이 본문을 마지막으로 고친 시각 — 고친 적이 없으면 없다. id·출처·자리(`at`)는 고쳐도 그대로다. */
-  editedAt?: number | undefined;
-}
 
 export interface CommodoreDescription {
   text: string;
@@ -125,8 +99,6 @@ export interface CommodoreState {
   /** 사람이 지정한 사령관 이름. Theater 연결과는 독립된 UUID의 속성이다. */
   alias?: string | undefined;
   description: CommodoreDescription;
-  intel: CommodoreIntel[];
-  sources: CommodoreSource[];
   /** Theater 별 모델·강도. 없으면 실험 기능 행의 기본 좌표. 다음 턴부터 적용된다. */
   model?: string | undefined;
   effort?: AgentEffort | undefined;
@@ -246,8 +218,6 @@ export interface CommodoreRunStatus {
 
 export const EMPTY_COMMODORE_STATE: CommodoreState = Object.freeze({
   description: Object.freeze({ text: "", rev: 0, updatedAt: 0 }),
-  intel: Object.freeze([]) as unknown as CommodoreIntel[],
-  sources: Object.freeze([]) as unknown as CommodoreSource[],
 }) as CommodoreState;
 
 /** Theater 별 좌표 — null 은 실험 기능 기본값으로 되돌린다는 뜻이다. */
@@ -353,7 +323,7 @@ export type CommodoreEvent =
   | { readonly op: "removing"; readonly commodoreId: string; readonly theaterIds: readonly string[] }
   | { readonly op: "removed"; readonly commodoreId: string; readonly theaterIds: readonly string[] }
   | { readonly op: "live"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly live: CommodoreLiveEvent }
-  | { readonly op: "state"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly state: CommodoreState; readonly change: CommodoreStateChange; /** 추가·수정·삭제한 정보 항목. */ readonly intelId?: string; /** 삭제 후에는 도구로 읽을 수 없는 항목의 본문. */ readonly removedIntel?: Pick<CommodoreIntel, "id" | "text"> }
+  | { readonly op: "state"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly state: CommodoreState; readonly change: CommodoreStateChange }
   | { readonly op: "transcript"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly entry: CommodoreTranscriptEntry }
   | { readonly op: "run"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly run: CommodoreRunStatus }
   /** fleet-memory 항목 하나가 바뀌었다 — 화면은 그 Theater 의 목록을 다시 읽는다. */
@@ -365,7 +335,7 @@ export type CommodoreEvent =
    */
   | { readonly op: "global-plugins"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly plugins: readonly string[] };
 
-export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "intel" | "intel-edited" | "intel-removed" | "sources" | "coordinates" | "commander" | "plugins" | "auto-memory" | "plugin-reach" | "routines" | "language" | "run" | "clear" | "asks";
+export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "plugins" | "auto-memory" | "plugin-reach" | "routines" | "language" | "run" | "clear" | "asks";
 
 export interface CommodoreStateView {
   /** 보드 어댑터의 실행 가능 여부. */

@@ -50,14 +50,10 @@ function useOsReducedMotion(): boolean {
   return reduced;
 }
 
-function nodeAria(t: T, node: MapNode, branchName: (branch: MemoryBranch) => string, intelTotal: number): string {
+function nodeAria(t: T, node: MapNode, branchName: (branch: MemoryBranch) => string): string {
   switch (node.kind) {
     case "core": return t("commodore.map.node.core", { name: node.label });
     case "description": return t("commodore.map.node.description");
-    case "intel-hub": return t("commodore.map.node.intelHub");
-    case "intel": return t("commodore.map.node.intel", { title: node.label });
-    case "intel-overflow": return t("commodore.map.allIntelCount", { n: intelTotal });
-    case "source": return node.label;
     case "branch": return t("commodore.map.node.branch", { branch: node.branch ? branchName(node.branch as MemoryBranch) : node.label });
     case "topic": return t("commodore.map.node.topic", { topic: node.topic ?? node.label });
     case "memory": return t("commodore.map.node.memory", { title: node.label });
@@ -91,12 +87,11 @@ const STAGE_OVERLAY = ".commodore-map-node, .commodore-map-top, .commodore-map-l
 const STAGE_DRAG_THRESHOLD_PX = 4;
 
 function isHubKind(kind: MapNode["kind"]): boolean {
-  return kind === "core" || kind === "description" || kind === "intel-hub" || kind === "intel-overflow" || kind === "branch" || kind === "source";
+  return kind === "core" || kind === "description" || kind === "branch";
 }
 
 function branchChipLabel(t: T, branch: MapBranchKey): string {
   if (branch === "description") return t("commodore.description.label");
-  if (branch === "intel") return t("commodore.intel.label");
   return t(MEMORY_BRANCH_LABEL[branch]);
 }
 
@@ -113,14 +108,14 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   readonly onExit: () => void;
   /** 점을 골랐을 때 상세를 보여 줄 수 있도록 호출한다. */
   readonly onNodeActivate?: () => void;
-  /** 빈 상태 안내의 「+ 설명 추가 / + 정보 추가」에서 한 번에 편집까지 연다. */
-  readonly onQuickEdit?: (target: "desc" | "intel") => void;
+  /** 빈 상태 안내의 「+ 설명 추가」에서 한 번에 편집까지 연다. */
+  readonly onQuickEdit?: (target: "desc") => void;
   /** 모바일처럼 레일이 없으면 상세 패널을 무대 아래에 둔다. 기본은 두지 않는다. */
   readonly showPanel?: boolean;
   /** 데스크톱 대화 화면 — 상세·편집 패널을 무대 우측 안쪽에 접기 가능한 글래스 시트로 띄운다. */
   readonly floatingPanel?: boolean;
-  /** 데스크톱 부유 인스펙터에 넘기는 설명·정보 편집기. */
-  readonly editors?: (pickedIntelId: string | null) => MapPanelEditors;
+  /** 데스크톱 부유 인스펙터에 넘기는 설명 편집기. */
+  readonly editors?: () => MapPanelEditors;
   /** 패널 선택·닫기 시 상위 오류 줄을 비운다. */
   readonly onPanelClear?: () => void;
   /** 편집 오류 줄. */
@@ -164,7 +159,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       onNodeActivate?.();
     }
   }, [commodoreId, floatingPanel, onNodeActivate, onPanelClear]);
-  const triggerQuickEdit = useCallback((target: "desc" | "intel") => {
+  const triggerQuickEdit = useCallback((target: "desc") => {
     onPanelClear?.();
     if (floatingPanel) setInspectorOpen(true);
     if (onQuickEdit) onQuickEdit(target);
@@ -205,35 +200,22 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     () => readMapPalette(typeof document === "undefined" ? null : document.documentElement, coreTone),
     [paletteTick, coreTone],
   );
-  // 칩 숫자는 노드 수가 아니라 기억·정보 개수다. 목표·링크는 그래프 개수.
+  // 칩 숫자는 노드 수가 아니라 기억·설명 개수다. 목표·링크는 그래프 개수.
   const chipCounts = useMemo(() => {
-    const counts: Record<MapBranchKey, number> = { description: 0, intel: 0, person: 0, theater: 0, lessons: 0, crew: 0 };
+    const counts: Record<MapBranchKey, number> = { description: 0, person: 0, theater: 0, lessons: 0, crew: 0 };
     counts.description = state.description.text === "" ? 0 : 1;
-    counts.intel = state.intel.length;
     for (const entry of memory.entries) counts[entry.branch] += 1;
     return counts;
-  }, [state.description.text, state.intel.length, memory.entries]);
+  }, [state.description.text, memory.entries]);
   const objectiveCount = useMemo(() => graph.nodes.filter((node) => node.kind === "objective").length, [graph]);
   const linkCount = useMemo(() => fullGraph.edges.filter((edge) => edge.kind === "link").length, [fullGraph]);
-  const isEmpty = state.description.text === "" && graph.intelTotal === 0 && memory.entries.length === 0;
-  // 고른 정보 항목을 지웠으면 요약으로 튕기지 않고 정보 허브에 머문다.
-  const missingPickedIntel = selectedId !== null
-    && selectedId.startsWith("intel:")
-    && !state.intel.some((item) => `intel:${item.id}` === selectedId);
-  useEffect(() => {
-    if (missingPickedIntel) setCommodoreMapSelection(commodoreId, "intel");
-  }, [missingPickedIntel, commodoreId]);
-  const effectiveSelectedId = missingPickedIntel ? "intel" : selectedId;
-  const selectedNode = effectiveSelectedId ? resolveMapDetailNode(graph, effectiveSelectedId, state, memory.entries) : null;
+  const isEmpty = state.description.text === "" && memory.entries.length === 0;
+  const selectedNode = selectedId ? resolveMapDetailNode(graph, selectedId, state, memory.entries) : null;
   const selected: { readonly node: MapNode } | null = selectedNode ? { node: selectedNode } : null;
-  const pickedIntelId = selectedNode?.kind === "intel" ? (selectedNode.intelId ?? null) : null;
   const floatingVisible = floatingPanel === true && inspectorOpen;
-  // 오래된 정보(+N 묶음 안)를 고르면 캔버스에서는 `+N` 묶음 점을 강조한다.
   const canvasSelectionId = useMemo((): string | null => {
     if (selectedId === null) return null;
-    if (graph.byId.has(selectedId)) return selectedId;
-    if (selectedId.startsWith("intel:") && graph.byId.has("intel-overflow")) return "intel-overflow";
-    return selectedId;
+    return graph.byId.has(selectedId) ? selectedId : null;
   }, [selectedId, graph]);
   // 캔버스 초점 — 호버 우선, 없으면 선택. 가려진 점은 초점으로 삼지 않는다.
   const activeFocusId = useMemo((): string | null => {
@@ -262,25 +244,25 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       if (out.length >= 60) break;
       if (!hits.has(id)) continue;
       const kind = graph.byId.get(id)?.kind;
-      if (kind === "memory" || kind === "intel") out.push(id);
+      if (kind === "memory") out.push(id);
     }
     return out;
   }, [hits, orderedIds, graph]);
   const hitLabelSet = useMemo(() => new Set(hitLabelIds), [hitLabelIds]);
-  // 호버·선택 점은 잎이어도 이름표를 띄운다. 이웃은 뼈대(허브·주제·출처·묶음)를 우선 띄우고,
+  // 호버·선택 점은 잎이어도 이름표를 띄운다. 이웃은 뼈대(허브·주제)를 우선 띄우고,
   // 잎끼리 직접 연결된 경우에만 잎 이웃 이름표를 함께 띄워 허브 선택 시 잎 라벨 난립을 막는다.
   const focusLabelSet = useMemo((): ReadonlySet<string> => {
     if (!focusSet || activeFocusId === null) return new Set();
     const out = new Set<string>();
     if (visible.has(activeFocusId)) out.add(activeFocusId);
     const activeKind = graph.byId.get(activeFocusId)?.kind;
-    const activeIsLeaf = activeKind === "memory" || activeKind === "intel" || activeKind === "objective";
+    const activeIsLeaf = activeKind === "memory" || activeKind === "objective";
     let extra = 0;
     for (const id of focusSet) {
       if (id === activeFocusId || !visible.has(id)) continue;
       const kind = graph.byId.get(id)?.kind;
       if (!kind) continue;
-      const isLeaf = kind === "memory" || kind === "intel" || kind === "objective";
+      const isLeaf = kind === "memory" || kind === "objective";
       if (isLeaf && !activeIsLeaf) continue;
       if (extra >= 16) break;
       out.add(id);
@@ -352,8 +334,6 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         }
         return false;
       };
-      const hitsHub = (id: string, rect: { x0: number; y0: number; x1: number; y1: number }, pad = 14): boolean =>
-        hubSpots.some((spot) => spot.id !== id && spot.x > rect.x0 - pad && spot.x < rect.x1 + pad && spot.y > rect.y0 - pad && spot.y < rect.y1 + pad);
       const place = (id: string, node: MapNode, lift: number, always: boolean, allowCrowded = false): void => {
         if (placed.has(id)) return;
         const element = tagRefs.current.get(id);
@@ -361,29 +341,9 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         if (!element || !point) return;
         const w = Math.min(220, node.label.length * 7.5 + 10);
         const maxX = Math.max(4, stageW - w - 4);
-        let x = Math.max(4, Math.min(point.x + lift, maxX));
-        let y = point.y;
-        let rect = rectOf(x, y, w);
-        // 출처 이름표는 바로 오른쪽의 허브(설명 등)나 줄기를 덮기 쉬우므로, 닿으면 구슬 위쪽 빈 자리에 얹는다.
-        if (node.kind === "source" && hitsHub(id, rect, 32)) {
-          const aboveX = Math.max(4, Math.min(point.x - w / 2, maxX));
-          const aboveY = point.y - 22;
-          const aboveRect = rectOf(aboveX, aboveY, w);
-          if (aboveY >= 20 && !hitsHub(id, aboveRect, 18)) {
-            x = aboveX;
-            y = aboveY;
-            rect = aboveRect;
-          } else {
-            const leftX = point.x - lift - w;
-            if (leftX >= 4) {
-              const leftRect = rectOf(leftX, y, w);
-              if (!hitsHub(id, leftRect, 18)) {
-                x = leftX;
-                rect = leftRect;
-              }
-            }
-          }
-        }
+        const x = Math.max(4, Math.min(point.x + lift, maxX));
+        const y = point.y;
+        const rect = rectOf(x, y, w);
         if (!always && (near(rect) || (!allowCrowded && crowded(id, x, y)))) {
           element.style.display = "none";
           return;
@@ -566,11 +526,9 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     if (picks.size === 0 || selectedId === null) return;
     const kept = graph.byId.has(selectedId)
       ? visible.has(selectedId)
-      : selectedId.startsWith("intel:")
-        ? visible.has("intel-overflow") || visible.has("intel")
-        : selectedId.startsWith("obj:")
-          ? picks.has("objective")
-          : false;
+      : selectedId.startsWith("obj:")
+        ? picks.has("objective")
+        : false;
     if (!kept) setSelectedId(null);
   }, [picks, selectedId, graph, visible, setSelectedId]);
 
@@ -801,7 +759,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                       data-fresh={node.fresh}
                       data-stale={node.stale}
                       data-selected={canvasSelectionId === id}
-                      aria-label={nodeAria(t, node, branchName, graph.intelTotal)}
+                      aria-label={nodeAria(t, node, branchName)}
                       tabIndex={rovingId === id ? 0 : -1}
                       onClick={(event) => {
                         event.stopPropagation();
@@ -875,7 +833,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                     tabIndex={searching ? 0 : -1}
                   >✕</button>
                 </div>
-                {(["person", "theater", "lessons", "crew", "intel", "description"] as const).map((branch) => (
+                {(["person", "theater", "lessons", "crew", "description"] as const).map((branch) => (
                   <button
                     key={branch}
                     type="button"
@@ -884,11 +842,11 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                     onClick={() => togglePick(branch)}
                   >
                     <span
-                      className={`commodore-map-sw${branch === "intel" ? " is-diamond" : ""}`}
+                      className="commodore-map-sw"
                       style={{
                         "--c": branch === "description"
                           ? palette.core
-                          : `var(--map-${branch === "intel" ? "intel" : `branch-${branch}`})`,
+                          : `var(--map-branch-${branch})`,
                       } as React.CSSProperties}
                       aria-hidden="true"
                     />
@@ -945,10 +903,6 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                         <span className="commodore-map-quick-plus" aria-hidden="true"><PlusGlyph /></span>
                         <span>{t("commodore.description.add")}</span>
                       </button>
-                      <button type="button" className="commodore-map-notice-btn" onClick={() => triggerQuickEdit("intel")}>
-                        <span className="commodore-map-quick-plus" aria-hidden="true"><PlusGlyph /></span>
-                        <span>{t("commodore.intel.add")}</span>
-                      </button>
                     </span>
                   ) : null}
                 </div>
@@ -960,7 +914,6 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                     {[
                       { sw: "is-core", text: t("commodore.map.legend.core") },
                       { sw: "is-entry", text: t("commodore.map.legend.entry") },
-                      { sw: "is-intel", text: t("commodore.map.legend.intel") },
                       { sw: "is-objective", text: t("commodore.map.legend.objective") },
                       { sw: "is-link", text: t("commodore.map.legend.link") },
                       { sw: "is-shared", text: t("commodore.map.legend.shared") },
@@ -999,7 +952,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   }}
                   onQuickEdit={triggerQuickEdit}
                   onDismiss={() => setInspectorOpen(false)}
-                  editors={editors?.(pickedIntelId)}
+                  editors={editors?.()}
                 />
                 {failureLine}
               </div>

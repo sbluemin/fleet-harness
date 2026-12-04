@@ -4,6 +4,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { COMMODORE_ID, commodoreEntitySchema } from "./entities.js";
+import { hasPendingLegacyIntel } from "./intel-migration.js";
 import { writeFileAtomic } from "./store.js";
 import { EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema } from "./schemas/types.js";
@@ -99,6 +100,7 @@ export function migrateCommodoreData(dataDir: string): CommodoreMigrationResult 
       fs.chmodSync(dir, 0o700);
       const file = path.join(dir, "state.json");
       let state = EMPTY_COMMODORE_STATE;
+      let legacyIntelCarryOver: Record<string, unknown> = {};
       if (stat(file)) {
         const raw = read(file);
         let parsed: unknown;
@@ -110,10 +112,22 @@ export function migrateCommodoreData(dataDir: string): CommodoreMigrationResult 
           return;
         }
         const old = commodoreStateSchema.safeParse(migrateCommodoreState(parsed));
-        if (old.success) state = old.data;
+        if (old.success) {
+          state = old.data;
+          // 스키마에서 `intel`이 제거된 뒤에도 구형 workspace의 원시 `intel`을 직후 `migrateCommodoreIntel`로 넘긴다.
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const record = parsed as Record<string, unknown>;
+            if (hasPendingLegacyIntel(record)) {
+              legacyIntelCarryOver = {
+                intel: record.intel,
+                ...(Object.hasOwn(record, "sources") && record.sources !== undefined ? { sources: record.sources } : {}),
+              };
+            }
+          }
+        }
         else fs.renameSync(file, `${file}.broken-${Date.now()}-${randomUUID()}`);
       }
-      writeFileAtomic(file, JSON.stringify({ ...state, theaters: [{ path: marker.path }] }));
+      writeFileAtomic(file, JSON.stringify({ ...state, ...legacyIntelCarryOver, theaters: [{ path: marker.path }] }));
       if (stat(path.join(dir, MARKER))) fs.unlinkSync(path.join(dir, MARKER));
     };
     /** EXDEV 커밋 뒤 원본이 남은 경우에도 제품 파일이 온전할 때만 지운다. state는 theaters 추가 전후의 의미를 대조한다. */

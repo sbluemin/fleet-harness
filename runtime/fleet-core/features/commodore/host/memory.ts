@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -114,48 +115,13 @@ const refOf = (branch: string, topic: string, slug: string) => `${branch}/${topi
 
 export function createCommodoreMemory(options: CommodoreMemoryOptions): CommodoreMemory {
   const rootFor = (commodoreId: string) => path.join(options.dirFor(commodoreId), "memory");
-
-  /** 실경로가 기억 폴더 안인지 — 밖을 가리키는 링크로 된 갈래·주제·파일은 없는 것으로 본다. */
-  const contained = (root: string, target: string): boolean => {
-    try {
-      const realRoot = fs.realpathSync(root);
-      const real = fs.realpathSync(target);
-      const relative = path.relative(realRoot, real);
-      return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
-    } catch { return false; }
-  };
-
-  const list = (commodoreId: string): MemoryEntry[] => {
-    const root = rootFor(commodoreId);
-    if (!fs.existsSync(root)) return [];
-    const entries: MemoryEntry[] = [];
-    for (const branch of MEMORY_BRANCHES) {
-      const branchDir = path.join(root, branch);
-      if (!isRealDir(branchDir) || !contained(root, branchDir)) continue;
-      for (const topicName of fs.readdirSync(branchDir)) {
-        const topic = topicName.normalize("NFC");
-        if (!memoryTopicSchema.safeParse(topic).success) continue;
-        const topicDir = path.join(branchDir, topicName);
-        if (!isRealDir(topicDir) || !contained(root, topicDir)) continue;
-        for (const fileName of fs.readdirSync(topicDir)) {
-          if (!fileName.endsWith(".md")) continue;
-          const slug = fileName.slice(0, -3);
-          if (!SLUG.test(slug)) continue;
-          const file = path.join(topicDir, fileName);
-          if (!isRealFile(file) || !contained(root, file)) continue;
-          const entry = parseEntryFile(fs.readFileSync(file, "utf8"), branch, topic, slug);
-          if (entry) entries.push(entry);
-          else console.warn(`[objectives] commodore memory entry unreadable, skipped: ${refOf(branch, topic, slug)}`);
-        }
-      }
-    }
-    return entries.sort(compareEntries);
-  };
+  const list = (commodoreId: string): MemoryEntry[] => listMemoryEntries(rootFor(commodoreId));
 
   const fileOf = (commodoreId: string, ref: string) => {
     const { branch, topic, slug } = parseMemoryRef(ref);
     const root = rootFor(commodoreId);
-    return { root, branch, topic, slug, file: path.join(root, branch, topic, `${slug}.md`) };
+    const topicDir = resolveMemoryTopicDir(root, branch, topic);
+    return { root, branch, topic, slug, topicDir, file: path.join(topicDir, `${slug}.md`) };
   };
 
   const find = (commodoreId: string, ref: string): MemoryEntry => {
@@ -165,31 +131,16 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     return found;
   };
 
-  /**
-   * 쓰기 전에 기억 폴더·갈래·주제 자리 중 이미 있는 것이 링크면 거절한다 — mkdir 이 링크를 따라 밖에 디렉터리를 만들기 전에 막는다.
-   * 만든 뒤에도 실경로 담김을 한 번 더 본다.
-   */
-  const prepareDir = (root: string, dirs: readonly string[]) => {
-    for (const dir of [root, ...dirs]) {
-      try { if (fs.lstatSync(dir).isSymbolicLink()) throw new CommodoreStoreError("invalid_ref"); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    }
-    fs.mkdirSync(dirs.at(-1) ?? root, { recursive: true, mode: 0o700 });
-    for (const dir of dirs) if (!contained(root, dir)) throw new CommodoreStoreError("invalid_ref");
-  };
-
   /** 항목을 쓰고 인덱스를 다시 만든다. */
   const write = (commodoreId: string, entry: MemoryEntry) => {
-    const { root, branch, topic, file } = fileOf(commodoreId, entry.ref);
-    prepareDir(root, [path.join(root, branch), path.join(root, branch, topic)]);
-    options.writeFile(file, serializeEntry(entry));
+    const { root, branch, topicDir, file } = fileOf(commodoreId, entry.ref);
+    prepareMemoryDirectory(root, [path.join(root, branch), topicDir]);
+    options.writeFile(file, serializeMemoryEntry(entry));
     rebuildIndex(commodoreId);
   };
 
   const rebuildIndex = (commodoreId: string) => {
-    const root = rootFor(commodoreId);
-    prepareDir(root, []);
-    options.writeFile(path.join(root, INDEX_FILE), renderIndex(list(commodoreId)));
+    rebuildMemoryIndex(rootFor(commodoreId), options.writeFile);
   };
 
   const checkText = (fields: readonly (string | undefined)[]) => {
@@ -211,7 +162,8 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     const { branch, topic, slug } = parseMemoryRef(refOf(input.branch, input.topic, input.slug));
     const ref = refOf(branch, topic, slug);
     checkText([input.title, input.description, input.why, input.how, topic, slug, ...(input.links ?? []), ...(input.sources ?? []).map((source) => source.title)]);
-    checkBody([input.why, input.how]);
+    // 복사는 이미 읽힌 How의 본문 제목까지 보존한다. Why는 다음 절과 구분해야 한다.
+    checkBody([input.why, timestamps ? undefined : input.how]);
     const existing = list(commodoreId);
     if (existing.some((entry) => entry.ref === ref)) throw new CommodoreStoreError("memory_exists");
     if (existing.length >= MAX_MEMORY_ENTRIES) throw new CommodoreStoreError("too_many_memories");
@@ -259,7 +211,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     remove(commodoreId, ref) {
       const current = find(commodoreId, ref);
       const { root, file } = fileOf(commodoreId, current.ref);
-      if (!contained(root, file)) throw new CommodoreStoreError("unknown_memory");
+      if (!containedInMemoryRoot(root, file)) throw new CommodoreStoreError("unknown_memory");
       fs.unlinkSync(file);
       // 빈 주제 디렉터리는 함께 걷는다 — 화면의 빈 주제가 남지 않게. 갈래 디렉터리는 고정이라 둔다.
       try { fs.rmdirSync(path.dirname(file)); } catch { /* 비어 있지 않으면 그대로 */ }
@@ -275,6 +227,109 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
       }
     },
   };
+}
+
+/** tmp→rename. tmp 는 매번 새 이름으로 배타 생성해 이미 있는 자리(특히 밖을 가리키는 링크)를 따라가며 쓰지 않는다. */
+export function writeFileAtomic(file: string, data: string): void {
+  const tmp = `${file}.${process.pid}-${randomUUID()}.tmp`;
+  try {
+    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try { fs.unlinkSync(tmp); } catch { /* 없으면 그만 */ }
+    throw error;
+  }
+}
+
+/** 실경로가 기억 폴더 안인지 — 밖을 가리키는 링크로 된 갈래·주제·파일은 없는 것으로 본다. */
+export function containedInMemoryRoot(root: string, target: string): boolean {
+  try {
+    const realRoot = fs.realpathSync(root);
+    const real = fs.realpathSync(target);
+    const relative = path.relative(realRoot, real);
+    return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  } catch { return false; }
+}
+
+/**
+ * 쓰기 전에 기억 폴더·갈래·주제 자리 중 이미 있는 것이 링크이거나 디렉터리가 아니면 거절한다 —
+ * mkdir 이 링크를 따라 밖에 디렉터리를 만들기 전에 막고, 만든 뒤에도 실경로 담김을 한 번 더 본다.
+ */
+export function prepareMemoryDirectory(root: string, dirs: readonly string[]): void {
+  for (const dir of [root, ...dirs]) {
+    try {
+      const stat = fs.lstatSync(dir);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new CommodoreStoreError("invalid_ref");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  fs.mkdirSync(dirs.at(-1) ?? root, { recursive: true, mode: 0o700 });
+  for (const dir of dirs) if (!containedInMemoryRoot(root, dir)) throw new CommodoreStoreError("invalid_ref");
+}
+
+/** 이미 있는 NFC 동등 주제 폴더가 있으면 그 이름을 재사용한다(NFD 파일시스템 호환). */
+export function resolveMemoryTopicDir(root: string, branch: MemoryBranch, topic: string): string {
+  const normalized = topic.normalize("NFC");
+  const branchDir = path.join(root, branch);
+  if (isRealDir(branchDir) && containedInMemoryRoot(root, branchDir)) {
+    for (const entry of fs.readdirSync(branchDir, { withFileTypes: true })) {
+      if (entry.name.normalize("NFC") === normalized) {
+        if (entry.isSymbolicLink() || !entry.isDirectory()) throw new CommodoreStoreError("invalid_ref");
+        return path.join(branchDir, entry.name);
+      }
+    }
+  }
+  return path.join(branchDir, normalized);
+}
+
+/** MEMORY.md 색인을 링크 검사를 거쳐 원자적으로 다시 쓴다. */
+export function rebuildMemoryIndex(
+  root: string,
+  writeFile: (file: string, data: string) => void = writeFileAtomic,
+  entries: readonly MemoryEntry[] = listMemoryEntries(root),
+): string {
+  prepareMemoryDirectory(root, []);
+  const indexFile = path.join(root, INDEX_FILE);
+  try {
+    const stat = fs.lstatSync(indexFile);
+    if (!stat.isFile() || stat.isSymbolicLink() || !containedInMemoryRoot(root, indexFile)) {
+      throw new CommodoreStoreError("invalid_ref");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const rendered = renderMemoryIndex(entries);
+  writeFile(indexFile, rendered);
+  return rendered;
+}
+
+/** 사령관 `memory/` 트리를 읽어 갈래·주제·제목 순으로 정렬한다. 링크와 깨진 항목은 건너뛴다. */
+export function listMemoryEntries(root: string): MemoryEntry[] {
+  if (!isRealDir(root)) return [];
+  const entries: MemoryEntry[] = [];
+  for (const branch of MEMORY_BRANCHES) {
+    const branchDir = path.join(root, branch);
+    if (!isRealDir(branchDir) || !containedInMemoryRoot(root, branchDir)) continue;
+    for (const topicName of fs.readdirSync(branchDir)) {
+      const topic = topicName.normalize("NFC");
+      if (!memoryTopicSchema.safeParse(topic).success) continue;
+      const topicDir = path.join(branchDir, topicName);
+      if (!isRealDir(topicDir) || !containedInMemoryRoot(root, topicDir)) continue;
+      for (const fileName of fs.readdirSync(topicDir)) {
+        if (!fileName.endsWith(".md")) continue;
+        const slug = fileName.slice(0, -3);
+        if (!SLUG.test(slug)) continue;
+        const file = path.join(topicDir, fileName);
+        if (!isRealFile(file) || !containedInMemoryRoot(root, file)) continue;
+        const entry = parseMemoryEntryFile(fs.readFileSync(file, "utf8"), branch, topic, slug);
+        if (entry) entries.push(entry);
+        else console.warn(`[objectives] commodore memory entry unreadable, skipped: ${refOf(branch, topic, slug)}`);
+      }
+    }
+  }
+  return entries.sort(compareEntries);
 }
 
 function isRealDir(target: string): boolean {
@@ -294,7 +349,7 @@ function compareEntries(a: MemoryEntry, b: MemoryEntry): number {
 const FRONTMATTER_KEYS = ["title", "description", "sources", "links", "created", "updated", "verified"] as const;
 
 /** frontmatter 값은 한 줄 JSON 이다 — 문자열·배열 모두 유효한 YAML 이기도 해 사람이 열어도 읽힌다. */
-function serializeEntry(entry: MemoryEntry): string {
+export function serializeMemoryEntry(entry: MemoryEntry): string {
   const head = {
     title: entry.title,
     description: entry.description,
@@ -329,7 +384,7 @@ const headSchema = z.object({
   verified: z.iso.datetime(),
 });
 
-function parseEntryFile(raw: string, branch: MemoryBranch, topic: string, slug: string): MemoryEntry | null {
+export function parseMemoryEntryFile(raw: string, branch: MemoryBranch, topic: string, slug: string): MemoryEntry | null {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw.replaceAll("\r\n", "\n"));
   if (!match) return null;
   const head: Record<string, unknown> = {};
@@ -341,8 +396,7 @@ function parseEntryFile(raw: string, branch: MemoryBranch, topic: string, slug: 
   const parsed = headSchema.safeParse(head);
   if (!parsed.success) return null;
   const body = match[2]!;
-  const why = section(body, "Why");
-  const how = section(body, "How to apply");
+  const { why, how } = parseBodySections(body);
   if (!why || !how) return null;
   return {
     ref: refOf(branch, topic, slug), branch, topic, slug,
@@ -353,18 +407,35 @@ function parseEntryFile(raw: string, branch: MemoryBranch, topic: string, slug: 
   };
 }
 
-function section(body: string, heading: string): string {
+function parseBodySections(body: string): { readonly why: string; readonly how: string } {
   const lines = body.split("\n");
   // 절 제목은 줄 맨 앞의 `## ` 뿐이다 — 쓰기 검사(BODY_HEADING)와 같은 기준이라, 본문의 들여쓴 `## ` 줄은 본문으로 남는다.
-  const start = lines.findIndex((line) => line.trimEnd() === `## ${heading}`);
-  if (start < 0) return "";
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^## /.test(line));
-  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  const whyStart = lines.findIndex((line) => line.trimEnd() === "## Why");
+  if (whyStart < 0) return { why: "", how: "" };
+  const howAfterWhy = lines.slice(whyStart + 1).findIndex((line) => line.trimEnd() === "## How to apply");
+  if (howAfterWhy >= 0) {
+    const howStart = whyStart + 1 + howAfterWhy;
+    const whyRest = lines.slice(whyStart + 1, howStart);
+    const whyEnd = whyRest.findIndex((line) => /^## /.test(line));
+    const why = (whyEnd < 0 ? whyRest : whyRest.slice(0, whyEnd)).join("\n").trim();
+    // `## How to apply`는 파일의 마지막 절이므로 끝까지 원문 그대로 복원한다(`## ` 줄·코드 블록 포함).
+    const how = lines.slice(howStart + 1).join("\n").trim();
+    return { why, how };
+  }
+  // 비표준 순서(`## How to apply`가 `## Why` 앞)의 기존 수동 파일 호환.
+  const howStart = lines.findIndex((line) => line.trimEnd() === "## How to apply");
+  if (howStart < 0) return { why: "", how: "" };
+  const howRest = lines.slice(howStart + 1, whyStart);
+  const howEnd = howRest.findIndex((line) => /^## /.test(line));
+  const how = (howEnd < 0 ? howRest : howRest.slice(0, howEnd)).join("\n").trim();
+  const whyRest = lines.slice(whyStart + 1);
+  const whyEnd = whyRest.findIndex((line) => /^## /.test(line));
+  const why = (whyEnd < 0 ? whyRest : whyRest.slice(0, whyEnd)).join("\n").trim();
+  return { why, how };
 }
 
 /** MEMORY.md — 갈래·주제 머리 아래 한 줄씩. 사령관이 턴마다 받는 목록이자 사람이 폴더를 열었을 때의 입구다. */
-function renderIndex(entries: readonly MemoryEntry[]): string {
+export function renderMemoryIndex(entries: readonly MemoryEntry[]): string {
   if (!entries.length) return "";
   const lines: string[] = ["# fleet-memory", ""];
   for (const branch of MEMORY_BRANCHES) {

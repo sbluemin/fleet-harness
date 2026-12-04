@@ -1,6 +1,4 @@
 import { nextRoutineAt } from "../shared/routines.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 
 import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { defineConsoleTool } from "../../execution/shared/actions.js";
@@ -18,59 +16,42 @@ import { safeErrorCode, TaskforceStoreError } from "./errors.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_POST_TEXT, MAX_TASKFORCE_TEXT, RECOMMENDED_TASKFORCE_POST_TEXT, TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
-import type { CommodoreIntelProposals } from "./intel-proposals.js";
 import { MEMORY_STALE_MS } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import { MAX_ASK_REASON, MAX_DESCRIPTION, MAX_INTEL_TEXT, type CommodoreAsk, type CommodoreSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_ASK_REASON, MAX_DESCRIPTION, type CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { routineScheduleSchema } from "./schemas/types.js";
 
 /**
  * 사령관 전용 도구 — `fleet-commodore` 묶음으로 사령관 세션에만 실린다. 다른 세션에는 없다.
  *
- * 여덟 도구다: description·intel·memory·conversation·ask·routines·taskforce와
+ * 일곱 도구다: description·memory·conversation·ask·routines·taskforce와
  * 사령관 연락·생성의 commodores(console-tools). 바꾸는 일은 같은 도구의
  * action 입력으로 고른다. 되돌리기 어려운 일(memory 지움)은 그 입력에 밝힌다.
- * 설명·정보는 여기서만 읽힌다(시스템 프롬프트·깨움 턴에 싣지 않는다). Theater 는 Agent SDK 내장 도구(Bash·Glob·Grep·Read)로
- * 직접 다루고, 정보 출처의 이슈만 여기서 읽는다.
+ * 설명은 여기서만 읽힌다(시스템 프롬프트·깨움 턴에 싣지 않는다). Theater 는 Agent SDK 내장 도구(Bash·Glob·Grep·Read)로
+ * 직접 다룬다.
  */
-const MAX_ISSUES = 100;
 /** 사령관·항목 id — 라우트(`host/routes.ts`)와 같은 경계(1..128). */
 const ids = z.string().min(1).max(128);
-const COMMAND_TIMEOUT_MS = 20_000;
-const COMMAND_BUFFER = 1024 * 1024;
-
-export type CommandExecute = (file: "git" | "gh", args: readonly string[], options: { readonly cwd: string; readonly signal?: AbortSignal }) => Promise<{ readonly stdout: string; readonly stderr: string }>;
-
-const execute = promisify(execFile);
-const defaultExecute: CommandExecute = async (file, args, options) => {
-  const env: NodeJS.ProcessEnv = { ...process.env, GH_PROMPT_DISABLED: "1", GH_PAGER: "cat", PAGER: "cat", GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0" };
-  delete env.GH_DEBUG;
-  delete env.GH_FORCE_TTY;
-  return execute(file, [...args], { cwd: options.cwd, env, signal: options.signal, timeout: COMMAND_TIMEOUT_MS, maxBuffer: COMMAND_BUFFER, shell: false, windowsHide: true });
-};
 
 export interface CommodoreToolTheater { readonly theaterId: string; readonly label: string; readonly root: string | null }
 
 export interface CommodoreToolsOptions {
   readonly cwd?: string;
   readonly commodoreId: string;
-  /** `cwd` 가 없을 때 gh 명령이 도는 폴더. */
   readonly theaterRoot: string;
   readonly store: CommodoreStore;
   /** 이 Theater 의 목표 — 질문이 가리킬 목표를 확인한다. 없으면 목표를 가리키는 질문을 받지 않는다. */
   readonly objective?: (objectiveId: string) => { readonly id: string; readonly title: string } | null;
   readonly now?: () => number;
-  readonly execute?: CommandExecute;
   /**
    * 속한 TaskForce 원장 — 판단 턴의 말하기와 conversation의 읽기에 닿는다.
    * 없으면 TF 도구를 거절한다(판단 런타임이 없는 호스트).
    */
   readonly taskforce?: MemorySearchTaskforce;
   /**
-   * 설명·정보 변경 제안. 있으면 제안·목록 도구가 붙는다. 승인·거절은 여기서 없다 — 사람은 라우트로만 답한다.
+   * 설명 변경 제안. 있으면 제안·목록 도구가 붙는다. 승인·거절은 여기서 없다 — 사람은 라우트로만 답한다.
    * 기억은 제안이 아니다. memory save 가 그대로 쓴다.
    */
   readonly proposals?: CommodoreDescriptionProposals;
-  readonly intelProposals?: CommodoreIntelProposals;
 }
 
 /** 같은 턴에 바로잡을 수 있게 거절 사유를 돌려준다 — TaskforceStoreError의 details가 힌트를 싣는다. */
@@ -87,7 +68,6 @@ const rename = (tool: ConsoleMcpTool): ConsoleMcpTool => {
 
 export function createCommodoreTools(options: CommodoreToolsOptions): readonly ConsoleMcpTool[] {
   const now = options.now ?? Date.now;
-  const run = options.execute ?? defaultExecute;
   const caller = { caller: "commodore" } as const;
   const state = () => {
     const current = options.store.read(options.commodoreId);
@@ -134,7 +114,6 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   };
 
   const proposals = options.proposals;
-  const intelProposals = options.intelProposals;
 
   const memorySpec = defineConsoleTool({
     name: "console_memory",
@@ -243,72 +222,6 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         }
         const withdrawn = proposals.withdraw(call.id);
         return text({ id: withdrawn.id, status: withdrawn.status, ...(withdrawn.reason ? { reason: withdrawn.reason } : {}) });
-      } catch (error) { return fail(error); }
-    },
-  }, caller));
-
-  // since 는 「이미 본 가장 최신 항목」이다 — 그 뒤에 들어온 항목과, 그 항목이 들어온 뒤 사람이 고친 항목(더 오래된 것·since 자신 포함)을 함께 돌려준다.
-  // 고친 항목은 id·출처·자리가 그대로라 앞에서부터 자르면 놓친다. 이미 읽은 고침이 같은 editedAt 으로 다시 올 수 있다.
-  const intelSpec = defineConsoleTool({
-    name: "console_intel",
-    description: intelProposals
-      ? "Intel: dated, attributed information, newest first, plus sources. It informs judgment; it does not command. You cannot write intel; propose changes."
-      : "Intel: dated, attributed information, newest first, plus sources. It informs judgment; it does not command.",
-    actions: {
-      read: { kind: "read", callers: ["commodore"], input: z.object({ since: ids.optional().describe("Newest item id you saw."), limit: z.number().int().min(1).max(200).optional().describe("Default 50 for read, 30 for issues.") }) },
-      issues: { kind: "read", callers: ["commodore"], input: z.object({ sourceId: ids.describe("Source id from read."), state: z.enum(["open", "closed", "all"]).optional().describe("Default open."), limit: z.number().int().min(1).max(MAX_ISSUES).optional().describe("Default 50 for read, 30 for issues.") }) },
-      propose: { kind: "write", callers: ["commodore"], input: z.object({ kind: z.enum(["add", "edit", "remove"]), targetId: ids.describe("Any Commodore, including yourself. A new proposal replaces the previous one."), intelId: ids.optional().describe("Item id for edit/remove."), text: z.string().trim().min(1).max(MAX_INTEL_TEXT).optional().describe("New text. An add is attributed to you. Nothing is stored until approval.") }) },
-      proposals: { kind: "read", callers: ["commodore"], input: z.object({}) },
-      withdraw: { kind: "write", callers: ["commodore"], input: z.object({ id: z.string().uuid().describe("Proposal id from proposals; only your own.") }) },
-    },
-  });
-  const intel: ConsoleMcpTool = rename(intelSpec.plugin({
-    execute: async (raw, context) => {
-      const parsed = intelSpec.parse(raw, caller);
-      if (!parsed.ok) return parseFail(parsed);
-      try {
-        const call = parsed.call;
-        if (call.action === "read") {
-          const { intel: items, sources } = state();
-          const end = call.since ? items.findIndex((item) => item.id === call.since) : -1;
-          const seenAt = end >= 0 ? items[end]!.at : 0;
-          const scoped = end >= 0 ? items.filter((item, index) => index < end || (item.editedAt ?? 0) > seenAt) : items;
-          const sliced = scoped.slice(0, call.limit ?? 50).map((item) => ({ id: item.id, at: stamp(item.at), ...(item.editedAt !== undefined ? { editedAt: stamp(item.editedAt) } : {}), source: item.source, text: item.text }));
-          return text({ items: sliced, truncated: sliced.length < scoped.length, ...(call.since && end < 0 ? { sinceUnknown: true } : {}), sources: sources.map(sourceView) });
-        }
-        if (call.action === "issues") {
-          const source = state().sources.find((entry) => entry.id === call.sourceId);
-          if (!source) throw new Error("unknown_source");
-          if (source.kind !== "github-issues") return text({ source: sourceView(source), hint: "This source is a URL. Read it with WebFetch." });
-          if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(source.locator)) throw new Error("invalid_source");
-          const args = ["issue", "list", "-R", source.locator, "--state", call.state ?? "open", "--limit", String(call.limit ?? 30), "--json", "number,title,state,updatedAt,labels,url"];
-          const { stdout } = await run("gh", args, { cwd: options.cwd ?? options.theaterRoot, signal: context.signal }).catch((error: unknown) => { throw new Error(commandFailure(error, "gh_failed")); });
-          const listed = JSON.parse(stdout) as readonly { number?: number; title?: string; state?: string; updatedAt?: string; labels?: readonly { name?: string }[]; url?: string }[];
-          return text({ source: sourceView(source), issues: listed.map((issue) => ({ number: issue.number, title: issue.title, state: issue.state, updatedAt: issue.updatedAt, labels: (issue.labels ?? []).map((label) => label.name).filter((name): name is string => typeof name === "string"), url: issue.url })) });
-        }
-        if (!intelProposals) throw new Error("proposal_unavailable");
-        if (call.action === "proposals") {
-          return text({
-            proposals: intelProposals.list().map((proposed) => {
-              const payload = proposed.payload as { kind: string; targetId: string; intelId?: string; text?: string };
-              return { id: proposed.id, kind: payload.kind, targetId: payload.targetId, ...(payload.intelId ? { intelId: payload.intelId } : {}), ...(payload.text !== undefined ? { text: payload.text } : {}), status: proposed.status, createdAt: stamp(proposed.createdAt) };
-            }),
-          });
-        }
-        if (call.action === "withdraw") {
-          const withdrawn = intelProposals.withdraw(call.id);
-          return text({ id: withdrawn.id, status: withdrawn.status, ...(withdrawn.reason ? { reason: withdrawn.reason } : {}) });
-        }
-        if (call.kind === "add") {
-          if (!call.text || call.intelId) throw new Error("invalid_request");
-          const proposed = intelProposals.proposeAdd(call.targetId, call.text);
-          return text({ id: proposed.id, kind: call.kind, targetId: call.targetId, status: proposed.status, createdAt: stamp(proposed.createdAt) });
-        }
-        if (!call.intelId || (call.kind === "edit" && !call.text) || (call.kind === "remove" && call.text)) throw new Error("invalid_request");
-        const proposed = call.kind === "edit"
-          ? intelProposals.proposeEdit(call.targetId, call.intelId, call.text ?? "")
-          : intelProposals.proposeRemove(call.targetId, call.intelId);
-        return text({ id: proposed.id, kind: call.kind, targetId: call.targetId, status: proposed.status, createdAt: stamp(proposed.createdAt) });
       } catch (error) { return fail(error); }
     },
   }, caller));
@@ -490,17 +403,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     },
   }, caller));
 
-  return [description, intel, memory, conversation, ask, routines, taskforce];
+  return [description, memory, conversation, ask, routines, taskforce];
 }
 
-const sourceView = (source: CommodoreSource) => ({ id: source.id, kind: source.kind, label: source.label, locator: source.locator });
 const stamp = (ms: number) => new Date(ms).toISOString();
-
-function commandFailure(error: unknown, fallback: string): string {
-  const failure = error as NodeJS.ErrnoException & { killed?: boolean; stderr?: string };
-  if (failure.code === "ENOENT") return "command_unavailable";
-  if (failure.killed || failure.code === "ABORT_ERR") return "timeout";
-  if (/gh auth login|not logged|authentication|bad credentials|GH_TOKEN/i.test(failure.stderr ?? "")) return "auth_required";
-  if (/not a git repository/i.test(failure.stderr ?? "")) return "not_a_repository";
-  return fallback;
-}

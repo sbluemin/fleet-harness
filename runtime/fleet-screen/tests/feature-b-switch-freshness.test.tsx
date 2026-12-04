@@ -188,7 +188,6 @@ function makeMutableServer(initial: MutableServerState): {
             commodoreId: found.commodoreId,
             alias: found.alias,
             description: found.description,
-            intel: [],
             asks: found.asks,
             theaters: summary.theaters,
             routines: [],
@@ -1066,7 +1065,6 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
           commodoreId: BETA_COMMODORE_2_ID,
           alias: "Beta OOB Comm",
           description: "Live updated description",
-          intel: [],
           asks: [],
           theaters: [{ theaterId: BETA_THEATER_2_ID, name: "Beta OOB Pier", label: "Beta OOB Pier", status: "available", path: `/tmp/srv-b/${BETA_THEATER_2_ID}` }],
           routines: [],
@@ -1089,7 +1087,6 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
           commodoreId: BETA_COMMODORE_2_ID,
           alias: "Beta Renamed Live",
           description: "Live updated description",
-          intel: [],
           asks: [],
           theaters: [{ theaterId: BETA_THEATER_2_ID, name: "Beta OOB Pier", label: "Beta OOB Pier", status: "available", path: `/tmp/srv-b/${BETA_THEATER_2_ID}` }],
           routines: [],
@@ -1134,7 +1131,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     // Emit 3 distinct non-language state events while flight #1 is still pending.
     serverB.state.commodores.find((c) => c.commodoreId === BETA_COMMODORE_2_ID)!.description = "After 3 in-flight events";
-    for (const change of ["asks", "description", "intel"] as const) {
+    for (const change of ["asks", "description", "alias"] as const) {
       act(() => {
         serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
           op: "state",
@@ -1144,7 +1141,6 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
             commodoreId: BETA_COMMODORE_2_ID,
             alias: "Beta Coalesce Comm",
             description: "After 3 in-flight events",
-            intel: [],
             asks: [],
             theaters: [],
             routines: [],

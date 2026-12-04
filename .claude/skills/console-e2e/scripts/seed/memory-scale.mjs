@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Seed three commodores on a running owned Console with fixed fleet-memory and intel scales.
+ * Seed three commodores on a running owned Console with fixed fleet-memory scales.
  * Procedure: ../../references/seed.md
  *
  *   node memory-scale.mjs --dir <FLEET_CONSOLE_DATA_DIR>
@@ -8,8 +8,8 @@
  * POST /api/v1/commodore/memory is read-only (only the Commodore writes). Entries are files
  * under <dir>/commodore/<id>/memory/<branch>/<topic>/<slug>.md in the shape parseEntryFile
  * accepts (runtime/fleet-core/features/commodore/host/memory.ts serializeEntry). This does
- * not write MEMORY.md. Description and intel use the product routes, which wake the commodore,
- * so the Console must be on the owned fake agent. No provider call.
+ * not write MEMORY.md. Setting the description wakes the commodore, so the Console must
+ * use the owned fake agent. No provider call.
  *
  * stdout is one JSON object (counts and branch distribution read back from the API), also
  * saved as <dir>/memory-scale.json. A second run stops. Refuses the real ~/.fleet root.
@@ -30,9 +30,9 @@ const TOPICS = {
 // Measured branch mix of a large commodore (person 34, theater 12, lessons 34, crew 1).
 const WEIGHTS = [["person", 0.42], ["theater", 0.15], ["lessons", 0.41], ["crew", 0.02]];
 const SCALES = [
-  { alias: "규모 21", memory: 21, intel: 5, seed: 21 },
-  { alias: "규모 80", memory: 80, intel: 12, seed: 80 },
-  { alias: "규모 200", memory: 200, intel: 40, seed: 200 },
+  { alias: "규모 21", memory: 21, seed: 21 },
+  { alias: "규모 80", memory: 80, seed: 80 },
+  { alias: "규모 200", memory: 200, seed: 200 },
 ];
 const DAY = 86_400_000;
 
@@ -118,17 +118,13 @@ const commodores = [];
 for (const scale of SCALES) {
   const { commodoreId } = await api("POST", "/api/v1/commodore/create", { alias: scale.alias });
   if (typeof commodoreId !== "string") fail("commodore/create returned no commodoreId");
-  await api("POST", "/api/v1/commodore/description", { commodoreId, text: `${scale.alias} — 합성 사령관. 기억 ${scale.memory}개, 정보 ${scale.intel}개.` });
-  for (let k = 0; k < scale.intel; k += 1) await api("POST", "/api/v1/commodore/intel/add", { commodoreId, text: `합성 정보 ${k + 1}: 검증용 예시 사실.` });
+  await api("POST", "/api/v1/commodore/description", { commodoreId, text: `${scale.alias} — 합성 사령관. 기억 ${scale.memory}개.` });
   writeEntries(resolved, commodoreId, plan(scale.memory, scale.seed), now);
   const listed = await api("POST", "/api/v1/commodore/memory", { commodoreId });
   const entries = listed?.entries ?? [];
-  const state = await api("POST", "/api/v1/commodore/state", { commodoreId });
-  const intel = state?.state?.intel ?? [];
   if (entries.length !== scale.memory) fail(`${scale.alias}: memory API returned ${entries.length}, expected ${scale.memory}`);
-  if (intel.length !== scale.intel) fail(`${scale.alias}: intel API returned ${intel.length}, expected ${scale.intel}`);
   const { branches, linked } = tally(entries);
-  commodores.push({ alias: scale.alias, commodoreId, memory: entries.length, intel: intel.length, branches, linked });
+  commodores.push({ alias: scale.alias, commodoreId, memory: entries.length, branches, linked });
 }
 const ids = { profile: "memory-scale", commodores };
 writeFileSync(marker, `${JSON.stringify(ids, null, 2)}\n`);

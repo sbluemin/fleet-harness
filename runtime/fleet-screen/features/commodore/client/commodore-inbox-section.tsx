@@ -41,7 +41,6 @@ import { clockTime, nextRoutineWord } from "./commodore-header.js";
 import { openCommodoreConversation, openCommodoreMap, openCommodoreTheaterSettings } from "./commodore-conversation.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import {
-  addCommodoreIntel,
   clearCommodore,
   commodoreLanguage,
   COMMODORE_INBOX_SECTION_ID,
@@ -57,9 +56,6 @@ import {
   readCommodore,
   transcriptNeeded,
   readCommodoreExperiment,
-  removeCommodoreIntel,
-  INTEL_EDIT_ATTRIBUTE,
-  useCommodoreIntelEdits,
   retryCommodore,
   retryCommodoreNewSession,
   skipCommodoreFailed,
@@ -123,9 +119,9 @@ function commodoreStatusLine(t: T, commodoreId: string): string {
 }
 
 /**
- * 없어진 「정보」 칸(옛 지시·기억 칸 포함) 주소가 가는 신경망 노드 — null 은 고르지 않은 요약이다. 설명·정보·기억은 신경망이 맡는다.
+ * 없어진 「정보」 칸(옛 지시·기억 칸 포함) 주소가 가는 신경망 노드 — null 은 고르지 않은 요약이다. 설명·기억은 신경망이 맡는다.
  */
-const RETIRED_INFO_PAGES: ReadonlyMap<string, string | null> = new Map([["info", "intel"], ["directive", "desc"], ["memory", null]]);
+const RETIRED_INFO_PAGES: ReadonlyMap<string, string | null> = new Map([["info", null], ["directive", "desc"], ["memory", null]]);
 
 /**
  * Theater Inbox 의 「사령관」 섹션 — 기록·루틴·설정. 시트 틀과 칸 목록은 호스트가, 본문은 여기가 그린다.
@@ -542,11 +538,10 @@ function turnDuration(t: T, durationMs: number | undefined): string | null {
 /** 시트를 닫아도 남기는 입력. Theater마다 하나고, 전송·저장으로 비운 값은 지운다. */
 interface SheetDraft {
   readonly description: string | null;
-  readonly intel: string;
 }
 const sheetDrafts = new Map<string, SheetDraft>();
 function sheetDraft(theaterId: string): SheetDraft {
-  return sheetDrafts.get(theaterId) ?? { description: null, intel: "" };
+  return sheetDrafts.get(theaterId) ?? { description: null };
 }
 function rememberSheetDraft(theaterId: string, patch: Partial<SheetDraft>): void {
   sheetDrafts.set(theaterId, { ...sheetDraft(theaterId), ...patch });
@@ -1135,8 +1130,8 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
     setSaving(true);
     void saveCommodoreDescription(commodoreId, draft).then(close).catch(onFail).finally(() => setSaving(false));
   };
-  const preview = <button ref={previewRef} type="button" className={description.text ? "objectives-commodore-description-preview" : phone ? "objectives-cm-gr objectives-cm-intel-add commodore-theaters-phone-add" : "commodore-theaters-add"} title={description.text ? t("commodore.description.edit") : undefined} disabled={!online} onClick={() => { onClear(); setEditing(true); }}>
-    {description.text || <><span className={phone ? "objectives-cm-intel-plus" : "objectives-row-ic objectives-plus"} aria-hidden="true"><PlusGlyph /></span><span className={phone ? "objectives-cm-gr-tx" : undefined}>{t("commodore.description.add")}</span></>}
+  const preview = <button ref={previewRef} type="button" className={description.text ? "objectives-commodore-description-preview" : phone ? "objectives-cm-gr commodore-theaters-phone-add" : "commodore-theaters-add"} title={description.text ? t("commodore.description.edit") : undefined} disabled={!online} onClick={() => { onClear(); setEditing(true); }}>
+    {description.text || <><span className={phone ? "objectives-cm-add-plus" : "objectives-row-ic objectives-plus"} aria-hidden="true"><PlusGlyph /></span><span className={phone ? "objectives-cm-gr-tx" : undefined}>{t("commodore.description.add")}</span></>}
   </button>;
   return (
     <section className="objectives-commodore-section objectives-commodore-panel-section">
@@ -1152,153 +1147,5 @@ export function CommodoreDescription({ t, commodoreId, description, onFail, onCl
         </div>
       </> : phone && !description.text ? <div className="objectives-cm-grp">{preview}</div> : preview}
     </section>
-  );
-}
-
-/* ── 정보 ─────────────────────────────────────────────────────────────── */
-
-/** 자리 편집 입력이 열리면 커서를 글 끝에 둔다 — 고치기는 대개 덧붙이기다. 모듈 함수라 ref 는 붙을 때 한 번만 불린다. */
-export function focusAtEnd(element: HTMLTextAreaElement | null): void {
-  if (!element) return;
-  element.focus();
-  element.setSelectionRange(element.value.length, element.value.length);
-}
-
-/**
- * 「+ 정보 추가」 한 줄의 입력 — 데스크톱 신경망의 정보 노드와 폰 정보 화면이 함께 쓴다. 초안은 시트를 닫아도 남는다. Enter 는 추가, Shift+Enter 는
- * 줄바꿈이고 한글 조합 중의 Enter 는 넘긴다. 폰의 화면 키보드(굵은 포인터)에서는 Enter 가 줄바꿈이라 추가는 곁의 단추로 한다.
- * 추가하는 동안 고쳐 쓴 글은 지우지 않는다.
- */
-export function useCommodoreIntelAdd(theaterId: string, { phone = false, online = true, onFail, onClear }: { readonly phone?: boolean; readonly online?: boolean; readonly onFail: (error: unknown) => void; readonly onClear: () => void }) {
-  const [draft, setDraft] = useState(() => sheetDraft(theaterId).intel);
-  useEffect(() => { rememberSheetDraft(theaterId, { intel: draft }); }, [theaterId, draft]);
-  const [adding, setAdding] = useState(false);
-  const composing = useRef(false);
-  const add = () => {
-    const value = draft.trim();
-    if (!value || adding || !online) return;
-    onClear();
-    setAdding(true);
-    void addCommodoreIntel(theaterId, value).then(() => setDraft((current) => (current === draft ? "" : current))).catch(onFail).finally(() => setAdding(false));
-  };
-  return {
-    draft,
-    adding,
-    add,
-    field: {
-      value: draft,
-      maxLength: 4_000,
-      rows: 1,
-      readOnly: adding,
-      onChange: (event: { readonly target: { readonly value: string } }) => setDraft(event.target.value),
-      onCompositionStart: () => { composing.current = true; },
-      onCompositionEnd: () => { composing.current = false; },
-      onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
-        if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
-        if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || (phone && touchFirst())) return;
-        event.preventDefault();
-        add();
-      },
-    },
-  };
-}
-
-export function CommodoreIntel({ t, theaterId, intel, sources, selectedId, focusAddKey, onFail, onClear }: {
-  readonly t: T;
-  readonly theaterId: string;
-  readonly intel: readonly { readonly id: string; readonly at: number; readonly source: string; readonly text: string; readonly editedAt?: number | undefined }[];
-  readonly sources: readonly { readonly id: string; readonly kind: string; readonly label: string; readonly locator: string }[];
-  /** 신경망에서 고른 정보 항목 — 목록에서 같은 줄을 은은히 짚어 편집·삭제 대상을 바로 찾게 한다. */
-  readonly selectedId?: string | null;
-  /** 요약·빈 상태에서 「+ 정보 추가」를 눌렀을 때 입력창으로 바로 초점을 옮긴다. */
-  readonly focusAddKey?: number;
-  readonly onFail: (error: unknown) => void;
-  readonly onClear: () => void;
-}) {
-  const editing = useCommodoreIntelEdits(theaterId, intel, { onClear });
-  const adder = useCommodoreIntelAdd(theaterId, { onFail, onClear });
-  const addInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const lastFocusAddKey = useRef(0);
-  useEffect(() => {
-    if (!focusAddKey || focusAddKey === lastFocusAddKey.current) return;
-    lastFocusAddKey.current = focusAddKey;
-    const frame = window.requestAnimationFrame(() => addInputRef.current?.focus({ preventScroll: true }));
-    return () => window.cancelAnimationFrame(frame);
-  }, [focusAddKey]);
-  const hintId = `objectives-commodore-intel-add-hint-${theaterId}`;
-  const sourceLabel = (source: string) => source === "person" ? t("commodore.intel.fromYou") : sources.find((candidate) => candidate.id === source)?.label ?? source;
-  const day = (at: number) => { const date = new Date(at); return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
-  // 구분선(앞 섹션과의 경계) 하나 밑에 정보 목록과 「+ 정보 추가」가 한 덩어리로 선다.
-  // 정보 출처 목록은 보이지 않는다(아직 없는 기능) — 출처가 단 항목의 이름표에만 `sources` 를 쓴다.
-  return (
-    <div className="objectives-commodore-section objectives-commodore-panel-section">
-      <h3 className="objectives-commodore-panel-title">{t("commodore.intel.label")}</h3>
-      {intel.length === 0 ? <p className="objectives-commodore-hint">{t("commodore.intel.empty")}</p> : (
-        <ul ref={editing.listRef} className="objectives-commodore-intel-list">
-          {intel.map((item) => {
-            const edit = editing.edits[item.id];
-            // 출처와 「수정됨」은 한 덩어리로 줄을 넘긴다 — 사이 공백은 끊기지 않는 공백이다.
-            const meta = <span className="objectives-commodore-intel-source">{sourceLabel(item.source)}{item.editedAt !== undefined ? <span title={t("commodore.intel.editedAt", { time: `${day(item.editedAt)} ${clockTime(item.editedAt)}` })}>{"\u00a0·\u00a0"}{t("commodore.intel.edited")}</span> : null}</span>;
-            if (edit) {
-              const unchanged = edit.draft.trim() === item.text;
-              return (
-                <li key={item.id} className={`is-editing${selectedId === item.id ? " is-picked" : ""}`}>
-                  <span className="objectives-commodore-intel-when">{day(item.at)}</span>
-                  <div className="objectives-commodore-intel-edit">
-                    <textarea
-                      ref={focusAtEnd}
-                      className="objectives-commodore-input objectives-commodore-intel-field"
-                      value={edit.draft}
-                      maxLength={4_000}
-                      readOnly={edit.saving}
-                      aria-label={t("commodore.intel.editField")}
-                      onChange={(event) => editing.change(item.id, event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!edit.saving) editing.cancel(item.id); return; }
-                        // Enter 는 저장, Shift+Enter 는 줄바꿈 — 사령관 메시지 입력과 같은 손버릇이다.
-                        if (event.key === "Enter" && !event.shiftKey && !event.altKey) { event.preventDefault(); editing.save(item.id); }
-                      }}
-                    />
-                    {edit.error ? <p className="objectives-commodore-intel-error" role="alert">{t("commodore.failed", { code: errorWord(t, edit.error) })}</p> : null}
-                    <div className="objectives-commodore-intel-edit-foot">
-                      {meta}
-                      <span className="objectives-commodore-hint">{t("commodore.intel.editHint")}</span>
-                      <button type="button" className="objectives-commodore-text-button" disabled={edit.saving} onClick={() => editing.cancel(item.id)}>{t("commodore.intel.cancel")}</button>
-                      <button type="button" className="objectives-btn" disabled={edit.saving || !edit.draft.trim() || unchanged} onClick={() => editing.save(item.id)}>{t(edit.saving ? "commodore.intel.saving" : "commodore.intel.save")}</button>
-                    </div>
-                  </div>
-                </li>
-              );
-            }
-            return (
-              <li key={item.id} className={selectedId === item.id ? "is-picked" : undefined}>
-                <span className="objectives-commodore-intel-when">{day(item.at)}</span>
-                {/* 본문을 누르면 그 자리에서 고친다 — 글을 끌어 고른 뒤의 클릭은 복사하려는 것이라 열지 않는다. */}
-                <span className="objectives-commodore-intel-text is-editable" onClick={() => { if (!window.getSelection()?.toString()) editing.open(item.id); }}>{item.text}{meta}</span>
-                <span className="objectives-commodore-intel-actions">
-                  <button type="button" className="objectives-commodore-text-button" {...{ [INTEL_EDIT_ATTRIBUTE]: item.id }} aria-label={t("commodore.intel.editAria")} onClick={() => editing.open(item.id)}>{t("commodore.intel.edit")}</button>
-                  <button type="button" className="objectives-commodore-text-button" aria-label={t("commodore.intel.removeAria")} onClick={() => { onClear(); void removeCommodoreIntel(theaterId, item.id).catch(onFail); }}>{t("commodore.intel.remove")}</button>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {/* 「+ 임무 추가」와 같은 한 줄 — 테두리 없는 입력의 자리표가 이름을 대신하고, 글이 길면 줄이 내용만큼 자란다. */}
-      <div className="objectives-commodore-intel-add">
-        <span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span>
-        <div className="objectives-commodore-intel-add-body">
-          <textarea
-            ref={addInputRef}
-            {...adder.field}
-            aria-label={t("commodore.intel.add")}
-            placeholder={t("commodore.intel.add")}
-            {...(adder.draft.trim() ? { "aria-describedby": hintId } : {})}
-          />
-          {adder.draft.trim() ? <p id={hintId} className="objectives-commodore-hint">{t("commodore.intel.addHint")}</p> : null}
-        </div>
-      </div>
-    </div>
   );
 }

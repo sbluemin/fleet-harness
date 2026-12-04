@@ -128,19 +128,18 @@ const scenesKo: readonly FleetGlanceSceneCopy[] = [
     tech: "Context Engineering",
     title: "컨텍스트 엔지니어링 · 렌즈로 거른 것만 들어가요",
     body: "에이전트가 무엇을 읽느냐가 결과를 정해요. 플릿은 쌓인 기록을 그대로 넣지 않고, 사령관 설명을 맨 위 기준으로 두고 필요한 것만 골라 넣어요.",
-    tags: ["설명 · 최상위 기준", "정보", "기억", "원문과 이미지를 지킨 brief", "목표 기록 검색", "세션 교대 요약", "태스크포스 새 발언"],
+    tags: ["설명 · 최상위 기준", "기억", "원문과 이미지를 지킨 brief", "목표 기록 검색", "세션 교대 요약", "태스크포스 새 발언"],
     rest: 5,
     canvas: {
       pile: "쌓여 있는 기록",
       reading: "에이전트가 읽는 것",
       pick: "고르기",
       item0: "설명 · 최상위 기준",
-      item1: "정보 (intel)",
-      item2: "기억 (fleet-memory)",
-      item3: "brief 원문 · 이미지",
-      item4: "목표 기록 검색",
-      item5: "세션 교대 때 최근 일 요약",
-      item6: "태스크포스 새 발언",
+      item1: "기억 (fleet-memory)",
+      item2: "brief 원문 · 이미지",
+      item3: "목표 기록 검색",
+      item4: "세션 교대 때 최근 일 요약",
+      item5: "태스크포스 새 발언",
     },
   },
   {
@@ -191,7 +190,7 @@ const scenesKo: readonly FleetGlanceSceneCopy[] = [
     canvas: {
       outer: "바깥 바퀴 · 사령관",
       inner: "작은 바퀴 · 지휘관의 미션 수행",
-      stop0: "설명 · 정보",
+      stop0: "설명 · 기억",
       stop1: "목표",
       stop2: "결과 판단",
       learn0: "회고",
@@ -310,19 +309,18 @@ const scenesEn: readonly FleetGlanceSceneCopy[] = [
     tech: "Context Engineering",
     title: "Context engineering · only what passes the lens goes in",
     body: "What an agent reads decides the outcome. Fleet doesn't pour in every accumulated record — the commodore's description stays the top authority, and only what's needed is picked out.",
-    tags: ["Description · top authority", "Intel", "Memory", "Briefs keep source text & images", "Objective record search", "Handoff summaries on session change", "TaskForce's newest utterances"],
+    tags: ["Description · top authority", "Memory", "Briefs keep source text & images", "Objective record search", "Handoff summaries on session change", "TaskForce's newest utterances"],
     rest: 5,
     canvas: {
       pile: "Piled-up records",
       reading: "What the agent reads",
       pick: "Curating",
       item0: "Description leads",
-      item1: "Intel (intel)",
-      item2: "Memory (fleet-memory)",
-      item3: "Brief source text · images",
-      item4: "Objective record search",
-      item5: "Session-handoff recap",
-      item6: "TaskForce new utterances",
+      item1: "Memory (fleet-memory)",
+      item2: "Brief source text · images",
+      item3: "Objective record search",
+      item4: "Session-handoff recap",
+      item5: "TaskForce new utterances",
     },
   },
   {
@@ -373,7 +371,7 @@ const scenesEn: readonly FleetGlanceSceneCopy[] = [
     canvas: {
       outer: "Outer wheel · commodore",
       inner: "Inner wheel · the commander's missions",
-      stop0: "Description · intel",
+      stop0: "Description · memory",
       stop1: "Objective",
       stop2: "Judging results",
       learn0: "Retrospective",
@@ -438,7 +436,7 @@ export function fleetGlanceScenes(locale: ConsoleLocale): readonly FleetGlanceSc
 }
 
 const summaryKo: readonly FleetGlanceSummaryRow[] = [
-  { icon: "lens", title: "컨텍스트 엔지니어링", body: "설명을 기준으로, 필요한 기록만 골라 넣어요", detail: "설명 · 정보 · 기억 · brief" },
+  { icon: "lens", title: "컨텍스트 엔지니어링", body: "설명을 기준으로, 필요한 기록만 골라 넣어요", detail: "설명 · 기억 · brief" },
   { icon: "shells", title: "하네스 엔지니어링", body: "규칙·도구·격리로 모델을 감싸요", detail: "CLAUDE.md · skills · worktree" },
   { icon: "comet", title: "루프 엔지니어링", body: "증거로 완료 기준을 채울 때까지 돌아요", detail: "계획 → 미션 → 증거 → 인계" },
   { icon: "spiro", title: "이중 루프", body: "일하는 바퀴 위에서 배우는 바퀴가 돌아요", detail: "회고 → learning-harvest" },
@@ -447,7 +445,7 @@ const summaryKo: readonly FleetGlanceSummaryRow[] = [
 ];
 
 const summaryEn: readonly FleetGlanceSummaryRow[] = [
-  { icon: "lens", title: "Context engineering", body: "The description leads; only needed records go in", detail: "Description · intel · memory · briefs" },
+  { icon: "lens", title: "Context engineering", body: "The description leads; only needed records go in", detail: "Description · memory · briefs" },
   { icon: "shells", title: "Harness engineering", body: "Rules, tools, and isolation wrap the model", detail: "CLAUDE.md · skills · worktrees" },
   { icon: "comet", title: "Loop engineering", body: "Circles until evidence fills the done criteria", detail: "Plan → mission → evidence → handoff" },
   { icon: "spiro", title: "Double loop", body: "A learning wheel turns above the working wheel", detail: "Retrospective → learning-harvest" },
