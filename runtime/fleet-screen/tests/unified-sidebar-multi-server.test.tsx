@@ -64,6 +64,8 @@ interface FakeUnifiedServerSeed {
   readonly supportUnifiedEndpoint?: boolean;
   readonly unifiedGetStatus?: () => number;
   readonly includeRemoteAccess?: boolean;
+  /** HTTP status of the next commodore/list answer (defaults to 200). */
+  readonly commodoreListStatus?: () => number;
 }
 
 function makeFakeServer(seed: FakeUnifiedServerSeed): {
@@ -179,6 +181,8 @@ function makeFakeServer(seed: FakeUnifiedServerSeed): {
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/list") {
+        const listStatus = seed.commodoreListStatus?.() ?? 200;
+        if (listStatus !== 200) return new Response(JSON.stringify({ error: "temporary_unavailable" }), { status: listStatus });
         return new Response(JSON.stringify({
           commodores: buildCommodoreList(),
           order: commodores.map((c) => c.id),
@@ -609,7 +613,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
   });
 
-  it("opens managed machine details straight from home and WSL row chips without switching, and keeps the app menu to its three items", async () => {
+  it("keeps commodore-list loading, failure, and empty recovery apart, opens managed machine details from the failure bar and row chips without switching, and keeps the app menu to its three items", async () => {
     const existingLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -623,13 +627,16 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       unsectionedCollapsed: false,
     };
 
+    // Home has no commodores and its first commodore/list answer fails, so loading, failure, and an empty recovery stay apart.
+    let homeListStatus = 503;
     const homeServer = makeFakeServer({
       id: "home",
       machineId: UNIFIED_SIDEBAR_HOME,
       kind: "home",
       label: "This computer",
-      commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+      commodores: [],
       initialUnifiedLayout: existingLayout,
+      commodoreListStatus: () => homeListStatus,
     });
     // Mirrors Windows stopped WSL: connection status may still be "connecting" while managed details report lifecycle "stopped" + actions ["start"].
     const stoppedWsl = makeFakeServer({
@@ -659,7 +666,26 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     ]);
 
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    const failureBar = () => root.querySelector<HTMLButtonElement>(".conversation-dock-failure-bar");
+    const failedNote = () => root.querySelector<HTMLElement>('[data-testid="side-bar-list-failed"]');
+    const starter = () => root.querySelector('[data-testid="side-bar-starter"]');
+    // In flight: the list has not answered, so neither the starter nor the failure surfaces show.
+    expect(failureBar()).toBeNull();
+    expect(failedNote()).toBeNull();
+    expect(starter()).toBeNull();
     await flushUi(600);
+
+    // Failed: a machine bar stands right above the bottom selector (outside the list) and the list offers a retry instead of the starter.
+    expect(failureBar()).not.toBeNull();
+    expect(failureBar()!.closest(".conversation-dock-failure")!.nextElementSibling?.classList.contains("conversation-dock-host")).toBe(true);
+    expect(root.querySelector(".objective-records-side-bar-chips .conversation-dock-failure-bar")).toBeNull();
+    expect(failedNote()).not.toBeNull();
+    expect(starter()).toBeNull();
+    // The bar opens the current machine's management: the runtime details dialog for the managed home console.
+    act(() => { failureBar()!.click(); });
+    await flushUi(100);
+    expect(bundle.managed!.openDetailsCalls).toEqual(["home"]);
+    expect(document.querySelector(".unified-machine-card")).toBeNull();
 
     // A stopped WSL without commodores gets no row, notice, or app-menu entry: the menu holds only Archive, Help and Settings.
     expect(root.querySelector(".unified-machine-notice")).toBeNull();
@@ -667,18 +693,17 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.children).toHaveLength(3);
     expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(menu.textContent).not.toMatch(/Start|Restart|No commodores/);
-    expect(root.querySelector('[data-testid="side-bar-starter"]')).toBeNull();
-
-    // The home row chip opens the runtime's details dialog for home directly — no intermediate card, no switch.
-    const homeChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .unified-machine-chip`);
-    expect(homeChip).not.toBeNull();
-    act(() => { homeChip!.click(); });
-    await flushUi(100);
-    expect(bundle.managed!.openDetailsCalls).toEqual(["home"]);
-    expect(document.querySelector(".unified-machine-card")).toBeNull();
     expect(bundle.managed!.runCalls).toEqual([]);
 
-    // A managed WSL row chip opens that machine's details while the window stays on home.
+    // Recovery: the retried list answers with no commodores — the bar and retry go away and the empty list shows the starter.
+    homeListStatus = 200;
+    act(() => { failedNote()!.querySelector<HTMLButtonElement>("button")!.click(); });
+    await flushUi(300);
+    expect(failureBar()).toBeNull();
+    expect(failedNote()).toBeNull();
+    expect(starter()).not.toBeNull();
+
+    // Row chips open machine management straight from the row while the window stays on home.
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     const withWslRowLayout: UnifiedSidebarLayout = {
       v: 1,
@@ -729,11 +754,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreen(root, cardBundle.slots); });
     await flushUi(600);
 
+    const homeChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .unified-machine-chip`);
+    expect(homeChip).not.toBeNull();
+    act(() => { homeChip!.click(); });
+    await flushUi(100);
     const wslChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .unified-machine-chip`);
     expect(wslChip).not.toBeNull();
     act(() => { wslChip!.click(); });
     await flushUi(100);
-    expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
+    expect(cardBundle.managed!.openDetailsCalls).toEqual(["home", WSL_CONNECTION_ID]);
     expect(document.querySelector(".unified-machine-card")).toBeNull();
     expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe("home");
   });

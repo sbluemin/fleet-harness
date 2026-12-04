@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { consoleSwitchButton } from "./console-menu.js";
+import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,8 +9,7 @@ import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/f
 import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
-import type { MountScreen } from "../slots/index.js";
-import { mountScreen } from "../index.js";
+import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import {
@@ -682,14 +681,9 @@ async function flushUi(ms = 400): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
 
-function clickServerChip(root: HTMLElement, label: string): void {
-  const button = consoleSwitchButton(root, { label });
-  act(() => button.click());
-}
-
 describe("feature-a switch freshness across inactive server mutations", () => {
   let root: HTMLDivElement;
-  let activeHandle: ReturnType<MountScreen> | null = null;
+  let activeHandle: ScreenTestMount | null = null;
   let restoreDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -743,7 +737,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en", ...storageExtra },
     });
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(500);
     const shell = root.querySelector(".console-shell");
     expect(shell).not.toBeNull();
@@ -756,7 +750,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(readBoard(ALPHA_COMMODORE_ID).groups.map((g) => g.name)).toEqual(["Alpha Group v1"]);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -791,7 +785,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     });
 
     // Switch B -> A without remounting App
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -823,7 +817,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     ]);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -863,7 +857,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     });
 
     // Switch B -> A
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -897,15 +891,15 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       },
     );
     // Warm up Beta so both server buckets are hydrated before testing a non-unmounting switch
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
 
     const composerBefore = root.querySelector(".group-composer");
     expect(composerBefore).not.toBeNull();
     // On A with both servers hydrated, switching A -> B keeps GroupComposer & LaunchControl mounted
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(root.querySelector(".group-composer")).toBe(composerBefore);
@@ -917,7 +911,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     });
 
     // Switch B -> A while LaunchControl remains mounted without remounting
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(root.querySelector(".group-composer")).toBe(composerBefore);
@@ -968,7 +962,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       // 1) Switch A -> B: fast remount fetch resolves BEFORE paint (rAF), then paint -> reconnect signal fires.
       // Same switch generation must skip a 2nd fetch for already-loaded targets/avatars/approvals.
       const betaStart = serverB.requests.length;
-      clickServerChip(root, "Beta Server");
+      selectConsole(activeHandle, { label: "Beta Server" });
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       expect(root.querySelector(".console-shell")).toBe(shell);
       // Before paint (rAF): reconnect signal has not fired yet, while remounted consumers already started their fetch.
@@ -1010,7 +1004,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
         return null;
       };
       const alphaStart = serverA.requests.length;
-      clickServerChip(root, "Alpha Server");
+      selectConsole(activeHandle, { label: "Alpha Server" });
       await act(async () => { await Promise.resolve(); });
       expect(root.querySelector(".console-shell")).toBe(shell);
       expect(onReconnect).toHaveBeenCalledTimes(1);
@@ -1072,7 +1066,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(approvalItems().map((item) => item.id)).toEqual(["appr-a1"]);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(approvalItems()).toEqual([]);
@@ -1086,7 +1080,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     });
 
     // Switch B -> A
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1099,7 +1093,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(getQuotaToolbarSetting().toolbarProviders).toEqual(["claude"]);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1108,7 +1102,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.quotaProviderOrder = ["codex", "claude"];
 
     // Switch B -> A
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1138,15 +1132,15 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(getQuotaSummarySnapshot().data?.providers.claude.windows?.[0]?.usedPercent).toBe(15);
 
     // Warm up Beta so both buckets are hydrated and composer quota holders stay mounted across A <-> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     const composerBefore = root.querySelector(".group-composer");
     expect(composerBefore).not.toBeNull();
 
     // Switch A -> B without unmounting GroupComposer
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(root.querySelector(".group-composer")).toBe(composerBefore);
@@ -1155,7 +1149,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.quotaClaudeUsedPercent = 82;
 
     // Switch B -> A (only 500ms flush — must not wait 60s)
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(root.querySelector(".group-composer")).toBe(composerBefore);
@@ -1236,7 +1230,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
     // 1) Normal switch A -> B -> A with all avatars already claimed: 0 PUT /api/v1/avatars
     const betaPutStart = serverB.requests.length;
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(countAvatarPuts(serverB.requests, betaPutStart)).toBe(0);
@@ -1282,7 +1276,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
     holdCommodoreList(serverA);
     const alphaDeleteSwitchStart = serverA.requests.length;
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(50);
     expect(releaseCommodoreList).toBeTypeOf("function");
     releaseCommodoreList();
@@ -1291,7 +1285,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
     // 3) Create a brand-new unclaimed commodore + objective while inactive and delay commodore/list by 50ms:
     // both unclaimed keys coalesce into a single batched PUT (not 2).
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     serverA.state.extraCommodores = [{ id: ALPHA_NEW_COMMODORE_ID, name: "Alpha New Comm" }];
     serverA.state.records = [
@@ -1304,7 +1298,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     ]);
     holdCommodoreList(serverA);
     const alphaCreateSwitchStart = serverA.requests.length;
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(50);
     releaseCommodoreList();
     await flushUi(500);
@@ -1398,7 +1392,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(isWorkbenchEntryShown("alpha-tool-v1")).toBe(true);
 
     // Switch A -> B: Beta's saved workbench layout must load even though App/workbench-host did not remount
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(getWorkbenchKey()).toBe(`session:commodore:commodore:${BETA_COMMODORE_ID}`);
@@ -1408,7 +1402,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.workbenchEntryId = "alpha-tool-v2";
 
     // Switch B -> A: Alpha must reflect its updated remote workbench layout
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(isWorkbenchEntryShown("alpha-tool-v2")).toBe(true);
@@ -1421,7 +1415,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(finishedObjectives(ALPHA_COMMODORE_ID).map((o) => o.title)).toEqual(["Alpha Finished v1"]);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1432,7 +1426,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     ];
 
     // Switch B -> A
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1459,7 +1453,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(true);
 
     // Switch A -> B and hydrate the same UUID on Server B to prove per-server bucket isolation
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(true);
@@ -1505,7 +1499,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       }).length;
 
     const switchStart = serverA.requests.length;
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(100);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(releaseCommodoreList).not.toBeNull();
@@ -1531,7 +1525,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
 
     // Server B's bucket with the exact same commodore UUID must stay intact
     const betaBeforeReturn = serverB.requests.length;
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(readBoard(ALPHA_DELETED_COMMODORE_ID).loaded).toBe(true);
     expect(finishedObjectivesLoaded(ALPHA_DELETED_COMMODORE_ID)).toBe(true);
@@ -1730,7 +1724,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     };
 
     const startSockets = serverB.connection.sockets.length;
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(150);
     expect(root.querySelector(".console-shell")).toBe(shell);
     expect(releaseObjectivesState).not.toBeNull();
@@ -1751,7 +1745,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(getAgentState().agentClis.find((cli) => cli.id === "claude")?.available).toBe(false);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1763,7 +1757,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.agentCliAvailable = true;
 
     // Switch B -> A
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1780,7 +1774,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(root.textContent).toContain("Alpha timeline v1");
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1790,7 +1784,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     };
 
     // Switch B -> A
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1806,7 +1800,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(getStandaloneCliState().slots.claude.live).toBe(false);
 
     // Switch A -> B (palette closes on switch)
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1815,7 +1809,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.standaloneCliPlacement = { commodoreId: ALPHA_COMMODORE_ID, theaterId: ALPHA_THEATER_ID };
 
     // Switch B -> A and reopen palette
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     await act(async () => {
@@ -1837,7 +1831,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(getModelAuthStoreState().state?.providers[0]?.signedIn).toBe(false);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1845,7 +1839,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.modelAuthSignedIn = true;
 
     // Switch B -> A and reopen settings
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
     act(() => { openAiGatewaySettings(); });
@@ -1860,7 +1854,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(readFolds().done).toBe(false);
 
     // Switch A -> B
-    clickServerChip(root, "Beta Server");
+    selectConsole(activeHandle, { label: "Beta Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
@@ -1869,7 +1863,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.commanderFoldDone = true;
 
     // Switch B -> A
-    clickServerChip(root, "Alpha Server");
+    selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
