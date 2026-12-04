@@ -3159,6 +3159,13 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   color: var(--text-primary);
 }
 
+@media (forced-colors: active) {
+  .side-bar-archive-inline:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .side-bar-archive-inline { transition: none; }
 }
