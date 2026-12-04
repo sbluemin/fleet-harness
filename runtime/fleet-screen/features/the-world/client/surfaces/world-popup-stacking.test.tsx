@@ -15,6 +15,7 @@ import { bindScreenSlotsForTest, bindTestStorage, createFakeScreenSlots } from "
 import type { TheWorldClientDeps } from "../deps.js";
 import type {
   WorldActorSpec,
+  WorldChatFeedEntry,
   WorldDistrictSpec,
   WorldQuestBoardData,
   WorldSnapshot,
@@ -314,6 +315,7 @@ function createStubDeps(): TheWorldClientDeps {
     renderObjectivePanel: () => <div className="stub-objective-panel" />,
     sendMessageToCommodore: vi.fn(async () => ({ ok: true })),
     sendMessageToObjective: vi.fn(async () => ({ ok: true })),
+    renderChatMarkdown: (entry: WorldChatFeedEntry) => entry.text,
     useWorldChatFeed: () => [],
   } as unknown as TheWorldClientDeps;
 }

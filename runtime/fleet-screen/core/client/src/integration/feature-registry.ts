@@ -164,6 +164,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         isTheaterMetricsLoading: bridge.isTheaterMetricsLoading,
         ensureTheaterMetrics: bridge.ensureTheaterMetrics,
         useWorldChatFeed: bridge.useWorldChatFeed,
+        renderChatMarkdown: bridge.renderChatMarkdown,
         useWorldQuestBoard: bridge.createUseWorldQuestBoard(objectiveRecordClusters),
         useActorConversation: bridge.useActorConversation,
         openCreateCommodore: bridge.openCreateCommodore,

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import type { CommodoreClientHost } from "../../commodore/shared/contracts/client.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -60,6 +61,7 @@ export interface TheWorldBridgeDeps {
   readonly isTheaterMetricsLoading: () => boolean;
   readonly ensureTheaterMetrics: (options?: { readonly refresh?: boolean }) => Promise<void>;
   readonly useWorldChatFeed: (actors: readonly WorldActorSpec[]) => readonly WorldChatFeedEntry[];
+  readonly renderChatMarkdown: (entry: WorldChatFeedEntry, language: ConsoleLocale) => ReactNode;
   readonly useWorldQuestBoard: (
     actors: readonly WorldActorSpec[],
     missions?: readonly WorldMissionItem[],

@@ -2668,12 +2668,18 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 10px 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
   font-size: var(--t-sm);
   line-height: 1.5;
   user-select: text;
   mask-image: linear-gradient(to bottom, transparent 0%, oklch(0% 0 0) 6%, oklch(0% 0 0) 100%);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, oklch(0% 0 0) 6%, oklch(0% 0 0) 100%);
+}
+
+.the-world-chat-entries {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .the-world-chat-empty {
@@ -2907,135 +2913,155 @@ html[data-window-drag="true"] .the-world-root :is(
   overflow-wrap: anywhere;
 }
 
-.the-world-chat-md.markdown-body > :first-child {
-  margin-top: 0;
+/* 카드 폭은 아바타·시간·답장 단추를 제외한 말풍선의 가용 폭을 따른다. */
+.the-world-chat-row.is-other:has(.openui-block:not([data-openui-state="hidden"])) {
+  align-self: stretch;
 }
 
-.the-world-chat-md.markdown-body > :last-child {
-  margin-bottom: 0;
+.the-world-chat-col.is-other:has(.openui-block:not([data-openui-state="hidden"])),
+.the-world-chat-bubble.is-other:has(.openui-block:not([data-openui-state="hidden"])) {
+  flex: 1;
 }
 
-.the-world-chat-md.markdown-body p {
-  margin: 0 0 0.48em;
+.the-world-chat-md .openui {
+  inline-size: 100%;
 }
 
-.the-world-chat-md.markdown-body p:last-child {
-  margin-bottom: 0;
-}
-
-.the-world-chat-md.markdown-body :is(h1, h2, h3, h4) {
-  margin: 0.6em 0 0.3em;
-  color: oklch(99% 0.004 85);
-  font-weight: var(--weight-bold);
-  line-height: 1.35;
-  border: 0;
-  padding: 0;
-}
-
-.the-world-chat-md.markdown-body h1 { font-size: 1.14em; }
-.the-world-chat-md.markdown-body h2 { font-size: 1.08em; }
-.the-world-chat-md.markdown-body h3,
-.the-world-chat-md.markdown-body h4 { font-size: 1.02em; }
-
-.the-world-chat-md.markdown-body strong {
-  color: oklch(99% 0.004 85);
-  font-weight: var(--weight-bold);
-}
-
-.the-world-chat-md.markdown-body :is(ul, ol) {
-  margin: 0.34em 0 0.48em;
-  padding-left: 1.35em;
-}
-
-.the-world-chat-md.markdown-body li + li {
-  margin-top: 0.16em;
-}
-
-.the-world-chat-md.markdown-body li > p {
-  margin: 0.16em 0;
-}
-
-.the-world-chat-md.markdown-body blockquote {
-  margin: 0.42em 0;
-  padding: 5px 10px;
-  border-left: 2.5px solid color-mix(in oklch, var(--mongle-cerulean) 70%, oklch(100% 0 0 / 25%));
-  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
-  background: oklch(14% 0.016 258 / 58%);
-  color: oklch(90% 0.008 255);
-}
-
-.the-world-chat-md.markdown-body hr {
-  margin: 0.55em 0;
-  border: 0;
-  border-top: 1px solid oklch(100% 0 0 / 16%);
-}
-
-.the-world-chat-md.markdown-body code:not(pre code) {
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid oklch(100% 0 0 / 13%);
-  background: oklch(11% 0.016 258 / 72%);
-  color: color-mix(in oklch, var(--mongle-amber) 34%, oklch(96% 0.006 85));
-  font-family: var(--font-code);
-  font-size: 0.88em;
-  overflow-wrap: anywhere;
-}
-
-.the-world-chat-md.markdown-body pre {
-  margin: 0.48em 0;
-  max-width: 100%;
-  border-radius: var(--radius-md);
-  border: 1px solid oklch(100% 0 0 / 14%);
-  background: oklch(10% 0.016 258 / 88%);
-  overflow: hidden;
-}
-
-.the-world-chat-md.markdown-body pre .code-block-toolbar {
-  padding: 4px 8px;
-  background: oklch(15% 0.018 258 / 88%);
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
-  font-size: var(--t-2xs);
-}
-
-.the-world-chat-md.markdown-body pre code {
-  display: block;
-  padding: 8px 10px;
+.the-world-chat-md .openui-frame {
   overflow-x: auto;
-  font-family: var(--font-code);
-  font-size: 0.84em;
-  line-height: 1.5;
-  background: transparent;
 }
 
-.the-world-chat-md.markdown-body a {
-  color: color-mix(in oklch, var(--mongle-cerulean) 74%, oklch(98% 0 0));
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
+@scope (.the-world-chat-md) to (.openui-block) {
+  .the-world-chat-md.markdown-body > :first-child {
+    margin-top: 0;
+  }
 
-.the-world-chat-md.markdown-body a:hover {
-  color: oklch(99% 0.004 85);
-}
+  .the-world-chat-md.markdown-body > :last-child {
+    margin-bottom: 0;
+  }
 
-.the-world-chat-md.markdown-body table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  margin: 0.45em 0;
-  border-collapse: collapse;
-  font-size: 0.9em;
-}
+  .the-world-chat-md.markdown-body p {
+    margin: 0 0 0.48em;
+  }
 
-.the-world-chat-md.markdown-body :is(th, td) {
-  padding: 4px 8px;
-  border: 1px solid oklch(100% 0 0 / 14%);
-  text-align: left;
-}
+  .the-world-chat-md.markdown-body p:last-child {
+    margin-bottom: 0;
+  }
 
-.the-world-chat-md.markdown-body th {
-  background: oklch(16% 0.018 258 / 76%);
-  color: oklch(98% 0.004 85);
-  font-weight: var(--weight-bold);
+  .the-world-chat-md.markdown-body :is(h1, h2, h3, h4) {
+    margin: 0.6em 0 0.3em;
+    color: oklch(99% 0.004 85);
+    font-weight: var(--weight-bold);
+    line-height: 1.35;
+    border: 0;
+    padding: 0;
+  }
+
+  .the-world-chat-md.markdown-body h1 { font-size: 1.14em; }
+  .the-world-chat-md.markdown-body h2 { font-size: 1.08em; }
+  .the-world-chat-md.markdown-body h3,
+  .the-world-chat-md.markdown-body h4 { font-size: 1.02em; }
+
+  .the-world-chat-md.markdown-body strong {
+    color: oklch(99% 0.004 85);
+    font-weight: var(--weight-bold);
+  }
+
+  .the-world-chat-md.markdown-body :is(ul, ol) {
+    margin: 0.34em 0 0.48em;
+    padding-left: 1.35em;
+  }
+
+  .the-world-chat-md.markdown-body li + li {
+    margin-top: 0.16em;
+  }
+
+  .the-world-chat-md.markdown-body li > p {
+    margin: 0.16em 0;
+  }
+
+  .the-world-chat-md.markdown-body blockquote {
+    margin: 0.42em 0;
+    padding: 5px 10px;
+    border-left: 2.5px solid color-mix(in oklch, var(--mongle-cerulean) 70%, oklch(100% 0 0 / 25%));
+    border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+    background: oklch(14% 0.016 258 / 58%);
+    color: oklch(90% 0.008 255);
+  }
+
+  .the-world-chat-md.markdown-body hr {
+    margin: 0.55em 0;
+    border: 0;
+    border-top: 1px solid oklch(100% 0 0 / 16%);
+  }
+
+  .the-world-chat-md.markdown-body code:not(pre code) {
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid oklch(100% 0 0 / 13%);
+    background: oklch(11% 0.016 258 / 72%);
+    color: color-mix(in oklch, var(--mongle-amber) 34%, oklch(96% 0.006 85));
+    font-family: var(--font-code);
+    font-size: 0.88em;
+    overflow-wrap: anywhere;
+  }
+
+  .the-world-chat-md.markdown-body pre {
+    margin: 0.48em 0;
+    max-width: 100%;
+    border-radius: var(--radius-md);
+    border: 1px solid oklch(100% 0 0 / 14%);
+    background: oklch(10% 0.016 258 / 88%);
+    overflow: hidden;
+  }
+
+  .the-world-chat-md.markdown-body pre .code-block-toolbar {
+    padding: 4px 8px;
+    background: oklch(15% 0.018 258 / 88%);
+    border-bottom: 1px solid oklch(100% 0 0 / 10%);
+    font-size: var(--t-2xs);
+  }
+
+  .the-world-chat-md.markdown-body pre code {
+    display: block;
+    padding: 8px 10px;
+    overflow-x: auto;
+    font-family: var(--font-code);
+    font-size: 0.84em;
+    line-height: 1.5;
+    background: transparent;
+  }
+
+  .the-world-chat-md.markdown-body a {
+    color: color-mix(in oklch, var(--mongle-cerulean) 74%, oklch(98% 0 0));
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .the-world-chat-md.markdown-body a:hover {
+    color: oklch(99% 0.004 85);
+  }
+
+  .the-world-chat-md.markdown-body table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 0.45em 0;
+    border-collapse: collapse;
+    font-size: 0.9em;
+  }
+
+  .the-world-chat-md.markdown-body :is(th, td) {
+    padding: 4px 8px;
+    border: 1px solid oklch(100% 0 0 / 14%);
+    text-align: left;
+  }
+
+  .the-world-chat-md.markdown-body th {
+    background: oklch(16% 0.018 258 / 76%);
+    color: oklch(98% 0.004 85);
+    font-weight: var(--weight-bold);
+  }
 }
 
 .the-world-chat-target-pill {

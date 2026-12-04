@@ -1,6 +1,4 @@
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
-import { renderMarkdown } from "@fleet-console/markdown/core";
-import { installDiagramHydrator, releaseDiagramHydrator, type DiagramHydratorLabels } from "@fleet-console/markdown/mermaid";
 import "@fleet-console/markdown/styles.css";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
@@ -262,85 +260,6 @@ function formatClock(at: number): string {
 
 const MAX_COMPACT_CACHE = 512;
 const compactLineCache = new Map<string, string>();
-const MAX_MARKDOWN_CACHE = 256;
-const markdownHtmlCache = new Map<string, string>();
-
-function renderWorldChatMarkdown(
-  text: string,
-  locale: ConsoleLocale,
-  t: Translate<TheWorldMessageKey>,
-  siteLinks: boolean,
-  streaming: boolean,
-): string {
-  const cacheKey = streaming ? null : `${locale}:${siteLinks ? 1 : 0}:${text}`;
-  if (cacheKey !== null) {
-    const cached = markdownHtmlCache.get(cacheKey);
-    if (cached !== undefined) return cached;
-  }
-  const html = renderMarkdown(text, {
-    copyLabel: t("theWorld.chat.codeCopy"),
-    copyAriaLabel: (language) => t("theWorld.chat.codeCopyAria", { language }),
-    siteLinks,
-    deferUnclosedMermaid: streaming,
-  }).html;
-  if (cacheKey !== null) {
-    if (markdownHtmlCache.size >= MAX_MARKDOWN_CACHE) {
-      const oldestKey = markdownHtmlCache.keys().next().value;
-      if (oldestKey !== undefined) markdownHtmlCache.delete(oldestKey);
-    }
-    markdownHtmlCache.set(cacheKey, html);
-  }
-  return html;
-}
-
-function createWorldDiagramLabels(t: Translate<TheWorldMessageKey>): DiagramHydratorLabels {
-  return {
-    renderFailed: (message) => t("theWorld.chat.diagram.failed", { message }),
-    openExpandedAria: t("theWorld.chat.diagram.open"),
-    lightboxTitle: t("theWorld.chat.diagram.title"),
-    close: t("theWorld.chat.diagram.close"),
-    closeExpandedAria: t("theWorld.chat.diagram.closeAria"),
-    zoomControlsAria: t("theWorld.chat.diagram.zoomControls"),
-    zoomOutAria: t("theWorld.chat.diagram.zoomOut"),
-    zoomInAria: t("theWorld.chat.diagram.zoomIn"),
-    fit: t("theWorld.chat.diagram.fit"),
-    fitAria: t("theWorld.chat.diagram.fitAria"),
-    reset: t("theWorld.chat.diagram.reset"),
-    resetAria: t("theWorld.chat.diagram.resetAria"),
-  };
-}
-
-const WorldChatMarkdown = memo(function WorldChatMarkdown({
-  text,
-  locale,
-  t,
-  siteLinks = false,
-  streaming = false,
-}: {
-  readonly text: string;
-  readonly locale: ConsoleLocale;
-  readonly t: Translate<TheWorldMessageKey>;
-  readonly siteLinks?: boolean | undefined;
-  readonly streaming?: boolean | undefined;
-}) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const html = useMemo(
-    () => renderWorldChatMarkdown(text, locale, t, siteLinks, streaming),
-    [text, locale, t, siteLinks, streaming],
-  );
-  const innerHtml = useMemo(() => ({ __html: html }), [html]);
-  const hasDiagram = html.includes("diagram-block");
-
-  useEffect(() => {
-    const target = rootRef.current;
-    if (!target || !hasDiagram) return;
-    installDiagramHydrator(target, createWorldDiagramLabels(t));
-    return () => releaseDiagramHydrator(target);
-  }, [hasDiagram, html, t]);
-
-  return <div ref={rootRef} className="markdown-body the-world-chat-md" dangerouslySetInnerHTML={innerHtml} />;
-});
-
 function compactLine(text: string, maxLen = 220): string {
   const key = `${maxLen}:${text}`;
   const cached = compactLineCache.get(key);
@@ -358,6 +277,13 @@ function compactLine(text: string, maxLen = 220): string {
   }
   compactLineCache.set(key, result);
   return result;
+}
+
+/** 접힌 텍스트 미리보기에는 카드의 프로그램 대신 앞선 설명(없으면 카드 표지)을 남긴다. */
+function previewWords(entry: WorldChatFeedEntry, t: Translate<TheWorldMessageKey>): string {
+  if (!entry.openUIOrigin) return entry.text;
+  const start = entry.text.search(/^[ \t>]*(?:`{3,}|~{3,})[ \t]*openui(?:-lang)?(?=\s|$)/im);
+  return start < 0 ? entry.text : entry.text.slice(0, start).trim() || t("theWorld.chat.visualCard");
 }
 
 function formatBubbleSnippet(text: string, maxLen = 36): string {
@@ -384,6 +310,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
   readonly onReportsChanged?: ((items: readonly WorldMailboxItem[]) => void) | undefined;
 }) {
   const chatFeed = deps.useWorldChatFeed(actors);
+  const t = getWorldT(deps.commodore.language());
   const mountedAtRef = useRef(Date.now());
   const lastBubbleSigRef = useRef<Record<string, string>>({});
   const seenLiveEventIdsRef = useRef<Set<string>>(new Set());
@@ -440,7 +367,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
       const bubbleText = entry.kind === "ask"
         ? formatBubbleSnippet(entry.text, 34)
         : entry.kind === "speech" || entry.kind === "peer"
-          ? formatBubbleSnippet(entry.text, 38)
+          ? formatBubbleSnippet(previewWords(entry, t), 38)
           : "";
       if (!bubbleText) continue;
       const sig = `${entry.id}:${bubbleText}`;
@@ -456,7 +383,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
       }
       const reports: WorldMailboxItem[] = [];
       for (const entry of latestReportByActor.values()) {
-        const summary = compactLine(entry.text, 180);
+        const summary = compactLine(previewWords(entry, t), 180);
         if (!summary) continue;
         const actor = actorById.get(entry.actorId);
         reports.push({
@@ -481,7 +408,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
         onReportsChanged(bounded);
       }
     }
-  }, [actors, chatFeed, onCourierEvent, onPushSpeech, onReportsChanged]);
+  }, [actors, chatFeed, onCourierEvent, onPushSpeech, onReportsChanged, t]);
 
   return null;
 });
@@ -509,6 +436,7 @@ const ChatLogLine = memo(function ChatLogLine({
   showTime,
   locale,
   t,
+  renderChatMarkdown,
   onFocusActor,
   onReplyActor,
   grouped = false,
@@ -522,6 +450,7 @@ const ChatLogLine = memo(function ChatLogLine({
   readonly showTime: boolean;
   readonly locale: ConsoleLocale;
   readonly t: Translate<TheWorldMessageKey>;
+  readonly renderChatMarkdown: TheWorldClientDeps["renderChatMarkdown"];
   readonly onFocusActor: (actorId: string) => void;
   readonly onReplyActor?: ((actorId: string) => void) | undefined;
   readonly grouped?: boolean | undefined;
@@ -540,7 +469,7 @@ const ChatLogLine = memo(function ChatLogLine({
   const formatBody = (raw: string, limit: number) => (expanded ? raw : compactLine(raw, limit));
   const handleLineClick = canExpand
     ? (e: ReactMouseEvent<HTMLDivElement>) => {
-      if ((e.target as HTMLElement).closest('button, a, [data-action="copy-code"], .diagram-block')) return;
+      if ((e.target as HTMLElement).closest('button, a, input, select, summary, [data-action="copy-code"], .diagram-block')) return;
       if (window.getSelection()?.toString()) return;
       e.stopPropagation();
       onToggleExpand?.(entry.id);
@@ -617,7 +546,7 @@ const ChatLogLine = memo(function ChatLogLine({
             <div className={`the-world-chat-bubble is-mine${useMarkdown ? " is-markdown" : ""}${clampClass}`}>
               {entry.badge ? <span className="the-world-chat-inline-badge">{entry.badge}</span> : null}
               {useMarkdown ? (
-                <WorldChatMarkdown text={entry.text} locale={locale} t={t} siteLinks={false} />
+                renderChatMarkdown(entry, locale)
               ) : (
                 <span className="the-world-chat-bubble-body">{formatBody(entry.text, 240)}</span>
               )}
@@ -715,7 +644,7 @@ const ChatLogLine = memo(function ChatLogLine({
                 </span>
               ) : null}
               {useMarkdown ? (
-                <WorldChatMarkdown text={entry.text} locale={locale} t={t} siteLinks />
+                renderChatMarkdown(entry, locale)
               ) : (
                 <span className="the-world-chat-bubble-body">{formatBody(entry.text, 200)}</span>
               )}
@@ -741,9 +670,9 @@ const ChatLogLine = memo(function ChatLogLine({
                 </div>
               ) : null}
               {useMarkdown ? (
-                <WorldChatMarkdown text={entry.text} locale={locale} t={t} siteLinks streaming={entry.streaming} />
+                renderChatMarkdown(entry, locale)
               ) : (
-                <span className="the-world-chat-bubble-body">{formatBody(entry.text, ambient ? 160 : 260)}</span>
+                <span className="the-world-chat-bubble-body">{formatBody(previewWords(entry, t), ambient ? 160 : 260)}</span>
               )}
               {entry.streaming ? <span className="the-world-chat-cursor">▌</span> : null}
             </div>
@@ -1669,6 +1598,7 @@ export const WorldChatLog = memo(function WorldChatLog({
   const panelRef = useRef<HTMLElement | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const entriesRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<WorldChatComposerHandle | null>(null);
   const searchBarRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1942,6 +1872,18 @@ export const WorldChatLog = memo(function WorldChatLog({
     el.scrollTop = el.scrollHeight;
     setIsAtBottom(true);
   }, [chatActive, visibleEntries, prefs.expanded]);
+
+  // 스트리밍 카드가 데이터 커밋 뒤에 그려져 높이가 커져도 최신 줄을 따라간다. 위를 읽는 중에는 그대로 둔다.
+  useEffect(() => {
+    const log = listRef.current;
+    const entries = entriesRef.current;
+    if (!chatActive || !log || !entries || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current) log.scrollTop = log.scrollHeight;
+    });
+    observer.observe(entries);
+    return () => observer.disconnect();
+  }, [chatActive]);
 
   const nearActor = useMemo(
     () => (store.nearActorId ? actors.find((a) => a.id === store.nearActorId) ?? null : null),
@@ -2232,6 +2174,7 @@ export const WorldChatLog = memo(function WorldChatLog({
                 showTime={false}
                 locale={locale}
                 t={t}
+                renderChatMarkdown={deps.renderChatMarkdown}
                 onFocusActor={handleFocusActor}
                 grouped={isGroupedWithPrev(entry, ambientEntries[idx - 1])}
                 ambient
@@ -2550,27 +2493,30 @@ export const WorldChatLog = memo(function WorldChatLog({
                   onScroll={handleLogScroll}
                   onClick={handleLogClick}
                 >
-                  {visibleEntries.length === 0 ? (
-                    <div className="the-world-chat-empty">
-                      {normalizedSearch
-                        ? t("theWorld.chat.searchEmpty", { query: searchQuery.trim() })
-                        : t("theWorld.chat.emptyLog")}
-                    </div>
-                  ) : (
-                    visibleEntries.map((entry, idx) => (
-                      <ChatLogLine
-                        key={entry.id}
-                        entry={entry}
-                        actor={actorsById.get(entry.actorId)}
-                        showTime={prefs.showTime}
-                        locale={locale}
-                        t={t}
-                        onFocusActor={handleFocusActor}
-                        onReplyActor={handleQuickReply}
-                        grouped={isGroupedWithPrev(entry, visibleEntries[idx - 1])}
-                      />
-                    ))
-                  )}
+                  <div className="the-world-chat-entries" ref={entriesRef}>
+                    {visibleEntries.length === 0 ? (
+                      <div className="the-world-chat-empty">
+                        {normalizedSearch
+                          ? t("theWorld.chat.searchEmpty", { query: searchQuery.trim() })
+                          : t("theWorld.chat.emptyLog")}
+                      </div>
+                    ) : (
+                      visibleEntries.map((entry, idx) => (
+                        <ChatLogLine
+                          key={entry.id}
+                          entry={entry}
+                          actor={actorsById.get(entry.actorId)}
+                          showTime={prefs.showTime}
+                          locale={locale}
+                          t={t}
+                          renderChatMarkdown={deps.renderChatMarkdown}
+                          onFocusActor={handleFocusActor}
+                          onReplyActor={handleQuickReply}
+                          grouped={isGroupedWithPrev(entry, visibleEntries[idx - 1])}
+                        />
+                      ))
+                    )}
+                  </div>
                 </div>
 
                 {chatActive && !isAtBottom && visibleEntries.length > 0 ? (

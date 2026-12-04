@@ -1208,6 +1208,7 @@ describe("feature-b (다) store multi-server isolation", () => {
         subscribeTheaterMetrics: () => () => undefined,
         isTheaterMetricsLoading: () => false,
         ensureTheaterMetrics: async () => undefined,
+        renderChatMarkdown: () => null,
         useWorldChatFeed: () => emptyChatFeed,
         useWorldQuestBoard: () => emptyQuestBoard,
         useActorConversation: () => emptyConversation,

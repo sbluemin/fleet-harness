@@ -7,7 +7,7 @@ import type { ServerStore } from "../runtime/server-store.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
-import { commodoreConversationSurface, commodoreHomeTheater } from "../../../../features/commodore/client/commodore-conversation.js";
+import { commodoreConversationSurface, commodoreHomeTheater, openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
 import { CommodoreDescription, CommodoreIntel, CommodoreSettings } from "../../../../features/commodore/client/commodore-inbox-section.js";
 import { setCommodoreMapMode } from "../../../../features/commodore/client/commodore-map/map-mode.js";
@@ -31,6 +31,11 @@ import {
 } from "../../../../features/commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../../features/commodore/client/i18n/index.js";
 import type { CommodoreLiveEvent, CommodoreRunStep, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { useCommodoreOpenUIPort } from "../../../../features/commodore/client/openui-ports.js";
+import { OpenUIPluginBoundary } from "../../../../features/execution/client/agent/openui-boundary.js";
+import { StreamedMarkdown } from "../../../../features/execution/client/agent/streamed-markdown.js";
+import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
+import { exitTheWorld } from "../../../../features/the-world/client/world-store.js";
 import { stopAgentChatTurn } from "../../../../features/execution/client/agent/api.js";
 import { DecisionCard } from "../../../../features/execution/client/agent/chat/group/group-cards.js";
 import { GroupComposer } from "../../../../features/execution/client/agent/chat/group/group-composer.js";
@@ -115,6 +120,8 @@ function projectCommodoreEntries(
     actorTone: actor.tone,
   } as const;
 
+  const openUIOrigin = actor.commodoreId ? { kind: "commodore" as const, id: actor.commodoreId } : undefined;
+
   for (const entry of entries) {
     switch (entry.kind) {
       case "wake": {
@@ -150,6 +157,7 @@ function projectCommodoreEntries(
           at: entry.at,
           channel: "chat",
           kind: "speech",
+          openUIOrigin,
           ...baseActor,
           text: trimmed,
         });
@@ -293,6 +301,7 @@ function projectCommodoreEntries(
         at: lastAt + 1 + idx,
         channel: "chat",
         kind: "speech",
+        openUIOrigin,
         ...baseActor,
         text: trimmed,
         streaming: true,
@@ -344,6 +353,8 @@ function projectGroupEntries(
           at,
           channel: "chat",
           kind: isHuman ? "player" : "speech",
+          openUIOrigin: (entry.speaker.kind === "commander" || entry.speaker.kind === "commodore") && fallbackActor.rootObjectiveId
+            ? { kind: "objective", id: fallbackActor.rootObjectiveId } : undefined,
           actorId: matched.id,
           actorName: isHuman ? admiralName : (entry.speaker.name || matched.name),
           actorRole: matched.role,
@@ -738,6 +749,41 @@ export function useWorldChatFeed(actors: readonly WorldActorSpec[]): readonly Wo
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- commodoreRev가 readCommodore() 스냅샷 변화를 알린다.
   }, [actors, commodoreRev, groupTimelines, locale]);
+}
+
+type OriginBoundaryProps = { readonly id: string; readonly language: ConsoleLocale; readonly children: ReactNode };
+
+function WorldLinkBoundary({ port, language, children }: Omit<OriginBoundaryProps, "id"> & { readonly port?: OpenUIOpenPort | undefined }) {
+  const navigation = useMemo<OpenUIOpenPort | undefined>(() => port && ({
+    ...port,
+    open: (target, at) => {
+      if (!port.accepts(target)) return;
+      port.open(target, at);
+      exitTheWorld({ reducedMotion: true });
+    },
+  }), [port]);
+  return <OpenUIPluginBoundary port={navigation} language={language}>{children}</OpenUIPluginBoundary>;
+}
+
+function CommodoreFeedBoundary({ id, ...props }: OriginBoundaryProps) {
+  const port = useCommodoreOpenUIPort(id, undefined, openCommodoreConversation);
+  return <WorldLinkBoundary {...props} port={port} />;
+}
+
+function ObjectiveFeedBoundary({ id, ...props }: OriginBoundaryProps) {
+  const clusters = useGroupClusters();
+  const port = clusters.find((cluster) => cluster.conversation?.objectiveId === id)?.conversation?.openUIOpen;
+  return <WorldLinkBoundary {...props} port={port} />;
+}
+
+/** 혼합 피드는 원장처럼 읽기 전용이다. 열기 포트는 현재 선택이 아니라 원본 대화에서 얻는다. */
+export function renderChatMarkdown(entry: WorldChatFeedEntry, language: ConsoleLocale): ReactNode {
+  const origin = entry.openUIOrigin;
+  const body = <StreamedMarkdown text={entry.text} streaming={!!entry.streaming} preserveStreamingDom language={language}
+    className="markdown-body the-world-chat-md" siteLinks={entry.kind !== "player"} openui={!!origin} />;
+  if (!origin || !/openui/i.test(entry.text)) return body;
+  const Boundary = origin.kind === "commodore" ? CommodoreFeedBoundary : ObjectiveFeedBoundary;
+  return <Boundary id={origin.id} language={language}>{body}</Boundary>;
 }
 
 export function useActorConversation(actor: WorldActorSpec): WorldActorConversationState {
