@@ -109,6 +109,15 @@ export interface CompanionActorPoseState {
   readonly anchor: CompanionAnchorPoint;
 }
 
+export interface CompanionHostTransport {
+  /** 호스트가 소유한 연결 릴레이로 계약 경로(`/api/v1/...`) 요청을 전달한다. */
+  readonly request: (
+    connectionId: string,
+    contractPath: string,
+    init?: RequestInit,
+  ) => Promise<Response>;
+}
+
 export interface CompanionOverlayHostCallbacks {
   readonly onPointerPassthroughChange?: ((passthrough: boolean) => void) | undefined;
   readonly onSelectCommodore?: ((selection: CompanionActorSelection) => void) | undefined;

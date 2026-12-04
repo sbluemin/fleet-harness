@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import "./companion-overlay.css";
 import type {
   CompanionActorSelection,
+  CompanionHostTransport,
   CompanionOverlayHostCallbacks,
   CompanionRenderPerfStats,
   CompanionWorkArea,
@@ -16,9 +17,11 @@ import {
   createCompanionCommodoreSource,
   type CompanionCommodoreSource,
 } from "./companion-commodore-source.js";
+import { getCompanionT } from "./i18n.js";
 
 export interface CompanionOverlayStageProps {
   readonly homeConnectionId: string | null;
+  readonly transport: CompanionHostTransport;
   readonly workArea: CompanionWorkArea;
   readonly visible: boolean;
   readonly theme: "dark" | "light";
@@ -29,6 +32,7 @@ export interface CompanionOverlayStageProps {
 
 export function CompanionOverlayStage({
   homeConnectionId,
+  transport,
   workArea,
   visible,
   theme,
@@ -36,6 +40,7 @@ export function CompanionOverlayStage({
   selectedCommodoreId,
   callbacks,
 }: CompanionOverlayStageProps) {
+  const t = getCompanionT(locale);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
   const sourceRef = useRef<CompanionCommodoreSource | null>(null);
@@ -46,6 +51,7 @@ export function CompanionOverlayStage({
 
   const initialPropsRef = useRef({
     homeConnectionId,
+    transport,
     workArea,
     visible,
     theme,
@@ -79,6 +85,7 @@ export function CompanionOverlayStage({
 
     const source = createCompanionCommodoreSource({
       homeConnectionId: initial.homeConnectionId,
+      transport: initial.transport,
       locale: initial.locale,
       visible: initial.visible,
       onActorsChanged(actors) {
@@ -171,7 +178,7 @@ export function CompanionOverlayStage({
       <canvas
         ref={canvasRef}
         className="companion-overlay-canvas"
-        aria-label="Fleet Desktop Companion 3D Overlay"
+        aria-label={t("companion.overlay.canvasAria")}
       />
     </div>
   );
@@ -186,6 +193,11 @@ export interface CompanionOverlayMountState {
   readonly selectedCommodoreId: string | null;
 }
 
+export interface CompanionOverlayMountOptions {
+  readonly transport: CompanionHostTransport;
+  readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
+}
+
 export interface CompanionOverlayMountHandle {
   update(patch: Partial<CompanionOverlayMountState>): void;
   getPerfStats(): CompanionRenderPerfStats | null;
@@ -195,7 +207,7 @@ export interface CompanionOverlayMountHandle {
 export function mountCompanionOverlay(
   container: HTMLElement,
   initialState: CompanionOverlayMountState,
-  callbacks?: CompanionOverlayHostCallbacks,
+  options: CompanionOverlayMountOptions,
 ): CompanionOverlayMountHandle {
   let state: CompanionOverlayMountState = { ...initialState };
   let unmounted = false;
@@ -206,12 +218,13 @@ export function mountCompanionOverlay(
     root.render(
       <CompanionOverlayStage
         homeConnectionId={state.homeConnectionId}
+        transport={options.transport}
         workArea={state.workArea}
         visible={state.visible}
         theme={state.theme}
         locale={state.locale}
         selectedCommodoreId={state.selectedCommodoreId}
-        callbacks={callbacks}
+        callbacks={options.callbacks}
       />,
     );
   };

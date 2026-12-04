@@ -2,6 +2,7 @@ import "./companion-overlay.css";
 
 import {
   mountCompanionOverlay,
+  type CompanionHostTransport,
   type CompanionOverlayMountHandle,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
@@ -119,16 +120,37 @@ export function resolveCompanionOverlayBridge(): CompanionOverlayBridgeApi {
   return raw;
 }
 
+export function buildDesktopHomeRelayUrl(connectionId: string, contractPath: string): string {
+  const normalizedPath = contractPath.startsWith("/") ? contractPath : `/${contractPath}`;
+  return `/s/${encodeURIComponent(connectionId)}${normalizedPath}`;
+}
+
+export function createDesktopHomeRelayTransport(
+  fetchImpl: typeof globalThis.fetch = window.fetch.bind(window),
+): CompanionHostTransport {
+  return {
+    request(connectionId, contractPath, init) {
+      return fetchImpl(buildDesktopHomeRelayUrl(connectionId, contractPath), init);
+    },
+  };
+}
+
 export interface CompanionOverlayDocumentHandle {
   readonly mount: CompanionOverlayMountHandle;
   dispose(): void;
 }
 
+export interface MountCompanionOverlayDocumentOptions {
+  readonly transport?: CompanionHostTransport | undefined;
+}
+
 export function mountCompanionOverlayDocument(
   rootEl: HTMLElement,
   bridge: CompanionOverlayBridgeApi,
+  options: MountCompanionOverlayDocumentOptions = {},
 ): CompanionOverlayDocumentHandle {
   const { bootstrap } = bridge;
+  const transport = options.transport ?? createDesktopHomeRelayTransport();
   const initialTheme: "dark" | "light" = bootstrap.theme === "light" ? "light" : "dark";
   const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
   const initialVisible = typeof bootstrap.overlayVisible === "boolean"
@@ -152,15 +174,18 @@ export function mountCompanionOverlayDocument(
       selectedCommodoreId: initialSelectedId,
     },
     {
-      onPointerPassthroughChange(passthrough) {
-        void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
-      },
-      onSelectCommodore(selection) {
-        void bridge.companion.selectCommodore({
-          commodoreId: selection.commodoreId,
-          anchor: { x: selection.anchor.x, y: selection.anchor.y },
-          displayLabel: selection.displayLabel,
-        }).catch(() => {});
+      transport,
+      callbacks: {
+        onPointerPassthroughChange(passthrough) {
+          void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
+        },
+        onSelectCommodore(selection) {
+          void bridge.companion.selectCommodore({
+            commodoreId: selection.commodoreId,
+            anchor: { x: selection.anchor.x, y: selection.anchor.y },
+            displayLabel: selection.displayLabel,
+          }).catch(() => {});
+        },
       },
     },
   );

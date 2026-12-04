@@ -4,6 +4,7 @@ export type {
   CompanionActorSelection,
   CompanionActorSpec,
   CompanionAnchorPoint,
+  CompanionHostTransport,
   CompanionOverlayHostCallbacks,
   CompanionRendererInfoSnapshot,
   CompanionRenderPerfStats,
@@ -21,12 +22,19 @@ export {
 } from "./companion-roam-simulation.js";
 
 export {
-  buildHomeRelayUrl,
   createCompanionCommodoreSource,
   projectCommodoresToCompanionActors,
   type CompanionCommodoreSource,
   type CompanionCommodoreSourceOptions,
 } from "./companion-commodore-source.js";
+
+export {
+  companionEn,
+  companionKo,
+  getCompanionT,
+  resolveCompanionLocale,
+  type CompanionMessageKey,
+} from "./i18n.js";
 
 export {
   createCompanion3dRuntime,
@@ -40,6 +48,7 @@ export {
   CompanionOverlayStage,
   mountCompanionOverlay,
   type CompanionOverlayMountHandle,
+  type CompanionOverlayMountOptions,
   type CompanionOverlayMountState,
   type CompanionOverlayStageProps,
 } from "./companion-overlay-stage.js";

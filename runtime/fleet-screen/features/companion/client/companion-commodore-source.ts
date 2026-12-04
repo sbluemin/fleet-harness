@@ -18,14 +18,17 @@ import {
   type MongleState,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import type { CompanionActorSpec } from "../shared/companion-types.js";
+import type {
+  CompanionActorSpec,
+  CompanionHostTransport,
+} from "../shared/companion-types.js";
 
 /**
  * 데스크톱 컴패니언 오버레이용 실제 사령관·아바타 데이터 소스.
  *
- * - 기존 `persist:fleet-desktop-screen` 세션의 `/s/<homeConnectionId>/api/v1/...` 홈 릴레이를 직접 소비한다.
- * - `POST /api/v1/commodore/list`, `GET /api/v1/avatars`, SSE `GET /api/v1/objectives/events`(`commodore` 채널)를
- *   단일 연결로 구독해 실제 사령관 목록·외형·실행 상태 변화를 즉시 `CompanionActorSpec[]`로 투영한다.
+ * - 호스트가 주입한 `CompanionHostTransport` 포트로 계약 경로(`/api/v1/commodore/list`,
+ *   `/api/v1/avatars`, SSE `/api/v1/objectives/events`의 `commodore` 채널)만 소비한다.
+ * - 공용 화면은 전역 네트워크 호출이나 특정 셸의 릴레이 URL 조합을 수행하지 않는다.
  * - 가짜/목업 사령관이나 2D 대체 캐릭터는 생성하지 않는다.
  */
 
@@ -37,9 +40,9 @@ const RELAY_ERROR_HEADER = "x-fleet-relay-error";
 
 export interface CompanionCommodoreSourceOptions {
   readonly homeConnectionId: string | null;
+  readonly transport: CompanionHostTransport;
   readonly locale?: string | undefined;
   readonly visible?: boolean | undefined;
-  readonly fetchImpl?: typeof globalThis.fetch | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
   readonly onActorsChanged?: ((actors: readonly CompanionActorSpec[]) => void) | undefined;
@@ -52,11 +55,6 @@ export interface CompanionCommodoreSource {
   setVisible(visible: boolean): void;
   refreshNow(): Promise<void>;
   dispose(): void;
-}
-
-export function buildHomeRelayUrl(connectionId: string, contractPath: string): string {
-  const normalizedPath = contractPath.startsWith("/") ? contractPath : `/${contractPath}`;
-  return `/s/${encodeURIComponent(connectionId)}${normalizedPath}`;
 }
 
 export function projectCommodoresToCompanionActors(
@@ -137,7 +135,7 @@ function parseCommodoreEvent(raw: string): CommodoreEvent | null {
 export function createCompanionCommodoreSource(
   options: CompanionCommodoreSourceOptions,
 ): CompanionCommodoreSource {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const transport = options.transport;
   const scheduleTimer = options.setTimeoutImpl ?? globalThis.setTimeout.bind(globalThis);
   const cancelTimer = options.clearTimeoutImpl ?? globalThis.clearTimeout.bind(globalThis);
 
@@ -184,7 +182,7 @@ export function createCompanionCommodoreSource(
 
   const fetchAvatars = async (connId: string, gen: number): Promise<void> => {
     try {
-      const response = await fetchImpl(buildHomeRelayUrl(connId, AVATARS_API_PATH), {
+      const response = await transport.request(connId, AVATARS_API_PATH, {
         method: "GET",
         headers: { Accept: "application/json" },
       });
@@ -210,7 +208,7 @@ export function createCompanionCommodoreSource(
         listRefreshAgain = false;
         if (disposed || gen !== generation || connId !== connectionId) return;
         try {
-          const response = await fetchImpl(buildHomeRelayUrl(connId, COMMODORE_ROUTES.list), {
+          const response = await transport.request(connId, COMMODORE_ROUTES.list, {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -309,7 +307,7 @@ export function createCompanionCommodoreSource(
     void (async () => {
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
       try {
-        const response = await fetchImpl(buildHomeRelayUrl(connId, OBJECTIVES_EVENTS_PATH), {
+        const response = await transport.request(connId, OBJECTIVES_EVENTS_PATH, {
           method: "GET",
           headers: { Accept: "text/event-stream" },
           signal: controller.signal,

@@ -14,13 +14,14 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 import {
-  buildHomeRelayUrl,
   createCompanion3dRuntime,
   createCompanionCommodoreSource,
   createCompanionRoamSimulation,
+  getCompanionT,
   type CompanionActorProjection,
   type CompanionActorSelection,
   type CompanionActorSpec,
+  type CompanionHostTransport,
   type CompanionSceneRendererAdapter,
   type CompanionWorkArea,
 } from "../client/index.js";
@@ -239,15 +240,17 @@ describe("desktop companion 3D actors", () => {
       },
     };
 
-    const fetchMock = vi.fn(async (input: string | URL | Request): Promise<Response> => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === buildHomeRelayUrl("home-1", COMMODORE_ROUTES.list)) {
+    const requestMock = vi.fn(async (connectionId: string, contractPath: string): Promise<Response> => {
+      if (connectionId !== "home-1") {
+        return new Response("unknown connection", { status: 404 });
+      }
+      if (contractPath === COMMODORE_ROUTES.list) {
         return new Response(JSON.stringify({ commodores: [summary], order: [summary.commodoreId] }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
-      if (url === buildHomeRelayUrl("home-1", AVATARS_API_PATH)) {
+      if (contractPath === AVATARS_API_PATH) {
         return new Response(
           JSON.stringify({
             avatars: {
@@ -257,17 +260,21 @@ describe("desktop companion 3D actors", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url === buildHomeRelayUrl("home-1", "/api/v1/objectives/events")) {
+      if (contractPath === "/api/v1/objectives/events") {
         return createSseResponse();
       }
       return new Response("not found", { status: 404 });
     });
 
+    const transport: CompanionHostTransport = {
+      request: requestMock as CompanionHostTransport["request"],
+    };
+
     const updates: Array<readonly CompanionActorSpec[]> = [];
     const source = createCompanionCommodoreSource({
       homeConnectionId: "home-1",
+      transport,
       locale: "ko",
-      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
       onActorsChanged(actors) {
         updates.push(actors);
       },
@@ -282,6 +289,8 @@ describe("desktop companion 3D actors", () => {
 
     expect(source.getActors()[0]?.name).toBe("보리 사령관");
     expect(source.getActors()[0]?.state).toBe("idle");
+    expect(getCompanionT("ko")("companion.overlay.canvasAria")).toBe("Fleet 데스크톱 컴패니언 3D 오버레이");
+    expect(getCompanionT("en")("companion.overlay.canvasAria")).toBe("Fleet Desktop Companion 3D Overlay");
 
     // SSE run 이벤트 수신 시 즉시 running + activity(edit)로 반영된다.
     await vi.waitFor(() => {
