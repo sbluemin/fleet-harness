@@ -13,8 +13,9 @@ vi.mock("../features/execution/client/objective-records.js", async (original) =>
   purgeArchivedObjectiveRecords: mocks.purge, undoObjectivePurge: mocks.undo, restoreObjectiveCluster: mocks.restore,
 }));
 vi.mock("../core/client/src/integration/api.js", () => ({ fetchObjectiveRecords: async () => [] }));
-import { ArchiveSheet, ArchivePurgeButton } from "../features/workspace/client/archive/archive-sheet.js";
-import { closeArchiveSheet, openArchiveSheet, refreshObjectiveArchive } from "../core/client/src/integration/objective-archive.js";
+import { ArchiveContent, ArchivePurgeButton } from "../features/workspace/client/archive/archive-sheet.js";
+import { SettingsSectionEscape } from "../features/settings/client/settings-door.js";
+import { refreshObjectiveArchive } from "../core/client/src/integration/objective-archive.js";
 
 /** 기존 한 번 누르기 시험을 두 번 확정·반복 키·삭제 후 비파괴 초점 계약으로 대체한다. */
 describe("archive destructive action safeguards", () => {
@@ -22,7 +23,7 @@ describe("archive destructive action safeguards", () => {
   let cleanup: (() => void) | null = null;
   let testStorage: BoundTestStorage | null = null;
   beforeEach(() => { testStorage = bindTestStorage(); });
-  afterEach(() => { cleanup?.(); cleanup = null; closeArchiveSheet(); testStorage?.unbind(); testStorage = null; vi.useRealTimers(); });
+  afterEach(() => { cleanup?.(); cleanup = null; testStorage?.unbind(); testStorage = null; vi.useRealTimers(); });
 
   async function mount(props: { readonly currentRevision: number; readonly purge: (value: ObjectivePurgeConfirmation) => Promise<unknown> }) {
     const container = document.createElement("div"); document.body.append(container);
@@ -81,14 +82,20 @@ describe("archive destructive action safeguards", () => {
     const container = document.createElement("div"); document.body.append(container);
     const root = createRoot(container);
     cleanup = () => { act(() => root.unmount()); container.remove(); };
+    const sectionEscape: { current: (() => boolean) | null } = { current: null };
     await act(async () => {
-      openArchiveSheet(); await refreshObjectiveArchive();
-      root.render(createElement(ArchiveSheet, { deps: { commodores: [
+      root.render(createElement(SettingsSectionEscape.Provider, { value: sectionEscape }, createElement(ArchiveContent, { deps: { commodores: [
         { commodoreId: "c1", label: "Atlas", theaters: [{ theaterId: "theater", label: "Theater" }] },
         { commodoreId: "c2", label: "Borealis", theaters: [{ theaterId: "theater", label: "Theater" }] },
-      ] } }));
+      ] } })));
     });
     const row = (id: string) => document.querySelector<HTMLElement>(`[data-objective-id="${id}"]`)!;
+    // A row selection consumes one Settings Escape, then yields the next to the modal.
+    await act(async () => { row("a").click(); });
+    expect(row("a").getAttribute("aria-selected")).toBe("true");
+    await act(async () => { expect(sectionEscape.current?.()).toBe(true); });
+    expect(row("a").getAttribute("aria-selected")).toBe("false");
+    expect(sectionEscape.current?.()).toBe(false);
     const deleteButton = row("a").querySelector<HTMLButtonElement>(".archive-sheet-purge")!;
     await act(async () => { deleteButton.focus(); deleteButton.click(); });
     const repeated = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });

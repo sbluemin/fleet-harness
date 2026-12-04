@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { isDomElement } from "@fleet-console/ui/popup-layer";
 
 import { ApiError, previewObjectivePurge, previewObjectiveBatch, purgeArchivedObjectiveRecords, restoreArchivedObjectiveRecords, restoreObjectiveCluster, undoObjectivePurge } from "../../../execution/client/objective-records.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -7,11 +7,11 @@ import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveDescription, type ObjectivePend
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ArchiveRetentionDays } from "../../../../core/client/src/integration/types.js";
 
-import { ArchiveGlyph } from "../components/archive-glyph.js";
+import { closeSettingsModal, SettingsSectionEscape } from "../../../settings/client/settings-door.js";
 import { SettingsSegments } from "../../../settings/client/preferences-context.js";
 import { loadGlobalSettings, setGlobalSettingsField, useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
 import { useConsoleLocale, useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
-import { closeArchiveSheet, openRestoredObjective, refreshObjectiveArchive, useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
+import { observeArchiveSection, openRestoredObjective, refreshObjectiveArchive, useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { fetchObjectiveRecords } from "../../../../core/client/src/integration/api.js";
 import { getState, hydrateObjectiveRecords } from "../../../../core/client/src/integration/store.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
@@ -68,7 +68,8 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, children }: 
     if (open) { restoreFocus.current = true; return; }
     if (!restoreFocus.current) return;
     restoreFocus.current = false;
-    if (document.activeElement === document.body || !document.activeElement?.isConnected) toggleRef.current?.focus();
+    const doc = toggleRef.current?.ownerDocument;
+    if (doc && (doc.activeElement === doc.body || !doc.activeElement?.isConnected)) toggleRef.current?.focus();
   }, [open]);
 
   const close = () => onOpenChange(false);
@@ -125,7 +126,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, children }: 
 }
 
 /** Console 조합 계층이 이름·순서·소유 Theater를 전달한다. 보관 항목의 소유자는 commodoreId다. */
-export interface ArchiveSheetDeps {
+export interface ArchiveContentDeps {
   readonly commodores: readonly {
     readonly commodoreId: string;
     readonly label: string;
@@ -138,7 +139,6 @@ function ArchiveCommodoreAvatar({ id, label }: { readonly id: string; readonly l
   return <MongleAvatar base={look.base} tone={look.tone} role="commodore" state="idle" size={20} label={label} decorative />;
 }
 
-const FOCUSABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const LOCALE_TAG: Readonly<Record<ConsoleLocale, string>> = { en: "en-US", ko: "ko-KR" };
 interface ArchiveCluster {
   readonly rootId: string;
@@ -193,20 +193,14 @@ function Highlight({ text, query }: { readonly text: string; readonly query: str
   return <>{parts}</>;
 }
 
-export function ArchiveSheet({ deps }: { readonly deps: ArchiveSheetDeps }) {
-  return useObjectiveArchive().sheetOpen ? <ArchiveSheetDialog deps={deps} /> : null;
-}
-
-/** 무장·고르기는 시트 전체가 공유하며, 복원·삭제 보류는 줄의 자리를 유지한다. */
-function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
+export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) {
   const activeServer = useOptionalActiveServerStore();
   const t = useT();
   const locale = useConsoleLocale();
   const state = useConsoleState();
   const archive = useObjectiveArchive();
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState("");
   const [commodoreId, setCommodoreId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -267,15 +261,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
   // 자동 정리는 화면의 검색·범위와 무관하게 모든 사령관의 보관 루트가 대상이다(삭제 보류 중인 묶음은 서버도 건너뛴다).
   const retentionTargets = (archive.snapshot?.entries ?? []).filter((entry) => !restoredIds.has(entry.objectiveRecord.id) && !pendingOf(entry.objectiveRecord.id)).map((entry) => entry.archivedAt ?? Number.NaN);
 
-  useLayoutEffect(() => {
-    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const shell = document.querySelector<HTMLElement>(".console-shell");
-    const previousInert = shell?.inert ?? false;
-    if (shell) shell.inert = true;
-    dialogRef.current?.focus();
-    return () => { if (shell) shell.inert = previousInert; };
-  }, []);
-  useEffect(() => () => { if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus(); }, []);
+  useEffect(() => observeArchiveSection(activeServer), [activeServer]);
   useEffect(() => {
     if (!archive.snapshot?.pendingPurges?.length && !receipts.length) return;
     setClock(Date.now());
@@ -289,9 +275,9 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
   // 스냅숏·다른 창의 변경으로 사라진 줄의 초점도 삭제 단추로 보내지 않는다.
   useLayoutEffect(() => {
     let request = focusRequest.current;
-    if (!request && document.activeElement === document.body && lastFocused.current) request = { ...lastFocused.current, kind: "next" };
+    if (!request && panelRef.current?.ownerDocument.activeElement === panelRef.current?.ownerDocument.body && lastFocused.current) request = { ...lastFocused.current, kind: "next" };
     if (!request || (busy && request.kind === "next")) return;
-    const rows = [...(dialogRef.current?.querySelectorAll<HTMLElement>(".archive-sheet-item") ?? [])];
+    const rows = [...(panelRef.current?.querySelectorAll<HTMLElement>(".archive-sheet-item") ?? [])];
     const row = rows.find((item) => item.dataset.objectiveId === request!.id);
     let target: HTMLElement | null = null;
     if (request.kind !== "next") target = row?.querySelector<HTMLElement>(request.kind === "undo" ? ".archive-sheet-undo" : ".archive-sheet-restore") ?? null;
@@ -299,40 +285,28 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
     if (!target) {
       const next = rows.slice(request.index + (row ? 1 : 0)).find((item) => item.querySelector(".archive-sheet-restore:not([aria-disabled])"));
       const previous = rows.slice(0, request.index).reverse().find((item) => item.querySelector(".archive-sheet-restore:not([aria-disabled])"));
-      target = (next ?? previous)?.querySelector<HTMLElement>(".archive-sheet-restore") ?? searchRef.current ?? dialogRef.current;
+      target = (next ?? previous)?.querySelector<HTMLElement>(".archive-sheet-restore") ?? searchRef.current ?? panelRef.current;
     }
     target?.focus();
     focusRequest.current = null;
   });
-  const layerId = usePopupLayerId();
   const clearSelection = () => { setSelected(new Set()); anchorRef.current = null; setArmed(null); };
   const changeQuery = (value: string) => { setQuery(value); clearSelection(); };
   const changeScope = (value: string | null) => { setCommodoreId(value); clearSelection(); };
+  const sectionEscape = useContext(SettingsSectionEscape);
   const escape = () => {
     if (armed) setArmed(null);
     else if (retentionOpen) setRetentionOpen(false);
     else if (selectedIds.length) clearSelection();
     else if (query) { changeQuery(""); searchRef.current?.focus(); }
-    else closeArchiveSheet();
+    else return false;
+    return true;
   };
-  usePopupDismiss({
-    open: true,
-    layerId,
-    surfaceRef: dialogRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => escape(),
+  useLayoutEffect(() => {
+    if (!sectionEscape) return;
+    sectionEscape.current = escape;
+    return () => { sectionEscape.current = null; };
   });
-  // BODY로 빠진 포커스가 Tab으로 뒤 화면으로 새지 않게 시트로 되돌린다.
-  useEffect(() => {
-    const handle = (event: KeyboardEvent) => {
-      if (document.activeElement !== document.body || event.key !== "Tab") return;
-      event.preventDefault(); event.stopPropagation();
-      dialogRef.current?.focus();
-    };
-    document.addEventListener("keydown", handle, true);
-    return () => document.removeEventListener("keydown", handle, true);
-  }, []);
   const select = (id: string, extend: boolean) => {
     if (busyRef.current) return;
     setArmed(null);
@@ -351,7 +325,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
   };
   const open = (id: string) => {
     if (!openRestoredObjective(id)) { setNotice("archive.notice.restoreFailed"); return; }
-    closeArchiveSheet();
+    closeSettingsModal();
   };
   const restore = async (ids: readonly string[]) => {
     if (busyRef.current) return;
@@ -400,32 +374,19 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
     finally { busyRef.current = false; setBusy(false); }
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!sectionEscape && event.key === "Escape" && !event.nativeEvent.isComposing && escape()) {
+      event.preventDefault(); event.stopPropagation(); return;
+    }
     if (event.repeat && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.stopPropagation(); return; }
-    if (event.key === "Escape") return;
-    const input = event.target instanceof Element && !!event.target.closest("input, textarea, [contenteditable='true']");
+    const input = isDomElement(event.target) && !!event.target.closest("input, textarea, [contenteditable='true']");
     if (!input && event.key === "/") { event.preventDefault(); event.stopPropagation(); searchRef.current?.focus(); return; }
     if (!input && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
       event.preventDefault(); event.stopPropagation(); setArmed(null); setSelected(new Set(selectable.map((cluster) => cluster.rootId))); return;
     }
-    if (event.key !== "Tab") return;
-    const focusable = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [])];
-    const first = focusable[0]; const last = focusable[focusable.length - 1]; const active = document.activeElement;
-    if (!first) { event.preventDefault(); dialogRef.current?.focus(); }
-    else if (active === dialogRef.current || !dialogRef.current?.contains(active) || (event.shiftKey ? active === first : active === last)) {
-      event.preventDefault(); (event.shiftKey ? last : first)?.focus();
-    }
   };
 
   return (
-    <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="archive-sheet-scrim" onMouseDown={closeArchiveSheet}>
-      <div ref={dialogRef} className="archive-sheet" role="dialog" aria-modal="true" aria-labelledby="archive-sheet-title" tabIndex={-1}
-        onKeyDownCapture={handleKeyDown} onMouseDown={(event) => event.stopPropagation()}>
-        <header className="archive-sheet-head">
-          <span className="archive-sheet-glyph" aria-hidden="true"><ArchiveGlyph /></span>
-          <h2 id="archive-sheet-title">{t("archive.title")}</h2><span className="archive-sheet-count">{query.trim() ? `${matchingCount} / ${total}` : total}</span>
-          <button type="button" className="archive-sheet-close" onClick={closeArchiveSheet} aria-label={t("archive.closeAria")}>✕</button>
-        </header>
+    <div ref={panelRef} className="archive-sheet" tabIndex={-1} onKeyDownCapture={handleKeyDown}>
         <div className="archive-sheet-tabs" role="group" aria-label={t("archive.scope")}>
           <button type="button" className="archive-sheet-tab" aria-pressed={commodoreId === null} onClick={() => changeScope(null)}>
             <span>{t("archive.allCommodores")}</span><span className="archive-sheet-tab-count">{allMatchingCount}</span>
@@ -440,6 +401,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
         </div>
         <div className="archive-sheet-tools">
           <input ref={searchRef} className="archive-sheet-search" value={query} onChange={(event) => changeQuery(event.target.value)} placeholder={t("archive.search")} aria-label={t("archive.search")} />
+          <span className="archive-sheet-count">{query.trim() ? `${matchingCount} / ${total}` : total}</span>
         </div>
         {notice ? <p className="archive-sheet-notice" role="status">{t(notice)}</p> : null}
         <div className="archive-sheet-body">
@@ -470,7 +432,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
                     return <article key={cluster.rootId} data-objective-id={cluster.rootId} className={`archive-sheet-item${selectedIds.includes(cluster.rootId) ? " is-selected" : ""}${isRestored ? " is-restored" : ""}${pending ? " is-pending" : ""}`}
                       role="option" aria-label={node.title} aria-selected={selectedIds.includes(cluster.rootId)} aria-disabled={isRestored || !!pending || undefined} tabIndex={0}
                       onFocus={() => { lastFocused.current = { id: cluster.rootId, index }; }}
-                      onClick={(event) => { if (!(event.target instanceof Element) || event.target.closest("button")) return; select(cluster.rootId, event.shiftKey); }}
+                      onClick={(event) => { if (!isDomElement(event.target) || event.target.closest("button")) return; select(cluster.rootId, event.shiftKey); }}
                       onKeyDown={(event) => { if (event.key !== " " || event.target !== event.currentTarget) return; event.preventDefault(); if (!event.repeat) select(cluster.rootId, event.shiftKey); }}>
                       <div className="archive-sheet-item-main"><p className="archive-sheet-item-title" title={node.title}><Highlight text={node.title} query={query} /></p><p className="archive-sheet-item-meta" title={meta}><Highlight text={meta} query={query} /></p></div>
                       <div className="archive-sheet-actions">
@@ -494,7 +456,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
             <h3 id="archive-sheet-other-title" className="archive-sheet-section-head">{t("archive.otherArchives")}</h3>
             {sections.map(({ section, count }) => <section key={section.id} className="archive-sheet-section" aria-labelledby={`archive-sheet-section-${section.id}`} data-archive-section={section.id}>
               <h4 id={`archive-sheet-section-${section.id}`} className="archive-sheet-section-head"><span>{section.title(locale)}</span><span className="archive-sheet-section-count">{count}</span></h4>
-              <div className="archive-sheet-section-body">{theaterIds.filter((id) => section.count(id, query) > 0).map((id) => <div key={id}><p className="archive-sheet-plugin-theater">{deps.commodores.flatMap((owner) => owner.theaters).find((theater) => theater.theaterId === id)?.label}</p>{section.render({ language: locale, theaterId: id, query, close: closeArchiveSheet })}</div>)}</div>
+              <div className="archive-sheet-section-body">{theaterIds.filter((id) => section.count(id, query) > 0).map((id) => <div key={id}><p className="archive-sheet-plugin-theater">{deps.commodores.flatMap((owner) => owner.theaters).find((theater) => theater.theaterId === id)?.label}</p>{section.render({ language: locale, theaterId: id, query, close: closeSettingsModal })}</div>)}</div>
             </section>)}
           </section> : null}
         </div>
@@ -511,9 +473,7 @@ function ArchiveSheetDialog({ deps }: { readonly deps: ArchiveSheetDeps }) {
         <ArchiveRetention open={retentionOpen} onOpenChange={setRetentionOpen} archivedAts={retentionTargets}>
           {old.length > 0 ? <span className="archive-sheet-old">{t("archive.oldCount", { count: old.length })} <button type="button" aria-disabled={busy || undefined} onClick={() => { if (busyRef.current) return; setQuery(""); setArmed(null); setSelected(new Set(old.map((cluster) => cluster.rootId))); anchorRef.current = null; }}>{t("archive.clearOld")}</button></span> : null}
         </ArchiveRetention>
-      </div>
     </div>
-    </PopupPortal>
   );
 }
 

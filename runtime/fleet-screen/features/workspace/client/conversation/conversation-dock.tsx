@@ -19,7 +19,6 @@ import {
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
 import { useCommodoreListFailed } from "../../../commodore/client/commodore-list.js";
-import { ArchiveMenuItem } from "../archive/archive-entry.js";
 import { useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
 import { ScreenMachineCard } from "../sidebar/unified-sidebar-sections.js";
 import "./conversation-dock.css";
@@ -133,7 +132,7 @@ function dotConnectionFor(
 
 /**
  * 사령관 목록을 읽지 못했을 때만 하단 선택기 바로 위에 서는 현재 머신 바. 목록 스크롤 밖에 고정되어 행 칩 대신
- * 같은 머신 관리 팝업으로 이끈다. 목록이 다시 읽히면 사라진다.
+ * WSL·원격 머신 관리를 열고 집 콘솔은 상태만 알린다. 목록이 다시 읽히면 사라진다.
  */
 function RosterFailureBar({ name, kind, onOpen }: {
   readonly name: string;
@@ -142,38 +141,41 @@ function RosterFailureBar({ name, kind, onOpen }: {
 }) {
   const t = useT();
   const kindLabel = t(kindLabelKey(kind));
+  const failureText = t(kind === "local" ? "chrome.consoles.rosterFailedHome" : "chrome.consoles.rosterFailedBar");
+  const info = (
+    <>
+      <span className="conversation-dock-failure-icon" aria-hidden="true">
+        <ConsoleKindGlyph kind={kind} />
+        <span className="conversation-dock-failure-dot" />
+      </span>
+      <span className="conversation-dock-failure-body">
+        <span className="conversation-dock-failure-title">
+          <span className="conversation-dock-failure-name">{name}</span>
+          <span className="conversation-dock-failure-kind">{kindLabel}</span>
+        </span>
+        <span className="conversation-dock-failure-sub">{failureText}</span>
+      </span>
+    </>
+  );
   const label = t("chrome.consoles.rosterFailedBarAria", { machine: name });
   return (
     <div className="conversation-dock-failure">
-      <button
-        type="button"
-        className="conversation-dock-failure-bar"
-        data-console-kind={kind}
-        aria-label={label}
-        title={label}
-        aria-haspopup="dialog"
-        onClick={(event) => onOpen(event.currentTarget)}
-      >
-        <span className="conversation-dock-failure-icon" aria-hidden="true">
-          <ConsoleKindGlyph kind={kind} />
-          <span className="conversation-dock-failure-dot" />
-        </span>
-        <span className="conversation-dock-failure-body">
-          <span className="conversation-dock-failure-title">
-            <span className="conversation-dock-failure-name">{name}</span>
-            <span className="conversation-dock-failure-kind">{kindLabel}</span>
-          </span>
-          <span className="conversation-dock-failure-sub">{t("chrome.consoles.rosterFailedBar")}</span>
-        </span>
-        <ChevronGlyph direction="right" className="conversation-dock-failure-next" />
-      </button>
+      {kind === "local" ? (
+        <div className="conversation-dock-failure-bar" data-console-kind={kind}>{info}</div>
+      ) : (
+        <button type="button" className="conversation-dock-failure-bar" data-console-kind={kind}
+          aria-label={label} title={label} aria-haspopup="dialog" onClick={(event) => onOpen(event.currentTarget)}>
+          {info}
+          <ChevronGlyph direction="right" className="conversation-dock-failure-next" />
+        </button>
+      )}
     </div>
   );
 }
 
 /**
  * 사이드바 바닥 일체형 앱 메뉴 — 현재 활성 콘솔(이름·종류·경로)을 평면 행으로 보여 주고,
- * 펼친 메뉴에는 보관함·도움말·설정만 둔다. 머신 관리는 사령관 행의 머신 칩이, 목록을 읽지 못했을 때는
+ * 펼친 메뉴에는 도움말·설정만 둔다. 머신 관리는 사령관 행의 머신 칩이, 목록을 읽지 못했을 때는
  * 이 선택기 바로 위의 머신 바가 맡는다. 콘솔 전환은 다른 머신 사령관 행이, 추가는 상단 +가 맡는다.
  */
 export function ConversationSideBarBottom({ connection }: { readonly connection: ConsoleState["connection"] }) {
@@ -282,10 +284,10 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
   const showStatus = dotConnection !== "live" || activeKind === "remote";
   const sideSubmenus = useSideSubmenuGroup();
 
-  // 머신 바는 행 칩과 같은 관리 팝업을 연다 — 이 런타임이 관리하는 콘솔(집·WSL)은 런타임의 상세 대화상자, 그 밖은 머신 카드.
+  // 머신 바는 행 칩과 같은 관리 팝업을 연다 — 이 런타임이 관리하는 WSL은 런타임의 상세 대화상자, 그 밖은 머신 카드.
   // 대화상자는 닫힐 때 직전 초점으로 돌아가므로 먼저 바에 초점을 둔다.
   const openActiveMachine = (opener: HTMLButtonElement) => {
-    if (!activeServerStore) return;
+    if (!activeServerStore || activeIsHome) return;
     setOpen(false);
     if (activeManaged.isManaged && shellManaged?.openDetails) {
       opener.focus({ preventScroll: true });
@@ -331,9 +333,8 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
         </button>
 
         {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
-            다시 열면 자식 메뉴는 닫힌 상태로 시작한다. 첫 단계는 보관함·도움말·설정 세 항목뿐이다. */}
+            다시 열면 자식 메뉴는 닫힌 상태로 시작한다. 첫 단계는 도움말·설정 두 항목뿐이다. */}
         <div key={String(open)} ref={menuRef} id="conversation-host-menu" className="conversation-dock-menu" role={open ? "menu" : undefined} aria-label={label} hidden={!open}>
-          <ArchiveMenuItem onBeforeOpen={() => { setOpen(false); triggerRef.current?.focus({ preventScroll: true }); }} />
           <ConsoleHelpMenu menuItem sideSubmenuGroup={sideSubmenus} />
           <div className="conversation-dock-settings" onClick={() => setOpen(false)}><SettingsButton menuItem /></div>
         </div>

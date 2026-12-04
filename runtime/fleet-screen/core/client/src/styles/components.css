@@ -3135,6 +3135,8 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
   transition: background 110ms ease, color 110ms ease;
 }
 
@@ -3144,7 +3146,10 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   flex: none;
 }
 
-.side-bar-command-board-line:hover .side-bar-archive-inline {
+.side-bar-command-board-line:hover .side-bar-archive-inline,
+.side-bar-archive-inline:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
   color: var(--text-secondary);
 }
 
@@ -10516,23 +10521,8 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 }
 
 /* ── 보관함 ─────────────────────────────────────────────────────────────
-   아바타 메뉴가 여는 확대 시트. 보관은 되돌릴 수 있는 치움이라 입구·복원은 중립·brass 잉크를
+   설정 본문에 통합된 보관함. 보관은 되돌릴 수 있는 치움이라 입구·복원은 중립·brass 잉크를
    쓰고, coral은 되돌릴 수 없는 영구 삭제 확인에만 선다. */
-.archive-sheet-glyph {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--text-tertiary);
-}
-
-.archive-sheet-glyph svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
 .archive-sheet-count {
   color: var(--text-tertiary);
   font-family: var(--font-ui);
@@ -10540,63 +10530,11 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-variant-numeric: tabular-nums;
 }
 
-.archive-sheet-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: grid;
-  align-items: start;
-  justify-items: center;
-  padding-block: 32px;
-  background: var(--dialog-scrim);
-  backdrop-filter: var(--dialog-scrim-backdrop);
-  -webkit-backdrop-filter: var(--dialog-scrim-backdrop);
-}
-
-/* 대화상자 문법 — 불투명 면, 반 픽셀 링, 공통 반경. */
 .archive-sheet {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   container-type: inline-size;
-  width: min(780px, calc(100 * var(--console-vw) - 32px));
-  max-height: min(84vh, calc(100dvh - 64px));
-  border: 0;
-  border-radius: var(--dialog-radius);
-  background: var(--dialog-face);
-  box-shadow: var(--dialog-surface-shadow);
-  outline: none;
-}
-
-.archive-sheet-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--surface-rim);
-}
-
-.archive-sheet-head h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--t-md);
-  font-weight: var(--weight-bold);
-}
-
-.archive-sheet-count {
-  flex: 1;
-}
-
-.archive-sheet-close {
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-  border-radius: var(--radius-xs);
-  color: var(--text-tertiary);
-}
-
-.archive-sheet-close:hover {
-  background: var(--control-hover-fill);
-  color: var(--text-primary);
 }
 
 .archive-sheet-notice {
@@ -10890,7 +10828,6 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 
 .archive-sheet-restore:focus-visible,
 .archive-sheet-purge:focus-visible,
-.archive-sheet-close:focus-visible,
 .archive-retention-toggle:focus-visible,
 .archive-retention-apply:focus-visible,
 .archive-retention-cancel:focus-visible,
@@ -10899,7 +10836,6 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 }
 
 /* 보관함은 카드가 아닌 날짜별 줄 목록이다. 고르기는 중립 워시, brass는 초점만, coral은 삭제 무장만 말한다. */
-.archive-sheet-head,
 .archive-sheet-tools,
 .archive-sheet-selection { flex-shrink: 0; }
 .archive-sheet-tools {

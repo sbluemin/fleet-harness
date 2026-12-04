@@ -3,7 +3,8 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
-import { openArchiveSheet, useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
+import { openConsoleArchive } from "../../../settings/client/settings-door.js";
+import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore } from "../../../commodore/client/commodore-state.js";
@@ -842,7 +843,7 @@ export function CommandBoardStage() {
                                       className="command-board-menu-item"
                                       onClick={() => {
                                         setDoneMenuOpen(false);
-                                        openArchiveSheet();
+                                        openConsoleArchive();
                                       }}
                                     >
                                       {archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}

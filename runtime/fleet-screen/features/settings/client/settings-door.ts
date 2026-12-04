@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore, type RefObject } from "react";
 
-import { navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
+import { getConsoleRouteBase, navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
+import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 
 /**
@@ -11,6 +12,9 @@ import { getViewModeSnapshot } from "../../../core/client/src/integration/view-m
  * 모달의 열림·섹션은 이 모듈이 진다(호스트 번들 안의 모듈 상태 — 플러그인은 pane 목표로 들어오고, 그 길은
  * feature-capabilities 의 showTarget 이 이 문으로 돌린다).
  */
+
+/** The mounted section may consume Escape without taking ownership of the modal focus or scrim. */
+export const SettingsSectionEscape = createContext<RefObject<(() => boolean) | null> | null>(null);
 
 interface SettingsModalState {
   readonly open: boolean;
@@ -63,4 +67,14 @@ export function openSettingsSurface(section?: string): void {
     return;
   }
   openSettingsModal(section ?? null);
+}
+
+/** 데스크톱 폭 보관함의 모든 입구는 같은 설정 탭을 연다. */
+export function openConsoleArchive(): void {
+  if (!window.location.pathname.startsWith(`${getConsoleRouteBase()}/objectives`)) navigateConsoleRoute("/objectives");
+  if (getViewModeSnapshot().effective === "mobile") {
+    setMobileDestination({ kind: "archive" });
+    return;
+  }
+  openSettingsModal("archive");
 }

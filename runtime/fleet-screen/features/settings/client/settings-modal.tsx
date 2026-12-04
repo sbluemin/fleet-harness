@@ -1,3 +1,4 @@
+import { ArchiveGlyph } from "../../workspace/client/components/archive-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   getOwnerDocument,
@@ -25,7 +26,7 @@ import {
   useNativeBrowserSettingsCapability,
   type SettingsSectionId,
 } from "./sections.js";
-import { closeSettingsModal, openSettingsModal, setSettingsModalSection, useSettingsModal } from "./settings-door.js";
+import { closeSettingsModal, openSettingsModal, setSettingsModalSection, SettingsSectionEscape, useSettingsModal } from "./settings-door.js";
 import { SETTINGS_PANE_ID, SETTINGS_RAIL_ENTRY_ID } from "./settings-entry.js";
 import { buildChips, hostSectionOf, type SettingsChip } from "./settings-pane.js";
 import "./settings-modal.css";
@@ -78,6 +79,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const navRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const layerId = usePopupLayerId();
+  const sectionEscape = useRef<(() => boolean) | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -122,6 +124,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
 
   const handleDismiss = useCallback((reason: PopupDismissReason) => {
     // 검색이 서 있는 동안의 첫 Esc 는 검색을 거둔다(레일 페인과 같은 층위 문법).
+    if (reason === "escape" && sectionEscape.current?.()) return;
     if (reason === "escape" && trimmed !== "") {
       setQuery("");
       return;
@@ -219,7 +222,9 @@ function SettingsModal({ section }: { readonly section: string | null }) {
             {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
             {/* 카드·행 문법은 레일 페인의 것을 그대로 받고(settings-pane), 모달 그릇의 여백·둥근 면만 덧입힌다(settings-modal.css). */}
             <div className="settings-pane settings-modal-sections">
-              {renderSettingsSection(activeId, state, saving, pluginSections, t)}
+              <SettingsSectionEscape.Provider value={sectionEscape}>
+                {renderSettingsSection(activeId, state, saving, pluginSections, t)}
+              </SettingsSectionEscape.Provider>
             </div>
           </div>
         </section>
@@ -261,6 +266,7 @@ const GLYPHS: Readonly<Record<string, ReactNode>> = {
   browser: (
     <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" {...stroke} /><path d="M2.6 8h10.8M8 2.4c1.6 1.7 2.4 3.6 2.4 5.6s-.8 3.9-2.4 5.6c-1.6-1.7-2.4-3.6-2.4-5.6s.8-3.9 2.4-5.6" {...stroke} /></svg>
   ),
+  archive: <ArchiveGlyph />,
   experiments: (
     <svg viewBox="0 0 16 16"><path d="M6.2 2.2h3.6M6.8 2.2v4L3.2 12.4c-.5.8.1 1.6 1 1.6h7.6c.9 0 1.5-.8 1-1.6L9.2 6.2v-4M4.8 9.8h6.4" {...stroke} /></svg>
   ),

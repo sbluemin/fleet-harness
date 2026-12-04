@@ -30,7 +30,7 @@ export function createRuntimeUiController(initialLocale: string = "en"): Runtime
       publish({ ...state, dialog: { kind: "add-managed" } });
     },
     openDetails(target: string) {
-      if (typeof target !== "string" || target.trim().length === 0) return;
+      if (typeof target !== "string" || target.trim().length === 0 || target === "home") return;
       if (state.dialog?.kind === "managed-details" && state.dialog.target === target) return;
       publish({ ...state, dialog: { kind: "managed-details", target } });
     },

@@ -15,7 +15,7 @@ import { AVATAR_FUZZ_STEP, DEFAULT_AVATAR_FUZZ, MAX_AVATAR_FUZZ, MIN_AVATAR_FUZZ
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { setAvatarFuzzPreview } from "../../workspace/client/components/mongle-3d-renderer.js";
 import { useMobileSettingsHost } from "./mobile-host.js";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
 export { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
 
@@ -64,7 +64,10 @@ interface PortModeOption {
   readonly label: string;
 }
 
-export type CoreSettingsSectionId = "appearance" | "language" | "shortcuts" | "connectivity" | "browser" | "advanced" | "experiments";
+// 보관함의 공급자 목록은 설정 등록부가 아니라 해당 탭을 열 때 불러온다.
+const ArchiveSettingsSection = lazy(() => import("../../../core/client/src/integration/archive-settings-section.js"));
+
+export type CoreSettingsSectionId = "appearance" | "language" | "shortcuts" | "connectivity" | "browser" | "advanced" | "experiments" | "archive";
 type PluginSettingsSectionId = `${string}:${string}`;
 export type SettingsSectionId = CoreSettingsSectionId | PluginSettingsSectionId;
 
@@ -289,6 +292,7 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
         t("settings.core.experiments.keywords"),
       ],
     },
+    { id: "archive", group: "experiments", label: t("archive.title"), entries: [t("archive.search")] },
   ];
 }
 
@@ -323,6 +327,8 @@ export function renderSettingsSection(sectionId: SettingsSectionId, state: Globa
     ) : <p className="global-settings-help">{t("settings.pluginUnavailable")}</p>;
   }
   switch (sectionId) {
+    case "archive":
+      return <Suspense fallback={<p role="status">{t("archive.loading")}</p>}><ArchiveSettingsSection /></Suspense>;
     case "appearance":
       return (
         <>

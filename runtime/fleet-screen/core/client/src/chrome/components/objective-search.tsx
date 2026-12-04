@@ -54,7 +54,6 @@ import { resolveObjectiveActivity, resolveObjectiveDisplayActivity, resolveObjec
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
 import { CONVERSATION_ROW_PHRASE } from "../../../../../features/workspace/client/sidebar/side-bar-row-style.js";
 import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/objective-actions.js";
-import { openArchiveSheet } from "../../integration/objective-archive.js";
 import { openCommandBoard } from "../../../../../features/workspace/client/command-board/command-board-store.js";
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import {
@@ -73,7 +72,7 @@ import { chordKeyLabels, resolveShortcutChords, shortcutCommandLabel, useShortcu
 import { getViewModeSnapshot, useViewMode } from "../../integration/view-mode-store.js";
 import { setMobileDestination, setMobileListTheater } from "../mobile/mobile-store.js";
 import { presentRailPanel } from "../rail/rail-store.js";
-import { openSettingsSurface } from "../../../../../features/settings/client/settings-door.js";
+import { openConsoleArchive, openSettingsSurface } from "../../../../../features/settings/client/settings-door.js";
 import { requestSideBarObjectiveAction, type SideBarObjectiveAction } from "../../../../../features/workspace/client/sidebar/interaction.js";
 import {
   closeObjectiveSearch,
@@ -496,7 +495,7 @@ export function ObjectiveSearch({
       }
       case "open-archive": {
         previousFocusRef.current = null;
-        openArchiveSheet();
+        openConsoleArchive();
         break;
       }
       case "open-command-board": {

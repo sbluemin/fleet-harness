@@ -900,8 +900,8 @@ export function createDesktopLegacySlots(
       },
       openDetails: navigateImpl !== null
         ? (target: string): void => {
-          const id = target === "home" ? sectionHomeId : target;
-          navigateImpl(desktopConsoleSectionCommandUrl(origin, { manage: id }));
+          if (target === "home" || target === sectionHomeId) return;
+          navigateImpl(desktopConsoleSectionCommandUrl(origin, { manage: target }));
         }
         : null,
       async captureWindow(_target: string, _windowId: string) {

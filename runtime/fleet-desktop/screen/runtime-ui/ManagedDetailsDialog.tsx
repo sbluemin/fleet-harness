@@ -481,10 +481,6 @@ export function ManagedDetailsDialog({
                   </button>
                 ) : null}
               </div>
-
-              {details.home && details.management === "this-desktop" ? (
-                <p className="rtui-note" data-testid="rtui-home-stop-note">{t("managed.homeStopNote")}</p>
-              ) : null}
             </>
           )}
 
