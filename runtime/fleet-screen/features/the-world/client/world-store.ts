@@ -7,6 +7,11 @@ import { getOptionalScreenStorage } from "../../../core/client/src/runtime/scree
 import type { KeyValueStore, ScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import {
+  isWorldAdmiralHat,
+  sanitizeWorldCommodoreGifts,
+  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
+} from "../shared/world-actor-identity.js";
 import type {
   WorldActorEmote,
   WorldActorPanelMode,
@@ -89,7 +94,7 @@ const VILLAGE_BIOMES_STORAGE_KEY = "fleet.theWorld.villageBiomes.v1";
 const VILLAGE_LANDMARKS_STORAGE_KEY = "fleet.theWorld.villageLandmarks.v1";
 const VILLAGE_EMBLEMS_STORAGE_KEY = "fleet.theWorld.villageEmblems.v1";
 const DISTRICT_STYLES_STORAGE_KEY = "fleet.theWorld.districtStyles.v1";
-const COMMODORE_GIFTS_STORAGE_KEY = "fleet.theWorld.commodoreGifts.v1";
+const COMMODORE_GIFTS_STORAGE_KEY = WORLD_COMMODORE_GIFTS_STORAGE_KEY;
 const DISTRICT_NOTES_STORAGE_KEY = "fleet.theWorld.districtNotes.v1";
 const UNLOCKED_STAMPS_STORAGE_KEY = "fleet.theWorld.unlockedStamps.v1";
 const CAUGHT_FISH_STORAGE_KEY = "fleet.theWorld.caughtFishCounts.v1";
@@ -288,13 +293,7 @@ function persistGraphicsQuality(quality: WorldGraphicsQuality): void {
 }
 
 function isAdmiralHat(value: unknown): value is WorldAdmiralHat {
-  return (
-    value === "admiral"
-    || value === "crown"
-    || value === "explorer"
-    || value === "flower_crown"
-    || value === "none"
-  );
+  return isWorldAdmiralHat(value);
 }
 
 function isAdmiralCape(value: unknown): value is WorldAdmiralCape {
@@ -521,15 +520,7 @@ function readInitialCommodoreGifts(store: KeyValueStore | null): Readonly<Record
   try {
     const raw = store?.get(COMMODORE_GIFTS_STORAGE_KEY) ?? null;
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const sanitized: Record<string, WorldAdmiralHat> = {};
-    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
-      if (key.length > 0 && key.length <= 128 && isAdmiralHat(val)) {
-        sanitized[key] = val;
-      }
-    }
-    return sanitized;
+    return sanitizeWorldCommodoreGifts(JSON.parse(raw) as unknown);
   } catch {
     return {};
   }
@@ -1182,6 +1173,7 @@ const selectVillageBiomes = (snap: WorldStoreSnapshot): Readonly<Record<string, 
 const selectVillageLandmarks = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageLandmark>> => snap.villageLandmarks;
 const selectVillageEmblems = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldVillageEmblem>> => snap.villageEmblems;
 const selectDistrictStyles = (snap: WorldStoreSnapshot): Readonly<Record<string, 0 | 1 | 2>> => snap.districtStyles;
+const selectCommodoreGifts = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldAdmiralHat>> => snap.commodoreGifts;
 const selectReleasedFishIds = (snap: WorldStoreSnapshot): readonly string[] => snap.releasedFishIds;
 const selectAmbientChatCollapsed = (snap: WorldStoreSnapshot): boolean => snap.ambientChatCollapsed;
 const selectMailboxReadKeys = (snap: WorldStoreSnapshot): readonly string[] => snap.mailboxReadKeys;
@@ -1218,6 +1210,10 @@ export function useVillageEmblems(): Readonly<Record<string, WorldVillageEmblem>
 
 export function useDistrictStyles(): Readonly<Record<string, 0 | 1 | 2>> {
   return useWorldSelector(selectDistrictStyles);
+}
+
+export function useCommodoreGifts(): Readonly<Record<string, WorldAdmiralHat>> {
+  return useWorldSelector(selectCommodoreGifts);
 }
 
 export function useReleasedFishIds(): readonly string[] {

@@ -656,7 +656,9 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     expect(declaredActionsFromDomains).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((spec) => spec.name).sort());
     expect(Object.keys(DESKTOP_BRIDGE_EVENTS).sort()).toEqual([
       "chrome.snapshot",
+      "companion.appearanceInvalidated",
       "companion.chatTargetChanged",
+      "companion.commodoreGiftsChanged",
       "companion.displayChanged",
       "companion.localeChanged",
       "companion.stateChanged",
@@ -1390,6 +1392,8 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     });
     bridge.emit("companion.themeChanged", { theme: "dark" });
     bridge.emit("companion.localeChanged", { locale: "ko" });
+    bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
+    bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).
     bridge.emit("shell.insetsChanged", { top: 0, right: 0, bottom: 0, left: 0 });

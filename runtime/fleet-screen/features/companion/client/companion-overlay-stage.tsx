@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import {
+  DEFAULT_AVATAR_FUZZ,
+  type CompanionAppearanceInvalidationKind,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import "./companion-overlay.css";
+import type { WorldCommodoreGifts } from "../../the-world/shared/world-actor-identity.js";
 import type {
   CompanionActorSelection,
   CompanionHostTransport,
@@ -27,7 +32,9 @@ export interface CompanionOverlayStageProps {
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
+  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
+  readonly onSourceReady?: ((source: CompanionCommodoreSource | null) => void) | undefined;
 }
 
 export function CompanionOverlayStage({
@@ -38,7 +45,9 @@ export function CompanionOverlayStage({
   theme,
   locale,
   selectedCommodoreId,
+  commodoreGifts,
   callbacks,
+  onSourceReady,
 }: CompanionOverlayStageProps) {
   const t = getCompanionT(locale);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -46,6 +55,8 @@ export function CompanionOverlayStage({
   const sourceRef = useRef<CompanionCommodoreSource | null>(null);
   const callbacksRef = useRef<CompanionOverlayHostCallbacks | undefined>(callbacks);
   callbacksRef.current = callbacks;
+  const onSourceReadyRef = useRef<((source: CompanionCommodoreSource | null) => void) | undefined>(onSourceReady);
+  onSourceReadyRef.current = onSourceReady;
   const workAreaRef = useRef<CompanionWorkArea>(workArea);
   workAreaRef.current = workArea;
 
@@ -57,6 +68,7 @@ export function CompanionOverlayStage({
     theme,
     locale,
     selectedCommodoreId,
+    commodoreGifts,
   });
 
   const [isHoveringActor, setIsHoveringActor] = useState(false);
@@ -71,6 +83,7 @@ export function CompanionOverlayStage({
       workArea: initial.workArea,
       theme: initial.theme,
       visible: initial.visible,
+      fuzz: DEFAULT_AVATAR_FUZZ,
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           setIsHoveringActor(!passthrough);
@@ -88,11 +101,16 @@ export function CompanionOverlayStage({
       transport: initial.transport,
       locale: initial.locale,
       visible: initial.visible,
+      commodoreGifts: initial.commodoreGifts,
       onActorsChanged(actors) {
         runtime.syncActors(actors);
       },
+      onAvatarFuzzChanged(fuzz) {
+        runtime.setFuzz(fuzz);
+      },
     });
     sourceRef.current = source;
+    onSourceReadyRef.current?.(source);
     if (initial.selectedCommodoreId !== null) {
       runtime.setSelectedCommodore(initial.selectedCommodoreId);
     }
@@ -137,6 +155,7 @@ export function CompanionOverlayStage({
       window.removeEventListener("resize", onWindowResize);
       document.documentElement.removeEventListener("mouseleave", onDocumentLeave);
       canvas.removeEventListener("pointerdown", onCanvasPointerDown);
+      onSourceReadyRef.current?.(null);
       source.dispose();
       sourceRef.current = null;
       runtime.dispose();
@@ -169,6 +188,10 @@ export function CompanionOverlayStage({
     runtimeRef.current?.setSelectedCommodore(selectedCommodoreId);
   }, [selectedCommodoreId]);
 
+  useEffect(() => {
+    sourceRef.current?.setCommodoreGifts(commodoreGifts);
+  }, [commodoreGifts]);
+
   return (
     <div
       className="companion-overlay-stage"
@@ -191,6 +214,7 @@ export interface CompanionOverlayMountState {
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
+  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
 }
 
 export interface CompanionOverlayMountOptions {
@@ -200,6 +224,7 @@ export interface CompanionOverlayMountOptions {
 
 export interface CompanionOverlayMountHandle {
   update(patch: Partial<CompanionOverlayMountState>): void;
+  invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
   getPerfStats(): CompanionRenderPerfStats | null;
   unmount(): void;
 }
@@ -211,7 +236,19 @@ export function mountCompanionOverlay(
 ): CompanionOverlayMountHandle {
   let state: CompanionOverlayMountState = { ...initialState };
   let unmounted = false;
+  let activeSource: CompanionCommodoreSource | null = null;
+  const pendingInvalidations = new Set<CompanionAppearanceInvalidationKind>();
   const root: Root = createRoot(container);
+
+  const handleSourceReady = (source: CompanionCommodoreSource | null): void => {
+    activeSource = source;
+    if (source && pendingInvalidations.size > 0) {
+      for (const kind of pendingInvalidations) {
+        source.invalidateAppearance(kind);
+      }
+      pendingInvalidations.clear();
+    }
+  };
 
   const render = (): void => {
     if (unmounted) return;
@@ -224,7 +261,9 @@ export function mountCompanionOverlay(
         theme={state.theme}
         locale={state.locale}
         selectedCommodoreId={state.selectedCommodoreId}
+        commodoreGifts={state.commodoreGifts}
         callbacks={options.callbacks}
+        onSourceReady={handleSourceReady}
       />,
     );
   };
@@ -237,6 +276,14 @@ export function mountCompanionOverlay(
       state = { ...state, ...patch };
       render();
     },
+    invalidateAppearance(kind) {
+      if (unmounted) return;
+      if (activeSource) {
+        activeSource.invalidateAppearance(kind);
+      } else {
+        pendingInvalidations.add(kind);
+      }
+    },
     getPerfStats() {
       if (typeof window === "undefined") return null;
       return window.__fleetCompanionPerf?.() ?? null;
@@ -244,6 +291,8 @@ export function mountCompanionOverlay(
     unmount() {
       if (unmounted) return;
       unmounted = true;
+      activeSource = null;
+      pendingInvalidations.clear();
       root.unmount();
     },
   };

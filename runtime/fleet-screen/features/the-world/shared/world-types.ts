@@ -1,4 +1,4 @@
-import type { MongleActivity, MongleRole, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleActivity, MongleRole, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import type {
   WorldDevelopmentTier,
@@ -7,8 +7,24 @@ import type {
   WorldTheaterMetrics,
   WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
+import type {
+  ResolvedWorldActorAppearance,
+  WorldActorAppearance,
+  WorldActorStateProjection,
+  WorldAdmiralHat,
+  WorldCommodoreActorSpec,
+  WorldCommodoreGifts,
+  WorldCommodoreStateProjection,
+} from "./world-actor-identity.js";
 
 export type {
+  ResolvedWorldActorAppearance,
+  WorldActorAppearance,
+  WorldActorStateProjection,
+  WorldAdmiralHat,
+  WorldCommodoreActorSpec,
+  WorldCommodoreGifts,
+  WorldCommodoreStateProjection,
   WorldDevelopmentTier,
   WorldDevelopmentTierCode,
   WorldMetricsResponse,
@@ -30,8 +46,6 @@ export type WorldTimeMode = "realtime" | "day" | "sunset" | "night" | "cycle";
 export type WorldWeatherMode = "clear" | "sakura" | "rain" | "snow";
 
 export type WorldPlayerEmote = "wave" | "cheer" | "jump";
-
-export type WorldAdmiralHat = "admiral" | "crown" | "explorer" | "flower_crown" | "none";
 
 export type WorldAdmiralCape = "starlight" | "hero" | "forest" | "aurora" | "none";
 
@@ -314,7 +328,7 @@ export interface WorldQuestBoardData {
   readonly totalUrgentCount: number;
 }
 
-export interface WorldActorSpec {
+export interface WorldActorSpec extends WorldActorAppearance {
   readonly id: string;
   readonly role: MongleRole;
   readonly name: string;
@@ -322,10 +336,6 @@ export interface WorldActorSpec {
   readonly zoneId: string;
   readonly homeX: number;
   readonly homeZ: number;
-  readonly baseId: number;
-  readonly shape: MongleShape;
-  readonly tone: IdentityTone;
-  readonly quaker: QuakerMorph | null;
   readonly state: MongleState;
   readonly activity: MongleActivity | null;
   readonly workStep?: string | null | undefined;

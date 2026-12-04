@@ -10,6 +10,7 @@ import {
   DESKTOP_BROWSER_VIEW_HEADER,
   DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
 } from "@fleet-console/protocol/desktop";
+import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { encodeAccessLink } from "@fleet-console/protocol/remote";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +39,7 @@ import {
   forceAttachmentContentDisposition,
   type HomeRelayLifecycleEvent,
 } from "../src/connection-relay.js";
+import type { CompanionAppearanceInvalidationKind } from "../bridge/companion.js";
 import { toBridgeConnectionRecords } from "../src/own-screen-controller.js";
 import { createHomeShellRepublisher, type HomeInstanceChangedEvent } from "../src/home-shell-republisher.js";
 import {
@@ -3823,6 +3825,150 @@ describe("remote shell capability publisher (PUT /api/v1/desktop/shell over rela
       for (const r of hungResponses) {
         if (!r.writableEnded) r.destroy();
       }
+    }
+  });
+
+  it("emits narrow companion appearance invalidation ONLY on 2xx home exact-PUT responses carrying the matching marker header", async () => {
+    const dir = makeTempDir();
+    let nextHomePlan: { readonly status: number; readonly marker?: string | undefined } = { status: 200 };
+    const receivedHomeBodies: Array<{ readonly url: string; readonly method: string; readonly byteLength: number; readonly body: string }> = [];
+
+    const readBody = (req: http.IncomingMessage): Promise<Buffer> =>
+      new Promise((resolve) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => resolve(Buffer.concat(chunks)));
+      });
+
+    const homeServer = await startHttpTestServer((req, res) => {
+      void readBody(req).then((buf) => {
+        receivedHomeBodies.push({
+          url: req.url ?? "",
+          method: req.method ?? "GET",
+          byteLength: buf.byteLength,
+          body: buf.toString("utf8"),
+        });
+        const plan = nextHomePlan;
+        nextHomePlan = { status: 200 };
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (plan.marker !== undefined) {
+          headers[COMPANION_APPEARANCE_INVALIDATED_HEADER] = plan.marker;
+        }
+        res.writeHead(plan.status, headers);
+        res.end(JSON.stringify({ ok: plan.status >= 200 && plan.status < 300 }));
+      });
+    });
+
+    const secondaryServer = await startHttpTestServer((req, res) => {
+      void readBody(req).then(() => {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          [COMPANION_APPEARANCE_INVALIDATED_HEADER]: req.url === "/api/v1/avatars" ? "avatars" : "avatarFuzz",
+        });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+
+    const registry = createConnectionRegistry({
+      statePath: path.join(dir, "desktop-connections.json"),
+      cookiesPath: path.join(dir, "desktop-relay-cookies.json"),
+      knownHostsPath: path.join(dir, "known-hosts.json"),
+    });
+    registry.registerHome({ origin: homeServer.origin, label: "Home" });
+    registry.syncManagedTargets([
+      { managedKey: "wsl:secondary", label: "WSL", origin: secondaryServer.origin },
+    ]);
+    const secondaryId = registry.findByManagedKey("wsl:secondary")!.id;
+
+    const invalidations: CompanionAppearanceInvalidationKind[] = [];
+    const relay = createConnectionRelay({
+      registry,
+      onHomeCompanionAppearanceInvalidated: (kind) => invalidations.push(kind),
+    });
+    const protocolHandler = createDesktopAppProtocolHandler({
+      screenDistDir: dir,
+      relayHandler: relay.handler,
+    });
+
+    const sendJson = (connectionId: string, contractPath: string, method: "GET" | "PUT", body?: unknown) =>
+      protocolHandler(
+        new Request(`${DESKTOP_APP_ORIGIN}/s/${connectionId}${contractPath}`, {
+          method,
+          ...(body !== undefined
+            ? {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              }
+            : {}),
+        }),
+      );
+
+    try {
+      // 1. Successful home avatarFuzz PUT with matching marker header invalidates "avatarFuzz",
+      // forwards large (>128 KiB) body without buffering cap, and strips the internal marker from renderer response.
+      const largePayload = { avatarFuzz: 0.7, pad: "x".repeat(140 * 1024) };
+      nextHomePlan = { status: 200, marker: "avatarFuzz" };
+      const fuzzOk = await sendJson(HOME_CONNECTION_ID, "/api/v1/settings/global", "PUT", largePayload);
+      expect(fuzzOk.status).toBe(200);
+      expect(fuzzOk.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
+      expect(invalidations).toEqual(["avatarFuzz"]);
+      expect(receivedHomeBodies.at(-1)!.byteLength).toBeGreaterThan(128 * 1024);
+      expect(JSON.parse(receivedHomeBodies.at(-1)!.body)).toEqual(largePayload);
+
+      // 2. Successful home avatars PUT with matching marker header invalidates "avatars" and strips header.
+      nextHomePlan = { status: 200, marker: "avatars" };
+      const avatarsOk = await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "PUT", {
+        mode: "set",
+        key: "theater:commodore:cmd-1",
+        base: 17,
+        tone: null,
+      });
+      expect(avatarsOk.status).toBe(200);
+      expect(avatarsOk.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
+      expect(invalidations).toEqual(["avatarFuzz", "avatars"]);
+
+      // 3. Excluded: 2xx home PUT WITHOUT marker header (same value / filtered claim / unrelated settings / non-commodore).
+      nextHomePlan = { status: 200 };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/settings/global", "PUT", { theme: "light" })).status).toBe(200);
+      nextHomePlan = { status: 200 };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "PUT", { mode: "claim", entries: [{ key: "objective:o1", base: 2 }] })).status).toBe(200);
+
+      // 4. Excluded: non-2xx home PUT even if marker header is present.
+      nextHomePlan = { status: 500, marker: "avatarFuzz" };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/settings/global", "PUT", { avatarFuzz: 0.4 })).status).toBe(500);
+      nextHomePlan = { status: 403, marker: "avatars" };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "PUT", { mode: "set", key: "theater:commodore:cmd-1", base: 16, tone: null })).status).toBe(403);
+
+      // 5. Excluded: mismatched marker kind or wrong contract path on home PUT.
+      nextHomePlan = { status: 200, marker: "avatars" };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/settings/global", "PUT", { avatarFuzz: 0.5 })).status).toBe(200);
+      nextHomePlan = { status: 200, marker: "avatarFuzz" };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "PUT", { mode: "set", key: "theater:commodore:cmd-1", base: 16, tone: null })).status).toBe(200);
+      nextHomePlan = { status: 200, marker: "avatarFuzz" };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/objectives/records", "PUT", { ok: true })).status).toBe(200);
+
+      // 6. Excluded: successful 2xx PUT on non-home connection even with matching marker header.
+      const remoteFuzz = await sendJson(secondaryId, "/api/v1/settings/global", "PUT", { avatarFuzz: 0.3 });
+      expect(remoteFuzz.status).toBe(200);
+      expect(remoteFuzz.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
+      const remoteAvatars = await sendJson(secondaryId, "/api/v1/avatars", "PUT", {
+        mode: "set",
+        key: "theater:commodore:cmd-1",
+        base: 18,
+        tone: null,
+      });
+      expect(remoteAvatars.status).toBe(200);
+      expect(remoteAvatars.headers.get(COMPANION_APPEARANCE_INVALIDATED_HEADER)).toBeNull();
+
+      // 7. Excluded: GET reads on home even if marker header is present.
+      nextHomePlan = { status: 200, marker: "avatarFuzz" };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/settings/global", "GET")).status).toBe(200);
+      nextHomePlan = { status: 200, marker: "avatars" };
+      expect((await sendJson(HOME_CONNECTION_ID, "/api/v1/avatars", "GET")).status).toBe(200);
+
+      expect(invalidations).toEqual(["avatarFuzz", "avatars"]);
+    } finally {
+      relay.dispose();
     }
   });
 });

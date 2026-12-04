@@ -35,6 +35,10 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import {
+  buildWorldActorRigSignature,
+  resolveWorldCommodoreGiftHat,
+} from "../../shared/world-actor-identity.js";
+import {
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
@@ -60,6 +64,7 @@ import {
 } from "../../shared/world-types.js";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
+import { applyActorConversingOverride, computeActorLift } from "./actor-presentation-policy.js";
 import { brookProfile } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
@@ -1221,14 +1226,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
 
   const applyGiftHatForSpec = (
-    spec: { readonly id: string; readonly role: string; readonly commodoreId?: string | undefined },
+    spec: Pick<WorldActorSpec, "role" | "hat">,
     rig: MongleActorRig,
   ): void => {
     if (spec.role !== "commodore") return;
-    const gift = (spec.commodoreId ? currentCommodoreGifts[spec.commodoreId] : undefined)
-      ?? currentCommodoreGifts[spec.id]
-      ?? null;
-    (rig as MongleActorRigS13).setHat?.(gift);
+    rig.setHat(spec.hat);
   };
 
   const resolveCinemaSpotlight = (index: number): {
@@ -2385,10 +2387,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       entry.rig.group.visible = true;
       const gy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
       const roleScale = m.spec.role === "commodore" ? 0.96 : m.spec.role === "commander" ? 0.82 : 0.70;
-      const waddle = m.moving && m.flightAlt < 0.6 ? Math.abs(Math.sin(elapsed * 11 + idx)) * 0.11 : 0;
-      const hop = m.hopBoost * Math.abs(Math.sin(elapsed * 10)) * 0.48
-        + (director.celebratingTimer > 0 ? Math.abs(Math.sin(elapsed * 9 + idx)) * 0.40 : 0);
-      const totalLift = m.flightAlt + waddle + hop;
+      const lift = computeActorLift({
+        moving: m.moving && m.flightAlt < 0.6,
+        hopBoost: m.hopBoost,
+        phaseSec: elapsed,
+        phaseOffset: idx,
+        celebrating: director.celebratingTimer > 0,
+      });
+      const totalLift = m.flightAlt + lift.totalLift;
 
       let sp = actorPoseSprings.get(m.spec.id);
       if (!sp) {
@@ -2446,20 +2452,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         skyLighting.avatarWorldTint.z + fireWarm * 0.05,
       );
 
-      const keepEmote =
-        m.worldAnim === "wave"
-        || m.worldAnim === "cheer"
-        || m.worldAnim === "spin"
-        || m.worldAnim === "clap"
-        || m.worldAnim === "twirl"
-        || m.worldAnim === "takeoff-charge"
-        || m.worldAnim === "takeoff-ascend"
-        || m.worldAnim === "fly"
-        || m.worldAnim === "dive"
-        || m.worldAnim === "hero-land";
-      const effAnim: WorldAnimMode = conversingFocus && !keepEmote ? "talk" : m.worldAnim;
-      const effExpr: WorldExpression = conversingFocus && !keepEmote ? "happy" : m.expression;
-      const effBlush = conversingFocus ? Math.max(m.blush, 0.42) : m.blush;
+      const finalPose = applyActorConversingOverride(
+        { worldAnim: m.worldAnim, expression: m.expression, blush: m.blush },
+        conversingFocus,
+      );
+      const effAnim: WorldAnimMode = finalPose.worldAnim;
+      const effExpr: WorldExpression = finalPose.expression;
+      const effBlush = finalPose.blush;
       const actorRainUmbrella =
         m.flightAlt < 0.6
         && effAnim !== "fly"
@@ -2488,7 +2487,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       poseScratch.expression = effExpr;
       poseScratch.animPhase = m.animPhase;
       poseScratch.moveSpeed = m.moveSpeed;
-      poseScratch.jumpVel = m.hopBoost > 0.2 ? Math.cos(elapsed * 10) * m.hopBoost * 2.2 : 0;
+      poseScratch.jumpVel = lift.jumpVel;
       poseScratch.landSquash = 0;
       poseScratch.lookYaw = sp.lookYaw;
       poseScratch.lookPitch = sp.lookPitch;
@@ -3163,7 +3162,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
       for (const spec of snapshot.actors) {
         const roleScale = spec.role === "commodore" ? 0.96 : spec.role === "commander" ? 0.82 : 0.70;
-        const sig = `${spec.baseId}:${spec.shape}:${spec.tone}:${spec.quaker ?? ""}:${spec.role}`;
+        const sig = buildWorldActorRigSignature(spec);
         const existing = actorRigs.get(spec.id);
         if (existing && existing.sig === sig) {
           applyGiftHatForSpec(spec, existing.rig);
@@ -3314,9 +3313,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         const entry = actorRigs.get(m.spec.id);
         if (!entry) continue;
         const key = m.spec.commodoreId ?? m.spec.id;
-        const prevHat = prevGifts[key] ?? prevGifts[m.spec.id];
-        const nextHat = currentCommodoreGifts[key] ?? currentCommodoreGifts[m.spec.id];
-        (entry.rig as MongleActorRigS13).setHat?.(nextHat ?? null);
+        const prevHat = resolveWorldCommodoreGiftHat(prevGifts, key);
+        const nextHat = resolveWorldCommodoreGiftHat(currentCommodoreGifts, key);
+        entry.rig.setHat(nextHat);
         if (nextHat && nextHat !== prevHat && nextHat !== "none") {
           playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
           director.playEmote(m.spec.id, "cheer", playerPosVec);

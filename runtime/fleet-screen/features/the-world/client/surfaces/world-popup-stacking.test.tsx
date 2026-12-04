@@ -254,6 +254,7 @@ const SAMPLE_ACTOR: WorldActorSpec = {
   shape: "bang",
   tone: "amber",
   quaker: null,
+  hat: null,
   state: "idle",
   activity: null,
   needsAttention: false,

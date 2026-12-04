@@ -1,0 +1,389 @@
+import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
+
+/**
+ * 더 월드와 데스크톱 컴패니언이 함께 쓰는 캐릭터 연출 단일 정책 모듈.
+ *
+ * - 캐릭터 자체의 동작(`worldAnim`), 표정(`expression`), 볼터치(`blush`), 대화 포즈 보정,
+ *   작업 매핑, 주의 끌기(`attentionBeckon`), 이모트·상태 전이 반응 및 점프/워들 리프트 곡선을
+ *   단일 구현으로 결정한다.
+ * - 지형·비행·낚시·날씨·야간·시야 거리 같은 장면 문맥은 호출자가 주입하며,
+ *   컴패니언은 장면 전용 입력을 생략하고 캐릭터 공통 규칙을 그대로 소비한다.
+ * - 절전 종료 규칙: `moving === false`, `celebrating === false`, `hasActiveActorReactionTimers(timers) === false`,
+ *   `hopBoost === 0`이면 `animPhase === 0`, `totalLift === 0`, `jumpVel === 0`으로 완전 정지하므로
+ *   정적 상태(`talk`/`work-*`/`idle` 등) 갱신 직후 연속 rAF 루프를 중단할 수 있다.
+ */
+
+export type ActorEmoteKind = "wave" | "cheer" | "spin" | "sit";
+export type ActorEmoteTrigger = "greet" | "cheer" | "highfive";
+
+/** 더 월드 보행 → 전력 질주(`sprint`) 전환 속도 임계값(m/s). */
+export const WORLD_ACTOR_SPRINT_SPEED = 3.35;
+/** 더 월드 주의 끌기(`attentionBeckon`) 시야 반경(m). */
+export const WORLD_ATTENTION_BECKON_RANGE = 18.0;
+/** 점프 리액션(`hopBoost`) 초당 선형 감쇠율(0에 도달하면 리프트·jumpVel이 정확히 0으로 종료). */
+export const ACTOR_HOP_DECAY_PER_SEC = 1.9;
+/** 대화·포커스 상태의 최소 볼터치 강도. */
+export const ACTOR_CONVERSING_BLUSH = 0.42;
+
+const CONVERSING_KEEP_ANIMS: ReadonlySet<WorldAnimMode> = new Set([
+  "wave",
+  "cheer",
+  "spin",
+  "clap",
+  "twirl",
+  "takeoff-charge",
+  "takeoff-ascend",
+  "fly",
+  "dive",
+  "hero-land",
+]);
+
+export interface ActorWorkContext {
+  readonly state: MongleState;
+  readonly activity?: MongleActivity | null | undefined;
+  readonly workStep?: string | null | undefined;
+}
+
+export interface ActorAttentionContext {
+  readonly focused?: boolean | undefined;
+  readonly moving?: boolean | undefined;
+  readonly working?: boolean | undefined;
+  readonly needsAttention?: boolean | undefined;
+  /** 장면 문맥: 사용자/플레이어 주의 반경 안인지 여부. 생략 시 `true`. */
+  readonly inAttentionRange?: boolean | undefined;
+}
+
+export interface ActorReactionTimers {
+  emoteKind: ActorEmoteKind | null;
+  emoteTimer: number;
+  emoteElapsed: number;
+  surprisedTimer: number;
+}
+
+export interface ActorPoseSurface {
+  readonly worldAnim: WorldAnimMode;
+  readonly expression: WorldExpression;
+  readonly blush: number;
+}
+
+export interface ActorPresentationInput {
+  readonly state: MongleState;
+  readonly activity?: MongleActivity | null | undefined;
+  readonly workStep?: string | null | undefined;
+  readonly needsAttention?: boolean | undefined;
+  /** 선택·포커스 중인 상태인지 여부. */
+  readonly focused?: boolean | undefined;
+  /** 해당 캐릭터와 대화/채팅 창이 열려 응대 중인지 여부(이모트·비행 외에는 `talk`/`happy`로 정렬). */
+  readonly conversing?: boolean | undefined;
+  /** 이동 중인지 여부(장면별 이동 엔진이 계산). */
+  readonly moving?: boolean | undefined;
+  /** 전력 질주 여부(장면별 속도 임계 판정: 월드는 `actualSpeed > WORLD_ACTOR_SPRINT_SPEED`). */
+  readonly sprinting?: boolean | undefined;
+  /** 축하 연출 중인지 여부. */
+  readonly celebrating?: boolean | undefined;
+  /** 포토 포즈 연출 중인지 여부(월드 장면 문맥). */
+  readonly photoPose?: boolean | undefined;
+  /** 현재 재생 중인 이모트 종류·잔여/경과 시간(초). */
+  readonly emoteKind?: ActorEmoteKind | null | undefined;
+  readonly emoteRemainingSec?: number | undefined;
+  readonly emoteElapsedSec?: number | undefined;
+  /** 깜짝 반응 활성 여부. */
+  readonly surprised?: boolean | undefined;
+  /** 우천 빗물 털기 활성 여부(월드 장면 문맥). */
+  readonly shaking?: boolean | undefined;
+  /** 길거리 잡담(banter) 활성 여부(월드 장면 문맥). */
+  readonly bantering?: boolean | undefined;
+  /** 말풍선/발화 활성 여부. */
+  readonly speaking?: boolean | undefined;
+  /** 야간 수면 활성 여부(월드 장면 문맥). */
+  readonly sleeping?: boolean | undefined;
+  /** 주의 끌기 시야 범위 내 여부(월드는 `distToPlayer < WORLD_ATTENTION_BECKON_RANGE`, 생략 시 `true`). */
+  readonly inAttentionRange?: boolean | undefined;
+}
+
+export interface ActorPresentation extends ActorPoseSurface {
+  readonly animPhase: number;
+  readonly working: boolean;
+  readonly attentionBeckon: boolean;
+}
+
+export interface ActorEmotePresetSpec {
+  readonly kind: ActorEmoteKind;
+  readonly durationSec: number;
+  readonly hopBoost: number;
+}
+
+export type ActorStateTransitionReaction =
+  | { readonly kind: "emote"; readonly emote: ActorEmoteKind; readonly durationSec: number; readonly hopBoost: number }
+  | { readonly kind: "surprised"; readonly durationSec: number; readonly hopBoost: number }
+  | { readonly kind: "pose-refresh"; readonly durationSec: number; readonly hopBoost: 0 };
+
+export interface ActorLiftInput {
+  readonly moving: boolean;
+  readonly hopBoost: number;
+  readonly phaseSec: number;
+  readonly phaseOffset?: number | undefined;
+  readonly celebrating?: boolean | undefined;
+}
+
+export interface ActorLiftResult {
+  readonly waddleLift: number;
+  readonly hopLift: number;
+  readonly totalLift: number;
+  readonly jumpVel: number;
+}
+
+/** 사령관/지휘관/구성원이 현재 작업 중인지 판별한다. */
+export function isActorWorking(input: ActorWorkContext): boolean {
+  return (
+    input.state === "running"
+    || (input.activity ?? null) !== null
+    || (input.workStep ?? null) !== null
+  );
+}
+
+/** 작업 단계(`workStep`) 또는 활동(`activity`)을 3D 몽글 작업 포즈(`WorldAnimMode`)로 매핑한다. */
+export function mapActorWorkToAnim(
+  workStep: string | null | undefined,
+  activity?: MongleActivity | null | undefined,
+): WorldAnimMode {
+  const raw = (workStep ?? activity ?? "").toLowerCase();
+  if (raw.includes("edit") || raw.includes("write")) return "work-edit";
+  if (raw.includes("read") || raw.includes("search")) return "work-read";
+  if (raw.includes("think") || raw.includes("plan")) return "work-think";
+  return "work-run";
+}
+
+/** 확인 필요(질문/결정 대기) 상태에서 손을 흔들어 주의를 끌어야 하는지 판별한다. */
+export function shouldActorAttentionBeckon(input: ActorAttentionContext): boolean {
+  return (
+    !input.focused
+    && !input.moving
+    && !input.working
+    && Boolean(input.needsAttention)
+    && (input.inAttentionRange ?? true)
+  );
+}
+
+/**
+ * 대화 포커스(`conversing`) 중 최종 리그에 전달할 포즈 보정.
+ *
+ * - 진행 중인 이모트(`wave`/`cheer`/`spin`/`clap`/`twirl`)나 비행 애니메이션은 유지하고,
+ *   그 외에는 대화 포즈(`talk` · `happy`)와 최소 볼터치(`0.42`)를 적용한다.
+ * - `resolveActorPresentation({ ..., conversing: true })`와 `world-runtime.ts`가 모두 이 함수를 직접 호출한다.
+ */
+export function applyActorConversingOverride(
+  pose: ActorPoseSurface,
+  conversing: boolean,
+): ActorPoseSurface {
+  if (!conversing) return pose;
+  const keepAnim = CONVERSING_KEEP_ANIMS.has(pose.worldAnim);
+  return {
+    worldAnim: keepAnim ? pose.worldAnim : "talk",
+    expression: keepAnim ? pose.expression : "happy",
+    blush: Math.max(pose.blush, ACTOR_CONVERSING_BLUSH),
+  };
+}
+
+/**
+ * 캐릭터 자체 포즈·표정·볼터치·애니메이션 위상을 단일 우선순위 사다리로 결정한다.
+ *
+ * 우선순위:
+ * 1. 축하 / 포토 포즈 (`cheer` · `happy`)
+ * 2. 활성 이모트 (`wave` / `cheer` / `spin` / `sit` · `happy`)
+ * 3. 깜짝 반응 (`idle` · `surprised`)
+ * 4. 빗물 털기 (`shake` · `surprised`)
+ * 5. 이동 (`sprint` / `walk`)
+ * 6. 주의 끌기 (`wave` · `surprised`)
+ * 7. 대화 / 잡담 (`talk` · `happy`)
+ * 8. 작업 중 (`work-edit` / `work-read` / `work-think` / `work-run` · `focused`)
+ * 9. 수면 (`sleep` · `sleepy`)
+ * 10. 기본 유휴 (`idle` · 포커스 시 `happy`, 평시 `normal`)
+ * + `conversing === true`이면 `applyActorConversingOverride`를 동일 규칙으로 적용.
+ */
+export function resolveActorPresentation(input: ActorPresentationInput): ActorPresentation {
+  const working = isActorWorking({
+    state: input.state,
+    activity: input.activity,
+    workStep: input.workStep,
+  });
+  const focused = Boolean(input.focused || input.conversing);
+  const attentionBeckon = shouldActorAttentionBeckon({
+    focused,
+    moving: input.moving,
+    working,
+    needsAttention: input.needsAttention,
+    inAttentionRange: input.inAttentionRange,
+  });
+
+  const emoteKind = input.emoteKind ?? null;
+  const emoteActive = (input.emoteRemainingSec ?? 0) > 0 && emoteKind !== null;
+  const animPhase = emoteActive ? Math.max(0, input.emoteElapsedSec ?? 0) : 0;
+
+  let base: ActorPoseSurface;
+  if (input.celebrating || input.photoPose) {
+    base = { worldAnim: "cheer", expression: "happy", blush: 0.88 };
+  } else if (emoteActive) {
+    base = {
+      worldAnim: emoteKind,
+      expression: "happy",
+      blush: emoteKind === "spin" ? 0.92 : 0.80,
+    };
+  } else if (input.surprised) {
+    base = { worldAnim: "idle", expression: "surprised", blush: 0.35 };
+  } else if (input.shaking) {
+    base = { worldAnim: "shake", expression: "surprised", blush: 0.18 };
+  } else if (input.moving) {
+    const sprinting = Boolean(input.sprinting);
+    base = {
+      worldAnim: sprinting ? "sprint" : "walk",
+      expression: sprinting ? "focused" : "normal",
+      blush: 0.08,
+    };
+  } else if (attentionBeckon) {
+    base = { worldAnim: "wave", expression: "surprised", blush: 0.44 };
+  } else if (input.bantering || input.speaking) {
+    base = {
+      worldAnim: "talk",
+      expression: "happy",
+      blush: input.bantering ? 0.52 : 0.35,
+    };
+  } else if (working) {
+    base = {
+      worldAnim: mapActorWorkToAnim(input.workStep, input.activity),
+      expression: "focused",
+      blush: 0.0,
+    };
+  } else if (input.sleeping) {
+    base = { worldAnim: "sleep", expression: "sleepy", blush: 0.22 };
+  } else {
+    base = {
+      worldAnim: "idle",
+      expression: focused ? "happy" : "normal",
+      blush: focused ? ACTOR_CONVERSING_BLUSH : 0.0,
+    };
+  }
+
+  const finalPose = applyActorConversingOverride(base, Boolean(input.conversing));
+  return {
+    ...finalPose,
+    animPhase,
+    working,
+    attentionBeckon,
+  };
+}
+
+export function createActorReactionTimers(): ActorReactionTimers {
+  return {
+    emoteKind: null,
+    emoteTimer: 0,
+    emoteElapsed: 0,
+    surprisedTimer: 0,
+  };
+}
+
+export function triggerActorEmoteTimers(
+  timers: ActorReactionTimers,
+  kind: ActorEmoteKind,
+  durationSec: number,
+): void {
+  const dur = Math.max(0, Number.isFinite(durationSec) ? durationSec : 0);
+  if (dur <= 0) return;
+  timers.emoteKind = kind;
+  timers.emoteTimer = Math.max(timers.emoteTimer, dur);
+  timers.emoteElapsed = 0;
+}
+
+export function hasActiveActorReactionTimers(timers: Readonly<ActorReactionTimers>): boolean {
+  return (timers.emoteTimer > 0 && timers.emoteKind !== null) || timers.surprisedTimer > 0;
+}
+
+/** 이모트·깜짝 반응 타이머를 `dtSec`만큼 전진한다. 이번 틱에 활성 타이머가 있었으면 `true`. */
+export function advanceActorReactionTimers(timers: ActorReactionTimers, dtSec: number): boolean {
+  const dt = Math.max(0, Number.isFinite(dtSec) ? dtSec : 0);
+  let active = false;
+  if (timers.emoteTimer > 0) {
+    active = true;
+    timers.emoteTimer = Math.max(0, timers.emoteTimer - dt);
+    timers.emoteElapsed += dt;
+    if (timers.emoteTimer === 0) {
+      timers.emoteKind = null;
+      timers.emoteElapsed = 0;
+    }
+  }
+  if (timers.surprisedTimer > 0) {
+    active = true;
+    timers.surprisedTimer = Math.max(0, timers.surprisedTimer - dt);
+  }
+  return active;
+}
+
+export function resolveActorEmotePreset(trigger: ActorEmoteTrigger): ActorEmotePresetSpec {
+  if (trigger === "greet") {
+    return { kind: "wave", durationSec: 1.85, hopBoost: 1.45 };
+  }
+  if (trigger === "cheer") {
+    return { kind: "cheer", durationSec: 1.95, hopBoost: 1.8 };
+  }
+  return { kind: "spin", durationSec: 1.65, hopBoost: 1.75 };
+}
+
+/**
+ * 사령관 상태/활동/주의 전이에 따른 공통 일회성 반응(이모트·깜짝·포즈 갱신).
+ *
+ * - 유한 시간(`durationSec`)과 유한 `hopBoost`만 반환하며, 만료 후에는 정적 포즈로 안착해
+ *   절전 소비자가 rAF 루프를 멈출 수 있다.
+ */
+export function resolveActorStateTransitionReaction(
+  prev: ActorWorkContext & { readonly needsAttention?: boolean | undefined },
+  next: ActorWorkContext & { readonly needsAttention?: boolean | undefined },
+): ActorStateTransitionReaction | null {
+  const prevAttention = Boolean(prev.needsAttention);
+  const nextAttention = Boolean(next.needsAttention);
+  if (prev.state !== "done" && next.state === "done") {
+    return { kind: "emote", emote: "cheer", durationSec: 1.2, hopBoost: 1.35 };
+  }
+  if (!prevAttention && nextAttention) {
+    return { kind: "surprised", durationSec: 0.72, hopBoost: 0.92 };
+  }
+  if (
+    prev.state !== next.state
+    || (prev.activity ?? null) !== (next.activity ?? null)
+    || (prev.workStep ?? null) !== (next.workStep ?? null)
+    || prevAttention !== nextAttention
+  ) {
+    return { kind: "pose-refresh", durationSec: 0.32, hopBoost: 0 };
+  }
+  return null;
+}
+
+/** 점프 리액션 `hopBoost`를 `dtSec`만큼 선형 감쇠해 정확히 0으로 종료한다. */
+export function advanceActorHopBoost(hopBoost: number, dtSec: number): number {
+  const base = Number.isFinite(hopBoost) ? hopBoost : 0;
+  const dt = Math.max(0, Number.isFinite(dtSec) ? dtSec : 0);
+  return Math.max(0, base - dt * ACTOR_HOP_DECAY_PER_SEC);
+}
+
+/**
+ * 걷기 워들(`waddleLift`)과 리액션 점프(`hopLift`, `jumpVel`)의 공통 높이 곡선.
+ *
+ * - `moving === false`, `celebrating !== true`, `hopBoost <= 0`이면 모든 출력이 정확히 `0`이다.
+ */
+export function computeActorLift(input: ActorLiftInput): ActorLiftResult {
+  const phase = Number.isFinite(input.phaseSec) ? input.phaseSec : 0;
+  const offset = input.phaseOffset ?? 0;
+  const hopBoost = Math.max(0, Number.isFinite(input.hopBoost) ? input.hopBoost : 0);
+  const waddleLift = input.moving ? Math.abs(Math.sin(phase * 11 + offset)) * 0.11 : 0;
+  const hopLift =
+    (hopBoost > 0 ? hopBoost * Math.abs(Math.sin(phase * 10)) * 0.48 : 0)
+    + (input.celebrating ? Math.abs(Math.sin(phase * 9 + offset)) * 0.40 : 0);
+  const jumpVel = hopBoost > 0.2 ? Math.cos(phase * 10) * hopBoost * 2.2 : 0;
+  return {
+    waddleLift,
+    hopLift,
+    totalLift: waddleLift + hopLift,
+    jumpVel,
+  };
+}

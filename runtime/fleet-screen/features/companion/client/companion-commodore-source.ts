@@ -9,15 +9,19 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
   AVATARS_API_PATH,
-  commodoreAvatarKey,
-  fallbackMongleBase,
-  mongleBase,
+  DEFAULT_AVATAR_FUZZ,
   sanitizeAvatarBook,
+  sanitizeAvatarFuzz,
   type AvatarBook,
-  type MongleActivity,
-  type MongleState,
+  type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
+import {
+  areWorldCommodoreGiftsEqual,
+  projectWorldCommodoreActor,
+  sanitizeWorldCommodoreGifts,
+  type WorldCommodoreGifts,
+} from "../../the-world/shared/world-actor-identity.js";
 import type {
   CompanionActorSpec,
   CompanionHostTransport,
@@ -33,6 +37,8 @@ import type {
  */
 
 const OBJECTIVES_EVENTS_PATH = "/api/v1/objectives/events";
+const COMMODORE_STATE_API_PATH = "/api/v1/commodore/state";
+const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 const AVATAR_STALE_MS = 60_000;
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
@@ -43,16 +49,22 @@ export interface CompanionCommodoreSourceOptions {
   readonly transport: CompanionHostTransport;
   readonly locale?: string | undefined;
   readonly visible?: boolean | undefined;
+  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
   readonly onActorsChanged?: ((actors: readonly CompanionActorSpec[]) => void) | undefined;
+  readonly onAvatarFuzzChanged?: ((fuzz: number) => void) | undefined;
 }
 
 export interface CompanionCommodoreSource {
   getActors(): readonly CompanionActorSpec[];
+  getAvatarFuzz(): number;
   setHomeConnectionId(connectionId: string | null): void;
   setLocale(locale: string): void;
   setVisible(visible: boolean): void;
+  setCommodoreGifts(gifts: WorldCommodoreGifts | null | undefined): void;
+  /** 홈 연결에서 해당 외형 원천(`avatarFuzz` 또는 `avatars`)이 성공 저장됐을 때 그 원천만 다시 읽는다. */
+  invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
   refreshNow(): Promise<void>;
   dispose(): void;
 }
@@ -63,46 +75,21 @@ export function projectCommodoresToCompanionActors(
   avatarBook: AvatarBook | null,
   openAsksByCommodoreId: ReadonlyMap<string, number>,
   locale: string,
+  commodoreGifts: WorldCommodoreGifts = {},
 ): readonly CompanionActorSpec[] {
-  const isEn = locale.toLowerCase().startsWith("en");
   const actors: CompanionActorSpec[] = [];
   for (let i = 0; i < commodores.length; i += 1) {
     const row = commodores[i]!;
-    const key = commodoreAvatarKey(row.commodoreId);
-    const storedLook = avatarBook?.[key];
-    const baseId = storedLook ? storedLook.base : fallbackMongleBase(key);
-    const spec = mongleBase(baseId);
-    const tone = spec.quaker ? spec.tone : (storedLook?.tone ?? spec.tone);
-    const defaultName = isEn ? spec.name.en : spec.name.ko;
-    const displayName = (row.alias && row.alias.trim().length > 0 ? row.alias.trim() : null)
-      ?? (row.label && row.label.trim().length > 0 ? row.label.trim() : null)
-      ?? defaultName;
-
-    const openAsks = openAsksByCommodoreId.get(row.commodoreId) ?? 0;
-    const isRunning = row.run.phase === "turn";
-    const isError = row.run.phase === "error";
-    const needsAttention = openAsks > 0;
-    const state: MongleState = needsAttention
-      ? "decision"
-      : isRunning
-        ? "running"
-        : isError
-          ? "error"
-          : "idle";
-    const activity: MongleActivity | null = isRunning ? (row.run.step ?? "delegate") : null;
-
+    const shared = projectWorldCommodoreActor({
+      commodore: row,
+      avatarBook,
+      openAsksCount: openAsksByCommodoreId.get(row.commodoreId) ?? 0,
+      locale,
+      commodoreGifts,
+    });
     actors.push({
-      id: `commodore:${row.commodoreId}`,
+      ...shared,
       connectionId,
-      commodoreId: row.commodoreId,
-      name: displayName,
-      baseId: spec.id,
-      shape: spec.shape,
-      tone,
-      quaker: spec.quaker ?? null,
-      state,
-      activity,
-      needsAttention,
     });
   }
   return actors;
@@ -118,6 +105,21 @@ function isCommodoreSummaryLike(value: unknown): value is ConsoleCommodoreSummar
     && typeof r.run === "object"
     && r.run !== null
   );
+}
+
+function extractOpenAsksCountFromStateView(payload: unknown): number | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const rec = payload as {
+    readonly asks?: { readonly open?: unknown } | undefined;
+    readonly state?: { readonly asks?: unknown } | undefined;
+  };
+  if (typeof rec.asks?.open === "number" && Number.isFinite(rec.asks.open) && rec.asks.open >= 0) {
+    return Math.floor(rec.asks.open);
+  }
+  if (Array.isArray(rec.state?.asks)) {
+    return rec.state.asks.filter((ask) => ask && typeof ask === "object" && !(ask as { readonly settled?: unknown }).settled).length;
+  }
+  return null;
 }
 
 function parseCommodoreEvent(raw: string): CommodoreEvent | null {
@@ -148,7 +150,13 @@ export function createCompanionCommodoreSource(
   let commodores: ConsoleCommodoreSummary[] = [];
   let avatarBook: AvatarBook | null = null;
   let avatarLoadedAt = 0;
+  let avatarFetchSeq = 0;
+  let avatarFuzz: number = DEFAULT_AVATAR_FUZZ;
+  let settingsLoadedAt = 0;
+  let settingsFetchSeq = 0;
+  let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
   const openAsksByCommodoreId = new Map<string, number>();
+  const asksSseVersionByCommodoreId = new Map<string, number>();
   let currentActors: readonly CompanionActorSpec[] = [];
 
   let listRefreshInFlight: Promise<void> | null = null;
@@ -174,27 +182,102 @@ export function createCompanionCommodoreSource(
 
   const emitActors = (): void => {
     const next = connectionId
-      ? projectCommodoresToCompanionActors(connectionId, commodores, avatarBook, openAsksByCommodoreId, locale)
+      ? projectCommodoresToCompanionActors(
+        connectionId,
+        commodores,
+        avatarBook,
+        openAsksByCommodoreId,
+        locale,
+        commodoreGifts,
+      )
       : [];
     currentActors = next;
     options.onActorsChanged?.(next);
   };
 
+  const emitAvatarFuzz = (nextFuzz: number): void => {
+    if (nextFuzz === avatarFuzz) return;
+    avatarFuzz = nextFuzz;
+    options.onAvatarFuzzChanged?.(avatarFuzz);
+  };
+
   const fetchAvatars = async (connId: string, gen: number): Promise<void> => {
+    const seq = ++avatarFetchSeq;
     try {
       const response = await transport.request(connId, AVATARS_API_PATH, {
         method: "GET",
         headers: { Accept: "application/json" },
       });
-      if (disposed || gen !== generation || connId !== connectionId) return;
+      if (disposed || gen !== generation || connId !== connectionId || seq !== avatarFetchSeq) return;
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
       const payload = (await response.json()) as { readonly avatars?: unknown };
-      if (disposed || gen !== generation || connId !== connectionId) return;
+      if (disposed || gen !== generation || connId !== connectionId || seq !== avatarFetchSeq) return;
       avatarBook = sanitizeAvatarBook(payload?.avatars);
       avatarLoadedAt = Date.now();
       emitActors();
     } catch {
       // 아바타 책 조회 실패 시 키 기반 결정론적 베이스(fallbackMongleBase)로 3D 렌더링을 유지한다.
+    }
+  };
+
+  const fetchGlobalSettings = async (connId: string, gen: number): Promise<void> => {
+    const seq = ++settingsFetchSeq;
+    try {
+      const response = await transport.request(connId, GLOBAL_SETTINGS_API_PATH, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      if (disposed || gen !== generation || connId !== connectionId || seq !== settingsFetchSeq) return;
+      if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+      const payload = (await response.json()) as { readonly avatarFuzz?: unknown };
+      if (disposed || gen !== generation || connId !== connectionId || seq !== settingsFetchSeq) return;
+      settingsLoadedAt = Date.now();
+      emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
+    } catch {
+      // 전역 설정 조회 실패 시 마지막 정상 솜결 값(기본 DEFAULT_AVATAR_FUZZ)을 유지한다.
+    }
+  };
+
+  const hydrateOpenAsksForCommodores = async (
+    connId: string,
+    gen: number,
+    list: readonly ConsoleCommodoreSummary[],
+  ): Promise<void> => {
+    if (list.length === 0) return;
+    let changed = false;
+    await Promise.all(
+      list.map(async (row) => {
+        const startVersion = asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0;
+        try {
+          const response = await transport.request(connId, COMMODORE_STATE_API_PATH, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            // language 생략: 서버가 상태 브로드캐스트·쓰기를 일으키지 않는 순수 읽기 요청.
+            body: JSON.stringify({ commodoreId: row.commodoreId }),
+          });
+          if (disposed || gen !== generation || connId !== connectionId) return;
+          if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
+          const payload: unknown = await response.json();
+          if (disposed || gen !== generation || connId !== connectionId) return;
+          // 조회 중 SSE asks 이벤트가 먼저 도착했다면 최신 SSE 값을 덮어쓰지 않는다.
+          if ((asksSseVersionByCommodoreId.get(row.commodoreId) ?? 0) !== startVersion) return;
+          const openCount = extractOpenAsksCountFromStateView(payload);
+          if (openCount === null) return;
+          const prev = openAsksByCommodoreId.get(row.commodoreId) ?? 0;
+          if (prev !== openCount) {
+            openAsksByCommodoreId.set(row.commodoreId, openCount);
+            changed = true;
+          }
+        } catch {
+          // 개별 사령관 상태 조회 실패 시 기존 openAsks 값을 유지한다.
+        }
+      }),
+    );
+    if (changed && !disposed && gen === generation && connId === connectionId) {
+      emitActors();
     }
   };
 
@@ -222,7 +305,15 @@ export function createCompanionCommodoreSource(
           if (disposed || gen !== generation || connId !== connectionId) return;
           const rawList = Array.isArray(payload?.commodores) ? payload.commodores : [];
           commodores = rawList.filter(isCommodoreSummaryLike);
+          const validIds = new Set(commodores.map((row) => row.commodoreId));
+          for (const key of [...openAsksByCommodoreId.keys()]) {
+            if (!validIds.has(key)) {
+              openAsksByCommodoreId.delete(key);
+              asksSseVersionByCommodoreId.delete(key);
+            }
+          }
           emitActors();
+          await hydrateOpenAsksForCommodores(connId, gen, commodores);
         } catch {
           // 일시적 연결 오류 시 마지막 정상 목록을 유지하고 SSE 재연결 시 재조회한다.
         }
@@ -242,6 +333,7 @@ export function createCompanionCommodoreSource(
       const prevLen = commodores.length;
       commodores = commodores.filter((row) => row.commodoreId !== ev.commodoreId);
       openAsksByCommodoreId.delete(ev.commodoreId);
+      asksSseVersionByCommodoreId.delete(ev.commodoreId);
       if (commodores.length !== prevLen) emitActors();
       return;
     }
@@ -261,6 +353,10 @@ export function createCompanionCommodoreSource(
     }
     if (ev.op === "state") {
       if (ev.change === "asks") {
+        asksSseVersionByCommodoreId.set(
+          ev.commodoreId,
+          (asksSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
+        );
         const asks = Array.isArray(ev.state?.asks) ? ev.state.asks : [];
         const openCount = asks.filter((ask) => ask && !ask.settled).length;
         const prev = openAsksByCommodoreId.get(ev.commodoreId) ?? 0;
@@ -294,6 +390,9 @@ export function createCompanionCommodoreSource(
       void fetchCommodoreListNow(connId, gen);
       if (Date.now() - avatarLoadedAt > AVATAR_STALE_MS) {
         void fetchAvatars(connId, gen);
+      }
+      if (Date.now() - settingsLoadedAt > AVATAR_STALE_MS) {
+        void fetchGlobalSettings(connId, gen);
       }
     }, delay);
   };
@@ -393,15 +492,21 @@ export function createCompanionCommodoreSource(
     commodores = [];
     avatarBook = null;
     avatarLoadedAt = 0;
+    avatarFetchSeq += 1;
+    settingsLoadedAt = 0;
+    settingsFetchSeq += 1;
     openAsksByCommodoreId.clear();
+    asksSseVersionByCommodoreId.clear();
 
     if (!connId) {
+      emitAvatarFuzz(DEFAULT_AVATAR_FUZZ);
       emitActors();
       return;
     }
 
     void fetchCommodoreListNow(connId, gen);
     void fetchAvatars(connId, gen);
+    void fetchGlobalSettings(connId, gen);
     if (visible) {
       startSse(connId, gen);
     }
@@ -414,6 +519,10 @@ export function createCompanionCommodoreSource(
   return {
     getActors() {
       return currentActors;
+    },
+
+    getAvatarFuzz() {
+      return avatarFuzz;
     },
 
     setHomeConnectionId(nextId) {
@@ -443,8 +552,38 @@ export function createCompanionCommodoreSource(
       if (Date.now() - avatarLoadedAt > AVATAR_STALE_MS) {
         void fetchAvatars(connectionId, gen);
       }
+      if (Date.now() - settingsLoadedAt > AVATAR_STALE_MS) {
+        void fetchGlobalSettings(connectionId, gen);
+      }
       if (!sseController || sseController.signal.aborted) {
         startSse(connectionId, gen);
+      }
+    },
+
+    setCommodoreGifts(nextGifts) {
+      const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
+      if (areWorldCommodoreGiftsEqual(commodoreGifts, sanitized)) return;
+      commodoreGifts = sanitized;
+      if (commodores.length > 0) emitActors();
+    },
+
+    invalidateAppearance(kind) {
+      if (disposed || !connectionId) return;
+      if (!visible) {
+        if (kind === "avatarFuzz") {
+          settingsFetchSeq += 1;
+          settingsLoadedAt = 0;
+        } else if (kind === "avatars") {
+          avatarFetchSeq += 1;
+          avatarLoadedAt = 0;
+        }
+        return;
+      }
+      const gen = generation;
+      if (kind === "avatarFuzz") {
+        void fetchGlobalSettings(connectionId, gen);
+      } else if (kind === "avatars") {
+        void fetchAvatars(connectionId, gen);
       }
     },
 
@@ -454,6 +593,7 @@ export function createCompanionCommodoreSource(
       await Promise.all([
         fetchCommodoreListNow(connectionId, gen),
         fetchAvatars(connectionId, gen),
+        fetchGlobalSettings(connectionId, gen),
       ]);
     },
 
@@ -461,10 +601,13 @@ export function createCompanionCommodoreSource(
       if (disposed) return;
       disposed = true;
       generation += 1;
+      avatarFetchSeq += 1;
+      settingsFetchSeq += 1;
       stopSse();
       commodores = [];
       avatarBook = null;
       openAsksByCommodoreId.clear();
+      asksSseVersionByCommodoreId.clear();
       currentActors = [];
     },
   };

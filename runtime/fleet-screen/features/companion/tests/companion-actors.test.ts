@@ -1,8 +1,10 @@
+import { Scene, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   AVATARS_API_PATH,
   commodoreAvatarKey,
+  DEFAULT_AVATAR_FUZZ,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   COMMODORE_ROUTES,
@@ -13,11 +15,15 @@ import {
   EMPTY_RUN_TOTALS,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
+import { createChoreographyDirector } from "../../the-world/client/engine/choreography-director.js";
+import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-identity.js";
+import type { WorldActorSpec } from "../../the-world/shared/world-types.js";
 import {
   createCompanion3dRuntime,
   createCompanionCommodoreSource,
   createCompanionRoamSimulation,
   getCompanionT,
+  type CompanionActorPoseState,
   type CompanionActorProjection,
   type CompanionActorSelection,
   type CompanionActorSpec,
@@ -29,17 +35,21 @@ import {
 function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionActorSpec {
   const commodoreId = overrides.commodoreId ?? "cmd-alpha";
   return {
-    id: `commodore:${commodoreId}`,
-    connectionId: "home-conn",
+    id: overrides.id ?? `commodore:${commodoreId}`,
+    role: overrides.role ?? "commodore",
+    connectionId: overrides.connectionId ?? "home-conn",
     commodoreId,
     name: overrides.name ?? "보리",
     baseId: overrides.baseId ?? 17,
     shape: overrides.shape ?? "egg",
     tone: overrides.tone ?? "crimson",
     quaker: overrides.quaker === undefined ? "bori" : overrides.quaker,
+    hat: overrides.hat === undefined ? null : overrides.hat,
     state: overrides.state ?? "idle",
-    activity: overrides.activity ?? null,
+    activity: overrides.activity === undefined ? null : overrides.activity,
+    workStep: overrides.workStep === undefined ? null : overrides.workStep,
     needsAttention: overrides.needsAttention ?? false,
+    askCount: overrides.askCount ?? 0,
   };
 }
 
@@ -118,14 +128,20 @@ function createFakeClock() {
 function createMockRendererAdapter(): {
   readonly adapter: CompanionSceneRendererAdapter;
   readonly renderCalls: number[];
+  readonly renderedFuzzes: number[];
+  readonly renderedPoses: Array<readonly CompanionActorPoseState[]>;
   readonly disposeSpy: ReturnType<typeof vi.fn>;
 } {
   const renderCalls: number[] = [];
+  const renderedFuzzes: number[] = [];
+  const renderedPoses: Array<readonly CompanionActorPoseState[]> = [];
   const disposeSpy = vi.fn();
   const adapter: CompanionSceneRendererAdapter = {
     resize: vi.fn(),
-    render(poses) {
+    render(poses, context) {
       renderCalls.push(poses.length);
+      renderedFuzzes.push(context.fuzz);
+      renderedPoses.push(poses);
       const projections = new Map<string, CompanionActorProjection>();
       for (const pose of poses) {
         projections.set(pose.spec.commodoreId, {
@@ -147,7 +163,7 @@ function createMockRendererAdapter(): {
     },
     dispose: disposeSpy,
   };
-  return { adapter, renderCalls, disposeSpy };
+  return { adapter, renderCalls, renderedFuzzes, renderedPoses, disposeSpy };
 }
 
 describe("desktop companion 3D actors", () => {
@@ -450,7 +466,6 @@ describe("desktop companion 3D actors", () => {
         restMinMs: 5_000,
         restMaxMs: 5_000,
         settleDurationSec: 0.12,
-        reactionDurationSec: 0.16,
         random: deterministicRandom,
       },
       createRendererAdapter: () => adapter,
@@ -543,5 +558,106 @@ describe("desktop companion 3D actors", () => {
 
     runtime.dispose();
     expect(disposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps World director and Companion simulation in pose and expression parity for the same commodore state", () => {
+    const director = createChoreographyDirector(new Scene());
+    const sim = createCompanionRoamSimulation({ x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 });
+    const nearPlayer = new Vector3(10, 0, 14);
+    const stayInPlace = (_cx: number, _cz: number, nx: number, nz: number) => ({ x: nx, z: nz });
+    const worldOnly = {
+      subtitle: "사령관",
+      zoneId: "village:cmd-policy",
+      homeX: 10,
+      homeZ: 10,
+      summaryLines: [] as readonly string[],
+    };
+    const toWorldSpec = (spec: CompanionActorSpec): WorldActorSpec => ({ ...spec, ...worldOnly });
+
+    const poseOf = (spec: CompanionActorSpec, elapsed: number) => {
+      sim.syncActors([spec]);
+      director.syncActors([toWorldSpec(spec)]);
+      sim.step(0.05);
+      director.update(0.05, elapsed, 0, nearPlayer, null, () => false, stayInPlace);
+      const companion = sim.getActorPoses()[0]!;
+      const world = director.motions.get(spec.id)!;
+      return {
+        companion: { worldAnim: companion.worldAnim, expression: companion.expression },
+        world: { worldAnim: world.worldAnim, expression: world.expression },
+      };
+    };
+
+    try {
+      const idle = poseOf(makeActorSpec({ commodoreId: "cmd-policy", state: "idle" }), 1.05);
+      expect(idle.companion).toEqual(idle.world);
+
+      const working = poseOf(
+        makeActorSpec({ commodoreId: "cmd-policy", state: "running", activity: "run", workStep: "edit" }),
+        1.1,
+      );
+      expect(working.companion).toEqual(working.world);
+      expect(working.companion).not.toEqual(idle.companion);
+    } finally {
+      director.dispose();
+    }
+  });
+
+  it("propagates live fuzz, hat distinctions, and shared rig signature invariance through the 3D runtime", () => {
+    const clock = createFakeClock();
+    const { adapter, renderedFuzzes, renderedPoses } = createMockRendererAdapter();
+
+    const specNullHat = makeActorSpec({ commodoreId: "cmd-fuzz", hat: null });
+    const specNoneHat = makeActorSpec({ commodoreId: "cmd-fuzz", hat: "none" });
+    const specCrownHat = makeActorSpec({ commodoreId: "cmd-fuzz", hat: "crown" });
+
+    // 모자 변경(null / "none" / "crown")은 공용 리그 재생성 시그니처를 바꾸지 않는다.
+    expect(buildWorldActorRigSignature(specNullHat)).toBe(buildWorldActorRigSignature(specNoneHat));
+    expect(buildWorldActorRigSignature(specNoneHat)).toBe(buildWorldActorRigSignature(specCrownHat));
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1 },
+      visible: true,
+      initialRoamDelayMs: 10_000,
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+    });
+
+    runtime.syncActors([specNullHat]);
+    clock.flushRaf(16);
+    expect(renderedFuzzes).toEqual([DEFAULT_AVATAR_FUZZ]);
+    expect(renderedPoses.at(-1)?.[0]?.spec.hat).toBeNull();
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+
+    // 전역 avatarFuzz 변경 시 정확히 1프레임만 다시 그리고 rAF는 즉시 중단한다.
+    runtime.setFuzz(0.6);
+    expect(runtime.getPerfStats().rafActive).toBe(true);
+    clock.flushRaf(16);
+    expect(renderedFuzzes).toEqual([DEFAULT_AVATAR_FUZZ, 0.6]);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(runtime.getPerfStats().renderState).toBe("idle-stopped");
+
+    // 동일 fuzz 재설정 시 중복 렌더를 예약하지 않는다.
+    runtime.setFuzz(0.6);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(clock.flushRaf(16)).toBe(0);
+
+    // hat: null -> "none" -> "crown" 전이를 구분해 1프레임씩 반영하고 유휴 rAF를 멈춘다.
+    runtime.syncActors([specNoneHat]);
+    clock.flushRaf(16);
+    expect(renderedPoses.at(-1)?.[0]?.spec.hat).toBe("none");
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+
+    runtime.syncActors([specCrownHat]);
+    clock.flushRaf(16);
+    expect(renderedPoses.at(-1)?.[0]?.spec.hat).toBe("crown");
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+
+    runtime.dispose();
   });
 });

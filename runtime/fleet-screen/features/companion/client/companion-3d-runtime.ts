@@ -11,11 +11,20 @@ import {
 } from "three";
 
 import {
+  DEFAULT_AVATAR_FUZZ,
+  sanitizeAvatarFuzz,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+import {
   acquireSharedMongleRigResources,
   createMongleActorRig,
   releaseSharedMongleRigResources,
   type MongleActorRig,
 } from "../../the-world/client/engine/mongle-actor-rig.js";
+import {
+  buildWorldActorRigSignature,
+  type WorldAdmiralHat,
+} from "../../the-world/shared/world-actor-identity.js";
 import type {
   CompanionActorPerfEntry,
   CompanionActorPoseState,
@@ -99,6 +108,7 @@ export interface Companion3dRuntimeHandle {
   syncActors(specs: readonly CompanionActorSpec[]): void;
   setWorkArea(area: CompanionWorkArea): void;
   setTheme(theme: "dark" | "light"): void;
+  setFuzz(fuzz: number): void;
   setVisible(visible: boolean): void;
   setPaused(paused: boolean): void;
   setSelectedCommodore(commodoreId: string | null): void;
@@ -121,11 +131,12 @@ declare global {
 interface RigEntry {
   readonly signature: string;
   readonly rig: MongleActorRig;
+  hat: WorldAdmiralHat | null;
 }
 
 function buildRigSignature(spec: CompanionActorSpec, scale: number): string {
   const qScale = Math.round(scale * 1000);
-  return `${spec.baseId}:${spec.shape}:${spec.tone}:${spec.quaker ?? "none"}:${qScale}`;
+  return `${buildWorldActorRigSignature(spec)}:${qScale}`;
 }
 
 function createThreeCompanionRendererAdapter(
@@ -249,11 +260,15 @@ function createThreeCompanionRendererAdapter(
             shape: pose.spec.shape,
             tone: pose.spec.tone,
             quaker: pose.spec.quaker,
-            role: "commodore",
+            role: pose.spec.role,
             scale: actorScale,
           });
+          rig.setHat(pose.spec.hat);
           scene.add(rig.group);
-          rigs.set(id, { signature: sig, rig });
+          rigs.set(id, { signature: sig, rig, hat: pose.spec.hat });
+        } else if (existing.hat !== pose.spec.hat) {
+          existing.rig.setHat(pose.spec.hat);
+          existing.hat = pose.spec.hat;
         }
       }
 
@@ -303,8 +318,10 @@ function createThreeCompanionRendererAdapter(
           viewProj,
           worldAnim: pose.worldAnim,
           expression: pose.expression,
+          blush: pose.blush,
           animPhase: pose.animPhase,
           moveSpeed: pose.moveSpeed,
+          jumpVel: pose.jumpVel,
         });
 
         const centerY = worldPos.wy + pose.liftY + 0.62 * actorScale;
@@ -371,7 +388,7 @@ export function createCompanion3dRuntime(
   let documentHidden = typeof document !== "undefined" ? document.hidden === true : false;
   let contextLost = false;
   let disposed = false;
-  const fuzz = options.fuzz ?? 1.05;
+  let fuzz = sanitizeAvatarFuzz(options.fuzz) ?? DEFAULT_AVATAR_FUZZ;
 
   let rafId = 0;
   let roamTimer: ReturnType<typeof setTimeout> | null = null;
@@ -655,6 +672,15 @@ export function createCompanion3dRuntime(
     setTheme(nextTheme) {
       if (disposed || theme === nextTheme) return;
       theme = nextTheme;
+      dirty = true;
+      ensureFrameScheduled();
+    },
+
+    setFuzz(nextFuzz) {
+      if (disposed) return;
+      const sanitized = sanitizeAvatarFuzz(nextFuzz) ?? DEFAULT_AVATAR_FUZZ;
+      if (fuzz === sanitized) return;
+      fuzz = sanitized;
       dirty = true;
       ensureFrameScheduled();
     },

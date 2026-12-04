@@ -1,7 +1,8 @@
-import type { MongleActivity, MongleShape, MongleState, QuakerMorph } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
-import type { WorldAnimMode, WorldExpression } from "../../the-world/client/engine/mongle-actor-rig.js";
+import type { ActorPresentation } from "../../the-world/client/engine/actor-presentation-policy.js";
+import type { WorldAnimMode } from "../../the-world/client/engine/mongle-actor-rig.js";
+import type { WorldCommodoreActorSpec } from "../../the-world/shared/world-actor-identity.js";
 
 /**
  * 데스크톱 컴패니언 3D 오버레이 공용 계약.
@@ -29,18 +30,8 @@ export interface CompanionActorSelection {
   readonly displayLabel: string;
 }
 
-export interface CompanionActorSpec {
-  readonly id: string;
+export interface CompanionActorSpec extends WorldCommodoreActorSpec {
   readonly connectionId: string;
-  readonly commodoreId: string;
-  readonly name: string;
-  readonly baseId: number;
-  readonly shape: MongleShape;
-  readonly tone: IdentityTone;
-  readonly quaker: QuakerMorph | null;
-  readonly state: MongleState;
-  readonly activity: MongleActivity | null;
-  readonly needsAttention: boolean;
 }
 
 export type CompanionRenderState =
@@ -88,7 +79,7 @@ export interface CompanionRenderPerfStats {
   readonly actors: readonly CompanionActorPerfEntry[];
 }
 
-export interface CompanionActorPoseState {
+export interface CompanionActorPoseState extends ActorPresentation {
   readonly spec: CompanionActorSpec;
   readonly x: number;
   readonly y: number;
@@ -101,9 +92,7 @@ export interface CompanionActorPoseState {
   readonly moving: boolean;
   readonly moveSpeed: number;
   readonly liftY: number;
-  readonly worldAnim: WorldAnimMode;
-  readonly expression: WorldExpression;
-  readonly animPhase: number;
+  readonly jumpVel: number;
   readonly isSelected: boolean;
   readonly isHovered: boolean;
   readonly anchor: CompanionAnchorPoint;

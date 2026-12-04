@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { resolveMongleLook, useAvatarBook } from "../../workspace/client/avatar-events.js";
+import { useAvatarBook } from "../../workspace/client/avatar-events.js";
 import {
-  commodoreAvatarKey,
-  mongleBase,
   mongleStateOf,
   objectiveRecordAvatarKey,
   type AvatarBook,
   type MongleActivity,
   type MongleState,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   computeDevelopmentProgress,
   type WorldDevelopmentTier,
   type WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
+import {
+  projectWorldCommodoreActor,
+  projectWorldCommodoreState,
+  resolveWorldActorAppearance,
+  type WorldCommodoreGifts,
+} from "../shared/world-actor-identity.js";
 import type {
   WorldActorSpec,
   WorldDistrictSpec,
@@ -31,6 +34,7 @@ import type { TheWorldClientDeps } from "./deps.js";
 import { BROOK_SPAN_HALF_X, brookProfile } from "./engine/brook-geometry.js";
 import { getWorldT } from "./i18n/index.js";
 import {
+  useCommodoreGifts,
   useDistrictStyles,
   useVillageBiomes,
   useVillageEmblems,
@@ -401,19 +405,6 @@ function resolveDefaultVillageBiome(index: number, tier: WorldDevelopmentTier): 
   return DEFAULT_VILLAGE_BIOMES[index % DEFAULT_VILLAGE_BIOMES.length] ?? "meadow";
 }
 
-function resolveLookDetails(book: AvatarBook | null, key: string) {
-  const resolved = resolveMongleLook(book, key);
-  const spec = mongleBase(resolved.base);
-  return {
-    baseId: spec.id,
-    shape: spec.shape,
-    tone: spec.quaker ? spec.tone : (resolved.tone ?? spec.tone),
-    quaker: spec.quaker ?? null,
-    defaultNameKo: spec.name.ko,
-    defaultNameEn: spec.name.en,
-  };
-}
-
 function roundCoord(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -434,10 +425,12 @@ export function buildWorldSnapshot(
   districtStyles: Readonly<Record<string, 0 | 1 | 2>> = {},
   villageLandmarks: Readonly<Record<string, WorldVillageLandmark>> = {},
   villageEmblems: Readonly<Record<string, WorldVillageEmblem>> = {},
+  commodoreGifts: WorldCommodoreGifts = {},
 ): WorldSnapshot {
   const locale = deps.commodore.language();
+  const localeStr = locale ?? "ko";
   const t = getWorldT(locale);
-  const isEn = locale === "en";
+  const isEn = localeStr.toLowerCase().startsWith("en");
   const commodores = deps.readCommodores();
   const metricsByTheaterId = deps.readTheaterMetrics();
   const allClusters = deps.clusters.get().filter((cluster) => !cluster.row?.commodore);
@@ -467,14 +460,20 @@ export function buildWorldSnapshot(
     const snap = deps.commodore.read(row.commodoreId);
     const view = snap.view;
     const run = view?.run ?? row.run;
-    const isRunning = run.phase === "turn";
-    const isError = run.phase === "error";
     const openAsksCount = snap.asks.length;
-    const hasAsk = openAsksCount > 0;
-    const state: MongleState = hasAsk ? "decision" : isRunning ? "running" : isError ? "error" : "idle";
-    const activity: MongleActivity | null = isRunning ? (run.step ?? "delegate") : null;
-    const look = resolveLookDetails(book, commodoreAvatarKey(row.commodoreId));
-    const commodoreName = row.alias ?? row.label ?? (isEn ? look.defaultNameEn : look.defaultNameKo);
+    const projectedState = projectWorldCommodoreState(run, openAsksCount);
+    const sharedCommodore = projectWorldCommodoreActor({
+      commodore: row,
+      run,
+      avatarBook: book,
+      openAsksCount,
+      locale: localeStr,
+      commodoreGifts,
+    });
+    const isRunning = run.phase === "turn";
+    const isError = projectedState.hasError;
+    const hasAsk = sharedCommodore.needsAttention;
+    const commodoreName = sharedCommodore.name;
     const rawModel = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? null;
     const rawEffort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? null;
     const effortChip = rawEffort === "medium" ? "MED" : rawEffort ? rawEffort.toUpperCase() : null;
@@ -503,7 +502,7 @@ export function buildWorldSnapshot(
         || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
     );
     const villageNeedsAttention = hasAsk || anyClusterNeedsAttention;
-    const villageWorkStep: string | null = isRunning ? (run.step ?? "delegate") : null;
+    const villageWorkStep: string | null = sharedCommodore.workStep;
     const visibleTheaters = row.theaters.slice(0, MAX_DISTRICTS_PER_VILLAGE);
 
     let totalFiles = 0;
@@ -582,7 +581,7 @@ export function buildWorldSnapshot(
         z: roundCoord(place.z),
         radius: place.radius,
         rotationY: roundCoord(place.rotationY),
-        tone: look.tone,
+        tone: sharedCommodore.tone,
         fileCount,
         dirCount,
         totalEntries: entries,
@@ -609,7 +608,7 @@ export function buildWorldSnapshot(
       id: villageId,
       commodoreId: row.commodoreId,
       label: commodoreName,
-      tone: look.tone,
+      tone: sharedCommodore.tone,
       biome,
       landmark,
       emblem,
@@ -644,7 +643,7 @@ export function buildWorldSnapshot(
       x: village.x,
       z: village.z,
       radius: village.radius,
-      roofTone: look.tone,
+      roofTone: sharedCommodore.tone,
       commodoreId: row.commodoreId,
       overallTier: village.overallTier,
       districtCount: districts.length,
@@ -663,26 +662,14 @@ export function buildWorldSnapshot(
         : t("theWorld.bridge.phaseIdle");
 
     actors.push({
-      id: `commodore:${row.commodoreId}`,
-      role: "commodore",
-      name: commodoreName,
+      ...sharedCommodore,
       subtitle: theaterLabels.length > 0 ? `${roleCommodore} · ${theaterLabels[0]}` : roleCommodore,
       zoneId: villageId,
       homeX: npcX,
       homeZ: npcZ,
-      baseId: look.baseId,
-      shape: look.shape,
-      tone: look.tone,
-      quaker: look.quaker,
-      state,
-      activity,
-      workStep: villageWorkStep,
-      needsAttention: hasAsk,
       initialSpeech: idx === 0 ? `[greet] ${t("theWorld.projection.welcomeSpeech")}` : undefined,
-      commodoreId: row.commodoreId,
       modelLabel,
       theaterLabels,
-      askCount: snap.asks.length,
       summaryLines: [
         `${t("theWorld.bridge.statPhase")}: ${statusText}`,
         ...(modelLabel ? [isEn ? `Model: ${modelLabel}` : `모델: ${modelLabel}`] : []),
@@ -742,7 +729,7 @@ export function buildWorldSnapshot(
 
     const zoneId = `outpost:${cluster.id}`;
     const cmdrObjId = cluster.root ?? cluster.avatarObjectiveId ?? cluster.id;
-    const cmdrLook = resolveLookDetails(book, objectiveRecordAvatarKey(cmdrObjId));
+    const cmdrLook = resolveWorldActorAppearance(book, objectiveRecordAvatarKey(cmdrObjId), null);
     const cmdrRec = cluster.root ? recordById.get(cluster.root) : undefined;
     const awaitingReview = cluster.row?.glyph === "review";
     const personDecision = cluster.row?.personTurnAt !== undefined || awaitingReview;
@@ -786,6 +773,7 @@ export function buildWorldSnapshot(
       shape: cmdrLook.shape,
       tone: cmdrLook.tone,
       quaker: null,
+      hat: null,
       state: cmdrState,
       activity: cmdrState === "running" ? "delegate" : null,
       workStep: cmdrState === "running" ? "delegate" : null,
@@ -824,7 +812,7 @@ export function buildWorldSnapshot(
         })();
     liveMembers.forEach((member, mIdx) => {
       const offset = MEMBER_OFFSETS[mIdx]!;
-      const memLook = resolveLookDetails(book, objectiveRecordAvatarKey(member.objectiveId));
+      const memLook = resolveWorldActorAppearance(book, objectiveRecordAvatarKey(member.objectiveId), null);
       const awaiting = member.awaitingInput === true || member.progress === "awaiting";
       const running = member.progress === "running";
       const done = member.progress === "done";
@@ -843,6 +831,7 @@ export function buildWorldSnapshot(
         shape: memLook.shape,
         tone: memLook.tone,
         quaker: null,
+        hat: null,
         state: memState,
         activity: memAct,
         workStep: running ? (memAct === "run" ? "run" : memAct === "read" ? "read" : "edit") : null,
@@ -880,6 +869,7 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
   const villageLandmarks = useVillageLandmarks();
   const villageEmblems = useVillageEmblems();
   const districtStyles = useDistrictStyles();
+  const commodoreGifts = useCommodoreGifts();
   const commodores = useSyncExternalStore(deps.subscribeCommodores, deps.readCommodores, deps.readCommodores);
   const clusters = useSyncExternalStore(deps.clusters.subscribe, deps.clusters.get, deps.clusters.get);
   const records = useSyncExternalStore(deps.subscribeObjectiveRecords, deps.readObjectiveRecords, deps.readObjectiveRecords);
@@ -936,8 +926,8 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
   }, [deps, isWorldActive, theaterSetKey]);
 
   return useMemo(
-    () => buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems),
+    () => buildWorldSnapshot(deps, book, villageBiomes, districtStyles, villageLandmarks, villageEmblems, commodoreGifts),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- coarseCommodoreKey와 theaterMetrics가 외부 스토어 변화를 반영한다.
-    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, coarseCommodoreKey, commodores, clusters, records, theaterMetrics],
+    [deps, book, villageBiomes, villageLandmarks, villageEmblems, districtStyles, commodoreGifts, coarseCommodoreKey, commodores, clusters, records, theaterMetrics],
   );
 }

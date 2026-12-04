@@ -26,6 +26,20 @@ import type {
   WorldWeatherMode,
   WorldZoneSpec,
 } from "../../shared/world-types.js";
+import {
+  advanceActorHopBoost,
+  advanceActorReactionTimers,
+  createActorReactionTimers,
+  isActorWorking,
+  resolveActorEmotePreset,
+  resolveActorPresentation,
+  resolveActorStateTransitionReaction,
+  triggerActorEmoteTimers,
+  WORLD_ACTOR_SPRINT_SPEED,
+  WORLD_ATTENTION_BECKON_RANGE,
+  type ActorEmoteKind,
+  type ActorReactionTimers,
+} from "./actor-presentation-policy.js";
 import { BROOK_BRIDGES, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
@@ -83,11 +97,7 @@ export interface CompanionFlightContext {
   readonly onCompanionDutyReturn?: ((actor: WorldActorSpec) => void) | undefined;
 }
 
-interface ActorAnimState {
-  emoteKind: "wave" | "cheer" | "spin" | "sit" | null;
-  emoteTimer: number;
-  emoteElapsed: number;
-  surprisedTimer: number;
+interface ActorAnimState extends ActorReactionTimers {
   banterTimer: number;
   banterPartnerX: number | null;
   banterPartnerZ: number | null;
@@ -515,10 +525,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     let st = animStates.get(actorId);
     if (!st) {
       st = {
-        emoteKind: null,
-        emoteTimer: 0,
-        emoteElapsed: 0,
-        surprisedTimer: 0,
+        ...createActorReactionTimers(),
         banterTimer: 0,
         banterPartnerX: null,
         banterPartnerZ: null,
@@ -537,21 +544,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     return st;
   }
 
-  function triggerActorEmote(actorId: string, kind: "wave" | "cheer" | "spin" | "sit", durationSec: number): void {
+  function triggerActorEmote(actorId: string, kind: ActorEmoteKind, durationSec: number): void {
     const st = getOrCreateAnimState(actorId);
-    st.emoteKind = kind;
-    st.emoteTimer = Math.max(st.emoteTimer, durationSec);
-    st.emoteElapsed = 0;
+    triggerActorEmoteTimers(st, kind, durationSec);
     st.sleepyTimer = 0;
     st.wasSleeping = false;
-  }
-
-  function mapWorkStepToAnim(workStep: string | null, activity: WorldActorSpec["activity"]): WorldAnimMode {
-    const raw = (workStep ?? activity ?? "").toLowerCase();
-    if (raw.includes("edit") || raw.includes("write")) return "work-edit";
-    if (raw.includes("read") || raw.includes("search")) return "work-read";
-    if (raw.includes("think") || raw.includes("plan")) return "work-think";
-    return "work-run";
   }
 
   const projGeo = new BoxGeometry(0.36, 0.14, 0.52);
@@ -1902,7 +1899,17 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       for (const spec of specs) {
         const existing = motions.get(spec.id);
         if (existing) {
+          const prevSpec = existing.spec;
           existing.spec = spec;
+          const reaction = resolveActorStateTransitionReaction(prevSpec, spec);
+          if (reaction?.kind === "emote") {
+            triggerActorEmote(spec.id, reaction.emote, reaction.durationSec);
+            existing.hopBoost = Math.max(existing.hopBoost, reaction.hopBoost);
+          } else if (reaction?.kind === "surprised") {
+            const anim = getOrCreateAnimState(spec.id);
+            anim.surprisedTimer = Math.max(anim.surprisedTimer, reaction.durationSec);
+            existing.hopBoost = Math.max(existing.hopBoost, reaction.hopBoost);
+          }
         } else {
           const spawnPt = navGrid ? navGrid.snapToOpen(spec.homeX, spec.homeZ, true, crewSnapScratch) : { x: spec.homeX, z: spec.homeZ };
           motions.set(spec.id, {
@@ -1971,9 +1978,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       m.tx = m.x;
       m.tz = m.z;
       m.yaw = Math.atan2(playerPos.x - m.x, playerPos.z - m.z);
+      const preset = resolveActorEmotePreset(emote);
+      m.hopBoost = preset.hopBoost;
+      triggerActorEmote(actorId, preset.kind, preset.durationSec);
       if (emote === "greet") {
-        m.hopBoost = 1.45;
-        triggerActorEmote(actorId, "wave", 1.85);
         m.speech = m.spec.role === "commodore"
           ? "[greet] 반가워요 제독님! 오늘 작전은 무엇인가요?"
           : m.spec.role === "commander"
@@ -1982,14 +1990,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         m.speechTimer = 3.8;
         spawnBurst(m.x, 1.55, m.z, 0x38bdf8, 16);
       } else if (emote === "cheer") {
-        m.hopBoost = 1.8;
-        triggerActorEmote(actorId, "cheer", 1.95);
         m.speech = "[cheer] 힘이 불끈 나네요! 맡겨만 주세요!";
         m.speechTimer = 3.8;
         spawnBurst(m.x, 1.65, m.z, 0xfbbf24, 22);
       } else {
-        m.hopBoost = 1.75;
-        triggerActorEmote(actorId, "spin", 1.65);
         m.speech = "[highfive] 점프 하이파이브! 최고의 호흡이에요!";
         m.speechTimer = 3.8;
         spawnBurst((m.x + playerPos.x) * 0.5, 1.6, (m.z + playerPos.z) * 0.5, 0xe879f9, 22);
@@ -2276,7 +2280,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           m.speechTimer = Math.max(0, m.speechTimer - dt);
           if (m.speechTimer === 0) m.speech = "";
         }
-        m.hopBoost = Math.max(0, m.hopBoost - dt * 1.9);
+        m.hopBoost = advanceActorHopBoost(m.hopBoost, dt);
 
         const distToPlayer = Math.hypot(m.x - playerPos.x, m.z - playerPos.z);
         if (distToPlayer < nearestDist && m.flightAlt < 1.2) {
@@ -2329,11 +2333,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             const pCampfire = companionCtx?.playerSittingAtCampfire ?? false;
 
             const anim = getOrCreateAnimState(m.spec.id);
-            if (anim.emoteTimer > 0) {
-              anim.emoteTimer = Math.max(0, anim.emoteTimer - dt);
-              anim.emoteElapsed += dt;
-              if (anim.emoteTimer === 0) anim.emoteKind = null;
-            }
+            advanceActorReactionTimers(anim, dt);
             if (anim.photoPoseTimer > 0) {
               anim.photoPoseTimer = Math.max(0, anim.photoPoseTimer - dt);
             }
@@ -2672,11 +2672,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
               welcomeBriefing = null;
             } else {
               const anim = getOrCreateAnimState(m.spec.id);
-              if (anim.emoteTimer > 0) {
-                anim.emoteTimer = Math.max(0, anim.emoteTimer - dt);
-                anim.emoteElapsed += dt;
-                if (anim.emoteTimer === 0) anim.emoteKind = null;
-              }
+              advanceActorReactionTimers(anim, dt);
               const bDist = Math.hypot(welcomeBriefing.targetX - m.x, welcomeBriefing.targetZ - m.z);
               if (!welcomeBriefing.arrived && bDist > 0.55) {
                 const step = Math.min(bDist, 4.9 * dt);
@@ -2757,7 +2753,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           if (ps.greetCooldown > 0) ps.greetCooldown -= dt;
           if (ps.leisureSpeechCooldown > 0) ps.leisureSpeechCooldown -= dt;
           if (ps.workFxCooldown > 0) ps.workFxCooldown -= dt;
-          const isWorking = m.spec.state === "running" || m.spec.activity !== null || patrolPlan.villageWorkStep !== null;
+          const isWorking = isActorWorking({
+            state: m.spec.state,
+            activity: m.spec.activity,
+            workStep: patrolPlan.villageWorkStep ?? m.spec.workStep ?? null,
+          });
 
           if (isFocused) {
             // 대화/상호작용 중인 사령관은 제자리에 멈춰 제독을 응대하고 길거리 잡담을 중단한다
@@ -3540,14 +3540,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         // Sprint 7: 전용 애니메이션 모드 · 표정 · 볼터치 · 시선 · 수면/빗물털기 입자 상태 갱신
         m.moveSpeed = actualSpeed;
         const anim = getOrCreateAnimState(m.spec.id);
-        if (anim.emoteTimer > 0) {
-          anim.emoteTimer = Math.max(0, anim.emoteTimer - dt);
-          anim.emoteElapsed += dt;
-          if (anim.emoteTimer === 0) anim.emoteKind = null;
-        }
-        if (anim.surprisedTimer > 0) {
-          anim.surprisedTimer = Math.max(0, anim.surprisedTimer - dt);
-        }
+        advanceActorReactionTimers(anim, dt);
         if (anim.banterTimer > 0) {
           anim.banterTimer = Math.max(0, anim.banterTimer - dt);
           if (anim.banterTimer === 0) {
@@ -3563,10 +3556,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           }
         }
 
-        const actorWorking =
-          m.spec.state === "running"
-          || m.spec.activity !== null
-          || (patrolPlan?.villageWorkStep ?? null) !== null;
+        const effectiveWorkStep = patrolPlan?.villageWorkStep ?? m.spec.workStep ?? null;
+        const actorWorking = isActorWorking({
+          state: m.spec.state,
+          activity: m.spec.activity,
+          workStep: effectiveWorkStep,
+        });
 
         // 비 올 때 가끔 부르르 빗물 털어내기(`shake`) + 물방울 스플래시 입자
         if (currentWeather === "rain") {
@@ -3640,68 +3635,42 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           }
         }
 
-        const attentionBeckon =
-          !isFocused
-          && !m.moving
-          && !actorWorking
-          && m.spec.needsAttention
-          && distToPlayer < 18.0;
+        // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정(단일 캐릭터 연출 정책 호출)
+        const presentation = resolveActorPresentation({
+          state: m.spec.state,
+          activity: m.spec.activity,
+          workStep: effectiveWorkStep,
+          needsAttention: m.spec.needsAttention,
+          focused: isFocused,
+          moving: m.moving,
+          sprinting: actualSpeed > WORLD_ACTOR_SPRINT_SPEED,
+          celebrating: director.celebratingTimer > 0,
+          photoPose: anim.photoPoseTimer > 0,
+          emoteKind: anim.emoteKind,
+          emoteRemainingSec: anim.emoteTimer,
+          emoteElapsedSec: anim.emoteElapsed,
+          surprised: anim.surprisedTimer > 0,
+          shaking: anim.shakeTimer > 0,
+          bantering: anim.banterTimer > 0,
+          speaking: m.speechTimer > 0.35 && m.speechTimer < 900,
+          sleeping: isSleeping,
+          inAttentionRange: distToPlayer < WORLD_ATTENTION_BECKON_RANGE,
+        });
 
-        // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정
-        m.gazeTargetX = attentionBeckon
+        m.gazeTargetX = presentation.attentionBeckon
           ? playerPos.x
           : anim.banterTimer > 0
             ? anim.banterPartnerX
             : null;
-        m.gazeTargetZ = attentionBeckon
+        m.gazeTargetZ = presentation.attentionBeckon
           ? playerPos.z
           : anim.banterTimer > 0
             ? anim.banterPartnerZ
             : null;
-        m.animPhase = anim.emoteTimer > 0 ? anim.emoteElapsed : 0;
-
-        if (director.celebratingTimer > 0 || anim.photoPoseTimer > 0) {
-          m.worldAnim = "cheer";
-          m.expression = "happy";
-          m.blush = 0.88;
-        } else if (anim.emoteTimer > 0 && anim.emoteKind) {
-          m.worldAnim = anim.emoteKind;
-          m.expression = "happy";
-          m.blush = anim.emoteKind === "spin" ? 0.92 : 0.80;
-        } else if (anim.surprisedTimer > 0) {
-          m.worldAnim = "idle";
-          m.expression = "surprised";
-          m.blush = 0.35;
-        } else if (anim.shakeTimer > 0) {
-          m.worldAnim = "shake";
-          m.expression = "surprised";
-          m.blush = 0.18;
-        } else if (m.moving) {
-          m.worldAnim = actualSpeed > 3.35 ? "sprint" : "walk";
-          m.expression = actualSpeed > 3.35 ? "focused" : "normal";
-          m.blush = 0.08;
-        } else if (attentionBeckon) {
-          // 긴급 확인 필요 사령관이 제독 근처에서 손을 흔들며(`wave` + `surprised`) 주의 끌기
-          m.worldAnim = "wave";
-          m.expression = "surprised";
-          m.blush = 0.44;
-        } else if (anim.banterTimer > 0 || (m.speechTimer > 0.35 && m.speechTimer < 900)) {
-          m.worldAnim = "talk";
-          m.expression = "happy";
-          m.blush = anim.banterTimer > 0 ? 0.52 : 0.35;
-        } else if (actorWorking) {
-          m.worldAnim = mapWorkStepToAnim(patrolPlan?.villageWorkStep ?? null, m.spec.activity);
-          m.expression = "focused";
-          m.blush = 0.0;
-        } else if (isSleeping) {
-          m.worldAnim = "sleep";
-          m.expression = "sleepy";
-          m.blush = 0.22;
-        } else {
-          m.worldAnim = "idle";
-          m.expression = isFocused ? "happy" : "normal";
-          m.blush = isFocused ? 0.42 : 0.0;
-        }
+        m.animPhase = presentation.animPhase;
+        m.worldAnim = presentation.worldAnim;
+        m.expression = presentation.expression;
+        m.blush = presentation.blush;
       }
 
       // 캐릭터 상호 겹침 방지 밀집도 적응형 소프트 분리 + 이동 중 통과 양보(Soft Yield)

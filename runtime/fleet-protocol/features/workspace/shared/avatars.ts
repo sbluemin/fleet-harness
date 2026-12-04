@@ -297,3 +297,70 @@ export function applyAvatarWrite(book: AvatarBook, write: AvatarWrite): Record<s
   if (!current && Object.keys(book).length >= MAX_AVATAR_ENTRIES) return null;
   return { ...book, [write.key]: { base: write.base, tone, origin } };
 }
+
+/** 사령관별 3D 선물 모자 선호 저장 키 — 더 월드와 데스크톱 컴패니언 오버레이가 같은 홈 스코프 키를 읽는다. */
+export const WORLD_COMMODORE_GIFTS_STORAGE_KEY = "fleet.theWorld.commodoreGifts.v1";
+
+export const WORLD_ADMIRAL_HATS = ["admiral", "crown", "explorer", "flower_crown", "none"] as const;
+export type WorldAdmiralHat = (typeof WORLD_ADMIRAL_HATS)[number];
+
+export type WorldCommodoreGifts = Readonly<Record<string, WorldAdmiralHat>>;
+
+const MAX_WORLD_COMMODORE_GIFT_KEY_LENGTH = 128;
+
+export function isWorldAdmiralHat(value: unknown): value is WorldAdmiralHat {
+  return (
+    value === "admiral"
+    || value === "crown"
+    || value === "explorer"
+    || value === "flower_crown"
+    || value === "none"
+  );
+}
+
+export function sanitizeWorldCommodoreGifts(raw: unknown): WorldCommodoreGifts {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const sanitized: Record<string, WorldAdmiralHat> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key.length > 0 && key.length <= MAX_WORLD_COMMODORE_GIFT_KEY_LENGTH && isWorldAdmiralHat(value)) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
+export function parseWorldCommodoreGiftsJson(raw: string | null | undefined): WorldCommodoreGifts {
+  if (typeof raw !== "string" || raw.length === 0) return {};
+  try {
+    return sanitizeWorldCommodoreGifts(JSON.parse(raw) as unknown);
+  } catch {
+    return {};
+  }
+}
+
+export function areWorldCommodoreGiftsEqual(a: WorldCommodoreGifts, b: WorldCommodoreGifts): boolean {
+  if (a === b) return true;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]!;
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+/**
+ * 홈 연결에서 컴패니언이 소비하는 외형 원천(전역 솜결·사령관 아바타) 쓰기가 실제 영속 값을 바꿨을 때
+ * 열린 컴패니언 오버레이가 해당 원천만 다시 읽게 하는 좁은 무효화 구분과 응답 표식 헤더.
+ * (수정된 값이나 전체 설정은 싣지 않고 무효화 대상 kind만 전달한다.)
+ */
+export const COMPANION_APPEARANCE_INVALIDATED_HEADER = "X-Fleet-Companion-Appearance-Invalidated";
+export const COMPANION_APPEARANCE_INVALIDATION_KINDS = ["avatarFuzz", "avatars"] as const;
+export type CompanionAppearanceInvalidationKind = (typeof COMPANION_APPEARANCE_INVALIDATION_KINDS)[number];
+
+export function isCompanionAppearanceInvalidationKind(
+  value: unknown,
+): value is CompanionAppearanceInvalidationKind {
+  return value === "avatarFuzz" || value === "avatars";
+}
