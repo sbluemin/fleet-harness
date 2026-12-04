@@ -191,7 +191,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);
   const mobileLinkBandDue = mobileLinkBandHeld || mobileLinkBandTapped;
   const runtimeDegraded = state.connection === "live" && state.objectiveRecordRuntimeHydration === "degraded" && !updateProgress.watching;
-  const mobileDegradedDue = useHeldFor(useActiveSince(mobileLayout && runtimeDegraded, activeServerKey), MOBILE_QUIET_MS);
+  const runtimeDegradedDue = useHeldFor(useActiveSince(runtimeDegraded, activeServerKey), MOBILE_QUIET_MS);
 
   /*
    * 모바일 여부는 폭만으로 정해지지 않는다 — Electron은 언제나 데스크톱이고, Fleet Mobile 셸은
@@ -651,9 +651,9 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       <UpdateCurtain />
       {/* 런타임 축이 degraded면 화면의 활동 표시는 마지막으로 알던 값일 뿐 지금의 사실이 아니다.
           칩마다 물음표를 뿌리는 대신 배너 하나로만 말한다(제품 결정) — 어느 쪽이든 모르는 상태를
-          유휴나 휴면으로 추정하지는 않는다. 모바일은 재연결 직후 런타임 스트림이 따라붙는 동안처럼
-          짧게 지나가는 degraded는 말하지 않고, 이어질 때만 같은 배너를 세운다. */}
-      {runtimeDegraded && (!mobileLayout || mobileDegradedDue) ? (
+          유휴나 휴면으로 추정하지는 않는다. 재연결 직후 런타임 스트림이 따라붙는 동안처럼
+          짧게 지나가는 degraded는 말하지 않고, 이어질 때만 배너를 세운다. */}
+      {runtimeDegradedDue ? (
         <div className="console-link-banner" role="status" aria-live="polite">
           <span>{t("chrome.runtime.degraded")}</span>
         </div>
