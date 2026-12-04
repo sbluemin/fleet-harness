@@ -158,6 +158,10 @@ export interface BoardActionRecordRequest {
 const USER_SCROLL_MS = 250;
 /** 기록을 움직이는 키 — 그 밖의 키 입력은 스크롤 의도가 아니다. */
 const SCROLL_KEYS: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+/** 로그 안에서 End 키를 자기 커서·선택 이동에 쓰는 컨트롤 — 이런 대상에서는 로그 바닥 고정을 가로채지 않는다. */
+const END_KEY_OWNING_SELECTOR = 'input, textarea, select, [role="textbox"], [role="slider"], [role="listbox"], [role="combobox"], [role="tablist"], [role="tab"], [role="spinbutton"], [role="tree"], [role="grid"], [role="menu"], [role="menubar"], [role="radiogroup"]';
+/** End 키로 가상 꼬리를 마운트한 직후 브라우저 스무스 스크롤·늦은 높이 실측 동안 바닥 고정을 유지하는 창(ms). */
+const END_PIN_GRACE_MS = 600;
 // 짧은 대화는 실측 높이를 쓰고, 긴 대화도 새 줄과 그 주변은 즉시 배치한다.
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
@@ -479,13 +483,28 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     setFindExpanded(false);
   }, []);
 
-  const expandForA11yReading = React.useCallback(() => {
+  const expandForA11yReading = React.useCallback((boundaryIndex: number) => {
     const log = logRef.current;
+    const targetKey = itemKeysRef.current[boundaryIndex] ?? null;
     if (log) {
       pendingScrollRestoreRef.current = null;
       lastAnchorRef.current = readCurrentVisualAnchor(log);
     }
-    setA11yExpanded(true);
+    flushSync(() => {
+      setA11yExpanded(true);
+    });
+    if (!targetKey) return;
+    const rowEl = rowElementsRef.current.get(targetKey) ?? null;
+    if (!rowEl) return;
+    // 경계 단추가 언마운트되며 activeElement 가 BODY 로 떨어지지 않도록 원래 경계에 이어지는 논리 행으로 읽기 포커스를 인계한다.
+    const hadTabIndex = rowEl.hasAttribute("tabindex");
+    if (!hadTabIndex) {
+      rowEl.tabIndex = -1;
+      rowEl.addEventListener("blur", () => {
+        if (!hadTabIndex) rowEl.removeAttribute("tabindex");
+      }, { once: true });
+    }
+    rowEl.focus({ preventScroll: true });
   }, []);
 
   const handleRowStickyChange = React.useCallback((rowKey: string, sticky: boolean) => {
@@ -596,8 +615,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   }, [setFollowing]);
   // 사람이 이 기록을 스크롤한 마지막 입력 시각 — 그 직후의 scroll 사건은 사람의 뜻으로 읽는다.
   const userScrollAt = React.useRef(-Infinity);
+  const endPinUntilRef = React.useRef(-Infinity);
   const markUserScroll = React.useCallback(() => {
     userScrollAt.current = performance.now();
+    endPinUntilRef.current = -Infinity;
     pendingScrollRestoreRef.current = null;
   }, []);
   // 스크롤바를 누른 뒤 한참 있다 움직일 수도 있다 — 누르는 동안은 250ms 창과 별개로 사람의 입력이다.
@@ -1200,7 +1221,51 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             : null;
           setFocusedItemKey((current) => (current === rowKey ? current : rowKey));
         }}
-        onKeyDown={(event) => { if (SCROLL_KEYS.has(event.key)) markUserScroll(); }}
+        onKeyDown={(event) => {
+          if (
+            event.key === "End" &&
+            !event.defaultPrevented &&
+            !event.altKey &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey
+          ) {
+            const target = event.target instanceof Element ? event.target : null;
+            const isEditableTarget = target instanceof HTMLElement && target.isContentEditable;
+            if (!isEditableTarget && !target?.closest(END_KEY_OWNING_SELECTOR)) {
+              const log = event.currentTarget;
+              if (!log.closest("[inert]") && log.clientHeight > 0) {
+                endPinUntilRef.current = performance.now() + END_PIN_GRACE_MS;
+                pendingScrollRestoreRef.current = null;
+                lastAnchorRef.current = null;
+                setFollowing(log, true);
+                exitFindExpanded(log);
+                const currentLayout = layoutRef.current;
+                if (
+                  virtualizedRef.current &&
+                  currentLayout.lastRenderable >= 0 &&
+                  (windowRangeRef.current === null || windowRangeRef.current.end < currentLayout.lastRenderable)
+                ) {
+                  const tailRange = computeVirtualRange({
+                    layout: currentLayout,
+                    viewportHeight: log.clientHeight > 0 ? log.clientHeight : viewportMetricsRef.current.height,
+                    mode: { kind: "tail" },
+                  });
+                  flushSync(() => {
+                    windowRangeRef.current = tailRange;
+                    setWindowRange(tailRange);
+                  });
+                }
+                const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+                log.scrollTop = maxScroll;
+                programmaticTop.current = log.scrollTop;
+                saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, true);
+                return;
+              }
+            }
+          }
+          if (SCROLL_KEYS.has(event.key)) markUserScroll();
+        }}
         onScroll={(event) => {
           const log = event.currentTarget;
           if (log.closest("[inert]") || log.clientHeight === 0) return;
@@ -1210,9 +1275,18 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             return;
           }
           const now = performance.now();
-          const gesture = scrollPointers.current.size > 0 || now - userScrollAt.current < USER_SCROLL_MS;
           // 우리가 바닥으로 옮긴 scroll 사건은 읽기 의도가 아니다. 포인터 해제가 누락돼도 이 기존 방어는 유지한다.
           if (log.scrollTop === programmaticTop.current) return;
+          // End 키 직후 브라우저의 구 추정 높이 스무스 스크롤이나 꼬리 실측 성장이 바닥 고정을 풀지 못하게 한다.
+          if (nearBottomRef.current && now < endPinUntilRef.current) {
+            const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+            if (maxScroll - log.scrollTop > 1) {
+              log.scrollTop = maxScroll;
+              programmaticTop.current = log.scrollTop;
+            }
+            return;
+          }
+          const gesture = scrollPointers.current.size > 0 || now - userScrollAt.current < USER_SCROLL_MS;
           // 손을 놓은 뒤의 관성 scroll 은 창을 연장하되, 우리가 쓴 좌표의 사건으로는 사슬을 잇지 않는다.
           if (gesture) {
             userScrollAt.current = now;
@@ -1264,7 +1338,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                     tabIndex={-1}
                     className="agent-chat-sr-only"
                     data-virtual-a11y-expand={a11yRole}
-                    onClick={expandForA11yReading}
+                    onClick={() => expandForA11yReading(segment.start)}
                   >
                     {t(a11yRole === "earlier" ? "group.virtual.showEarlier" : "group.virtual.showLater", { count: segment.hiddenCount })}
                   </button>

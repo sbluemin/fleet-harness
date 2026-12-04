@@ -312,6 +312,44 @@ describe("GroupConversation mount-window integration contracts", () => {
     harness.fireResize();
     expect(log.scrollTop).toBe(scrollBeforeAppend);
     expect(Math.abs((harness.getRowViewportTop(anchorKey) ?? Infinity) - topBeforePrepend)).toBeLessThan(1);
+
+    // 4) 읽기 중 Home → 이전 페이지 추가 후 로그에서 End 키를 누르면 꼬리 실측 높이가 추정보다 커지고(+96px)
+    //    구 추정 끝 좌표로 잔여 scroll 이벤트가 들어와도 bottomDistance=0·data-reading=false 로 바닥 고정을 회복한다.
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -9000 }));
+      log.scrollTop = 0;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    const moreOlder = Array.from({ length: 30 }, (_, i) => makeMessage(30 + i));
+    const withMoreOlder = [...moreOlder, ...withAppended];
+    render({ snapshot: makeSnapshot(withMoreOlder), language: "en" });
+    const chatRoot = log.closest<HTMLElement>(".group-chat")!;
+    expect(chatRoot.hasAttribute("data-reading")).toBe(true);
+
+    // 꼬리 마지막 행이 추정보다 96px 더 크다고 가정
+    harness.rowHeights.set("msg-221", 176);
+    const endEvent = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+    act(() => {
+      log.dispatchEvent(endEvent);
+    });
+    expect(endEvent.defaultPrevented).toBe(false);
+    // End 직후 구 추정 끝(96px 위)으로 잔여 스무스 스크롤이 들어오고 꼬리 ResizeObserver 가 다시 울려도 바닥에 고정된다.
+    const maxAfterEnd = log.scrollHeight - log.clientHeight;
+    act(() => {
+      log.scrollTop = Math.max(0, maxAfterEnd - 96);
+      log.dispatchEvent(new Event("scroll"));
+    });
+    harness.fireResize();
+    expect(log.scrollHeight - log.clientHeight - log.scrollTop).toBeLessThanOrEqual(1);
+    expect(chatRoot.hasAttribute("data-reading")).toBe(false);
+
+    // 바닥 고정 회복 뒤 새 메시지가 오면 계속 바닥을 추적한다.
+    const afterEndMsg = [...withMoreOlder, makeMessage(222)];
+    render({ snapshot: makeSnapshot(afterEndMsg), language: "en" });
+    harness.fireResize();
+    expect(log.querySelector('[data-entry-id="msg-222"]')).not.toBeNull();
+    expect(log.scrollHeight - log.clientHeight - log.scrollTop).toBeLessThanOrEqual(1);
+    expect(chatRoot.hasAttribute("data-reading")).toBe(false);
   });
 
   it("preserves both window-find (Cmd+F/G/F3 -> Escape) and off-screen reveal (with older paging & dispatch auto-expand) separately", () => {
@@ -591,12 +629,23 @@ describe("GroupConversation mount-window integration contracts", () => {
     expect(earlierExpandBtn!.textContent).toContain("숨겨진 이전 기록");
     expect(log.querySelector('[data-entry-id="msg-0"]')).toBeNull();
 
-    // 스크린리더 활성화 시 전체 기록이 AX 트리에 마운트되고 Escape 로도 풀리지 않는다.
+    // 스크린리더 경계 단추에 포커스 후 활성화하면 전체 기록이 마운트되고 activeElement 가 BODY 로 떨어지지 않고
+    // 원래 경계에 이어지는 논리 행(msg-0)으로 포커스가 인계되며 Escape 로도 풀리지 않는다.
     act(() => {
+      earlierExpandBtn!.focus();
       earlierExpandBtn!.click();
     });
-    expect(log.querySelector('[data-entry-id="msg-0"]')).not.toBeNull();
+    const firstRow = log.querySelector<HTMLElement>('[data-virtual-key="msg-0"]');
+    expect(firstRow).not.toBeNull();
+    expect(document.activeElement).toBe(firstRow);
+    expect(document.activeElement).not.toBe(document.body);
     expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
+
+    // 포커스가 떠나면 임시 tabindex 는 정리되어 일반 클릭/탭 동작을 오염시키지 않는다.
+    act(() => {
+      firstRow!.blur();
+    });
+    expect(firstRow!.hasAttribute("tabindex")).toBe(false);
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -637,15 +686,20 @@ describe("GroupConversation mount-window integration contracts", () => {
       expect(log.querySelector('[data-entry-id="msg-3"] [data-openui-owned] input.openui-checkbox')).not.toBeNull();
     }, { timeout: 5000 });
 
-    // 1) msg-0 Form 입력 및 Select 변경
+    // 1) msg-0 Form 입력 및 Select 변경 + 입력창 안에서의 End 키는 로그 바닥 고정을 탈취하지 않는다.
     const formInput = log.querySelector<HTMLInputElement>('[data-entry-id="msg-0"] input.openui-input')!;
     const formSelect = log.querySelector<HTMLSelectElement>('[data-entry-id="msg-0"] select.openui-select')!;
     act(() => {
+      formInput.focus();
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(formInput, "2905");
       formInput.dispatchEvent(new Event("input", { bubbles: true }));
+      const inputEnd = new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true });
+      formInput.dispatchEvent(inputEnd);
+      expect(inputEnd.defaultPrevented).toBe(false);
       formSelect.value = "1";
       formSelect.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    expect(log.scrollTop).toBe(0);
     expect(formInput.value).toBe("2905");
     expect(formSelect.value).toBe("1");
 
