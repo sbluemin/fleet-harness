@@ -272,6 +272,17 @@ internal class StorageStartScriptSync(
     if (cancelImmediately) nextCancel.invoke()
   }
 
+  /** Pre-seed the cache from an off-main-thread snapshot captured at gateway preboot. */
+  fun seed(origin: String, version: Long, script: String) {
+    synchronized(lock) {
+      if (closed || dirty || cachedScript != null) return
+      if (store.version() != version) return
+      cachedOrigin = origin
+      cachedVersion = version
+      cachedScript = script
+    }
+  }
+
   /**
    * Return the latest storage script for a document load/reload (`mountWebView`, `retry`, recovery).
    * Cancels any pending coalesced timer and rebuilds immediately if dirty or version-stale.

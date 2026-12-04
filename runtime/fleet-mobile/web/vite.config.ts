@@ -152,10 +152,13 @@ export default defineConfig({
     assetsInlineLimit: (filePath) => (/\.(?:glb|gltf)$/iu.test(filePath) ? false : undefined),
     rollupOptions: {
       output: {
-        // Keep Three.js out of the entry chunk so initial paint does not parse 3D map code.
+        // Keep Three.js and xterm out of the entry chunk so initial paint does not parse 3D/terminal code.
         manualChunks(id) {
           if (id.includes("/node_modules/three/") || id.includes("\\node_modules\\three\\")) {
             return "three";
+          }
+          if (id.includes("/node_modules/@xterm/") || id.includes("\\node_modules\\@xterm\\")) {
+            return "xterm";
           }
           return undefined;
         },

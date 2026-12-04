@@ -1,6 +1,31 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore, type ComponentType } from "react";
 import { createServerBucket, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import type { TerminalSurfaceProps } from "../terminal/shared/terminal-surface.js";
+
+type TerminalSurfaceComponent = ComponentType<TerminalSurfaceProps>;
+let terminalSurfacePromise: Promise<TerminalSurfaceComponent> | null = null;
+let loadedTerminalSurface: TerminalSurfaceComponent | null = null;
+
+/** 이미 지연 로드가 끝난 터미널 표면 컴포넌트를 동기 반환한다(재오픈 시 Suspense 지연 없음). */
+export function getLoadedTerminalSurface(): TerminalSurfaceComponent | null {
+  return loadedTerminalSurface;
+}
+
+/** 독립 CLI 터미널을 처음 열 때만 `@xterm/*` 포함 표면을 지연 로드한다. */
+export function loadTerminalSurface(): Promise<TerminalSurfaceComponent> {
+  if (loadedTerminalSurface) return Promise.resolve(loadedTerminalSurface);
+  terminalSurfacePromise ??= import("../terminal/shared/terminal-surface.js")
+    .then((mod) => {
+      loadedTerminalSurface = mod.TerminalSurface;
+      return mod.TerminalSurface;
+    })
+    .catch((err: unknown) => {
+      terminalSurfacePromise = null;
+      throw err;
+    });
+  return terminalSurfacePromise;
+}
 
 /**
  * 독립 CLI(Claude Code) 패널과 선택 팔레트의 화면 상태. Console 하나에 1슬롯이다.
@@ -320,6 +345,8 @@ export async function selectStandaloneCli(
     });
     return;
   }
+
+  await loadTerminalSurface();
 
   write(bucket, {
     ...bucket.state,

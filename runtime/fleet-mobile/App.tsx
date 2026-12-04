@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   AppState,
@@ -12,14 +12,15 @@ import {
   useColorScheme,
 } from "react-native";
 import type { AppStateStatus } from "react-native";
-import { CameraView, useCameraPermissions } from "expo-camera";
 
 import { FleetConsoleView } from "./modules/fleet-console-view/src";
 import type { FleetAppearance, FleetConsoleEvent, FleetConsoleViewHandle } from "./modules/fleet-console-view/src";
-import { OVERLAY_PEAK, Pill, PressLayer, usePressFace } from "./shell/controls";
+import { Pill } from "./shell/controls";
 import { PALETTE, SCANNER, mergeCustomColors } from "./shell/palette";
 import type { CustomColors, Palette } from "./shell/palette";
 import { shellStrings } from "./shell/strings";
+
+const LazyQrScannerOverlay = lazy(() => import("./shell/qr-scanner"));
 
 type ShellState = "booting" | "connected" | "error";
 
@@ -53,7 +54,6 @@ export default function App(): React.JSX.Element {
   const [insets, setInsets] = useState<WindowInsets>(NO_INSETS);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
-  const [permission, requestPermission] = useCameraPermissions();
   const [appearance, setAppearance] = useState<FleetAppearance>({ colorMode: "system", fontScale: "default" });
   const [customColors, setCustomColors] = useState<CustomColors | null>(null);
   const [shellLocale, setShellLocale] = useState<string | null>(null);
@@ -128,7 +128,6 @@ export default function App(): React.JSX.Element {
           scannedRef.current = false;
           setScanError(null);
           setScanning(true);
-          if (permission?.granted !== true) void requestPermission();
         }
         return;
       case "connected":
@@ -151,7 +150,7 @@ export default function App(): React.JSX.Element {
         setErrorCode(nativeEvent.code ?? "unknown");
         return;
     }
-  }, [permission?.granted, requestPermission]);
+  }, []);
 
   const retry = useCallback((): void => {
     setErrorCode(null);
@@ -295,97 +294,17 @@ export default function App(): React.JSX.Element {
         </View>
       ) : null}
       {scanning ? (
-        <View style={styles.scanner}>
-          {permission?.granted === true ? (
-            <CameraView
-              style={StyleSheet.absoluteFill}
-              facing="back"
-              barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={onBarcodeScanned}
-            />
-          ) : null}
-          <EdgeWash color={SCANNER.bg} edge="top" height={insets.top + 56} />
-          <View style={[styles.viewfinder, { marginTop: insets.top + 190 }]}>
-            {permission?.granted === true ? (
-              <>
-                <View style={[styles.corner, styles.cornerTopLeft]} />
-                <View style={[styles.corner, styles.cornerTopRight]} />
-                <View style={[styles.corner, styles.cornerBottomLeft]} />
-                <View style={[styles.corner, styles.cornerBottomRight]} />
-              </>
-            ) : null}
-          </View>
-          <Text style={styles.scanCaption}>
-            {permission?.granted === true
-              ? strings.scanCaption
-              : permission?.canAskAgain === false ? strings.cameraOff(Platform.OS === "ios") : strings.cameraAsk}
-          </Text>
-          {scanError ? <Text style={styles.scanError}>{scanError}</Text> : null}
-          <EdgeWash color={SCANNER.bg} edge="bottom" height={insets.bottom + 72} />
-          <View style={[styles.scanBar, { bottom: 28 + insets.bottom }]}>
-            {permission?.granted !== true && permission?.canAskAgain !== false ? (
-              <ScanButton label={strings.allowCamera} inverse onPress={() => { void requestPermission(); }} styles={styles} />
-            ) : null}
-            <ScanButton label={strings.cancel} onPress={cancelPendingScan} styles={styles} />
-          </View>
-        </View>
+        <Suspense fallback={<View style={styles.scanner} />}>
+          <LazyQrScannerOverlay
+            insets={insets}
+            strings={strings}
+            scanError={scanError}
+            onBarcodeScanned={onBarcodeScanned}
+            onCancel={cancelPendingScan}
+          />
+        </Suspense>
       ) : null}
     </View>
-  );
-}
-
-function ScanButton({ label, onPress, inverse, styles }: {
-  readonly label: string;
-  readonly onPress: () => void;
-  readonly inverse?: boolean;
-  readonly styles: ReturnType<typeof paint>;
-}): React.JSX.Element {
-  const press = usePressFace();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      onPressIn={press.onPressIn}
-      onPressOut={press.onPressOut}
-      style={[styles.scanButton, inverse && styles.scanButtonInverse]}
-    >
-      <PressLayer face={press.face} color={inverse ? SCANNER.inverseInk : SCANNER.ink} peak={OVERLAY_PEAK} shape={styles.scanButtonShape} />
-      <Text style={[styles.scanButtonLabel, inverse && styles.scanButtonInverseLabel]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-/** Soft edge veil spanning the system bar and scanner controls. */
-function EdgeWash({ color, edge, height }: {
-  readonly color: string;
-  readonly edge: "top" | "bottom";
-  readonly height: number;
-}): React.JSX.Element {
-  const clear = color.length === 7 ? `${color}00` : "transparent";
-  const veil = color.length === 7 ? `${color}E0` : color;
-  const mid = color.length === 7 ? `${color}8C` : clear;
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        height,
-        ...(edge === "top" ? { top: 0 } : { bottom: 0 }),
-        experimental_backgroundImage: [
-          {
-            type: "linear-gradient",
-            direction: edge === "top" ? "to bottom" : "to top",
-            colorStops: [
-              { color: veil, positions: ["0%"] },
-              { color: mid, positions: ["55%"] },
-              { color: clear, positions: ["100%"] },
-            ],
-          },
-        ],
-      }}
-    />
   );
 }
 
@@ -400,20 +319,6 @@ function paint(p: Palette) {
     band: { position: "absolute", left: 0, right: 0 },
     notice: { position: "absolute", left: 16, right: 16, backgroundColor: p.inverse, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12 },
     noticeText: { color: p.onInverse, fontSize: 14, lineHeight: 20 },
-    scanner: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: SCANNER.bg, alignItems: "center" },
-    viewfinder: { width: 240, height: 240 },
-    corner: { position: "absolute", width: 36, height: 36, borderColor: SCANNER.ink },
-    cornerTopLeft: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 24 },
-    cornerTopRight: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 24 },
-    cornerBottomLeft: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 24 },
-    cornerBottomRight: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 24 },
-    scanCaption: { color: SCANNER.caption, fontSize: 15, lineHeight: 21, marginTop: 28, paddingHorizontal: 32, textAlign: "center" },
-    scanError: { color: SCANNER.danger, fontSize: 14, lineHeight: 20, marginTop: 8, paddingHorizontal: 32, textAlign: "center" },
-    scanBar: { position: "absolute", left: 16, right: 16, flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 10 },
-    scanButton: { height: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: SCANNER.button, alignItems: "center", justifyContent: "center" },
-    scanButtonShape: { borderRadius: 22 },
-    scanButtonLabel: { color: SCANNER.ink, fontSize: 15 },
-    scanButtonInverse: { backgroundColor: SCANNER.ink },
-    scanButtonInverseLabel: { color: SCANNER.inverseInk, fontWeight: "600" },
+    scanner: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: SCANNER.bg },
   });
 }

@@ -10,6 +10,7 @@ import { AVATARS_API_PATH, commodoreAvatarKey, objectiveRecordAvatarKey } from "
 import { CONVERSATION_WORKBENCH_API_PATH } from "@fleet-console/protocol/features/workspace/shared/conversation-workbench";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import {
@@ -678,7 +679,10 @@ function stubJsdomEnv() {
 }
 
 async function flushUi(ms = 400): Promise<void> {
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await act(async () => {
+    await preloadObjectiveRecordsDesktop();
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 }
 
 describe("feature-a switch freshness across inactive server mutations", () => {

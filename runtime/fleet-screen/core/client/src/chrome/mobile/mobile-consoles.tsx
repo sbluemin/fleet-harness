@@ -11,9 +11,11 @@ import { useT } from "../../i18n/index.js";
 import {
   useOptionalActiveServerStore,
   useOptionalScreenRuntime,
+  useOptionalScreenSlots,
   useOptionalServerStores,
   useSlotValue,
 } from "../../runtime/screen-context.js";
+import { announceDesktopReady } from "../../integration/desktop-ready.js";
 import { useServerAttention, type ServerAttentionSnapshot } from "../../runtime/server-attention.js";
 import {
   consumePendingServerJump,
@@ -85,9 +87,17 @@ export function useMobileHomeScrollRestore(_scrollRef: RefObject<HTMLElement | n
   // no-op
 }
 
-/** 호환용 no-op 훅(첫 그리기 알림은 `mountScreen`의 `slots.shell.signalReady`가 소유한다). */
-export function useMobileFirstPaintSignal(_screen: { readonly ready: boolean; readonly kind: "objective" | "commodore" | "home" | "other" }): void {
-  // no-op
+/** 실제 compact 콘텐츠가 커밋되었을 때 `slots.shell.signalReady`를 1회 알린다. */
+export function useMobileFirstPaintSignal(screen: { readonly ready: boolean; readonly kind: "objective" | "commodore" | "home" | "other" }): void {
+  const slots = useOptionalScreenSlots();
+  useEffect(() => {
+    if (!screen.ready || !slots?.shell.signalReady) return undefined;
+    return announceDesktopReady({
+      signalReady: slots.shell.signalReady,
+      immediate: true,
+      allowHiddenFallback: true,
+    });
+  }, [screen.ready, slots?.shell.signalReady]);
 }
 
 /** 호환용 no-op 훅(비활성 서버 명부는 각 섹션의 `useServerAttention`이 직접 갱신한다). */

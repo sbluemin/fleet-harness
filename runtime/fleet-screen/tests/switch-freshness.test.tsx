@@ -7,6 +7,7 @@ import { EMPTY_SIDEBAR_LAYOUT } from "@fleet-console/protocol/features/commodore
 import { COMMODORE_ROUTES, type ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import { getObjectiveArchiveState } from "../core/client/src/integration/objective-archive.js";
 import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import { getServerConsoleState, getState, setActiveObjective, setState } from "../core/client/src/integration/store.js";
@@ -277,7 +278,10 @@ describe("multi-server switch freshness single core path (real App)", () => {
     try {
       // 1) Initial mount on A: global reconnect listener must NOT fire (0)
       act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      await act(async () => {
+        await preloadObjectiveRecordsDesktop();
+        await vi.advanceTimersByTimeAsync(150);
+      });
       expect(getActiveServer()?.id).toBe("srv-fresh-a");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-a1"]);
