@@ -205,6 +205,13 @@ export const COMPANION_BRIDGE_ACTIONS = {
     allowedRoles: ["main", "companion-overlay", "companion-chat"],
     validate: validateEmptyObject,
   }),
+  enter: defineCompanionAction<"companion.enter", Record<string, never>, { readonly ok: true }>({
+    name: "companion.enter",
+    budget: { capacity: 5, refillPerSecond: 1 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateEmptyObject,
+  }),
   setEnabled: defineCompanionAction<"companion.setEnabled", { readonly enabled: boolean }, CompanionStateSnapshot>({
     name: "companion.setEnabled",
     budget: { capacity: 10, refillPerSecond: 2 },

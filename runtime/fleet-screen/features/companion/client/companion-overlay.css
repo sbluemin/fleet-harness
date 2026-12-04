@@ -21,5 +21,9 @@
 }
 
 .companion-overlay-stage[data-companion-hover="true"] .companion-overlay-canvas {
-  cursor: pointer;
+  cursor: grab;
+}
+
+.companion-overlay-stage[data-companion-dragging="true"] .companion-overlay-canvas {
+  cursor: grabbing;
 }

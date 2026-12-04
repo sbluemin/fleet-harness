@@ -63,6 +63,7 @@ export interface LocaleStore {
 
 /** 데스크톱 컴패니언(실험 기능) 설정 — 기본 꺼짐이다. */
 export interface CompanionPrefs {
+  readonly chatSize?: { readonly width: number; readonly height: number };
   readonly enabled: boolean;
 }
 
@@ -156,7 +157,7 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
     },
     companion: {
       load: () => read().companion ?? { enabled: false },
-      save: (prefs) => write({ companion: { enabled: prefs.enabled === true } }),
+      save: (prefs) => write({ companion: prefs }),
     },
   };
 }
@@ -165,6 +166,11 @@ function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
   if (typeof value !== "object" || value === null) return null;
   const { enabled } = value as Record<string, unknown>;
   if (typeof enabled !== "boolean") return null;
+  const size = (value as Record<string, unknown>).chatSize;
+  if (typeof size === "object" && size !== null) {
+    const { width, height } = size as Record<string, unknown>;
+    if (isFiniteNumber(width) && width > 0 && isFiniteNumber(height) && height > 0) return { enabled, chatSize: { width, height } };
+  }
   return { enabled };
 }
 

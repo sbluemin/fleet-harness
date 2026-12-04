@@ -352,7 +352,7 @@ export function createCompanionCommodoreSource(
       return;
     }
     if (ev.op === "state") {
-      if (ev.change === "asks") {
+      if (ev.change === "asks" || ev.change === "clear") {
         asksSseVersionByCommodoreId.set(
           ev.commodoreId,
           (asksSseVersionByCommodoreId.get(ev.commodoreId) ?? 0) + 1,
@@ -360,9 +360,13 @@ export function createCompanionCommodoreSource(
         const asks = Array.isArray(ev.state?.asks) ? ev.state.asks : [];
         const openCount = asks.filter((ask) => ask && !ask.settled).length;
         const prev = openAsksByCommodoreId.get(ev.commodoreId) ?? 0;
+        const hasCommodore = commodores.some((row) => row.commodoreId === ev.commodoreId);
         if (prev !== openCount) {
           openAsksByCommodoreId.set(ev.commodoreId, openCount);
-          emitActors();
+          if (hasCommodore) emitActors();
+        }
+        if (!hasCommodore) {
+          void fetchCommodoreListNow(connId, gen);
         }
         return;
       }

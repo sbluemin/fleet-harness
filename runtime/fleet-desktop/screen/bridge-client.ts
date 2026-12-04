@@ -239,6 +239,7 @@ export interface DesktopBridgeClient {
   };
   readonly companion: {
     getState(): Promise<CompanionStateSnapshot>;
+    enter(): Promise<{ readonly ok: true }>;
     setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
     selectCommodore(input: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
     closeChat(): Promise<{ readonly ok: true }>;
@@ -443,6 +444,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
   companion: Object.freeze([
     "getState",
     "setEnabled",
+    "enter",
     "selectCommodore",
     "closeChat",
     "openMainWindow",
@@ -1021,7 +1023,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const companionStateChanged = createTopicEmitter<CompanionStateSnapshot>();
   let companionState: CompanionStateSnapshot = {
     enabled: bootstrap.companion.enabled,
-    overlayVisible: bootstrap.companion.enabled,
+    overlayVisible: false,
     mainWindowVisible: true,
     homeConnectionId: currentHomeId,
     chatOpen: false,
@@ -1603,6 +1605,14 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         record("companion.getState", {});
         return companionState;
       },
+      async enter() {
+        record("companion.enter", {});
+        if (companionState.enabled) {
+          companionState = { ...companionState, overlayVisible: true, mainWindowVisible: false };
+          companionStateChanged.emit(companionState);
+        }
+        return { ok: true };
+      },
       async setEnabled(input) {
         record("companion.setEnabled", input);
         if (typeof input?.enabled !== "boolean") {
@@ -1611,7 +1621,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         companionState = {
           ...companionState,
           enabled: input.enabled,
-          overlayVisible: input.enabled,
+          overlayVisible: input.enabled && companionState.overlayVisible,
           chatOpen: input.enabled ? companionState.chatOpen : false,
           selectedCommodoreId: input.enabled ? companionState.selectedCommodoreId : null,
         };
@@ -1623,6 +1633,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (typeof input?.commodoreId !== "string" || input.commodoreId.length === 0) {
           throw createBridgeRejectionError("invalid_args");
         }
+        if (!companionState.overlayVisible) return { ok: true };
         companionState = {
           ...companionState,
           chatOpen: true,
@@ -1646,6 +1657,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         companionState = {
           ...companionState,
           mainWindowVisible: true,
+          overlayVisible: false, chatOpen: false, selectedCommodoreId: null,
         };
         companionStateChanged.emit(companionState);
         return { ok: true };

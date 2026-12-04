@@ -51,6 +51,12 @@ export interface TheWorldCoreDeps {
   readonly sendMessageToCommodore: (commodoreId: string, text: string) => Promise<WorldMessageResult>;
   readonly sendMessageToObjective: (objectiveId: string, text: string) => Promise<WorldMessageResult>;
   readonly closeCommandBoard?: (() => void) | undefined;
+  /** Optional Desktop Companion entry port (Desktop-only, experimental). */
+  readonly desktopCompanion?: {
+    readonly isEnabled: () => boolean;
+    readonly subscribeEnabled: (listener: () => void) => () => void;
+    readonly enter: () => void;
+  } | null | undefined;
 }
 
 export interface TheWorldBridgeDeps {

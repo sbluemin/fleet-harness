@@ -12,6 +12,13 @@ import { resolveRowEffort } from "../../execution/client/composer-primitives/eff
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 
+import {
+  consumeCommodoreComposerSettingsRequest,
+  readCommodoreComposerSettingsRequest,
+  requestCommodoreComposerSettings,
+  subscribeCommodoreComposerSettingsRequest,
+  type CommodoreComposerSettingsSection,
+} from "./commodore-conversation-nav.js";
 import { commanderByJudgment, commanderCoordinates, commanderValue, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
 import { CommodoreJudgmentMark } from "./commodore-glyphs.js";
 import { CommodoreSessionSettings } from "./commodore-session-settings.js";
@@ -36,31 +43,13 @@ type CommodoreView = NonNullable<ReturnType<typeof useCommodore>["view"]>;
 type Speed = "standard" | "fast" | "ultrafast";
 type Coordinates = { readonly model?: string; readonly effort?: string; readonly speed?: Speed };
 
-export type CommodoreComposerSettingsSection = "commodore" | "commander" | "pool" | "theaters";
+export { requestCommodoreComposerSettings, type CommodoreComposerSettingsSection };
 const SECTIONS: readonly CommodoreComposerSettingsSection[] = ["commodore", "commander", "pool", "theaters"];
 /** 칩 줄 표시 선호의 전역 설정 필드 — 서버 전역 설정의 한 boolean이다. */
 const CHIPS_EXPANDED_FIELD = "commodoreComposerChipsExpanded" as const;
 
-/* ── 바깥에서 여는 요청 — 빈 상태의 「작전 구역 추가」·만들기 창 착지가 이 사령관 대화의 팝오버를 연다 ── */
-
-let pending: { readonly commodoreId: string; readonly section: CommodoreComposerSettingsSection; readonly nonce: number; readonly at: number } | null = null;
 /** 대화가 서기까지 기다리는 상한 — 그보다 늦게 선 대화는 옛 요청으로 칸을 열지 않는다. */
 const REQUEST_TTL_MS = 10_000;
-let nonce = 0;
-const listeners = new Set<() => void>();
-const subscribeRequest = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
-const readRequest = () => pending;
-
-/** 이 사령관 대화의 설정 팝오버를 연다. 대화가 아직 서지 않았으면 선 뒤에 연다. */
-export function requestCommodoreComposerSettings(commodoreId: string, section: CommodoreComposerSettingsSection): void {
-  pending = { commodoreId, section, nonce: ++nonce, at: Date.now() };
-  for (const listener of listeners) listener();
-}
-
-function consumeRequest(requestNonce: number): void {
-  if (pending?.nonce !== requestNonce) return;
-  pending = null;
-}
 
 /** 열림·칸 전환·높이 흐름의 이징(--ease-spring)과 닫힘·페이드 이징(--ease-glide) — 승인 시안 v2 수치 그대로다. */
 const OPEN_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
@@ -401,10 +390,14 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   }, [open, flowHeight]);
 
   // 바깥에서 온 열기 요청(빈 상태 「작전 구역 추가」 등). 접힌 줄이면 저장값을 바꾸지 않고 잠깐 펼쳐 창을 연다.
-  const request = useSyncExternalStore(subscribeRequest, readRequest, readRequest);
+  const request = useSyncExternalStore(
+    subscribeCommodoreComposerSettingsRequest,
+    readCommodoreComposerSettingsRequest,
+    readCommodoreComposerSettingsRequest,
+  );
   useEffect(() => {
     if (!request || request.commodoreId !== commodoreId) return;
-    consumeRequest(request.nonce);
+    consumeCommodoreComposerSettingsRequest(request.nonce);
     if (Date.now() - request.at > REQUEST_TTL_MS) return;
     // 이미 펼쳐 둔 사람에게는 잠깐 펼침을 얹지 않는다 — 닫을 때 칩 초점 복귀를 가로채지 않게.
     if (settingsStore.state?.commodoreComposerChipsExpanded !== true) setTempExpanded(true);

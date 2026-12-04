@@ -3137,7 +3137,10 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   transform: translateY(-50%);
   opacity: 0;
   pointer-events: none;
-  transition: background 110ms ease, color 110ms ease;
+  transition:
+    opacity var(--duration-fast) var(--ease-spring),
+    background var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
 }
 
 .side-bar-archive-inline svg {
@@ -3147,6 +3150,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 }
 
 .side-bar-command-board-line:hover .side-bar-archive-inline,
+.side-bar-command-board-line:focus-within .side-bar-archive-inline,
 .side-bar-archive-inline:focus-visible {
   opacity: 1;
   pointer-events: auto;
@@ -3162,6 +3166,13 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   outline: none;
   box-shadow: var(--focus-face);
   color: var(--text-primary);
+}
+
+@media (hover: none) {
+  .side-bar-archive-inline {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 @media (forced-colors: active) {

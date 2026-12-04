@@ -1717,8 +1717,9 @@ function computeActorAnimRigFor(
     out.wingFlapL = -0.10;
     out.wingFlapR = -0.10;
   } else if (worldAnim === 5) {
-    const cyc = fractNum(t / 3.6);
-    const br = Math.sin(t * 1.5);
+    const ph = inp.animPhase > 0.001 ? inp.animPhase : t;
+    const cyc = fractNum(ph / 3.6);
+    const br = Math.sin(ph * 1.5);
     out.offY = -0.09;
     out.scaleX = 1.08 + br * 0.025;
     out.scaleY = 0.88 - br * 0.022;
@@ -1726,7 +1727,7 @@ function computeActorAnimRigFor(
     if (cyc < 0.78) {
       const droop = smoothstepNum(0.05, 0.76, cyc);
       out.pitchAdd = droop * 0.30;
-      out.roll = Math.sin(t * 1.1) * 0.06 + droop * 0.08;
+      out.roll = Math.sin(ph * 1.1) * 0.06 + droop * 0.08;
       if (droop > 0.28) out.exprMode = 2;
     } else if (cyc < 0.90) {
       const jolt = Math.sin(((cyc - 0.78) / 0.12) * 3.14159);
@@ -2496,9 +2497,13 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       beaconMesh.visible = opts.needsAttention;
       if (opts.needsAttention) {
-        beaconMesh.position.set(opts.x, centerY + 1.28 * params.scale + Math.sin(opts.elapsed * 5.2) * 0.12, opts.z);
+        beaconMesh.position.set(
+          opts.x,
+          centerY + 1.28 * params.scale + Math.sin(opts.elapsed * 5.2) * 0.12 * params.scale,
+          opts.z,
+        );
         beaconMesh.rotation.y = opts.elapsed * 2.8;
-        beaconMesh.scale.set(0.85, 1.35, 0.85);
+        beaconMesh.scale.set(0.85 * params.scale, 1.35 * params.scale, 0.85 * params.scale);
       }
     },
     dispose() {

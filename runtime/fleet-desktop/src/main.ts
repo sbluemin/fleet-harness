@@ -1582,8 +1582,8 @@ async function boot(): Promise<void> {
       createChatWindow: (bounds) =>
         createSecureCompanionChatWindow(BrowserWindow, {
           bounds,
-          minWidth: COMPANION_CHAT_MIN_WIDTH,
-          minHeight: COMPANION_CHAT_MIN_HEIGHT,
+          minWidth: Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH),
+          minHeight: Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT),
           iconPath: desktopResources.iconPath,
           platform: process.platform,
           screenPreloadPath: desktopResources.screenPreloadPath,
@@ -1592,6 +1592,7 @@ async function boot(): Promise<void> {
             logger.info(`companion chat permission ${phase} denied permission=${permission}`);
           },
         }) as unknown as CompanionChatWindowLike,
+      hideMainWindow: () => window?.hide(),
       showMainWindow: () => lifecycle.show(),
       getBridge: () => screenBridge,
       log: (message) => logger.info(message),
@@ -1908,7 +1909,6 @@ async function boot(): Promise<void> {
         const signaled = await ownScreenController.waitForSignalReady(3_000);
         logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
         ownScreenExternalAdd.markDocumentReady();
-        companionController.reconcile();
       },
       dev: !isPackaged,
       lang: entryLanguage,
@@ -2049,7 +2049,7 @@ async function boot(): Promise<void> {
     // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
     await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
   }), {
-    shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.isEnabled() === true,
+    shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.getState().overlayVisible === true,
     onBeforeQuit: () => {
       companionControllerRef?.prepareForQuit();
     },

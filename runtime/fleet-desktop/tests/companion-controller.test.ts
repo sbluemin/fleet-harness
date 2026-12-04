@@ -192,6 +192,7 @@ function createFakeChatWindow(initialBounds: CompanionBounds) {
     isDestroyed: () => destroyed,
     isVisible: () => visible && !destroyed,
     getBounds: () => ({ ...bounds }),
+    setMinimumSize: vi.fn(),
     setBounds: (next) => { bounds = { ...next }; },
     setAlwaysOnTop: vi.fn(),
     setVisibleOnAllWorkspaces: vi.fn(),
@@ -272,7 +273,7 @@ function createInMemoryCompanionStore(initial: CompanionPrefs = { enabled: false
   let current: CompanionPrefs = { ...initial };
   return {
     load: () => ({ ...current }),
-    save: (next) => { current = { enabled: next.enabled === true }; },
+    save: (next) => { current = { ...next }; },
   };
 }
 
@@ -320,11 +321,12 @@ describe("companion controller: default off, overlay visibility, click-through, 
         chats.push(fake);
         return fake.win;
       },
+      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       getBridge: () => null,
     });
 
-    controller.reconcile();
+    controller.enter();
     expect(controller.isEnabled()).toBe(false);
     expect(controller.getState().overlayVisible).toBe(false);
     expect(overlays).toHaveLength(0);
@@ -340,10 +342,11 @@ describe("companion controller: default off, overlay visibility, click-through, 
     controller.dispose();
   });
 
-  it("keeps overlay visible independently of main window visibility, defaults to click-through, and handles passthrough resets", () => {
+  it("arms without creating windows, enters the tray on demand, and exits when the main window returns", () => {
     const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
     const chats: ReturnType<typeof createFakeChatWindow>[] = [];
     const displays = createFakeDisplays(workArea);
+    const hideMainWindow = vi.fn();
     const showMainWindow = vi.fn();
     let bridge: ScreenBridge | null = null;
 
@@ -365,15 +368,20 @@ describe("companion controller: default off, overlay visibility, click-through, 
         chats.push(fake);
         return fake.win;
       },
+      hideMainWindow,
       showMainWindow,
       getBridge: () => bridge,
     });
 
-    // Enable while main window is STILL open: overlay must appear immediately with bootstrap.overlayVisible === true.
+    // Enabling arms the entry point without launching the overlay.
     const enabledState = controller.setEnabled(true);
     expect(enabledState.enabled).toBe(true);
-    expect(enabledState.overlayVisible).toBe(true);
+    expect(enabledState.overlayVisible).toBe(false);
     expect(enabledState.mainWindowVisible).toBe(true);
+    expect(overlays).toHaveLength(0);
+    controller.enter();
+    expect(hideMainWindow).toHaveBeenCalledOnce();
+    expect(controller.getState().mainWindowVisible).toBe(false);
     expect(overlays).toHaveLength(1);
 
     const overlay = overlays[0]!;
@@ -408,8 +416,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
     displays.setWorkArea({ x: 0, y: 0, width: 1920, height: 1040, scaleFactor: 1 });
     expect(overlay.getBounds()).toEqual({ x: 0, y: 0, width: 1920, height: 1040 });
 
-    // Turning off destroys overlay and resets passthrough safely.
-    controller.setEnabled(false);
+    controller.setMainWindowVisible(true);
+    expect(controller.getState()).toMatchObject({ enabled: true, overlayVisible: false, chatOpen: false });
     expect(overlay.win.isDestroyed()).toBe(true);
     expect(displays.listenerCount()).toBe(0);
   });
@@ -438,6 +446,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
         chats.push(fake);
         return fake.win;
       },
+      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       getBridge: () => bridge,
     });
@@ -471,7 +480,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       handlers: ownScreen.handlers,
     });
 
-    controller.reconcile();
+    controller.enter();
     const overlay = overlays[0]!;
 
     // First selection: authoritative state is set BEFORE chat document finishes loading.
@@ -487,6 +496,8 @@ describe("companion controller: default off, overlay visibility, click-through, 
 
     // Bounds must stay clamped inside workArea (anchor near right-bottom flips left and clamps y).
     const chatBounds = chat.getBounds();
+    expect(chatBounds.x + chatBounds.width).toBe(workArea.x + 1380);
+    expect(chatBounds).toMatchObject({ width: 460, height: 620 });
     expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
     expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
     expect(chatBounds.y).toBeGreaterThanOrEqual(workArea.y);
@@ -500,6 +511,9 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(initialBootstrap.displayLabel).toBe("Alpha");
     expect(initialBootstrap.homeConnectionId).toBe("home");
 
+    chat.emit("will-resize");
+    chat.win.setBounds({ ...chatBounds, width: 530, height: 485 });
+    chat.emit("resized");
     // In-flight re-selection BEFORE did-finish-load updates authoritative state and re-emits on did-finish-load.
     controller.selectCommodore({
       commodoreId: "comm-beta-2",
@@ -507,6 +521,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       displayLabel: "Beta",
     });
     expect(chats).toHaveLength(1);
+    expect(chat.getBounds()).toMatchObject({ width: 530, height: 485 });
     chat.webContents.sent.length = 0;
     chat.webContents.emit("did-finish-load");
 
@@ -562,6 +577,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
         chats.push(fake);
         return fake.win;
       },
+      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       getBridge: () => null,
     });
@@ -590,7 +606,7 @@ describe("companion controller: default off, overlay visibility, click-through, 
       },
     );
     await lifecycle.start();
-    controller.reconcile();
+    controller.enter();
     controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 100, y: 100 } });
     expect(overlays[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
@@ -884,6 +900,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         return fake.win;
       },
       createChatWindow: (bounds) => createFakeChatWindow(bounds).win,
+      hideMainWindow: vi.fn(),
       showMainWindow: vi.fn(),
       getBridge: () => bridge,
     });
@@ -920,7 +937,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const mainDoc = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
     bridge.attach(mainDoc, { role: "main", windowId: "main" });
 
-    controller.reconcile();
+    controller.enter();
     const overlay = overlays[0]!;
     const overlayBootstrap = ipc.sendSyncBootstrap(overlay.webContents) as CompanionOverlayBootstrapData;
     expect(overlayBootstrap.commodoreGifts).toEqual({ "comm-a": "crown" });

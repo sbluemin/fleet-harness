@@ -1,23 +1,50 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  CommodoreAsk,
   CommodoreEvent,
   CommodoreStateView,
   CommodoreTranscriptEntry,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 import {
+  DEFAULT_EXPERIMENT_SETTINGS,
+  type ConsoleExperimentSettings,
+} from "@fleet-console/protocol/features/settings/shared/experiments";
+import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
+import {
   mountCompanionChat,
   type CompanionChatHandle,
 } from "../core/client/src/app/companion-chat.js";
+import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
+import { loadFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
+import type { GlobalSettingsState } from "../core/client/src/integration/types.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
+  createFakeSlotValue,
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
-import { hasScreenStorage } from "../core/client/src/runtime/screen-runtime.js";
+import {
+  bindScreenSlotsForTest,
+  bindScreenStorageForTest,
+  hasScreenStorage,
+} from "../core/client/src/runtime/screen-runtime.js";
+import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
+import { bindActiveServerForTest } from "../core/client/src/runtime/server-bucket.js";
+import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { fillCommodoreComposerDraft } from "../features/commodore/client/commodore-inbox-section.js";
+import { ExperimentsSection } from "../features/settings/client/experiments-section.js";
+import {
+  failGlobalSettingsLoad,
+  hydrateGlobalSettings,
+} from "../features/settings/client/global-settings-store.js";
+import type { TheWorldCoreDeps } from "../features/the-world/client/deps.js";
+import { PortalDockEntry } from "../features/the-world/client/surfaces/portal-dock-entry.js";
+import { exitTheWorld, getWorldStoreSnapshot } from "../features/the-world/client/world-store.js";
+import type { DesktopCompanionControls, ScreenSlots } from "../slots/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,7 +60,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function makeCommodoreView(commodoreId: string, alias: string, theaterId: string): CommodoreStateView {
+function makeCommodoreView(
+  commodoreId: string,
+  alias: string,
+  theaterId: string,
+  asks: CommodoreAsk[] = [],
+): CommodoreStateView {
   return {
     boardReady: true,
     commodoreId,
@@ -41,7 +73,7 @@ function makeCommodoreView(commodoreId: string, alias: string, theaterId: string
     state: {
       alias,
       description: { text: "", rev: 0, updatedAt: 0 },
-      asks: [],
+      asks,
     },
     enabled: true,
     defaults: { model: "opus[1m]", effort: "high" },
@@ -50,7 +82,7 @@ function makeCommodoreView(commodoreId: string, alias: string, theaterId: string
       phase: "idle",
       totals: { session: 1, costUsd: 0, actions: 0 },
     },
-    asks: { open: 0, objectives: {} },
+    asks: { open: asks.filter((ask) => !ask.settled).length, objectives: {} },
   };
 }
 
@@ -61,13 +93,13 @@ interface CompanionFixture {
   emitCommodoreEvent(event: CommodoreEvent): void;
 }
 
-function createCompanionFixture(): CompanionFixture {
+function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[] }): CompanionFixture {
   const sentMessages: Array<{ readonly commodoreId: string; readonly text: string }> = [];
   const requestedPaths: Array<{ readonly method: string; readonly path: string }> = [];
   let nextSeq = 10;
 
   const views: Record<string, CommodoreStateView> = {
-    [COMMODORE_A]: makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A),
+    [COMMODORE_A]: makeCommodoreView(COMMODORE_A, "Alpha Commodore", THEATER_A, options?.asksA ?? []),
     [COMMODORE_B]: makeCommodoreView(COMMODORE_B, "Beta Commodore", THEATER_B),
   };
   const transcripts: Record<string, CommodoreTranscriptEntry[]> = {
@@ -460,5 +492,603 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(40);
     expect(root.querySelector("[data-companion-chat-root]")?.getAttribute("data-open")).toBe("false");
     expect(root.contains(document.activeElement)).toBe(false);
+  });
+
+  it("renders pending commodore decision state via shared CommodoreChatPane and isolates it across commodore switches", async () => {
+    const fixture = createCompanionFixture({
+      asksA: [
+        {
+          id: "ask-alpha-1",
+          at: 1_700_000_005_000,
+          reason: "Confirm popup width",
+          objectiveId: null,
+          questions: [
+            {
+              id: "q1",
+              text: "Approve 460 DIP companion popup?",
+              options: [{ id: "yes", label: "Approve" }],
+              multiSelect: false,
+            },
+          ],
+        },
+      ],
+    });
+    const { slots } = createFakeScreenSlots({
+      connections: [fixture.connection],
+      home: fixture.connection,
+      preferred: "home",
+      layout: "wide",
+    });
+
+    act(() => {
+      handle = mountCompanionChat(root, slots, {
+        initialTarget: { open: true, commodoreId: COMMODORE_A },
+        initialLocale: "en",
+        onClose: () => undefined,
+      });
+    });
+    await flushUi(80);
+    expect(root.textContent).toContain("Approve 460 DIP companion popup?");
+
+    act(() => {
+      handle?.setTarget({ open: true, commodoreId: COMMODORE_B });
+    });
+    await flushUi(80);
+    expect(root.textContent).not.toContain("Approve 460 DIP companion popup?");
+    expect(root.textContent).toContain("Beta standing by.");
+  });
+});
+
+describe("PortalDockEntry Desktop Companion hover entry chip", () => {
+  let host: HTMLDivElement;
+  let reactRoot: Root | null = null;
+
+  beforeEach(() => {
+    exitTheWorld({ reducedMotion: true });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (reactRoot) {
+      const closing = reactRoot;
+      reactRoot = null;
+      act(() => {
+        closing.unmount();
+      });
+    }
+    exitTheWorld({ reducedMotion: true });
+    host.remove();
+  });
+
+  function createPortalDeps(companion?: TheWorldCoreDeps["desktopCompanion"]): TheWorldCoreDeps {
+    return {
+      isEnabled: () => true,
+      subscribeEnabled: () => () => undefined,
+      commodore: {
+        language: () => "ko",
+        read: () => ({ view: null, asks: [], active: false, turning: false }),
+        subscribe: () => () => undefined,
+        load: async () => undefined,
+        open: () => undefined,
+      } as unknown as TheWorldCoreDeps["commodore"],
+      readCommodores: () => [],
+      subscribeCommodores: () => () => undefined,
+      clusters: {
+        get: () => [],
+        subscribe: () => () => undefined,
+      },
+      readObjectiveRecords: () => [],
+      subscribeObjectiveRecords: () => () => undefined,
+      getViewedCommodoreId: () => null,
+      getActiveObjectiveId: () => null,
+      isMobileLayout: () => false,
+      isReducedMotion: () => true,
+      isLowerUnfocusedFrameRate: () => false,
+      getAvatarFuzz: () => 1,
+      openCommodoreInConsole: () => undefined,
+      openObjectiveInConsole: () => undefined,
+      sendMessageToCommodore: async () => ({ ok: true }),
+      sendMessageToObjective: async () => ({ ok: true }),
+      desktopCompanion: companion,
+    };
+  }
+
+  it("hides the chip while companion is disabled, reveals sibling chip on enable without entering, and keeps The World click independent", () => {
+    let companionEnabled = false;
+    const listeners = new Set<() => void>();
+    const enter = vi.fn();
+    const deps = createPortalDeps({
+      isEnabled: () => companionEnabled,
+      subscribeEnabled: (listener) => {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+      enter,
+    });
+
+    reactRoot = createRoot(host);
+    act(() => {
+      reactRoot?.render(<PortalDockEntry deps={deps} locale="ko" />);
+    });
+
+    // Disabled -> single The World button, no companion chip.
+    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+    expect(enter).not.toHaveBeenCalled();
+
+    // Enabling Desktop Companion only allows entry; it must NOT call enter() automatically.
+    act(() => {
+      companionEnabled = true;
+      for (const listener of listeners) listener();
+    });
+    const portalBtn = host.querySelector<HTMLButtonElement>(".the-world-portal-btn");
+    const chipBtn = host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]");
+    expect(portalBtn).not.toBeNull();
+    expect(chipBtn).not.toBeNull();
+    // Sibling buttons (never nested <button> inside <button>).
+    expect(portalBtn?.contains(chipBtn)).toBe(false);
+    expect(enter).not.toHaveBeenCalled();
+
+    // Clicking the chip invokes enter() without entering The World.
+    act(() => {
+      chipBtn?.click();
+    });
+    expect(enter).toHaveBeenCalledTimes(1);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
+
+    // Clicking The World button preserves original behavior without invoking enter().
+    act(() => {
+      portalBtn?.click();
+    });
+    expect(getWorldStoreSnapshot().lifecycle).not.toBe("closed");
+    expect(enter).toHaveBeenCalledTimes(1);
+
+    // Compact sidebar omits the sibling chip.
+    act(() => {
+      reactRoot?.render(<PortalDockEntry deps={deps} compact locale="ko" />);
+    });
+    expect(host.querySelector(".the-world-portal-compact")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+  });
+});
+
+function makeGlobalSettingsState(
+  overrides: Partial<Omit<GlobalSettingsState, "experiments">> & {
+    readonly experiments?: Partial<ConsoleExperimentSettings>;
+  } = {},
+): GlobalSettingsState {
+  const { experiments, ...rest } = overrides;
+  return {
+    consolePortMode: "dynamic",
+    consoleStaticPort: null,
+    seenFeatureTours: ["commissioning"],
+    theme: "dark",
+    sideBarDoubleClickOpen: false,
+    lightMotion: false,
+    avatarFuzz: 1.05,
+    commodoreComposerChipsExpanded: false,
+    commanderSort: null,
+    commanderFolds: null,
+    commanderKeepExpanded: null,
+    commanderShowSettled: null,
+    conversationView: null,
+    lowerUnfocusedFrameRate: true,
+    taskforceBubbleColor: false,
+    shortcuts: {},
+    fonts: DEFAULT_FONTS,
+    uiFont: { source: "builtin", id: "manrope", size: 14 },
+    language: "ko",
+    archiveRetentionDays: null,
+    ...rest,
+    experiments: {
+      ...DEFAULT_EXPERIMENT_SETTINGS,
+      ...(experiments ?? {}),
+    },
+  };
+}
+
+interface FakeCompanionControlHarness {
+  readonly controls: DesktopCompanionControls;
+  readonly enabledSlot: ReturnType<typeof createFakeSlotValue<boolean>>;
+  readonly setEnabledSpy: ReturnType<typeof vi.fn>;
+  readonly enterSpy: ReturnType<typeof vi.fn>;
+  readonly isSessionActive: () => boolean;
+}
+
+function createFakeCompanionControls(initialEnabled: boolean): FakeCompanionControlHarness {
+  const enabledSlot = createFakeSlotValue<boolean>(initialEnabled);
+  let sessionActive = false;
+  const setEnabledSpy = vi.fn((next: boolean) => {
+    const normalized = next === true;
+    enabledSlot.set(normalized);
+    if (!normalized) {
+      sessionActive = false;
+    }
+  });
+  const enterSpy = vi.fn(() => {
+    if (enabledSlot.get()) {
+      sessionActive = true;
+    }
+  });
+  return {
+    controls: {
+      enabled: enabledSlot,
+      setEnabled: setEnabledSpy,
+      enter: enterSpy,
+    },
+    enabledSlot,
+    setEnabledSpy,
+    enterSpy,
+    isSessionActive: () => sessionActive,
+  };
+}
+
+function withCompanionSlot(slots: ScreenSlots, companion: DesktopCompanionControls | null): ScreenSlots {
+  return {
+    ...slots,
+    shell: {
+      ...slots.shell,
+      companion,
+    },
+  };
+}
+
+describe("Decision 3e9d4e58: Desktop Companion as child of The World", () => {
+  let host: HTMLDivElement;
+  let reactRoot: Root | null = null;
+  const cleanups: Array<() => void> = [];
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+  });
+
+  afterEach(() => {
+    if (reactRoot) {
+      const closing = reactRoot;
+      reactRoot = null;
+      act(() => {
+        closing.unmount();
+      });
+    }
+    while (cleanups.length > 0) {
+      cleanups.pop()?.();
+    }
+    exitTheWorld({ reducedMotion: true });
+    host.remove();
+  });
+
+  it("renders Companion nested below The World, disables it with localized notice when World is OFF without auto-enabling parent, hides on non-Desktop shells, and disables Companion when World turns OFF", async () => {
+    const companion = createFakeCompanionControls(false);
+    const savedExperiments: ConsoleExperimentSettings[] = [];
+    const conn = createFakeServerConnection({
+      id: "home-settings-test",
+      kind: "home",
+      status: "open",
+      onRequest: async (path, init) => {
+        if (path === "/api/v1/computer-use") {
+          return jsonResponse({ supported: false, host: "unmanaged", helperAvailable: false, os: "darwin" });
+        }
+        if (path === "/api/v1/settings/global" && init?.method === "PUT") {
+          const body = JSON.parse(String(init.body ?? "{}")) as { experiments?: ConsoleExperimentSettings };
+          if (body.experiments) savedExperiments.push(body.experiments);
+          return jsonResponse({
+            state: makeGlobalSettingsState({ experiments: body.experiments }),
+          });
+        }
+        return jsonResponse({});
+      },
+    });
+    const bundle = createFakeScreenSlots({ connections: [conn], home: conn, withStorage: true });
+    const screenStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
+    const serverStore = createServerStore({ connection: conn, screenStorage });
+    cleanups.push(() => serverStore.dispose());
+    cleanups.push(() => screenStorage.dispose());
+    cleanups.push(bindScreenStorageForTest(screenStorage));
+    cleanups.push(bindActiveServerForTest(serverStore));
+    cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, companion.controls)));
+
+    const offStateKo = makeGlobalSettingsState({ language: "ko", experiments: { theWorld: false } });
+    hydrateGlobalSettings(offStateKo);
+
+    reactRoot = createRoot(host);
+    act(() => {
+      reactRoot?.render(<ExperimentsSection state={offStateKo} saving={false} />);
+    });
+
+    // Placed directly below The World row inside the experiments card.
+    const rows = Array.from(host.querySelectorAll<HTMLElement>(".global-settings-row.experiments-row"));
+    const worldIdx = rows.findIndex((row) => row.querySelector('input[aria-label="더 월드 (The World)"]'));
+    const companionIdx = rows.findIndex((row) => row.hasAttribute("data-companion-sub-row"));
+    expect(worldIdx).toBeGreaterThanOrEqual(0);
+    expect(companionIdx).toBe(worldIdx + 1);
+
+    // World OFF + Companion OFF -> actually disabled, unchecked, localized Korean notice shown.
+    const companionToggleOff = host.querySelector<HTMLInputElement>('input[aria-label="데스크톱 컴패니언"]');
+    expect(companionToggleOff).not.toBeNull();
+    expect(companionToggleOff?.disabled).toBe(true);
+    expect(companionToggleOff?.checked).toBe(false);
+    expect(rows[companionIdx]?.querySelector('[role="status"]')?.textContent).toBe("켜려면 더 월드를 먼저 켜 주세요.");
+
+    // Clicking disabled Companion toggle must neither enable Companion nor force The World ON.
+    act(() => {
+      companionToggleOff?.click();
+    });
+    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
+    expect(savedExperiments).toHaveLength(0);
+
+    // World OFF + legacy persisted Companion ON -> still visually unchecked & disabled with notice.
+    act(() => {
+      companion.enabledSlot.set(true);
+    });
+    expect(companionToggleOff?.disabled).toBe(true);
+    expect(companionToggleOff?.checked).toBe(false);
+
+    // English localized notice check.
+    const offStateEn = makeGlobalSettingsState({ language: "en", experiments: { theWorld: false } });
+    act(() => {
+      hydrateGlobalSettings(offStateEn);
+      reactRoot?.render(<ExperimentsSection state={offStateEn} saving={false} />);
+    });
+    const companionRowEn = host.querySelector<HTMLElement>("[data-companion-sub-row]");
+    expect(companionRowEn?.querySelector('[role="status"]')?.textContent).toBe("Turn on The World to enable Desktop Companion.");
+    const companionToggleEn = host.querySelector<HTMLInputElement>('input[aria-label="Desktop Companion"]');
+    expect(companionToggleEn?.disabled).toBe(true);
+    expect(companionToggleEn?.checked).toBe(false);
+
+    // Turning The World ON does NOT auto-enable Companion.
+    act(() => {
+      companion.enabledSlot.set(false);
+      hydrateGlobalSettings(offStateKo);
+      reactRoot?.render(<ExperimentsSection state={offStateKo} saving={false} />);
+    });
+    const worldToggleOff = host.querySelector<HTMLInputElement>('input[aria-label="더 월드 (The World)"]');
+    await act(async () => {
+      worldToggleOff?.click();
+      await Promise.resolve();
+    });
+    expect(savedExperiments.at(-1)?.theWorld).toBe(true);
+    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
+
+    // World ON + Companion OFF -> enabled, unchecked, no notice; toggling enables Companion without entering.
+    const onStateKo = makeGlobalSettingsState({ language: "ko", experiments: { theWorld: true } });
+    act(() => {
+      hydrateGlobalSettings(onStateKo);
+      reactRoot?.render(<ExperimentsSection state={onStateKo} saving={false} />);
+    });
+    const companionToggleOn = host.querySelector<HTMLInputElement>('input[aria-label="데스크톱 컴패니언"]');
+    expect(companionToggleOn?.disabled).toBe(false);
+    expect(companionToggleOn?.checked).toBe(false);
+    expect(host.querySelector('[data-companion-sub-row] [role="status"]')).toBeNull();
+
+    act(() => {
+      companionToggleOn?.click();
+    });
+    expect(companion.setEnabledSpy).toHaveBeenCalledWith(true);
+    expect(companion.enterSpy).not.toHaveBeenCalled();
+    expect(companionToggleOn?.checked).toBe(true);
+
+    // World ON + Companion ON -> turning The World OFF disables Companion & terminates any session.
+    companion.controls.enter();
+    expect(companion.isSessionActive()).toBe(true);
+    const worldToggleOn = host.querySelector<HTMLInputElement>('input[aria-label="더 월드 (The World)"]');
+    act(() => {
+      worldToggleOn?.click();
+    });
+    expect(companion.setEnabledSpy).toHaveBeenCalledWith(false);
+    expect(companion.isSessionActive()).toBe(false);
+
+    // Non-Desktop shell (slots.shell.companion === null) hides the Companion row completely.
+    cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, null)));
+    act(() => {
+      reactRoot?.render(<ExperimentsSection state={onStateKo} saving={false} />);
+    });
+    expect(host.querySelector("[data-companion-sub-row]")).toBeNull();
+  });
+
+  it("gates PortalDockEntry row, hover chip, and desktopCompanion registry port across all (theWorld, companion) combinations", async () => {
+    // Wait for any previous test's reduced-motion exit transition (180ms) to settle back to closed.
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    const companion = createFakeCompanionControls(true);
+    const bundle = createFakeScreenSlots({ withStorage: true });
+    const screenStorage = createScreenStorage({ backend: bundle.slots.shell.storage });
+    cleanups.push(() => screenStorage.dispose());
+    cleanups.push(bindScreenStorageForTest(screenStorage));
+    cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, companion.controls)));
+
+    const registry = await loadFeatureRegistry();
+    const portalEntry = registry.sidebarTopEntries.find((entry) => entry.id === "the-world:portal");
+    expect(portalEntry).toBeDefined();
+
+    // World OFF + Companion ON -> neither The World row nor chip appears, and registry blocks entry.
+    hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }));
+    reactRoot = createRoot(host);
+    act(() => {
+      reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
+    });
+    expect(registry.theWorld.isEnabled()).toBe(false);
+    expect(host.querySelector(".the-world-portal-btn")).toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+
+    // World ON + Companion OFF -> The World row visible, NO chip.
+    act(() => {
+      companion.enabledSlot.set(false);
+      hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: true } }));
+    });
+    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+
+    // World ON + Companion ON -> The World row + sibling hover chip; chip enters Companion, row opens The World.
+    act(() => {
+      companion.enabledSlot.set(true);
+    });
+    const portalBtn = host.querySelector<HTMLButtonElement>(".the-world-portal-btn");
+    const chipBtn = host.querySelector<HTMLButtonElement>("[data-companion-entry-chip]");
+    expect(portalBtn).not.toBeNull();
+    expect(chipBtn).not.toBeNull();
+    act(() => {
+      chipBtn?.click();
+    });
+    expect(companion.enterSpy).toHaveBeenCalledTimes(1);
+    expect(getWorldStoreSnapshot().lifecycle).toBe("closed");
+
+    // Non-Desktop shell (companion: null) + World ON -> row visible, no chip.
+    cleanups.push(bindScreenSlotsForTest(withCompanionSlot(bundle.slots, null)));
+    act(() => {
+      reactRoot?.render(<>{portalEntry?.render({ compact: false })}</>);
+    });
+    expect(host.querySelector(".the-world-portal-btn")).not.toBeNull();
+    expect(host.querySelector("[data-companion-entry-chip]")).toBeNull();
+  });
+
+  it("preserves persisted companion setting while initial global settings are unloaded or failed, and terminates an active session in a hidden main renderer when home The World turns OFF", async () => {
+    window.history.replaceState(null, "", "/objectives");
+    const prevGetAnimations = (document as unknown as { getAnimations?: unknown }).getAnimations;
+    Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: () => [] });
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+    cleanups.push(() => {
+      if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      else Object.defineProperty(document, "getAnimations", { configurable: true, writable: true, value: prevGetAnimations });
+      Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: prevMatchMedia });
+    });
+    const companion = createFakeCompanionControls(true);
+    let resolveInitialSettings: ((response: Response) => void) | null = null;
+    const homeSettingsDeferred = new Promise<Response>((resolve) => {
+      resolveInitialSettings = resolve;
+    });
+
+    const homeConn = createFakeServerConnection({
+      id: "home-companion-sync",
+      kind: "home",
+      label: "Home Console",
+      status: "open",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") {
+          return homeSettingsDeferred;
+        }
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({
+            commodores: [{ commodoreId: COMMODORE_A, label: "Alpha", theaters: [], run: { phase: "idle" } }],
+            order: [COMMODORE_A],
+          });
+        }
+        if (path.startsWith("/api/v1/objectives/records/groups")) {
+          return jsonResponse({ groups: [] });
+        }
+        if (path.startsWith("/api/v1/objectives/records")) {
+          return jsonResponse({ records: [] });
+        }
+        if (path.startsWith("/api/v1/updates")) {
+          return jsonResponse({ status: "idle" });
+        }
+        return jsonResponse({});
+      },
+    });
+    const remoteConn = createFakeServerConnection({
+      id: "remote-companion-sync",
+      kind: "remote",
+      label: "Remote Console",
+      status: "open",
+      onRequest: async (path) => {
+        if (path === "/api/v1/settings/global") {
+          return jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: false } }));
+        }
+        if (path === "/api/v1/commodore/list") {
+          return jsonResponse({ commodores: [], order: [] });
+        }
+        return jsonResponse({});
+      },
+    });
+    const popupRoot = document.createElement("div");
+    document.body.appendChild(popupRoot);
+    cleanups.push(() => popupRoot.remove());
+
+    const bundle = createFakeScreenSlots({
+      connections: [homeConn, remoteConn],
+      home: homeConn,
+      popupRoot,
+      withStorage: true,
+    });
+    let mounted!: ReturnType<typeof mountScreenForTest>;
+    act(() => {
+      mounted = mountScreenForTest(host, withCompanionSlot(bundle.slots, companion.controls));
+    });
+    cleanups.push(() => {
+      act(() => {
+        mounted.unmount();
+      });
+    });
+
+    // Phase 1: Initial settings still pending (state === null) -> MUST NOT erase persisted companion.enabled.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
+    expect(companion.enabledSlot.get()).toBe(true);
+
+    // Phase 2: Initial load failure while state === null -> still MUST NOT erase persisted companion.enabled.
+    act(() => {
+      failGlobalSettingsLoad(new Error("transient boot failure"));
+    });
+    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
+    expect(companion.enabledSlot.get()).toBe(true);
+
+    // Phase 3: Home settings resolve with theWorld: true -> App mounts, Companion stays enabled & enters session.
+    await act(async () => {
+      resolveInitialSettings?.(jsonResponse(makeGlobalSettingsState({ experiments: { theWorld: true } })));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
+    expect(companion.enabledSlot.get()).toBe(true);
+
+    companion.controls.enter();
+    expect(companion.isSessionActive()).toBe(true);
+
+    // Simulate hidden main window (tray) with Settings modal closed.
+    const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    cleanups.push(() => {
+      if (originalHidden) Object.defineProperty(document, "hidden", originalHidden);
+      else delete (document as { hidden?: boolean }).hidden;
+    });
+    expect(document.hidden).toBe(true);
+    expect(host.querySelector("[data-companion-sub-row]")).toBeNull();
+
+    // Phase 4: Switching to a remote server whose theWorld is false must NOT disable home Companion.
+    await act(async () => {
+      mounted.servers.select(remoteConn.id);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(companion.setEnabledSpy).not.toHaveBeenCalled();
+    expect(companion.isSessionActive()).toBe(true);
+
+    // Phase 5: Home server's theWorld turns OFF (while main renderer is hidden & Settings unmounted)
+    // -> terminates the active Companion session immediately.
+    await act(async () => {
+      mounted.servers.select(homeConn.id);
+      await Promise.resolve();
+    });
+    act(() => {
+      hydrateGlobalSettings(makeGlobalSettingsState({ experiments: { theWorld: false } }));
+    });
+    expect(companion.setEnabledSpy).toHaveBeenCalledWith(false);
+    expect(companion.enabledSlot.get()).toBe(false);
+    expect(companion.isSessionActive()).toBe(false);
   });
 });

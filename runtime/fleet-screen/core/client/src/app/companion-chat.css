@@ -21,8 +21,8 @@
   gap: var(--space-2);
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--hairline);
-  background: var(--surface-panel);
+  border-bottom: 0;
+  background: transparent;
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -92,12 +92,13 @@
   min-width: 28px;
   padding: 0 var(--space-2);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
 }
 
 .companion-chat-head-btn.is-close {
@@ -107,7 +108,7 @@
 }
 
 .companion-chat-head-btn:hover {
-  background: var(--wash-hover);
+  background: var(--wash-selected);
   color: var(--text-primary);
 }
 
@@ -135,6 +136,11 @@
 
 .companion-chat-body .objectives-commodore-foot {
   padding: 0 var(--space-3) var(--space-3);
+}
+
+.companion-chat-shell .objectives-commodore-retry {
+  margin: var(--space-2) var(--space-3) 0;
+  border: 0;
 }
 
 .companion-chat-empty {
@@ -168,20 +174,36 @@
   justify-content: center;
   height: 30px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--surface-rim);
+  border: 0;
   border-radius: var(--radius-pill);
-  background: var(--surface-panel);
+  background: var(--wash-hover);
   color: var(--text-primary);
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
 }
 
 .companion-chat-action-btn:hover {
-  background: var(--wash-hover);
+  background: var(--wash-selected);
 }
 
 .companion-chat-action-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
+}
+
+@media (forced-colors: active) {
+  .companion-chat-head-btn:focus-visible,
+  .companion-chat-action-btn:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-chat-head-btn,
+  .companion-chat-action-btn {
+    transition: none;
+  }
 }

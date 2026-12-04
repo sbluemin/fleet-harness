@@ -15,8 +15,28 @@ import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
  *   정적 상태(`talk`/`work-*`/`idle` 등) 갱신 직후 연속 rAF 루프를 중단할 수 있다.
  */
 
-export type ActorEmoteKind = "wave" | "cheer" | "spin" | "sit";
+export type ActorEmoteKind = "wave" | "cheer" | "spin" | "sit" | "doze" | "clap" | "twirl";
 export type ActorEmoteTrigger = "greet" | "cheer" | "highfive";
+
+export interface ActorIdleEmoteSpec {
+  readonly kind: ActorEmoteKind;
+  readonly durationSec: number;
+  readonly hopBoost: number;
+}
+
+/**
+ * 더 월드와 데스크톱 컴패니언이 공유하는 유한(finite) 자율 이모트 카탈로그.
+ * 모든 항목은 유한 시간 뒤 정지 포즈로 안착해 절전 rAF 중단을 보장한다.
+ */
+const SHARED_IDLE_AUTONOMOUS_EMOTES: readonly ActorIdleEmoteSpec[] = [
+  { kind: "wave", durationSec: 1.65, hopBoost: 0.95 },
+  { kind: "cheer", durationSec: 1.75, hopBoost: 1.25 },
+  { kind: "spin", durationSec: 1.25, hopBoost: 1.15 },
+  { kind: "twirl", durationSec: 1.35, hopBoost: 1.10 },
+  { kind: "clap", durationSec: 1.55, hopBoost: 0.85 },
+  { kind: "sit", durationSec: 2.20, hopBoost: 0 },
+  { kind: "doze", durationSec: 3.55, hopBoost: 0 },
+];
 
 /** 더 월드 보행 → 전력 질주(`sprint`) 전환 속도 임계값(m/s). */
 export const WORLD_ACTOR_SPRINT_SPEED = 3.35;
@@ -135,8 +155,9 @@ export interface ActorLiftResult {
   readonly jumpVel: number;
 }
 
-/** 사령관/지휘관/구성원이 현재 작업 중인지 판별한다. */
+/** 사령관/지휘관/구성원이 현재 작업 중인지 판별한다(결정 대기 `decision`이 우선한다). */
 export function isActorWorking(input: ActorWorkContext): boolean {
+  if (input.state === "decision") return false;
   return (
     input.state === "running"
     || (input.activity ?? null) !== null
@@ -226,11 +247,17 @@ export function resolveActorPresentation(input: ActorPresentationInput): ActorPr
   if (input.celebrating || input.photoPose) {
     base = { worldAnim: "cheer", expression: "happy", blush: 0.88 };
   } else if (emoteActive) {
-    base = {
-      worldAnim: emoteKind,
-      expression: "happy",
-      blush: emoteKind === "spin" ? 0.92 : 0.80,
-    };
+    if (emoteKind === "doze") {
+      base = { worldAnim: "doze", expression: "sleepy", blush: 0.16 };
+    } else if (emoteKind === "sit") {
+      base = { worldAnim: "sit", expression: "normal", blush: 0.14 };
+    } else {
+      base = {
+        worldAnim: emoteKind,
+        expression: "happy",
+        blush: emoteKind === "spin" ? 0.92 : emoteKind === "twirl" ? 0.86 : 0.80,
+      };
+    }
   } else if (input.surprised) {
     base = { worldAnim: "idle", expression: "surprised", blush: 0.35 };
   } else if (input.shaking) {
@@ -328,6 +355,51 @@ export function resolveActorEmotePreset(trigger: ActorEmoteTrigger): ActorEmoteP
     return { kind: "cheer", durationSec: 1.95, hopBoost: 1.8 };
   }
   return { kind: "spin", durationSec: 1.65, hopBoost: 1.75 };
+}
+
+/** 결정 대기 상태에서 절전 주기마다 재생하는 짧은 유한 주의 환기 펄스 프리셋. */
+export function resolveActorAttentionPulsePreset(): ActorEmotePresetSpec {
+  return { kind: "wave", durationSec: 1.35, hopBoost: 0.85 };
+}
+
+/**
+ * 유휴 상태에서 재생할 공용 유한 자율 이모트 하나를 선택한다.
+ * 직전 이모트(`previousKind`)와 연속 중복을 피해 다채로운 행동 순환을 유지한다.
+ */
+function pickSharedAutonomousIdleEmote(
+  roll: number,
+  previousKind?: ActorEmoteKind | null,
+): ActorIdleEmoteSpec {
+  const candidates = previousKind
+    ? SHARED_IDLE_AUTONOMOUS_EMOTES.filter((item) => item.kind !== previousKind)
+    : SHARED_IDLE_AUTONOMOUS_EMOTES;
+  const list = candidates.length > 0 ? candidates : SHARED_IDLE_AUTONOMOUS_EMOTES;
+  const normalized = Number.isFinite(roll) ? Math.max(0, Math.min(0.999999, roll - Math.floor(roll))) : 0;
+  return list[Math.floor(normalized * list.length)]!;
+}
+
+export function actorLeisurePreset(kind: ActorEmoteKind): ActorIdleEmoteSpec {
+  return SHARED_IDLE_AUTONOMOUS_EMOTES.find((preset) => preset.kind === kind)!;
+}
+
+export type ActorAutonomousBeat =
+  | { kind: "move"; sprint: boolean }
+  | { kind: "look" | "work" }
+  | { kind: "emote"; preset: ActorIdleEmoteSpec; attention: boolean };
+
+/** The actor chooses intent; each surface owns when a beat is due and where it can travel. */
+export function chooseActorAutonomousBeat(
+  actor: ActorWorkContext & { needsAttention?: boolean | undefined },
+  previous: "move" | "look" | "emote" | null,
+  lastEmote: ActorEmoteKind | null,
+  random: () => number,
+): ActorAutonomousBeat {
+  if (actor.needsAttention) return { kind: "emote", preset: resolveActorAttentionPulsePreset(), attention: true };
+  if (isActorWorking(actor)) return { kind: "work" };
+  const roll = random();
+  if (previous !== "move" && roll < 0.44) return { kind: "move", sprint: roll >= 0.30 };
+  if (previous !== "look" && roll < 0.58) return { kind: "look" };
+  return { kind: "emote", preset: pickSharedAutonomousIdleEmote(random(), lastEmote), attention: false };
 }
 
 /**

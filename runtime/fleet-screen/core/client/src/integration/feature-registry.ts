@@ -33,6 +33,7 @@ import { closeStageView } from "../../../../features/workspace/client/conversati
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import { getViewModeSnapshot } from "./view-mode-store.js";
+import { getScreenSlots, subscribeScreenRuntimeHost } from "../runtime/screen-runtime.js";
 const builtInPlugins = [quotaClient];
 import { expandedPaneSurface } from "../chrome/pane/expanded-pane-surface.js";
 
@@ -109,6 +110,34 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       }
     },
     closeCommandBoard: () => { closeCommandBoard(); closeStageView(); },
+    desktopCompanion: {
+      isEnabled: () =>
+        getGlobalSettingsStoreState().state?.experiments.theWorld === true
+        && getScreenSlots()?.shell.companion?.enabled.get() === true,
+      subscribeEnabled: (listener) => {
+        let unsubSlot: (() => void) | null = null;
+        const bind = () => {
+          unsubSlot?.();
+          unsubSlot = getScreenSlots()?.shell.companion?.enabled.subscribe(listener) ?? null;
+        };
+        bind();
+        const unsubSettings = subscribeGlobalSettings(listener);
+        const unsubHost = subscribeScreenRuntimeHost(() => {
+          bind();
+          listener();
+        });
+        return () => {
+          unsubSlot?.();
+          unsubSlot = null;
+          unsubSettings();
+          unsubHost();
+        };
+      },
+      enter: () => {
+        if (getGlobalSettingsStoreState().state?.experiments.theWorld !== true) return;
+        getScreenSlots()?.shell.companion?.enter();
+      },
+    },
     loadBridge: async () => {
       const bridge = await import("./world-bridge.js");
       return {

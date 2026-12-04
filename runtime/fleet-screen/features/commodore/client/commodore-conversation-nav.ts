@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { ClientConversationCapability } from "../../workspace/shared/conversation-surfaces.js";
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
 
-import { requestCommodoreComposerSettings, type CommodoreComposerSettingsSection } from "./commodore-composer-settings.js";
+import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/map-mode.js";
 import { loadCommodore, loadTranscript, transcriptNeeded } from "./commodore-state.js";
 import { getConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -44,6 +44,39 @@ export function readCommodoreConversationParams(params: Readonly<Record<string, 
 let port: ClientConversationCapability | null = null;
 let inbox: ClientTheaterInboxCapability | null = null;
 
+/* ── 컴포저 설정 열기 요청 — 빈 상태의 「작전 구역 추가」·만들기 창 착지가 팝오버를 연다 ── */
+
+export type CommodoreComposerSettingsSection = "commodore" | "commander" | "pool" | "theaters";
+
+export interface CommodoreComposerSettingsRequest {
+  readonly commodoreId: string;
+  readonly section: CommodoreComposerSettingsSection;
+  readonly nonce: number;
+  readonly at: number;
+}
+
+let pendingSettingsRequest: CommodoreComposerSettingsRequest | null = null;
+let settingsRequestNonce = 0;
+const settingsRequestListeners = new Set<() => void>();
+
+export const subscribeCommodoreComposerSettingsRequest = (listener: () => void): (() => void) => {
+  settingsRequestListeners.add(listener);
+  return () => { settingsRequestListeners.delete(listener); };
+};
+
+export const readCommodoreComposerSettingsRequest = (): CommodoreComposerSettingsRequest | null => pendingSettingsRequest;
+
+/** 이 사령관 대화의 설정 팝오버를 연다. 대화가 아직 서지 않았으면 선 뒤에 연다. */
+export function requestCommodoreComposerSettings(commodoreId: string, section: CommodoreComposerSettingsSection): void {
+  pendingSettingsRequest = { commodoreId, section, nonce: ++settingsRequestNonce, at: Date.now() };
+  for (const listener of settingsRequestListeners) listener();
+}
+
+export function consumeCommodoreComposerSettingsRequest(requestNonce: number): void {
+  if (pendingSettingsRequest?.nonce !== requestNonce) return;
+  pendingSettingsRequest = null;
+}
+
 /* ── 턴 드러내기 — 가운데 기록과 사령관 패널이 함께 쓴다 ─────────────── */
 
 let reveal: { readonly commodoreId: string; readonly at: number; readonly nonce: number } | null = null;
@@ -69,6 +102,20 @@ export function useCommodoreReveal(theaterId: string) {
   );
   return current?.commodoreId === theaterId && current.nonce !== consumedRevealNonce ? current : null;
 }
+
+registerConnectionSwitchReset("commodore:conversation-nav", () => {
+  const hadSettings = pendingSettingsRequest !== null;
+  const hadReveal = reveal !== null;
+  pendingSettingsRequest = null;
+  reveal = null;
+  consumedRevealNonce = -1;
+  if (hadSettings) {
+    for (const listener of [...settingsRequestListeners]) listener();
+  }
+  if (hadReveal) {
+    for (const listener of [...revealListeners]) listener();
+  }
+});
 
 /**
  * 설치 때 받은 능력을 쥔다. 구버전 호스트(능력 없음)면 대화 중심 화면은 없는 것으로 다룬다. Theater Inbox 능력은

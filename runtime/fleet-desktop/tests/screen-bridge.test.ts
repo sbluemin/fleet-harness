@@ -194,6 +194,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "updates.check": () => ({ ok: true }),
     "updates.download": () => ({ ok: true }),
     "updates.install": () => ({ ok: true }),
+    "companion.enter": () => ({ ok: true }),
     "companion.getState": () => ({
       enabled: false,
       overlayVisible: false,
@@ -504,7 +505,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
-    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "getState", "openMainWindow", "selectCommodore", "setEnabled"]);
+    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "enter", "getState", "openMainWindow", "selectCommodore", "setEnabled"]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 

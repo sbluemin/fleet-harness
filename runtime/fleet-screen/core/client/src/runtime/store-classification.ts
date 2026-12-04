@@ -112,7 +112,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/mobile/mobile-choice-store.ts", category: "device", owner: "skeleton", note: "일시적 설정 선택 팝업(전환 시 닫음)" },
   { path: "core/client/src/chrome/mobile/mobile-subscreen-store.ts", category: "device", owner: "skeleton", note: "일시적 설정 하위 화면 스택(전환 시 비움)" },
   { path: "core/client/src/i18n/index.ts", category: "device", owner: "skeleton", note: "기기 언어(storage.device)" },
-  { path: "features/commodore/client/commodore-conversation-nav.ts", category: "device", owner: "feature-b", note: "일시적 사령관 대화 턴 드러내기 신호" },
   { path: "features/objectives/client/commodore-host.ts", category: "device", owner: "feature-a", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },
   { path: "features/objectives/client/objective-popup-state.ts", category: "device", owner: "feature-a", note: "현재 창의 일시적 목표 팝업 요청(기능 해제 시 닫음)" },
   { path: "features/settings/client/device-fonts.ts", category: "device", owner: "feature-b", note: "기기 설치 글꼴 캐시" },
@@ -141,6 +140,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   // ── (다) 미분리 기능 스토어 — 전환 시 동기 초기화 대상 (기능 B 소유, M3·M4 이관 예정) ──
   { path: "features/browser/client/browser-engine.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:engine') 등록" },
   { path: "features/browser/client/suggestion-settings.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('browser:suggestion-settings') 등록" },
+  { path: "features/commodore/client/commodore-conversation-nav.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:conversation-nav') 등록(일시 턴 드러내기·설정 팝오버 요청)" },
   { path: "features/commodore/client/commodore-map/map-mode.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:map-mode') 등록" },
   { path: "features/commodore/client/global-plugins.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('commodore:global-plugins') 등록" },
   { path: "features/onboarding/client/seen-store.ts", category: "reset-on-switch", owner: "feature-b", note: "registerConnectionSwitchReset('onboarding:seen') 등록(재시도 취소)" },

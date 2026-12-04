@@ -39,6 +39,8 @@
 .settings-pane .global-settings-card > .global-settings-row { background: var(--surface-panel); border: 1px solid var(--hairline); border-radius: var(--radius-md); }
 .settings-pane .global-settings-card > .global-settings-row + .global-settings-row { margin-top: -8px; border-top: 1px solid var(--hairline); border-top-left-radius: 0; border-top-right-radius: 0; }
 .settings-pane .global-settings-card > .global-settings-row:has(+ .global-settings-row) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.settings-pane .global-settings-row.experiments-sub-row { padding-inline-start: 30px; }
+.settings-pane .global-settings-row.experiments-sub-row.is-disabled .global-settings-resp-title { color: var(--text-tertiary); }
 .settings-pane :is(.appearance-controls, .fc-settings-card__body, .settings-group-surface) > :is(p, .global-settings-help, .global-settings-error) { padding: 10px 14px; margin: 0; }
 .settings-pane .global-settings-row.is-stack { flex-direction: column; align-items: stretch; }
 /* 가로 행의 170px는 폭 기준이다. 세로 행에서는 본문 높이를 내용에 맡긴다. */

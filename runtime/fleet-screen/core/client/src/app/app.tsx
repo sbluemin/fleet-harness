@@ -1,5 +1,5 @@
 import { getViewedCommodoreId, getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 
@@ -83,7 +83,7 @@ import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/
 import { setAvatarFuzzSetting } from "../../../../features/workspace/client/components/mongle-3d-renderer.js";
 import { observeStateMotion } from "../integration/state-motion.js";
 import { useManagedServer } from "../runtime/managed-server.js";
-import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalSlotValue } from "../runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenRuntime, useOptionalScreenSlots, useOptionalSlotValue } from "../runtime/screen-context.js";
 import { isServerBootAuthorized } from "../runtime/server-boot.js";
 
 // 서버는 부팅 시 update 체크를 fire-and-forget으로 시작하므로, 첫 방문이 SSE 연결보다
@@ -149,6 +149,37 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const registry = useFeatureRegistry();
   const surfaceDescriptors = useExpandedSurfaceDescriptors();
   const globalSettings = useGlobalSettingsStore();
+  const slots = useOptionalScreenSlots();
+  const companion = slots?.shell.companion ?? null;
+  const companionEnabled = useOptionalSlotValue(companion?.enabled ?? null, false);
+  const homeConnectionId = slots?.connections.home?.id ?? null;
+  const homeServerStore = homeConnectionId !== null ? screenRuntime?.servers.get(homeConnectionId) ?? null : null;
+  const subscribeHomeSettings = useCallback(
+    (listener: () => void) => (homeServerStore ? subscribeGlobalSettings(listener, homeServerStore) : () => undefined),
+    [homeServerStore],
+  );
+  const readHomeSettings = useCallback(
+    () => (homeServerStore ? getGlobalSettingsStoreState(homeServerStore) : null),
+    [homeServerStore],
+  );
+  const homeServerGlobalSettings = useSyncExternalStore(subscribeHomeSettings, readHomeSettings, readHomeSettings);
+  const activeConnectionId = connectionId ?? activeServer?.id ?? null;
+  const isActiveHomeServer = homeConnectionId === null || activeConnectionId === null || activeConnectionId === homeConnectionId;
+  const companionSettingsState = homeServerStore
+    ? homeServerGlobalSettings?.state ?? null
+    : isActiveHomeServer
+      ? globalSettings.state
+      : null;
+  const companionTheWorldLoaded = companionSettingsState === null ? null : companionSettingsState.experiments.theWorld;
+
+  // 결정 3e9d4e58: 데스크톱 컴패니언은 홈 서버의 「더 월드」 실험에 딸린 하위 옵션이다.
+  // 초기 미로딩(state === null)을 OFF로 오판해 사용자 설정을 지우지 않고, 실제로 로드된 홈 설정의
+  // theWorld가 false일 때만 숨겨진 주 렌더러에서도 켜진 컴패니언과 진행 세션을 종료한다.
+  useEffect(() => {
+    if (!companion || !companionEnabled) return;
+    if (companionTheWorldLoaded !== false) return;
+    companion.setEnabled(false);
+  }, [companion, companionEnabled, companionTheWorldLoaded]);
   const [undoServerKey, setUndoServerKey] = useState(activeServerKey);
   const [pendingUndos, setPendingUndos] = useState<readonly PendingUndo[]>([]);
   const [undoClock, setUndoClock] = useState(Date.now());

@@ -72,6 +72,7 @@ export function CompanionOverlayStage({
   });
 
   const [isHoveringActor, setIsHoveringActor] = useState(false);
+  const [isDraggingActor, setIsDraggingActor] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -84,6 +85,9 @@ export function CompanionOverlayStage({
       theme: initial.theme,
       visible: initial.visible,
       fuzz: DEFAULT_AVATAR_FUZZ,
+      onDragStateChange(dragging) {
+        setIsDraggingActor(dragging);
+      },
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           setIsHoveringActor(!passthrough);
@@ -115,19 +119,69 @@ export function CompanionOverlayStage({
       runtime.setSelectedCommodore(initial.selectedCommodoreId);
     }
 
+    let capturedPointerId: number | null = null;
+
+    const releasePointerCaptureSafe = (pointerId: number | null): void => {
+      if (pointerId === null) return;
+      if (capturedPointerId === pointerId) {
+        capturedPointerId = null;
+      }
+      if (typeof canvas.releasePointerCapture === "function") {
+        try {
+          if (typeof canvas.hasPointerCapture !== "function" || canvas.hasPointerCapture(pointerId)) {
+            canvas.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // 합성 이벤트나 이미 해제된 포인터 캡처 예외는 무시한다.
+        }
+      }
+    };
+
     const onWindowPointerMove = (event: PointerEvent): void => {
       const rect = canvas.getBoundingClientRect();
-      runtime.handlePointerMove(event.clientX - rect.left, event.clientY - rect.top);
+      runtime.handlePointerMove(event.clientX - rect.left, event.clientY - rect.top, event.pointerId);
     };
 
     const onDocumentLeave = (): void => {
       runtime.handlePointerLeave();
     };
 
+    const onWindowBlur = (): void => {
+      releasePointerCaptureSafe(capturedPointerId);
+      runtime.handlePointerCancel();
+      runtime.handlePointerLeave();
+    };
+
     const onCanvasPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
       const rect = canvas.getBoundingClientRect();
-      runtime.handlePointerClick(event.clientX - rect.left, event.clientY - rect.top);
+      const hitId = runtime.handlePointerDown(event.clientX - rect.left, event.clientY - rect.top, event.pointerId);
+      if (hitId !== null && typeof canvas.setPointerCapture === "function") {
+        try {
+          canvas.setPointerCapture(event.pointerId);
+          capturedPointerId = event.pointerId;
+        } catch {
+          // 합성 포인터 이벤트 등 캡처 불가 환경은 window 리스너로 처리한다.
+        }
+      }
+    };
+
+    const onWindowPointerUp = (event: PointerEvent): void => {
+      if (event.button !== 0 && capturedPointerId !== event.pointerId) return;
+      const rect = canvas.getBoundingClientRect();
+      releasePointerCaptureSafe(event.pointerId);
+      runtime.handlePointerUp(event.clientX - rect.left, event.clientY - rect.top, event.pointerId);
+    };
+
+    const onWindowPointerCancel = (event: PointerEvent): void => {
+      releasePointerCaptureSafe(event.pointerId);
+      runtime.handlePointerCancel(event.pointerId);
+    };
+
+    const onCanvasContextMenu = (event: MouseEvent): void => {
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      runtime.handleContextMenu(event.clientX - rect.left, event.clientY - rect.top);
     };
 
     const onWindowResize = (): void => {
@@ -144,17 +198,25 @@ export function CompanionOverlayStage({
     };
 
     window.addEventListener("pointermove", onWindowPointerMove, { passive: true });
-    window.addEventListener("blur", onDocumentLeave);
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("resize", onWindowResize);
     document.documentElement.addEventListener("mouseleave", onDocumentLeave);
     canvas.addEventListener("pointerdown", onCanvasPointerDown);
+    canvas.addEventListener("contextmenu", onCanvasContextMenu);
 
     return () => {
       window.removeEventListener("pointermove", onWindowPointerMove);
-      window.removeEventListener("blur", onDocumentLeave);
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerCancel);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("resize", onWindowResize);
       document.documentElement.removeEventListener("mouseleave", onDocumentLeave);
       canvas.removeEventListener("pointerdown", onCanvasPointerDown);
+      canvas.removeEventListener("contextmenu", onCanvasContextMenu);
+      releasePointerCaptureSafe(capturedPointerId);
+      setIsDraggingActor(false);
       onSourceReadyRef.current?.(null);
       source.dispose();
       sourceRef.current = null;
@@ -196,6 +258,7 @@ export function CompanionOverlayStage({
     <div
       className="companion-overlay-stage"
       data-companion-hover={isHoveringActor ? "true" : "false"}
+      data-companion-dragging={isDraggingActor ? "true" : "false"}
       data-companion-visible={visible ? "true" : "false"}
     >
       <canvas

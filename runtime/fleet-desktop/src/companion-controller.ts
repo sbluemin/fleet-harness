@@ -29,12 +29,11 @@ import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
  * - 명시적 종료와 업데이트 재시작(`prepareForQuit`)에서는 close guard 없이 모든 컴패니언 창을 즉시 파기한다.
  */
 
-export const COMPANION_CHAT_DEFAULT_WIDTH = 380;
-export const COMPANION_CHAT_DEFAULT_HEIGHT = 520;
+export const COMPANION_CHAT_DEFAULT_WIDTH = 460;
+export const COMPANION_CHAT_DEFAULT_HEIGHT = 620;
 export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
-const COMPANION_CHAT_ANCHOR_GAP = 16;
 
 export interface CompanionBounds {
   readonly x: number;
@@ -72,6 +71,7 @@ export interface CompanionChatWindowLike {
   isDestroyed(): boolean;
   isVisible(): boolean;
   getBounds(): CompanionBounds;
+  setMinimumSize(width: number, height: number): void;
   setBounds(bounds: CompanionBounds): void;
   setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
   setVisibleOnAllWorkspaces?(
@@ -105,6 +105,7 @@ export interface CompanionControllerDeps {
   readonly displays: CompanionDisplaySource;
   readonly createOverlayWindow: (workArea: CompanionWorkArea) => CompanionOverlayWindowLike;
   readonly createChatWindow: (bounds: CompanionBounds) => CompanionChatWindowLike;
+  readonly hideMainWindow: () => void;
   readonly showMainWindow: (commodoreId?: string) => void | Promise<unknown>;
   readonly getBridge: () => ScreenBridge | null;
   readonly log?: (message: string) => void;
@@ -116,6 +117,7 @@ export interface CompanionController {
   getOverlayBootstrapData(): CompanionOverlayBootstrapData;
   getChatBootstrapData(): CompanionChatBootstrapData;
   setEnabled(enabled: boolean): CompanionStateSnapshot;
+  enter(): { readonly ok: true };
   setPointerPassthrough(passthrough: boolean): { readonly ok: true };
   selectCommodore(input: CompanionSelectCommodoreInput): { readonly ok: true };
   closeChat(): { readonly ok: true };
@@ -127,8 +129,6 @@ export interface CompanionController {
   setCommodoreGifts(gifts: WorldCommodoreGifts): void;
   /** 열린 컴패니언 오버레이가 해당 홈 원천(`avatarFuzz` 또는 `avatars`)만 다시 읽도록 무효화 신호를 보낸다. */
   invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
-  /** 기동 시 저장된 `enabled === true`면 오버레이를 띄운다. 기본 꺼짐이면 아무 창도 만들지 않는다. */
-  reconcile(): void;
   /** 명시적 종료·업데이트 재시작 직전에 호출한다. 모든 컴패니언 창을 close guard 없이 즉시 파기한다. */
   prepareForQuit(): void;
   /** 종료 준비가 실패해 앱이 살아남았을 때 `quitting` 표식을 풀고 필요 시 오버레이를 복원한다. */
@@ -148,8 +148,8 @@ export function computeCompanionChatBounds(
     height: COMPANION_CHAT_DEFAULT_HEIGHT,
   },
 ): CompanionBounds {
-  const maxWidth = Math.max(160, Math.round(workArea.width - COMPANION_CHAT_EDGE_MARGIN * 2));
-  const maxHeight = Math.max(200, Math.round(workArea.height - COMPANION_CHAT_EDGE_MARGIN * 2));
+  const maxWidth = Math.max(1, Math.round(workArea.width - COMPANION_CHAT_EDGE_MARGIN * 2));
+  const maxHeight = Math.max(1, Math.round(workArea.height - COMPANION_CHAT_EDGE_MARGIN * 2));
   const width = Math.min(Math.max(COMPANION_CHAT_MIN_WIDTH, Math.round(size.width)), maxWidth);
   const height = Math.min(Math.max(COMPANION_CHAT_MIN_HEIGHT, Math.round(size.height)), maxHeight);
 
@@ -170,10 +170,17 @@ export function computeCompanionChatBounds(
   const screenAnchorX = workArea.x + anchor.x;
   const screenAnchorY = workArea.y + anchor.y;
 
-  const rightCandidate = Math.round(screenAnchorX + COMPANION_CHAT_ANCHOR_GAP);
-  const leftCandidate = Math.round(screenAnchorX - COMPANION_CHAT_ANCHOR_GAP - width);
-  const preferredX = rightCandidate <= maxX ? rightCandidate : leftCandidate >= minX ? leftCandidate : rightCandidate;
-  const preferredY = Math.round(screenAnchorY - height * 0.65);
+  const rightCandidate = Math.round(screenAnchorX);
+  const leftCandidate = Math.round(screenAnchorX - width);
+  const fitsRight = rightCandidate <= maxX;
+  const fitsLeft = leftCandidate >= minX;
+  // 세로 공간만 넉넉하면 몸 중심에 창의 위/아래 변을 붙인다. 둘 다 좁으면 조작부 노출이 먼저다.
+  const vertical = !fitsRight && !fitsLeft && (screenAnchorY <= maxY || screenAnchorY - height >= minY);
+  const preferRight = fitsRight || (!fitsLeft && screenAnchorX <= workArea.x + workArea.width / 2);
+  const preferredX = vertical ? Math.round(screenAnchorX - width / 2) : preferRight ? rightCandidate : leftCandidate;
+  const preferredY = vertical
+    ? Math.round(screenAnchorY <= maxY ? screenAnchorY : screenAnchorY - height)
+    : Math.round(screenAnchorY - height * 0.65);
 
   return {
     x: Math.min(maxX, Math.max(minX, preferredX)),
@@ -205,7 +212,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   const platform: "darwin" | "win32" | "linux" =
     deps.platform === "darwin" || deps.platform === "win32" ? deps.platform : "linux";
 
-  let enabled = deps.store.load().enabled === true;
+  const prefs = deps.store.load();
+  let enabled = prefs.enabled;
+  // 허용은 영속하지만 진입은 현재 실행에서만 유효하다.
+  let sessionActive = false;
+  let preferredSize = prefs.chatSize ?? { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
+  const savePrefs = (): void => deps.store.save({ enabled, chatSize: preferredSize });
   let locale = deps.initialLocale;
   let theme: "dark" | "light" = deps.initialTheme;
   let homeConnectionId = deps.initialHomeConnectionId;
@@ -288,8 +300,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       });
     }
     if (chatWindow && !chatWindow.isDestroyed() && chatOpen) {
-      const currentSize = chatWindow.getBounds();
-      chatWindow.setBounds(computeCompanionChatBounds(workArea, selectedAnchor, currentSize));
+      const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize);
+      chatWindow.setMinimumSize(Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH), Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT));
+      chatWindow.setBounds(bounds);
     }
     emitDisplayChanged();
   };
@@ -348,7 +361,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const ensureOverlayWindow = (): void => {
-    if (!enabled || quitting || disposed) return;
+    if (!sessionActive || quitting || disposed) return;
     workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
     ensureDisplaySubscription();
 
@@ -371,7 +384,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     overlayWindow = created;
     overlayPassthrough = true;
     // 부트스트랩 경합 방지: loadURL 직전부터 overlayVisible=true를 권위 상태로 세우고
-    // 메인 창 열림 여부와 무관하게 설정 ON이면 즉시 표시한다.
+    // 명시적으로 진입한 세션에서만 표시한다.
     overlayVisible = true;
 
     const bridge = deps.getBridge();
@@ -402,6 +415,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     created.once("closed", () => {
       if (overlayWindow === created) {
+        sessionActive = false;
+        stopDisplaySubscription();
+        closeChatInternal(false);
+        destroyChatWindow();
         overlayWindow = null;
         overlayVisible = false;
         overlayPassthrough = true;
@@ -412,6 +429,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     });
 
     void created.loadURL(DESKTOP_COMPANION_OVERLAY_URL).catch((error: unknown) => {
+      if (overlayWindow === created && sessionActive && !quitting && !disposed) {
+        sessionActive = false;
+        teardownWindowsForDisableOrQuit(true);
+        void Promise.resolve(deps.showMainWindow()).catch(() => undefined);
+      }
       deps.log?.(`companion overlay load failed: ${error instanceof Error ? error.message : String(error)}`);
     });
     created.showInactive();
@@ -441,12 +463,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const ensureAndShowChatWindow = (): void => {
-    if (!enabled || quitting || disposed || !chatOpen || !selectedCommodoreId) return;
+    if (!sessionActive || quitting || disposed || !chatOpen || !selectedCommodoreId) return;
     workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
-    const existingSize = chatWindow && !chatWindow.isDestroyed()
-      ? chatWindow.getBounds()
-      : { width: COMPANION_CHAT_DEFAULT_WIDTH, height: COMPANION_CHAT_DEFAULT_HEIGHT };
-    const bounds = computeCompanionChatBounds(workArea, selectedAnchor, existingSize);
+    const bounds = computeCompanionChatBounds(workArea, selectedAnchor, preferredSize);
 
     if (!chatWindow || chatWindow.isDestroyed()) {
       const created = deps.createChatWindow(bounds);
@@ -463,6 +482,18 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         created.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
       }
       created.setBounds(bounds);
+      // macOS/Windows의 resized는 사용자 크기 조절 종료 이벤트다. 디스플레이 보정값을 선호로 덮어쓰지 않는다.
+      let userResizing = false;
+      created.on("will-resize", () => { userResizing = true; });
+      created.on("resized", () => {
+        if (!userResizing) return;
+        userResizing = false;
+        if (created !== chatWindow || created.isDestroyed() || !chatOpen) return;
+        const { width, height } = created.getBounds();
+        if (width === preferredSize.width && height === preferredSize.height) return;
+        preferredSize = { width, height };
+        savePrefs();
+      });
 
       // 명시적 종료·업데이트 재시작(`quitting || disposed`)이 아니면 창 닫기를 숨김으로 전환해 재선택 지연을 없앤다.
       created.on("close", (rawEvent: unknown) => {
@@ -571,25 +602,37 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     setEnabled(nextEnabled: boolean): CompanionStateSnapshot {
       const normalized = nextEnabled === true;
-      if (enabled === normalized) {
-        if (enabled && !quitting && !disposed) {
-          ensureOverlayWindow();
-        }
-        return currentState();
-      }
+      if (enabled === normalized) return currentState();
       enabled = normalized;
-      deps.store.save({ enabled });
-      if (enabled) {
-        ensureOverlayWindow();
-        emitStateChanged();
-      } else {
+      savePrefs();
+      if (!enabled) {
+        sessionActive = false;
         teardownWindowsForDisableOrQuit(true);
+      } else {
+        emitStateChanged();
       }
       return currentState();
     },
 
+    enter() {
+      if (enabled && !sessionActive && !disposed && !quitting) {
+        sessionActive = true;
+        try {
+          ensureOverlayWindow();
+          deps.hideMainWindow();
+          mainWindowVisible = false;
+        } catch (error) {
+          sessionActive = false;
+          teardownWindowsForDisableOrQuit(true);
+          throw error;
+        }
+        emitStateChanged();
+      }
+      return { ok: true };
+    },
+
     setPointerPassthrough(passthrough: boolean): { readonly ok: true } {
-      if (!enabled || quitting || disposed) {
+      if (!sessionActive || quitting || disposed) {
         applyOverlayPassthrough(true, true);
         return { ok: true };
       }
@@ -598,7 +641,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     },
 
     selectCommodore(input: CompanionSelectCommodoreInput): { readonly ok: true } {
-      if (!enabled || quitting || disposed) {
+      if (!sessionActive || quitting || disposed) {
         return { ok: true };
       }
       // 창 생성/로드 전에 권위 상태를 먼저 갱신해 첫 선택·재선택 부트스트랩 경합을 제거한다.
@@ -624,6 +667,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     setMainWindowVisible(visible: boolean): void {
       const next = visible === true;
+      if (next && sessionActive) {
+        mainWindowVisible = true;
+        sessionActive = false;
+        teardownWindowsForDisableOrQuit(true);
+        return;
+      }
       if (mainWindowVisible === next) return;
       mainWindowVisible = next;
       emitStateChanged();
@@ -670,14 +719,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       deps.getBridge()?.emit("companion.appearanceInvalidated", { kind });
     },
 
-    reconcile(): void {
-      if (quitting || disposed) return;
-      if (enabled) {
-        ensureOverlayWindow();
-        emitStateChanged();
-      }
-    },
-
     prepareForQuit(): void {
       quitting = true;
       teardownWindowsForDisableOrQuit(false);
@@ -686,7 +727,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     recoverFromFailedQuit(): void {
       if (disposed) return;
       quitting = false;
-      if (enabled) {
+      if (sessionActive) {
         ensureOverlayWindow();
         emitStateChanged();
       }
