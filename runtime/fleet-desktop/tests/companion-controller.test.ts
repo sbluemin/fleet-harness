@@ -590,8 +590,30 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(overlays[0]!.win.isDestroyed()).toBe(false);
     expect(chats[0]!.win.isDestroyed()).toBe(false);
 
-    // Shell updater restart path (`prepareToQuit` -> `quitAndInstall`) destroys companion windows and drops main close guard.
+    // While companion is enabled and not quitting, closing the main window hides it and keeps both companion windows alive.
+    const beforeQuitCloseEvent = { preventDefault: vi.fn() };
+    for (const listener of mainCloseListeners) listener(beforeQuitCloseEvent);
+    expect(beforeQuitCloseEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(mainWindow.hide).toHaveBeenCalledTimes(1);
+    expect(overlays[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.win.isDestroyed()).toBe(false);
+    expect(overlays[0]!.win.isVisible()).toBe(true);
+    expect(chats[0]!.win.isVisible()).toBe(true);
+
+    // Shell updater restart path (`prepareToQuit` -> `quitAndInstall`) destroys both companion windows BEFORE entering
+    // `quitAndInstall` and drops the main close guard so Squirrel/NSIS window shutdown is never blocked.
     const updaterListeners = new Map<string, (...args: unknown[]) => void>();
+    const observedAtQuitAndInstall: {
+      overlayDestroyed: boolean;
+      chatDestroyed: boolean;
+      isQuitting: boolean;
+      mainClosePrevented: boolean;
+    } = {
+      overlayDestroyed: false,
+      chatDestroyed: false,
+      isQuitting: false,
+      mainClosePrevented: true,
+    };
     const fakeAutoUpdater = {
       autoDownload: true,
       autoInstallOnAppQuit: true,
@@ -599,7 +621,14 @@ describe("companion controller: default off, overlay visibility, click-through, 
       on: vi.fn((event: string, listener: (...args: unknown[]) => void) => updaterListeners.set(event, listener)),
       checkForUpdates: vi.fn(async () => ({ updateInfo: { version: "2.0.0" } })),
       downloadUpdate: vi.fn(async () => undefined),
-      quitAndInstall: vi.fn(),
+      quitAndInstall: vi.fn(() => {
+        const duringQuitCloseEvent = { preventDefault: vi.fn() };
+        for (const listener of mainCloseListeners) listener(duringQuitCloseEvent);
+        observedAtQuitAndInstall.overlayDestroyed = overlays[0]!.win.isDestroyed();
+        observedAtQuitAndInstall.chatDestroyed = chats[0]!.win.isDestroyed();
+        observedAtQuitAndInstall.isQuitting = lifecycle.isQuitting();
+        observedAtQuitAndInstall.mainClosePrevented = duringQuitCloseEvent.preventDefault.mock.calls.length > 0;
+      }),
     };
     const shellUpdater = createShellUpdater({
       updater: fakeAutoUpdater as never,
@@ -612,12 +641,16 @@ describe("companion controller: default off, overlay visibility, click-through, 
     updaterListeners.get("update-downloaded")?.({ version: "2.0.0" });
     await shellUpdater.restart();
 
+    expect(fakeAutoUpdater.quitAndInstall).toHaveBeenCalledOnce();
+    expect(observedAtQuitAndInstall).toEqual({
+      overlayDestroyed: true,
+      chatDestroyed: true,
+      isQuitting: true,
+      mainClosePrevented: false,
+    });
+    expect(mainWindow.hide).toHaveBeenCalledTimes(1);
     expect(overlays[0]!.win.isDestroyed()).toBe(true);
     expect(chats[0]!.win.isDestroyed()).toBe(true);
-    expect(fakeAutoUpdater.quitAndInstall).toHaveBeenCalledOnce();
-    const mainCloseEvent = { preventDefault: vi.fn() };
-    for (const listener of mainCloseListeners) listener(mainCloseEvent);
-    expect(mainCloseEvent.preventDefault).not.toHaveBeenCalled();
 
     // Console relaunch controller path also invokes prepareToQuit -> relaunch -> quit without stalling.
     const relaunch = vi.fn();
