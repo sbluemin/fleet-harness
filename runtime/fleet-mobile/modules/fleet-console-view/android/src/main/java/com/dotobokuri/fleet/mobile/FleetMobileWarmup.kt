@@ -2,11 +2,20 @@ package com.dotobokuri.fleet.mobile
 
 import android.app.Activity
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.content.res.AssetManager
-import android.os.Build
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewStartUpConfig
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -14,23 +23,30 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-internal interface PrebootGatewayDelegate {
+internal interface PrebootHostDelegate : ConsoleWebViewCallbacks {
   fun onPrebootServersChanged()
   fun onPrebootScanRequested(requestId: String)
   fun onPrebootScanReady(requestId: String)
 }
 
-internal data class PrebootGatewayReplay(
+internal data class PrebootReplaySnapshot(
+  val webView: ConsoleWebView?,
+  val contextWrapper: MutableContextWrapper?,
+  val startScript: ScriptHandler?,
+  val messages: List<AppearanceMessage>,
   val scanRequests: List<String>,
   val scanReadies: List<String>,
+  val pageFinished: Boolean,
+  val dead: Boolean,
 )
 
 /**
- * Single-owned loopback [AppGateway] pre-started on `MainActivity.onCreate` so React Native boot
- * overlaps with local TLS generation, socket bind, cookie install, and initial storage script
- * serialization. Never creates or preloads a `WebView`.
+ * Single-owned loopback [AppGateway] and pre-loading [ConsoleWebView] configured through the
+ * shared [ConsoleWebViewConfig.configure] path on `MainActivity.onCreate`. Buffers bridge, scan,
+ * and lifecycle events until [FleetConsoleView] adopts the session and swaps the context wrapper
+ * on attach, and disposes both WebView (on the main thread) and gateway if unclaimed.
  */
-internal class PrebootGatewaySession(
+internal class PrebootConsoleSession(
   val assets: ConsoleAssets,
   val targetStore: TargetStore,
   val deviceStorage: DeviceStorageStore,
@@ -38,14 +54,105 @@ internal class PrebootGatewaySession(
   val cookieLedger: OriginCookieLedger,
   val connection: RemoteConnection,
   val gateway: AppGateway,
+  val initialStorageVersion: Long,
   val initialStorageScript: String,
-) {
+) : ConsoleWebViewCallbacks {
   private val lock = Any()
-  @Volatile private var delegate: PrebootGatewayDelegate? = null
+  @Volatile private var delegate: PrebootHostDelegate? = null
   private var adopted = false
-  private var disposed = false
+  private var dead = false
+  private var webView: ConsoleWebView? = null
+  private var contextWrapper: MutableContextWrapper? = null
+  private var startScript: ScriptHandler? = null
+  private var pageFinished = false
+  private val bufferedMessages = ArrayList<AppearanceMessage>()
   private val bufferedScanRequests = ArrayList<String>()
   private val bufferedScanReadies = ArrayList<String>()
+
+  override fun isCommittedConsoleView(view: WebView): Boolean {
+    delegate?.let { return it.isCommittedConsoleView(view) }
+    synchronized(lock) { return !dead && view === webView }
+  }
+
+  override fun onConsoleAppearanceMessage(message: AppearanceMessage) {
+    val active = synchronized(lock) {
+      val current = delegate
+      if (current == null && !dead) {
+        bufferedMessages.add(message)
+      }
+      current
+    }
+    active?.onConsoleAppearanceMessage(message)
+  }
+
+  override fun onConsoleFileChooser(
+    webView: WebView?,
+    filePathCallback: ValueCallback<Array<Uri>>?,
+    fileChooserParams: WebChromeClient.FileChooserParams?,
+  ): Boolean {
+    val active = delegate
+    if (active != null) return active.onConsoleFileChooser(webView, filePathCallback, fileChooserParams)
+    filePathCallback?.onReceiveValue(null)
+    return true
+  }
+
+  override fun onConsoleExternalLink(uri: Uri) {
+    delegate?.onConsoleExternalLink(uri)
+  }
+
+  override fun onConsolePageStarted(view: WebView) {
+    delegate?.onConsolePageStarted(view)
+  }
+
+  override fun onConsolePageCommitVisible(view: WebView, url: String?) {
+    delegate?.onConsolePageCommitVisible(view, url)
+  }
+
+  override fun onConsolePageFinished(view: WebView) {
+    val active = synchronized(lock) {
+      val current = delegate
+      if (current == null && !dead) pageFinished = true
+      current
+    }
+    active?.onConsolePageFinished(view)
+  }
+
+  override fun onConsoleRendererGone(view: WebView) {
+    var staleView: ConsoleWebView? = null
+    var staleScript: ScriptHandler? = null
+    var shouldCloseGateway = false
+    val active = synchronized(lock) {
+      val current = delegate
+      if (current == null && !dead) {
+        dead = true
+        staleScript = startScript
+        startScript = null
+        staleView = webView
+        webView = null
+        contextWrapper = null
+        bufferedMessages.clear()
+        bufferedScanRequests.clear()
+        bufferedScanReadies.clear()
+        shouldCloseGateway = true
+      }
+      current
+    }
+    if (shouldCloseGateway) {
+      try {
+        staleScript?.remove()
+      } catch (_: Throwable) {
+      }
+      try {
+        staleView?.destroySafely()
+      } catch (_: Throwable) {
+      }
+      try {
+        gateway.close()
+      } catch (_: Throwable) {
+      }
+    }
+    active?.onConsoleRendererGone(view)
+  }
 
   fun onServersChanged() {
     delegate?.onPrebootServersChanged()
@@ -54,7 +161,7 @@ internal class PrebootGatewaySession(
   fun onScanRequested(requestId: String) {
     val active = synchronized(lock) {
       val current = delegate
-      if (current == null && !disposed) bufferedScanRequests.add(requestId)
+      if (current == null && !dead) bufferedScanRequests.add(requestId)
       current
     }
     active?.onPrebootScanRequested(requestId)
@@ -63,53 +170,159 @@ internal class PrebootGatewaySession(
   fun onScanReady(requestId: String) {
     val active = synchronized(lock) {
       val current = delegate
-      if (current == null && !disposed) bufferedScanReadies.add(requestId)
+      if (current == null && !dead) bufferedScanReadies.add(requestId)
       current
     }
     active?.onPrebootScanReady(requestId)
   }
 
-  fun attach(target: PrebootGatewayDelegate): PrebootGatewayReplay? = synchronized(lock) {
-    if (adopted || disposed) return null
-    adopted = true
-    delegate = target
-    val replay = PrebootGatewayReplay(
-      scanRequests = ArrayList(bufferedScanRequests),
-      scanReadies = ArrayList(bufferedScanReadies),
-    )
-    bufferedScanRequests.clear()
-    bufferedScanReadies.clear()
-    replay
+  fun startPrebootWebViewOnMain(
+    appContext: Context,
+    startScriptSource: String,
+    initialBg: Int,
+    widthPx: Int,
+    heightPx: Int,
+  ) {
+    synchronized(lock) {
+      if (adopted || dead || webView != null) return
+    }
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+
+    val wrapper = MutableContextWrapper(appContext)
+    val view = try {
+      WebView.setWebContentsDebuggingEnabled(false)
+      CookieManager.getInstance().setAcceptCookie(true)
+      ConsoleWebView(wrapper)
+    } catch (_: Throwable) {
+      return
+    }
+    if (!ConsoleWebViewConfig.configure(view, gateway, targetStore, initialBg, this)) {
+      try {
+        view.destroySafely()
+      } catch (_: Throwable) {
+      }
+      return
+    }
+
+    val installedScript = try {
+      WebViewCompat.addDocumentStartJavaScript(
+        view,
+        startScriptSource,
+        setOf(gateway.origin),
+      )
+    } catch (_: Throwable) {
+      try {
+        view.destroySafely()
+      } catch (_: Throwable) {
+      }
+      return
+    }
+
+    if (widthPx > 0 && heightPx > 0) {
+      view.measure(
+        View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY),
+      )
+      view.layout(0, 0, widthPx, heightPx)
+    }
+
+    val shouldLoad = synchronized(lock) {
+      if (adopted || dead) {
+        false
+      } else {
+        webView = view
+        contextWrapper = wrapper
+        startScript = installedScript
+        true
+      }
+    }
+    if (!shouldLoad) {
+      installedScript.remove()
+      try {
+        view.destroySafely()
+      } catch (_: Throwable) {
+      }
+      return
+    }
+    view.loadUrl(gateway.consoleUrl)
   }
 
-  fun disposeIfUnadopted() {
-    val shouldClose = synchronized(lock) {
-      if (adopted || disposed) return
-      disposed = true
+  fun attach(target: PrebootHostDelegate, activityContext: Context): PrebootReplaySnapshot = synchronized(lock) {
+    if (adopted || dead) {
+      return PrebootReplaySnapshot(null, null, null, emptyList(), emptyList(), emptyList(), false, dead = true)
+    }
+    adopted = true
+    delegate = target
+    contextWrapper?.baseContext = activityContext
+    val snapshot = PrebootReplaySnapshot(
+      webView = webView,
+      contextWrapper = contextWrapper,
+      startScript = startScript,
+      messages = ArrayList(bufferedMessages),
+      scanRequests = ArrayList(bufferedScanRequests),
+      scanReadies = ArrayList(bufferedScanReadies),
+      pageFinished = pageFinished,
+      dead = false,
+    )
+    bufferedMessages.clear()
+    bufferedScanRequests.clear()
+    bufferedScanReadies.clear()
+    snapshot
+  }
+
+  fun disposeIfUnadopted(mainHandler: Handler) {
+    val toDestroy: Pair<ConsoleWebView?, ScriptHandler?>? = synchronized(lock) {
+      if (adopted || dead) return
+      dead = true
+      val pair = webView to startScript
+      webView = null
+      contextWrapper = null
+      startScript = null
+      bufferedMessages.clear()
       bufferedScanRequests.clear()
       bufferedScanReadies.clear()
-      true
+      pair
     }
-    if (shouldClose) {
-      try {
-        gateway.close()
-      } catch (_: Throwable) {
+    try {
+      gateway.close()
+    } catch (_: Throwable) {
+    }
+    val view = toDestroy?.first
+    val script = toDestroy?.second
+    if (view != null || script != null) {
+      val cleanup = Runnable {
+        try {
+          script?.remove()
+        } catch (_: Throwable) {
+        }
+        try {
+          view?.destroySafely()
+        } catch (_: Throwable) {
+        }
+      }
+      if (Looper.myLooper() == mainHandler.looper) {
+        cleanup.run()
+      } else {
+        mainHandler.post(cleanup)
       }
     }
   }
 }
 
 /**
- * Overlaps Chromium WebView provider warmup, asset manifest loading, and single-owned loopback
- * [AppGateway] startup with React Native boot on `MainActivity` UI entry (normal launch, deep
- * links, and QR entry). Does not run in `Application.onCreate` and never pre-creates a `WebView`.
+ * Overlaps Chromium WebView provider warmup, asset loading, and Activity-scoped loopback
+ * [AppGateway] + [ConsoleWebView] `/console/` document preboot with React Native boot on
+ * `MainActivity` UI entry (normal launch, deep links, and QR entry).
+ *
+ * Never runs in `Application.onCreate`; unclaimed sessions are bounded by a TTL and disposed on
+ * `MainActivity.onDestroy`.
  */
 internal object FleetMobileWarmup {
   private const val UNCLAIMED_PREBOOT_TTL_MS = 15_000L
 
-  private class PendingGatewayPreboot(
+  private class PendingActivityPreboot(
     val activityId: Int,
-    val future: CompletableFuture<PrebootGatewaySession?>,
+    val future: CompletableFuture<PrebootConsoleSession?>,
     val cancelled: AtomicBoolean,
     val expiry: Runnable,
   )
@@ -117,7 +330,7 @@ internal object FleetMobileWarmup {
   private val providerStarted = AtomicBoolean(false)
   private val activeHostCount = AtomicInteger(0)
   private val assetsFuture = AtomicReference<CompletableFuture<ConsoleAssets?>?>(null)
-  private val pendingPreboot = AtomicReference<PendingGatewayPreboot?>(null)
+  private val pendingPreboot = AtomicReference<PendingActivityPreboot?>(null)
   private val main = Handler(Looper.getMainLooper())
 
   private val executor = Executors.newCachedThreadPool { task ->
@@ -132,6 +345,10 @@ internal object FleetMobileWarmup {
     activeHostCount.updateAndGet { count -> if (count > 0) count - 1 else 0 }
   }
 
+  fun disposeUnadopted(session: PrebootConsoleSession?) {
+    session?.disposeIfUnadopted(main)
+  }
+
   fun onMainActivityCreate(activity: Activity) {
     val appContext = activity.applicationContext ?: activity
     warmupProvider(appContext)
@@ -140,12 +357,28 @@ internal object FleetMobileWarmup {
     val activityId = System.identityHashCode(activity)
     val cancelled = AtomicBoolean(false)
 
+    // Snapshot UI metrics and configuration values without retaining the Activity reference.
+    val dm = activity.resources.displayMetrics
+    val initialWidth = dm.widthPixels
+    val initialHeight = dm.heightPixels
+    val config = activity.resources.configuration
+    val initialSystemDark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val initialFontScale = config.fontScale.toDouble().let { if (it.isFinite() && it > 0.0) it else 1.0 }
+
     val future = CompletableFuture.supplyAsync(
       {
         if (cancelled.get()) return@supplyAsync null
-        val session = startPrebootGateway(appContext, loadedAssets, cancelled)
+        val session = startPrebootSession(
+          appContext = appContext,
+          loadedAssets = loadedAssets,
+          cancelled = cancelled,
+          initialWidth = initialWidth,
+          initialHeight = initialHeight,
+          initialSystemDark = initialSystemDark,
+          initialFontScale = initialFontScale,
+        )
         if (cancelled.get()) {
-          session?.disposeIfUnadopted()
+          session?.disposeIfUnadopted(main)
           return@supplyAsync null
         }
         session
@@ -153,20 +386,20 @@ internal object FleetMobileWarmup {
       executor,
     )
 
-    lateinit var entry: PendingGatewayPreboot
+    lateinit var entry: PendingActivityPreboot
     val expiry = Runnable {
       if (pendingPreboot.compareAndSet(entry, null)) {
         cancelled.set(true)
-        future.thenAccept { session -> session?.disposeIfUnadopted() }
+        future.thenAccept { session -> session?.disposeIfUnadopted(main) }
       }
     }
-    entry = PendingGatewayPreboot(activityId, future, cancelled, expiry)
+    entry = PendingActivityPreboot(activityId, future, cancelled, expiry)
 
     val previous = pendingPreboot.getAndSet(entry)
     if (previous != null) {
       previous.cancelled.set(true)
       main.removeCallbacks(previous.expiry)
-      previous.future.thenAccept { session -> session?.disposeIfUnadopted() }
+      previous.future.thenAccept { session -> session?.disposeIfUnadopted(main) }
     }
     main.postDelayed(expiry, UNCLAIMED_PREBOOT_TTL_MS)
   }
@@ -178,11 +411,11 @@ internal object FleetMobileWarmup {
     if (pendingPreboot.compareAndSet(current, null)) {
       current.cancelled.set(true)
       main.removeCallbacks(current.expiry)
-      current.future.thenAccept { session -> session?.disposeIfUnadopted() }
+      current.future.thenAccept { session -> session?.disposeIfUnadopted(main) }
     }
   }
 
-  fun claimPrebootFuture(): CompletableFuture<PrebootGatewaySession?>? {
+  fun claimPrebootFuture(): CompletableFuture<PrebootConsoleSession?>? {
     val claimed = pendingPreboot.getAndSet(null) ?: return null
     main.removeCallbacks(claimed.expiry)
     return claimed.future
@@ -222,11 +455,15 @@ internal object FleetMobileWarmup {
     )
   }
 
-  private fun startPrebootGateway(
+  private fun startPrebootSession(
     appContext: Context,
     loadedAssets: CompletableFuture<ConsoleAssets?>,
     cancelled: AtomicBoolean,
-  ): PrebootGatewaySession? {
+    initialWidth: Int,
+    initialHeight: Int,
+    initialSystemDark: Boolean,
+    initialFontScale: Double,
+  ): PrebootConsoleSession? {
     if (cancelled.get()) return null
     val assets = try {
       loadedAssets.get()
@@ -248,7 +485,7 @@ internal object FleetMobileWarmup {
     val cookies = FleetCookieStore()
     val cookieLedger = OriginCookieLedger(cookies)
     val connection = RemoteConnection(cookies, cookieLedger)
-    val sessionRef = AtomicReference<PrebootGatewaySession?>(null)
+    val sessionRef = AtomicReference<PrebootConsoleSession?>(null)
 
     val gateway = AppGateway(
       assets = assets,
@@ -257,7 +494,7 @@ internal object FleetMobileWarmup {
       remote = connection,
       cookies = cookies,
       cookieLedger = cookieLedger,
-      deviceNameProvider = ::defaultDeviceName,
+      deviceNameProvider = ConsoleWebViewConfig::defaultDeviceName,
       onServersChanged = { sessionRef.get()?.onServersChanged() },
       onScanRequested = { id -> sessionRef.get()?.onScanRequested(id) },
       onScanReady = { id -> sessionRef.get()?.onScanReady(id) },
@@ -280,8 +517,8 @@ internal object FleetMobileWarmup {
       return null
     }
 
-    val (_, initialStorageScript) = deviceStorage.scriptWithVersion(gateway.origin)
-    val session = PrebootGatewaySession(
+    val (storageVersion, storageScript) = deviceStorage.scriptWithVersion(gateway.origin)
+    val session = PrebootConsoleSession(
       assets = assets,
       targetStore = targetStore,
       deviceStorage = deviceStorage,
@@ -289,16 +526,45 @@ internal object FleetMobileWarmup {
       cookieLedger = cookieLedger,
       connection = connection,
       gateway = gateway,
-      initialStorageScript = initialStorageScript,
+      initialStorageVersion = storageVersion,
+      initialStorageScript = storageScript,
     )
     sessionRef.set(session)
+
+    val appearance = AppearanceStore(appContext).load()
+    val appVersion = try {
+      appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+    } catch (_: Exception) {
+      null
+    }
+    val appearanceScript = AppearanceBridge.script(
+      appearance = appearance,
+      systemDark = initialSystemDark,
+      appVersion = appVersion,
+      insets = AppearanceInsets.ZERO,
+      systemFontScale = initialFontScale,
+    )
+    val serversScript = ServersBridge.script(
+      gateway.origin,
+      ServersBridge.serialize(
+        targets = targetStore.list(),
+        preferredId = targetStore.preferred(),
+        hasPairingCookie = { target -> cookies.readRemote(target.origin, target.port) != null },
+      ),
+    )
+    val initialBg = AppearanceBridge.backgroundColor(appearance.dark(initialSystemDark))
+
+    main.post {
+      if (!cancelled.get()) {
+        session.startPrebootWebViewOnMain(
+          appContext = appContext,
+          startScriptSource = appearanceScript + storageScript + serversScript,
+          initialBg = initialBg,
+          widthPx = initialWidth,
+          heightPx = initialHeight,
+        )
+      }
+    }
     return session
   }
-
-  private fun defaultDeviceName(): String = listOf(Build.MANUFACTURER, Build.MODEL)
-    .filter { it.isNotBlank() }
-    .joinToString(" ")
-    .trim()
-    .take(80)
-    .ifEmpty { "Android device" }
 }
