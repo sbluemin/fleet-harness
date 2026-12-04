@@ -70,7 +70,15 @@
 }
 
 .commodore-dock-button:focus-visible,
-.commodore-dock-trigger:focus-visible { box-shadow: var(--focus-face); }
+.commodore-dock-trigger:focus-visible { outline: none; box-shadow: var(--focus-face); color: var(--text-primary); }
+
+@media (forced-colors: active) {
+  .commodore-dock-button:focus-visible,
+  .commodore-dock-trigger:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
 
 .commodore-dock-rule {
   flex: none;

@@ -196,12 +196,20 @@
 @media (hover: none) {
   .unified-machine-chip::before { content: ""; position: absolute; inset: 0; margin: -3.5px; }
 }
-/* 행의 ⋯ — 머리 위에 겹쳐 뜨고, 가리키거나 초점이 오면 보인다. */
+/* 행의 ⋯ — 머리 위에 겹쳐 뜨고, 가리키거나 초점이 오면 보인다(무테 미니멀). */
 .unified-row-menu-trigger { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px;
-  border: 0; border-radius: 6px; background: none; color: var(--text-tertiary); cursor: pointer; opacity: 0; }
+  border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-tertiary); cursor: pointer; opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-spring), background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft); }
 .unified-row-menu-trigger svg { width: 16px; height: 16px; }
-.unified-row-head:hover .unified-row-menu-trigger, .unified-row-head:focus-within .unified-row-menu-trigger { opacity: 1; }
-.unified-row-menu-trigger:focus-visible { box-shadow: var(--focus-face); outline: none; opacity: 1; }
+.unified-row-head:hover .unified-row-menu-trigger, .unified-row-head:focus-within .unified-row-menu-trigger { opacity: 1; color: var(--text-secondary); }
+.unified-row-menu-trigger:hover { background: var(--wash-selected); color: var(--text-primary); }
+.unified-row-menu-trigger:focus-visible { box-shadow: var(--focus-face); outline: none; opacity: 1; color: var(--text-primary); }
+@media (hover: none) { .unified-row-menu-trigger { opacity: 1; } }
+@media (forced-colors: active) {
+  .unified-machine-chip:focus-visible,
+  .unified-row-menu-trigger:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
+}
+@media (prefers-reduced-motion: reduce) { .unified-row-menu-trigger { transition: none; } }
 /* 닿지 않는 머신의 행은 마지막 목록을 흐리게 유지한다. */
 .side-bar-theater-section.is-unified-dim { opacity: 0.55; }
 /* 좁은 열의 통합 행 — 아바타만 둔다. */
