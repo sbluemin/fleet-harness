@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 
-import { getT, type CommodoreMessageKey } from "../i18n/index.js";
+import { setContextFlyout } from "../../../workspace/client/conversation/context-rail/store.js";
+import { getT } from "../i18n/index.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./map-mode.js";
 
 /**
- * 신경망 글리프 — 머리 줄 전환 단추와 휴대폰 막대 동작이 함께 쓴다.
+ * 신경망 글리프 — 대화 전환 단추와 휴대폰 막대 동작이 함께 쓴다.
  * `size`를 주면 그 크기로 서고(휴대폰 막대 22), 없으면 단추 CSS가 정한다.
  */
 export function CommodoreMapGlyph({ size }: { readonly size?: number } = {}): React.JSX.Element {
@@ -20,13 +21,12 @@ export function CommodoreMapGlyph({ size }: { readonly size?: number } = {}): Re
 }
 
 /**
- * 사령관 대화 머리 줄의 지도 전환 단추 — 알림 종 오른쪽 구분선 뒤에 선다.
- * 같은 단추로 채팅에 돌아간다. 레일 열림 상태는 바꾸지 않는다.
+ * 사령관 대화에서는 우측 카드로, 레일 없는 읽기 전용 기록에서는 머리 줄 단추로 전환한다.
  */
-export function CommodoreMapToggle({ commodoreId, language, className }: {
+export function CommodoreMapToggle({ commodoreId, language, placement }: {
   readonly commodoreId: string;
   readonly language: "en" | "ko";
-  readonly className?: string;
+  readonly placement: "header" | "rail";
 }) {
   const t = getT(language);
   const map = useCommodoreMapMode(commodoreId) === "map";
@@ -40,21 +40,31 @@ export function CommodoreMapToggle({ commodoreId, language, className }: {
     const active = document.activeElement;
     if (active === null || active === document.body) buttonRef.current?.focus();
   }, [map]);
-  const label = t(map ? "commodore.map.toggle.chat" satisfies CommodoreMessageKey : "commodore.map.toggle.map" satisfies CommodoreMessageKey);
+  const rail = placement === "rail";
+  const label = t(map ? "commodore.map.toggle.chat" : "commodore.map.toggle.map");
   return (
     <>
-      <span className="commodore-map-divider" aria-hidden="true" />
+      {!rail && <span className="commodore-map-divider" aria-hidden="true" />}
       <button
         ref={buttonRef}
         type="button"
-        className={`right-rail-ico commodore-map-toggle${map ? " is-active" : ""}${className ? ` ${className}` : ""}`}
+        className={rail ? "context-rail-chip is-extra" : `right-rail-ico commodore-map-toggle${map ? " is-active" : ""}`}
+        data-edge-chip={rail ? "map" : undefined}
         aria-pressed={map}
         aria-label={label}
         title={label}
-        data-tip={label}
-        onClick={() => setCommodoreMapMode(commodoreId, map ? "chat" : "map")}
+        data-tip={rail ? undefined : label}
+        onClick={() => {
+          if (rail) setContextFlyout(null);
+          setCommodoreMapMode(commodoreId, map ? "chat" : "map");
+        }}
       >
-        <CommodoreMapGlyph />
+        {rail ? (
+          <>
+            <span className="context-rail-extra-icon"><CommodoreMapGlyph /></span>
+            <span className="context-rail-extra-val">{t("commodore.edge.network")}</span>
+          </>
+        ) : <CommodoreMapGlyph />}
       </button>
     </>
   );

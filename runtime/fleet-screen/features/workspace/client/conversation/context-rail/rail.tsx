@@ -40,8 +40,8 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
       {children}
       {providers.map((Provider, index) => (
         <Provider key={index} scope={scope}>
-          {(sessions, extras = EMPTY_EXTRAS) => (sessions.length > 0 || extras.length > 0)
-            ? <ContextRail sessions={sessions} extras={extras} slot={slot} hidden={hidden === true} />
+          {(sessions, extras = EMPTY_EXTRAS, pinnedControl) => (sessions.length > 0 || extras.length > 0)
+            ? <ContextRail sessions={sessions} extras={extras} pinnedControl={pinnedControl} slot={slot} hidden={hidden === true} />
             : null}
         </Provider>
       ))}
@@ -49,9 +49,10 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
   );
 }
 
-function ContextRail({ sessions, extras, slot, hidden }: {
+function ContextRail({ sessions, extras, pinnedControl, slot, hidden }: {
   readonly sessions: readonly ContextRailSession[];
   readonly extras: readonly ContextRailExtraItem[];
+  readonly pinnedControl?: React.ReactNode;
   readonly slot: HTMLElement | null;
   readonly hidden: boolean;
 }) {
@@ -69,7 +70,8 @@ function ContextRail({ sessions, extras, slot, hidden }: {
   const focusId = React.useRef<string | null>(null);
   const [bubbleId, setBubbleId] = React.useState<string | null>(null);
   const broughtIntoView = React.useRef<string | null>(null);
-  const showSessions = state.enabled && ordered.length > 0;
+  const pinned = pinnedControl != null;
+  const showSessions = (pinned || state.enabled) && ordered.length > 0;
   const showOverlay = !hidden && (showSessions || extras.length > 0);
   const openSession = showSessions ? ordered.find((session) => session.id === state.flyout) ?? null : null;
   const openExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === state.flyout) ?? null;
@@ -163,7 +165,7 @@ function ContextRail({ sessions, extras, slot, hidden }: {
   }, [placeFloating]);
 
   const toggleLabel = t(state.enabled ? "conversation.rail.hide" : "conversation.rail.show");
-  const toggle = ordered.length > 0 ? (
+  const toggle = !pinned && ordered.length > 0 ? (
     <button
       type="button"
       className="context-rail-toggle"
@@ -209,6 +211,7 @@ function ContextRail({ sessions, extras, slot, hidden }: {
                 />
               </div>
             )) : null}
+            {pinned ? <div className="context-rail-chip-slot">{pinnedControl}</div> : null}
             {extras.map((item) => {
               const key = contextRailExtraFlyoutId(item.id);
               return (

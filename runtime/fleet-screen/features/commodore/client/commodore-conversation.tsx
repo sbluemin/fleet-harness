@@ -466,7 +466,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   const failMap = useCallback((error: unknown) => setMapFailure(actionFailureWord(t, error)), [t]);
   const clearMapFailure = useCallback(() => setMapFailure(null), []);
   return (
-    <div className="objectives-commodore-conversation" data-settings-open={settingsOpen ? "true" : undefined}>
+    <div className="objectives-commodore-conversation" data-map-with-rail={mapMode === "map" && !readOnly ? "" : undefined} data-settings-open={settingsOpen ? "true" : undefined}>
       {/* 맨 위 줄은 가운데 칸의 투명 오버레이다(머리 pill 과 그 옆 기록 비우기 단추가 떠 있다 — descriptor 의 actions) — 대화는 그
           밑으로 흘러 올라간다. */}
       {/* CLI 원인 실패는 「오류 · …」 대신 원인·해결 카드가 받는다. C1 상태 줄과 같은 문구를 쓴다. */}
@@ -645,15 +645,14 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     const params = readParams(ctx.params);
     return params && !params.readOnly ? <CommodoreConversationActions commodoreId={params.commodoreId} language={ctx.language} /> : null;
   },
-  // 머리 줄 알림 종 오른쪽의 지도 전환 — 구분선 + 신경망 단추. 같은 단추로 채팅에 돌아온다.
+  // 목표에서 연 읽기 전용 기록에는 엣지 스택이 없으므로 기존 머리 줄 전환을 유지한다.
   toolbarTail: (ctx) => {
     const params = readParams(ctx.params);
-    return params ? <CommodoreMapToggle commodoreId={params.commodoreId} language={ctx.language} /> : null;
+    return params?.readOnly ? <CommodoreMapToggle commodoreId={params.commodoreId} language={ctx.language} placement="header" /> : null;
   },
-  // 지도 모드에서는 본문 위 우측 부유 엣지 스택(컨텍스트 창·목표·루틴)을 걷는다 — 채팅 복귀 시 그대로 다시 선다.
   hideContextRail: (ctx) => {
     const params = readParams(ctx.params);
-    return params ? readCommodoreMapMode(params.commodoreId) === "map" : false;
+    return params?.readOnly === true && readCommodoreMapMode(params.commodoreId) === "map";
   },
   render: (ctx) => {
     const params = readParams(ctx.params);

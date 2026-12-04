@@ -12,6 +12,7 @@ import type { CommodoreRunStatus } from "@fleet-console/protocol/features/commod
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
+import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodore, useCommodoreName } from "./commodore-state.js";
@@ -99,7 +100,7 @@ function CommodoreEdgeCompletedGoals({ commodoreId, goals, hasActiveAbove, t, cl
 }
 
 /**
- * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 목표·루틴 미니 칩을 세로로 적층한다.
+ * 사령관 대화의 우측 부유 엣지 스택 제공자. 컨텍스트 창 링 칩 아래에 신경망·목표·루틴 미니 칩을 세로로 적층한다.
  * 사령관의 75% 요약·이어 가기 같은 내부 정책은 호스트가 그대로 쥐고 있고, 여기는 보이는 방식만 통일한다.
  * 사령관 기록을 읽기 전용으로 보는 목표 화면에서는 그리지 않는다.
  */
@@ -243,7 +244,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     focus: true,
     avatar: <CommodoreAvatar commodoreId={commodoreId} state={railMongleState(view)} size={26} label="" decorative />,
     ...(footnote ? { footnote } : {}),
-  }], extras)}</>;
+  }], extras, <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />)}</>;
 };
 
 /**
