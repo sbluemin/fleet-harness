@@ -15,7 +15,10 @@ import {
   type BoundTestStorage,
 } from "../../../core/client/src/runtime/fake-slots.js";
 import { createScreenStorage, serverStorageKey } from "../../../core/client/src/runtime/screen-storage.js";
-import { createServerStore, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { createServerStore, createServerStoreRegistry, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { ScreenRuntimeProvider } from "../../../core/client/src/runtime/screen-context.js";
+import { createLayoutPolicyStore } from "../../../core/client/src/runtime/layout-policy.js";
+import { UpdateNoticeBubble } from "../../../core/client/src/chrome/components/update-notice-bubble.js";
 import { UpdateCurtain } from "./update-curtain.js";
 import {
   getServerUpdateStore,
@@ -145,6 +148,37 @@ describe("per-server update progress retain() and UpdateSlot reload boundary (B1
     getServerUpdateStore(webServer).beginUpdateWatch("99.0.0-drift");
     await vi.advanceTimersByTimeAsync(0);
     expect(reloadSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the owner's runtime confirmation instead of self-updating a managed WSL Console", async () => {
+    const storage = bindTestStorage();
+    cleanups.push(storage.unbind);
+    const selfApply = vi.fn(() => Response.json({ status: "delegated" }, { status: 202 }));
+    const wsl = createFakeServerConnection({ id: "ubuntu", kind: "remote", status: "open", onRequest: selfApply });
+    const fake = createFakeScreenSlots({ connections: [wsl], withManaged: true, withUpdates: true });
+    const managed = fake.managed!;
+    managed.targets.set([wsl.id]);
+    const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage.storage });
+    const layout = createLayoutPolicyStore(fake.slots.shell.layout, null);
+    cleanups.push(() => servers.disposeAll(), () => layout.dispose(), bindActiveServerForTest(servers.get(wsl.id)!));
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => root!.render(<ScreenRuntimeProvider value={{ slots: fake.slots, servers, layout, storage: storage.storage }}>
+      <UpdateNoticeBubble kind="console" latestVersion="1.326.2" shellUpdate={{ stage: "idle", version: null, percent: null, failure: null }}
+        consoleFolds={false} hasShell onHomeConsole={false} onDismiss={() => {}} onEscape={() => {}} />
+    </ScreenRuntimeProvider>));
+    const button = container.querySelector<HTMLButtonElement>(".command-band-update-bubble-action")!;
+    await act(async () => button.click());
+    expect(selfApply).not.toHaveBeenCalled();
+    expect(managed.openDetailsCalls).toEqual([wsl.id]);
+    expect(getServerUpdateStore(servers.get(wsl.id)!).getSnapshot().watching).toBe(false);
+
+    // The same connection without management stays on its server's ordinary update path.
+    act(() => managed.targets.set([]));
+    await act(async () => button.click());
+    expect(selfApply.mock.calls[0]).toEqual(["/api/v1/updates/apply", expect.objectContaining({ method: "POST" })]);
+    expect(managed.openDetailsCalls).toEqual([wsl.id]);
   });
 
   it("renders real UpdateCurtain from retained per-server state and acknowledges failures on click", () => {
