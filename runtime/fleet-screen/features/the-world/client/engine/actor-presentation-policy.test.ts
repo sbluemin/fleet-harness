@@ -20,7 +20,7 @@ import {
 import { createChoreographyDirector } from "./choreography-director.js";
 
 function makeWorldActorSpec(overrides: Partial<WorldActorSpec> = {}): WorldActorSpec {
-  return {
+  const spec: WorldActorSpec & { readonly hat: null } = {
     id: overrides.id ?? "commodore:cmd-1",
     role: overrides.role ?? "commodore",
     name: overrides.name ?? "보리",
@@ -32,6 +32,7 @@ function makeWorldActorSpec(overrides: Partial<WorldActorSpec> = {}): WorldActor
     shape: overrides.shape ?? "egg",
     tone: overrides.tone ?? "crimson",
     quaker: overrides.quaker === undefined ? "bori" : overrides.quaker,
+    hat: null,
     state: overrides.state ?? "idle",
     activity: overrides.activity === undefined ? null : overrides.activity,
     workStep: overrides.workStep === undefined ? null : overrides.workStep,
@@ -39,6 +40,7 @@ function makeWorldActorSpec(overrides: Partial<WorldActorSpec> = {}): WorldActor
     commodoreId: overrides.commodoreId ?? "cmd-1",
     summaryLines: overrides.summaryLines ?? [],
   };
+  return spec;
 }
 
 describe("actor-presentation-policy", () => {
