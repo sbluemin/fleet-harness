@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AVATARS_API_PATH,
   commodoreAvatarKey,
+  DEFAULT_AVATAR_FUZZ,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   COMMODORE_ROUTES,
@@ -14,10 +15,18 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 import {
+  ACTOR_CONVERSING_BLUSH,
+  resolveActorEmotePreset,
+  resolveActorPresentation,
+  resolveActorStateTransitionReaction,
+} from "../../the-world/client/engine/actor-presentation-policy.js";
+import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-identity.js";
+import {
   createCompanion3dRuntime,
   createCompanionCommodoreSource,
   createCompanionRoamSimulation,
   getCompanionT,
+  type CompanionActorPoseState,
   type CompanionActorProjection,
   type CompanionActorSelection,
   type CompanionActorSpec,
@@ -29,17 +38,21 @@ import {
 function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionActorSpec {
   const commodoreId = overrides.commodoreId ?? "cmd-alpha";
   return {
-    id: `commodore:${commodoreId}`,
-    connectionId: "home-conn",
+    id: overrides.id ?? `commodore:${commodoreId}`,
+    role: overrides.role ?? "commodore",
+    connectionId: overrides.connectionId ?? "home-conn",
     commodoreId,
     name: overrides.name ?? "보리",
     baseId: overrides.baseId ?? 17,
     shape: overrides.shape ?? "egg",
     tone: overrides.tone ?? "crimson",
     quaker: overrides.quaker === undefined ? "bori" : overrides.quaker,
+    hat: overrides.hat === undefined ? null : overrides.hat,
     state: overrides.state ?? "idle",
-    activity: overrides.activity ?? null,
+    activity: overrides.activity === undefined ? null : overrides.activity,
+    workStep: overrides.workStep === undefined ? null : overrides.workStep,
     needsAttention: overrides.needsAttention ?? false,
+    askCount: overrides.askCount ?? 0,
   };
 }
 
@@ -118,14 +131,20 @@ function createFakeClock() {
 function createMockRendererAdapter(): {
   readonly adapter: CompanionSceneRendererAdapter;
   readonly renderCalls: number[];
+  readonly renderedFuzzes: number[];
+  readonly renderedPoses: Array<readonly CompanionActorPoseState[]>;
   readonly disposeSpy: ReturnType<typeof vi.fn>;
 } {
   const renderCalls: number[] = [];
+  const renderedFuzzes: number[] = [];
+  const renderedPoses: Array<readonly CompanionActorPoseState[]> = [];
   const disposeSpy = vi.fn();
   const adapter: CompanionSceneRendererAdapter = {
     resize: vi.fn(),
-    render(poses) {
+    render(poses, context) {
       renderCalls.push(poses.length);
+      renderedFuzzes.push(context.fuzz);
+      renderedPoses.push(poses);
       const projections = new Map<string, CompanionActorProjection>();
       for (const pose of poses) {
         projections.set(pose.spec.commodoreId, {
@@ -147,7 +166,7 @@ function createMockRendererAdapter(): {
     },
     dispose: disposeSpy,
   };
-  return { adapter, renderCalls, disposeSpy };
+  return { adapter, renderCalls, renderedFuzzes, renderedPoses, disposeSpy };
 }
 
 describe("desktop companion 3D actors", () => {
@@ -454,7 +473,6 @@ describe("desktop companion 3D actors", () => {
         restMinMs: 5_000,
         restMaxMs: 5_000,
         settleDurationSec: 0.12,
-        reactionDurationSec: 0.16,
         random: deterministicRandom,
       },
       createRendererAdapter: () => adapter,
@@ -547,5 +565,202 @@ describe("desktop companion 3D actors", () => {
 
     runtime.dispose();
     expect(disposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("delegates poses, reactions, conversing override, and hop lift directly to shared actor presentation policy", () => {
+    const sim = createCompanionRoamSimulation(
+      { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
+      { settleDurationSec: 0.15 },
+    );
+
+    const baseSpec = makeActorSpec({ commodoreId: "cmd-policy", name: "보리", state: "idle" });
+    sim.syncActors([baseSpec]);
+
+    const expectPoseMatchesPolicy = (
+      pose: CompanionActorPoseState,
+      expected: ReturnType<typeof resolveActorPresentation>,
+    ): void => {
+      expect({
+        worldAnim: pose.worldAnim,
+        expression: pose.expression,
+        blush: pose.blush,
+        animPhase: pose.animPhase,
+        working: pose.working,
+        attentionBeckon: pose.attentionBeckon,
+      }).toEqual(expected);
+    };
+
+    // 1. 유휴 상태는 공용 정책과 정확히 일치하며 리프트/점프 속도가 0이다.
+    const idlePose = sim.getActorPoses()[0]!;
+    expectPoseMatchesPolicy(idlePose, resolveActorPresentation({ state: "idle", activity: null, workStep: null, needsAttention: false }));
+    expect(idlePose.liftY).toBe(0);
+    expect(idlePose.jumpVel).toBe(0);
+    expect(sim.needsAnimationFrame()).toBe(false);
+
+    // 2. workStep(edit) 변경 시 작업 포즈와 pose-refresh 타이머가 공용 정책으로 반영되고 만료 후 정지한다.
+    const workSpec = makeActorSpec({
+      commodoreId: "cmd-policy",
+      state: "running",
+      activity: "run",
+      workStep: "edit",
+    });
+    expect(sim.syncActors([workSpec])).toBe(true);
+    expectPoseMatchesPolicy(
+      sim.getActorPoses()[0]!,
+      resolveActorPresentation({ state: "running", activity: "run", workStep: "edit", needsAttention: false }),
+    );
+    expect(sim.needsAnimationFrame()).toBe(true);
+    for (let i = 0; i < 10; i += 1) sim.step(0.05);
+    expect(sim.needsAnimationFrame()).toBe(false);
+
+    // 3. needsAttention 진입 시 surprised + hopBoost 리액션 후 attentionBeckon(wave/surprised)으로 안착한다.
+    const attentionSpec = makeActorSpec({
+      commodoreId: "cmd-policy",
+      state: "decision",
+      activity: null,
+      workStep: null,
+      needsAttention: true,
+      askCount: 1,
+    });
+    const attentionReaction = resolveActorStateTransitionReaction(workSpec, attentionSpec);
+    expect(attentionReaction?.kind).toBe("surprised");
+    expect(sim.syncActors([attentionSpec])).toBe(true);
+    sim.step(0.05);
+    const surprisedPose = sim.getActorPoses()[0]!;
+    expectPoseMatchesPolicy(
+      surprisedPose,
+      resolveActorPresentation({
+        state: "decision",
+        activity: null,
+        workStep: null,
+        needsAttention: true,
+        surprised: true,
+        inAttentionRange: true,
+      }),
+    );
+    expect(surprisedPose.liftY).toBeGreaterThan(0);
+    expect(surprisedPose.jumpVel).not.toBe(0);
+
+    for (let i = 0; i < 20; i += 1) sim.step(0.05);
+    const beckonPose = sim.getActorPoses()[0]!;
+    expectPoseMatchesPolicy(
+      beckonPose,
+      resolveActorPresentation({
+        state: "decision",
+        activity: null,
+        workStep: null,
+        needsAttention: true,
+        inAttentionRange: true,
+      }),
+    );
+    expect(beckonPose.liftY).toBe(0);
+    expect(beckonPose.jumpVel).toBe(0);
+    expect(sim.needsAnimationFrame()).toBe(false);
+
+    // 4. done 전이는 공용 cheer 이모트 + hopBoost를 재생한 뒤 0으로 완전 종료한다.
+    const doneSpec = makeActorSpec({ commodoreId: "cmd-policy", state: "done" });
+    expect(sim.syncActors([doneSpec])).toBe(true);
+    sim.step(0.05);
+    expect(sim.getActorPoses()[0]?.worldAnim).toBe("cheer");
+    expect(sim.getActorPoses()[0]?.liftY).toBeGreaterThan(0);
+    for (let i = 0; i < 30; i += 1) sim.step(0.05);
+    expect(sim.getActorPoses()[0]?.liftY).toBe(0);
+    expect(sim.getActorPoses()[0]?.jumpVel).toBe(0);
+    expect(sim.needsAnimationFrame()).toBe(false);
+
+    // 5. 선택(대화 열림) 시 공용 greet 프리셋(wave + hopBoost) 후 conversing(talk/happy/blush)으로 안착한다.
+    const greet = resolveActorEmotePreset("greet");
+    expect(sim.setSelectedCommodore("cmd-policy")).toBe(true);
+    sim.step(0.05);
+    const greetingPose = sim.getActorPoses()[0]!;
+    expect(greetingPose.worldAnim).toBe(greet.kind);
+    expect(greetingPose.expression).toBe("happy");
+    expect(greetingPose.liftY).toBeGreaterThan(0);
+    for (let i = 0; i < 45; i += 1) sim.step(0.05);
+    const conversingPose = sim.getActorPoses()[0]!;
+    expectPoseMatchesPolicy(
+      conversingPose,
+      resolveActorPresentation({
+        state: "done",
+        activity: null,
+        workStep: null,
+        needsAttention: false,
+        focused: true,
+        conversing: true,
+        inAttentionRange: true,
+      }),
+    );
+    expect(conversingPose.worldAnim).toBe("talk");
+    expect(conversingPose.blush).toBe(ACTOR_CONVERSING_BLUSH);
+    expect(conversingPose.liftY).toBe(0);
+    expect(conversingPose.jumpVel).toBe(0);
+    expect(sim.needsAnimationFrame()).toBe(false);
+
+    // 6. 선택 해제 시 비대화 포즈로 복귀하고 모자 변경(null vs "none" vs "crown")을 구분해 감지한다.
+    expect(sim.setSelectedCommodore(null)).toBe(true);
+    for (let i = 0; i < 10; i += 1) sim.step(0.05);
+    expect(sim.getActorPoses()[0]?.worldAnim).toBe("idle");
+    expect(sim.needsAnimationFrame()).toBe(false);
+    expect(sim.syncActors([makeActorSpec({ commodoreId: "cmd-policy", state: "done", hat: "none" })])).toBe(true);
+    expect(sim.syncActors([makeActorSpec({ commodoreId: "cmd-policy", state: "done", hat: "crown" })])).toBe(true);
+  });
+
+  it("propagates live fuzz, hat distinctions, and shared rig signature invariance through the 3D runtime", () => {
+    const clock = createFakeClock();
+    const { adapter, renderedFuzzes, renderedPoses } = createMockRendererAdapter();
+
+    const specNullHat = makeActorSpec({ commodoreId: "cmd-fuzz", hat: null });
+    const specNoneHat = makeActorSpec({ commodoreId: "cmd-fuzz", hat: "none" });
+    const specCrownHat = makeActorSpec({ commodoreId: "cmd-fuzz", hat: "crown" });
+
+    // 모자 변경(null / "none" / "crown")은 공용 리그 재생성 시그니처를 바꾸지 않는다.
+    expect(buildWorldActorRigSignature(specNullHat)).toBe(buildWorldActorRigSignature(specNoneHat));
+    expect(buildWorldActorRigSignature(specNoneHat)).toBe(buildWorldActorRigSignature(specCrownHat));
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1 },
+      visible: true,
+      initialRoamDelayMs: 10_000,
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+    });
+
+    runtime.syncActors([specNullHat]);
+    clock.flushRaf(16);
+    expect(renderedFuzzes).toEqual([DEFAULT_AVATAR_FUZZ]);
+    expect(renderedPoses.at(-1)?.[0]?.spec.hat).toBeNull();
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+
+    // 전역 avatarFuzz 변경 시 정확히 1프레임만 다시 그리고 rAF는 즉시 중단한다.
+    runtime.setFuzz(0.6);
+    expect(runtime.getPerfStats().rafActive).toBe(true);
+    clock.flushRaf(16);
+    expect(renderedFuzzes).toEqual([DEFAULT_AVATAR_FUZZ, 0.6]);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(runtime.getPerfStats().renderState).toBe("idle-stopped");
+
+    // 동일 fuzz 재설정 시 중복 렌더를 예약하지 않는다.
+    runtime.setFuzz(0.6);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(clock.flushRaf(16)).toBe(0);
+
+    // hat: null -> "none" -> "crown" 전이를 구분해 1프레임씩 반영하고 유휴 rAF를 멈춘다.
+    runtime.syncActors([specNoneHat]);
+    clock.flushRaf(16);
+    expect(renderedPoses.at(-1)?.[0]?.spec.hat).toBe("none");
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+
+    runtime.syncActors([specCrownHat]);
+    clock.flushRaf(16);
+    expect(renderedPoses.at(-1)?.[0]?.spec.hat).toBe("crown");
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+
+    runtime.dispose();
   });
 });

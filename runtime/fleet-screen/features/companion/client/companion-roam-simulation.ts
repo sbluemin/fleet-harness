@@ -1,4 +1,17 @@
-import type { WorldAnimMode, WorldExpression } from "../../the-world/client/engine/mongle-actor-rig.js";
+import {
+  advanceActorHopBoost,
+  advanceActorReactionTimers,
+  computeActorLift,
+  createActorReactionTimers,
+  hasActiveActorReactionTimers,
+  resolveActorEmotePreset,
+  resolveActorPresentation,
+  resolveActorStateTransitionReaction,
+  triggerActorEmoteTimers,
+  WORLD_ACTOR_SPRINT_SPEED,
+  type ActorPresentation,
+  type ActorReactionTimers,
+} from "../../the-world/client/engine/actor-presentation-policy.js";
 import type {
   CompanionActorPoseState,
   CompanionActorSelection,
@@ -23,8 +36,6 @@ export interface CompanionRoamConfig {
   readonly restMinMs?: number | undefined;
   /** 정지 휴식 구간 최대 시간(ms). */
   readonly restMaxMs?: number | undefined;
-  /** 상태 변화·선택 시 짧은 반응 애니메이션 지속 시간(s). */
-  readonly reactionDurationSec?: number | undefined;
   /** 도착 후 정면 정렬 전환 지속 시간(s). */
   readonly settleDurationSec?: number | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
@@ -42,21 +53,21 @@ interface InternalActorState {
   moving: boolean;
   moveSpeed: number;
   liftY: number;
-  walkPhase: number;
-  transitionTimer: number;
-  reactionKind: "wave" | "cheer" | "state" | null;
-  reactionElapsed: number;
+  jumpVel: number;
+  hopBoost: number;
+  phaseSec: number;
+  phaseOffset: number;
+  settleTimer: number;
+  reactionTimers: ActorReactionTimers;
   hitX: number;
   hitY: number;
   hitRadius: number;
-  worldAnim: WorldAnimMode;
-  expression: WorldExpression;
+  presentation: ActorPresentation;
 }
 
 const DEFAULT_WALK_SPEED = 84;
 const DEFAULT_REST_MIN_MS = 5_200;
 const DEFAULT_REST_MAX_MS = 7_600;
-const DEFAULT_REACTION_DURATION_SEC = 0.72;
 const DEFAULT_SETTLE_DURATION_SEC = 0.32;
 const ARRIVAL_EPSILON_PX = 3.0;
 const YAW_EPSILON_RAD = 0.02;
@@ -120,25 +131,6 @@ export function computeSafeRoamBounds(width: number, height: number): SafeRoamBo
   };
 }
 
-function resolveIdleAnimForSpec(spec: CompanionActorSpec): { readonly anim: WorldAnimMode; readonly expr: WorldExpression } {
-  if (spec.state === "running") {
-    switch (spec.activity) {
-      case "edit": return { anim: "work-edit", expr: "focused" };
-      case "read": return { anim: "work-read", expr: "focused" };
-      case "think": return { anim: "work-think", expr: "focused" };
-      case "run": return { anim: "work-run", expr: "focused" };
-      default: return { anim: "idle", expr: "focused" };
-    }
-  }
-  if (spec.needsAttention || spec.state === "decision" || spec.state === "awaiting") {
-    return { anim: "idle", expr: "surprised" };
-  }
-  if (spec.state === "done") {
-    return { anim: "idle", expr: "happy" };
-  }
-  return { anim: "idle", expr: "normal" };
-}
-
 export interface CompanionRoamSimulation {
   readonly workArea: CompanionWorkArea;
   setWorkArea(area: CompanionWorkArea): boolean;
@@ -175,7 +167,6 @@ export function createCompanionRoamSimulation(
   const walkSpeed = Math.max(20, config.walkSpeedPxPerSec ?? DEFAULT_WALK_SPEED);
   const restMinMs = Math.max(400, config.restMinMs ?? DEFAULT_REST_MIN_MS);
   const restMaxMs = Math.max(restMinMs, config.restMaxMs ?? DEFAULT_REST_MAX_MS);
-  const reactionDur = Math.max(0.15, config.reactionDurationSec ?? DEFAULT_REACTION_DURATION_SEC);
   const settleDur = Math.max(0.1, config.settleDurationSec ?? DEFAULT_SETTLE_DURATION_SEC);
   const rand = config.random ?? Math.random;
 
@@ -269,12 +260,57 @@ export function createCompanionRoamSimulation(
     };
   };
 
+  const evaluatePresentation = (
+    spec: CompanionActorSpec,
+    moving: boolean,
+    moveSpeed: number,
+    reactionTimers: Readonly<ActorReactionTimers>,
+  ): ActorPresentation => {
+    const focused = spec.commodoreId === selectedCommodoreId;
+    return resolveActorPresentation({
+      state: spec.state,
+      activity: spec.activity,
+      workStep: spec.workStep,
+      needsAttention: spec.needsAttention,
+      focused,
+      conversing: focused,
+      moving,
+      sprinting: moving && moveSpeed > WORLD_ACTOR_SPRINT_SPEED,
+      emoteKind: reactionTimers.emoteKind,
+      emoteRemainingSec: reactionTimers.emoteTimer,
+      emoteElapsedSec: reactionTimers.emoteElapsed,
+      surprised: reactionTimers.surprisedTimer > 0,
+      inAttentionRange: true,
+    });
+  };
+
+  const syncPresentation = (actor: InternalActorState): void => {
+    actor.presentation = evaluatePresentation(
+      actor.spec,
+      actor.moving,
+      actor.moveSpeed,
+      actor.reactionTimers,
+    );
+  };
+
+  const syncLift = (actor: InternalActorState): void => {
+    const lift = computeActorLift({
+      moving: actor.moving,
+      hopBoost: actor.hopBoost,
+      phaseSec: actor.phaseSec,
+      phaseOffset: actor.phaseOffset,
+    });
+    actor.liftY = lift.totalLift;
+    actor.jumpVel = lift.jumpVel;
+  };
+
   const toPoseState = (actor: InternalActorState): CompanionActorPoseState => {
     const anchor: CompanionAnchorPoint = {
       x: clamp(Math.round(actor.hitX), 0, workArea.width),
       y: clamp(Math.round(actor.hitY), 0, workArea.height),
     };
     return {
+      ...actor.presentation,
       spec: actor.spec,
       x: actor.x,
       y: actor.y,
@@ -287,21 +323,11 @@ export function createCompanionRoamSimulation(
       moving: actor.moving,
       moveSpeed: actor.moveSpeed,
       liftY: actor.liftY,
-      worldAnim: actor.worldAnim,
-      expression: actor.expression,
-      animPhase: actor.moving ? actor.walkPhase : actor.reactionElapsed,
+      jumpVel: actor.jumpVel,
       isSelected: actor.spec.commodoreId === selectedCommodoreId,
       isHovered: actor.spec.commodoreId === hoveredCommodoreId,
       anchor,
     };
-  };
-
-  const syncIdlePose = (actor: InternalActorState): void => {
-    const idle = resolveIdleAnimForSpec(actor.spec);
-    actor.worldAnim = idle.anim;
-    actor.expression = actor.spec.commodoreId === selectedCommodoreId ? "happy" : idle.expr;
-    actor.liftY = 0;
-    actor.moveSpeed = 0;
   };
 
   return {
@@ -356,7 +382,7 @@ export function createCompanionRoamSimulation(
         const existing = actors.get(spec.commodoreId);
         if (!existing) {
           const spawn = computeSpawnPosition(spec.commodoreId, i, specs.length);
-          const idle = resolveIdleAnimForSpec(spec);
+          const reactionTimers = createActorReactionTimers();
           const created: InternalActorState = {
             spec,
             x: spawn.x,
@@ -368,15 +394,16 @@ export function createCompanionRoamSimulation(
             moving: false,
             moveSpeed: 0,
             liftY: 0,
-            walkPhase: (hashSeed(spec.commodoreId) % 100) * 0.05,
-            transitionTimer: 0,
-            reactionKind: null,
-            reactionElapsed: 0,
+            jumpVel: 0,
+            hopBoost: 0,
+            phaseSec: 0,
+            phaseOffset: (hashSeed(spec.commodoreId) % 100) * 0.05,
+            settleTimer: 0,
+            reactionTimers,
             hitX: spawn.x,
             hitY: spawn.y,
             hitRadius: bounds.hitRadiusPx,
-            worldAnim: idle.anim,
-            expression: idle.expr,
+            presentation: evaluatePresentation(spec, false, 0, reactionTimers),
           };
           updateHitBox(created);
           actors.set(spec.commodoreId, created);
@@ -385,28 +412,39 @@ export function createCompanionRoamSimulation(
           const prev = existing.spec;
           const visualChanged =
             prev.name !== spec.name
+            || prev.role !== spec.role
             || prev.baseId !== spec.baseId
             || prev.shape !== spec.shape
             || prev.tone !== spec.tone
             || prev.quaker !== spec.quaker
+            || prev.hat !== spec.hat
             || prev.state !== spec.state
             || prev.activity !== spec.activity
+            || prev.workStep !== spec.workStep
+            || prev.askCount !== spec.askCount
             || prev.needsAttention !== spec.needsAttention
             || prev.connectionId !== spec.connectionId;
           if (visualChanged) {
-            const stateTransitioned =
-              prev.state !== spec.state
-              || prev.activity !== spec.activity
-              || prev.needsAttention !== spec.needsAttention;
+            const transitionReaction = resolveActorStateTransitionReaction(prev, spec);
             existing.spec = spec;
-            if (stateTransitioned) {
-              existing.transitionTimer = Math.max(existing.transitionTimer, reactionDur);
-              existing.reactionKind = spec.state === "done" ? "cheer" : "state";
-              existing.reactionElapsed = 0;
-              if (!existing.moving) {
-                syncIdlePose(existing);
+            if (transitionReaction) {
+              if (transitionReaction.hopBoost > 0 && !existing.moving && existing.hopBoost <= 0) {
+                existing.phaseSec = 0;
               }
+              existing.hopBoost = Math.max(existing.hopBoost, transitionReaction.hopBoost);
+              if (transitionReaction.kind === "emote") {
+                triggerActorEmoteTimers(existing.reactionTimers, transitionReaction.emote, transitionReaction.durationSec);
+              } else if (transitionReaction.kind === "surprised") {
+                existing.reactionTimers.surprisedTimer = Math.max(
+                  existing.reactionTimers.surprisedTimer,
+                  transitionReaction.durationSec,
+                );
+              } else {
+                existing.settleTimer = Math.max(existing.settleTimer, transitionReaction.durationSec);
+              }
+              syncLift(existing);
             }
+            syncPresentation(existing);
             changed = true;
           }
         }
@@ -440,28 +478,34 @@ export function createCompanionRoamSimulation(
 
       if (prevId) {
         const prevActor = actors.get(prevId);
-        if (prevActor && !prevActor.moving) {
-          prevActor.reactionKind = null;
-          prevActor.transitionTimer = Math.max(prevActor.transitionTimer, settleDur);
-          syncIdlePose(prevActor);
+        if (prevActor) {
+          if (!prevActor.moving) {
+            prevActor.reactionTimers = createActorReactionTimers();
+            prevActor.hopBoost = 0;
+            syncLift(prevActor);
+            prevActor.settleTimer = Math.max(prevActor.settleTimer, settleDur);
+          }
+          syncPresentation(prevActor);
         }
       }
 
       if (normalized) {
         const actor = actors.get(normalized);
         if (actor) {
-          // 선택된 사령관은 즉시 걸음을 멈추고 사용자를 향해 반갑게 인사한다.
+          // 선택된 사령관은 즉시 걸음을 멈추고 공용 인사 이모트 프리셋(`greet`)을 재생한다.
           actor.moving = false;
           actor.moveSpeed = 0;
           actor.targetX = actor.x;
           actor.targetY = actor.y;
           actor.targetYaw = 0;
-          actor.reactionKind = "wave";
-          actor.reactionElapsed = 0;
-          actor.transitionTimer = reactionDur;
-          actor.worldAnim = "wave";
-          actor.expression = "happy";
-          actor.liftY = 0;
+          const preset = resolveActorEmotePreset("greet");
+          if (actor.hopBoost <= 0) {
+            actor.phaseSec = 0;
+          }
+          actor.hopBoost = Math.max(actor.hopBoost, preset.hopBoost);
+          triggerActorEmoteTimers(actor.reactionTimers, preset.kind, preset.durationSec);
+          syncLift(actor);
+          syncPresentation(actor);
         }
       }
       return true;
@@ -497,11 +541,11 @@ export function createCompanionRoamSimulation(
         actor.targetX = target.x;
         actor.targetY = target.y;
         actor.moving = true;
-        actor.reactionKind = null;
-        actor.reactionElapsed = 0;
-        actor.transitionTimer = 0;
-        actor.worldAnim = "walk";
-        actor.expression = actor.spec.state === "running" ? "focused" : "normal";
+        actor.settleTimer = 0;
+        actor.reactionTimers = createActorReactionTimers();
+        actor.hopBoost = 0;
+        syncLift(actor);
+        syncPresentation(actor);
         startedAny = true;
       }
       return startedAny;
@@ -510,18 +554,27 @@ export function createCompanionRoamSimulation(
     stopAllMovement() {
       let changed = false;
       for (const actor of actors.values()) {
-        if (actor.moving || actor.transitionTimer > 0 || actor.liftY !== 0) {
+        if (
+          actor.moving
+          || actor.settleTimer > 0
+          || actor.hopBoost > 0
+          || hasActiveActorReactionTimers(actor.reactionTimers)
+          || actor.liftY !== 0
+          || actor.jumpVel !== 0
+          || Math.abs(normalizeAngle(actor.yaw)) > YAW_EPSILON_RAD
+        ) {
           actor.moving = false;
           actor.moveSpeed = 0;
           actor.targetX = actor.x;
           actor.targetY = actor.y;
           actor.targetYaw = 0;
           actor.yaw = 0;
+          actor.hopBoost = 0;
           actor.liftY = 0;
-          actor.transitionTimer = 0;
-          actor.reactionKind = null;
-          actor.reactionElapsed = 0;
-          syncIdlePose(actor);
+          actor.jumpVel = 0;
+          actor.settleTimer = 0;
+          actor.reactionTimers = createActorReactionTimers();
+          syncPresentation(actor);
           changed = true;
         }
       }
@@ -537,9 +590,12 @@ export function createCompanionRoamSimulation(
         .map((id) => actors.get(id))
         .filter((a): a is InternalActorState => a !== undefined);
 
-      // 1. 이동 및 전환 애니메이션 갱신
+      // 1. 이동 및 공용 연출 타이머·리프트 곡선 갱신
       for (let i = 0; i < list.length; i += 1) {
         const actor = list[i]!;
+        let actorChanged = false;
+        const hadMotionOrHop = actor.moving || actor.hopBoost > 0;
+
         if (actor.moving) {
           const dx = actor.targetX - actor.x;
           const dy = actor.targetY - actor.y;
@@ -550,12 +606,10 @@ export function createCompanionRoamSimulation(
             actor.y = clamp(actor.targetY, bounds.minY, bounds.maxY);
             actor.moving = false;
             actor.moveSpeed = 0;
-            actor.liftY = 0;
             actor.targetYaw = 0;
-            actor.transitionTimer = settleDur;
-            syncIdlePose(actor);
+            actor.settleTimer = settleDur;
             updateHitBox(actor);
-            anyChanged = true;
+            actorChanged = true;
           } else {
             // 목표 근처에서 부드럽게 감속
             const easeSpeed = dist < 44 ? walkSpeed * (0.38 + 0.62 * (dist / 44)) : walkSpeed;
@@ -565,40 +619,44 @@ export function createCompanionRoamSimulation(
             actor.x = clamp(actor.x + vx, bounds.minX, bounds.maxX);
             actor.y = clamp(actor.y + vy, bounds.minY, bounds.maxY);
             actor.moveSpeed = (stepDist / Math.max(dt, 0.001)) / 36;
-            actor.walkPhase += dt * 7.6;
-            actor.liftY = Math.abs(Math.sin(actor.walkPhase)) * 0.08;
             // 수평 이동 방향에 따라 자연스럽게 고개를 돌린다(정면 기준 ±52° 범위 유지해 얼굴 표정이 늘 잘 보임)
             const dirX = dx / dist;
             actor.targetYaw = clamp(dirX * 0.92, -0.95, 0.95);
             actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 6.5);
-            actor.worldAnim = "walk";
-            actor.expression = actor.spec.state === "running" ? "focused" : "normal";
             updateHitBox(actor);
-            anyChanged = true;
+            actorChanged = true;
           }
-        } else if (actor.transitionTimer > 0 || Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD) {
-          actor.transitionTimer = Math.max(0, actor.transitionTimer - dt);
-          actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 7.5);
-          if (actor.reactionKind === "wave") {
-            actor.reactionElapsed += dt;
-            actor.worldAnim = "wave";
-            actor.expression = "happy";
-            actor.liftY = Math.sin(Math.min(1, actor.reactionElapsed / reactionDur) * Math.PI) * 0.09;
-          } else if (actor.reactionKind === "cheer") {
-            actor.reactionElapsed += dt;
-            actor.worldAnim = "cheer";
-            actor.expression = "happy";
-            actor.liftY = Math.sin(Math.min(1, actor.reactionElapsed / reactionDur) * Math.PI) * 0.12;
-          } else {
-            syncIdlePose(actor);
-          }
+        }
 
-          if (actor.transitionTimer <= 0 && Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) <= YAW_EPSILON_RAD) {
+        if (hadMotionOrHop) {
+          actor.phaseSec += dt;
+        }
+
+        if (actor.hopBoost > 0) {
+          actor.hopBoost = advanceActorHopBoost(actor.hopBoost, dt);
+          actorChanged = true;
+        }
+
+        const reactionTicked = advanceActorReactionTimers(actor.reactionTimers, dt);
+        if (reactionTicked) {
+          actorChanged = true;
+        }
+
+        if (
+          !actor.moving
+          && (actor.settleTimer > 0 || Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD)
+        ) {
+          actor.settleTimer = Math.max(0, actor.settleTimer - dt);
+          actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 7.5);
+          if (actor.settleTimer <= 0 && Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) <= YAW_EPSILON_RAD) {
             actor.yaw = actor.targetYaw;
-            actor.reactionKind = null;
-            actor.reactionElapsed = 0;
-            syncIdlePose(actor);
           }
+          actorChanged = true;
+        }
+
+        if (actorChanged) {
+          syncLift(actor);
+          syncPresentation(actor);
           anyChanged = true;
         }
       }
@@ -630,7 +688,9 @@ export function createCompanionRoamSimulation(
     needsAnimationFrame() {
       for (const actor of actors.values()) {
         if (actor.moving) return true;
-        if (actor.transitionTimer > 0) return true;
+        if (hasActiveActorReactionTimers(actor.reactionTimers)) return true;
+        if (actor.hopBoost > 0) return true;
+        if (actor.settleTimer > 0) return true;
         if (Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD) return true;
       }
       return false;
