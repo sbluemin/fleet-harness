@@ -26,6 +26,11 @@ Trim names and replace internal spaces with `-`, preserving deliberate capitaliz
 - Stop a daemon only through the target worktree's own path (`git -C <path> fsmonitor--daemon stop`). Never stop other daemons or processes by name or in bulk (`pkill`, `killall`, all-daemon shutdown).
 - Removal requires a request targeting the owned dedicated worktree, authorized post-merge cleanup, or an explicitly disposable baseline created for the current task. Inspect and disclose dirty/unpushed/unmerged state first; branch force cleanup stays within that authority. A general task request or reading this skill as a reference does not authorize deletion.
 
+## Objective handoff inventory
+
+- As you create auxiliary Git resources for the Objective (including review-only local branches and detached reproduction worktrees), record the repository, exact worktree path or full local branch ref, and creation evidence in the session or Objective record.
+- Before hand-off, the Commander reconciles those records, including member reports, with `git worktree list --porcelain` and local branch refs in the recorded repositories, even if there was no PR. Names such as `pr-*` or `repro-*` and merge status (including squash merges) are not evidence of ownership or permission to delete. For each recorded resource, report removed, already absent, or preserved with the reason. Apply the existing [Remove](references/remove.md) and [Baseline](references/baseline.md#remove) gates where applicable; if ownership or cleanup authority cannot be established, preserve the resource. A detached baseline can only be reclaimed by its creating session.
+
 ## Execution routes
 
 | Mode | Read before execution | Completion condition |
