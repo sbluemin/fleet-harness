@@ -27,7 +27,6 @@ import {
   writeFileAtomic,
   type CommodoreMemory,
   type MemoryChange,
-  type MemoryOrigin,
   type MemoryProtection,
   type MemoryStoredRecord,
 } from "./memory.js";
@@ -72,7 +71,7 @@ export interface MemoryEvidenceAuditRef {
   readonly locator: string;
 }
 
-/** 정리 모델이 제안할 수 있는 본문 패치 — 출처(sources)·연결(links)·provenance 임의 교체 금지. */
+/** 정리 모델이 제안할 수 있는 본문 패치 — 출처(sources)·연결(links) 임의 교체 금지. */
 export interface MemoryConsolidationPatch {
   readonly title?: string;
   readonly description?: string;
@@ -158,7 +157,6 @@ export interface MemoryConsolidationCandidate {
   readonly topic: string;
   readonly slug: string;
   readonly version: string;
-  readonly origin: MemoryOrigin;
   readonly protection: MemoryProtection;
   readonly reasons: readonly MemoryCandidateReason[];
   readonly waitingSince: number;
@@ -248,7 +246,6 @@ export interface MemoryArchiveSnapshot {
   readonly version: string;
   readonly raw: string;
   readonly entry: MemoryEntry;
-  readonly origin: MemoryOrigin;
   readonly reason: string;
   readonly evidence: readonly MemoryEvidenceAuditRef[];
   readonly archivedAt: number;
@@ -774,7 +771,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           topic: record.entry.topic,
           slug: record.entry.slug,
           version: record.version,
-          origin: record.origin,
           protection: record.protection,
           reasons,
           waitingSince,
@@ -1185,7 +1181,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           if (current.version !== expectedVersion) throw new CommodoreStoreError("memory_conflict");
 
           const updatedEntry: MemoryEntry = { ...current.entry, verified: at };
-          const postRaw = serializeMemoryEntry(updatedEntry, current.provenance.kind !== "unknown" ? { provenance: current.provenance } : undefined);
+          const postRaw = serializeMemoryEntry(updatedEntry);
           const postVersion = memoryContentVersion(postRaw);
 
           const inflight: InflightConsolidationOp = {
@@ -1263,10 +1259,10 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             verified: action.confirmVerified === true ? at : current.entry.verified,
           };
           // 패치된 내용이 사람 발언 귀속을 새로 삽입하는 것도 막는다.
-          if (classifyMemoryProtection(updatedEntry, current.provenance).protected) {
+          if (classifyMemoryProtection(updatedEntry).protected) {
             throw new CommodoreStoreError("memory_protected");
           }
-          const postRaw = serializeMemoryEntry(updatedEntry, current.provenance.kind !== "unknown" ? { provenance: current.provenance } : undefined);
+          const postRaw = serializeMemoryEntry(updatedEntry);
           const postVersion = memoryContentVersion(postRaw);
 
           // 적용 전 원본 스냅샷을 먼저 원자적으로 보관한다.
@@ -1278,7 +1274,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             version: current.version,
             raw: current.raw,
             entry: current.entry,
-            origin: current.origin,
             reason,
             evidence,
             archivedAt: at,
@@ -1362,7 +1357,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             version: current.version,
             raw: current.raw,
             entry: current.entry,
-            origin: current.origin,
             reason,
             evidence,
             archivedAt: at,
@@ -1477,11 +1471,11 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           // 단순 병합은 확인이 아니다 — confirmVerified: true + 근거일 때만 갱신, 아니면 보수적 min(verified) 유지.
           verified: action.confirmVerified === true ? at : minVerified,
         };
-        if (classifyMemoryProtection(mergedEntry, targetRecord.provenance).protected) {
+        if (classifyMemoryProtection(mergedEntry).protected) {
           throw new CommodoreStoreError("memory_protected");
         }
 
-        const postRaw = serializeMemoryEntry(mergedEntry, targetRecord.provenance.kind !== "unknown" ? { provenance: targetRecord.provenance } : undefined);
+        const postRaw = serializeMemoryEntry(mergedEntry);
         const postVersion = memoryContentVersion(postRaw);
 
         // 대표 대상의 변경 전 원본 + 병합되는 모든 원본 스냅샷을 먼저 보관한다.
@@ -1493,7 +1487,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           version: targetRecord.version,
           raw: targetRecord.raw,
           entry: targetRecord.entry,
-          origin: targetRecord.origin,
           reason,
           evidence,
           archivedAt: at,
@@ -1508,7 +1501,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             version: sourceRecord.version,
             raw: sourceRecord.raw,
             entry: sourceRecord.entry,
-            origin: sourceRecord.origin,
             reason,
             evidence,
             archivedAt: at,

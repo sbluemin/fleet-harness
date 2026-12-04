@@ -1,5 +1,5 @@
+import { classifyMemoryProtection } from "../features/commodore/host/memory.js";
 import fs from "node:fs";
-import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
@@ -16,7 +16,6 @@ import {
 } from "../features/commodore/host/memory-consolidation-store.js";
 import { MAX_WAKE_MEMORY_BYTES, QUIET_MEMORY_NOTE, renderWakeMemoryNote } from "../features/commodore/host/memory-wake-index.js";
 import { memoryNote } from "../features/commodore/host/prompt.js";
-import { createCommodoreRoutes, type CommodoreRouteContext } from "../features/commodore/host/routes.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 
@@ -61,32 +60,7 @@ function createHarness(now: () => number = () => 10_000_000) {
   const callMemory = async (args: Record<string, unknown>) =>
     await tools.memory!.execute(args, { cwd: theaterRoot }) as { isError: boolean; structuredContent: Record<string, any> };
 
-  let authorized = true;
-  const route = async (name: string, body: Record<string, unknown>) => {
-    let status = 0;
-    let value: Record<string, any> = {};
-    const ctx: CommodoreRouteContext = {
-      host: {
-        http: {
-          readJsonBody: async () => body,
-          writeJson: (_res: unknown, code: number, payload: unknown) => { status = code; value = payload as Record<string, any>; },
-        } as unknown as CommodoreRouteContext["host"]["http"],
-        security: {
-          isTerminalAuthorized: () => authorized,
-        } as unknown as CommodoreRouteContext["host"]["security"],
-      },
-    };
-    const target = createCommodoreRoutes(ctx, store, { theaterIds: () => ["th1"] }).find((r) => r.name === name);
-    if (!target) throw new Error(`missing route ${name}`);
-    await target.handler({
-      req: { method: "POST", url: `/api/v1/${name}` } as http.IncomingMessage,
-      res: {} as http.ServerResponse,
-    } as never);
-    return { status, value };
-  };
-
-  /** 실제 제품 경로(memory save 도구 -> 사람 commodore/memory-confirm 라우트)로 비보호 항목을 생성한다. */
-  const saveConfirmedNonHuman = async (input: {
+  const saveMemory = async (input: {
     branch: Exclude<MemoryBranch, "person">;
     topic: string;
     slug: string;
@@ -100,14 +74,6 @@ function createHarness(now: () => number = () => 10_000_000) {
     const saved = await callMemory({ action: "save", ...input });
     expect(saved.isError).toBe(false);
     const ref = saved.structuredContent.ref as string;
-    const confirmed = await route("commodore/memory-confirm", {
-      commodoreId: "c1",
-      ref,
-      classification: "non_human",
-      confirm: true,
-    });
-    expect(confirmed.status).toBe(200);
-    expect(confirmed.value).toMatchObject({ ref, origin: "human_confirmed", protected: false });
     return store.memory.inspect("c1", ref);
   };
 
@@ -118,9 +84,7 @@ function createHarness(now: () => number = () => 10_000_000) {
     store,
     events,
     callMemory,
-    route,
-    setAuthorized: (next: boolean) => { authorized = next; },
-    saveConfirmedNonHuman,
+    saveMemory,
   };
 }
 
@@ -248,137 +212,32 @@ describe("commodore wake memory index budget", () => {
   });
 });
 
-describe("commodore memory provenance, protection, and recoverable consolidation", () => {
-  it("fails closed on legacy/free-form saves, wires public human confirmation to inspect candidates, reverts provenance on normal content edits, and keeps protected bytes identical", async () => {
-    let clock = 1_000_000;
-    const h = createHarness(() => clock);
-
-    // 1) person 갈래, 2) 일반 자유 입력(출처 objectiveId가 있어도 unknown fail-closed), 3) 사람 지시 귀속(따옴표 없음), 4) 레거시 파일.
-    const personSaved = await h.callMemory({
-      action: "save", branch: "person", topic: "원칙", slug: "no-auto-memory",
-      title: "SDK 자동 메모리 금지", description: "사령관은 fleet-memory만 쓴다.",
-      why: "제품 정책이다.", how: "autoMemoryEnabled: false 유지.",
-    });
-    expect(personSaved.isError).toBe(false);
-    const personRef = personSaved.structuredContent.ref as string;
-
-    const freeForm = await h.callMemory({
-      action: "save", branch: "lessons", topic: "검증", slug: "free-lesson",
-      title: "Free-form lesson", description: 'Pass "FLEET_DATA_DIR" to isolate user data.',
-      why: "ObjectiveId existence alone must not make it unprotected.", how: 'Run "pnpm test" in an isolated root.',
-      sourceObjectiveIds: ["o1"],
-    });
-    expect(freeForm.isError).toBe(false);
-    const freeRef = freeForm.structuredContent.ref as string;
-
-    const directiveInLessons = await h.callMemory({
-      action: "save", branch: "lessons", topic: "원칙", slug: "unquoted-directive",
-      title: "직접 지시 메모", description: "사람이 직접 지시한 운영 규칙.",
-      why: "사람이 영구 삭제를 금지한다고 지시함.", how: "보관만 한다.",
-    });
-    expect(directiveInLessons.isError).toBe(false);
-    const directiveRef = directiveInLessons.structuredContent.ref as string;
-
-    // 레거시 파일(provenance frontmatter 없음)을 직접 둔다.
-    const legacyDir = path.join(h.commodoreDir, "memory", "theater", "legacy");
-    fs.mkdirSync(legacyDir, { recursive: true });
-    const legacyFile = path.join(legacyDir, "old-fact.md");
-    fs.writeFileSync(legacyFile, [
-      "---",
-      'title: "Legacy fact"',
-      'description: "Written before provenance existed."',
-      "sources: []",
-      "links: []",
-      'created: "2026-01-01T00:00:00.000Z"',
-      'updated: "2026-01-01T00:00:00.000Z"',
-      'verified: "2026-01-01T00:00:00.000Z"',
-      "---",
-      "",
-      "## Why",
-      "Old context.",
-      "",
-      "## How to apply",
-      "Keep intact.",
-      "",
-    ].join("\n"), "utf8");
-
-    // 일반 저장 직후에는 모두 보호 상태이므로 후보가 0건이어야 한다.
-    const beforeConfirm = h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" });
-    expect(beforeConfirm.protectedSkippedCount).toBe(4);
-    expect(beforeConfirm.candidates).toEqual([]);
-
-    // 실제 공개 사람 경로(commodore/memory-confirm): 인증·confirm 필수, person 갈래·사람 지시 귀속은 거절.
-    h.setAuthorized(false);
-    expect((await h.route("commodore/memory-confirm", { commodoreId: "c1", ref: freeRef, classification: "non_human", confirm: true })).status).toBe(401);
-    h.setAuthorized(true);
-    expect((await h.route("commodore/memory-confirm", { commodoreId: "c1", ref: freeRef, classification: "non_human" })).status).toBe(400);
-    expect((await h.route("commodore/memory-confirm", { commodoreId: "c1", ref: personRef, classification: "non_human", confirm: true })).status).toBe(409);
-    expect((await h.route("commodore/memory-confirm", { commodoreId: "c1", ref: directiveRef, classification: "non_human", confirm: true })).status).toBe(409);
-
-    // 기술 따옴표("FLEET_DATA_DIR")가 든 비인적 항목은 사람 확인 후 후보로 노출된다.
-    const confirmed = await h.route("commodore/memory-confirm", {
-      commodoreId: "c1", ref: freeRef, classification: "non_human", confirm: true,
-    });
-    expect(confirmed.status).toBe(200);
-    expect(confirmed.value).toMatchObject({ ref: freeRef, origin: "human_confirmed", protected: false });
-
-    const afterConfirm = h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" });
-    expect(afterConfirm.protectedSkippedCount).toBe(3);
-    expect(afterConfirm.candidates.map((c) => c.ref)).toEqual([freeRef]);
-
-    // 빈 update(재확인만, 내용 변경 없음)는 기존 human_confirmed를 유지한다.
-    clock += 5_000;
-    await h.callMemory({ action: "update", ref: freeRef });
-    expect(h.store.memory.inspect("c1", freeRef).protection).toEqual({ protected: false, origin: "human_confirmed" });
-
-    // 일반 update로 내용이 바뀌면 이전 비인적 증명이 새 자유 본문에 이어지지 않고 unknown(fail-closed)으로 되돌아간다.
-    clock += 5_000;
-    await h.callMemory({ action: "update", ref: freeRef, why: "Edited freely in a later Commodore turn." });
-    expect(h.store.memory.inspect("c1", freeRef).protection).toEqual({ protected: true, origin: "unknown", reason: "unknown_origin" });
-    expect(h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" }).candidates).toEqual([]);
-
-    // 다시 사람 확인한 뒤 보호 항목 대상 applyPlan을 직접 시도해도 보호 원문 바이트는 그대로다.
-    await h.route("commodore/memory-confirm", { commodoreId: "c1", ref: freeRef, classification: "non_human", confirm: true });
-    const personFile = path.join(h.commodoreDir, "memory", "person", "원칙", "no-auto-memory.md");
-    const personRawBefore = fs.readFileSync(personFile, "utf8");
-    const legacyRawBefore = fs.readFileSync(legacyFile, "utf8");
-
-    const personRecord = h.store.memory.inspect("c1", personRef);
-    const legacyRecord = h.store.memory.inspect("c1", "theater/legacy/old-fact");
-    const freeRecord = h.store.memory.inspect("c1", freeRef);
-    const blockedPlan: MemoryConsolidationPlan = {
-      runId: "run_blocked_1",
-      commodoreId: "c1",
-      trigger: "manual",
-      startedAt: clock,
-      evaluatedAt: clock,
-      candidates: [
-        { ref: personRef, version: personRecord.version },
-        { ref: legacyRecord.entry.ref, version: legacyRecord.version },
-        { ref: freeRef, version: freeRecord.version },
-      ],
-      citedEvidence: [
-        { id: "ev_1", kind: "file", locator: "README.md", refs: [personRef, legacyRecord.entry.ref, freeRef] },
-      ],
-      actions: [
-        { op: "update", ref: personRef, patch: { title: "Tampered" }, reason: "try update", evidenceIds: ["ev_1"] },
-        { op: "delete", ref: legacyRecord.entry.ref, reason: "try delete", evidenceIds: ["ev_1"] },
-        { op: "verify", ref: personRef, reason: "try verify", evidenceIds: ["ev_1"] },
-        { op: "merge", targetRef: freeRef, sourceRefs: [legacyRecord.entry.ref], patch: { title: "Merged" }, reason: "try merge protected source", evidenceIds: ["ev_1"] },
-      ],
-    };
-    const blockedResult = h.store.memoryConsolidation.applyPlan(blockedPlan);
-    expect(blockedResult.outcome).toBe("error");
-    expect(blockedResult.actions.every((a) => a.status === "rejected" && a.error === "memory_protected")).toBe(true);
-    expect(fs.readFileSync(personFile, "utf8")).toBe(personRawBefore);
-    expect(fs.readFileSync(legacyFile, "utf8")).toBe(legacyRawBefore);
+describe("commodore memory protection and recoverable consolidation", () => {
+  it("accepts ordinary lessons, retains quoted words, and refuses person writes and deletions even when explicitly requested by a plan", async () => {
+    const h = createHarness(() => 100);
+    const ordinary = await h.saveMemory({ branch: "lessons", topic: "ci", slug: "runner", title: "Runner", description: "Isolated runner", why: "Green build", how: "Use a clean checkout" });
+    const quoted = await h.saveMemory({ branch: "lessons", topic: "layout", slug: "legend", title: "Legend", description: "Map key", why: "Board decision", how: '사람: “노란색 범례는 그대로 둬.”' });
+    const person = h.store.memory.save("c1", { branch: "person", topic: "maps", slug: "colors", title: "Colors", description: "Color choice", why: "Standing preference", how: "Use blue" });
+    const original = h.store.memory.inspect("c1", person.ref);
+    expect(h.store.memoryConsolidation.inspectCandidates("c1", {mode:"manual"}).candidates.map(c => c.ref).sort()).toEqual([quoted.entry.ref, ordinary.entry.ref].sort());
+    expect(classifyMemoryProtection({ branch:"crew", sources:[], why:"  " }).protected).toBe(true);
+    expect(classifyMemoryProtection({ branch:"crew", sources:[{objectiveId:"o1",title:"Board"}], why:"" }).protected).toBe(false);
+    const base = { commodoreId:"c1", trigger:"manual" as const, startedAt:100, evaluatedAt:100, candidates:[{ref:person.ref,version:original.version},{ref:quoted.entry.ref,version:quoted.version}], citedEvidence:[{id:"b",kind:"objective" as const,locator:"o1",refs:[person.ref]}] };
+    const keep = h.store.memoryConsolidation.applyPlan({...base,runId:"quotes",actions:[{op:"keep",ref:quoted.entry.ref,reason:"Contains the person's words"}]});
+    expect(keep.counts.kept).toBe(1);
+    for (const action of [{op:"update",ref:person.ref,patch:{title:"New"},reason:"conflict",evidenceIds:["b"]},{op:"delete",ref:person.ref,reason:"retired",evidenceIds:["b"]}] as const) {
+      const result = h.store.memoryConsolidation.applyPlan({...base,runId:`person-${action.op}`,actions:[action]});
+      expect(result.actions[0]).toMatchObject({status:"rejected",error:"memory_protected"});
+    }
+    expect(h.store.memory.inspect("c1", person.ref).raw).toBe(original.raw);
+    expect(h.store.memory.inspect("c1", quoted.entry.ref).raw).toBe(quoted.raw);
   });
 
   it("applies recoverable merge/update/delete, enforces limits and evidence relevance, and exposes view/restore conflict guards via tools", async () => {
     let clock = 10_000_000;
     const h = createHarness(() => clock);
 
-    const target = await h.saveConfirmedNonHuman({
+    const target = await h.saveMemory({
       branch: "crew", topic: "편성", slug: "desktop-pair",
       title: "Desktop verifier pairing", description: "Pair implementer and verifier.",
       why: "Catches real-app regressions.", how: "Plan verifier in parallel.",
@@ -387,7 +246,7 @@ describe("commodore memory provenance, protection, and recoverable consolidation
     });
 
     clock += 10_000;
-    const dupSource = await h.saveConfirmedNonHuman({
+    const dupSource = await h.saveMemory({
       branch: "crew", topic: "편성", slug: "desktop-pair-dup",
       title: "Desktop pairing duplicate", description: "Duplicate crew note.",
       why: "Same workflow.", how: "Use parallel verifier.",
@@ -395,7 +254,7 @@ describe("commodore memory provenance, protection, and recoverable consolidation
       links: ["theater/환경/env-flag"],
     });
 
-    const obsolete = await h.saveConfirmedNonHuman({
+    const obsolete = await h.saveMemory({
       branch: "theater", topic: "임시", slug: "old-note",
       title: "Obsolete note", description: "No longer used.",
       why: "Old path removed.", how: "Stop using old flag.",
@@ -501,12 +360,12 @@ describe("commodore memory provenance, protection, and recoverable consolidation
     expect(h.store.memoryConsolidation.readArchive("c1", targetArchiveId).raw).toBe(targetRawBefore);
 
     // 합집합이 MAX_MEMORY_LINKS(10)를 넘으면 조용히 자르지 않고 작업을 보류(held)한다.
-    const manyLinksA = await h.saveConfirmedNonHuman({
+    const manyLinksA = await h.saveMemory({
       branch: "lessons", topic: "상한", slug: "links-a",
       title: "Links A", description: "d", why: "w", how: "h",
       links: Array.from({ length: 6 }, (_, i) => `theater/t/a-${i}`),
     });
-    const manyLinksB = await h.saveConfirmedNonHuman({
+    const manyLinksB = await h.saveMemory({
       branch: "lessons", topic: "상한", slug: "links-b",
       title: "Links B", description: "d", why: "w", how: "h",
       links: Array.from({ length: 6 }, (_, i) => `theater/t/b-${i}`),
@@ -550,20 +409,20 @@ describe("commodore memory provenance, protection, and recoverable consolidation
     expect(h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" }).pendingChangedCount).toBe(0);
 
     // 1) 일반 변경 카운트: 같은 ref 반복은 1건, 빈 update(verify)는 제외.
-    const a = await h.saveConfirmedNonHuman({
+    const a = await h.saveMemory({
       branch: "lessons", topic: "공통", slug: "item-a",
       title: "Item A", description: "d", why: "w", how: "h",
     });
-    h.store.memory.update("c1", a.entry.ref, {}); // verify -> dirty 카운트 증가 없음, provenance 유지
-    const peer = await h.saveConfirmedNonHuman({
+    h.store.memory.update("c1", a.entry.ref, {}); // verify -> dirty 카운트 증가 없음
+    const peer = await h.saveMemory({
       branch: "lessons", topic: "공통", slug: "item-peer",
       title: "Item Peer", description: "d", why: "w", how: "h",
     });
-    const toDelete = await h.saveConfirmedNonHuman({
+    const toDelete = await h.saveMemory({
       branch: "lessons", topic: "공통", slug: "item-del",
       title: "Item Del", description: "d", why: "w", how: "h",
     });
-    const humanEdited = await h.saveConfirmedNonHuman({
+    const humanEdited = await h.saveMemory({
       branch: "lessons", topic: "공통", slug: "item-human",
       title: "Item Human", description: "d", why: "w", how: "h",
     });
@@ -685,12 +544,12 @@ describe("commodore memory provenance, protection, and recoverable consolidation
       actions: [{ op: "update", opKey: "op_crash_c", ref: humanEdited.entry.ref, patch: { title: "Stale consolidation title" }, reason: "Update before crash", evidenceIds: ["ev_c"] }],
     }).outcome).toBe("error");
 
-    // 크래시 뒤 사람이 직접 person으로 출처를 전환(또는 내용 수정)한다.
-    await h.route("commodore/memory-confirm", { commodoreId: "c1", ref: humanEdited.entry.ref, classification: "person", confirm: true });
+    // 크래시 뒤 원본 내용이 바뀌면 복구가 그 수정을 덮어쓰지 않는다.
+    h.store.memory.update("c1", humanEdited.entry.ref, { why: "사람: 수정된 설명은 그대로 두세요." });
     h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" });
-    // 덮어쓰지 않고 원래 제목·person 보호 상태가 유지되며 충돌 복구 기록이 남는다.
+    // 덮어쓰지 않고 원래 제목·수정된 내용가 유지되며 충돌 복구 기록이 남는다.
     expect(h.store.memory.read("c1", humanEdited.entry.ref).title).toBe("Item Human");
-    expect(h.store.memory.inspect("c1", humanEdited.entry.ref).protection).toEqual({ protected: true, origin: "person", reason: "person_origin" });
+    expect(h.store.memory.read("c1", humanEdited.entry.ref).why).toBe("사람: 수정된 설명은 그대로 두세요.");
     expect(h.store.memoryConsolidation.listRuns("c1").some((r) => r.runId === "recover:run_crash_c:op_crash_c" && r.outcome === "error")).toBe(true);
 
     // 4) 정상 실행 후 실패/재시도/양보(deferred) 상태 추적.

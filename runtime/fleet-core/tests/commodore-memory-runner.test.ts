@@ -85,7 +85,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
   it("enforces initial baseline, 24h/5-change/stale boundaries, and single 1h failure retry cap", () => {
     const t0 = 10_000_000;
     const candidate: MemoryConsolidationInspectedCandidate = {
-      origin: "human_confirmed", protection: { protected: false, origin: "human_confirmed" }, waitingSince: t0,
+      protection: { protected: false }, waitingSince: t0,
       ref: "lessons/deploy/retry",
       version: "sha256:v1",
       branch: "lessons",
@@ -346,7 +346,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
         sources: [{ objectiveId: `obj-${i}`, title: `Objective ${i}` }],
       }));
     }
-    for (const entry of saved) store.memory.confirmProvenance(commodoreId, entry.ref, { actor: "person", classification: "non_human" });
+
     const originalVersion = store.memory.inspect(commodoreId, saved[0]!.ref).version;
     const personEntry = store.memory.save(commodoreId, {
       branch: "person",
@@ -502,7 +502,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     nextIsolatedBehavior = async () => { throw new Error("upstream_error"); };
     for (const entry of saved.slice(0, 5)) {
       store.memory.update(commodoreId, entry.ref, { description: "Second check" });
-      store.memory.confirmProvenance(commodoreId, entry.ref, { actor: "person", classification: "non_human" });
+
     }
     clock += CONSOLIDATION_INTERVAL_MS;
     store.transcriptAppend(commodoreId, { kind: "message", text: "trigger failure" });
@@ -634,7 +634,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       sources: [{ objectiveId: "obj-build", title: "Build setup" }],
     });
 
-    const confirmed = store.memory.confirmProvenance("c1", staleEntry.ref, { actor: "person", classification: "non_human" });
+    const confirmed = store.memory.inspect("c1", staleEntry.ref);
     const lastSuccessAt = clock + MEMORY_STALE_MS + 10_000;
     clock = lastSuccessAt;
     store.memoryConsolidation.applyPlan({ runId: "first-review", commodoreId: "c1", trigger: "manual", startedAt: clock, evaluatedAt: clock,

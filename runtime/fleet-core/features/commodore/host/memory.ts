@@ -30,38 +30,13 @@ export const MAX_MEMORY_BODY = 1_500;
 /** 턴마다 싣는 인덱스의 상한(UTF-8 바이트) — 넘으면 키만 남기고, 그래도 넘으면 갈래 요약으로 줄인다. */
 export const MAX_MEMORY_INDEX_PROMPT = 4 * 1024;
 
-export const MEMORY_ORIGINS = ["person", "host_verified", "human_confirmed", "unknown"] as const;
-export type MemoryOrigin = (typeof MEMORY_ORIGINS)[number];
-
-export type MemoryHostVerifiedSourceType = "workspace_file" | "objective_artifact" | "runtime_record";
-
-export type MemoryProvenance =
-  | { readonly kind: "person" }
-  | { readonly kind: "unknown" }
-  | {
-      readonly kind: "host_verified";
-      readonly sourceType: MemoryHostVerifiedSourceType;
-      readonly locator: string;
-      readonly digest: string;
-      readonly verifiedAt: number;
-    }
-  | {
-      readonly kind: "human_confirmed";
-      readonly verifiedAt: number;
-    };
-
-export type MemoryProtectionReason = "person_branch" | "person_origin" | "unknown_origin" | "person_attribution";
-
 export interface MemoryProtection {
   readonly protected: boolean;
-  readonly origin: MemoryOrigin;
-  readonly reason?: MemoryProtectionReason;
+  readonly reason?: "person_branch" | "unknown_source";
 }
 
 export interface MemoryStoredRecord {
   readonly entry: MemoryEntry;
-  readonly origin: MemoryOrigin;
-  readonly provenance: MemoryProvenance;
   readonly raw: string;
   readonly version: string;
   readonly protection: MemoryProtection;
@@ -113,17 +88,7 @@ export interface CommodoreMemory {
   inspect(commodoreId: string, ref: string): MemoryStoredRecord;
   /** 전체 항목의 원문·버전·출처·보호 판정을 읽는다. */
   inspectAll(commodoreId: string, filter?: MemoryListFilter): readonly MemoryStoredRecord[];
-  /**
-   * 일반 저장. person 갈래는 `person`, 그 외 갈래는 `unknown`(fail-closed 보호)으로 기록한다.
-   * 이미 있으면 `memory_exists`, 상한이면 `too_many_memories`, 비밀 값 모양이면(이름·연결 포함) `memory_secret`, 본문에 `## ` 줄이 있으면 `memory_heading`.
-   */
   save(commodoreId: string, input: MemorySaveInput): MemoryEntry;
-  /**
-   * 사람의 명시적 출처 확인을 기록한다(`commodore/memory-confirm` 라우트 등 사람 경로 전용).
-   * person 갈래나 사람 발언 귀속 항목은 비보호(`non_human`)로 바꿀 수 없다.
-   * 원문·created·updated·verified 시각은 바꾸지 않는다.
-   */
-  confirmProvenance(commodoreId: string, ref: string, input: { readonly actor: "person"; readonly classification: "non_human" | "person" }): MemoryStoredRecord;
   /** 새 사령관으로 선택한 기억을 복사한다. 이관은 재검증이 아니므로 원래 시각을 보존한다. */
   copy(commodoreId: string, entry: MemoryEntry): MemoryEntry;
   /**
@@ -167,27 +132,6 @@ export function memoryContentVersion(raw: string): string {
   return `sha256:${createHash("sha256").update(raw, "utf8").digest("hex")}`;
 }
 
-/**
- * 비-person 갈래에 섞인 사람 발언·직접 지시·원문 귀속을 방어적으로 탐지한다.
- * 단순 따옴표 유무가 아니라 화자·지시 귀속 표현을 기준으로 보호만 넓히며(절대 보호 해제에 쓰지 않음),
- * 기술 문구 속 일반 따옴표나 "user data" 같은 표현은 오탐하지 않는다.
- */
-const PERSON_ATTRIBUTION_PATTERNS: readonly RegExp[] = [
-  /(?:사람|사용자|유저)(?:이|가|의|은|는|께서)?\s*(?:직접\s*)?(?:지시|요청|말씀|말했|말한|언급|발언|원문|원칙|결정|선호|승인|금지|부탁|정했|정한|원함|원한다|요구)/u,
-  /(?:사람|사용자)\s*(?:직접\s*)?(?:원문|발언|지시|원칙|요청|선호|인용)/u,
-  /원문\s*[:：]\s*\S/u,
-  /\b(?:the\s+person|the\s+user|person|user)\s+(?:explicitly\s+|directly\s+)?(?:said|asked|instructed|directed|requested|stated|approved|forbade|prefers|wants|decided|ordered|told\s+(?:us|me|the\s+commodore))\b/i,
-  /\b(?:person'?s|user'?s)\s+(?:exact\s+|own\s+|direct\s+)?(?:words|quote|statement|directive|instruction|request|principle|preference|verbatim)\b/i,
-  /\b(?:verbatim|direct\s+quote|quoted)\s+(?:from|by)\s+(?:the\s+)?(?:person|user)\b/i,
-];
-
-export function hasPersonAttribution(entry: Pick<MemoryEntry, "title" | "description" | "why" | "how">): boolean {
-  const fields = [entry.title, entry.description, entry.why, entry.how];
-  return fields.some((field) => PERSON_ATTRIBUTION_PATTERNS.some((pattern) => pattern.test(field)));
-}
-
-const SHA256_DIGEST = /^sha256:[a-f0-9]{64}$/;
-
 /** 호스트 좌표(상대 경로/논리 ID) 검증 — 절대 경로·상위 이동·제어문자·비밀 값 거절. */
 export function isSafeMemoryLocator(locator: string): boolean {
   const trimmed = locator.trim();
@@ -199,36 +143,11 @@ export function isSafeMemoryLocator(locator: string): boolean {
   return true;
 }
 
-/**
- * 사람 원문·출처 불명(fail-closed) 보호 판정.
- * 저장소가 디스크에서 직접 읽은 항목에만 적용하며, 호출자나 모델이 넘긴 플래그로 우회할 수 없다.
- * 비보호는 `host_verified`(검증된 좌표+다이제스트) 또는 `human_confirmed`이면서 person 갈래·사람 발언 귀속이 아닐 때뿐이다.
- */
-export function classifyMemoryProtection(
-  entry: Pick<MemoryEntry, "branch" | "title" | "description" | "why" | "how">,
-  provenance: MemoryProvenance = { kind: "unknown" },
-): MemoryProtection {
-  if (entry.branch === "person") return { protected: true, origin: "person", reason: "person_branch" };
-  if (provenance.kind === "person") return { protected: true, origin: "person", reason: "person_origin" };
-  if (hasPersonAttribution(entry)) return { protected: true, origin: provenance.kind, reason: "person_attribution" };
-  if (provenance.kind === "host_verified") {
-    if (
-      isSafeMemoryLocator(provenance.locator)
-      && SHA256_DIGEST.test(provenance.digest)
-      && Number.isFinite(provenance.verifiedAt)
-      && provenance.verifiedAt >= 0
-    ) {
-      return { protected: false, origin: "host_verified" };
-    }
-    return { protected: true, origin: "unknown", reason: "unknown_origin" };
-  }
-  if (provenance.kind === "human_confirmed") {
-    if (Number.isFinite(provenance.verifiedAt) && provenance.verifiedAt >= 0) {
-      return { protected: false, origin: "human_confirmed" };
-    }
-    return { protected: true, origin: "unknown", reason: "unknown_origin" };
-  }
-  return { protected: true, origin: "unknown", reason: "unknown_origin" };
+/** 정리 세션에 넘기기 전과 쓰기 직전에 강제한다. 다른 갈래에 인용된 사람의 말은 세션이 문맥을 보고 보존한다. */
+export function classifyMemoryProtection(entry: Pick<MemoryEntry, "branch" | "sources" | "why">): MemoryProtection {
+  if (entry.branch === "person") return { protected: true, reason: "person_branch" };
+  if (!entry.sources.length && !entry.why.trim()) return { protected: true, reason: "unknown_source" };
+  return { protected: false };
 }
 
 /** ref 를 갈래·주제·slug 로 — 규칙 밖이면 `invalid_ref`. 디렉터리 이름은 NFC 로 맞춘다. */
@@ -278,10 +197,10 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
   const find = (commodoreId: string, ref: string): MemoryEntry => inspect(commodoreId, ref).entry;
 
   /** 항목을 쓰고 인덱스를 다시 만든다. */
-  const write = (commodoreId: string, entry: MemoryEntry, meta?: MemoryEntrySerializationMeta) => {
+  const write = (commodoreId: string, entry: MemoryEntry) => {
     const { root, branch, topicDir, file } = fileOf(commodoreId, entry.ref);
     prepareMemoryDirectory(root, [path.join(root, branch), topicDir]);
-    options.writeFile(file, serializeMemoryEntry(entry, meta));
+    options.writeFile(file, serializeMemoryEntry(entry));
     rebuildIndex(commodoreId);
   };
 
@@ -309,8 +228,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     input: MemorySaveInput,
     timestamps?: Pick<MemoryEntry, "created" | "updated" | "verified">,
     source: MemoryChangeMeta["source"] = "normal",
-    provenanceOverride?: MemoryProvenance,
-  ): MemoryStoredRecord => {
+  ): MemoryEntry => {
     const { branch, topic, slug } = parseMemoryRef(refOf(input.branch, input.topic, input.slug));
     const ref = refOf(branch, topic, slug);
     checkText([input.title, input.description, input.why, input.how, topic, slug, ...(input.links ?? []), ...(input.sources ?? []).map((src) => src.title)]);
@@ -319,9 +237,6 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     const existing = list(commodoreId);
     if (existing.some((entry) => entry.ref === ref)) throw new CommodoreStoreError("memory_exists");
     if (existing.length >= MAX_MEMORY_ENTRIES) throw new CommodoreStoreError("too_many_memories");
-    const provenance: MemoryProvenance = branch === "person"
-      ? { kind: "person" }
-      : (provenanceOverride ?? { kind: "unknown" });
     const at = options.now();
     const entry: MemoryEntry = {
       ref, branch, topic, slug,
@@ -330,10 +245,9 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
       links: checkLinks(commodoreId, ref, input.links) ?? [],
       created: timestamps?.created ?? at, updated: timestamps?.updated ?? at, verified: timestamps?.verified ?? at,
     };
-    const meta: MemoryEntrySerializationMeta | undefined = provenance.kind !== "unknown" ? { provenance } : undefined;
-    write(commodoreId, entry, meta);
+    write(commodoreId, entry);
     options.onChange(commodoreId, "save", ref, { source });
-    return inspect(commodoreId, ref);
+    return entry;
   };
 
   return {
@@ -341,24 +255,8 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     read: find,
     inspect,
     inspectAll,
-    save: (commodoreId, input) => save(commodoreId, input, undefined, "normal").entry,
-    confirmProvenance(commodoreId, ref, input) {
-      if (input.actor !== "person") throw new CommodoreStoreError("memory_protected");
-      const currentRecord = inspect(commodoreId, ref);
-      const current = currentRecord.entry;
-      if (input.classification === "non_human") {
-        if (current.branch === "person" || hasPersonAttribution(current)) {
-          throw new CommodoreStoreError("memory_protected");
-        }
-      }
-      const nextProvenance: MemoryProvenance = input.classification === "person"
-        ? { kind: "person" }
-        : { kind: "human_confirmed", verifiedAt: options.now() };
-      // 출처 확인은 본문 수정이나 재검증이 아니므로 created·updated·verified 시각을 그대로 둔다.
-      write(commodoreId, current, { provenance: nextProvenance });
-      return inspect(commodoreId, current.ref);
-    },
-    copy: (commodoreId, entry) => save(commodoreId, entry, entry, "copy").entry,
+    save: (commodoreId, input) => save(commodoreId, input, undefined, "normal"),
+    copy: (commodoreId, entry) => save(commodoreId, entry, entry, "copy"),
     update(commodoreId, ref, patch) {
       const currentRecord = inspect(commodoreId, ref);
       const current = currentRecord.entry;
@@ -378,16 +276,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
         ...(changed ? { updated: at } : {}),
         verified: at,
       };
-      // 일반 내용 수정으로 새 자유 본문이 들어오면 이전 비인적 증명(host_verified/human_confirmed)은 유지하지 않고 unknown(fail-closed)으로 되돌린다.
-      const nextProvenance: MemoryProvenance = current.branch === "person" || currentRecord.provenance.kind === "person"
-        ? { kind: "person" }
-        : changed
-          ? { kind: "unknown" }
-          : currentRecord.provenance;
-      const meta: MemoryEntrySerializationMeta | undefined = nextProvenance.kind !== "unknown"
-        ? { provenance: nextProvenance }
-        : undefined;
-      write(commodoreId, entry, meta);
+      write(commodoreId, entry);
       const change = changed ? "update" : "verify";
       options.onChange(commodoreId, change, current.ref, { source: "normal" });
       return { entry, change };
@@ -536,14 +425,10 @@ function compareEntries(a: MemoryEntry, b: MemoryEntry): number {
   return a.topic.localeCompare(b.topic) || a.title.localeCompare(b.title) || a.slug.localeCompare(b.slug);
 }
 
-export interface MemoryEntrySerializationMeta {
-  readonly provenance?: MemoryProvenance;
-}
-
 const FRONTMATTER_KEYS = ["title", "description", "sources", "links", "created", "updated", "verified"] as const;
 
 /** frontmatter 값은 한 줄 JSON 이다 — 문자열·배열 모두 유효한 YAML 이기도 해 사람이 열어도 읽힌다. */
-export function serializeMemoryEntry(entry: MemoryEntry, meta?: MemoryEntrySerializationMeta): string {
+export function serializeMemoryEntry(entry: MemoryEntry): string {
   const head = {
     title: entry.title,
     description: entry.description,
@@ -553,29 +438,9 @@ export function serializeMemoryEntry(entry: MemoryEntry, meta?: MemoryEntrySeria
     updated: new Date(entry.updated).toISOString(),
     verified: new Date(entry.verified).toISOString(),
   };
-  const extraLines: string[] = [];
-  if (meta?.provenance !== undefined && meta.provenance.kind !== "unknown") {
-    const provenance = meta.provenance;
-    const serializedProvenance = provenance.kind === "host_verified"
-      ? {
-          kind: provenance.kind,
-          sourceType: provenance.sourceType,
-          locator: provenance.locator,
-          digest: provenance.digest,
-          verifiedAt: new Date(provenance.verifiedAt).toISOString(),
-        }
-      : provenance.kind === "human_confirmed"
-        ? {
-            kind: provenance.kind,
-            verifiedAt: new Date(provenance.verifiedAt).toISOString(),
-          }
-        : { kind: provenance.kind };
-    extraLines.push(`provenance: ${JSON.stringify(serializedProvenance)}`);
-  }
   return [
     "---",
     ...FRONTMATTER_KEYS.map((key) => `${key}: ${JSON.stringify(head[key])}`),
-    ...extraLines,
     "---",
     "",
     "## Why",
@@ -588,21 +453,6 @@ export function serializeMemoryEntry(entry: MemoryEntry, meta?: MemoryEntrySeria
 }
 
 const sourceSchema = z.object({ objectiveId: z.string().min(1).max(128), title: z.string().min(1).max(300) });
-const storedProvenanceSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("person") }).strict(),
-  z.object({ kind: z.literal("unknown") }).strict(),
-  z.object({
-    kind: z.literal("host_verified"),
-    sourceType: z.enum(["workspace_file", "objective_artifact", "runtime_record"]),
-    locator: z.string().min(1).max(300),
-    digest: z.string().regex(SHA256_DIGEST),
-    verifiedAt: z.iso.datetime(),
-  }).strict(),
-  z.object({
-    kind: z.literal("human_confirmed"),
-    verifiedAt: z.iso.datetime(),
-  }).strict(),
-]);
 const headSchema = z.object({
   title: z.string().min(1).max(MAX_MEMORY_TITLE),
   description: z.string().min(1).max(MAX_MEMORY_DESCRIPTION),
@@ -611,7 +461,6 @@ const headSchema = z.object({
   created: z.iso.datetime(),
   updated: z.iso.datetime(),
   verified: z.iso.datetime(),
-  provenance: storedProvenanceSchema.optional().catch(undefined),
 });
 
 export function parseMemoryStoredRecord(raw: string, branch: MemoryBranch, topic: string, slug: string): MemoryStoredRecord | null {
@@ -635,33 +484,9 @@ export function parseMemoryStoredRecord(raw: string, branch: MemoryBranch, topic
     links: parsed.data.links.filter((link) => { try { parseMemoryRef(link); return true; } catch { return false; } }),
     created: Date.parse(parsed.data.created), updated: Date.parse(parsed.data.updated), verified: Date.parse(parsed.data.verified),
   };
-  let provenance: MemoryProvenance;
-  if (branch === "person") {
-    provenance = { kind: "person" };
-  } else if (!parsed.data.provenance) {
-    // 기존/레거시 파일 또는 자유 입력에 출처가 없으면 unknown(fail-closed 보호).
-    provenance = { kind: "unknown" };
-  } else if (parsed.data.provenance.kind === "host_verified") {
-    provenance = {
-      kind: "host_verified",
-      sourceType: parsed.data.provenance.sourceType,
-      locator: parsed.data.provenance.locator,
-      digest: parsed.data.provenance.digest,
-      verifiedAt: Date.parse(parsed.data.provenance.verifiedAt),
-    };
-  } else if (parsed.data.provenance.kind === "human_confirmed") {
-    provenance = {
-      kind: "human_confirmed",
-      verifiedAt: Date.parse(parsed.data.provenance.verifiedAt),
-    };
-  } else {
-    provenance = { kind: parsed.data.provenance.kind };
-  }
-  const protection = classifyMemoryProtection(entry, provenance);
+  const protection = classifyMemoryProtection(entry);
   return {
     entry,
-    origin: protection.origin,
-    provenance,
     raw,
     version: memoryContentVersion(raw),
     protection,
