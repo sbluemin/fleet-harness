@@ -1,5 +1,13 @@
 # Desktop automation setup and ownership
 
+## Windows launch decision
+
+On a local Windows target, decide before running a helper or launching Desktop:
+
+- **Shared helper route:** `desktop-preflight.mjs` and `prepare-owned-desktop.mjs` refuse on `win32` with exit `20` and a `local Windows Desktop … is unsupported` diagnostic. That is a blocked helper route, not a finding about whether the app runs. Keep the [launch gate](#launch-gate) refusal intact; exit `20` alone does not identify the cause and never authorizes a retry outside the gate.
+- **Separate development boot check:** The checkout's `pnpm desktop` uses `scripts/run-isolated.mjs`, which invokes the Desktop dev target through a shell for the Windows `pnpm.cmd` shim. Its checkout-local Fleet data defaults can be overridden by inherited values; it does not isolate the home or verify ownership. Consider it only when a standalone Windows development boot check is in scope, not as a fallback for a blocked helper run. Before launch, verify the dedicated checkout, an owned run directory with the clean [owned-path allowlist](../setup.md#keep-the-real-home-out), no conflicting Desktop/Console process, lock or port, and a way to identify and stop only this run's processes. Apply the [launch and focus authorization](#preflight-and-ownership) and [run registration](../setup.md#run-lifetime-and-reclamation) rules. If isolation or ownership cannot be established, or authorization is missing, stop before launch and report the blocker.
+- **Evidence:** Record the development command's outcome and owned Desktop boot evidence separately from any GUI observation in the interactive Windows session. A successful build, live process, or launcher output alone does not prove a window appeared. Use the [Desktop evidence order](../desktop.md#evidence-order) for the claimed lane and mark unobserved results unverified.
+
 ## Load Electron automation
 
 Record the automation client and target Electron OS/architecture separately. If the host is Windows ARM64, the native agent-browser wrapper is unavailable, or the claim is platform-specific, read [the platform automation reference](platform-automation.md) completely before launching Electron or connecting CDP. Never infer the Electron or packaged-artifact architecture from the agent-browser binary.
