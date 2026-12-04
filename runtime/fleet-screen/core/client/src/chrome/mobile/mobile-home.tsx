@@ -21,7 +21,7 @@ import { openApprovalList } from "../../../../../features/execution/client/appro
 import { useT } from "../../i18n/index.js";
 import { openConsoleSwitcher, useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { focusObjective } from "../../integration/store.js";
-import { getViewedTheaterId } from "../../integration/viewed-theater.js";
+import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
 import type { ConsoleState } from "../../integration/types.js";
 import {
   useOptionalActiveServerStore,
@@ -296,7 +296,7 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
                     <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
                   </button>
                 ) : (
-                  <button key={row.key} type="button" data-press="r1" className="mobile-conv-row" onClick={() => { setMobileReturnDestination(null); if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, getViewedTheaterId()); row.item.open(); }}>
+                  <button key={row.key} type="button" data-press="r1" className="mobile-conv-row" onClick={() => { setMobileReturnDestination(null); if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, getViewedTheaterId(), getViewedCommodoreId()); row.item.open(); }}>
                     <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static">{entryIconOf(bindings, row.entryId)}</span></span>
                     <span className="mobile-conv-row-copy">
                       <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{row.item.title}</span></span>

@@ -3,11 +3,9 @@ import { DEFAULT_FONTS, fontFamilyForAxis, type ConsoleFontSettings } from "@fle
 
 import { fetchGlobalSettingsState, updateGlobalSettings } from "./global-settings-api.js";
 import { getShortcutOverrides, setShortcutOverrides } from "../../../core/client/src/integration/shortcut-bindings.js";
-import { getState as getConsoleState, setActiveTheme, subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
-import { hasScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
-import { createServerBucket, getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
+import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
 export const GLOBAL_SETTINGS_RETAIN_KEY = "settings:global";
@@ -24,23 +22,6 @@ function applyFontSettingsToDocument(fonts: ConsoleFontSettings): void {
   document.documentElement.setAttribute("data-ui-font", fonts.ui.font.source);
 }
 
-function applyThemeToActiveDocument(theme: GlobalSettingsState["theme"]): void {
-  if (hasScreenStorage()) {
-    try {
-      const docTheme = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : theme;
-      if (getConsoleState().activeTheme !== theme || docTheme !== theme) {
-        setActiveTheme(theme);
-      }
-      return;
-    } catch {
-      /* partial mock of integration/store in isolated tests */
-    }
-  }
-  if (typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") !== theme) {
-    document.documentElement.setAttribute("data-theme", theme);
-  }
-}
-
 function applyDocumentSettings(state: GlobalSettingsState | null): void {
   const targetShortcuts = state ? state.shortcuts : {};
   if (targetShortcuts !== getShortcutOverrides()) {
@@ -51,8 +32,12 @@ function applyDocumentSettings(state: GlobalSettingsState | null): void {
   } else if (state === null) {
     applyFontSettingsToDocument(DEFAULT_FONTS);
   }
-  if (state?.theme) {
-    applyThemeToActiveDocument(state.theme);
+}
+
+/** `integration/store.ts`가 로드되지 않은 단독 실행·시험 환경에서 문서 `data-theme`만 보정한다. */
+function applyDocumentThemeFallback(state: GlobalSettingsState | null): void {
+  if (state?.theme && typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") !== state.theme) {
+    document.documentElement.setAttribute("data-theme", state.theme);
   }
 }
 
@@ -124,25 +109,23 @@ const buckets = createServerBucket<GlobalSettingsBucket>({
   dispose: disposeGlobalSettingsBucket,
 });
 let lastSyncedServer: ServerStore | null | undefined = undefined;
-let consoleWatcherInstalled = false;
+let activeServerWatcherInstalled = false;
 
-function ensureConsoleSwitchWatcher(): void {
-  if (consoleWatcherInstalled) return;
-  consoleWatcherInstalled = true;
-  try {
-    subscribeConsoleStore(() => {
-      const active = getActiveServer();
+function ensureActiveServerWatcher(): void {
+  if (activeServerWatcherInstalled) return;
+  activeServerWatcherInstalled = true;
+  subscribeActiveServer(
+    (active) => {
       if (active !== lastSyncedServer) {
         notifyGlobalSettingsActiveServerChanged();
       }
-    });
-  } catch {
-    /* partial mock of integration/store in isolated tests */
-  }
+    },
+    { immediate: false },
+  );
 }
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: GlobalSettingsBucket; readonly server: ServerStore | null } {
-  ensureConsoleSwitchWatcher();
+  ensureActiveServerWatcher();
   return buckets.resolve(target);
 }
 
@@ -153,6 +136,7 @@ export function notifyGlobalSettingsActiveServerChanged(): void {
   const { bucket } = resolveBucket(active);
   applyDocumentSettings(bucket.snapshot.state);
   for (const listener of [...activeListeners]) listener();
+  applyDocumentThemeFallback(bucket.snapshot.state);
 }
 
 export function useGlobalSettingsStore(): GlobalSettingsStoreState {
@@ -165,7 +149,7 @@ export function useGlobalSettingsStore(): GlobalSettingsStoreState {
   }, [contextServer]);
   const subscribeActive = useCallback(
     (listener: Listener) => {
-      ensureConsoleSwitchWatcher();
+      ensureActiveServerWatcher();
       activeListeners.add(listener);
       const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
       bucket?.listeners.add(listener);
@@ -211,7 +195,7 @@ export function isSavingGlobalSettingsField(field: GlobalSettingsField): boolean
 }
 
 export function subscribe(listener: Listener, targetServer?: ServerStore | null): () => void {
-  ensureConsoleSwitchWatcher();
+  ensureActiveServerWatcher();
   if (targetServer) {
     const { bucket } = resolveBucket(targetServer);
     bucket.listeners.add(listener);
@@ -318,6 +302,9 @@ function setBucketSnapshot(
   if (isActive) {
     for (const listener of [...activeListeners]) {
       if (!notified.has(listener)) listener();
+    }
+    if (patch.state) {
+      applyDocumentThemeFallback(patch.state);
     }
   }
 }

@@ -2,7 +2,7 @@ import { isConversationStageEmpty, resumeConversationStage } from "../../../../f
 import { remapReleaseNoteKey, firstReleaseNoteKey, releaseNoteKeyExists } from "../../../../features/updates/client/release-state.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import { getScreenStorage } from "../runtime/screen-runtime.js";
+import { getScreenStorage, hasScreenStorage } from "../runtime/screen-runtime.js";
 import { rememberSeen } from "../../../../features/onboarding/client/seen-store.js";
 import { liftNestedActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import type { ClientNotification } from "../../../../features/execution/shared/notifications.js";
@@ -11,9 +11,9 @@ import type { ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../
 import { buildObjectiveSearchEntries } from "./objective-search.js";
 import { fetchObjectiveRecords, putObjectiveOrder } from "./api.js";
 import { clearLegacyObjectiveOrder, readLegacyObjectiveOrder } from "./legacy-objective-order.js";
-import { getGlobalSettingsStoreState, setGlobalSettingsField } from "../../../../features/settings/client/global-settings-store.js";
+import { getGlobalSettingsStoreState, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { readCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
-import { theaterFolderName, theaterLabelOf } from "../../../../features/commodore/client/theater-owner.js";
+import { theaterFolderName, theaterLabelOf } from "../../../../features/commodore/client/theater-labels.js";
 import { acknowledgeIdleArrival } from "../../../../features/execution/client/objective-marks.js";
 import { noteObjectiveFocused } from "./palette-recent.js";
 import { stowExpandedSurfaces } from "../chrome/expanded-surface/store.js";
@@ -21,6 +21,7 @@ import { observeConsoleVersion } from "./console-version.js";
 import type {
   ConnectionState,
   ConsoleState,
+  GlobalSettingsState,
   NotificationKind,
   NotificationPreferences,
   ObjectiveGroup,
@@ -455,6 +456,29 @@ export function setActiveTheme(theme: ThemeId): void {
   applyThemeToDocument(theme);
   setState({ activeTheme: theme });
 }
+
+let lastSyncedThemeServer: ServerStore | null | undefined = undefined;
+let lastSyncedThemeSettings: GlobalSettingsState | null = null;
+
+function syncActiveThemeFromGlobalSettings(): void {
+  const activeServer = buckets.activeServer();
+  const settingsState = getGlobalSettingsStoreState().state;
+  if (activeServer === lastSyncedThemeServer && settingsState === lastSyncedThemeSettings) return;
+  if (!settingsState?.theme) {
+    lastSyncedThemeServer = activeServer;
+    lastSyncedThemeSettings = settingsState;
+    return;
+  }
+  if (!hasScreenStorage()) return;
+  lastSyncedThemeServer = activeServer;
+  lastSyncedThemeSettings = settingsState;
+  const docTheme = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : settingsState.theme;
+  if (getState().activeTheme !== settingsState.theme || docTheme !== settingsState.theme) {
+    setActiveTheme(settingsState.theme);
+  }
+}
+
+subscribeGlobalSettings(syncActiveThemeFromGlobalSettings);
 
 function applyObserverStatusInBucket(bucket: ServerConsoleBucket, status: ObserverStatus): void {
   // 서버가 이 문서와 다른 버전이 됐다면 화면은 옛 번들이다 — 상태를 옛 화면에 그리는 대신 새로 받는다.

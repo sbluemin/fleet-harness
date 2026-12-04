@@ -4,7 +4,6 @@ import type { ClientConsoleEventsCapability } from "../../workspace/shared/navig
 import type { CommodoreLastMessage, CommodoreTheaterSummary, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import type { CommodoreEvent, CommodoreStateChange } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { subscribe as subscribeConsoleStore } from "../../../core/client/src/integration/store.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
@@ -103,26 +102,24 @@ const buckets = createServerBucket<CommodoreListBucket>({
   dispose: disposeCommodoreListBucket,
 });
 let lastNotifiedServer: ServerStore | null | undefined = undefined;
-let consoleWatcherInstalled = false;
+let activeServerWatcherInstalled = false;
 let listSwitchEpoch = 0;
 
-function ensureConsoleSwitchWatcher(): void {
-  if (consoleWatcherInstalled) return;
-  consoleWatcherInstalled = true;
-  try {
-    subscribeConsoleStore(() => {
-      const active = getActiveServer();
+function ensureActiveServerWatcher(): void {
+  if (activeServerWatcherInstalled) return;
+  activeServerWatcherInstalled = true;
+  subscribeActiveServer(
+    (active) => {
       if (active !== lastNotifiedServer) {
         notifyCommodoreListActiveServerChanged();
       }
-    });
-  } catch {
-    /* partial mock of integration/store in isolated tests */
-  }
+    },
+    { immediate: false },
+  );
 }
 
 function resolveBucket(target?: ServerStore | null): { readonly bucket: CommodoreListBucket; readonly server: ServerStore | null } {
-  ensureConsoleSwitchWatcher();
+  ensureActiveServerWatcher();
   return buckets.resolve(target);
 }
 
@@ -155,7 +152,7 @@ function forgetMissingMobileCommodore(bucket: CommodoreListBucket, server: Serve
 }
 
 function subscribeServerBucket(contextServer: ServerStore | null, listener: () => void): () => void {
-  ensureConsoleSwitchWatcher();
+  ensureActiveServerWatcher();
   activeListeners.add(listener);
   const bucket = contextServer ? resolveBucket(contextServer).bucket : null;
   bucket?.listeners.add(listener);
@@ -210,7 +207,7 @@ export function commodoreListLoaded(): boolean {
 }
 
 export function subscribeCommodoreList(listener: () => void): () => void {
-  ensureConsoleSwitchWatcher();
+  ensureActiveServerWatcher();
   activeListeners.add(listener);
   return () => { activeListeners.delete(listener); };
 }

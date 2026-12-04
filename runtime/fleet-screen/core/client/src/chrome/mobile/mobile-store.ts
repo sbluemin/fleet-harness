@@ -4,7 +4,6 @@ import type { MobileConfirmSpec } from "../../../../../features/workspace/shared
 import type { MobileBarAction, MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
 
 import type { ConversationPillTakeover } from "../../../../../features/workspace/shared/conversation-pill.js";
-import { getViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { createListenerSet } from "../../integration/listener-set.js";
 import { createServerBucket } from "../../runtime/server-bucket.js";
 import type { ServerStore } from "../../runtime/server-store.js";
@@ -207,14 +206,21 @@ export function setMobileDestination(next: MobileDestination): void {
   emit();
 }
 
-export function openMobilePluginDestination(entryId: string, theaterId: string | null): void {
+export function openMobilePluginDestination(
+  entryId: string,
+  theaterId: string | null,
+  commodoreId: string | null,
+): void {
   if (entryId === "commodore") {
-    const commodoreId = getViewedCommodoreId();
     setMobileDestination({ kind: "plugin", entryId, ...(commodoreId ? { params: { commodoreId } } : {}) });
     return;
   }
-  const commodoreId = theaterId === null ? null : getViewedCommodoreId();
-  setMobileDestination({ kind: "plugin", entryId, ...(theaterId === null ? {} : { params: { theaterId, ...(commodoreId ? { commodoreId } : {}) } }) });
+  const effectiveCommodoreId = theaterId === null ? null : commodoreId;
+  setMobileDestination({
+    kind: "plugin",
+    entryId,
+    ...(theaterId === null ? {} : { params: { theaterId, ...(effectiveCommodoreId ? { commodoreId: effectiveCommodoreId } : {}) } }),
+  });
 }
 
 export function conversationTabId(entryId: string): string {
@@ -240,11 +246,20 @@ export function useMobileTool(): MobileTool | null {
   return useSyncExternalStore(subscribe, () => getBucket().activeTool);
 }
 
-export function setMobileTool(next: MobileTool | null, theaterId: string | null = null): void {
+export interface MobileRailToolContext {
+  readonly theaterId: string | null;
+  readonly commodoreId: string | null;
+}
+
+export function setMobileTool(next: Extract<MobileTool, { readonly kind: "rail" }>, context: MobileRailToolContext): void;
+export function setMobileTool(next: Extract<MobileTool, { readonly kind: "surface" }> | null): void;
+export function setMobileTool(next: MobileTool | null, context?: MobileRailToolContext): void {
   const bucket = getBucket();
   if (next?.kind === "rail" && destinationEntryIds.has(next.id)) {
     bucket.activeTool = null;
-    if (!(bucket.destination.kind === "plugin" && bucket.destination.entryId === next.id)) openMobilePluginDestination(next.id, theaterId);
+    if (!(bucket.destination.kind === "plugin" && bucket.destination.entryId === next.id)) {
+      openMobilePluginDestination(next.id, context?.theaterId ?? null, context?.commodoreId ?? null);
+    }
     emit();
     return;
   }
