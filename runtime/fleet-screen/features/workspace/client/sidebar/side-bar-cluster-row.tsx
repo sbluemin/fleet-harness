@@ -22,7 +22,7 @@ import { commanderObjectiveId, type ClusterIndex, type ClusterLayout } from "../
 import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../avatars.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_ROW_PHRASE } from "./side-bar-row-style.js";
-import { useObjectivesToolUse, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
+import { useObjectiveComputerOperators, useObjectivesToolUse, useStopComputerUseOperator, type ComputerUseOperator, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../components/caption-actions.js";
 
 /**
@@ -314,7 +314,22 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
   const registry = useFeatureRegistry();
   const { layout, row, anchor } = item;
   // 지휘관이나 구성원이 브라우저·컴퓨터를 쓰는 동안 상태 줄이 그 도구를 말한다.
-  const localToolUse = useObjectivesToolUse(presentation ? [] : rowUseIds(item));
+  const useIds = presentation ? [] : rowUseIds(item);
+  const localToolUse = useObjectivesToolUse(useIds);
+  const computerOperators = useObjectiveComputerOperators(useIds);
+  const stopComputerOperator = useStopComputerUseOperator();
+  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const handleStopComputer = (id: string) => {
+    setStoppingIds((previous) => { const next = new Set(previous); next.add(id); return next; });
+    void stopComputerOperator(id).finally(() => {
+      setStoppingIds((previous) => {
+        if (!previous.has(id)) return previous;
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+    });
+  };
   const toolUse = presentation ? presentation.toolUse : localToolUse;
   const toolUseLabel = toolUse ? rowToolUseLabel(item, toolUse, t) : null;
   const localActivity = useClusterRowActivity(item, presentation !== undefined);
@@ -516,7 +531,27 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       {hasProgressButton ? <div className="workspace-cluster-row-body">{mainButton}{statusLine}</div> : mainButton}
       {/* 표식이 토글이면 칸 안에 버튼이 서므로 칸 전체를 숨기지 않는다 — 장식인 표식만 숨긴다.
           행 글리프(우측 카드)가 있으면 그 안에 초점 자리가 있으므로 칸을 숨기지 않는다. */}
-      <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs ? {} : { "aria-hidden": true })}>
+      <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || computerOperators.length > 0 ? {} : { "aria-hidden": true })}>
+        {computerOperators.map((operator) => {
+          const target = operatorTargetLabel(item, operator, t);
+          const stopAria = t("sidebar.row.use.stopAria", { target });
+          return (
+            <button
+              key={operator.id}
+              type="button"
+              className="side-bar-computer-stop"
+              data-computer-stop-id={operator.id}
+              disabled={stoppingIds.has(operator.id)}
+              aria-label={stopAria}
+              title={stopAria}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => { event.stopPropagation(); handleStopComputer(operator.id); }}
+              onKeyDown={(event) => { if (event.code === "Space") event.stopPropagation(); }}
+            >
+              {computerOperators.length > 1 ? `${target} · ${t("sidebar.row.use.stop")}` : t("sidebar.row.use.stop")}
+            </button>
+          );
+        })}
         {rowGlyphs}
         {row.mark ? (row.mark.toggle ? <ClusterRowMarkToggle mark={row.mark} toggle={row.mark.toggle} /> : <ClusterRowMark mark={row.mark} />) : null}
       </span>
@@ -533,12 +568,44 @@ export function rowUseIds(item: SideBarRowItem): readonly string[] {
 
 const ROW_TOOL_USE_KEY = { browser: "sidebar.row.use.browser", computer: "sidebar.row.use.computer" } as const;
 
-/** 쓰는 이가 구성원이면 그 이름을 앞에 단다. 지휘관 자신이면 도구만 말한다. */
-export function rowToolUseLabel(item: SideBarRowItem, use: { readonly tool: ObjectiveUseTool; readonly actor: string | null }, t: ReturnType<typeof useT>): string {
-  const phrase = t(ROW_TOOL_USE_KEY[use.tool]);
+function operatorMemberName(item: SideBarRowItem, actor: string): string | null {
   const rootIds = new Set([item.anchor?.objectiveRecord.id, item.layout.cluster.root]);
-  const member = use.actor !== null && !rootIds.has(use.actor) ? item.layout.cluster.members.find((entry) => entry.objectiveId === use.actor) : undefined;
-  return member ? t("sidebar.row.use.byMember", { member: member.name ?? member.label, use: phrase }) : phrase;
+  if (rootIds.has(actor)) return null;
+  const member = item.layout.cluster.members.find((entry) => entry.objectiveId === actor);
+  return member ? (member.name ?? member.label) : null;
+}
+
+function operatorTargetLabel(item: SideBarRowItem, operator: ComputerUseOperator, t: ReturnType<typeof useT>): string {
+  const memberName = operatorMemberName(item, operator.actor);
+  const appsText = operator.apps.join(", ");
+  if (memberName && appsText) return `${memberName} · ${appsText}`;
+  if (memberName) return memberName;
+  if (appsText) return appsText;
+  return item.layout.cluster.title || t("sidebar.row.use.computer");
+}
+
+function operatorRowLabel(item: SideBarRowItem, operator: ComputerUseOperator, t: ReturnType<typeof useT>): string {
+  const phrase = t("sidebar.row.use.computer");
+  const memberName = operatorMemberName(item, operator.actor);
+  const appsText = operator.apps.join(", ");
+  if (memberName && appsText) return `${memberName} · ${appsText}`;
+  if (memberName) return t("sidebar.row.use.byMember", { member: memberName, use: phrase });
+  if (appsText) return `${phrase} · ${appsText}`;
+  return phrase;
+}
+
+/** 쓰는 이가 구성원이면 그 이름을 앞에 단다. 지휘관 자신이면 도구만 말한다. 점유 앱이 있으면 함께 적는다. */
+export function rowToolUseLabel(
+  item: SideBarRowItem,
+  use: { readonly tool: ObjectiveUseTool; readonly actor: string | null; readonly operators?: readonly ComputerUseOperator[] },
+  t: ReturnType<typeof useT>,
+): string {
+  if (use.tool === "computer" && use.operators && use.operators.length > 0) {
+    return use.operators.map((operator) => operatorRowLabel(item, operator, t)).join(", ");
+  }
+  const phrase = t(ROW_TOOL_USE_KEY[use.tool]);
+  const memberName = use.actor !== null ? operatorMemberName(item, use.actor) : null;
+  return memberName ? t("sidebar.row.use.byMember", { member: memberName, use: phrase }) : phrase;
 }
 
 /** 나감 페이드(--duration-fast 140ms)가 끝난 뒤 걷는다. */

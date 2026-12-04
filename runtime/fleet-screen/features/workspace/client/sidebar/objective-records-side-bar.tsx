@@ -82,7 +82,7 @@ import { useCommandBoardEnabled } from "../command-board/command-board-experimen
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { CommodoreHoverDock } from "./commodore-hover-dock.js";
 import { RowToolUse } from "./side-bar-cluster-row.js";
-import { useCommodoreBrowserUse, useCommodoreComputerUse } from "../../../computer-use/client/computer-screen-share.js";
+import { useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse, useStopComputerUseOperator } from "../../../computer-use/client/computer-screen-share.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
@@ -1264,8 +1264,27 @@ export function TheaterSectionHeader({
   const localBrowsing = useCommodoreBrowserUse(avatarOverride || presentation ? null : theater.commodore?.id ?? null);
   const browsing = presentation?.browsing ?? localBrowsing;
   // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다. 원격 행은 로컬 기계가 아니라 말하지 않는다.
-  const computing = useCommodoreComputerUse(avatarOverride || presentation ? null : theater.commodore?.id ?? null);
+  const localCommodoreId = avatarOverride || presentation ? null : theater.commodore?.id ?? null;
+  const computing = useCommodoreComputerUse(localCommodoreId);
+  const computerOperators = useCommodoreComputerOperators(localCommodoreId);
+  const stopComputerOperator = useStopComputerUseOperator();
+  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const handleStopComputer = (id: string) => {
+    setStoppingIds((previous) => { const next = new Set(previous); next.add(id); return next; });
+    void stopComputerOperator(id).finally(() => {
+      setStoppingIds((previous) => {
+        if (!previous.has(id)) return previous;
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+    });
+  };
   const rowTool = computing ? "computer" : browsing ? "browser" : null;
+  const computerAppsText = computerOperators.flatMap((operator) => operator.apps).join(", ");
+  const rowToolLabel = rowTool === "computer"
+    ? (computerAppsText ? `${t("sidebar.row.use.computer")} · ${computerAppsText}` : t("sidebar.row.use.computer"))
+    : rowTool === "browser" ? t("sidebar.row.use.browser") : null;
   const headerClassName = [
     "side-bar-theater-header",
     "side-bar-theater-header--split",
@@ -1311,7 +1330,7 @@ export function TheaterSectionHeader({
     // 표식 안의 단추(자율 운영 끄기)와 별칭 입력·호버 독에서 시작한 포인터는 드래그가 아니다. 활성화 버튼은
     // 행의 본문이므로 배제하지 않는다 — 배제하면 행을 잡아 옮길 수 없다.
     // 길게 누르기도 같은 자리만 받는다 — 단추 위 길게 누르기는 그 단추의 것이다.
-    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".commodore-dock") || event.target.closest(".unified-machine-chip"))) return;
+    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".commodore-dock") || event.target.closest(".unified-machine-chip") || event.target.closest(".side-bar-computer-stop"))) return;
     longPress.onPointerDown(event);
     onPointerDragStart(event, theater.id);
   };
@@ -1407,9 +1426,34 @@ export function TheaterSectionHeader({
             </span>
             <span className={`side-bar-theater-swap${rowTool ? " is-tool-using" : ""}`}>
               <span className="side-bar-theater-sub">{summaryText}</span>
-              <RowToolUse tool={rowTool} label={rowTool ? t(rowTool === "computer" ? "sidebar.row.use.computer" : "sidebar.row.use.browser") : null} />
+              <RowToolUse tool={rowTool} label={rowToolLabel} />
             </span>
           </span>
+          {computerOperators.length > 0 ? (
+            <span className="side-bar-theater-computer-stops">
+              {computerOperators.map((operator) => {
+                const appsText = operator.apps.join(", ");
+                const target = appsText ? `${displayName} · ${appsText}` : displayName;
+                const stopAria = t("sidebar.row.use.stopAria", { target });
+                return (
+                  <button
+                    key={operator.id}
+                    type="button"
+                    className="side-bar-computer-stop"
+                    data-computer-stop-id={operator.id}
+                    disabled={stoppingIds.has(operator.id)}
+                    aria-label={stopAria}
+                    title={stopAria}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => { event.stopPropagation(); handleStopComputer(operator.id); }}
+                    onKeyDown={(event) => { if (event.code === "Space") event.stopPropagation(); }}
+                  >
+                    {computerOperators.length > 1 && appsText ? `${appsText} · ${t("sidebar.row.use.stop")}` : t("sidebar.row.use.stop")}
+                  </button>
+                );
+              })}
+            </span>
+          ) : null}
         </>
       )}
       {/* 호버 독 — 머리에 호버하거나 초점이 오면 ⋯ 글리프가 나오고, 거기서 정렬·목록 위치·펼침 유지가 펼쳐진다. 머리를 누르는 활성화와는 따로 논다. */}

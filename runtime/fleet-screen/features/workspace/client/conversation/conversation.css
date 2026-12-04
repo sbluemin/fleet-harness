@@ -1111,6 +1111,49 @@ html[data-window-drag="true"] .conversation-profile-popover {
   55%, 100% { transform: translateX(-70%); }
 }
 
+.side-bar-theater-computer-stops {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.side-bar-computer-stop {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  max-width: 120px;
+  padding: 2px 7px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.side-bar-computer-stop:hover:not(:disabled) {
+  border-color: var(--brass);
+  color: var(--brass-ink);
+}
+
+.side-bar-computer-stop:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.side-bar-computer-stop:disabled {
+  opacity: .6;
+  cursor: default;
+}
+
 /* ── 오른쪽 세부 정보 머리: Grok Bot 세부 정보와 같은 구성 ─────────────────────────────
    맨 위 줄(52px, Desktop 에서 창을 끄는 자리)에 작전구역 도구 글리프와 닫기 원형 단추, 그 아래 가운데에 지금 대상의 표식·이름,
    그 아래 대상의 글자 탭(Grok 의 세부 정보 세그먼트 자리). 바탕은 대화와 같은 면이고 경계·그라디언트를 두지 않는다. */

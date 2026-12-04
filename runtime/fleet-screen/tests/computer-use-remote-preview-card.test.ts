@@ -24,7 +24,8 @@ vi.mock("../core/client/src/integration/objective-records-sse.js", () => ({
 }));
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
-const { ComputerScreenShare, ComputerScreenShareProvider } = await import("../features/computer-use/client/computer-screen-share.js");
+const { ComputerScreenShare, ComputerScreenShareProvider, useObjectivesToolUse, useStopComputerUseOperator } = await import("../features/computer-use/client/computer-screen-share.js");
+const { COMPUTER_USE_STOP_OPERATOR_PATH } = await import("@fleet-console/protocol/features/computer-use/shared/status");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 
 const target = { id: "target-1", ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
@@ -565,4 +566,110 @@ it("mounts and aborts initial remote preview state on timeout or unmount when Ab
     if (anyDesc) Object.defineProperty(AbortSignal, "any", anyDesc);
     if (timeoutDesc) Object.defineProperty(AbortSignal, "timeout", timeoutDesc);
   }
+});
+
+it("maps concurrent operators per row without scalar cross-attribution, stops individually via stop-operator, and only refreshes on 404", async () => {
+  let stopResponseStatus = 200;
+  let refreshedObjectiveUse: unknown = {
+    computer: ["obj-2"],
+    computerActor: "member-2",
+    computerCommodores: [],
+    computerOperators: [
+      { id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] },
+    ],
+    browser: [],
+    browserCommodores: [],
+    requests: [],
+  };
+  let objectiveUseFetches = 0;
+  fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+    const path = String(input);
+    if (path === "/api/v1/objective-use") {
+      objectiveUseFetches += 1;
+      return new Response(JSON.stringify(refreshedObjectiveUse), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (path === COMPUTER_USE_STOP_OPERATOR_PATH) {
+      return new Response(JSON.stringify(stopResponseStatus === 404 ? { error: "not_found" } : { ok: true }), {
+        status: stopResponseStatus,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+
+  let row1Use: ReturnType<typeof useObjectivesToolUse> = null;
+  let row2Use: ReturnType<typeof useObjectivesToolUse> = null;
+  let stopOp: ((id: string) => Promise<void>) | null = null;
+  function Probe() {
+    row1Use = useObjectivesToolUse(["obj-1", "member-1"]);
+    row2Use = useObjectivesToolUse(["obj-2", "member-2"]);
+    stopOp = useStopComputerUseOperator();
+    return createElement("div", {
+      "data-row1": row1Use?.operators?.map((op) => `${op.actor}:${op.apps.join(",")}`).join("|") ?? "",
+      "data-row2": row2Use?.operators?.map((op) => `${op.actor}:${op.apps.join(",")}`).join("|") ?? "",
+    });
+  }
+
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => {
+    root.render(createElement(ComputerScreenShareProvider, { children: createElement(Probe) }));
+  });
+  await flush(0);
+
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: ["obj-1", "obj-2"],
+      computerActor: "member-1",
+      computerCommodores: [],
+      computerOperators: [
+        { id: "op-1", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["<TextEdit>"] },
+        { id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] },
+      ],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+
+  expect(row1Use).toEqual({
+    tool: "computer",
+    actor: "member-1",
+    operators: [{ id: "op-1", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["<TextEdit>"] }],
+  });
+  expect(row2Use).toEqual({
+    tool: "computer",
+    actor: "member-2",
+    operators: [{ id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] }],
+  });
+
+  // 1. Individual stop uses dedicated stop-operator endpoint with JSON { id } and never hits legacy /stop.
+  const beforeFetches = objectiveUseFetches;
+  await act(async () => { await stopOp!("op-1"); });
+  const stopCall = fetchMock.mock.calls.find(([path]) => path === COMPUTER_USE_STOP_OPERATOR_PATH);
+  expect(stopCall).toBeDefined();
+  expect(stopCall?.[1]).toMatchObject({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "op-1" }),
+  });
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/computer-use/stop")).toBe(false);
+  expect(objectiveUseFetches).toBe(beforeFetches);
+
+  // 2. Stale 404 only re-fetches /api/v1/objective-use and never falls back to global /stop.
+  stopResponseStatus = 404;
+  await act(async () => { await stopOp!("op-stale"); });
+  expect(objectiveUseFetches).toBe(beforeFetches + 1);
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/computer-use/stop")).toBe(false);
+  expect(row1Use).toBeNull();
+  expect(row2Use).toEqual({
+    tool: "computer",
+    actor: "member-2",
+    operators: [{ id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] }],
+  });
 });

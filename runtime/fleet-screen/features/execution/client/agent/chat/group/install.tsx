@@ -17,7 +17,7 @@ import {
 import { stopAgentChatTurn } from "../../api.js";
 import { CliFailureCard } from "../../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";
-import { ComputerScreenShare, useAllObjectiveUseRequests, useComputerActor, type ObjectiveUseRequest } from "../../../../../computer-use/client/computer-screen-share.js";
+import { ComputerScreenShare, useAllObjectiveUseRequests, useComputerActor, useObjectiveComputerOperators, useStopComputerUseOperator, type ObjectiveUseRequest } from "../../../../../computer-use/client/computer-screen-share.js";
 import { BrowserActivityLines } from "../../../../../browser/client/browser-activity.js";
 import { getT } from "../../i18n/index.js";
 import { MarkdownLinkBoundary } from "../../markdown-link-boundary.js";
@@ -343,9 +343,52 @@ function MemberLedger({ root, member, language, children }: {
   // 컴퓨터는 목표가 함께 쓰고 그 화면은 대화에만 선다 — 원장을 보는 동안 공유 중이면 머리 아래 한 줄이 대화로 데려간다.
   const shared = useConsoleState().nestedObjectiveRecords.some((objectiveRecord) => objectiveRecord.parentObjectiveId === root.id);
   const actorId = useComputerActor(root.id);
-  const actor = shared && actorId ? snapshot.participants.find((participant) => participant.speaker.objectiveId === actorId)?.speaker ?? null : null;
+  const operators = useObjectiveComputerOperators([root.id]);
+  const stopOperator = useStopComputerUseOperator();
+  const [stoppingIds, setStoppingIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const handleStopOperator = (id: string) => {
+    setStoppingIds((previous) => { const next = new Set(previous); next.add(id); return next; });
+    void stopOperator(id).finally(() => {
+      setStoppingIds((previous) => {
+        if (!previous.has(id)) return previous;
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+    });
+  };
+  const speakerOfActor = (id: string) => snapshot.participants.find((participant) => participant.speaker.objectiveId === id)?.speaker ?? null;
+  const actor = shared && actorId ? speakerOfActor(actorId) : null;
   const t = getGroupT(language);
-  const notice = actor ? (
+  const notice = shared && operators.length > 0 ? (
+    <div className="group-ledger-share" role="status">
+      {operators.map((operator) => {
+        const opSpeaker = speakerOfActor(operator.actor);
+        const appsText = operator.apps.join(", ");
+        const who = opSpeaker?.name ?? operator.actor;
+        const target = appsText ? `${who} · ${appsText}` : who;
+        const stopAria = t("group.share.stopAria", { target });
+        return (
+          <span key={operator.id} className="agent-computer-operator" data-computer-operator-id={operator.id}>
+            {opSpeaker ? <SpeakerMark speaker={opSpeaker} size="sm" /> : null}
+            <span>{appsText ? `${t("group.share.ledger", { name: who })} (${appsText})` : t("group.share.ledger", { name: who })}</span>
+            <button
+              type="button"
+              className="agent-computer-operator-stop"
+              data-computer-stop-id={operator.id}
+              disabled={stoppingIds.has(operator.id)}
+              aria-label={stopAria}
+              title={stopAria}
+              onClick={() => handleStopOperator(operator.id)}
+            >
+              {t("group.share.stop")}
+            </button>
+          </span>
+        );
+      })}
+      <button type="button" className="group-chat-link" onClick={() => openLedger(root.id, null)}>{t("group.share.ledgerOpen")}</button>
+    </div>
+  ) : actor ? (
     <div className="group-ledger-share" role="status">
       <SpeakerMark speaker={actor} size="sm" />
       <span>{t("group.share.ledger", { name: actor.name })}</span>
