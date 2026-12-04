@@ -6,6 +6,7 @@ import { createAgentSessionHost, type AgentSessionHostDeps, type InternalSession
 export { type AgentWorkspace, type WorkspaceBuiltin } from "./agent-session.js";
 
 export interface ConsoleResidentSession extends AgentSession {
+  cancel(mode?: "close"): void;
   steer(input: AgentInput, id: string): boolean;
   contextUsage?(): Promise<AgentContextBreakdown | null>;
 }

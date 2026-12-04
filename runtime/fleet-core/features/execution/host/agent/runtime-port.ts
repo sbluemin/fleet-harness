@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { z } from "zod";
@@ -19,11 +19,16 @@ import {
   modelSpeedLaunchEnv, runtimeNativeModel, type CompactCeiling, type ModelSpeedChoice,
 } from "@fleet-console/ai-gateway";
 
+import { pluginNameOf } from "../../../commodore/host/plugins.js";
+import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
+import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
-import { userClaudeHome, type ClaudeHomeLocation } from "../runtime-inputs/claude-user-layer.js";
+import { residentHomeMcpNames, userClaudeHome, type ClaudeHomeLocation } from "../runtime-inputs/claude-user-layer.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "../terminal/launch-env.js";
+
+export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
 
 /**
  * 포트를 고르는 자리. 호출부(채팅·에이전트·상주 세션)는 여기에 **같은 정책 결과**를 넘기고 Canonical 세션만 돌려받는다.
@@ -280,7 +285,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
     delete env.FLEET_CONSOLE_SESSION_ID;
     // 사령관만 실제 agy 홈을 쓴다. Chat·비상주 세션의 저장 좌표는 그대로 둔다.
     const host = request.resident ? { ...agy, geminiDir: path.join(homedir(), ".gemini") } : agy;
-    const profile = request.resident ? await prepareAgyResidentProfile(host.geminiDir, request.builtins) : undefined;
+    const profile = request.resident ? await prepareAgyResidentProfile(request.builtins) : undefined;
     try {
       const session = await openAntigravity(host, executable, {
         ...(profile ? { mainAgent: profile.name } : {}),
@@ -299,7 +304,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
           ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
           ...(inputs.env ? { env: inputs.env } : {}),
           ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
-          ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
+          additionalDirectories: [...(inputs.additionalDirectories ?? []), ...(profile ? [profile.root] : [])],
         },
         label: `agent:${randomUUID()}`,
         env,
@@ -343,26 +348,40 @@ function agentAllowedTools(request: Pick<AgentRuntimeRequest, "builtins" | "inpu
 }
 
 /** 상주 사령관은 agy가 구성할 때 내장 도구를 좁힌다. Fleet MCP는 세션이 지목한 서버만 넘긴다. */
-async function prepareAgyResidentProfile(geminiDir: string, builtins: readonly string[]): Promise<{ name: string; remove(): Promise<void> }> {
+async function prepareAgyResidentProfile(builtins: readonly string[]): Promise<{ name: string; root: string; remove(): Promise<void> }> {
   const equivalents: Readonly<Record<string, string>> = {
     Bash: "run_command", Read: "read_file", Glob: "find_by_name", Grep: "grep_search",
     WebSearch: "search_web", WebFetch: "read_url_content",
   };
   const tools = [...new Set(builtins.flatMap((builtin) => Object.hasOwn(equivalents, builtin) ? [equivalents[builtin]!] : []))];
   const name = `fleet-resident-${randomUUID()}`;
-  const dir = path.join(geminiDir, "config", "agents");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, `${name}.md`);
-  const contents = ["---", `name: ${name}`, "description: Fleet resident agent tool profile.", "mainAgent: true",
-    "subagent: false", "inheritMcp: true", `tools: ${JSON.stringify(tools)}`, "---", ""].join("\n");
-  await writeFile(file, contents, { flag: "wx", mode: 0o600 });
-  return { name, remove: () => rm(file, { force: true }) };
+  // agy는 session/new의 추가 폴더에서도 .agents/agents/<name>.md를 찾는다. 강제 종료돼도 사용자 설정에는 남지 않는다.
+  const root = await mkdtemp(path.join(tmpdir(), "fleet-agy-profile-"));
+  const remove = () => rm(root, { recursive: true, force: true });
+  try {
+    const dir = path.join(root, ".agents", "agents");
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const contents = ["---", `name: ${name}`, "description: Fleet resident agent tool profile.", "mainAgent: true",
+      "subagent: false", "inheritMcp: true", `tools: ${JSON.stringify(tools)}`, "---", ""].join("\n");
+    await writeFile(path.join(dir, `${name}.md`), contents, { flag: "wx", mode: 0o600 });
+    return { name, root, remove };
+  } catch (error) { await remove(); throw error; }
 }
 
 function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: AgentRuntimeRequest): RuntimePort {
   const { inputs } = request;
   const servers: Record<string, ClaudeGatewayMcpServer> = {};
   const allowed = [...agentAllowedTools(request)];
+  if (request.resident) {
+    const reserved = [...AGENT_RESERVED_TOOL_GROUPS, ...(inputs.embeddedToolGroups ?? []).map((g) => g.name),
+      ...(inputs.embeddedServers ?? []).map((s) => s.name), ...Object.keys(inputs.externalMcpServers ?? {})];
+    const fleetPlugins = (inputs.plugins ?? []).map((p) => pluginNameOf(p.path, path.basename(p.path)));
+    for (const name of residentHomeMcpNames(userClaudeHome(), fleetPlugins, reserved)) {
+      const server = mcpToolPrefix(name);
+      // 도구 구분자와 겹치는 이름은 다른 서버의 도구 규칙으로 해석될 수 있으므로 자동 허용하지 않는다.
+      if (!server.includes("__")) allowed.push(`mcp__${server}`);
+    }
+  }
   for (const group of inputs.embeddedToolGroups ?? []) {
     const tools = group.tools.map((tool) => {
       const schema = z.fromJSONSchema(tool.inputSchema as Parameters<typeof z.fromJSONSchema>[0]);
@@ -400,7 +419,7 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
         ...(request.resident ? {
           home: { kind: "shared" as const, configDir: userClaudeHome(env).configDir },
           settingSources: ["user"], allowAmbientMcpServers: true,
-        } : { tempRoot: request.cwd }),
+        } : { tempRoot: request.cwd }), // 비상주 세션의 cwd는 호스트가 만든 전용 임시 폴더다.
         ...(executablePath === undefined ? {} : { executablePath }),
         ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
       };

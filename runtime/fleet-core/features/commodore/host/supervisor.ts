@@ -1594,7 +1594,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     keepUnheard(runner, runner.pending);
     runner.pending.clear();
     runner.nextWakeAt = undefined;
-    runner.session?.cancel();
+    runner.session?.cancel("close");
     if (!runner.inflight) setPhase(runner, "off", reason);
     const work = (async () => {
       try { await runner.inflight; } catch { /* 턴 결말은 세션이 삼킨다 */ }

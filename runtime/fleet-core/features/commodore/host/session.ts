@@ -129,8 +129,8 @@ export interface CommodoreSession {
   steer(message: string, id: string): boolean;
   /** 한 턴 — 세션의 턴은 순서대로 돈다. 세션 오류는 결말로 돌아오고 던지지 않는다(폐기된 세션만 던진다). */
   turn(input: CommodoreTurnInput): Promise<CommodoreTurnOutcome>;
-  /** 진행 중 턴만 멈춘다. */
-  cancel(): void;
+  /** 기본은 턴만 중단한다. 전체 종료 때는 자식도 즉시 닫되 입력 정산은 받는다. */
+  cancel(mode?: "close"): void;
   /** 세션이 지금 쓰는 문맥 창의 내역. 턴이 도는 동안이거나 세션이 말하지 못하면 null. */
   contextUsage(): Promise<AgentContextBreakdown | null>;
   dispose(): Promise<void>;
@@ -453,7 +453,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       options.onOpenUIFeedback?.(result.outcome === "ok" ? openUIFeedbackNote(turnTextBlocks.join("\n\n")) : null);
       return result;
     },
-    cancel() { if (turnActive) session?.cancel(); },
+    cancel(mode) { if (turnActive) session?.cancel(mode); },
     async dispose() {
       disposed = true;
       stepReporter?.dispose();

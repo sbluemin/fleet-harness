@@ -95,7 +95,7 @@ describe("Console-owned plugin Agent", () => {
     await host.dispose();
   });
 
-  it("launches a resident agy with an owned native tool profile and removes it on close", async () => {
+  it("loads the resident agy tool profile from a private additional root, never from the user home", async () => {
     const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
     process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "inherited-parent-objective";
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-resident-agy-")); roots.push(root);
@@ -103,7 +103,7 @@ describe("Console-owned plugin Agent", () => {
     const geminiDir = path.join(root, "fleet-agy");
     const nativeHome = path.join(root, ".gemini");
     const agentDir = path.join(nativeHome, "config", "agents");
-    let profilePath: string | undefined;
+    const profileReceipt = path.join(root, "observed-profile");
     let spawnedEnv: Readonly<Record<string, string | undefined>> | undefined;
     const host = createConsoleResidentAgentHost({
       baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => { throw new Error("wrong backend"); },
@@ -113,25 +113,31 @@ describe("Console-owned plugin Agent", () => {
         const name = args[args.indexOf("--agent") + 1];
         expect(name).toMatch(/^fleet-resident-/);
         expect(args).toContain("--process-per-session");
-        profilePath = path.join(agentDir, `${name}.md`);
         return spawn(process.execPath, ["-e", `
           const fs = require("node:fs");
-          const path = process.argv[1];
-          if (!fs.readFileSync(path, "utf8").includes('tools: ["read_file","run_command"]')) process.exit(2);
+          const path = require("node:path");
           require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
-            const { id, method } = JSON.parse(line);
-            const result = method === "initialize" ? { protocolVersion: 1, agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+            const { id, method, params } = JSON.parse(line);
+            if (method === "session/new") {
+              const profile = path.join(params.additionalDirectories.at(-1), ".agents", "agents", process.argv[1] + ".md");
+              if (!fs.readFileSync(profile, "utf8").includes('tools: ["read_file","run_command"]')) process.exit(2);
+              fs.writeFileSync(process.argv[2], profile);
+            }
+            const result = method === "initialize" ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { additionalDirectories: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } }
               : { sessionId: "fixture", configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "medium" }] };
             process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
-          });`, profilePath], { stdio: ["pipe", "pipe", "pipe"] });
+          });`, name!, profileReceipt], { stdio: ["pipe", "pipe", "pipe"] });
       } } },
     });
     try {
       const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, callerSessionId: "commodore:comm-agy", workspace: { additionalDirectories: [], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, tools: { builtins: ["Read", "Bash"] } });
       expect(spawnedEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-agy");
-      expect(await fs.readdir(agentDir)).toEqual([path.basename(profilePath!)]);
+      const profilePath = await fs.readFile(profileReceipt, "utf8");
+      expect(profilePath).toContain(path.join(".agents", "agents", "fleet-resident-"));
+      expect(profilePath.startsWith(nativeHome + path.sep)).toBe(false);
+      await expect(fs.stat(agentDir)).rejects.toMatchObject({ code: "ENOENT" });
       await session.dispose();
-      expect(await fs.readdir(agentDir)).toEqual([]);
+      await expect(fs.stat(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       if (previousCaller === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
       else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previousCaller;

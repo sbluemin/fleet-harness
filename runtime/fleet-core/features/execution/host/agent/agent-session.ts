@@ -8,7 +8,7 @@ import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentTo
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
 import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
-import { mcpToolPrefix, runtimeOfModel, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
+import { AGENT_RESERVED_TOOL_GROUPS, mcpToolPrefix, runtimeOfModel, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
@@ -21,6 +21,7 @@ export interface AgentSessionHostDeps extends AgentRuntimeDeps {
 }
 
 export interface InternalAgentSession extends AgentSession {
+  cancel(mode?: "close"): void;
   steer?(input: AgentInput, id: string): boolean;
 }
 /** 모든 호스트가 싣는 내장 도구. */
@@ -64,8 +65,6 @@ export interface InternalSessionOptions extends Omit<AgentSessionOptions, "tools
   /** Console 내부 상주 세션(사령관)의 런타임 중립 호출자 신원. `workspace` 정책 없는 호스트는 거절한다. */
   readonly callerSessionId?: string;
 }
-/** 호스트가 스스로 싣는 MCP 서버 이름 — 호출자의 도구 묶음·외부 서버는 이 이름을 쓸 수 없다. */
-const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
 /** 호스트가 여는 능력. 기본은 닫혀 있다 — 플러그인 호스트는 셸·작업 폴더 도구를 싣지 않는다. */
 export interface AgentSessionHostPolicy { readonly workspace?: boolean }
 interface SessionResources {
@@ -249,8 +248,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           return true;
         },
       } : {}),
-      cancel() {
-        if (closed || cancelled) return;
+      cancel(mode) {
+        if (closed || (cancelled && mode !== "close")) return;
         if (!active) {
           if (pendingCancel) { pendingCancel(); pendingCancel = null; options.onEvent?.({ kind: "cancelled" }); }
           return;
@@ -260,7 +259,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         computerConnection?.revoke();
         turnController?.abort();
         interrupting = true;
-        void runtime?.interrupt().catch(() => undefined);
+        // 전체 종료는 새 턴을 받지 않는다. 무응답 자식의 interrupt 기한을 기다리지 않고 닫아 미전달 입력을 정산한다.
+        void (mode === "close" ? runtime?.close() : runtime?.interrupt())?.catch(() => undefined);
       },
       dispose() {
         if (closing) return closing;
