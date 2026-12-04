@@ -91,10 +91,7 @@ export interface CommodoreMemory {
   save(commodoreId: string, input: MemorySaveInput): MemoryEntry;
   /** 새 사령관으로 선택한 기억을 복사한다. 이관은 재검증이 아니므로 원래 시각을 보존한다. */
   copy(commodoreId: string, entry: MemoryEntry): MemoryEntry;
-  /**
-   * 준 필드만 바꾸고 갱신·검증 시각을 지금으로(기존 일반 경로 호환). 필드가 없으면 검증 시각만 지금으로(다시 확인함).
-   * 내용이 바뀐 경우 이전 비인적 증명(`host_verified`/`human_confirmed`)은 새 자유 본문에 이어지지 않게 `unknown`으로 되돌린다.
-   */
+  /** 준 필드만 바꾸고 갱신·검증 시각을 갱신한다. 빈 패치는 본문을 유지하고 검증 시각만 갱신한다. */
   update(commodoreId: string, ref: string, patch: MemoryPatch): { readonly entry: MemoryEntry; readonly change: "update" | "verify" };
   remove(commodoreId: string, ref: string): void;
   /** MEMORY.md 본문 — 항목이 없으면 빈 문자열. */
