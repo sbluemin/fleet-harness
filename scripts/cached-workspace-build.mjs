@@ -36,6 +36,7 @@ const OUTPUT_MARKERS = {
 const EXTRA_INPUTS = {
   "@fleet-console/core": ["scripts"],
   "@dotobokuri/fleet-console": ["scripts"],
+  "@fleet-console/web": ["scripts"],
 };
 
 function readWorkspaceDirs() {

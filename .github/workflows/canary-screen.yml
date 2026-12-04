@@ -12,11 +12,15 @@ on:
     paths:
       - 'runtime/fleet-console/**'
       - 'runtime/fleet-core/**'
+      - 'runtime/fleet-desktop/screen/**'
+      - 'runtime/fleet-desktop/vite.screen.config.ts'
+      - 'runtime/fleet-mobile/web/**'
       - 'runtime/fleet-screen/**'
       - 'runtime/fleet-web/**'
       - 'runtime/fleet-protocol/**'
       - 'runtime/fleet-openui/**'
       - 'scripts/assemble-fleet-console.mjs'
+      - 'scripts/check-bundle-boot.mjs'
       - 'scripts/check-canary-screen.mjs'
       - '.claude/skills/console-e2e/scripts/seed/**'
       - '.claude/skills/console-e2e/scripts/fake-claude.mjs'
@@ -42,6 +46,10 @@ jobs:
           cache: pnpm
       # postinstall builds the workspace: the check serves the built Console (dist/cli.mjs and dist/client).
       - run: pnpm install --frozen-lockfile
+      - name: Build and boot-check Desktop screen and Mobile web bundles
+        run: |
+          pnpm --filter @dotobokuri/fleet-desktop build:screen
+          pnpm --filter @dotobokuri/fleet-mobile web:build
       # ubuntu-latest ships google-chrome; CHROME_BIN pins it so the check never downloads a browser.
       - name: Default screen of the built Console
         env:
