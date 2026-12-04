@@ -3,14 +3,17 @@ import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
 import {
   CHROME_BRIDGE_ACTIONS,
   POPUP_LAYER_SLOT_IDS,
+  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
   bridgeRejectionError,
   isSrgbHexColor,
+  parseWorldCommodoreGiftsJson,
   type BridgeAppUpdateState,
   type BridgeAppearanceInput,
   type BridgeConnectionRecord,
   type BridgeInsets,
   type BridgeManagedPrepareCaptureInput,
   type BridgeManagedPrepareCaptureResult,
+  type BridgeStorageEntry,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
   type ChromeBridgeActionName,
@@ -23,6 +26,7 @@ import {
   type DesktopBridgeCallerContext,
   type DesktopBridgeHandlers,
   type DetachedWindowBootstrapData,
+  type WorldCommodoreGifts,
 } from "../bridge/index.js";
 import type { ChromeBridgeWireHandlerMap } from "./browser-chrome-bridge/types.js";
 import type { CompanionController } from "./companion-controller.js";
@@ -37,6 +41,28 @@ import { pickDetachedThemeStorageEntries, type PageSlotController } from "./page
 import { bindChromeBridgeHandlersToDispatcher, type ScreenBridge } from "./screen-bridge.js";
 import type { ShellUpdateSnapshot } from "./shell-update.js";
 import { CANVAS_FAR_BACKGROUND_COLOR, CONVERSATION_TOP_ROW, INITIAL_WINDOWS_TITLE_BAR_OVERLAY } from "./window-policy.js";
+
+export function readHomeCommodoreGiftsFromStorage(
+  deviceStorage: Pick<DeviceStorage, "get">,
+  homeConnectionId: string | null,
+): WorldCommodoreGifts {
+  if (!homeConnectionId) return {};
+  const scopedKey = `c:${homeConnectionId}:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`;
+  return parseWorldCommodoreGiftsJson(deviceStorage.get(scopedKey));
+}
+
+function touchesHomeCommodoreGiftsStorageKey(
+  entries: readonly BridgeStorageEntry[],
+  homeConnectionId: string,
+): boolean {
+  const scopedKey = `c:${homeConnectionId}:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`;
+  for (let i = 0; i < entries.length; i += 1) {
+    if (entries[i]?.key === scopedKey) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function toBridgeAppUpdateState(snapshot: ShellUpdateSnapshot): BridgeAppUpdateState {
   if (snapshot.stage === "available" && snapshot.version) {
@@ -201,6 +227,7 @@ export type OwnScreenCompanionPort = Pick<
   | "openMainWindow"
   | "setTheme"
   | "setLocale"
+  | "setCommodoreGifts"
 >;
 
 export interface OwnScreenControllerDeps {
@@ -382,7 +409,14 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "shell.storageSet": ({ entries }) => {
-      return deps.deviceStorage.applyEntries(entries);
+      const result = deps.deviceStorage.applyEntries(entries);
+      if (result.ok && deps.companion) {
+        const homeId = deps.companion.getState().homeConnectionId ?? deps.connections?.registry.homeId() ?? null;
+        if (homeId !== null && touchesHomeCommodoreGiftsStorageKey(entries, homeId)) {
+          deps.companion.setCommodoreGifts(readHomeCommodoreGiftsFromStorage(deps.deviceStorage, homeId));
+        }
+      }
+      return result;
     },
 
     "shell.openExternal": async ({ url }) => {
@@ -823,6 +857,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     getCompanionOverlayBootstrapData(): CompanionOverlayBootstrapData {
       if (deps.companion) return deps.companion.getOverlayBootstrapData();
+      const homeConnectionId = deps.connections?.registry.homeId() ?? null;
       return {
         schemaVersion: 1,
         document: "companion-overlay",
@@ -832,10 +867,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
         enabled: false,
         overlayVisible: false,
         mainWindowVisible: true,
-        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        homeConnectionId,
         workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
         chatOpen: false,
         selectedCommodoreId: null,
+        commodoreGifts: readHomeCommodoreGiftsFromStorage(deps.deviceStorage, homeConnectionId),
       };
     },
 

@@ -1,14 +1,17 @@
 import type { Display, Screen } from "electron";
 
-import type {
-  CompanionAnchor,
-  CompanionChatBootstrapData,
-  CompanionChatTarget,
-  CompanionOpenMainWindowInput,
-  CompanionOverlayBootstrapData,
-  CompanionSelectCommodoreInput,
-  CompanionStateSnapshot,
-  CompanionWorkArea,
+import {
+  areWorldCommodoreGiftsEqual,
+  sanitizeWorldCommodoreGifts,
+  type CompanionAnchor,
+  type CompanionChatBootstrapData,
+  type CompanionChatTarget,
+  type CompanionOpenMainWindowInput,
+  type CompanionOverlayBootstrapData,
+  type CompanionSelectCommodoreInput,
+  type CompanionStateSnapshot,
+  type CompanionWorkArea,
+  type WorldCommodoreGifts,
 } from "../bridge/companion.js";
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
@@ -96,6 +99,8 @@ export interface CompanionControllerDeps {
   readonly initialTheme: "dark" | "light";
   readonly initialHomeConnectionId: string | null;
   readonly initialMainWindowVisible?: boolean;
+  readonly initialCommodoreGifts?: WorldCommodoreGifts;
+  readonly readHomeCommodoreGifts?: (homeConnectionId: string | null) => WorldCommodoreGifts;
   readonly displays: CompanionDisplaySource;
   readonly createOverlayWindow: (workArea: CompanionWorkArea) => CompanionOverlayWindowLike;
   readonly createChatWindow: (bounds: CompanionBounds) => CompanionChatWindowLike;
@@ -118,6 +123,7 @@ export interface CompanionController {
   setHomeConnectionId(connectionId: string | null): void;
   setTheme(theme: "dark" | "light"): void;
   setLocale(locale: string): void;
+  setCommodoreGifts(gifts: WorldCommodoreGifts): void;
   /** 기동 시 저장된 `enabled === true`면 오버레이를 띄운다. 기본 꺼짐이면 아무 창도 만들지 않는다. */
   reconcile(): void;
   /** 명시적 종료·업데이트 재시작 직전에 호출한다. 모든 컴패니언 창을 close guard 없이 즉시 파기한다. */
@@ -201,6 +207,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let theme: "dark" | "light" = deps.initialTheme;
   let homeConnectionId = deps.initialHomeConnectionId;
   let mainWindowVisible = deps.initialMainWindowVisible ?? true;
+  let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(
+    deps.initialCommodoreGifts ?? deps.readHomeCommodoreGifts?.(homeConnectionId) ?? {},
+  );
   let workArea = normalizeWorkArea(deps.displays.getPrimaryWorkArea());
 
   let overlayWindow: CompanionOverlayWindowLike | null = null;
@@ -536,6 +545,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         workArea,
         chatOpen,
         selectedCommodoreId,
+        commodoreGifts: { ...commodoreGifts },
       };
     },
 
@@ -620,6 +630,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (homeConnectionId === connectionId) return;
       homeConnectionId = connectionId;
       emitStateChanged();
+      if (deps.readHomeCommodoreGifts) {
+        const nextGifts = sanitizeWorldCommodoreGifts(deps.readHomeCommodoreGifts(homeConnectionId));
+        if (!areWorldCommodoreGiftsEqual(commodoreGifts, nextGifts)) {
+          commodoreGifts = nextGifts;
+          deps.getBridge()?.emit("companion.commodoreGiftsChanged", { commodoreGifts: { ...commodoreGifts } });
+        }
+      }
       if (chatOpen) {
         emitChatTargetChanged();
       }
@@ -635,6 +652,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (locale === nextLocale) return;
       locale = nextLocale;
       deps.getBridge()?.emit("companion.localeChanged", { locale });
+    },
+
+    setCommodoreGifts(nextGifts: WorldCommodoreGifts): void {
+      const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
+      if (areWorldCommodoreGiftsEqual(commodoreGifts, sanitized)) return;
+      commodoreGifts = sanitized;
+      deps.getBridge()?.emit("companion.commodoreGiftsChanged", { commodoreGifts: { ...commodoreGifts } });
     },
 
     reconcile(): void {

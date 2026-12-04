@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { DEFAULT_AVATAR_FUZZ } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import "./companion-overlay.css";
+import type { WorldCommodoreGifts } from "../../the-world/shared/world-actor-identity.js";
 import type {
   CompanionActorSelection,
   CompanionHostTransport,
@@ -27,6 +29,7 @@ export interface CompanionOverlayStageProps {
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
+  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
 }
 
@@ -38,6 +41,7 @@ export function CompanionOverlayStage({
   theme,
   locale,
   selectedCommodoreId,
+  commodoreGifts,
   callbacks,
 }: CompanionOverlayStageProps) {
   const t = getCompanionT(locale);
@@ -57,6 +61,7 @@ export function CompanionOverlayStage({
     theme,
     locale,
     selectedCommodoreId,
+    commodoreGifts,
   });
 
   const [isHoveringActor, setIsHoveringActor] = useState(false);
@@ -71,6 +76,7 @@ export function CompanionOverlayStage({
       workArea: initial.workArea,
       theme: initial.theme,
       visible: initial.visible,
+      fuzz: DEFAULT_AVATAR_FUZZ,
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           setIsHoveringActor(!passthrough);
@@ -88,8 +94,12 @@ export function CompanionOverlayStage({
       transport: initial.transport,
       locale: initial.locale,
       visible: initial.visible,
+      commodoreGifts: initial.commodoreGifts,
       onActorsChanged(actors) {
         runtime.syncActors(actors);
+      },
+      onAvatarFuzzChanged(fuzz) {
+        runtime.setFuzz(fuzz);
       },
     });
     sourceRef.current = source;
@@ -169,6 +179,10 @@ export function CompanionOverlayStage({
     runtimeRef.current?.setSelectedCommodore(selectedCommodoreId);
   }, [selectedCommodoreId]);
 
+  useEffect(() => {
+    sourceRef.current?.setCommodoreGifts(commodoreGifts);
+  }, [commodoreGifts]);
+
   return (
     <div
       className="companion-overlay-stage"
@@ -191,6 +205,7 @@ export interface CompanionOverlayMountState {
   readonly theme: "dark" | "light";
   readonly locale: string;
   readonly selectedCommodoreId: string | null;
+  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
 }
 
 export interface CompanionOverlayMountOptions {
@@ -224,6 +239,7 @@ export function mountCompanionOverlay(
         theme={state.theme}
         locale={state.locale}
         selectedCommodoreId={state.selectedCommodoreId}
+        commodoreGifts={state.commodoreGifts}
         callbacks={options.callbacks}
       />,
     );

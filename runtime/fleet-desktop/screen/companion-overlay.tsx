@@ -1,6 +1,10 @@
 import "./companion-overlay.css";
 
 import {
+  sanitizeWorldCommodoreGifts,
+  type WorldCommodoreGifts,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
   mountCompanionOverlay,
   type CompanionHostTransport,
   type CompanionOverlayMountHandle,
@@ -19,6 +23,7 @@ export interface CompanionOverlayBootstrapData {
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
   readonly overlayVisible?: boolean | undefined;
+  readonly commodoreGifts?: WorldCommodoreGifts | undefined;
 }
 
 export interface CompanionStateChangedPayload {
@@ -58,6 +63,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionChatTargetChanged?: ((listener: (payload: CompanionChatTargetChangedPayload) => void) => () => void) | undefined;
     readonly companionThemeChanged?: ((listener: (payload: { readonly theme: "dark" | "light" } | "dark" | "light") => void) => () => void) | undefined;
     readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
+    readonly companionCommodoreGiftsChanged?: ((listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void) => () => void) | undefined;
   };
 }
 
@@ -157,6 +163,7 @@ export function mountCompanionOverlayDocument(
     ? bootstrap.enabled && bootstrap.overlayVisible
     : bootstrap.enabled;
   const initialSelectedId = bootstrap.chatOpen ? bootstrap.selectedCommodoreId : null;
+  const initialCommodoreGifts = sanitizeWorldCommodoreGifts(bootstrap.commodoreGifts);
 
   applyDocumentMeta(initialTheme, initialLocale);
 
@@ -172,6 +179,7 @@ export function mountCompanionOverlayDocument(
       theme: initialTheme,
       locale: initialLocale,
       selectedCommodoreId: initialSelectedId,
+      commodoreGifts: initialCommodoreGifts,
     },
     {
       transport,
@@ -246,6 +254,15 @@ export function mountCompanionOverlayDocument(
           document.documentElement.setAttribute("lang", nextLocale);
         }
         mount.update({ locale: nextLocale });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionCommodoreGiftsChanged === "function") {
+    cleanups.push(
+      bridge.on.companionCommodoreGiftsChanged((payload) => {
+        const nextGifts = sanitizeWorldCommodoreGifts(isRecord(payload) ? payload.commodoreGifts : undefined);
+        mount.update({ commodoreGifts: nextGifts });
       }),
     );
   }

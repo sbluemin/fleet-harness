@@ -35,6 +35,10 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import {
+  buildWorldActorRigSignature,
+  resolveWorldCommodoreGiftHat,
+} from "../../shared/world-actor-identity.js";
+import {
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
@@ -1222,14 +1226,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   };
 
   const applyGiftHatForSpec = (
-    spec: { readonly id: string; readonly role: string; readonly commodoreId?: string | undefined },
+    spec: Pick<WorldActorSpec, "role" | "hat">,
     rig: MongleActorRig,
   ): void => {
     if (spec.role !== "commodore") return;
-    const gift = (spec.commodoreId ? currentCommodoreGifts[spec.commodoreId] : undefined)
-      ?? currentCommodoreGifts[spec.id]
-      ?? null;
-    (rig as MongleActorRigS13).setHat?.(gift);
+    rig.setHat(spec.hat);
   };
 
   const resolveCinemaSpotlight = (index: number): {
@@ -3161,7 +3162,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
       for (const spec of snapshot.actors) {
         const roleScale = spec.role === "commodore" ? 0.96 : spec.role === "commander" ? 0.82 : 0.70;
-        const sig = `${spec.baseId}:${spec.shape}:${spec.tone}:${spec.quaker ?? ""}:${spec.role}`;
+        const sig = buildWorldActorRigSignature(spec);
         const existing = actorRigs.get(spec.id);
         if (existing && existing.sig === sig) {
           applyGiftHatForSpec(spec, existing.rig);
@@ -3312,9 +3313,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         const entry = actorRigs.get(m.spec.id);
         if (!entry) continue;
         const key = m.spec.commodoreId ?? m.spec.id;
-        const prevHat = prevGifts[key] ?? prevGifts[m.spec.id];
-        const nextHat = currentCommodoreGifts[key] ?? currentCommodoreGifts[m.spec.id];
-        (entry.rig as MongleActorRigS13).setHat?.(nextHat ?? null);
+        const prevHat = resolveWorldCommodoreGiftHat(prevGifts, key);
+        const nextHat = resolveWorldCommodoreGiftHat(currentCommodoreGifts, key);
+        entry.rig.setHat(nextHat);
         if (nextHat && nextHat !== prevHat && nextHat !== "none") {
           playerPosVec.set(playerCtrl.player.x, playerCtrl.player.y, playerCtrl.player.z);
           director.playEmote(m.spec.id, "cheer", playerPosVec);

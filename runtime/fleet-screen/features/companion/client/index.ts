@@ -1,4 +1,9 @@
 export type {
+  WorldAdmiralHat,
+  WorldCommodoreGifts,
+} from "../../the-world/shared/world-actor-identity.js";
+
+export type {
   CompanionActorPerfEntry,
   CompanionActorPoseState,
   CompanionActorSelection,

@@ -97,7 +97,13 @@ import { createHomeShellRepublisher, type HomeShellRepublisher } from "./home-sh
 import { createRemoteShellPublisher, DESKTOP_SHELL_CAPABILITIES, DESKTOP_SHELL_PATH } from "./remote-shell-publisher.js";
 import { migrateLegacyDeviceStorage, migrateLegacyPairingCookies } from "./legacy-migration/index.js";
 import { createManagedLifecycleBridge, createManagedWslPort } from "./managed-lifecycle-bridge.js";
-import { createOwnScreenController, createOwnScreenStartNavigationHandler, toBridgeAppUpdateState, toBridgeConnectionRecords } from "./own-screen-controller.js";
+import {
+  createOwnScreenController,
+  createOwnScreenStartNavigationHandler,
+  readHomeCommodoreGiftsFromStorage,
+  toBridgeAppUpdateState,
+  toBridgeConnectionRecords,
+} from "./own-screen-controller.js";
 import {
   createOwnScreenChromeController,
   createOwnScreenManagedConsoleFetcher,
@@ -1071,6 +1077,10 @@ async function boot(): Promise<void> {
       onRemoveStoragePrefix: (prefix) => {
         ownScreenDeviceStorage.removePrefix(prefix);
         screenBridge?.emit("shell.storagePrefixRemoved", { prefix });
+        const homeId = ownScreenRegistry.homeId();
+        if (homeId !== null && prefix === `c:${homeId}:`) {
+          companionControllerRef?.setCommodoreGifts(readHomeCommodoreGiftsFromStorage(ownScreenDeviceStorage, homeId));
+        }
       },
       log: (message) => logger.info(message),
     });
@@ -1553,6 +1563,7 @@ async function boot(): Promise<void> {
       initialTheme: entryPalette?.scheme ?? "dark",
       initialHomeConnectionId: ownScreenRegistry.homeId(),
       initialMainWindowVisible: true,
+      readHomeCommodoreGifts: (homeId) => readHomeCommodoreGiftsFromStorage(ownScreenDeviceStorage, homeId),
       displays: createElectronCompanionDisplaySource(screen),
       createOverlayWindow: (workArea) =>
         createSecureCompanionOverlayWindow(BrowserWindow, {

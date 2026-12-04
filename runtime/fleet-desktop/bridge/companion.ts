@@ -8,7 +8,27 @@
  *   서버 출처·호스트·포트·쿠키·토큰은 절대 이 DTO에 싣지 않는다.
  */
 
+import {
+  areWorldCommodoreGiftsEqual,
+  isWorldAdmiralHat,
+  parseWorldCommodoreGiftsJson,
+  sanitizeWorldCommodoreGifts,
+  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
+  type WorldAdmiralHat,
+  type WorldCommodoreGifts,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+
 import type { BridgeActionSpec, BridgeEventSpec } from "./shell.js";
+
+export {
+  areWorldCommodoreGiftsEqual,
+  isWorldAdmiralHat,
+  parseWorldCommodoreGiftsJson,
+  sanitizeWorldCommodoreGifts,
+  WORLD_COMMODORE_GIFTS_STORAGE_KEY,
+  type WorldAdmiralHat,
+  type WorldCommodoreGifts,
+};
 
 export interface CompanionWorkArea {
   readonly x: number;
@@ -65,6 +85,8 @@ export interface CompanionOverlayBootstrapData {
   readonly workArea: CompanionWorkArea;
   readonly chatOpen: boolean;
   readonly selectedCommodoreId: string | null;
+  /** 홈 서버 스코프 사령관 선물 모자 선호(읽기 전용, 전역 storage dump 금지). */
+  readonly commodoreGifts: WorldCommodoreGifts;
 }
 
 /** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
@@ -258,6 +280,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     subscribeMethod: "companionLocaleChanged",
     audience: ["companion-overlay", "companion-chat"],
   } as BridgeEventSpec<"companion.localeChanged", "companionLocaleChanged", { readonly locale: string }>,
+  "companion.commodoreGiftsChanged": {
+    topic: "companion.commodoreGiftsChanged",
+    subscribeMethod: "companionCommodoreGiftsChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.commodoreGiftsChanged",
+    "companionCommodoreGiftsChanged",
+    { readonly commodoreGifts: WorldCommodoreGifts }
+  >,
 } as const;
 
 /** 오버레이 문서(`companion-overlay.html`)의 `window.fleetDesktop` 축소 표면. */
@@ -276,6 +307,7 @@ export interface CompanionOverlayPreloadApi {
     companionChatTargetChanged(listener: (payload: CompanionChatTarget) => void): () => void;
     companionThemeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): () => void;
     companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
+    companionCommodoreGiftsChanged(listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void): () => void;
   };
 }
 
