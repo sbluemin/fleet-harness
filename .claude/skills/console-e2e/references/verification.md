@@ -87,6 +87,16 @@ For example, Chromium fires `lostpointercapture` at the **document**, not at the
 
 Drive input the interaction actually uses. When the browser driver cannot produce it — multiple simultaneous pointers, for example — send it over the page's CDP session (`Input.dispatchTouchEvent`, `Input.dispatchMouseEvent`) rather than dispatching synthetic DOM events, which reproduce neither pointer capture nor gesture arbitration. A touch-device claim (`pointer: coarse`, `hover: none`, touch detection) also needs that emulation held for the whole scenario and confirmed after every reload and resize: use the [coarse pointer and touch holder](cdp-input.md#coarse-pointer-and-touch-holder). A key-specific claim uses the [single-key helper](cdp-input.md#one-key-press).
 
+## Compare before and after
+
+Establish that the captures form a valid pair before interpreting the diff. Name the variable under test and match the other conditions:
+
+- **Across builds:** Reproduce the same starting state and replay the same input sequence on both builds. Confirm the actual trigger reached the intended target on each build; matching the trigger does not require matching the resulting appearance.
+- **Within one build:** Change only the state under test (for example, off-target versus hovering the target). Confirm the intended trigger is absent or present at the corresponding capture, rather than requiring both captures to show the revealed state.
+- **For either pair:** Record the trigger or state evidence for each capture, the target ID and scene/fixture seed where applicable, and the action history in order. Match the viewport, theme, and framing (such as scroll, camera, and crop); do not adjust the output under test just to make it look the same. If a required condition differs or cannot be confirmed, exclude the pair from the verdict and recapture under matched conditions.
+
+Only then classify the differences. Report a difference as an effect of the change only when evidence links it to that change, even if it appears outside the target region. Hold the pass verdict if another difference is unexplained. For a CSS difference, compare the rule order in the CSS actually loaded by each build, inspect the affected element's computed style, then cross-check the matching selectors that overlap on the relevant properties. Those checks help trace the cause; an unchanged computed style alone does not establish a rasterization cause, and the investigation does not relax an existing `0px` criterion.
+
 ## Compare against an approved mock
 
 When the work implements an adopted proposal or mock, capture the mock and the built screen at the same viewport and theme and compare them region by region: header and footer, dividers and borders, and the colors of neighboring columns. A single full-page glance misses these edges. Report each region's result, not one overall verdict.
