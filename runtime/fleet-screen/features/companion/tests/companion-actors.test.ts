@@ -201,15 +201,31 @@ describe("desktop companion 3D actors", () => {
 
   it("loads real commodores and avatars from the home relay and applies live SSE updates", async () => {
     const encoder = new TextEncoder();
-    let pushSseChunk!: (chunk: string) => void;
-    let closeSse!: () => void;
+    const sseControllers: Array<{
+      readonly push: (chunk: string) => void;
+      readonly close: () => void;
+    }> = [];
 
-    const sseStream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        pushSseChunk = (chunk: string) => controller.enqueue(encoder.encode(chunk));
-        closeSse = () => controller.close();
-      },
-    });
+    const createSseResponse = (): Response => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          sseControllers.push({
+            push: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
+            close: () => {
+              try {
+                controller.close();
+              } catch {
+                // 이미 취소·종료된 스트림 정리 시 예외를 무시한다.
+              }
+            },
+          });
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    };
 
     const summary: ConsoleCommodoreSummary = {
       commodoreId: "comm-real-1",
@@ -242,10 +258,7 @@ describe("desktop companion 3D actors", () => {
         );
       }
       if (url === buildHomeRelayUrl("home-1", "/api/v1/objectives/events")) {
-        return new Response(sseStream, {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
-        });
+        return createSseResponse();
       }
       return new Response("not found", { status: 404 });
     });
@@ -271,7 +284,10 @@ describe("desktop companion 3D actors", () => {
     expect(source.getActors()[0]?.state).toBe("idle");
 
     // SSE run 이벤트 수신 시 즉시 running + activity(edit)로 반영된다.
-    pushSseChunk(
+    await vi.waitFor(() => {
+      expect(sseControllers).toHaveLength(1);
+    });
+    sseControllers[0]!.push(
       `event: ${COMMODORE_CHANNEL}\n`
         + `data: ${JSON.stringify({
           op: "run",
@@ -291,7 +307,7 @@ describe("desktop companion 3D actors", () => {
     });
 
     // SSE asks 상태 변경 시 needsAttention + decision 상태로 전환된다.
-    pushSseChunk(
+    sseControllers[0]!.push(
       `event: ${COMMODORE_CHANNEL}\n`
         + `data: ${JSON.stringify({
           op: "state",
@@ -312,12 +328,41 @@ describe("desktop companion 3D actors", () => {
       expect(source.getActors()[0]?.needsAttention).toBe(true);
     });
 
+    // 숨김(setVisible(false)) 중 SSE가 종료돼도 재연결하지 않고, 다시 표시(setVisible(true))하면 새 SSE 구독을 재개한다.
+    source.setVisible(false);
+    sseControllers[0]!.close();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sseControllers).toHaveLength(1);
+
+    source.setVisible(true);
+    await vi.waitFor(() => {
+      expect(sseControllers).toHaveLength(2);
+    });
+    sseControllers[1]!.push(
+      `event: ${COMMODORE_CHANNEL}\n`
+        + `data: ${JSON.stringify({
+          op: "state",
+          commodoreId: "comm-real-1",
+          theaterIds: ["th-1"],
+          change: "asks",
+          state: {
+            description: { text: "", rev: 0, updatedAt: 0 },
+            intel: [],
+            sources: [],
+            asks: [],
+          },
+        })}\n\n`,
+    );
+    await vi.waitFor(() => {
+      expect(source.getActors()[0]?.needsAttention).toBe(false);
+    });
+
     // homeConnectionId가 null이면 가짜 캐릭터 없이 빈 목록으로 비운다.
     source.setHomeConnectionId(null);
     expect(source.getActors()).toHaveLength(0);
-    expect(updates.length).toBeGreaterThanOrEqual(3);
+    expect(updates.length).toBeGreaterThanOrEqual(4);
 
-    closeSse();
+    sseControllers[1]!.close();
     source.dispose();
   });
 
@@ -384,6 +429,11 @@ describe("desktop companion 3D actors", () => {
   it("renders during movement/state changes and stops rAF completely when idle or hidden", () => {
     const clock = createFakeClock();
     const { adapter, disposeSpy } = createMockRendererAdapter();
+    let seed = 0.35;
+    const deterministicRandom = (): number => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
 
     const runtime = createCompanion3dRuntime({
       canvas: makeFakeCanvas(),
@@ -396,7 +446,7 @@ describe("desktop companion 3D actors", () => {
         restMaxMs: 5_000,
         settleDurationSec: 0.12,
         reactionDurationSec: 0.16,
-        random: () => 0.35,
+        random: deterministicRandom,
       },
       createRendererAdapter: () => adapter,
       requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
@@ -467,7 +517,11 @@ describe("desktop companion 3D actors", () => {
     expect(runtime.getPerfStats().renderState).toBe("idle-stopped");
 
     // 숨김(setVisible(false)) 시 이동 중이더라도 즉시 rAF와 배회 타이머가 모두 중단된다.
-    runtime.startRoamNow();
+    expect(runtime.startRoamNow()).toBe(true);
+    expect(runtime.getPerfStats().movingActorCount).toBe(1);
+    expect(runtime.getPerfStats().rafActive).toBe(true);
+    clock.flushRaf(50);
+    expect(runtime.getPerfStats().renderState).toBe("moving");
     expect(runtime.getPerfStats().rafActive).toBe(true);
     const framesBeforeHide = runtime.getPerfStats().framesRendered;
 

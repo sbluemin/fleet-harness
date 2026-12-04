@@ -38,6 +38,7 @@ const RELAY_ERROR_HEADER = "x-fleet-relay-error";
 export interface CompanionCommodoreSourceOptions {
   readonly homeConnectionId: string | null;
   readonly locale?: string | undefined;
+  readonly visible?: boolean | undefined;
   readonly fetchImpl?: typeof globalThis.fetch | undefined;
   readonly setTimeoutImpl?: typeof globalThis.setTimeout | undefined;
   readonly clearTimeoutImpl?: typeof globalThis.clearTimeout | undefined;
@@ -142,7 +143,7 @@ export function createCompanionCommodoreSource(
 
   let connectionId: string | null = options.homeConnectionId;
   let locale = options.locale ?? "ko";
-  let visible = true;
+  let visible = options.visible ?? true;
   let disposed = false;
   let generation = 0;
 
@@ -315,6 +316,7 @@ export function createCompanionCommodoreSource(
         });
         if (disposed || gen !== generation || controller.signal.aborted) return;
         if (!response.ok || response.headers.get(RELAY_ERROR_HEADER) || !response.body) {
+          if (sseController === controller) sseController = null;
           scheduleSseReconnect(connId, gen);
           return;
         }
@@ -364,13 +366,18 @@ export function createCompanionCommodoreSource(
           }
         }
         if (!disposed && gen === generation && !controller.signal.aborted) {
+          if (sseController === controller) sseController = null;
           scheduleSseReconnect(connId, gen);
         }
       } catch {
         if (!disposed && gen === generation && !controller.signal.aborted) {
+          if (sseController === controller) sseController = null;
           scheduleSseReconnect(connId, gen);
         }
       } finally {
+        if (sseController === controller) {
+          sseController = null;
+        }
         if (reader) {
           try { await reader.cancel(); } catch { /* ignore */ }
         }

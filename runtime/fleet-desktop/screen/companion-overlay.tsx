@@ -133,7 +133,7 @@ export function mountCompanionOverlayDocument(
   const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
   const initialVisible = typeof bootstrap.overlayVisible === "boolean"
     ? bootstrap.enabled && bootstrap.overlayVisible
-    : bootstrap.enabled && !bootstrap.mainWindowVisible;
+    : bootstrap.enabled;
   const initialSelectedId = bootstrap.chatOpen ? bootstrap.selectedCommodoreId : null;
 
   applyDocumentMeta(initialTheme, initialLocale);

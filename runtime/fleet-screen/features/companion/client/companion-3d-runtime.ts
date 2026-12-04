@@ -469,6 +469,11 @@ export function createCompanion3dRuntime(
       if (simulation.startRoamCycle()) {
         dirty = true;
         ensureFrameScheduled();
+      } else {
+        const nextDelay = simulation.nextRestDelayMs();
+        if (nextDelay !== null) {
+          scheduleRoamTimer(nextDelay);
+        }
       }
     }, Math.max(0, delayMs));
   };

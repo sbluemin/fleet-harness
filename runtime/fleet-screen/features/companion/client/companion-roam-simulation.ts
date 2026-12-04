@@ -252,6 +252,17 @@ export function createCompanionRoamSimulation(
       }
     }
 
+    if (bestScore === Number.NEGATIVE_INFINITY || Math.hypot(bestX - actor.x, bestY - actor.y) <= ARRIVAL_EPSILON_PX) {
+      const midX = (bounds.minX + bounds.maxX) * 0.5;
+      const midY = (bounds.minY + bounds.maxY) * 0.5;
+      const fallbackStepX = Math.max(ARRIVAL_EPSILON_PX * 4, Math.min(220, spanX * 0.35));
+      const fallbackStepY = Math.max(ARRIVAL_EPSILON_PX * 3, Math.min(140, spanY * 0.25));
+      const dirX = actor.x >= midX ? -1 : 1;
+      const dirY = actor.y >= midY ? -1 : 1;
+      bestX = clamp(actor.x + dirX * fallbackStepX, bounds.minX, bounds.maxX);
+      bestY = clamp(actor.y + dirY * fallbackStepY, bounds.minY, bounds.maxY);
+    }
+
     return {
       x: clamp(bestX, bounds.minX, bounds.maxX),
       y: clamp(bestY, bounds.minY, bounds.maxY),

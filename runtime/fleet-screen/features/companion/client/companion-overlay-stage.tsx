@@ -80,12 +80,12 @@ export function CompanionOverlayStage({
     const source = createCompanionCommodoreSource({
       homeConnectionId: initial.homeConnectionId,
       locale: initial.locale,
+      visible: initial.visible,
       onActorsChanged(actors) {
         runtime.syncActors(actors);
       },
     });
     sourceRef.current = source;
-    source.setVisible(initial.visible);
     if (initial.selectedCommodoreId !== null) {
       runtime.setSelectedCommodore(initial.selectedCommodoreId);
     }
