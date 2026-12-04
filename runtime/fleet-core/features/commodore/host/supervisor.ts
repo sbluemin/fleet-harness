@@ -2,7 +2,7 @@ import { nextRoutineAt } from "../shared/routines.js";
 import { BOARD_WRITE_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import type { ConsoleIsolatedAgentHost, ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
 import { createCommodoreMemoryConsolidator } from "./memory-consolidation.js";
-import type { MemoryConsolidationRequestResult, MemoryConsolidationStorePort } from "./memory-consolidation-types.js";
+import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE } from "../../execution/host/agent/agent-session.js";
 import { Buffer } from "node:buffer";
@@ -69,8 +69,6 @@ export interface CommodoreSupervisorDeps {
   readonly agent: ConsoleResidentAgentHost;
   /** 메모리 정리 전용 단기 격리 세션 호스트. 없으면 정리는 모델을 부르지 않고 종료한다. */
   readonly isolatedAgent?: ConsoleIsolatedAgentHost;
-  /** 저장소 정리 포트 — 생략 시 `store.memoryConsolidation`을 확인하며 없으면 fail-closed. */
-  readonly memoryConsolidation?: MemoryConsolidationStorePort;
   /** 메모리 정리 단기 세션 타임아웃(ms). 생략 시 기본값. */
   readonly memoryConsolidationTimeoutMs?: number;
   readonly attachments?: AttachmentHost;
@@ -513,7 +511,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   };
   const consolidator = createCommodoreMemoryConsolidator({
     store: deps.store,
-    ...(deps.memoryConsolidation ? { storage: deps.memoryConsolidation } : {}),
     ...(deps.isolatedAgent ? { isolatedAgent: deps.isolatedAgent } : {}),
     board: deps.board,
     ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),

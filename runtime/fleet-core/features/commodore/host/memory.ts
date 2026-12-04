@@ -325,9 +325,11 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
   };
 
   const inspect = (commodoreId: string, ref: string): MemoryStoredRecord => {
-    const { branch, topic, slug } = parseMemoryRef(ref);
-    const found = inspectAll(commodoreId).find((record) =>
-      record.entry.branch === branch && record.entry.topic === topic && record.entry.slug === slug);
+    const { root, branch, topic, slug, topicDir, file } = fileOf(commodoreId, ref);
+    if (!isRealDir(root) || !isRealDir(path.join(root, branch)) || !isRealDir(topicDir) || !isRealFile(file) || !containedInMemoryRoot(root, file)) {
+      throw new CommodoreStoreError("unknown_memory");
+    }
+    const found = parseMemoryStoredRecord(fs.readFileSync(file, "utf8"), branch, topic, slug);
     if (!found) throw new CommodoreStoreError("unknown_memory");
     return found;
   };

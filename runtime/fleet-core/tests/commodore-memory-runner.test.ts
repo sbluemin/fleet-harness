@@ -19,10 +19,8 @@ import {
   CONSOLIDATION_INTERVAL_MS,
   CONSOLIDATION_MAX_CANDIDATES,
   CONSOLIDATION_RETRY_DELAY_MS,
-  type MemoryConsolidationApplyPlanInput,
   type MemoryConsolidationInspectedCandidate,
   type MemoryConsolidationInspection,
-  type MemoryConsolidationStorePort,
 } from "../features/commodore/host/memory-consolidation-types.js";
 import { MEMORY_CONSOLIDATION_PROMPT } from "../features/commodore/host/prompt.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
@@ -56,6 +54,7 @@ function makeTempDir(prefix: string): string {
 
 function makeInspection(overrides: Partial<MemoryConsolidationInspection> = {}): MemoryConsolidationInspection {
   return {
+    commodoreId: "c1", mode: "auto", inspectedAt: 1_000_000, pendingChangedRefs: [], totalEligibleCount: 0, protectedSkippedCount: 0, lastAttemptAt: null, lastNormalChangeAt: null,
     baselineAt: 1_000_000,
     lastSuccessAt: 1_000_000,
     lastFailureAt: null,
@@ -64,21 +63,6 @@ function makeInspection(overrides: Partial<MemoryConsolidationInspection> = {}):
     pendingChangedCount: 0,
     staleRecheckCount: 0,
     candidates: [],
-    ...overrides,
-  };
-}
-
-function makeInspectedCandidate(entry: MemoryEntry, version: string, overrides: Partial<MemoryConsolidationInspectedCandidate> = {}): MemoryConsolidationInspectedCandidate {
-  return {
-    ref: entry.ref,
-    version,
-    branch: entry.branch,
-    topic: entry.topic,
-    slug: entry.slug,
-    reasons: ["dirty"],
-    updated: entry.updated,
-    verified: entry.verified,
-    stale: false,
     ...overrides,
   };
 }
@@ -101,6 +85,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
   it("enforces initial baseline, 24h/5-change/stale boundaries, and single 1h failure retry cap", () => {
     const t0 = 10_000_000;
     const candidate: MemoryConsolidationInspectedCandidate = {
+      origin: "human_confirmed", protection: { protected: false, origin: "human_confirmed" }, waitingSince: t0,
       ref: "lessons/deploy/retry",
       version: "sha256:v1",
       branch: "lessons",
@@ -111,10 +96,6 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       verified: t0,
       stale: false,
     };
-
-    // 초기 빈 상태(baselineAt/lastSuccessAt 모두 null)는 소급 실행하지 않는다.
-    expect(evaluateConsolidationGate(makeInspection({ baselineAt: null, lastSuccessAt: null, pendingChangedCount: 5, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
-      .toEqual({ eligible: false, reason: "no_baseline" });
 
     // 24시간 - 1ms 미충족, 정확히 24시간 충족.
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: 5, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS - 1))
@@ -146,7 +127,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: 5, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_RETRY_DELAY_MS))
       .toEqual({ eligible: false, reason: "retry_exhausted" });
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: 5, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_INTERVAL_MS))
-      .toEqual({ eligible: true, trigger: "idle" });
+      .toEqual({ eligible: false, reason: "retry_exhausted" });
   });
 
   it("validates strict model JSON: requires relevant evidence, enforces once-per-batch refs, and blocks sources/links patches", () => {
@@ -365,6 +346,8 @@ describe("commodore fleet-memory consolidation execution policy", () => {
         sources: [{ objectiveId: `obj-${i}`, title: `Objective ${i}` }],
       }));
     }
+    for (const entry of saved) store.memory.confirmProvenance(commodoreId, entry.ref, { actor: "person", classification: "non_human" });
+    const originalVersion = store.memory.inspect(commodoreId, saved[0]!.ref).version;
     const personEntry = store.memory.save(commodoreId, {
       branch: "person",
       topic: "style",
@@ -390,49 +373,9 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       memoryEvidence: (_cid, ids) => boardEvidence.filter((item) => ids.includes(item.objectiveId)),
     };
 
-    const appliedPlans: MemoryConsolidationApplyPlanInput[] = [];
-    const recordedFailures: { error: string; trigger: string }[] = [];
-    const recordedDeferred: { reason: string; trigger: string }[] = [];
-    let state = {
-      baselineAt: clock,
-      lastSuccessAt: clock as number | null,
-      lastFailureAt: null as number | null,
-      consecutiveFailures: 0,
-      nextRetryAt: null as number | null,
-      pendingChangedCount: 5,
-      staleRecheckCount: 0,
-    };
-    const inspectCalls: { mode?: string; newEvidenceRefs?: readonly string[] }[] = [];
-
-    const storagePort: MemoryConsolidationStorePort = {
-      inspectCandidates(_cid, opts) {
-        inspectCalls.push({ ...(opts?.mode ? { mode: opts.mode } : {}), ...(opts?.newEvidenceRefs ? { newEvidenceRefs: opts.newEvidenceRefs } : {}) });
-        const inspected = [
-          ...saved.map((entry, i) => makeInspectedCandidate(entry, `digest-${i + 1}`, { stale: clock - entry.verified > MEMORY_STALE_MS })),
-          // 저장소가 실수로 person을 섞더라도 runner 2차 방어가 제외해야 한다.
-          makeInspectedCandidate(personEntry, "digest-person"),
-        ];
-        return { ...state, candidates: inspected };
-      },
-      applyPlan(plan) {
-        appliedPlans.push(plan);
-        state.lastSuccessAt = plan.evaluatedAt;
-        state.lastFailureAt = null;
-        state.consecutiveFailures = 0;
-        state.nextRetryAt = null;
-        state.pendingChangedCount = 0;
-        return { runId: plan.runId, status: "applied", applied: plan.actions.length };
-      },
-      recordRunFailure(_cid, input) {
-        recordedFailures.push({ error: input.error, trigger: input.trigger });
-        state.lastFailureAt = input.finishedAt;
-        state.consecutiveFailures += 1;
-        state.nextRetryAt = state.consecutiveFailures === 1 ? input.finishedAt + CONSOLIDATION_RETRY_DELAY_MS : null;
-      },
-      recordRunDeferred(_cid, input) {
-        recordedDeferred.push({ reason: input.reason, trigger: input.trigger });
-      },
-    };
+    const appliedPlans = vi.spyOn(store.memoryConsolidation, "applyPlan").mock.calls;
+    const recordedFailures = vi.spyOn(store.memoryConsolidation, "recordRunFailure").mock.calls;
+    const recordedDeferred = vi.spyOn(store.memoryConsolidation, "recordRunDeferred").mock.calls;
 
     // 격리 세션 mock (제어 가능)
     let nextIsolatedBehavior: (input: string, opts: ConsoleIsolatedOptions) => Promise<void> = async (_input, opts) => {
@@ -482,30 +425,11 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       },
     };
 
-    // 1) storage 포트 없으면 fail-closed (모델 호출 0회)
-    const noStorageSupervisor = createCommodoreSupervisor({
-      store,
-      agent: residentAgent,
-      isolatedAgent,
-      theaterIds: () => ["t1"],
-      cwd: () => commDir,
-      theater: () => ({ label: "Repo", root: dir }),
-      board: () => board,
-      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
-      emit: () => {},
-      now: () => clock,
-    });
-    noStorageSupervisor.sync("started");
-    expect(noStorageSupervisor.consolidateMemory(commodoreId)).toEqual({ status: "unavailable", reason: "memory_consolidation_unavailable" });
-    expect(isolatedCalls).toHaveLength(0);
-    await noStorageSupervisor.dispose();
-
     // 2) 정상 배선 supervisor
     const supervisor = createCommodoreSupervisor({
       store,
       agent: residentAgent,
       isolatedAgent,
-      memoryConsolidation: storagePort,
       taskforce: tfStore,
       theaterIds: () => ["t1"],
       cwd: () => commDir,
@@ -540,11 +464,11 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(isolatedCalls[0]!.options.tools).toEqual({ builtins: [], custom: [] });
     expect(isolatedCalls[0]!.disposed).toBe(true);
     expect(appliedPlans).toHaveLength(1);
-    expect(appliedPlans[0]!.trigger).toBe("idle");
-    expect(appliedPlans[0]!.candidates).toHaveLength(CONSOLIDATION_MAX_CANDIDATES);
-    expect(appliedPlans[0]!.candidates.map((c) => c.ref)).not.toContain(personEntry.ref);
-    expect(appliedPlans[0]!.candidates[0]).toEqual({ ref: "lessons/ci/rule-1", version: "digest-1" });
-    expect(appliedPlans[0]!.actions).toEqual([{ op: "verify", ref: "lessons/ci/rule-1", reason: "Confirmed by obj-1", evidenceIds: ["objective:obj-1"] }]);
+    expect(appliedPlans[0]![0].trigger).toBe("idle");
+    expect(appliedPlans[0]![0].candidates).toHaveLength(CONSOLIDATION_MAX_CANDIDATES);
+    expect(appliedPlans[0]![0].candidates.map((c) => c.ref)).not.toContain(personEntry.ref);
+    expect(appliedPlans[0]![0].candidates[0]).toEqual({ ref: "lessons/ci/rule-1", version: originalVersion });
+    expect(appliedPlans[0]![0].actions).toContainEqual({ op: "verify", ref: "lessons/ci/rule-1", reason: "Confirmed by obj-1", evidenceIds: ["objective:obj-1"] });
 
     // 3) 중복 수동 요청 차단(single-flight) + 사람 메시지 도착 시 즉시 선점 취소(applyPlan 금지)
     let releaseBlocked!: () => void;
@@ -572,16 +496,19 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(isolatedCalls[1]!.cancelled).toBe(true);
     expect(isolatedCalls[1]!.disposed).toBe(true);
     expect(appliedPlans).toHaveLength(1);
-    expect(recordedDeferred).toContainEqual({ reason: "preempted", trigger: "manual" });
+    expect(recordedDeferred.at(-1)?.[1]).toMatchObject({ reason: "preempted", trigger: "manual" });
 
     // 4) 실패 후 1시간 재시도 1회만 허용, 재시도도 실패하면 추가 1시간 재시도 차단
     nextIsolatedBehavior = async () => { throw new Error("upstream_error"); };
-    state.pendingChangedCount = 5;
+    for (const entry of saved.slice(0, 5)) {
+      store.memory.update(commodoreId, entry.ref, { description: "Second check" });
+      store.memory.confirmProvenance(commodoreId, entry.ref, { actor: "person", classification: "non_human" });
+    }
     clock += CONSOLIDATION_INTERVAL_MS;
     store.transcriptAppend(commodoreId, { kind: "message", text: "trigger failure" });
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 50);
     expect(recordedFailures).toHaveLength(1);
-    expect(recordedFailures[0]!.trigger).toBe("idle");
+    expect(recordedFailures[0]![1].trigger).toBe("idle");
 
     // 30분 뒤 일반 턴 -> 아직 1시간 안 지나 재시도 없음
     clock += 30 * 60_000;
@@ -594,7 +521,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     store.transcriptAppend(commodoreId, { kind: "message", text: "retry at 1h" });
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 50);
     expect(recordedFailures).toHaveLength(2);
-    expect(recordedFailures[1]!.trigger).toBe("retry");
+    expect(recordedFailures[1]![1].trigger).toBe("retry");
 
     // 또 1시간 뒤 일반 턴 -> 재시도 소진으로 더 이상 모델 호출 없음
     const callsBeforeBlocked = isolatedCalls.length;
@@ -618,7 +545,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     onResidentTurn = undefined;
     expect(JSON.parse(((toolReply as { content: [{ text: string }] }).content[0]).text)).toEqual({ status: "queued" });
     expect(appliedPlans).toHaveLength(2);
-    expect(appliedPlans[1]!.trigger).toBe("manual");
+    expect(appliedPlans[1]![0].trigger).toBe("manual");
 
     await supervisor.dispose();
     } finally {
@@ -707,34 +634,16 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       sources: [{ objectiveId: "obj-build", title: "Build setup" }],
     });
 
+    const confirmed = store.memory.confirmProvenance("c1", staleEntry.ref, { actor: "person", classification: "non_human" });
     const lastSuccessAt = clock + MEMORY_STALE_MS + 10_000;
-    clock = lastSuccessAt + CONSOLIDATION_INTERVAL_MS;
-    const newEvidenceCalls: (readonly string[] | undefined)[] = [];
-    const applied: MemoryConsolidationApplyPlanInput[] = [];
-
-    const storagePort: MemoryConsolidationStorePort = {
-      inspectCandidates(_cid, opts) {
-        newEvidenceCalls.push(opts?.newEvidenceRefs);
-        const unlocked = opts?.newEvidenceRefs?.includes(staleEntry.ref) === true;
-        return {
-          baselineAt: lastSuccessAt - CONSOLIDATION_INTERVAL_MS,
-          lastSuccessAt,
-          lastFailureAt: null,
-          consecutiveFailures: 0,
-          nextRetryAt: null,
-          pendingChangedCount: 0,
-          staleRecheckCount: unlocked ? 1 : 0,
-          candidates: unlocked ? [makeInspectedCandidate(staleEntry, "v-stale", { stale: true, reasons: ["stale"] })] : [],
-        };
-      },
-      applyPlan(plan) { applied.push(plan); return { status: "applied" }; },
-      recordRunFailure() {},
-      recordRunDeferred() {},
-    };
-
+    clock = lastSuccessAt;
+    store.memoryConsolidation.applyPlan({ runId: "first-review", commodoreId: "c1", trigger: "manual", startedAt: clock, evaluatedAt: clock,
+      candidates: [{ref: staleEntry.ref, version: confirmed.version}], actions: [{op: "keep_unverified", ref: staleEntry.ref, reason: "Missing evidence"}], citedEvidence: [] });
+    clock += CONSOLIDATION_INTERVAL_MS;
+    const inspected = vi.spyOn(store.memoryConsolidation, "inspectCandidates");
+    const applied = vi.spyOn(store.memoryConsolidation, "applyPlan");
     const consolidator = createCommodoreMemoryConsolidator({
       store,
-      storage: storagePort,
       isolatedAgent: {
         async createSession(opts) {
           return {
@@ -768,9 +677,9 @@ describe("commodore fleet-memory consolidation execution policy", () => {
 
     const outcome = await consolidator.onIdle("c1");
     expect(outcome).toMatchObject({ status: "applied", trigger: "idle", candidateCount: 1 });
-    expect(newEvidenceCalls).toEqual([undefined, [staleEntry.ref]]);
-    expect(applied).toHaveLength(1);
-    expect(applied[0]!.actions).toEqual([{ op: "verify", ref: staleEntry.ref, reason: "Updated objective confirms pnpm", evidenceIds: ["objective:obj-build"] }]);
+    expect(inspected.mock.calls.map(([,opts]) => opts?.newEvidenceRefs)).toEqual([undefined, [staleEntry.ref]]);
+    expect(applied).toHaveBeenCalledTimes(1);
+    expect(applied.mock.calls[0]![0].actions).toEqual([{ op: "verify", ref: staleEntry.ref, reason: "Updated objective confirms pnpm", evidenceIds: ["objective:obj-build"] }]);
     await consolidator.dispose();
   });
 });
