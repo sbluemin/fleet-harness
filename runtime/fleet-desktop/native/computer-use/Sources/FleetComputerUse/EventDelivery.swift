@@ -164,7 +164,6 @@ struct EventSequence {
     to win: WindowInfo,
     using symbols: WindowSymbols,
     revalidate: () throws -> Void,
-    shouldStop: () -> Bool = { false },
     onPosted: () -> Void = {}
   ) async throws {
     try Task.checkCancellation()
@@ -174,14 +173,14 @@ struct EventSequence {
       try await pause(50)
     }
     for step in beforeFocusPrimer {
-      if Task.isCancelled || shouldStop() { throw CancellationError() }
+      try Task.checkCancellation()
       step.event.postToPid(win.key.pid)
       if step.delayAfter > 0 { try await pause(step.delayAfter) }
     }
     // 프라이머 도중 창이 사라졌다면 실제 제스처/키 입력은 시작하지 않는다.
     try revalidate()
     for step in events {
-      if Task.isCancelled || shouldStop() { throw CancellationError() }
+      try Task.checkCancellation()
       onPosted()
       step.event.postToPid(win.key.pid)
       if step.delayAfter > 0 { try await pause(step.delayAfter) }

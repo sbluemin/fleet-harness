@@ -174,14 +174,8 @@ enum HelperMain {
     let wire = Wire()
     let lifetime = InputLifetime()
     let exitGuard = ShutdownExit()
-    let humanInput = HumanInputMonitor(onTriggered: {
-      // 계약: 추가 payload 없이 단일 humanInput 이벤트만 송신하고 진행 중 입력을 즉시 취소한다.
-      wire.emit(["event": "humanInput"])
-      lifetime.cancelCurrent()
-    })
-    let service = HelperService(humanInput: humanInput)
+    let service = HelperService()
     let terminate: @Sendable () -> Void = {
-      humanInput.stop()
       lifetime.close()
       wire.closeStream()
       // MainActor가 네이티브 호출에 막힌 경우에도 부모 없이 입력 도우미가 남지 않으면서,
@@ -194,7 +188,6 @@ enum HelperMain {
     termSource.resume()
     let requests = wire.requests(
       onShutdown: {
-        humanInput.stop()
         lifetime.cancelCurrent()
       },
       onEOF: terminate
@@ -215,7 +208,6 @@ enum HelperMain {
         lifetime.install(task)
         let watchdog = DispatchWorkItem {
           guard deadline.take() else { return }
-          humanInput.stop()
           task.cancel()
           // 타임아웃 뒤에는 이 프로세스에서 다음 입력을 받지 않는다. 호출자는 먼저 관측해야 한다.
           DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(400)) { _exit(1) }
@@ -232,7 +224,6 @@ enum HelperMain {
         case .success(let data):
           wire.emit(["id": request.id, "ok": true, "result": data])
           if request.method == "shutdown" {
-            humanInput.stop()
             service.hideCursor(animated: false)
             _exit(0)
           }
@@ -241,15 +232,12 @@ enum HelperMain {
             wire.emit(["id": request.id, "ok": true, "result": sent])
           } else if let helperError = failure as? HelperError {
             wire.fail(id: request.id, helperError, isAction: request.method == "act")
-          } else if humanInput.isTriggered {
-            wire.fail(id: request.id, HelperError("user_busy"), isAction: request.method == "act")
           } else {
             wire.fail(id: request.id, HelperError("internal"), isAction: request.method == "act")
           }
         }
         if lifetime.isClosed { break }
       }
-      humanInput.stop()
       service.hideCursor(animated: false)
       _exit(0)
     }

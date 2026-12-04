@@ -250,7 +250,7 @@ enum Foreground {
   }
 
   /// 왼쪽 클릭. 같은 자리로 이동 이벤트를 두 번 먼저 보낸다. 화면 밖 프라이머 클릭은 게스트에 실제 클릭으로 들어가므로(44f8f9a9 13a) 보내지 않는다.
-  static func click(route: ForegroundRoute, screen: CGPoint, shouldStop: () -> Bool = { false }, sent: () -> Void) async throws {
+  static func click(route: ForegroundRoute, screen: CGPoint, sent: () -> Void) async throws {
     let local = CGPoint(x: screen.x - route.frame.minX, y: screen.y - route.frame.minY)
     let group = Int64(clockNow() * 1000) & 0xffff_ffff
     // 출처 없이 만든다. HID 상태 출처의 클릭은 원격 시트 패널이 버렸다(eb7cf15c 실측). 가상 머신은 둘 다 받았다.
@@ -264,11 +264,11 @@ enum Foreground {
       return e
     }
     for _ in 0..<2 {
-      if Task.isCancelled || shouldStop() { throw CancellationError() }
+      try Task.checkCancellation()
       send(try mouse(.mouseMoved, count: 0, phase: 2), to: route.pid)
       try await pause(60)
     }
-    if Task.isCancelled || shouldStop() { throw CancellationError() }
+    try Task.checkCancellation()
     sent()
     send(try mouse(.leftMouseDown, count: 1, phase: 3), to: route.pid)
     if Task.isCancelled {
@@ -277,15 +277,15 @@ enum Foreground {
       _ = try? await pause(28)
     }
     send(try mouse(.leftMouseUp, count: 1, phase: 3), to: route.pid)
-    if Task.isCancelled || shouldStop() { throw CancellationError() }
+    try Task.checkCancellation()
   }
 
   /// 키는 HID 상태 출처로 만든다(가상 머신에서 실측한 조합).
-  static func keys(_ strokes: [KeyStroke], route: ForegroundRoute, shouldStop: () -> Bool = { false }, sent: () -> Void) async throws {
+  static func keys(_ strokes: [KeyStroke], route: ForegroundRoute, sent: () -> Void) async throws {
     let source = CGEventSource(stateID: .hidSystemState)
     var didSend = false
     for (i, stroke) in strokes.enumerated() {
-      if Task.isCancelled || shouldStop() { throw CancellationError() }
+      try Task.checkCancellation()
       if !didSend { didSend = true; sent() }
       for down in [true, false] {
         guard let e = CGEvent(keyboardEventSource: source, virtualKey: stroke.code, keyDown: down) else { throw HelperError("internal", "event_creation_failed") }

@@ -276,21 +276,15 @@ private struct Expectation {
   private var hoverTask: Task<Void, Never>?
   private var check: Object = ["ok": false, "reason": "not_ready", "ms": 0]
   private let activation = ActivationGuard()
-  private let humanInput: HumanInputMonitor
 
-  init(humanInput: HumanInputMonitor = HumanInputMonitor()) {
+  init() {
     let fault = ProcessInfo.processInfo.environment["FLEET_COMPUTER_USE_FAULT"].flatMap(Fault.init(rawValue:))
     let symbols = WindowSymbols(omitWindowLocation: fault == .symbols)
     self.fault = fault
     self.symbols = symbols
     self.catalog = WindowCatalog(symbols: symbols)
-    self.humanInput = humanInput
     // 앱 실행이 끝나기(NSApp.run) 전에 걸어야 실행 직후의 활성화도 되돌린다.
     activation.start()
-  }
-
-  private func checkHumanInput() throws {
-    if humanInput.poll() { throw HelperError("user_busy") }
   }
 
   func initialize() async -> Object {
@@ -328,12 +322,10 @@ private struct Expectation {
       try validateKeys(p, allowed: [])
       let os = ProcessInfo.processInfo.operatingSystemVersion
       let version = "\(os.majorVersion).\(os.minorVersion)" + (os.patchVersion == 0 ? "" : ".\(os.patchVersion)")
-      let permissions = HelperPermissions()
-      var hello: Object = ["protocol": 1, "helperVersion": 1, "appConcurrency": true, "os": version, "permissions": permissions.json,
+      var hello: Object = ["protocol": 1, "helperVersion": 1, "appConcurrency": true, "os": version, "permissions": HelperPermissions().json,
                            "symbols": symbols.json, "selfCheck": check, "activationYields": activation.yields]
       if let permissionHolder { hello["permissionHolder"] = permissionHolder }
       if permissionHolderHostsConsole { hello["permissionHolderHostsSession"] = true }
-      if permissions.allowed && check["ok"] as? Bool == true { humanInput.arm() }
       return hello
     case "requestPermissions":
       try validateKeys(p, allowed: ["permissions"])
@@ -362,9 +354,7 @@ private struct Expectation {
     case "focus": return try await focus(p)
     case "recheck":
       try validateKeys(p, allowed: [])
-      let result = await recheck()
-      if HelperPermissions().allowed && result["ok"] as? Bool == true { humanInput.arm() }
-      return result
+      return await recheck()
     case "verify": return try await verify(p)
     case "cursor":
       try validateKeys(p, allowed: ["op"])
@@ -373,7 +363,6 @@ private struct Expectation {
       return [:]
     case "shutdown":
       try validateKeys(p, allowed: [])
-      humanInput.stop()
       hideCursor(animated: false)
       return [:]
     default: throw HelperError("invalid_params", "unknown method")
@@ -486,7 +475,6 @@ private struct Expectation {
     // 손쉬운 사용이 없으면 AX 트리가 오류 없이 비어 버려 부족이 클릭 단계에서야 드러난다. 여기서 함께 알린다.
     let permissions = HelperPermissions()
     guard permissions.allowed else { throw permissions.error }
-    humanInput.arm()
     let tree = viewOnly ? AXTree(root: nil, nodes: [], complete: false, windowTitle: nil) : try await readPrepared(&win)
     let expanded = try expand.map { try ax.resolve($0, tree: tree, window: win) }
     let output = tree.snapshot(find: find, expand: expanded, limit: limit, valueLimit: valueLimit)
@@ -513,7 +501,6 @@ private struct Expectation {
     let timeout = try boundedInt(p["timeoutMs"], name: "timeoutMs", default: 0, range: 0...10_000)
     let permissions = HelperPermissions()
     guard permissions.allowed else { throw permissions.error }
-    humanInput.arm()
     let start = clockNow()
     func result(index: Int, actual: Object) -> Object {
       var result: Object = ["index": index, "expected": expect[index].raw, "waitedMs": millis(since: start)]
@@ -640,12 +627,9 @@ private struct Expectation {
     if !win.onscreen { throw HelperError("needs_visible_window", details: ["reason": win.minimized ? "minimized" : win.hidden ? "hidden" : "offscreen"]) }
     let permissions = HelperPermissions()
     guard permissions.allowed else { throw permissions.error }
-    humanInput.arm()
-    try checkHumanInput()
     let tree = read(&win)
     let node = try optionalRef(p["ref"]).map { try ax.resolve($0, tree: tree, window: win) }
     try Task.checkCancellation()
-    try checkHumanInput()
     let current = try window(pid, id, started: started)
     guard current.key == win.key else { throw HelperError.unavailable("closed") }
     guard let focused = try? await settleEditableFocus(node, in: win, root: tree.root) else { return ["editable": false] }
@@ -666,8 +650,6 @@ private struct Expectation {
     let permissions = HelperPermissions()
     guard permissions.allowed else { throw permissions.error }
     guard check["ok"] as? Bool == true else { throw HelperError("self_check_failed", check["reason"] as? String ?? "") }
-    humanInput.arm()
-    try checkHumanInput()
     guard win.key.launched != nil else { throw HelperError.unavailable() }
     // 최소화·숨김 창은 앞으로 올리지 않고 요소 동작·값 설정·스크롤만 보낸다. 입력칸 포커스를 확인할 수 없어 타이핑·키·드래그는
     // 보내기 전에 거절한다(dbdbe742 실측: type은 no_editable_focus, set_value·AXPress·스크롤 이벤트는 반영).
@@ -694,7 +676,6 @@ private struct Expectation {
 
     func revalidate() throws {
       try Task.checkCancellation()
-      try checkHumanInput()
       let current = try window(pid, id, started: started)
       guard current.key == win.key else { throw HelperError.unavailable("closed") }
       if let requiredFrame {
@@ -808,7 +789,7 @@ private struct Expectation {
           // 비활성 AppKit 앱이 대상 창을 포커스 창으로 보고하지 않으면(창을 닫았다 다시 연 경우 등) 입력칸 포커스를 확인할 수 없다
           // (dbdbe742 실측). 그때만 창 프라이머로 창을 key로 만든 뒤 한 번 더 확인한다. 프라이머는 화면 밖 좌표의 클릭과 focus
           // 레코드뿐이라 창 내용에 닿지 않는다. 앞의 경로가 통하는 경우(활성 앱, 시트, 이미 key인 창)는 바뀌지 않는다.
-          try await factory.windowPrimer(win).send(to: win, using: symbols, revalidate: revalidate, shouldStop: { [humanInput] in humanInput.poll() })
+          try await factory.windowPrimer(win).send(to: win, using: symbols, revalidate: revalidate)
           guard try await settleReportedKeyWindow(win, root: before.root) else { throw error }
           notes.append("key_window_primed")
           target = try focusEditable(node, in: win, root: before.root, mayFocus: true)
@@ -926,20 +907,18 @@ private struct Expectation {
       } }
       var clicked = false
       var posted = false
-      let shouldStop: @Sendable () -> Bool = { [humanInput] in humanInput.poll() }
       do {
         if let windowPrimer {
-          try await windowPrimer.send(to: win, using: symbols, revalidate: revalidate, shouldStop: shouldStop)
+          try await windowPrimer.send(to: win, using: symbols, revalidate: revalidate)
           // 프라이머는 페이지에 닿지 않으므로, 창이 key가 된 것을 확인하지 못하면 입력 전에 거절해도 보낸 입력이 없다.
           guard try await settleReportedKeyWindow(win, root: before.root) else { throw HelperError("no_editable_focus", "key_window_unconfirmed") }
         }
         if let primer {
-          try await primer.click.send(to: win, using: symbols, revalidate: revalidate, shouldStop: shouldStop, onPosted: { clicked = true })
+          try await primer.click.send(to: win, using: symbols, revalidate: revalidate, onPosted: { clicked = true })
           clicked = true
           notes.append("key_window_click")
           record.confirmed(via: via, notes: notes)
           try await pause(150)
-          try checkHumanInput()
           _ = AXReader.set(primer.element, kAXSelectedTextRangeAttribute, primer.range)
           try await pause(50)
           guard let restored = AXReader.selectedRange(primer.element), let wanted = AXReader.range(primer.range),
@@ -947,7 +926,7 @@ private struct Expectation {
             throw HelperError("timeout", "selection_restore_unconfirmed")
           }
         }
-        try await sequence.send(to: win, using: symbols, revalidate: revalidate, shouldStop: shouldStop, onPosted: { posted = true })
+        try await sequence.send(to: win, using: symbols, revalidate: revalidate, onPosted: { posted = true })
       } catch {
         dragging?.cancel()
         hideCursor(animated: false)
@@ -957,8 +936,7 @@ private struct Expectation {
         if posted, (error as? HelperError)?.code != "timeout" { throw HelperError("timeout", "event_delivery_interrupted") }
         // 프라이머 전송 중의 HelperError(재검증 실패)는 실제 클릭 이벤트 전에만 난다(EventSequence.send).
         // 그 밖의 오류(취소 등)는 클릭이 반쯤 나간 뒤일 수 있으므로 전송 불명으로 올린다.
-        if primer != nil, !(error is HelperError), !humanInput.isTriggered { throw HelperError("timeout", "key_window_click_unknown") }
-        if humanInput.isTriggered { throw HelperError("user_busy") }
+        if primer != nil, !(error is HelperError) { throw HelperError("timeout", "key_window_click_unknown") }
         throw error
       }
       record.confirmed(via: via, notes: notes)
@@ -1007,20 +985,18 @@ private struct Expectation {
     if !clicks && route.pid != win.key.pid { throw HelperError("foreground_unsupported", details: ["reason": "sheet_keys"]) }
     defer { idleCursor() }
     await startCursor(point, in: win)
-    try checkHumanInput()
     try await Foreground.waitForIdle()
     try revalidate()
     let session = try await Foreground.activate(win, keyboard: !clicks, symbols: symbols)
     var sent = false
-    let shouldStop: @Sendable () -> Bool = { [humanInput] in humanInput.poll() }
     do {
       try await pause(120)
       try revalidate()
       if request.name == .type { await cursor?.pulse(.typing(true)) }
       if clicks, let point {
-        try await Foreground.click(route: route, screen: win.screen(point), shouldStop: shouldStop) { sent = true }
+        try await Foreground.click(route: route, screen: win.screen(point)) { sent = true }
       } else {
-        try await Foreground.keys(strokes, route: route, shouldStop: shouldStop) { sent = true }
+        try await Foreground.keys(strokes, route: route) { sent = true }
       }
       if request.name == .type { await cursor?.pulse(.typing(false)) }
       try? await pause(150)
@@ -1028,7 +1004,6 @@ private struct Expectation {
       let restored = await Foreground.restore(session)
       hideCursor(animated: false)
       if sent { throw HelperError("timeout", restored ? "foreground_delivery_unknown" : "foreground_delivery_unknown_focus_not_restored") }
-      if humanInput.isTriggered { throw HelperError("user_busy") }
       throw error
     }
     let restored = await Foreground.restore(session)
