@@ -1,0 +1,629 @@
+/* 플러그인 우측 본문 통합 스테이지(A안: 통합 허브 + 상단 범위 바).
+   theme.css 토큰만 소비하며, 신호색은 상태에만, 정체성 색은 아바타에만 쓴다. */
+
+.commodore-plugins-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.commodore-plugins-stage-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: calc(var(--conversation-top-row, 52px) + var(--space-3))
+    max(var(--space-5), env(safe-area-inset-right))
+    max(var(--space-10), env(safe-area-inset-bottom))
+    max(var(--space-5), env(safe-area-inset-left));
+}
+
+.commodore-plugins-stage-inner {
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+/* ── 헤더 및 상단 범위 바 ──────────────────────────────────────────── */
+
+.commodore-stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-right: var(--conversation-caption-reserve, 0px);
+}
+
+.commodore-stage-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.commodore-stage-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--t-xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.commodore-stage-lede {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.commodore-stage-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.commodore-stage-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.commodore-stage-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-regular);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.commodore-stage-scope:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.commodore-stage-scope[aria-selected="true"] {
+  background: var(--surface-panel);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.commodore-stage-scope:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.commodore-stage-scope-count {
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.commodore-stage-scope-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--hairline);
+  margin: 0 2px;
+  flex: none;
+}
+
+/* ── 통합 검색 및 유형·마켓 필터 툴바 ────────────────────────────────── */
+
+.commodore-stage-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.commodore-stage-toolbar-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.commodore-stage-toolbar-main > .commodore-palette-search.is-inline {
+  flex: 1 1 220px;
+}
+
+.commodore-stage-types {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.commodore-stage-type-btn {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-regular);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.commodore-stage-type-btn:hover {
+  background: var(--control-wash-hover);
+  color: var(--text-primary);
+}
+
+.commodore-stage-type-btn[aria-checked="true"] {
+  background: var(--control-wash);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.commodore-stage-type-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+/* ── 섹션 및 내 플러그인 행 ─────────────────────────────────────────── */
+
+.commodore-stage-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.commodore-stage-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.commodore-stage-section-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+}
+
+.commodore-stage-section-count {
+  color: var(--text-tertiary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.commodore-stage-my-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  overflow: hidden;
+}
+
+.commodore-stage-my-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+
+.commodore-stage-my-row + .commodore-stage-my-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.commodore-stage-my-row.is-replaced > .commodore-stage-my-main > .commodore-stage-row-open {
+  opacity: 0.55;
+}
+
+.commodore-stage-my-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.commodore-stage-row-open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.commodore-stage-row-open:hover .commodore-stage-item-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.commodore-stage-row-open:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.commodore-stage-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.commodore-stage-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+  font-size: var(--t-sm);
+}
+
+/* ── 2열 카탈로그 디렉터리 카드 ─────────────────────────────────────── */
+
+.commodore-stage-market-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.commodore-stage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.commodore-stage-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+}
+
+.commodore-stage-card:hover {
+  border-color: var(--hairline-strong);
+}
+
+.commodore-stage-card-open {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.commodore-stage-card-open:hover .commodore-stage-item-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.commodore-stage-card-open:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.commodore-stage-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.commodore-stage-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.commodore-stage-item-name {
+  color: var(--text-primary);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.commodore-stage-item-desc {
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  line-height: 1.48;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.commodore-stage-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+}
+
+.commodore-stage-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.commodore-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--control-wash);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.commodore-stage-pill.is-positive {
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.commodore-stage-pill.is-info {
+  background: var(--aurora-glow);
+  color: var(--aurora-ink);
+}
+
+.commodore-stage-empty-card {
+  padding: var(--space-6) var(--space-4);
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+}
+
+/* ── 뒤로가기 맥락 바 및 상세 뷰 ────────────────────────────────────── */
+
+.commodore-stage-back-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.commodore-stage-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.commodore-stage-back-btn > svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.commodore-stage-back-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.commodore-stage-back-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.commodore-stage-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.commodore-stage-detail-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.commodore-stage-detail-id {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.commodore-stage-detail-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.commodore-stage-detail-name {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--t-xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.commodore-stage-detail-meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+}
+
+.commodore-stage-detail-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: none;
+}
+
+.commodore-stage-session-note {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+}
+
+.commodore-stage-scopes-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  overflow: hidden;
+}
+
+.commodore-stage-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.commodore-stage-scope-row + .commodore-stage-scope-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.commodore-stage-scope-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.commodore-stage-scope-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+}
+
+.commodore-stage-scope-row-hint {
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+}
+
+@container (max-width: 640px) {
+  .commodore-plugins-stage-scroll {
+    padding: calc(var(--conversation-top-row, 52px) + var(--space-2))
+      max(var(--space-4), env(safe-area-inset-right))
+      max(var(--space-8), env(safe-area-inset-bottom))
+      max(var(--space-4), env(safe-area-inset-left));
+  }
+
+  .commodore-stage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .commodore-stage-detail-action {
+    align-items: flex-start;
+  }
+
+  .commodore-stage-types {
+    width: 100%;
+  }
+
+  .commodore-stage-type-btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+}
