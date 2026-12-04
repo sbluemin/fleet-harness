@@ -10,7 +10,7 @@ import { SETTINGS_RAIL_ENTRY_ID } from "../../../../../features/settings/client/
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { approvalItems, approvalTick, subscribeApprovals } from "../../../../../features/execution/client/approval/store.js";
-import { objectiveRecordClusterId } from "../../integration/feature-registry.js";
+import { objectiveRecordClusterId } from "../../integration/feature-registry-context.js";
 import type { ObjectiveRecord, ConsoleState } from "../../integration/types.js";
 import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
 

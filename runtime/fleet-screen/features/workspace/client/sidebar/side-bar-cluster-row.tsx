@@ -6,7 +6,6 @@ import type { ObjectiveClusterRow, ObjectiveClusterRowGlyph, ObjectiveClusterRow
 import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
-import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { objectiveRecordMarkLabel, resolveObjectiveActivity, resolveObjectiveMarkVisual, type ObjectiveActivityVisual, type ObjectiveMarkVisual } from "../../../execution/client/objective-activity.js";
 import { getIdleArrivalIds } from "../../../execution/client/objective-marks.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../execution/client/avatar-activity.js";
@@ -311,7 +310,6 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
 export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, settled = false, popups, rowGlyphs, presentation }: SideBarClusterRowProps) {
   const t = useT();
   const locale = useConsoleLocale();
-  const registry = useFeatureRegistry();
   const { layout, row, anchor } = item;
   // 지휘관이나 구성원이 브라우저·컴퓨터를 쓰는 동안 상태 줄이 그 도구를 말한다.
   const useIds = presentation ? [] : rowUseIds(item);
