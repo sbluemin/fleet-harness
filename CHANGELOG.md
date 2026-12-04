@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.326.2] - 2026-12-04
+
+### fleet-console
+
+#### Fixed
+- On desktop, the objective activity warning stays hidden during brief interruptions and appears only if activity is unavailable for 10 seconds.
+
 ## [1.326.1] - 2026-12-03
 
 Release v1.326.1

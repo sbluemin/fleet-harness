@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.326.2] - 2026-12-04
+
+### fleet-console
+
+#### Fixed
+- 데스크톱에서는 목표 활동 상태를 잠시 확인할 수 없어도 경고 배너가 깜빡이지 않고, 10초 이상 확인할 수 없을 때만 표시됩니다.
+
 ## [1.326.1] - 2026-12-03
 
 Release v1.326.1
