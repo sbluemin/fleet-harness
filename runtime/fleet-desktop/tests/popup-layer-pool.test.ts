@@ -774,6 +774,42 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
     expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
     expect(fx.consoleWebContents.sendInputEvent).not.toHaveBeenCalled();
 
+    // Target swap while DOM modifier completion is in flight (A parked -> B presented, or primary modal opens):
+    // late completeToastMouse MUST drop the stale mouseDown rather than delivering it to the new view.
+    fx.stack.presentBrowser(pageView);
+    const pageBWebContents = { isDestroyed: () => false, focus: vi.fn(), sendInputEvent: vi.fn() };
+    const pageViewB = {
+      id: "pageViewB",
+      webContents: pageBWebContents,
+      getBounds: () => ({ ...pageBounds }),
+      getVisible: () => true,
+    } as unknown as WebContentsView;
+    pageWebContents.sendInputEvent.mockClear();
+    emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 34 });
+    fx.stack.parkBrowser(pageView);
+    fx.stack.presentBrowser(pageViewB);
+    fx.pool.completeToastMouse({ type: "mouseDown", modifiers: { ...plainMods, meta: true } });
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+    expect(pageBWebContents.focus).not.toHaveBeenCalled();
+    expect(pageBWebContents.sendInputEvent).not.toHaveBeenCalled();
+    fx.stack.removeBrowser(pageViewB);
+
+    fx.stack.presentBrowser(pageView);
+    primarySendInput.mockClear();
+    emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 34 });
+    fx.pool.applySlots({
+      slots: [
+        { slot: "primary", rect: pageBounds, zIndex: 10, inputMode: "hold" },
+        { slot: "toast", rect: toastRect, zIndex: 30, inputMode: "passive", hitRect: pillRect },
+      ],
+    });
+    fx.pool.completeToastMouse({ type: "mouseDown", modifiers: plainMods });
+    expect(primarySendInput).not.toHaveBeenCalled();
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+    fx.pool.applySlots({
+      slots: [{ slot: "toast", rect: toastRect, zIndex: 30, inputMode: "passive", hitRect: pillRect }],
+    });
+
     // Closing/parking toast clears any queued pending native mouse event so late modifier reports cannot fire.
     fx.stack.presentBrowser(pageView);
     emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 34 });

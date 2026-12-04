@@ -229,6 +229,7 @@ interface PendingToastMouseEvent {
   readonly globalY?: number;
   readonly movementX?: number;
   readonly movementY?: number;
+  readonly expectedTargetWebContents: PopupPointerPassThroughTarget["webContents"];
   readonly createdAt: number;
 }
 
@@ -562,15 +563,20 @@ export function createPopupLayerPool<TView = WebContentsView>(
         if (idx < 0) return;
         const entry = pendingToastMouse.splice(idx, 1)[0]!;
         const resolved = deps.resolvePointerTargetBelow?.(record.handle.view, { x: entry.winX, y: entry.winY }) ?? null;
+        const sameOriginalTarget =
+          resolved !== null
+          && !resolved.webContents.isDestroyed()
+          && resolved.webContents === entry.expectedTargetWebContents;
         const target =
-          entry.type === "mouseUp"
-            ? (activeForwardTarget !== null
-              && !activeForwardTarget.webContents.isDestroyed()
-              && resolved !== null
-              && resolved.webContents === activeForwardTarget.webContents
-              ? resolved
-              : null)
-            : resolved;
+          !sameOriginalTarget
+            ? null
+            : entry.type === "mouseUp"
+              ? (activeForwardTarget !== null
+                && !activeForwardTarget.webContents.isDestroyed()
+                && resolved.webContents === activeForwardTarget.webContents
+                ? resolved
+                : null)
+              : resolved;
         if (entry.type === "mouseUp") {
           activeForwardTarget = null;
         }
@@ -705,6 +711,7 @@ export function createPopupLayerPool<TView = WebContentsView>(
             ...(typeof mouse.globalY === "number" && Number.isFinite(mouse.globalY) ? { globalY: mouse.globalY } : {}),
             ...(typeof mouse.movementX === "number" && Number.isFinite(mouse.movementX) ? { movementX: mouse.movementX } : {}),
             ...(typeof mouse.movementY === "number" && Number.isFinite(mouse.movementY) ? { movementY: mouse.movementY } : {}),
+            expectedTargetWebContents: resolved.webContents,
             createdAt: now,
           });
         },
