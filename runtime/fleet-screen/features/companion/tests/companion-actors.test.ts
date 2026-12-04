@@ -1,0 +1,488 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  AVATARS_API_PATH,
+  commodoreAvatarKey,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  COMMODORE_ROUTES,
+  type ConsoleCommodoreSummary,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import {
+  COMMODORE_CHANNEL,
+  EMPTY_RUN_TOTALS,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+
+import {
+  buildHomeRelayUrl,
+  createCompanion3dRuntime,
+  createCompanionCommodoreSource,
+  createCompanionRoamSimulation,
+  type CompanionActorProjection,
+  type CompanionActorSelection,
+  type CompanionActorSpec,
+  type CompanionSceneRendererAdapter,
+  type CompanionWorkArea,
+} from "../client/index.js";
+
+function makeActorSpec(overrides: Partial<CompanionActorSpec> = {}): CompanionActorSpec {
+  const commodoreId = overrides.commodoreId ?? "cmd-alpha";
+  return {
+    id: `commodore:${commodoreId}`,
+    connectionId: "home-conn",
+    commodoreId,
+    name: overrides.name ?? "보리",
+    baseId: overrides.baseId ?? 17,
+    shape: overrides.shape ?? "egg",
+    tone: overrides.tone ?? "crimson",
+    quaker: overrides.quaker === undefined ? "bori" : overrides.quaker,
+    state: overrides.state ?? "idle",
+    activity: overrides.activity ?? null,
+    needsAttention: overrides.needsAttention ?? false,
+  };
+}
+
+function makeFakeCanvas(): HTMLCanvasElement {
+  return {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  } as unknown as HTMLCanvasElement;
+}
+
+function createFakeClock() {
+  let nowMs = 1_000;
+  let nextRafId = 1;
+  let nextTimerId = 1;
+  const rafQueue = new Map<number, FrameRequestCallback>();
+  const timers = new Map<number, { readonly dueAt: number; readonly fn: () => void }>();
+
+  const requestAnimationFrameImpl = (cb: FrameRequestCallback): number => {
+    const id = nextRafId;
+    nextRafId += 1;
+    rafQueue.set(id, cb);
+    return id;
+  };
+
+  const cancelAnimationFrameImpl = (id: number): void => {
+    rafQueue.delete(id);
+  };
+
+  const setTimeoutImpl = ((fn: () => void, ms?: number) => {
+    const id = nextTimerId;
+    nextTimerId += 1;
+    timers.set(id, { dueAt: nowMs + Math.max(0, ms ?? 0), fn });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof globalThis.setTimeout;
+
+  const clearTimeoutImpl = ((id: ReturnType<typeof setTimeout>) => {
+    timers.delete(id as unknown as number);
+  }) as unknown as typeof globalThis.clearTimeout;
+
+  const flushRaf = (stepMs = 16): number => {
+    nowMs += stepMs;
+    const pending = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, cb] of pending) {
+      cb(nowMs);
+    }
+    return pending.length;
+  };
+
+  const advanceTimers = (deltaMs: number): number => {
+    nowMs += deltaMs;
+    let fired = 0;
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.dueAt <= nowMs) {
+        timers.delete(id);
+        entry.fn();
+        fired += 1;
+      }
+    }
+    return fired;
+  };
+
+  return {
+    nowImpl: () => nowMs,
+    requestAnimationFrameImpl,
+    cancelAnimationFrameImpl,
+    setTimeoutImpl,
+    clearTimeoutImpl,
+    flushRaf,
+    advanceTimers,
+    pendingRafCount: () => rafQueue.size,
+    pendingTimerCount: () => timers.size,
+  };
+}
+
+function createMockRendererAdapter(): {
+  readonly adapter: CompanionSceneRendererAdapter;
+  readonly renderCalls: number[];
+  readonly disposeSpy: ReturnType<typeof vi.fn>;
+} {
+  const renderCalls: number[] = [];
+  const disposeSpy = vi.fn();
+  const adapter: CompanionSceneRendererAdapter = {
+    resize: vi.fn(),
+    render(poses) {
+      renderCalls.push(poses.length);
+      const projections = new Map<string, CompanionActorProjection>();
+      for (const pose of poses) {
+        projections.set(pose.spec.commodoreId, {
+          hitX: pose.hitX,
+          hitY: pose.hitY,
+          hitRadius: pose.hitRadius,
+        });
+      }
+      return {
+        info: {
+          calls: poses.length,
+          triangles: poses.length * 12,
+          geometries: poses.length,
+          textures: 0,
+          programs: 1,
+        },
+        projections,
+      };
+    },
+    dispose: disposeSpy,
+  };
+  return { adapter, renderCalls, disposeSpy };
+}
+
+describe("desktop companion 3D actors", () => {
+  it("keeps roaming actors within workArea bounds across movement and display shrink", () => {
+    let seed = 0.23;
+    const deterministicRandom = (): number => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+
+    const initialArea: CompanionWorkArea = {
+      x: 0,
+      y: 0,
+      width: 1440,
+      height: 900,
+      scaleFactor: 2,
+    };
+    const sim = createCompanionRoamSimulation(initialArea, {
+      walkSpeedPxPerSec: 120,
+      random: deterministicRandom,
+    });
+
+    sim.syncActors([
+      makeActorSpec({ commodoreId: "cmd-1", name: "토리", baseId: 16, quaker: "tori", tone: "moss" }),
+      makeActorSpec({ commodoreId: "cmd-2", name: "보리", baseId: 17, quaker: "bori", tone: "crimson" }),
+    ]);
+
+    expect(sim.startRoamCycle()).toBe(true);
+    expect(sim.getMovingCount()).toBe(2);
+
+    const bounds = sim.getSafeBounds();
+    for (let i = 0; i < 40; i += 1) {
+      sim.step(0.05);
+      for (const pose of sim.getActorPoses()) {
+        expect(pose.x).toBeGreaterThanOrEqual(bounds.minX);
+        expect(pose.x).toBeLessThanOrEqual(bounds.maxX);
+        expect(pose.y).toBeGreaterThanOrEqual(bounds.minY);
+        expect(pose.y).toBeLessThanOrEqual(bounds.maxY);
+      }
+    }
+
+    // 작업 영역 축소 시 모든 사령관이 새 안전 경계 안으로 즉시 클램핑된다.
+    expect(sim.setWorkArea({ x: 0, y: 0, width: 640, height: 480, scaleFactor: 1 })).toBe(true);
+    const shrunk = sim.getSafeBounds();
+    for (const pose of sim.getActorPoses()) {
+      expect(pose.x).toBeGreaterThanOrEqual(shrunk.minX);
+      expect(pose.x).toBeLessThanOrEqual(shrunk.maxX);
+      expect(pose.y).toBeGreaterThanOrEqual(shrunk.minY);
+      expect(pose.y).toBeLessThanOrEqual(shrunk.maxY);
+    }
+  });
+
+  it("loads real commodores and avatars from the home relay and applies live SSE updates", async () => {
+    const encoder = new TextEncoder();
+    let pushSseChunk!: (chunk: string) => void;
+    let closeSse!: () => void;
+
+    const sseStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        pushSseChunk = (chunk: string) => controller.enqueue(encoder.encode(chunk));
+        closeSse = () => controller.close();
+      },
+    });
+
+    const summary: ConsoleCommodoreSummary = {
+      commodoreId: "comm-real-1",
+      alias: "보리 사령관",
+      label: "Bori",
+      theaters: [{ theaterId: "th-1", label: "fleet-harness", status: "available" }],
+      active: true,
+      run: {
+        phase: "idle",
+        totals: { ...EMPTY_RUN_TOTALS, session: 1 },
+      },
+    };
+
+    const fetchMock = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === buildHomeRelayUrl("home-1", COMMODORE_ROUTES.list)) {
+        return new Response(JSON.stringify({ commodores: [summary], order: [summary.commodoreId] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === buildHomeRelayUrl("home-1", AVATARS_API_PATH)) {
+        return new Response(
+          JSON.stringify({
+            avatars: {
+              [commodoreAvatarKey("comm-real-1")]: { base: 17, tone: null, origin: 3 },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === buildHomeRelayUrl("home-1", "/api/v1/objectives/events")) {
+        return new Response(sseStream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const updates: Array<readonly CompanionActorSpec[]> = [];
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: "home-1",
+      locale: "ko",
+      fetchImpl: fetchMock as unknown as typeof globalThis.fetch,
+      onActorsChanged(actors) {
+        updates.push(actors);
+      },
+    });
+
+    await vi.waitFor(() => {
+      const current = source.getActors();
+      expect(current).toHaveLength(1);
+      expect(current[0]?.baseId).toBe(17);
+      expect(current[0]?.quaker).toBe("bori");
+    });
+
+    expect(source.getActors()[0]?.name).toBe("보리 사령관");
+    expect(source.getActors()[0]?.state).toBe("idle");
+
+    // SSE run 이벤트 수신 시 즉시 running + activity(edit)로 반영된다.
+    pushSseChunk(
+      `event: ${COMMODORE_CHANNEL}\n`
+        + `data: ${JSON.stringify({
+          op: "run",
+          commodoreId: "comm-real-1",
+          theaterIds: ["th-1"],
+          run: {
+            phase: "turn",
+            step: "edit",
+            totals: { ...EMPTY_RUN_TOTALS, session: 2, actions: 1 },
+          },
+        })}\n\n`,
+    );
+
+    await vi.waitFor(() => {
+      expect(source.getActors()[0]?.state).toBe("running");
+      expect(source.getActors()[0]?.activity).toBe("edit");
+    });
+
+    // SSE asks 상태 변경 시 needsAttention + decision 상태로 전환된다.
+    pushSseChunk(
+      `event: ${COMMODORE_CHANNEL}\n`
+        + `data: ${JSON.stringify({
+          op: "state",
+          commodoreId: "comm-real-1",
+          theaterIds: ["th-1"],
+          change: "asks",
+          state: {
+            description: { text: "", rev: 0, updatedAt: 0 },
+            intel: [],
+            sources: [],
+            asks: [{ id: "ask-1", at: 1, reason: "confirm", objectiveId: null, questions: [] }],
+          },
+        })}\n\n`,
+    );
+
+    await vi.waitFor(() => {
+      expect(source.getActors()[0]?.state).toBe("decision");
+      expect(source.getActors()[0]?.needsAttention).toBe(true);
+    });
+
+    // homeConnectionId가 null이면 가짜 캐릭터 없이 빈 목록으로 비운다.
+    source.setHomeConnectionId(null);
+    expect(source.getActors()).toHaveLength(0);
+    expect(updates.length).toBeGreaterThanOrEqual(3);
+
+    closeSse();
+    source.dispose();
+  });
+
+  it("toggles pointer passthrough only on hit transitions and emits local DIP selection anchor", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const passthroughLog: boolean[] = [];
+    const selections: CompanionActorSelection[] = [];
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 100, y: 40, width: 1280, height: 720, scaleFactor: 2 },
+      visible: true,
+      initialRoamDelayMs: 5_000,
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      callbacks: {
+        onPointerPassthroughChange: (passthrough) => passthroughLog.push(passthrough),
+        onSelectCommodore: (selection) => selections.push(selection),
+      },
+    });
+
+    runtime.syncActors([makeActorSpec({ commodoreId: "cmd-hit", name: "도리", baseId: 18, quaker: "dori", tone: "cerulean" })]);
+    clock.flushRaf(16);
+
+    const perf = runtime.getPerfStats();
+    expect(perf.actorCount).toBe(1);
+    const actor = perf.actors[0]!;
+
+    // 빈 영역 이동은 기본 passthrough=true를 유지하며 중복 호출하지 않는다.
+    expect(runtime.handlePointerMove(10, 10)).toBeNull();
+    expect(passthroughLog).toEqual([]);
+
+    // 캐릭터 영역 진입 시 1회만 passthrough=false 전달.
+    expect(runtime.handlePointerMove(actor.hitX, actor.hitY)).toBe("cmd-hit");
+    expect(runtime.handlePointerMove(actor.hitX + 2, actor.hitY)).toBe("cmd-hit");
+    expect(passthroughLog).toEqual([false]);
+
+    // 캐릭터 클릭 시 사령관 ID·로컬 DIP 앵커·라벨을 전달한다.
+    const clicked = runtime.handlePointerClick(actor.hitX, actor.hitY);
+    expect(clicked).not.toBeNull();
+    expect(selections).toHaveLength(1);
+    expect(selections[0]?.commodoreId).toBe("cmd-hit");
+    expect(selections[0]?.displayLabel).toBe("도리");
+    expect(Math.abs(selections[0]!.anchor.x - actor.hitX)).toBeLessThanOrEqual(1);
+    expect(Math.abs(selections[0]!.anchor.y - actor.hitY)).toBeLessThanOrEqual(1);
+    expect(selections[0]!.anchor.x).toBeGreaterThanOrEqual(0);
+    expect(selections[0]!.anchor.x).toBeLessThanOrEqual(1280);
+    expect(selections[0]!.anchor.y).toBeGreaterThanOrEqual(0);
+    expect(selections[0]!.anchor.y).toBeLessThanOrEqual(720);
+
+    // 빈 영역 이탈 시 1회만 passthrough=true 복원.
+    expect(runtime.handlePointerMove(12, 12)).toBeNull();
+    expect(passthroughLog).toEqual([false, true]);
+
+    runtime.dispose();
+  });
+
+  it("renders during movement/state changes and stops rAF completely when idle or hidden", () => {
+    const clock = createFakeClock();
+    const { adapter, disposeSpy } = createMockRendererAdapter();
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 0, width: 1200, height: 800, scaleFactor: 1 },
+      visible: true,
+      initialRoamDelayMs: 500,
+      roamConfig: {
+        walkSpeedPxPerSec: 600,
+        restMinMs: 5_000,
+        restMaxMs: 5_000,
+        settleDurationSec: 0.12,
+        reactionDurationSec: 0.16,
+        random: () => 0.35,
+      },
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+    });
+
+    // 초기 동기화: 1프레임 그린 뒤 정지(idle-stopped), rAF 중단.
+    runtime.syncActors([makeActorSpec({ commodoreId: "cmd-power", name: "몽이", baseId: 1, quaker: null, shape: "bang", tone: "cerulean" })]);
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().framesRendered).toBe(1);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(runtime.getPerfStats().renderState).toBe("idle-stopped");
+    expect(clock.pendingRafCount()).toBe(0);
+
+    // 정지 구간 동안 추가 rAF나 렌더가 0회다.
+    expect(clock.flushRaf(16)).toBe(0);
+    expect(runtime.getPerfStats().framesRendered).toBe(1);
+
+    // 초기 배회 지연(500ms)이 지나면 이동 시작 → rAF 활성 + 프레임 증가.
+    clock.advanceTimers(500);
+    expect(runtime.getPerfStats().rafActive).toBe(true);
+    const framesBeforeRoam = runtime.getPerfStats().framesRendered;
+    clock.flushRaf(50);
+    expect(runtime.getPerfStats().renderState).toBe("moving");
+    expect(runtime.getPerfStats().framesRendered).toBeGreaterThan(framesBeforeRoam);
+
+    // 목적지 도착 및 짧은 정면 정렬 후 연속 rAF 루프가 완전히 멈춘다.
+    let guard = 0;
+    while (runtime.getPerfStats().rafActive && guard < 120) {
+      clock.flushRaf(50);
+      guard += 1;
+    }
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(runtime.getPerfStats().renderState).toBe("idle-stopped");
+    const framesAtRest = runtime.getPerfStats().framesRendered;
+    expect(clock.pendingRafCount()).toBe(0);
+
+    // 휴식 시간(5s 미만) 동안 연속 렌더링 0회 유지.
+    clock.advanceTimers(2_000);
+    expect(clock.flushRaf(16)).toBe(0);
+    expect(runtime.getPerfStats().framesRendered).toBe(framesAtRest);
+
+    // 상태 변화(idle -> running) 이벤트가 오면 즉시 깨어나 전환을 그린 뒤 다시 멈춘다.
+    runtime.syncActors([
+      makeActorSpec({
+        commodoreId: "cmd-power",
+        name: "몽이",
+        baseId: 1,
+        quaker: null,
+        shape: "bang",
+        tone: "cerulean",
+        state: "running",
+        activity: "think",
+      }),
+    ]);
+    expect(runtime.getPerfStats().rafActive).toBe(true);
+    let transGuard = 0;
+    while (runtime.getPerfStats().rafActive && transGuard < 40) {
+      clock.flushRaf(50);
+      transGuard += 1;
+    }
+    expect(runtime.getPerfStats().framesRendered).toBeGreaterThan(framesAtRest);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(runtime.getPerfStats().renderState).toBe("idle-stopped");
+
+    // 숨김(setVisible(false)) 시 이동 중이더라도 즉시 rAF와 배회 타이머가 모두 중단된다.
+    runtime.startRoamNow();
+    expect(runtime.getPerfStats().rafActive).toBe(true);
+    const framesBeforeHide = runtime.getPerfStats().framesRendered;
+
+    runtime.setVisible(false);
+    expect(runtime.getPerfStats().rafActive).toBe(false);
+    expect(runtime.getPerfStats().renderState).toBe("hidden-stopped");
+    expect(clock.pendingRafCount()).toBe(0);
+    expect(clock.pendingTimerCount()).toBe(0);
+
+    // 숨김 상태에서 장시간 지나도 프레임 0 증가.
+    clock.advanceTimers(30_000);
+    expect(clock.flushRaf(16)).toBe(0);
+    expect(runtime.getPerfStats().framesRendered).toBe(framesBeforeHide);
+
+    runtime.dispose();
+    expect(disposeSpy).toHaveBeenCalledTimes(1);
+  });
+});

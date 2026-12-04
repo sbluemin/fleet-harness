@@ -1,0 +1,237 @@
+import { useEffect, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+import "./companion-overlay.css";
+import type {
+  CompanionActorSelection,
+  CompanionOverlayHostCallbacks,
+  CompanionRenderPerfStats,
+  CompanionWorkArea,
+} from "../shared/companion-types.js";
+import {
+  createCompanion3dRuntime,
+  type Companion3dRuntimeHandle,
+} from "./companion-3d-runtime.js";
+import {
+  createCompanionCommodoreSource,
+  type CompanionCommodoreSource,
+} from "./companion-commodore-source.js";
+
+export interface CompanionOverlayStageProps {
+  readonly homeConnectionId: string | null;
+  readonly workArea: CompanionWorkArea;
+  readonly visible: boolean;
+  readonly theme: "dark" | "light";
+  readonly locale: string;
+  readonly selectedCommodoreId: string | null;
+  readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
+}
+
+export function CompanionOverlayStage({
+  homeConnectionId,
+  workArea,
+  visible,
+  theme,
+  locale,
+  selectedCommodoreId,
+  callbacks,
+}: CompanionOverlayStageProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const runtimeRef = useRef<Companion3dRuntimeHandle | null>(null);
+  const sourceRef = useRef<CompanionCommodoreSource | null>(null);
+  const callbacksRef = useRef<CompanionOverlayHostCallbacks | undefined>(callbacks);
+  callbacksRef.current = callbacks;
+  const workAreaRef = useRef<CompanionWorkArea>(workArea);
+  workAreaRef.current = workArea;
+
+  const initialPropsRef = useRef({
+    homeConnectionId,
+    workArea,
+    visible,
+    theme,
+    locale,
+    selectedCommodoreId,
+  });
+
+  const [isHoveringActor, setIsHoveringActor] = useState(false);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+
+    const initial = initialPropsRef.current;
+    const runtime = createCompanion3dRuntime({
+      canvas,
+      workArea: initial.workArea,
+      theme: initial.theme,
+      visible: initial.visible,
+      callbacks: {
+        onPointerPassthroughChange(passthrough) {
+          setIsHoveringActor(!passthrough);
+          callbacksRef.current?.onPointerPassthroughChange?.(passthrough);
+        },
+        onSelectCommodore(selection: CompanionActorSelection) {
+          callbacksRef.current?.onSelectCommodore?.(selection);
+        },
+      },
+    });
+    runtimeRef.current = runtime;
+
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: initial.homeConnectionId,
+      locale: initial.locale,
+      onActorsChanged(actors) {
+        runtime.syncActors(actors);
+      },
+    });
+    sourceRef.current = source;
+    source.setVisible(initial.visible);
+    if (initial.selectedCommodoreId !== null) {
+      runtime.setSelectedCommodore(initial.selectedCommodoreId);
+    }
+
+    const onWindowPointerMove = (event: PointerEvent): void => {
+      const rect = canvas.getBoundingClientRect();
+      runtime.handlePointerMove(event.clientX - rect.left, event.clientY - rect.top);
+    };
+
+    const onDocumentLeave = (): void => {
+      runtime.handlePointerLeave();
+    };
+
+    const onCanvasPointerDown = (event: PointerEvent): void => {
+      if (event.button !== 0) return;
+      const rect = canvas.getBoundingClientRect();
+      runtime.handlePointerClick(event.clientX - rect.left, event.clientY - rect.top);
+    };
+
+    const onWindowResize = (): void => {
+      const width = Math.max(120, Math.round(window.innerWidth));
+      const height = Math.max(120, Math.round(window.innerHeight));
+      const dpr = window.devicePixelRatio || workAreaRef.current.scaleFactor || 1;
+      runtime.setWorkArea({
+        x: workAreaRef.current.x,
+        y: workAreaRef.current.y,
+        width,
+        height,
+        scaleFactor: dpr,
+      });
+    };
+
+    window.addEventListener("pointermove", onWindowPointerMove, { passive: true });
+    window.addEventListener("blur", onDocumentLeave);
+    window.addEventListener("resize", onWindowResize);
+    document.documentElement.addEventListener("mouseleave", onDocumentLeave);
+    canvas.addEventListener("pointerdown", onCanvasPointerDown);
+
+    return () => {
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("blur", onDocumentLeave);
+      window.removeEventListener("resize", onWindowResize);
+      document.documentElement.removeEventListener("mouseleave", onDocumentLeave);
+      canvas.removeEventListener("pointerdown", onCanvasPointerDown);
+      source.dispose();
+      sourceRef.current = null;
+      runtime.dispose();
+      runtimeRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    sourceRef.current?.setHomeConnectionId(homeConnectionId);
+  }, [homeConnectionId]);
+
+  useEffect(() => {
+    sourceRef.current?.setLocale(locale);
+  }, [locale]);
+
+  useEffect(() => {
+    runtimeRef.current?.setWorkArea(workArea);
+  }, [workArea]);
+
+  useEffect(() => {
+    runtimeRef.current?.setTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
+    runtimeRef.current?.setVisible(visible);
+    sourceRef.current?.setVisible(visible);
+  }, [visible]);
+
+  useEffect(() => {
+    runtimeRef.current?.setSelectedCommodore(selectedCommodoreId);
+  }, [selectedCommodoreId]);
+
+  return (
+    <div
+      className="companion-overlay-stage"
+      data-companion-hover={isHoveringActor ? "true" : "false"}
+      data-companion-visible={visible ? "true" : "false"}
+    >
+      <canvas
+        ref={canvasRef}
+        className="companion-overlay-canvas"
+        aria-label="Fleet Desktop Companion 3D Overlay"
+      />
+    </div>
+  );
+}
+
+export interface CompanionOverlayMountState {
+  readonly homeConnectionId: string | null;
+  readonly workArea: CompanionWorkArea;
+  readonly visible: boolean;
+  readonly theme: "dark" | "light";
+  readonly locale: string;
+  readonly selectedCommodoreId: string | null;
+}
+
+export interface CompanionOverlayMountHandle {
+  update(patch: Partial<CompanionOverlayMountState>): void;
+  getPerfStats(): CompanionRenderPerfStats | null;
+  unmount(): void;
+}
+
+export function mountCompanionOverlay(
+  container: HTMLElement,
+  initialState: CompanionOverlayMountState,
+  callbacks?: CompanionOverlayHostCallbacks,
+): CompanionOverlayMountHandle {
+  let state: CompanionOverlayMountState = { ...initialState };
+  let unmounted = false;
+  const root: Root = createRoot(container);
+
+  const render = (): void => {
+    if (unmounted) return;
+    root.render(
+      <CompanionOverlayStage
+        homeConnectionId={state.homeConnectionId}
+        workArea={state.workArea}
+        visible={state.visible}
+        theme={state.theme}
+        locale={state.locale}
+        selectedCommodoreId={state.selectedCommodoreId}
+        callbacks={callbacks}
+      />,
+    );
+  };
+
+  render();
+
+  return {
+    update(patch) {
+      if (unmounted) return;
+      state = { ...state, ...patch };
+      render();
+    },
+    getPerfStats() {
+      if (typeof window === "undefined") return null;
+      return window.__fleetCompanionPerf?.() ?? null;
+    },
+    unmount() {
+      if (unmounted) return;
+      unmounted = true;
+      root.unmount();
+    },
+  };
+}
