@@ -114,6 +114,8 @@ internal static unsafe class Native
     [DllImport("kernel32.dll")] public static extern bool GetProcessTimes(nint h, out long creation, out long exit, out long kernel, out long user);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageNameW(nint h, uint flags, char* name, ref uint size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int GetApplicationUserModelId(nint process, ref uint length, char* id);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int GetPackagePathByFullName(string packageFullName, ref uint pathLength, char* path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int PackageFamilyNameFromFullName(string packageFullName, ref uint familyNameLength, char* familyName);
     [DllImport("kernel32.dll")] public static extern nint GetStdHandle(int which);
     [DllImport("kernel32.dll")] public static extern bool PeekNamedPipe(nint pipe, byte* buffer, uint size, uint* read, uint* available, uint* left);
     [DllImport("kernel32.dll")] public static extern bool TerminateProcess(nint process, uint code);
@@ -192,6 +194,31 @@ internal static unsafe class Native
         uint length = 256;
         var buffer = stackalloc char[256];
         return GetApplicationUserModelId(process, ref length, buffer) == 0 && length > 1 ? new string(buffer, 0, (int)length - 1) : null;
+    }
+
+    public static (PackageLookupStatus Status, string? Path) PackagePathByFullName(string packageFullName)
+    {
+        uint length = 0;
+        var rc = GetPackagePathByFullName(packageFullName, ref length, null);
+        if (rc is 87 or 1168 or 15700) return (PackageLookupStatus.NotFound, null);
+        if (rc != 122 || length <= 1 || length > 32_768) return (PackageLookupStatus.Error, null);
+        var buffer = new char[length];
+        fixed (char* p = buffer)
+        {
+            rc = GetPackagePathByFullName(packageFullName, ref length, p);
+            if (rc is 87 or 1168 or 15700) return (PackageLookupStatus.NotFound, null);
+            if (rc != 0 || length <= 1) return (PackageLookupStatus.Error, null);
+            return (PackageLookupStatus.Found, new string(p, 0, (int)length - 1));
+        }
+    }
+
+    public static string? PackageFamilyFromFullName(string packageFullName)
+    {
+        uint length = 128;
+        var buffer = stackalloc char[128];
+        return PackageFamilyNameFromFullName(packageFullName, ref length, buffer) == 0 && length > 1
+            ? new string(buffer, 0, (int)length - 1)
+            : null;
     }
 
     public static double FileTimeToEpochSeconds(long fileTime) => (fileTime - 116444736000000000L) / 1e7;

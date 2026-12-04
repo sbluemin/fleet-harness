@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Shell;
@@ -8,6 +10,10 @@ using static FleetComputerUse.Helper.Native;
 using RECT = FleetComputerUse.Helper.Native.RECT;
 
 namespace FleetComputerUse.Helper;
+
+internal enum PackageLookupStatus { NotFound, Found, Error }
+internal sealed record RegisteredPackage(string FamilyName, string InstallRoot);
+internal readonly record struct PackageRegistrationLookup(PackageLookupStatus Status, RegisteredPackage? Package = null);
 
 /// <summary>
 /// Normalized app identity key shared across `windows` rows and `resolveApp` results so concurrent callers
@@ -17,6 +23,7 @@ namespace FleetComputerUse.Helper;
 internal static class AppIdentity
 {
     private static readonly Regex AumidPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*_[a-z0-9]{13}![A-Za-z0-9._-]+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex PackageFullNamePattern = new(@"^[A-Za-z0-9][A-Za-z0-9.-]*_\d+\.\d+\.\d+\.\d+_[A-Za-z0-9]+_[A-Za-z0-9.-]*_[a-z0-9]{13}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     public static bool IsAumid(string value) => AumidPattern.IsMatch(value);
 
@@ -39,7 +46,7 @@ internal static class AppIdentity
         try
         {
             var full = Path.GetFullPath(trimmed);
-            if (File.Exists(full))
+            if (File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
             {
                 var resolved = new FileInfo(full).ResolveLinkTarget(true)?.FullName;
                 if (!string.IsNullOrWhiteSpace(resolved)) full = resolved;
@@ -53,19 +60,108 @@ internal static class AppIdentity
         catch { return null; }
     }
 
+    private static string? NormalizeDirPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var trimmed = path.Trim();
+        if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal) && trimmed.Length > 6 && trimmed[5] == ':')
+            trimmed = trimmed[4..];
+        if (trimmed.Length < 3 || !char.IsLetter(trimmed[0]) || trimmed[1] != ':' || (trimmed[2] != '\\' && trimmed[2] != '/'))
+            return null;
+        try
+        {
+            var full = Path.GetFullPath(trimmed);
+            if (Directory.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+            {
+                var resolved = new DirectoryInfo(full).ResolveLinkTarget(true)?.FullName;
+                if (!string.IsNullOrWhiteSpace(resolved)) full = resolved;
+            }
+            if (full.StartsWith(@"\\?\", StringComparison.Ordinal) && full.Length > 6 && full[5] == ':')
+                full = full[4..];
+            return full.TrimEnd('\\', '/').ToLowerInvariant();
+        }
+        catch { return null; }
+    }
+
+    internal static PackageRegistrationLookup LookupRegisteredPackage(string packageFullName)
+    {
+        var (status, path) = PackagePathByFullName(packageFullName);
+        if (status != PackageLookupStatus.Found || string.IsNullOrWhiteSpace(path))
+            return new PackageRegistrationLookup(status == PackageLookupStatus.NotFound ? PackageLookupStatus.NotFound : PackageLookupStatus.Error);
+        var family = PackageFamilyFromFullName(packageFullName);
+        if (string.IsNullOrWhiteSpace(family))
+            return new PackageRegistrationLookup(PackageLookupStatus.Error);
+        return new PackageRegistrationLookup(PackageLookupStatus.Found, new RegisteredPackage(family, path));
+    }
+
+    private static string? ResolveManifestApplicationKey(string normalizedExe, RegisteredPackage package, string normalizedRoot)
+    {
+        var manifestPath = Path.Combine(package.InstallRoot, "AppxManifest.xml");
+        if (!File.Exists(manifestPath)) return null;
+        try
+        {
+            using var stream = File.OpenRead(manifestPath);
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var doc = XDocument.Load(reader);
+            var apps = doc.Root?.Elements().FirstOrDefault(e => e.Name.LocalName == "Applications");
+            if (apps == null) return null;
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var app in apps.Elements().Where(e => e.Name.LocalName == "Application"))
+            {
+                var id = app.Attribute("Id")?.Value?.Trim();
+                var relExe = app.Attribute("Executable")?.Value?.Trim();
+                if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(relExe)) continue;
+                var combined = Path.Combine(package.InstallRoot, relExe.TrimStart('\\', '/'));
+                var appExe = NormalizeExePath(combined);
+                if (appExe == null || !appExe.StartsWith(normalizedRoot + "\\", StringComparison.Ordinal)) continue;
+                if (string.Equals(appExe, normalizedExe, StringComparison.Ordinal)) ids.Add(id);
+            }
+            if (ids.Count != 1) return null;
+            var aumid = $"{package.FamilyName.Trim()}!{ids.First()}";
+            return IsAumid(aumid) ? ForAumid(aumid) : null;
+        }
+        catch { return null; }
+    }
+
+    private static string? ForLaunchExe(string exePath, Func<string, PackageRegistrationLookup>? lookupRegisteredPackage)
+    {
+        var normalized = NormalizeExePath(exePath);
+        if (normalized == null) return null;
+        var lookup = lookupRegisteredPackage ?? LookupRegisteredPackage;
+        for (var dir = Path.GetDirectoryName(normalized); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+        {
+            var candidateFullName = Path.GetFileName(dir);
+            if (string.IsNullOrEmpty(candidateFullName) || !PackageFullNamePattern.IsMatch(candidateFullName)) continue;
+            var result = lookup(candidateFullName);
+            if (result.Status == PackageLookupStatus.Error) return null;
+            if (result.Status != PackageLookupStatus.Found || result.Package is not { } package) continue;
+            var registeredRoot = NormalizeDirPath(package.InstallRoot);
+            var candidateRoot = NormalizeDirPath(dir);
+            if (registeredRoot == null || candidateRoot == null) return null;
+            if (!string.Equals(registeredRoot, candidateRoot, StringComparison.Ordinal)) continue;
+            return ResolveManifestApplicationKey(normalized, package, registeredRoot);
+        }
+        // Fail closed for unrecognized layouts inside WindowsApps rather than guessing a concurrent exe: key.
+        if (normalized.Contains("\\windowsapps\\", StringComparison.Ordinal)) return null;
+        return "exe:" + normalized;
+    }
+
     public static string? ForExe(string? exePath) =>
         NormalizeExePath(exePath) is { } normalized ? "exe:" + normalized : null;
 
     public static string? ForProcess(string? aumid, string? exePath) =>
         ForAumid(aumid) ?? ForExe(exePath);
 
-    public static string? ForLaunchTarget(string target, Func<string, string?>? resolveShortcut = null)
+    public static string? ForLaunchTarget(
+        string target,
+        Func<string, string?>? resolveShortcut = null,
+        Func<string, PackageRegistrationLookup>? lookupRegisteredPackage = null)
     {
         if (string.IsNullOrWhiteSpace(target)) return null;
         var trimmed = target.Trim();
         if (IsAumid(trimmed)) return ForAumid(trimmed);
         var ext = Path.GetExtension(trimmed);
-        if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase)) return ForExe(trimmed);
+        if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase)) return ForLaunchExe(trimmed, lookupRegisteredPackage);
         if (string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase) && resolveShortcut != null)
         {
             var current = trimmed;
@@ -77,7 +173,7 @@ internal static class AppIdentity
                 var expanded = Environment.ExpandEnvironmentVariables(next.Trim());
                 if (IsAumid(expanded)) return ForAumid(expanded);
                 var nextExt = Path.GetExtension(expanded);
-                if (string.Equals(nextExt, ".exe", StringComparison.OrdinalIgnoreCase)) return ForExe(expanded);
+                if (string.Equals(nextExt, ".exe", StringComparison.OrdinalIgnoreCase)) return ForLaunchExe(expanded, lookupRegisteredPackage);
                 if (!string.Equals(nextExt, ".lnk", StringComparison.OrdinalIgnoreCase)) return null;
                 current = expanded;
             }
