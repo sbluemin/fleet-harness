@@ -2,18 +2,13 @@ import { useManagedServer } from "../../../../core/client/src/runtime/managed-se
 import { FolderIcon, PencilIcon, PlusIcon, TaskforceIcon, TrashIcon } from "./sidebar-menu-icons.js";
 import { ConsoleSectionHead, useConsoleSections, type ConsoleSections } from "../../../remote-access/client/console-sections.js";
 
-/**
- * 사이드바 머리 한 줄 — 사령관 section 이 `TheaterInfo` 모양으로 선다. `id` 와 `commodore.id` 는 그 사령관 UUID 이고,
- * 별칭은 사령관 목록의 값이다. Theater 목록에서 주인을 찾지 않는다. 사령관이 없는 Theater 행이면 `commodore` 가 없다.
- */
-type SideBarHead = TheaterInfo & { readonly commodore?: { readonly id: string; readonly alias?: string } };
 /** 사령관·TF 한 줄 — 서버가 내린 전체 순서(order)로 섞어 세운다. 행 id는 두 종류의 UUID를 함께 든다. */
 type SideBarFace =
   | { readonly kind: "commodore"; readonly id: string; readonly section: SidebarCommodore }
   | { readonly kind: "taskforce"; readonly id: string; readonly row: TaskforceSummary };
 const EMPTY_TASKFORCE_SUMMARIES: readonly TaskforceSummary[] = [];
 export { theaterInitials } from "./theater-initials.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import {
@@ -31,7 +26,7 @@ import { requestTaskforceCreate, requestTaskforceDelete, TASKFORCE_SURFACE_ID, T
 import { loadTaskforce, readTaskforce, useTaskforceExperiment, useTaskforces } from "../../../commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
-import type { ObjectiveRecord, TheaterInfo } from "../../../../core/client/src/integration/types.js";
+import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
@@ -43,11 +38,9 @@ import { refreshCommodoreList, replaceCommodoreList, replaceSidebarOrder, setZon
 import { saveCommodoreOrder } from "../../../commodore/client/theaters-api.js";
 import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
-import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { AnchoredAvatarEditor, KeyedAvatar } from "../avatars.js";
 import { consumeSideBarAddTheater, openOnboarding } from "../../../../core/client/src/integration/store.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
-import { resolveTheaterInboxLanding, TheaterContributionMenuItems, useTheaterContributionMark, useTheaterHeaderLive, useTheaterHeaderSelected } from "../theater-contributions.js";
+import { resolveTheaterInboxLanding, TheaterContributionMenuItems } from "../theater-contributions.js";
 import { openTheaterInbox } from "../theater-inbox/store.js";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { ApprovalSidebarEntry } from "../../../execution/client/approval/panel.js";
@@ -66,7 +59,6 @@ import { consumePendingServerJump, usePendingServerJump } from "../../../../core
 import { focusObjective } from "../../../../core/client/src/integration/store.js";
 import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useAvatarClaims } from "../avatars.js";
-import { useLongPress } from "../long-press.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
@@ -82,12 +74,15 @@ import { closeStageView, useActiveStageViewId } from "../conversation/stage-view
 import { useCommandBoardEnabled } from "../command-board/command-board-experiment.js";
 import { ArchiveInlineButton } from "../archive/archive-entry.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
-import { CommodoreHoverDock } from "./commodore-hover-dock.js";
-import { RowToolUse } from "./side-bar-cluster-row.js";
-import { ComputerUseStopButton, useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse } from "../../../computer-use/client/computer-screen-share.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
+import {
+  TheaterSectionHeader,
+  type SideBarHead,
+  type TheaterAliasEditing,
+  type TheaterAvatarEditing,
+} from "./theater-section-header.js";
 
 /*
  * 왼쪽 사이드바 — 사령관 목록이다. 사령관마다 머리(아바타·이름·마지막 응답) 하나가 선다.
@@ -126,58 +121,6 @@ interface TheaterDragState {
   readonly dragging: boolean;
   readonly dropIndex: number;
   readonly sectionDrop?: CommodoreSectionDrop | null;
-}
-
-/** 머리의 별칭 편집 — 한 번에 한 머리만 그 자리에서 편집한다. 끝낼 때 undefined 는 취소, null 은 해제다. */
-interface TheaterAliasEditing {
-  readonly clampAlias: (value: string) => string;
-  readonly editingAlias: boolean;
-  readonly onStartAliasEdit: (theaterId: string) => void;
-  readonly onFinishAliasEdit: (theaterId: string, alias: string | null | undefined) => void;
-}
-
-/** 「사령관 설정」 — 머리의 아바타 자리에 우측 패널 머리와 같은 아바타 편집기를 띄운다. 사령관 행만 받는다. */
-interface TheaterAvatarEditing {
-  readonly editingAvatar?: boolean;
-  /** 「사령관 설정」을 누를 때마다 바뀐다 — 「되돌리기」 줄이 떠 있는 동안 다시 눌러도 편집기가 새로 열린다. */
-  readonly avatarEditRequest?: number;
-  readonly onFinishAvatarEdit?: (theaterId: string) => void;
-}
-
-interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterAvatarEditing {
-  readonly accessory?: ReactNode;
-  /** 원격 사실은 지역 기여/도구 스토어를 사용하지 않는다. 행 문법과 입력 처리는 공유한다. */
-  readonly presentation?: { readonly live: boolean; readonly mark: ReactNode; readonly browsing: boolean; readonly dock: ReactNode };
-  readonly theater: SideBarHead;
-  readonly active: boolean;
-  readonly lastResponse: string | undefined;
-  /** 사령관 머리에 호버 독(⋯ → 정렬·목록 위치·펼침 유지)이 선다. TaskForce 행에는 서지 않는다. */
-  readonly dock: boolean;
-  /** 표식(아바타) 단추가 직접 대화를 열 때도 「활성 사령관을 다시 골랐다」를 알린다 — 이름 쪽 활성화는 `onOpenInbox` 가 알린다. */
-  readonly onReselect?: () => void;
-  /** 표식(아바타) 단추로 사령관 대화를 열 때(첫 선택·전환 포함) 부른다. */
-  readonly onMarkSelect?: () => void;
-  readonly showStatusLiveTick: boolean;
-  /**
-   * 사람에게 넘긴 기준·검토·후속이 이 사령관에 있다 — 접힌 머리라도 아바타에 결정 상태를 남긴다.
-   * 펼친 목록의 줄과 같은 묶음 판정이라, 답하기 전까지 열람으로 지워지지 않는다. TF 행에는 쓰지 않는다.
-   */
-  readonly hasPersonDecision?: boolean;
-  readonly liveOverride?: boolean;
-  /** TF 행은 TF 화면 열림으로 `is-current` 를 안다 — 사령관 기여(사령관 대화만 응답)는 TF id 에 늘 false 다. */
-  readonly selectedOverride?: boolean;
-  readonly dragging: boolean;
-  readonly dropTarget: boolean;
-  readonly dragOffsetY: number;
-  /** 머리를 눌렀을 때 — 그 사령관의 대화를 연다. */
-  readonly onOpenInbox: (theater: SideBarHead, returnFocus: HTMLElement | null) => void;
-  /** 이 머리의 사령관 메뉴를 연다 — 우클릭은 커서 자리(atCursor), 키·길게 누르기는 앵커 아래. */
-  readonly onContextMenu: (anchor: DOMRect, returnFocus: HTMLElement | null, atCursor: boolean, focusFirst?: boolean) => void;
-  /** 열린 사령관 메뉴가 이 머리를 대상으로 한다 — 활성이 아닌 사령관에서도 열리므로 머리가 대상을 말한다. */
-  readonly menuTarget: boolean;
-  readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, theaterId: string) => void;
-  /** 사령관 아바타 자리 대체 — TF 행은 멤버 아바타 묶음을 세운다. 없으면 사령관 아바타다. */
-  readonly avatarOverride?: ReactNode;
 }
 
 interface TheaterActionsMenuProps {
@@ -1223,286 +1166,6 @@ function SideBarStarter({ compact }: { readonly compact: boolean }) {
         </p>
       </> : null}
     </li>
-  );
-}
-
-export function TheaterSectionHeader({
-  accessory,
-  presentation,
-  theater,
-  active,
-  lastResponse,
-  dock,
-  onReselect,
-  onMarkSelect,
-  editingAlias,
-  clampAlias,
-  showStatusLiveTick,
-  hasPersonDecision = false,
-  liveOverride,
-  selectedOverride,
-  dragging,
-  dropTarget,
-  dragOffsetY,
-  onOpenInbox,
-  onContextMenu,
-  menuTarget,
-  onStartAliasEdit,
-  onFinishAliasEdit,
-  onPointerDragStart,
-  avatarOverride,
-  editingAvatar = false,
-  avatarEditRequest = 0,
-  onFinishAvatarEdit,
-}: TheaterSectionHeaderProps) {
-  const t = useT();
-  // 사령관 카드 — 아바타와 이름 아래에 사령관의 마지막 응답만 싣는다.
-  const suppressClickRef = useRef(false);
-  const activateRef = useRef<HTMLButtonElement | null>(null);
-  // 플러그인 표식(자율 운영의 사령관 글리프)이 있으면 이니셜 칩 자리에 선다. 운영자가 일하는 동안 이름에 라이브 물결이 흐른다.
-  const contributionId = presentation ? `remote:${theater.id}` : theater.id;
-  const contributionSummary = useMemo(() => ({ id: contributionId, label: theater.label }), [contributionId, theater.label]);
-  const contributedMark = useTheaterContributionMark(contributionSummary);
-  // 자기 아바타를 가진 행(TaskForce)은 사령관 표식을 받지 않는다 — 표식이 TF id를 사령관으로 그리지 않게 한다.
-  // 「사령관 설정」 중에는 표식 자리에도 고치는 아바타가 선다 — 미리보기가 보일 자리가 있어야 한다. 표식(사령관 글리프)을
-  // 대신할 때는 그 글리프와 같은 크기·진급 모양으로 그려, 고르기 전의 얼굴이 행에서 달라 보이지 않게 한다.
-  const mark = presentation ? presentation.mark : avatarOverride || editingAvatar ? null : contributedMark;
-  const editingInMarkSlot = editingAvatar && !presentation && !avatarOverride && contributedMark !== null;
-  const contributedLive = useTheaterHeaderLive(contributionId);
-  const live = presentation?.live ?? liveOverride ?? contributedLive;
-  const contributedSelected = useTheaterHeaderSelected(contributionId);
-  const selected = selectedOverride ?? contributedSelected;
-  // 별칭 편집을 키(Enter·Esc)로 마치면 포커스가 머리로 돌아온다. 다른 곳을 눌러 끝냈으면(blur) 그 자리의 포커스를 빼앗지 않는다.
-  const wasEditingRef = useRef(editingAlias);
-  const keyFinishRef = useRef(false);
-  useEffect(() => {
-    if (wasEditingRef.current && !editingAlias && keyFinishRef.current) activateRef.current?.focus({ preventScroll: true });
-    if (!editingAlias) keyFinishRef.current = false;
-    wasEditingRef.current = editingAlias;
-  }, [editingAlias]);
-  const displayName = theater.commodore?.alias ?? theater.label;
-  const summaryText = lastResponse ?? t("sidebar.commodore.noConversation");
-  // 사령관이 자기 세션으로 플릿 브라우저를 쓰는 동안 둘째 줄이 그 도구를 말한다 — 목표 줄이 지휘관의 사용을 말하는 것과 같은 문구·물결이다.
-  // 그 사령관의 목표가 쓰는 것은 목표 줄의 몫이고, 자기 아바타를 가진 행(TaskForce)은 사령관이 아니다.
-  const localBrowsing = useCommodoreBrowserUse(avatarOverride || presentation ? null : theater.commodore?.id ?? null);
-  const browsing = presentation?.browsing ?? localBrowsing;
-  // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다. 원격 행은 로컬 기계가 아니라 말하지 않는다.
-  const localCommodoreId = avatarOverride || presentation ? null : theater.commodore?.id ?? null;
-  const computing = useCommodoreComputerUse(localCommodoreId);
-  const computerOperators = useCommodoreComputerOperators(localCommodoreId);
-  const rowTool = computing ? "computer" : browsing ? "browser" : null;
-  const computerAppsText = computerOperators.flatMap((operator) => operator.apps).join(", ");
-  const rowToolLabel = rowTool === "computer"
-    ? (computerAppsText ? `${t("sidebar.row.use.computer")} · ${computerAppsText}` : t("sidebar.row.use.computer"))
-    : rowTool === "browser" ? t("sidebar.row.use.browser") : null;
-  const headerClassName = [
-    "side-bar-theater-header",
-    "side-bar-theater-header--split",
-    active ? "is-active" : "",
-    selected ? "is-current" : "",
-    "is-card",
-    menuTarget ? "is-menu-target" : "",
-    dragging ? "side-bar-theater-header--dragging" : "",
-    dropTarget ? "side-bar-theater-header--drop-target" : "",
-  ].filter(Boolean).join(" ");
-  const headerStyle = dragging ? ({ "--drag-dy": `${Math.round(dragOffsetY)}px` } as CSSProperties) : undefined;
-
-  // Theater 동작(별칭·시스템 프롬프트·플러그인 항목·새 그룹·Theater 잊기)은 머리에서 연다 — 우클릭은 커서 자리에, 키(ContextMenu·
-  // Shift+F10)와 터치·펜 길게 누르기는 머리 아래에. 두 배치(기존·대화 중심) 모두 같다. 머리 오른쪽 끝의 ⋯ 호버 독은 이 메뉴가 아니라 정렬·목록 위치·펼침 유지만 연다.
-  const longPress = useLongPress<HTMLDivElement>((header) => {
-    onContextMenu(header.getBoundingClientRect(), activateRef.current, false);
-  });
-
-  const handleContextMenu = (event: MouseEvent<HTMLDivElement>) => {
-    // 별칭 입력 안의 우클릭은 입력의 것(붙여넣기 등)이다 — 브라우저 메뉴를 남기고, 사이드바 빈 자리 메뉴로도 번지지 않게 한다.
-    if (event.target instanceof Element && event.target.closest(".side-bar-theater-alias-input")) {
-      event.stopPropagation();
-      return;
-    }
-    event.preventDefault();
-    if (longPress.claimContextMenu(event)) return;
-    onContextMenu(new DOMRect(event.clientX, event.clientY, 0, 0), activateRef.current, true);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    // Enter/Space는 버튼의 기본 동작이 onClick으로 흘려보낸다 — 여기서 다시 처리하면 두 번 발화한다.
-    if (event.key === "F2" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      event.preventDefault();
-      onStartAliasEdit(theater.id);
-      return;
-    }
-    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-    event.preventDefault();
-    onContextMenu(event.currentTarget.getBoundingClientRect(), event.currentTarget, false, true);
-  };
-
-  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // 표식 안의 단추(자율 운영 끄기)와 별칭 입력·호버 독에서 시작한 포인터는 드래그가 아니다. 활성화 버튼은
-    // 행의 본문이므로 배제하지 않는다 — 배제하면 행을 잡아 옮길 수 없다.
-    // 길게 누르기도 같은 자리만 받는다 — 단추 위 길게 누르기는 그 단추의 것이다.
-    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".commodore-dock") || event.target.closest(".unified-machine-chip") || event.target.closest(".computer-use-stop-button"))) return;
-    longPress.onPointerDown(event);
-    onPointerDragStart(event, theater.id);
-  };
-
-  const handlePointerUp = () => {
-    longPress.onPointerUp();
-    if (dragging) suppressClickRef.current = true;
-  };
-
-  // 표식 단추는 자기 클릭을 끝까지 처리하고 버블을 멈춘다 — 활성 사령관 재선택은 캡처 단계에서 먼저 알린다.
-  const markClickCapture = (event: MouseEvent<HTMLSpanElement>) => {
-    if (event.target instanceof Element && event.target.closest("button")) {
-      onReselect?.();
-      onMarkSelect?.();
-    }
-  };
-
-  // 이름은 사령관의 대화를 연다.
-  const select = () => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
-      return;
-    }
-    activateRef.current?.focus({ preventScroll: true });
-    onOpenInbox(theater, activateRef.current);
-  };
-  const avatarAnchor = (tick: boolean) => (
-    <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
-      {/* 표식이 없을 때의 사령관 머리 — 사람에게 넘긴 항목이 남아 있으면 답하기 전까지 결정 얼굴로 선다(열람으로 지워지지 않는다). */}
-      {editingAvatar && onFinishAvatarEdit ? (
-        <AnchoredAvatarEditor key={avatarEditRequest} avatarKey={commodoreAvatarKey(theater.id)} role="commodore" state={hasPersonDecision ? "decision" : "idle"}
-          size={editingInMarkSlot ? 18 : 32} figure={editingInMarkSlot}
-          onReturnFocus={() => activateRef.current?.focus({ preventScroll: true })} onDone={() => onFinishAvatarEdit(theater.id)} />
-      ) : <KeyedAvatar avatarKey={commodoreAvatarKey(theater.id)} role="commodore" state={hasPersonDecision ? "decision" : "idle"} size={32} label="" decorative />}
-      {/* "여기 대기 중"은 Theater 하나의 사실이므로 정체성 표식이 진다. 전역 축 스위치에
-          얹으면 어느 Theater인지가 지워진다. */}
-      {tick && showStatusLiveTick ? <span className="side-bar-status-axis-live-tick" aria-hidden="true" /> : null}
-    </span>
-  );
-
-  return (
-    // 행 자체가 role="button"이면서 상태 정렬·새 Objective·액션 버튼을 품고 있어, 활성화
-    // 대상이 둘로 갈리는 중첩 인터랙션이었다(버블된 Enter/Space를 손으로 걸러내던 자리가 그
-    // 증거다). 활성화를 형제 버튼으로 꺼내면 행은 컨테이너가 되고 키보드 처리는 버튼이 맡는다.
-    <div
-      className={headerClassName}
-      style={headerStyle}
-      onContextMenu={handleContextMenu}
-      onPointerDown={handlePointerDown}
-      onPointerMove={longPress.onPointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={longPress.onPointerCancel}
-    >
-      {mark !== null ? (
-        // 플러그인 표식은 활성화 버튼 밖에 선다 — 표식이 자기 단추(자율 운영 끄기)를 품을 수 있게. 단추가 아닌 자리를 누르면
-        // 머리를 누른 것과 같다.
-        <span
-          className="side-bar-theater-anchor side-bar-theater-mark"
-          onClickCapture={markClickCapture}
-          onClick={(event) => { if (!(event.target instanceof Element && event.target.closest("button"))) select(); }}
-        >
-          {mark}
-          {showStatusLiveTick ? <span className="side-bar-status-axis-live-tick" aria-hidden="true" /> : null}
-        </span>
-      ) : null}
-      {editingAlias ? (
-        <>
-          {mark === null ? avatarAnchor(false) : null}
-          <span className="side-bar-theater-text">
-            <TheaterAliasInput clampAlias={clampAlias} theater={theater} onDone={(alias, viaKey) => { keyFinishRef.current = viaKey; onFinishAliasEdit(theater.id, alias); }} />
-            <span className="side-bar-theater-sub">{[theater.label, summaryText].join(" · ")}</span>
-          </span>
-        </>
-      ) : (
-        <>
-          {/* 전체 hit 단추와 이름·칩은 형제다. 이름 바로 옆의 머신 단추를 중첩 button으로 만들지 않는다. */}
-          <button
-            ref={activateRef}
-            type="button"
-            className="side-bar-theater-activate"
-            aria-label={displayName}
-            aria-haspopup="dialog"
-            onClick={select}
-            onKeyDown={handleKeyDown}
-            aria-current={selected ? "true" : undefined}
-            title={`${active ? t("sidebar.theater.openInbox", { theater: displayName }) : t("sidebar.theater.switchTo", { theater: displayName })} · ${t("sidebar.theater.actionsHint")}`}
-          />
-          {mark === null ? avatarOverride ?? avatarAnchor(true) : null}
-          <span className="side-bar-theater-text">
-            <span className="unified-row-line">
-              <span className={`side-bar-theater-name${live ? " is-live" : ""}`} onClick={select} onDoubleClick={(event) => { event.stopPropagation(); onStartAliasEdit(theater.id); }}>{displayName}</span>
-              {accessory}
-            </span>
-            <span className={`side-bar-theater-swap${rowTool ? " is-tool-using" : ""}`}>
-              <span className="side-bar-theater-sub">{summaryText}</span>
-              <RowToolUse tool={rowTool} label={rowToolLabel} />
-            </span>
-          </span>
-          {computerOperators.length > 0 ? (
-            <span className="side-bar-theater-computer-stops">
-              {computerOperators.map((operator) => {
-                const appsText = operator.apps.join(", ");
-                const target = appsText ? `${displayName} · ${appsText}` : displayName;
-                return <ComputerUseStopButton key={operator.id} operatorId={operator.id} target={target} {...(computerOperators.length > 1 && appsText ? { prefix: appsText } : {})} />;
-              })}
-            </span>
-          ) : null}
-        </>
-      )}
-      {/* 호버 독 — 머리에 호버하거나 초점이 오면 ⋯ 글리프가 나오고, 거기서 정렬·목록 위치·펼침 유지가 펼쳐진다. 머리를 누르는 활성화와는 따로 논다. */}
-      {dock ? presentation?.dock ?? <CommodoreHoverDock name={displayName} /> : null}
-    </div>
-  );
-}
-
-/**
- * 머리 자리의 별칭 입력 — Enter 는 저장, Esc 나 다른 곳을 누르면 취소, 비우고 저장하면 해제다. 바뀐 것이 없으면 저장하지 않는다.
- * IME 조합 중의 Enter·Esc 는 조합의 것이라 편집을 끝내지 않는다.
- */
-function TheaterAliasInput({ theater, clampAlias, onDone }: { readonly clampAlias: (value: string) => string; readonly theater: SideBarHead; readonly onDone: (alias: string | null | undefined, viaKey: boolean) => void }) {
-  const t = useT();
-  const [value, setValue] = useState(theater.commodore?.alias ?? "");
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const composingRef = useRef(false);
-  const doneRef = useRef(false);
-  useLayoutEffect(() => {
-    inputRef.current?.focus({ preventScroll: true });
-    inputRef.current?.select();
-  }, []);
-  const finish = (alias: string | null | undefined, viaKey: boolean) => {
-    if (doneRef.current) return;
-    doneRef.current = true;
-    onDone(alias, viaKey);
-  };
-  const commit = () => {
-    const next = clampAlias(value).trim();
-    finish(next === (theater.commodore?.alias ?? "") ? undefined : next.length > 0 ? next : null, true);
-  };
-  return (
-    <input
-      ref={inputRef}
-      className="side-bar-theater-alias-input"
-      type="text"
-      value={value}
-      placeholder={theater.label}
-      aria-label={t("sidebar.theater.alias.inputAria", { theater: theater.label })}
-      onChange={(event) => setValue(composingRef.current ? event.target.value : clampAlias(event.target.value))}
-      onCompositionStart={() => { composingRef.current = true; }}
-      onCompositionEnd={(event) => { composingRef.current = false; setValue(clampAlias(event.currentTarget.value)); }}
-      onKeyDown={(event) => {
-        if (composingRef.current || event.nativeEvent.isComposing) return;
-        if (event.key === "Enter") {
-          event.preventDefault();
-          commit();
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          finish(undefined, true);
-        }
-      }}
-      onBlur={() => finish(undefined, false)}
-    />
   );
 }
 

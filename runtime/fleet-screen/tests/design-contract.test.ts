@@ -58,6 +58,7 @@ const OWNED_SOURCES = [
   "../../../features/workspace/client/objective-records.tsx",
   "chrome/components/command-band-system-cluster.tsx",
   "../../../features/workspace/client/sidebar/objective-records-side-bar.tsx",
+  "../../../features/workspace/client/sidebar/theater-section-header.tsx",
   "styles/theme.css",
   "styles/components.css",
   "styles/layout.css",
@@ -1156,6 +1157,7 @@ describe("Console core design contract", () => {
   it("pins the commodore header controls and the activity-mark grammar of commander rows", () => {
     const app = source("app/app.tsx");
     const sidebar = source("../../../features/workspace/client/sidebar/objective-records-side-bar.tsx");
+    const sidebarHeader = source("../../../features/workspace/client/sidebar/theater-section-header.tsx");
     const sideBarStore = source("../../../features/workspace/client/sidebar/objective-records-side-bar-store.ts");
     const row = source("../../../features/workspace/client/sidebar/side-bar-cluster-row.tsx");
     const idleArrival = source("../../../features/execution/client/objective-marks.ts");
@@ -1191,7 +1193,7 @@ describe("Console core design contract", () => {
     expect(components).toMatch(/@keyframes status-glyph-blink \{\s*0%,\s*100% \{\s*opacity: 1;/);
     expect(components).toContain(".side-bar-status-axis-live-tick {");
     // 대기 틱의 호스트는 사령관 정체성 표식이다 — 어느 사령관이 기다리는지를 지우지 않는다.
-    expect(sidebar).toMatch(/side-bar-theater-anchor[\s\S]{0,400}side-bar-status-axis-live-tick/);
+    expect(sidebarHeader).toMatch(/side-bar-theater-anchor[\s\S]{0,400}side-bar-status-axis-live-tick/);
   });
 
   it("pins the active Theater marker to channels the hover state does not use", () => {

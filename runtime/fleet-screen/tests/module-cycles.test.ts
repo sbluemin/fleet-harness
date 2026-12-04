@@ -180,15 +180,6 @@ const ALLOWED_CYCLE_GROUPS: readonly AllowedCycleGroup[] = [
       "features/objectives/client/handed-inbox.tsx -> features/objectives/client/board-actions.tsx",
     ],
   },
-  {
-    id: "scc-7-sidebar-row-rendering",
-    reason: "사이드바 본체·통합 섹션·원격 행 렌더러 간 기존 3파일 순환",
-    edges: [
-      "features/workspace/client/sidebar/objective-records-side-bar.tsx -> features/workspace/client/sidebar/unified-sidebar-sections.tsx",
-      "features/workspace/client/sidebar/remote-sidebar-row.tsx -> features/workspace/client/sidebar/objective-records-side-bar.tsx",
-      "features/workspace/client/sidebar/unified-sidebar-sections.tsx -> features/workspace/client/sidebar/remote-sidebar-row.tsx",
-    ],
-  },
 ];
 
 function collectProductFiles(dir: string, out: string[] = []): string[] {
