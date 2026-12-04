@@ -22,7 +22,7 @@ import { commanderObjectiveId, type ClusterIndex, type ClusterLayout } from "../
 import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../avatars.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_ROW_PHRASE } from "./side-bar-row-style.js";
-import { useObjectiveComputerOperators, useObjectivesToolUse, useStopComputerUseOperator, type ComputerUseOperator, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
+import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectivesToolUse, type ComputerUseOperator, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../components/caption-actions.js";
 
 /**
@@ -317,19 +317,6 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
   const useIds = presentation ? [] : rowUseIds(item);
   const localToolUse = useObjectivesToolUse(useIds);
   const computerOperators = useObjectiveComputerOperators(useIds);
-  const stopComputerOperator = useStopComputerUseOperator();
-  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const handleStopComputer = (id: string) => {
-    setStoppingIds((previous) => { const next = new Set(previous); next.add(id); return next; });
-    void stopComputerOperator(id).finally(() => {
-      setStoppingIds((previous) => {
-        if (!previous.has(id)) return previous;
-        const next = new Set(previous);
-        next.delete(id);
-        return next;
-      });
-    });
-  };
   const toolUse = presentation ? presentation.toolUse : localToolUse;
   const toolUseLabel = toolUse ? rowToolUseLabel(item, toolUse, t) : null;
   const localActivity = useClusterRowActivity(item, presentation !== undefined);
@@ -534,23 +521,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || computerOperators.length > 0 ? {} : { "aria-hidden": true })}>
         {computerOperators.map((operator) => {
           const target = operatorTargetLabel(item, operator, t);
-          const stopAria = t("sidebar.row.use.stopAria", { target });
-          return (
-            <button
-              key={operator.id}
-              type="button"
-              className="side-bar-computer-stop"
-              data-computer-stop-id={operator.id}
-              disabled={stoppingIds.has(operator.id)}
-              aria-label={stopAria}
-              title={stopAria}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => { event.stopPropagation(); handleStopComputer(operator.id); }}
-              onKeyDown={(event) => { if (event.code === "Space") event.stopPropagation(); }}
-            >
-              {computerOperators.length > 1 ? `${target} · ${t("sidebar.row.use.stop")}` : t("sidebar.row.use.stop")}
-            </button>
-          );
+          return <ComputerUseStopButton key={operator.id} operatorId={operator.id} target={target} {...(computerOperators.length > 1 ? { prefix: target } : {})} />;
         })}
         {rowGlyphs}
         {row.mark ? (row.mark.toggle ? <ClusterRowMarkToggle mark={row.mark} toggle={row.mark.toggle} /> : <ClusterRowMark mark={row.mark} />) : null}

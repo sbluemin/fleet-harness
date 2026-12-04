@@ -162,6 +162,46 @@ const StopComputerOperatorContext = createContext<(id: string) => Promise<void>>
 export function useStopComputerUseOperator(): (id: string) => Promise<void> {
   return useContext(StopComputerOperatorContext);
 }
+/** 공용 개별 중지 인라인 버튼 — 기존 조작자 칩·행에만 얹어 쓴다. */
+export function ComputerUseStopButton({ operatorId, target, prefix, className }: {
+  readonly operatorId: string;
+  readonly target: string;
+  readonly prefix?: string;
+  readonly className?: string;
+}) {
+  const t = useT();
+  const stopOperator = useStopComputerUseOperator();
+  const [stopping, setStopping] = useState(false);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+  const stopText = t("settings.computerUse.stopOperator");
+  const stopAria = t("settings.computerUse.stopOperatorAria", { target });
+  return (
+    <button
+      type="button"
+      className={className ? `computer-use-stop-button ${className}` : "computer-use-stop-button"}
+      data-computer-stop-id={operatorId}
+      disabled={stopping}
+      aria-label={stopAria}
+      title={stopAria}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (stopping) return;
+        setStopping(true);
+        void stopOperator(operatorId).finally(() => {
+          if (aliveRef.current) setStopping(false);
+        });
+      }}
+      onKeyDown={(event) => { if (event.code === "Space") event.stopPropagation(); }}
+    >
+      {prefix ? `${prefix} · ${stopText}` : stopText}
+    </button>
+  );
+}
 function matchObjectiveOperators(operators: readonly ComputerUseOperator[], objectiveIds: readonly string[]): readonly ComputerUseOperator[] {
   if (operators.length === 0 || objectiveIds.length === 0) return [];
   const ids = new Set(objectiveIds);
@@ -386,8 +426,8 @@ export function ComputerScreenShareProvider({
       return undefined;
     }
     let disposed = false;
-    // 스트림이 먼저 말을 걸었는가. mount 1회 조회가 늦게 돌아와 낡은 값을 되돌리지 않게 한다.
-    let streamed = false;
+    // SSE 프레임이 도착할 때마다 세대를 올린다. mount 1회 조회·404 재조회가 그 사이 도착한 최신 SSE 상태를 덮지 않게 한다.
+    let streamGeneration = 0;
     const apply = (value: unknown) => {
       if (disposed) return;
       const next = readActivity(value);
@@ -395,25 +435,26 @@ export function ComputerScreenShareProvider({
       setObjectiveUseRequestIds(next.requests.map((request) => request.objectiveId));
     };
     const unsubscribe = subscribeConsoleChannel("objective-use:state", (payload) => {
-      streamed = true;
+      streamGeneration += 1;
       apply(payload);
     });
     // 최초 mount·서버 전환 직후는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
     // 이후 변화는 스트림이, 재연결은 서버가 다시 보내는 핸드셰이크 스냅샷이 채운다.
     const originServer = activeServer;
     const initial = new AbortController();
-    const fetchActivity = async (onlyIfNotStreamed: boolean) => {
+    const fetchActivity = async () => {
+      const generationBefore = streamGeneration;
       const req = createRequestSignal(3000, initial.signal);
       try {
         const response = await requestServer("/api/v1/objective-use", { signal: req.signal }, originServer);
         if (!response.ok) throw new Error("objectiveRecord_use_unavailable");
         const body = await response.json();
-        if (!onlyIfNotStreamed || !streamed) apply(body);
+        if (streamGeneration === generationBefore) apply(body);
       } catch { /* 재조회 실패는 다음 스트림 프레임에 맡긴다. */ }
       finally { req.dispose(); }
     };
-    refreshActivityRef.current = () => fetchActivity(false);
-    void fetchActivity(true);
+    refreshActivityRef.current = fetchActivity;
+    void fetchActivity();
     return () => { disposed = true; refreshActivityRef.current = async () => undefined; initial.abort(); unsubscribe(); setActivity(EMPTY_ACTIVITY); setObjectiveUseRequestIds([]); };
   }, [activeServer, resolvedConnectionId, serverCanFetch]);
   const stopComputerOperator = useCallback(async (id: string) => {
@@ -765,19 +806,10 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
   const objectiveOperators = useObjectiveComputerOperators(objectiveId !== undefined ? [objectiveId] : []);
   const commodoreOperators = useCommodoreComputerOperators(commodoreId ?? null);
   const operators = commodoreId !== undefined ? commodoreOperators : objectiveOperators;
-  const stopOperator = useStopComputerUseOperator();
-  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const handleStopOperator = (id: string) => {
-    setStoppingIds((previous) => { const next = new Set(previous); next.add(id); return next; });
-    void stopOperator(id).finally(() => {
-      setStoppingIds((previous) => {
-        if (!previous.has(id)) return previous;
-        const next = new Set(previous);
-        next.delete(id);
-        return next;
-      });
-    });
-  };
+  // 단일 창 미리보기 칩에는 이 창의 조작자가 명확할 때만 표시한다(다른 조작자 혼입 금지).
+  const targetActor = own?.target.actor ?? null;
+  const targetMatched = targetActor ? operators.filter((op) => op.actor === targetActor) : [];
+  const visibleOperators = targetMatched.length > 0 ? targetMatched : operators.length === 1 ? operators : [];
   const card = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState({ width: 256, height: 144 });
@@ -884,8 +916,8 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
   }, [own?.stream]);
   if (!own) return null;
   // 칩은 영상 위에는 겹쳐도 되지만 문구(실패·권한 안내) 위에는 겹치면 안 된다 — 영상이 없을 때는 CSS 가 칩을 본문 위 한 줄로 내린다.
-  const chip = operators.length === 0 && actor && actorId ? actor(actorId) : null;
-  const hasActorChips = operators.length > 0 || Boolean(chip);
+  const chip = visibleOperators.length === 0 && actor && actorId ? actor(actorId) : null;
+  const hasActorChips = visibleOperators.length > 0 || Boolean(chip);
   return <aside ref={card} className={`computer-screen-share${className ? ` ${className}` : ""}${hasActorChips ? " has-actor" : ""}${media ? " is-streaming" : ""}${remote ? " is-remote" : ""}${dragging ? " is-dragging" : ""}${maximized && media ? " is-maximized" : ""}`} aria-label={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
     // 최대화는 폰 배치의 떠 있는 상단 막대 아래에서 멈춘다(데스크톱은 막대 몫이 없어 틀 전체).
     style={maximized && media ? { inset: "var(--m-chrome-top, 0px) 0 0 0", width: "100%", height: "calc(100% - var(--m-chrome-top, 0px))", maxWidth: "100%", maxHeight: "calc(100% - var(--m-chrome-top, 0px))" } : { width: media ? size.width : 256, height: media ? size.height : undefined, ...(position ? { left: position.x, top: position.y, right: "auto", bottom: "auto" } : {}) }}
@@ -935,28 +967,17 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
     }}
     onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
     onClick={(event) => event.stopPropagation()}>
-    {operators.length > 0 ? (
+    {visibleOperators.length > 0 ? (
       <span className="computer-screen-share-actor">
-        {operators.map((operator) => {
+        {visibleOperators.map((operator) => {
           const appsText = operator.apps.join(", ");
           const targetLabel = appsText || t("settings.computerUse.title");
-          const stopLabel = t("settings.computerUse.stopOperatorAria", { target: targetLabel });
           const actorNode = actor ? actor(operator.actor) : null;
           return (
             <span key={operator.id} className="computer-screen-share-actor-row" data-computer-operator-id={operator.id}>
               {actorNode ?? <span className="computer-screen-share-apps">{targetLabel}</span>}
               {actorNode && appsText ? <span className="computer-screen-share-apps">{appsText}</span> : null}
-              <button
-                type="button"
-                className="computer-screen-share-stop"
-                data-computer-stop-id={operator.id}
-                disabled={stoppingIds.has(operator.id)}
-                aria-label={stopLabel}
-                title={stopLabel}
-                onClick={(event) => { event.stopPropagation(); handleStopOperator(operator.id); }}
-              >
-                {t("settings.computerUse.stopOperator")}
-              </button>
+              <ComputerUseStopButton operatorId={operator.id} target={targetLabel} className="computer-screen-share-stop" />
             </span>
           );
         })}

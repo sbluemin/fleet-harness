@@ -82,7 +82,7 @@ import { useCommandBoardEnabled } from "../command-board/command-board-experimen
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { CommodoreHoverDock } from "./commodore-hover-dock.js";
 import { RowToolUse } from "./side-bar-cluster-row.js";
-import { useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse, useStopComputerUseOperator } from "../../../computer-use/client/computer-screen-share.js";
+import { ComputerUseStopButton, useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse } from "../../../computer-use/client/computer-screen-share.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { SideBarResizeHandle, useSideBarResize } from "./side-bar-resize.js";
@@ -1267,19 +1267,6 @@ export function TheaterSectionHeader({
   const localCommodoreId = avatarOverride || presentation ? null : theater.commodore?.id ?? null;
   const computing = useCommodoreComputerUse(localCommodoreId);
   const computerOperators = useCommodoreComputerOperators(localCommodoreId);
-  const stopComputerOperator = useStopComputerUseOperator();
-  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
-  const handleStopComputer = (id: string) => {
-    setStoppingIds((previous) => { const next = new Set(previous); next.add(id); return next; });
-    void stopComputerOperator(id).finally(() => {
-      setStoppingIds((previous) => {
-        if (!previous.has(id)) return previous;
-        const next = new Set(previous);
-        next.delete(id);
-        return next;
-      });
-    });
-  };
   const rowTool = computing ? "computer" : browsing ? "browser" : null;
   const computerAppsText = computerOperators.flatMap((operator) => operator.apps).join(", ");
   const rowToolLabel = rowTool === "computer"
@@ -1330,7 +1317,7 @@ export function TheaterSectionHeader({
     // 표식 안의 단추(자율 운영 끄기)와 별칭 입력·호버 독에서 시작한 포인터는 드래그가 아니다. 활성화 버튼은
     // 행의 본문이므로 배제하지 않는다 — 배제하면 행을 잡아 옮길 수 없다.
     // 길게 누르기도 같은 자리만 받는다 — 단추 위 길게 누르기는 그 단추의 것이다.
-    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".commodore-dock") || event.target.closest(".unified-machine-chip") || event.target.closest(".side-bar-computer-stop"))) return;
+    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".commodore-dock") || event.target.closest(".unified-machine-chip") || event.target.closest(".computer-use-stop-button"))) return;
     longPress.onPointerDown(event);
     onPointerDragStart(event, theater.id);
   };
@@ -1434,23 +1421,7 @@ export function TheaterSectionHeader({
               {computerOperators.map((operator) => {
                 const appsText = operator.apps.join(", ");
                 const target = appsText ? `${displayName} · ${appsText}` : displayName;
-                const stopAria = t("sidebar.row.use.stopAria", { target });
-                return (
-                  <button
-                    key={operator.id}
-                    type="button"
-                    className="side-bar-computer-stop"
-                    data-computer-stop-id={operator.id}
-                    disabled={stoppingIds.has(operator.id)}
-                    aria-label={stopAria}
-                    title={stopAria}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => { event.stopPropagation(); handleStopComputer(operator.id); }}
-                    onKeyDown={(event) => { if (event.code === "Space") event.stopPropagation(); }}
-                  >
-                    {computerOperators.length > 1 && appsText ? `${appsText} · ${t("sidebar.row.use.stop")}` : t("sidebar.row.use.stop")}
-                  </button>
-                );
+                return <ComputerUseStopButton key={operator.id} operatorId={operator.id} target={target} {...(computerOperators.length > 1 && appsText ? { prefix: appsText } : {})} />;
               })}
             </span>
           ) : null}

@@ -581,11 +581,17 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
     browserCommodores: [],
     requests: [],
   };
+  let deferredRefresh: ((response: Response) => void) | null = null;
+  let holdNextRefresh = false;
   let objectiveUseFetches = 0;
-  fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
+  fetchMock.mockImplementation(async (input: string) => {
     const path = String(input);
     if (path === "/api/v1/objective-use") {
       objectiveUseFetches += 1;
+      if (holdNextRefresh) {
+        holdNextRefresh = false;
+        return new Promise<Response>((resolve) => { deferredRefresh = resolve; });
+      }
       return new Response(JSON.stringify(refreshedObjectiveUse), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -672,4 +678,35 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
     actor: "member-2",
     operators: [{ id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] }],
   });
+
+  // 3. A newer SSE frame arriving during a 404 refresh is not overwritten by the late GET response.
+  holdNextRefresh = true;
+  const staleRefreshPromise = stopOp!("op-stale-2");
+  await act(async () => {
+    await Promise.resolve();
+    emit("objective-use:state", {
+      computer: ["obj-1"],
+      computerActor: "member-1",
+      computerCommodores: [],
+      computerOperators: [
+        { id: "op-3", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["Notes"] },
+      ],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+  await act(async () => {
+    deferredRefresh!(new Response(JSON.stringify(refreshedObjectiveUse), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    await staleRefreshPromise;
+  });
+  expect(row1Use).toEqual({
+    tool: "computer",
+    actor: "member-1",
+    operators: [{ id: "op-3", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["Notes"] }],
+  });
+  expect(row2Use).toBeNull();
 });

@@ -42,10 +42,10 @@
 .agent-objective-marks .agent-control-badge { margin-inline-end: 0; }
 .agent-computer-operator { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
 .agent-computer-operator-apps { max-width: 140px; overflow: hidden; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; text-overflow: ellipsis; }
-.agent-computer-operator-stop { flex: none; padding: 1px 7px; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: var(--surface-panel-raised); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 1.4; cursor: pointer; }
-.agent-computer-operator-stop:hover:not(:disabled) { border-color: var(--brass); color: var(--brass-ink); }
-.agent-computer-operator-stop:focus-visible { box-shadow: var(--focus-face); }
-.agent-computer-operator-stop:disabled { opacity: .6; cursor: default; }
+.computer-use-stop-button { position: relative; z-index: 1; flex: none; max-width: 120px; padding: 1px 7px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 92%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
+.computer-use-stop-button:hover:not(:disabled) { border-color: var(--brass); color: var(--brass-ink); }
+.computer-use-stop-button:focus-visible { box-shadow: var(--focus-face); }
+.computer-use-stop-button:disabled { opacity: .6; cursor: default; }
 .agent-control-badge svg { width: 16px; height: 16px; }
 .agent-control-badge { position: relative; animation: agent-use-enter var(--duration-fast) ease-out both; }
 .agent-control-badge-glyph { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden; border-radius: inherit; }
@@ -81,9 +81,6 @@
 .computer-screen-share-actor { position: absolute; left: 6px; top: 6px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: calc(100% - 44px); pointer-events: none; }
 .computer-screen-share-actor-row { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
 .computer-screen-share-apps { max-width: 160px; padding: 2px 7px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 88%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; text-overflow: ellipsis; }
-.computer-screen-share-stop { flex: none; padding: 2px 7px; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 92%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 1.3; cursor: pointer; pointer-events: auto; }
-.computer-screen-share-stop:hover:not(:disabled) { border-color: var(--brass); color: var(--brass-ink); }
-.computer-screen-share-stop:disabled { opacity: .6; cursor: default; }
 /* 영상이 없는 상태(실패·권한 안내)의 칩은 글을 가리지 않도록 본문 위 한 줄로 흐른다. 자리는 영상 위 칩과 같다. */
 .computer-screen-share.has-actor:not(.is-streaming) .computer-screen-share-actor { position: static; display: flex; max-width: none; padding: 6px 6px 0; }
 /* 원격 정지 화면(결정 8cd1a62d) — 영상과 같은 자리·같은 맞춤이다. 첫 장 전에는 문구 없이 자리만 지킨다. */

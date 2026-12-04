@@ -19,7 +19,7 @@ import { SettingsCheckbox, SettingsGroup, SettingsHelpTip, SettingsItem, Setting
 import { focusObjective as focusConsoleObjective, requestObjectiveKeyboardFocus } from "../../../../core/client/src/integration/store.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { ComputerScreenShare, useObjectiveComputerOperators, useObjectiveUse, useStopComputerUseOperator } from "../../../computer-use/client/computer-screen-share.js";
+import { ComputerScreenShare, ComputerUseStopButton, useObjectiveComputerOperators, useObjectiveUse } from "../../../computer-use/client/computer-screen-share.js";
 import { disposeObjectiveViewState, installObjectiveViewState } from "../objective-view-state.js";
 import type { ChatReadingWidth, TerminalInactiveFlush, TerminalRenderer } from "../terminal/shared/terminal-preferences.js";
 import { getTerminalPrefsSnapshot, setChatReadingWidth, setTerminalInactiveFlush, setTerminalRenderer, setTerminalCopyOnSelect, setTerminalScrollback, TERMINAL_SCROLLBACK_CHOICES, useChatReadingWidth, useTerminalPrefs } from "../terminal/shared/terminal-preferences.js";
@@ -378,20 +378,8 @@ function AgentCaptionActionsBody({ context, part }: { readonly context: Objectiv
   // 자식 세션(목표 구성원)은 루트의 브라우저를 함께 쓴다 — 쓰는 중인지도 루트의 것을 읽는다.
   const scopeId = context.objectiveRecord.parentObjectiveId ?? context.objectiveId;
   const using = useObjectiveUse(scopeId);
-  const computerOperators = useObjectiveComputerOperators(scopeId === context.objectiveId ? [scopeId] : [scopeId, context.objectiveId]);
-  const stopComputerOperator = useStopComputerUseOperator();
-  const [stoppingIds, setStoppingIds] = React.useState<ReadonlySet<string>>(() => new Set());
-  const handleStopOperator = (id: string) => {
-    setStoppingIds((previous) => { const next = new Set(previous); next.add(id); return next; });
-    void stopComputerOperator(id).finally(() => {
-      setStoppingIds((previous) => {
-        if (!previous.has(id)) return previous;
-        const next = new Set(previous);
-        next.delete(id);
-        return next;
-      });
-    });
-  };
+  // 구성원 화면에서는 자기 조작자만 표시한다(다른 구성원의 조작자를 단일 배지에 섞지 않는다).
+  const computerOperators = useObjectiveComputerOperators([context.objectiveId]);
 
   // console_reveal 말풍선 — 선반 끝에 폭 없는 앵커를 두어 ··· 버튼 왼쪽 아래에 선다.
   // 산 이벤트에만 뜬다(지난 사건은 다시 튀어나오지 않는다).
@@ -410,22 +398,11 @@ function AgentCaptionActionsBody({ context, part }: { readonly context: Objectiv
         {computerOperators.length > 0 ? computerOperators.map((operator) => {
           const appsText = operator.apps.join(", ");
           const target = appsText || t("terminal.experiments.computerUse");
-          const stopAria = t("terminal.experiments.computerUseStopAria", { target });
           return (
             <span key={operator.id} className="agent-computer-operator" data-computer-operator-id={operator.id}>
               <ObjectiveUseBadge active kind="computer" label={target} />
               {appsText ? <span className="agent-computer-operator-apps">{appsText}</span> : null}
-              <button
-                type="button"
-                className="agent-computer-operator-stop"
-                data-computer-stop-id={operator.id}
-                disabled={stoppingIds.has(operator.id)}
-                aria-label={stopAria}
-                title={stopAria}
-                onClick={(event) => { event.stopPropagation(); handleStopOperator(operator.id); }}
-              >
-                {t("terminal.experiments.computerUseStop")}
-              </button>
+              <ComputerUseStopButton operatorId={operator.id} target={target} />
             </span>
           );
         }) : <ObjectiveUseBadge active={using.computer} kind="computer" label={t("terminal.experiments.computerUse")} />}
