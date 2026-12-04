@@ -78,6 +78,7 @@ import { ensureCommanderExpanded, noteCommanderNavigated, readCommanderKeepExpan
 import { CommandBoardGlyph } from "../command-board/command-board.js";
 import { useCommandBoardCounts } from "../command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../command-board/command-board-store.js";
+import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
 import { useCommandBoardEnabled } from "../command-board/command-board-experiment.js";
 import { ArchiveInlineButton } from "../archive/archive-entry.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
@@ -283,6 +284,9 @@ export function ObjectiveRecordsSideBar({
   // 몽글 아바타 처음 배정 — 사이드바 한 곳이 사령관·Objective 이 처음 보일 때 묶음째 뽑아 저장한다.
   useAvatarClaims();
   const registry = useFeatureRegistry();
+  const activeStageViewId = useActiveStageViewId();
+  const stageViewOpen = activeStageViewId !== null && registry.stageViews.some((view) => view.id === activeStageViewId);
+  const stageOverlayOpen = commandBoardOpen || stageViewOpen;
 
   // 사이드바 행은 사령관과 TF 한 목록이다 — 서버가 내린 전체 순서(order)로 섞어 세운다.
   // 순위에 없는 행(저장 전 새 행)은 뒤에 붙는다. TF 미리보기가 비었으면 원장을 읽어 채운다.
@@ -689,6 +693,7 @@ export function ObjectiveRecordsSideBar({
       registry.theWorld.focusCommodore(commodoreId);
       return;
     }
+    if (stageOverlayOpen) return;
     if (commodoreId !== owningCommodoreId) return;
     const keepExpanded = readCommanderKeepExpanded();
     if (keepExpanded && isCommodoreConversationActive() && !isCommodoreConversationOpen(commodoreId)) {
@@ -702,7 +707,9 @@ export function ObjectiveRecordsSideBar({
   // 정하지 않으면 사령관 기록 칸이다.
   const openTheaterHeaderInbox = (theater: SideBarHead, returnFocus: HTMLElement | null) => {
     setActiveContextMenu(null);
+    const wasOverlayOpen = stageOverlayOpen;
     closeCommandBoard();
+    closeStageView();
     if (registry.theWorld.isActive()) {
       setZoneCommodore(theater.id);
       selectBrowserSpaceForCommodore(theater.id);
@@ -710,7 +717,7 @@ export function ObjectiveRecordsSideBar({
       registry.theWorld.focusCommodore(theater.id);
       return;
     }
-    reselectActiveCommodore(theater.id);
+    if (!wasOverlayOpen) reselectActiveCommodore(theater.id);
     setZoneCommodore(theater.id);
     selectBrowserSpaceForCommodore(theater.id);
     if (openCommodoreConversation(theater.id)) return;
@@ -789,14 +796,14 @@ export function ObjectiveRecordsSideBar({
     renderHeader: (row, frame) => {
       const taskforce = row.commodoreId.startsWith("taskforce:") ? tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId) : null;
       if (taskforce) return <TheaterSectionHeader theater={{ id: taskforce.id, label: taskforce.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
-        active={!commandBoardOpen && taskforce.id === selectedTaskforceId} lastResponse={taskforce.preview?.text || taskforce.topic} dock={false}
+        active={!stageOverlayOpen && taskforce.id === selectedTaskforceId} lastResponse={taskforce.preview?.text || taskforce.topic} dock={false}
         editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
-        showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0} selectedOverride={!commandBoardOpen && taskforce.id === selectedTaskforceId}
+        showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
         dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
-        accessory={frame.accessory} onOpenInbox={() => { if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(taskforce.id); }} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
+        accessory={frame.accessory} onOpenInbox={() => { closeStageView(); if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(taskforce.id); }} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
         avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;
       const theater = standingTheaterFor(row);
-      return <TheaterSectionHeader theater={theater} active={!commandBoardOpen && theater.id === owningCommodoreId} selectedOverride={!commandBoardOpen && theater.id === owningCommodoreId}
+      return <TheaterSectionHeader theater={theater} active={!stageOverlayOpen && theater.id === owningCommodoreId} selectedOverride={!stageOverlayOpen && theater.id === owningCommodoreId}
         lastResponse={commodoreSections.find((section) => section.commodoreId === theater.id)?.lastResponse?.text}
         dock={!compact} onReselect={() => reselectActiveCommodore(theater.id)} onMarkSelect={() => selectBrowserSpaceForCommodore(theater.id)} {...aliasEditingFor(theater.id)}
         showStatusLiveTick={countAwaitingObjectiveRecords(objectiveRecords.filter((record) => record.commodoreId === theater.id), objectiveRecordRuntime) > 0}
@@ -807,7 +814,7 @@ export function ObjectiveRecordsSideBar({
     renderCommanders: (row) => {
       if (row.commodoreId.startsWith("taskforce:")) return null;
       const expanded = expandedCommanders.has(row.commodoreId);
-      const selected = commandBoardOpen ? null : typeof surface?.params.objectiveId === "string" && surface.params.commodoreId === row.commodoreId
+      const selected = stageOverlayOpen ? null : typeof surface?.params.objectiveId === "string" && surface.params.commodoreId === row.commodoreId
         ? surface.params.objectiveId : objectiveOwner === row.commodoreId ? activeObjectiveId : null;
       return expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">
         <SidebarCommanderList commodoreId={row.commodoreId} selectedId={selected} />
@@ -852,6 +859,7 @@ export function ObjectiveRecordsSideBar({
     if (!consumed) return;
     if (registry.theWorld.isActive()) registry.theWorld.close();
     if (commandBoardOpen) closeCommandBoard();
+    if (stageViewOpen) closeStageView();
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
       if (targetRecord) {
@@ -867,7 +875,7 @@ export function ObjectiveRecordsSideBar({
     if (targetCommodore) {
       openCommodoreConversation(targetCommodore.commodoreId);
     }
-  }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld]);
+  }, [activeServerStore, commandBoardOpen, commodoreSections, commodoresLoaded, objectiveRecords, objectiveRecordsHydrated, pendingJump, registry.theWorld, stageViewOpen]);
 
   // 심리스 셸은 entries 순서 그대로 그리고, 지금 콘솔의 목록만 그 자리에 둔다. 옛 셸은 지금 콘솔을 맨 위에 둔다.
   // 집 콘솔의 머리글은 사령관 묶음이 대신한다. 집이 아닌 활성 콘솔만 자기 이름 머리글을 제자리에 세운다.
@@ -979,7 +987,7 @@ export function ObjectiveRecordsSideBar({
             : drag !== null && drag.dragging && drag.sourceTheaterId !== face.id && theaterIndex === faces.length - 1 && drag.dropIndex === faces.length;
           // TF 행은 사령관 행과 같은 카드·드래그·섹션 소속을 쓰고, 내용만 TF 것(멤버 묶음·이름·미리보기·판단 중)을 세운다.
           if (face.kind === "taskforce") {
-            const selected = !commandBoardOpen && face.id === selectedTaskforceId;
+            const selected = !stageOverlayOpen && face.id === selectedTaskforceId;
             return (
               <TaskforceFaceRow
                 key={face.id}
@@ -991,7 +999,7 @@ export function ObjectiveRecordsSideBar({
                 dropAfter={theaterDropAfter}
                 menuTarget={activeContextMenu?.theaterId === face.id}
                 clampAlias={clampAlias}
-                onOpen={() => { if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(face.id); }}
+                onOpen={() => { closeStageView(); if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(face.id); }}
                 onMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, atCursor, focusFirst)}
                 onPointerDragStart={beginTheaterPointerDrag}
               />
@@ -1011,7 +1019,7 @@ export function ObjectiveRecordsSideBar({
           // 아바타만 서는 좁은 열에는 목록을 두지 않는다 — 창을 넓히면 저장된 펼침대로 돌아온다.
           const sectionExpanded = !compact && expandedCommanders.has(theater.id);
           // 가운데 채팅이 가리키는 지휘관 — 왼쪽 목록이 이 선택을 말한다.
-          const selectedCommanderId = commandBoardOpen ? null : (
+          const selectedCommanderId = stageOverlayOpen ? null : (
             typeof surface?.params.objectiveId === "string" && surface.params.commodoreId === theater.id
               ? surface.params.objectiveId
               : objectiveOwner === theater.id ? activeObjectiveId : null);
@@ -1020,7 +1028,7 @@ export function ObjectiveRecordsSideBar({
               key={theater.id}
               className={[
                 "side-bar-theater-section",
-                !commandBoardOpen && theater.id === owningCommodoreId ? "side-bar-theater-section--active" : "",
+                !stageOverlayOpen && theater.id === owningCommodoreId ? "side-bar-theater-section--active" : "",
                 theaterDropBefore ? "side-bar-theater-section--drop-before" : "",
                 theaterDropAfter ? "side-bar-theater-section--drop-after" : "",
               ].filter(Boolean).join(" ")}
@@ -1028,8 +1036,8 @@ export function ObjectiveRecordsSideBar({
             >
               <TheaterSectionHeader
                 theater={theater}
-                active={!commandBoardOpen && theater.id === owningCommodoreId}
-                selectedOverride={commandBoardOpen ? false : undefined}
+                active={!stageOverlayOpen && theater.id === owningCommodoreId}
+                selectedOverride={stageOverlayOpen ? false : undefined}
                 lastResponse={commodoreSections.find((section) => section.commodoreId === theater.id)?.lastResponse?.text}
                 // ⋯ 호버 독은 사령관 행에 달되, 아바타만 서는 좁은 열에는 두지 않는다.
                 dock={!compact}

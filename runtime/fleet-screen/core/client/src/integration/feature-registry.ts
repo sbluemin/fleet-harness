@@ -12,7 +12,7 @@ import type { ExpandedSurfaceDescriptor } from "../../../../features/workspace/s
 import type { FloatingWidgetDescriptor } from "../../../../features/workspace/shared/floating.js";
 import type { NotificationKindDescriptor } from "../../../../features/execution/shared/notifications.js";
 import type { ArchiveSectionDescriptor } from "../../../../features/execution/shared/archive-surfaces.js";
-import type { ObjectiveCaptionContribution, TheaterContribution, CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor } from "../../../../features/workspace/shared/surface-contracts.js";
+import type { ObjectiveCaptionContribution, TheaterContribution, CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, StageViewDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor } from "../../../../features/workspace/shared/surface-contracts.js";
 import type { ObjectiveCluster, ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import type { ObjectiveKindDescriptor } from "../../../../features/execution/shared/client-contract.js";
 import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
@@ -29,6 +29,7 @@ import { readCommodoreList, subscribeCommodoreList } from "../../../../features/
 import { getGlobalSettingsStoreState, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
 import { createTheWorldClient, type TheWorldClient } from "../../../../features/the-world/client/index.js";
 import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
+import { closeStageView } from "../../../../features/workspace/client/conversation/stage-view-store.js";
 import { getState, subscribe } from "./store.js";
 import { getViewedCommodoreId } from "./viewed-theater.js";
 import { getViewModeSnapshot } from "./view-mode-store.js";
@@ -72,6 +73,7 @@ export interface FeatureRegistry {
   readonly floatingWidgets: readonly FloatingWidgetDescriptor[];
   readonly commandBandEntries: readonly CommandBandEntryDescriptor[];
   readonly sidebarTopEntries: readonly SidebarTopEntryDescriptor[];
+  readonly stageViews: readonly StageViewDescriptor[];
   readonly sidebarFooterEntries: readonly SidebarFooterEntryDescriptor[];
   readonly composerTopEntries: readonly ComposerTopEntryDescriptor[];
   readonly expandedSurfaces: readonly ExpandedSurfaceDescriptor[];
@@ -153,7 +155,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     },
-    closeCommandBoard,
+    closeCommandBoard: () => { closeCommandBoard(); closeStageView(); },
     loadBridge: async () => {
       const bridge = await import("./world-bridge.js");
       return {
@@ -213,6 +215,18 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
   }
   // 새 계약. 엔트리와 페인은 같은 이름공간 규칙을 따른다 — 접두 없이 선착순이며, 옛 패널과
   // id가 겹치면 여기 등록된 쪽이 이긴다(투영은 pane-registry가 그때 버린다).
+  const stageViewIds = new Set<string>();
+  const stageViews: StageViewDescriptor[] = [];
+  for (const plugin of providers) {
+    for (const view of plugin.stageViews ?? []) {
+      if (stageViewIds.has(view.id)) {
+        console.warn(`Skipping stage view with duplicate id: ${view.id}`);
+        continue;
+      }
+      stageViewIds.add(view.id);
+      stageViews.push(view);
+    }
+  }
   const railEntryIds = new Set<string>();
   const railEntries: ResolvedRailEntry[] = [];
   const paneIds = new Set<string>();
@@ -261,6 +275,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
       id: `${plugin.id}:${descriptor.id}`,
     }))),
     sidebarTopEntries: [theWorld.descriptor, ...baseProviders].flatMap((plugin) => (plugin.sidebarTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
+    stageViews,
     sidebarFooterEntries: providers.flatMap((plugin) => (plugin.sidebarFooterEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
     composerTopEntries: providers.flatMap((plugin) => (plugin.composerTopEntries ?? []).map((descriptor) => ({ ...descriptor, id: `${plugin.id}:${descriptor.id}` }))),
     expandedSurfaces,

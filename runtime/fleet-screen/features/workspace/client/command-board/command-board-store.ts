@@ -8,6 +8,7 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import { getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
+import { closeStageView, onStageViewOpen } from "../conversation/stage-view-store.js";
 import { isCommandBoardEnabled, subscribeCommandBoardEnabled } from "./command-board-experiment.js";
 
 /**
@@ -161,6 +162,11 @@ subscribeConversationSurface(() => {
   }
 });
 
+// 독립 본문 스테이지(플러그인 등)가 열리면 지휘판을 닫아 본문 충돌을 막는다.
+onStageViewOpen(() => {
+  closeCommandBoard();
+});
+
 // 실험이 꺼지면 열려 있던 해당 서버의 보드도 닫는다 — 꺼진 기능의 화면이 가운데 칸에 남지 않게.
 subscribeCommandBoardEnabled(() => {
   const { server, bucket } = commandBoardBucket.resolve();
@@ -207,6 +213,7 @@ export function openCommandBoard(
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   if (getViewModeSnapshot().effective === "mobile" || !isCommandBoardEnabledFor(server)) return false;
   const bucket = resolveBucket(server);
+  closeStageView();
   setContextFlyout(null, server);
   const commodoreId = options?.commodoreId;
   if (commodoreId) {

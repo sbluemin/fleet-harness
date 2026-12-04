@@ -44,6 +44,12 @@ export interface SidebarTopEntryDescriptor {
   readonly render: (context: SidebarTopEntryContext) => ReactNode;
 }
 
+/** 대화 스테이지(좌측 내비 오른쪽 본문 전체)를 단독으로 차지하는 기능 화면 서술자. */
+export interface StageViewDescriptor {
+  readonly id: string;
+  readonly render: () => ReactNode;
+}
+
 
 /** 컴포저 부속 항목. 호스트가 명시적으로 켠 대화 표면에만 서며 플러그인끼리 의존하지 않는다. */
 export interface ComposerTopEntryContext {
