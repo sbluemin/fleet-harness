@@ -11,7 +11,7 @@ import type { createHostCapabilities } from "../../integration/feature-capabilit
 import { useT } from "../../i18n/index.js";
 import { selectNestedBody, focusObjective } from "../../integration/store.js";
 import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
 import { useCommandBoardEnabled, useCommandBoardSettingKnown } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
@@ -28,7 +28,7 @@ import { MobileAttentionScreen } from "./mobile-attention-screen.js";
 import { MobileConversationInfo } from "./mobile-conversation-info.js";
 import { MobileHome } from "./mobile-home.js";
 import { useMobileConsoleArrival, useMobileConsolesSeamless, useMobileFirstPaintSignal } from "./mobile-consoles.js";
-import { commodoreListLoaded, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
+import { useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
 import { readMobileObjectiveId, replaceMobileObjectiveId } from "./mobile-objective-url.js";
@@ -66,7 +66,11 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   // 심리스 콘솔 도착(계약 6절·r1) — 문서 적재 때 실려 온 사령관(·목표)을 한 번 연다.
   useMobileConsoleArrival();
   const seamless = useMobileConsolesSeamless();
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
+  const activeServerStore = useOptionalActiveServerStore();
+  const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
+  const activeServerOffline = activeServerStatus === "reconnecting" || activeServerStatus === "closed";
+  const activeServerKey = activeServerStore?.id ?? "__standalone__";
+  const showHome = commodores.length > 0 || seamless || activeServerOffline;
   const [trackedServerKey, setTrackedServerKey] = useState(activeServerKey);
   const [selectedObjectiveId, setSelectedObjectiveId] = useState(() => readMobileObjectiveId());
   const effectiveSelectedObjectiveId = trackedServerKey === activeServerKey ? selectedObjectiveId : readMobileObjectiveId();
@@ -166,17 +170,21 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
       </>
     );
   } else {
-    // 심리스면 이 콘솔에 사령관이 없어도 다른 콘솔 섹션이 있어 홈 목록을 세운다.
-    content = commodores.length > 0 || seamless ? <MobileHome state={consoleState} /> : <MobileEmptyHome />;
+    // 심리스·오프라인 상태에서는 이 콘솔에 사령관이 아직 없어도 홈 목록·전환 UI를 세운다.
+    content = showHome ? <MobileHome state={consoleState} /> : <MobileEmptyHome />;
   }
 
-  // r7 — 첫 의미 있는 화면(도착이면 그 사령관/목표 화면, 아니면 목록)이 선 뒤 셸에 한 번 알린다. 셸은 이것을 기다렸다 commit한다.
+  // r7 — 실제 compact 화면이 커밋된 뒤 셸에 한 번 알린다(빈 MobileEmptyHome 상태에서는 보내지 않는다).
   const paintedKind = destination.kind === "plugin"
     ? destination.entryId === "commodore" ? "commodore" as const : "other" as const
     : destination.kind === "home" || destination.kind === "info"
       ? selectedObjective ? "objective" as const : "home" as const
       : "other" as const;
-  useMobileFirstPaintSignal({ ready: consoleState.bootstrapped && commodoreListLoaded(), kind: paintedKind });
+  const hasGenuineContent = destination.kind !== "home"
+    || selectedObjective !== null
+    || showHome
+    || consoleState.bootstrapped;
+  useMobileFirstPaintSignal({ ready: hasGenuineContent, kind: paintedKind });
 
   return (
     <main className="mobile-shell">

@@ -13,6 +13,7 @@ import {
 
 import type { ManagedServerState, MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import {
   createFakeScreenSlots,
   createFakeServerConnection,
@@ -327,7 +328,10 @@ function installDomStubs(): () => void {
 }
 
 async function flushUi(ms = 400): Promise<void> {
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await act(async () => {
+    await preloadObjectiveRecordsDesktop();
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 }
 
 describe("unified Desktop sidebar across connected servers (ext3 regression)", () => {

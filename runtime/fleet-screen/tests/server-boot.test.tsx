@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import { getT } from "../core/client/src/i18n/index.js";
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
@@ -545,7 +546,10 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
     try {
       act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      await act(async () => {
+        await preloadObjectiveRecordsDesktop();
+        await vi.advanceTimersByTimeAsync(200);
+      });
 
       // Open PopupPortal Help menu + KeyboardShortcuts modal + mobile toast before connection stops
       const helpBtn = root.querySelector<HTMLButtonElement>("button.command-band-help");

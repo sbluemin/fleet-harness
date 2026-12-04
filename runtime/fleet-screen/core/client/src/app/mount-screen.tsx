@@ -22,6 +22,7 @@ import { AddHostDialog } from "../../../../features/remote-access/client/add-hos
 import { hydrateUpdateProgress } from "../../../../features/updates/client/update-progress-store.js";
 import { abortReleaseNotesFetch } from "../../../../features/updates/client/whatsnew.js";
 import { bindConversationSurfaceLayout, notifyConversationSurfaceActiveServerChanged } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { preloadObjectiveRecordsDesktop } from "../../../../features/workspace/client/objective-records.js";
 import { closeCommanderRowMenu } from "../../../../features/workspace/client/sidebar/commander-row-menu-store.js";
 import { closeTheaterInbox, readTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
 import { ComposerTopEntriesProvider } from "../../../../features/execution/client/agent/chat/composer-top-entries.js";
@@ -647,19 +648,21 @@ function ActiveServerAppHost({
   const bootState = useServerBootState(store);
   const activeOnline = status === "open" || status === "reconnecting";
   const isIncompatible = status === "incompatible";
-  const bootingSettings = activeOnline && !bootState.settingsBooted;
-  const [hasMountedApp, setHasMountedApp] = useState(() => activeOnline && bootState.settingsBooted);
+  // 오프라인 재연결(`reconnecting`) 상태는 upstream 설정 응답 없이도 이미 저장된 테마·언어로
+  // 실제 오프라인 홈을 즉시 그릴 수 있다. 온라인(`open`)일 때만 설정 부팅을 먼저 기다린다.
+  const bootingSettings = status === "open" && !bootState.settingsBooted;
+  const [hasMountedApp, setHasMountedApp] = useState(() => status === "reconnecting" || (status === "open" && bootState.settingsBooted));
   const appLayerRef = useRef<HTMLDivElement | null>(null);
-  const shouldMountApp = !isIncompatible && (hasMountedApp || (activeOnline && bootState.settingsBooted));
+  const shouldMountApp = !isIncompatible && (hasMountedApp || status === "reconnecting" || (status === "open" && bootState.settingsBooted));
   const showStopOverlay = shouldMountApp && (status === "closed" || status === "unauthorized" || status === "connecting");
   const opaqueOverlay = status === "unauthorized" || !bootState.everOpened;
   const showConnectingCard = useDelayedReveal(!shouldMountApp && (status === "connecting" || bootingSettings));
 
   useEffect(() => {
-    if (activeOnline && bootState.settingsBooted && !hasMountedApp) {
+    if ((status === "reconnecting" || (status === "open" && bootState.settingsBooted)) && !hasMountedApp) {
       setHasMountedApp(true);
     }
-  }, [activeOnline, bootState.settingsBooted, hasMountedApp]);
+  }, [status, bootState.settingsBooted, hasMountedApp]);
 
   // 계약 불일치(`incompatible`): 서버 API 계약이 바뀌었으므로 `<App />`을 언마운트하고
   // 서버 DTO 캐시·부팅 상태만 초기화한다. 사람 초안(`ServerStore.retain`)은 보존한다.
@@ -727,6 +730,11 @@ function ActiveServerAppHost({
     }
     if (status === "connecting" || bootingSettings) {
       if (!showConnectingCard) return undefined;
+      return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
+    }
+    // 오프라인 재연결 상태에서는 이미 <App />이 실제 오프라인 UI를 마운트했으므로
+    // 서버 부트스트랩/수화를 영원히 기다리지 않고 첫 페인트 직후 ready를 알린다.
+    if (status === "reconnecting") {
       return announceDesktopReady({ signalReady: slots.shell.signalReady, immediate: true });
     }
     return announceDesktopReady({ signalReady: slots.shell.signalReady });
@@ -995,6 +1003,9 @@ export function mountScreenForTest(root: HTMLElement, slots: ScreenSlots): Scree
 function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMount {
   const storage = createScreenStorage({ backend: slots.shell.storage });
   const layoutPolicy = createLayoutPolicyStore(slots.shell.layout);
+  if (layoutPolicy.get().effective !== "mobile") {
+    void preloadObjectiveRecordsDesktop();
+  }
   const monitoringNoticeStore = createMonitoringNoticeStore();
   const serverRegistry = createServerStoreRegistry({
     connections: slots.connections,

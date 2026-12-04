@@ -5,12 +5,14 @@ import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayer, usePopupLay
 import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { launchProviderGlyph } from "../../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
-import { TerminalSurface, type TerminalSurfaceProps } from "../terminal/shared/index.js";
+import type { TerminalSurfaceProps } from "../terminal/shared/terminal-surface.js";
 import { getT } from "../agent/i18n/index.js";
 import {
   closeStandaloneCliPalette,
   endStandaloneCli,
   failStandaloneCli,
+  getLoadedTerminalSurface,
+  loadTerminalSurface,
   selectStandaloneCli,
   STANDALONE_CLI_KINDS,
   stopStandaloneCli,
@@ -20,6 +22,10 @@ import {
   type StandaloneCliPlacement,
 } from "./store.js";
 import "./standalone-cli.css";
+
+const LazyTerminalSurface = React.lazy(() =>
+  loadTerminalSurface().then((Component) => ({ default: Component })),
+);
 
 function standaloneCliSessionId(cli: StandaloneCliKind): string {
   return `standalone-cli:${cli}`;
@@ -48,6 +54,20 @@ function StandaloneCliTerminalPane({
     () => ({ cli, commodoreId: placement.commodoreId, theaterId: placement.theaterId }),
     [cli, placement.commodoreId, placement.theaterId],
   );
+  const LoadedTerminalSurface = getLoadedTerminalSurface();
+  const surfaceProps: TerminalSurfaceProps = {
+    objectiveId: standaloneCliSessionId(cli),
+    ticketFields,
+    active: open,
+    visible: open,
+    keyboardFocusRequestId: focusRequest,
+    // 숨겼다 다시 열면 보던 자리(스크롤)로 돌아온다 — 바닥 추적을 다시 걸지 않는다.
+    keepScrollOnActivate: true,
+    theme,
+    locale: language,
+    onExit: () => endStandaloneCli(cli, generation),
+    onUnavailable: () => failStandaloneCli(cli, generation),
+  };
   return (
     <div
       className={`standalone-cli-pane${open ? " is-active" : ""}`}
@@ -59,20 +79,13 @@ function StandaloneCliTerminalPane({
         <div className="conversation-body">
           <div className="conversation-body-slot">
             <div className="agent-stream-host">
-              <TerminalSurface
-                key={generation}
-                objectiveId={standaloneCliSessionId(cli)}
-                ticketFields={ticketFields}
-                active={open}
-                visible={open}
-                keyboardFocusRequestId={focusRequest}
-                // 숨겼다 다시 열면 보던 자리(스크롤)로 돌아온다 — 바닥 추적을 다시 걸지 않는다.
-                keepScrollOnActivate
-                theme={theme}
-                locale={language}
-                onExit={() => endStandaloneCli(cli, generation)}
-                onUnavailable={() => failStandaloneCli(cli, generation)}
-              />
+              {LoadedTerminalSurface ? (
+                <LoadedTerminalSurface key={generation} {...surfaceProps} />
+              ) : (
+                <React.Suspense fallback={null}>
+                  <LazyTerminalSurface key={generation} {...surfaceProps} />
+                </React.Suspense>
+              )}
             </div>
           </div>
         </div>

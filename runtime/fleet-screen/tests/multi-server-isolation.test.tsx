@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 import {
   createFakeScreenSlots,
@@ -416,7 +417,10 @@ function stubJsdomEnv() {
 }
 
 async function flushUi(ms = 400): Promise<void> {
-  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  await act(async () => {
+    await preloadObjectiveRecordsDesktop();
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 }
 
 function openCommodoreInUi(commodoreId: string): void {

@@ -6,9 +6,9 @@ import type { ClientFeatureDescriptor } from "../../../../features/workspace/sha
 import { agentAttentionNotification, agentObjectiveKind, agentExecution, agentSettingsSection, browserServices, generalSettingsSection, installAgentExecution } from "../../../../features/execution/client/agent/index.js";
 import { BrowserSessionHost } from "../../../../features/browser/client/browser-session-host.js";
 import { installGlobalLinkRouter } from "../../../../features/browser/client/global-link-router.js";
+import { getViewModeSnapshot } from "./view-mode-store.js";
 import { preloadTerminalFallbackFonts } from "../../../../features/execution/client/terminal/shared/terminal-fallback-fonts.js";
 import { connectTerminalFontSettings, connectTerminalSettings } from "../../../../features/execution/client/terminal/shared/terminal-preferences.js";
-import "../../../../features/execution/client/terminal/assets/fonts/symbols-nerd-font-mono.css";
 /* 한글 등폭 폴백의 실체. unicode-range로 쪼갠 청크판(400.css/700.css)이 아니라 한글 서브셋
    통짜판을 쓴다 — WebGL glyph atlas는 글리프를 처음 그릴 때 래스터화해 캐시하는데, 그 atlas는
    같은 설정의 터미널들이 모듈 레벨에서 공유하므로 한 터미널이 비울 수 없다(terminal-surface의
@@ -29,7 +29,11 @@ export const consoleExecution: ClientFeatureDescriptor = {
 };
 
 export function installConsoleExecution(ctx: ConsoleClientCapabilities): () => void {
-    void preloadTerminalFallbackFonts();
+    // 모바일 compact 첫 화면은 터미널을 쓰지 않으므로 1.15MB Nerd Font·CJK 폴백 선로드를 미룬다.
+    // 터미널이 실제로 열릴 때는 terminal-surface가 waitForTerminalFallbackFonts()로 대기한다.
+    if (getViewModeSnapshot().effective !== "mobile") {
+      void preloadTerminalFallbackFonts();
+    }
     connectTerminalSettings(ctx.settings);
     connectTerminalFontSettings({
       read: () => getGlobalSettingsStoreState().state?.fonts ?? DEFAULT_FONTS,

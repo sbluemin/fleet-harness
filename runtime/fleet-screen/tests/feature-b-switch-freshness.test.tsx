@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
+import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import { setState } from "../core/client/src/integration/store.js";
 import {
   createFakeScreenSlots,
@@ -594,6 +595,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
   async function flushUi(ms = 400): Promise<void> {
     await act(async () => {
+      await preloadObjectiveRecordsDesktop();
       await vi.advanceTimersByTimeAsync(ms);
     });
   }

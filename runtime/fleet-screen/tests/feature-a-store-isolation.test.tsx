@@ -390,6 +390,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     testStorage?.unbind();
     testStorage = null;
     document.body.innerHTML = "";
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
