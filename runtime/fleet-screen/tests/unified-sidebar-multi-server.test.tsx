@@ -434,8 +434,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(remoteRow).not.toBeNull();
     expect(wslRow).not.toBeNull();
 
-    // Every row, home included, carries its machine chip.
-    expect(homeRow!.querySelector(".unified-machine-chip")).not.toBeNull();
+    // Only non-home rows need a machine chip; WSL still identifies its own machine.
+    expect(homeRow!.querySelector(".unified-machine-chip")).toBeNull();
     expect(remoteRow!.querySelector(".unified-machine-chip")?.textContent).toContain("macos-27.shared");
     expect(wslRow!.querySelector(".unified-machine-chip")?.textContent).toContain("Ubuntu");
 
@@ -755,14 +755,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(600);
 
     const homeChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .unified-machine-chip`);
-    expect(homeChip).not.toBeNull();
-    act(() => { homeChip!.click(); });
-    await flushUi(100);
+    expect(homeChip).toBeNull();
     const wslChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .unified-machine-chip`);
     expect(wslChip).not.toBeNull();
     act(() => { wslChip!.click(); });
     await flushUi(100);
-    expect(cardBundle.managed!.openDetailsCalls).toEqual(["home", WSL_CONNECTION_ID]);
+    expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
     expect(document.querySelector(".unified-machine-card")).toBeNull();
     expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe("home");
   });

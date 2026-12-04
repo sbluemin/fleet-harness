@@ -479,7 +479,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
   const slots = useOptionalScreenSlots();
   const screenManaged = useManagedServer(screenStore);
   const openDetails = slots?.shell.managed?.openDetails ?? null;
-  // 칩은 행 전환 없이 그 머신의 관리 팝업을 바로 연다. 이 런타임이 관리하는 콘솔(집·WSL)은 런타임의 상세 대화상자,
+  // 칩은 행 전환 없이 그 머신의 관리 팝업을 바로 연다. 이 런타임이 관리하는 WSL은 런타임의 상세 대화상자,
   // 그 밖은 머신 카드(이름·상태·허용 동작)다. 옛 셸은 관리 가능한 콘솔이면 셸의 관리 창, 아니면 같은 머신 카드다.
   const chipOpensDetails = isScreenMode ? screenManaged.isManaged && openDetails !== null : entry !== null && consoleSectionManageable(entry);
   const chipAvailable = !isScreenMode || screenStore !== null;
@@ -498,7 +498,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
     }
     setChipCard({ anchor: opener.getBoundingClientRect(), opener });
   };
-  const machineChip = !compact && chipAvailable
+  const machineChip = !row.home && !compact && chipAvailable
     ? <UnifiedMachineChip row={row} managed={screenManaged.isManaged} opensDialog={chipOpensDetails} expanded={chipCard !== null} onOpen={openMachine} />
     : null;
   const returnFocusRef = useRef<HTMLElement | null>(null);
