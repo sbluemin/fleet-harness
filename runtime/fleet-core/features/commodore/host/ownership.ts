@@ -3,6 +3,7 @@ import path from "node:path";
 import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
 import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import { createCommodoreEntities } from "./entities.js";
+import { migrateCommodoreIntel } from "./intel-migration.js";
 import { migrateCommodoreData } from "./migrate.js";
 import { CommodoreStoreError } from "./errors.js";
 import type { CommodoreTheaterSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -10,6 +11,7 @@ import type { CommodoreTheaterSummary } from "@fleet-console/protocol/features/c
 /** 실행 복원보다 먼저 UUID 소유와 현재 작업 범위를 분리해 준비한다. */
 export function createCommodoreOwnership(paths: WorkspacePaths) {
   const migration = migrateCommodoreData(paths.consoleDataDir);
+  migrateCommodoreIntel(paths.consoleDataDir);
   const entities = createCommodoreEntities(path.join(paths.consoleDataDir, "commodore"), paths.workspaceHash);
   const deleting = new Set<string>();
   const assertWritable = (id: string) => {

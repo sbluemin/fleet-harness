@@ -5,7 +5,9 @@ import { isDeepStrictEqual } from "node:util";
 
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { createCommodoreImages } from "./images.js";
-import { createCommodoreMemory, type CommodoreMemory } from "./memory.js";
+import { preservePendingLegacyIntel } from "./intel-migration.js";
+import { createCommodoreMemory, writeFileAtomic, type CommodoreMemory } from "./memory.js";
+export { writeFileAtomic } from "./memory.js";
 
 import { commodoreTheatersSchema } from "./entities.js";
 import { CommodoreStoreError } from "./errors.js";
@@ -205,7 +207,8 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     const file = stateFile(commodoreId);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const theaters = commodoreTheatersSchema.parse(nextTheaters ?? options.theatersOf(commodoreId));
-    writeFileAtomic(file, JSON.stringify({ ...parsed.data, theaters }));
+    const payload = preservePendingLegacyIntel(file, { ...parsed.data, theaters });
+    writeFileAtomic(file, JSON.stringify(payload));
     if (nextTheaters) options.replaceTheatersInIndex?.(commodoreId, theaters);
     states.set(commodoreId, parsed.data);
     broadcast({ op: "state", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), state: parsed.data, change, ...(intelId ? { intelId } : {}), ...(removedIntel ? { removedIntel } : {}) });
@@ -598,17 +601,4 @@ function compactIfLarge(file: string): readonly CommodoreTranscriptEntry[] | und
   const kept = entries.filter((entry, index) => index >= half || (entry.kind === "received" && !read.has(entry.seq)));
   writeFileAtomic(file, kept.map((entry) => JSON.stringify(entry)).join("\n") + (kept.length ? "\n" : ""));
   return kept;
-}
-
-/** tmp→rename. tmp 는 매번 새 이름으로 배타 생성해 이미 있는 자리(특히 밖을 가리키는 링크)를 따라가며 쓰지 않는다. */
-export function writeFileAtomic(file: string, data: string): void {
-  const tmp = `${file}.${process.pid}-${randomUUID()}.tmp`;
-  try {
-    const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
-    try { fs.writeFileSync(fd, data); } finally { fs.closeSync(fd); }
-    fs.renameSync(tmp, file);
-  } catch (error) {
-    try { fs.unlinkSync(tmp); } catch { /* 없으면 그만 */ }
-    throw error;
-  }
 }
