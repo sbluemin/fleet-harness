@@ -48,6 +48,13 @@ export interface BridgePopupSlotRect {
   readonly zIndex: number;
   /** 차단 입력(`hold`) 또는 비차단(`passive`) 표시. */
   readonly inputMode: BridgePopupSlotInputMode;
+  /**
+   * 선택적 입력 히트 사각형(화면 문서 CSS px).
+   * - 생략(`undefined`): `rect` 전체가 슬롯 입력 영역이다.
+   * - `null`: 슬롯 뷰 전체를 클릭 통과로 취급해 포인터 입력을 아래 뷰로 전달한다.
+   * - 사각형 지정: 해당 영역만 슬롯이 직접 받고 바깥(그림자 여백 등)은 아래 뷰로 전달한다.
+   */
+  readonly hitRect?: BridgePopupRect | null;
 }
 
 export interface BridgePopupSetStateInput {
@@ -224,7 +231,26 @@ function validatePopupSetSlotsArgs(raw: unknown): BridgePopupSetSlotsInput | nul
       if (rect === null) return null;
     }
 
-    slots.push({ slot: item.slot, rect, zIndex, inputMode });
+    let hasHitRect = false;
+    let hitRect: BridgePopupRect | null = null;
+    if (item.hitRect !== undefined) {
+      if (item.slot !== "toast" || inputMode !== "passive") return null;
+      hasHitRect = true;
+      if (item.hitRect === null) {
+        hitRect = null;
+      } else {
+        hitRect = validatePopupRect(item.hitRect);
+        if (hitRect === null) return null;
+      }
+    }
+
+    slots.push({
+      slot: item.slot,
+      rect,
+      zIndex,
+      inputMode,
+      ...(hasHitRect ? { hitRect } : {}),
+    });
   }
 
   return { slots };

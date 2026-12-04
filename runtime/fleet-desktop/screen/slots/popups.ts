@@ -39,7 +39,11 @@ export interface ChromePopupPool {
   setSlotRect(
     slot: PopupLayerSlotId,
     rect: BridgePopupRect | null,
-    options?: { readonly zIndex?: number; readonly inputMode?: BridgePopupSlotInputMode },
+    options?: {
+      readonly zIndex?: number;
+      readonly inputMode?: BridgePopupSlotInputMode;
+      readonly hitRect?: BridgePopupRect | null;
+    },
   ): void;
   getSlotOffset(slot: PopupLayerSlotId): { readonly x: number; readonly y: number };
   getActiveSlots(): readonly BridgePopupSlotRect[];
@@ -714,7 +718,13 @@ export function createViewPoolPopupBackend(
   const slotStates = new Map<PopupLayerSlotId, SlotState>();
   const chromeRects = new Map<
     PopupLayerSlotId,
-    { readonly rect: BridgePopupRect; readonly zIndex: number; readonly inputMode: BridgePopupSlotInputMode }
+    {
+      readonly rect: BridgePopupRect;
+      readonly zIndex: number;
+      readonly inputMode: BridgePopupSlotInputMode;
+      readonly hasHitRect: boolean;
+      readonly hitRect: BridgePopupRect | null;
+    }
   >();
   let screenHoldCount = 0;
   let screenShowCount = 0;
@@ -810,6 +820,8 @@ export function createViewPoolPopupBackend(
       let effectiveRect: BridgePopupRect | null = null;
       let zIndex: number = POPUP_LAYER_SLOT_DEFAULT_Z[slotId];
       let inputMode: BridgePopupSlotInputMode = slotId === "primary" ? "hold" : "passive";
+      let hasHitRect = false;
+      let effectiveHitRect: BridgePopupRect | null = null;
 
       if (slotId === "primary") {
         if (screenHoldCount > 0) {
@@ -837,6 +849,12 @@ export function createViewPoolPopupBackend(
           effectiveRect = clampRectToViewportCss(chromeEntry.rect, vw, vh);
           zIndex = slotId === "guard" ? POPUP_LAYER_SLOT_DEFAULT_Z.guard : chromeEntry.zIndex;
           inputMode = chromeEntry.inputMode;
+          if (slotId === "toast" && inputMode === "passive" && chromeEntry.hasHitRect && effectiveRect !== null) {
+            hasHitRect = true;
+            effectiveHitRect = chromeEntry.hitRect
+              ? clampRectToViewportCss(chromeEntry.hitRect, vw, vh)
+              : null;
+          }
         }
       }
 
@@ -846,6 +864,7 @@ export function createViewPoolPopupBackend(
         rect: effectiveRect,
         zIndex,
         inputMode,
+        ...(hasHitRect ? { hitRect: effectiveHitRect } : {}),
       });
     }
 
@@ -995,10 +1014,16 @@ export function createViewPoolPopupBackend(
       if (rect === null) {
         chromeRects.delete(slotId);
       } else {
+        const inputMode = opts?.inputMode ?? (slotId === "primary" ? "hold" : "passive");
+        const hasHitRect = slotId === "toast" && inputMode === "passive" && opts !== undefined && "hitRect" in opts && opts.hitRect !== undefined;
         chromeRects.set(slotId, {
           rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
           zIndex: opts?.zIndex ?? POPUP_LAYER_SLOT_DEFAULT_Z[slotId],
-          inputMode: opts?.inputMode ?? (slotId === "primary" ? "hold" : "passive"),
+          inputMode,
+          hasHitRect,
+          hitRect: hasHitRect && opts.hitRect
+            ? { x: opts.hitRect.x, y: opts.hitRect.y, width: opts.hitRect.width, height: opts.hitRect.height }
+            : null,
         });
       }
       reconcileSlots();

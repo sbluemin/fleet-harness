@@ -137,6 +137,8 @@ interface FakeSlotView {
   visible: boolean;
   backgroundColor: string | null;
   readonly sanitizedPrefs: ReturnType<typeof sanitizePopupSlotWebPreferences>;
+  getBounds(): Rectangle;
+  getVisible(): boolean;
 }
 
 function makeDetails(
@@ -173,9 +175,23 @@ function createFakeStack() {
     },
     getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
   };
-  const consoleView = { id: "consoleView", setBounds: vi.fn() } as unknown as WebContentsView;
+  const consoleWebContents = {
+    isDestroyed: () => false,
+    focus: vi.fn(),
+    sendInputEvent: vi.fn(),
+  };
+  let consoleBounds: Rectangle = { x: 0, y: 0, width: 1200, height: 800 };
+  const consoleView = {
+    id: "consoleView",
+    webContents: consoleWebContents,
+    setBounds: vi.fn((rect: Rectangle) => {
+      consoleBounds = { ...rect };
+    }),
+    getBounds: () => ({ ...consoleBounds }),
+    getVisible: () => true,
+  } as unknown as WebContentsView;
   const stack = createDesktopViewStack(base as never, consoleView);
-  return { stack, children, consoleView };
+  return { stack, children, consoleView, consoleWebContents };
 }
 
 function createPoolFixture(options: {
@@ -194,7 +210,7 @@ function createPoolFixture(options: {
   hostWindow.isDestroyed = () => false;
   hostWindow.getContentBounds = () => contentBounds;
 
-  const { stack, children, consoleView } = createFakeStack();
+  const { stack, children, consoleView, consoleWebContents } = createFakeStack();
   const createdViews: FakeSlotView[] = [];
 
   const pool = createPopupLayerPool<FakeSlotView>({
@@ -213,6 +229,12 @@ function createPoolFixture(options: {
         visible: false,
         backgroundColor: null,
         sanitizedPrefs: sanitized,
+        getBounds() {
+          return this.bounds ? { ...this.bounds } : { x: 0, y: 0, width: 0, height: 0 };
+        },
+        getVisible() {
+          return this.visible;
+        },
       };
       createdViews.push(view);
       const handle: PopupSlotViewLike<FakeSlotView> = {
@@ -236,6 +258,8 @@ function createPoolFixture(options: {
         next as { readonly parked: readonly WebContentsView[]; readonly active: readonly WebContentsView[] } | null,
       );
     },
+    resolvePointerTargetBelow: (sourceView, point) =>
+      stack.resolvePointerTargetBelow(sourceView as unknown as WebContentsView, point),
   });
 
   applyOwnScreenWindowPolicy(opener as never, {
@@ -275,6 +299,7 @@ function createPoolFixture(options: {
     stack,
     children,
     consoleView,
+    consoleWebContents,
     createdViews,
     openSlot,
     setContentBounds(next: { width: number; height: number }) {
@@ -627,5 +652,271 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
 
     registry.disposeAll();
     expect(mainFx.pool.slotCount()).toBe(0);
+  });
+
+  it("forwards native mouse events outside toast hitRect to the view below in translated DIPs while enforcing toast+passive scope and guard/modal/veil/target-switch safety", () => {
+    const fx = createPoolFixture({ contentBounds: { width: 1200, height: 800 } });
+    for (const slot of POPUP_LAYER_SLOT_IDS) {
+      fx.openSlot(buildPopupSlotUrl(DESKTOP_APP_ORIGIN, slot));
+    }
+    const toastView = fx.createdViews.find((v) => v.id.startsWith("slot:toast#"))!;
+    const guardView = fx.createdViews.find((v) => v.id.startsWith("slot:guard#"))!;
+    const primaryView = fx.createdViews.find((v) => v.id.startsWith("slot:primary#"))!;
+    const primarySendInput = vi.fn();
+    (primaryView.webContents as unknown as { sendInputEvent?: unknown }).sendInputEvent = primarySendInput;
+
+    const pageWebContents = {
+      isDestroyed: () => false,
+      focus: vi.fn(),
+      sendInputEvent: vi.fn(),
+    };
+    const pageBounds: Rectangle = { x: 654, y: 52, width: 546, height: 748 };
+    const pageView = {
+      id: "pageView",
+      webContents: pageWebContents,
+      getBounds: () => ({ ...pageBounds }),
+      getVisible: () => true,
+    } as unknown as WebContentsView;
+    fx.stack.presentBrowser(pageView);
+
+    // 1) Non-action toast (`hitRect: null`): shadow-expanded slot passes clicks to pageView; unknown buttons are NOT coerced to left.
+    fx.pool.applySlots({
+      slots: [
+        {
+          slot: "toast",
+          rect: { x: 726, y: 52, width: 402, height: 86 },
+          zIndex: 30,
+          inputMode: "passive",
+          hitRect: null,
+        },
+      ],
+    });
+
+    // Click +2px below pill (window DIP 927, 86 -> toast-local 201, 34 -> page-local 273, 34)
+    const downEvent = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", downEvent, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 201,
+      y: 34,
+    });
+    expect(downEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(pageWebContents.focus).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 273,
+      y: 34,
+    });
+
+    const upEvent = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", upEvent, {
+      type: "mouseUp",
+      button: "left",
+      clickCount: 1,
+      x: 201,
+      y: 34,
+    });
+    expect(upEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).toHaveBeenLastCalledWith({
+      type: "mouseUp",
+      button: "left",
+      clickCount: 1,
+      x: 273,
+      y: 34,
+    });
+
+    // Unknown button ("back", "none", etc.) must NOT be coerced into a synthetic left click.
+    pageWebContents.sendInputEvent.mockClear();
+    const backBtnEvent = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", backBtnEvent, {
+      type: "mouseDown",
+      button: "back",
+      clickCount: 1,
+      x: 201,
+      y: 34,
+    });
+    expect(backBtnEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+
+    // 2) Action toast (`hitRect` = pill box): click inside pill stays in toast; click +2px outside pill forwards to pageView.
+    pageWebContents.focus.mockClear();
+    pageWebContents.sendInputEvent.mockClear();
+    fx.pool.applySlots({
+      slots: [
+        {
+          slot: "toast",
+          rect: { x: 726, y: 52, width: 402, height: 86 },
+          zIndex: 30,
+          inputMode: "passive",
+          hitRect: { x: 768, y: 58, width: 318, height: 26 },
+        },
+      ],
+    });
+
+    const pillDown = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", pillDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 174,
+      y: 18,
+    });
+    expect(pillDown.preventDefault).not.toHaveBeenCalled();
+    expect(pageWebContents.focus).not.toHaveBeenCalled();
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+
+    const shadowDown = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", shadowDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 174,
+      y: 34,
+    });
+    expect(shadowDown.preventDefault).toHaveBeenCalledOnce();
+    expect(pageWebContents.focus).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 246,
+      y: 34,
+    });
+
+    // If pageView is parked/replaced mid-press, mouseUp does NOT leak into the old parked view.
+    pageWebContents.sendInputEvent.mockClear();
+    fx.stack.parkBrowser(pageView);
+    const leakedUp = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", leakedUp, {
+      type: "mouseUp",
+      button: "left",
+      clickCount: 1,
+      x: 174,
+      y: 34,
+    });
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+    expect(fx.consoleWebContents.sendInputEvent).not.toHaveBeenCalled();
+
+    // 3) Zoom 1.25 scales both slot bounds and hitRect consistently.
+    fx.stack.presentBrowser(pageView);
+    pageWebContents.focus.mockClear();
+    pageWebContents.sendInputEvent.mockClear();
+    fx.opener.zoomFactor = 1.25;
+    fx.pool.syncZoom(1.25);
+    const zoomDown = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", zoomDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 92,
+      y: 42,
+    });
+    expect(zoomDown.preventDefault).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 346,
+      y: 55,
+    });
+
+    // 4) Safety gates: guard covering the point, veil presented, primary modal below/above, and non-toast slots.
+    fx.opener.zoomFactor = 1;
+    fx.pool.syncZoom(1);
+    pageWebContents.sendInputEvent.mockClear();
+
+    // Active guard above toast blocks pass-through even if toast receives a mouse event.
+    fx.pool.applySlots({
+      slots: [
+        { slot: "toast", rect: { x: 726, y: 52, width: 402, height: 86 }, zIndex: 30, inputMode: "passive", hitRect: null },
+        { slot: "guard", rect: { x: 654, y: 52, width: 546, height: 748 }, zIndex: 50, inputMode: "passive", hitRect: null },
+      ],
+    });
+    const guardedDown = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", guardedDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 100,
+      y: 34,
+    });
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+    // Guard itself never installs pass-through even if hitRect was supplied directly in main.
+    const guardSelfDown = { preventDefault: vi.fn() };
+    guardView.webContents.emit("before-mouse-event", guardSelfDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 100,
+      y: 100,
+    });
+    expect(guardSelfDown.preventDefault).not.toHaveBeenCalled();
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+
+    // Active primary modal below toast intercepts pass-through instead of punching through to pageView.
+    fx.pool.applySlots({
+      slots: [
+        { slot: "primary", rect: { x: 654, y: 52, width: 546, height: 748 }, zIndex: 10, inputMode: "hold" },
+        { slot: "toast", rect: { x: 726, y: 52, width: 402, height: 86 }, zIndex: 30, inputMode: "passive", hitRect: null },
+      ],
+    });
+    const overModalDown = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", overModalDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 100,
+      y: 34,
+    });
+    expect(primarySendInput).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+
+    // Active veil blocks all pass-through.
+    primarySendInput.mockClear();
+    const veilView = { id: "veilView" } as unknown as WebContentsView;
+    fx.stack.presentVeil(veilView);
+    const overVeilDown = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", overVeilDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 100,
+      y: 34,
+    });
+    expect(primarySendInput).not.toHaveBeenCalled();
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+    fx.stack.removeVeil(veilView);
+
+    // 5) Remote/view-only mode (no presented pageView): forwards straight to consoleView.
+    fx.pool.applySlots({
+      slots: [
+        { slot: "toast", rect: { x: 726, y: 52, width: 402, height: 86 }, zIndex: 30, inputMode: "passive", hitRect: null },
+      ],
+    });
+    fx.stack.removeBrowser(pageView);
+    fx.consoleWebContents.focus.mockClear();
+    fx.consoleWebContents.sendInputEvent.mockClear();
+    const remoteDown = { preventDefault: vi.fn() };
+    toastView.webContents.emit("before-mouse-event", remoteDown, {
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 10,
+      y: 40,
+    });
+    expect(remoteDown.preventDefault).toHaveBeenCalledOnce();
+    expect(fx.consoleWebContents.focus).toHaveBeenCalledOnce();
+    expect(fx.consoleWebContents.sendInputEvent).toHaveBeenCalledWith({
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 736,
+      y: 92,
+    });
+
+    fx.pool.dispose();
   });
 });

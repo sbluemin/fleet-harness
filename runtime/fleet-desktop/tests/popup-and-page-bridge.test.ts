@@ -196,6 +196,89 @@ describe("popups rect-list bridge contract (bridge/popups.ts)", () => {
         slots: [{ slot: "toast", rect: null, zIndex: 10.5, inputMode: "passive" }],
       }),
     ).toBeNull();
+
+    // Optional hitRect: accepts null (full pass-through) or valid rect, rejects invalid shapes
+    expect(
+      spec.validate({
+        slots: [
+          {
+            slot: "toast",
+            rect: { x: 726, y: 52, width: 402, height: 86 },
+            zIndex: 30,
+            inputMode: "passive",
+            hitRect: null,
+          },
+        ],
+      }),
+    ).toEqual({
+      slots: [
+        {
+          slot: "toast",
+          rect: { x: 726, y: 52, width: 402, height: 86 },
+          zIndex: 30,
+          inputMode: "passive",
+          hitRect: null,
+        },
+      ],
+    });
+    expect(
+      spec.validate({
+        slots: [
+          {
+            slot: "toast",
+            rect: { x: 726, y: 52, width: 402, height: 86 },
+            zIndex: 30,
+            inputMode: "passive",
+            hitRect: { x: 768, y: 58, width: 318, height: 26 },
+          },
+        ],
+      }),
+    ).toEqual({
+      slots: [
+        {
+          slot: "toast",
+          rect: { x: 726, y: 52, width: 402, height: 86 },
+          zIndex: 30,
+          inputMode: "passive",
+          hitRect: { x: 768, y: 58, width: 318, height: 26 },
+        },
+      ],
+    });
+    expect(
+      spec.validate({
+        slots: [
+          {
+            slot: "toast",
+            rect: { x: 726, y: 52, width: 402, height: 86 },
+            zIndex: 30,
+            inputMode: "passive",
+            hitRect: { x: -1, y: 58, width: 318, height: 26 },
+          },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      spec.validate({
+        slots: [
+          {
+            slot: "toast",
+            rect: { x: 726, y: 52, width: 402, height: 86 },
+            zIndex: 30,
+            inputMode: "passive",
+            hitRect: "none",
+          },
+        ],
+      }),
+    ).toBeNull();
+    // hitRect is restricted strictly to toast + passive (guard/primary/rail/hold reject it)
+    for (const badEntry of [
+      { slot: "toast", rect: { x: 726, y: 52, width: 402, height: 86 }, zIndex: 30, inputMode: "hold", hitRect: null },
+      { slot: "guard", rect: { x: 760, y: 720, width: 320, height: 64 }, zIndex: 50, inputMode: "passive", hitRect: null },
+      { slot: "primary", rect: { x: 640, y: 52, width: 560, height: 748 }, zIndex: 10, inputMode: "passive", hitRect: null },
+      { slot: "rail", rect: { x: 640, y: 52, width: 237, height: 748 }, zIndex: 20, inputMode: "passive", hitRect: null },
+    ]) {
+      expect(spec.validate({ slots: [badEntry] })).toBeNull();
+    }
   });
 
   it("clamps CSS rectangles strictly to window content bounds without adding or subtracting chrome offsets", () => {

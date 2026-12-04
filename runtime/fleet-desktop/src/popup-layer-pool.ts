@@ -1,6 +1,7 @@
 import type {
   BrowserWindowConstructorOptions,
   HandlerDetails,
+  MouseInputEvent,
   Rectangle,
   WebContents,
   WebContentsView,
@@ -139,6 +140,15 @@ export interface PopupCreateWindowOptionsLike {
   readonly webPreferences?: WebPreferences;
 }
 
+export interface PopupPointerPassThroughTarget {
+  readonly boundsDip: Rectangle;
+  readonly webContents: {
+    isDestroyed(): boolean;
+    focus?(): void;
+    sendInputEvent?(event: MouseInputEvent): void;
+  };
+}
+
 export interface PopupLayerPoolDeps<TView = WebContentsView> {
   readonly windowId: string;
   readonly openerContents: PopupOpenerWebContentsLike;
@@ -157,6 +167,13 @@ export interface PopupLayerPoolDeps<TView = WebContentsView> {
   readonly setPopupPool: (
     pool: { readonly parked: readonly TView[]; readonly active: readonly TView[] } | null,
   ) => void;
+  /**
+   * `hitRect`를 지정한 슬롯의 비히트(클릭 통과) 영역에 들어온 포인터 이벤트를 전달할 바로 아래 뷰를 찾는다.
+   */
+  readonly resolvePointerTargetBelow?: (
+    sourceView: TView,
+    windowPointDip: { readonly x: number; readonly y: number },
+  ) => PopupPointerPassThroughTarget | null;
   /** 지정하면 창이 닫힐 때 자동으로 `dispose()`를 호출한다. */
   readonly hostWindow?: PopupHostWindowLike;
   readonly expectedOrigin?: string;
@@ -203,6 +220,59 @@ interface PooledSlotRecord<TView> {
   active: boolean;
   boundsDip: Rectangle | null;
   zIndex: number;
+  hasHitRect: boolean;
+  hitBoundsDip: Rectangle | null;
+  clearForwardTarget: () => void;
+}
+
+type BeforeMouseEventPayload = Omit<MouseInputEvent, "button"> & {
+  readonly button?: string;
+};
+
+const FORWARDED_MOUSE_TYPES: ReadonlySet<MouseInputEvent["type"]> = new Set<MouseInputEvent["type"]>([
+  "mouseDown",
+  "mouseUp",
+  "mouseMove",
+  "contextMenu",
+]);
+
+function isPointInsideRect(x: number, y: number, rect: Rectangle | null): boolean {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+  return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
+}
+
+function isValidMouseButton(value: unknown): value is "left" | "middle" | "right" {
+  return value === "left" || value === "middle" || value === "right";
+}
+
+function buildForwardedMouseEvent(
+  mouse: BeforeMouseEventPayload,
+  targetX: number,
+  targetY: number,
+): MouseInputEvent | null {
+  const button = isValidMouseButton(mouse.button) ? mouse.button : undefined;
+  if ((mouse.type === "mouseDown" || mouse.type === "mouseUp") && !button) {
+    return null;
+  }
+  const out: MouseInputEvent = {
+    type: mouse.type,
+    x: targetX,
+    y: targetY,
+    ...(button ? { button } : {}),
+  };
+  if (typeof mouse.globalX === "number" && Number.isFinite(mouse.globalX)) out.globalX = Math.round(mouse.globalX);
+  if (typeof mouse.globalY === "number" && Number.isFinite(mouse.globalY)) out.globalY = Math.round(mouse.globalY);
+  if (typeof mouse.movementX === "number" && Number.isFinite(mouse.movementX)) out.movementX = Math.round(mouse.movementX);
+  if (typeof mouse.movementY === "number" && Number.isFinite(mouse.movementY)) out.movementY = Math.round(mouse.movementY);
+  if (mouse.type === "mouseDown" || mouse.type === "mouseUp") {
+    out.clickCount =
+      typeof mouse.clickCount === "number" && Number.isFinite(mouse.clickCount) && mouse.clickCount >= 1
+        ? Math.trunc(mouse.clickCount)
+        : 1;
+  } else if (typeof mouse.clickCount === "number" && Number.isFinite(mouse.clickCount) && mouse.clickCount > 0) {
+    out.clickCount = Math.trunc(mouse.clickCount);
+  }
+  return out;
 }
 
 /**
@@ -305,6 +375,8 @@ export function createPopupLayerPool<TView = WebContentsView>(
 
       let targetDip: Rectangle | null = null;
       let zIndex = POPUP_LAYER_SLOT_DEFAULT_Z[slotId];
+      let hasHitRect = false;
+      let hitBoundsDip: Rectangle | null = null;
 
       if (slotId === "primary" && screenHoldCount > 0) {
         // Console 영역 밖으로 넘친 화면 팝업이 PopupLayerSlot.hold()로 오르면 primary 칸이 창 전체 위에서 그려진다.
@@ -315,6 +387,13 @@ export function createPopupLayerPool<TView = WebContentsView>(
         if (requested && requested.rect !== null) {
           targetDip = clampCssRectToWindowBounds(requested.rect, zoom, content);
           zIndex = requested.zIndex;
+          if (slotId === "toast" && requested.inputMode === "passive" && requested.hitRect !== undefined) {
+            hasHitRect = true;
+            hitBoundsDip =
+              requested.hitRect === null
+                ? null
+                : clampCssRectToWindowBounds(requested.hitRect, zoom, content);
+          }
         }
       }
 
@@ -324,6 +403,11 @@ export function createPopupLayerPool<TView = WebContentsView>(
         record.active = true;
         record.boundsDip = targetDip;
         record.zIndex = zIndex;
+        record.hasHitRect = hasHitRect;
+        record.hitBoundsDip = hitBoundsDip;
+        if (!hasHitRect) {
+          record.clearForwardTarget();
+        }
         if (slotId === "guard") {
           activeGuard = record;
         } else {
@@ -335,6 +419,9 @@ export function createPopupLayerPool<TView = WebContentsView>(
         record.active = false;
         record.boundsDip = null;
         record.zIndex = 0;
+        record.hasHitRect = false;
+        record.hitBoundsDip = null;
+        record.clearForwardTarget();
         parked.push(record.handle.view);
       }
     }
@@ -413,7 +500,86 @@ export function createPopupLayerPool<TView = WebContentsView>(
       event.preventDefault();
     });
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    let activeForwardTarget: PopupPointerPassThroughTarget | null = null;
+    record.clearForwardTarget = () => {
+      activeForwardTarget = null;
+    };
+    if (slotId === "toast") {
+      contents.on(
+        "before-mouse-event",
+        (event: { preventDefault(): void }, mouse?: BeforeMouseEventPayload) => {
+          if (disposed || !record.active || !record.hasHitRect || record.boundsDip === null) {
+            activeForwardTarget = null;
+            return;
+          }
+          if (
+            !mouse
+            || typeof mouse.x !== "number"
+            || typeof mouse.y !== "number"
+            || !Number.isFinite(mouse.x)
+            || !Number.isFinite(mouse.y)
+          ) {
+            return;
+          }
+
+          const winX = record.boundsDip.x + mouse.x;
+          const winY = record.boundsDip.y + mouse.y;
+          const inHitRect = isPointInsideRect(winX, winY, record.hitBoundsDip);
+          const finishingForwardedPress =
+            mouse.type === "mouseUp"
+            && activeForwardTarget !== null
+            && !activeForwardTarget.webContents.isDestroyed();
+
+          if (inHitRect && !finishingForwardedPress) {
+            return;
+          }
+
+          // Preserve hover cleanup when leaving an interactive pill into the shadow margin on mouseMove.
+          if (!(mouse.type === "mouseMove" && record.hitBoundsDip !== null)) {
+            event.preventDefault();
+          }
+
+          if (!FORWARDED_MOUSE_TYPES.has(mouse.type)) {
+            if (mouse.type === "mouseLeave") activeForwardTarget = null;
+            return;
+          }
+
+          const resolved = deps.resolvePointerTargetBelow?.(record.handle.view, { x: winX, y: winY }) ?? null;
+          const target = finishingForwardedPress
+            ? (resolved && resolved.webContents === activeForwardTarget?.webContents ? resolved : null)
+            : resolved;
+
+          if (mouse.type === "mouseUp") {
+            activeForwardTarget = null;
+          }
+
+          if (!target || target.webContents.isDestroyed() || target.webContents === (contents as unknown)) {
+            if (finishingForwardedPress) activeForwardTarget = null;
+            return;
+          }
+
+          const forwarded = buildForwardedMouseEvent(
+            mouse,
+            Math.round(winX - target.boundsDip.x),
+            Math.round(winY - target.boundsDip.y),
+          );
+          if (!forwarded) return;
+
+          if (mouse.type === "mouseDown") {
+            activeForwardTarget = target;
+            target.webContents.focus?.();
+          }
+
+          try {
+            target.webContents.sendInputEvent?.(forwarded);
+          } catch {
+            activeForwardTarget = null;
+          }
+        },
+      );
+    }
     contents.on("destroyed", () => {
+      activeForwardTarget = null;
       if (slots.get(slotId) === record) {
         slots.delete(slotId);
         reconcile();
@@ -538,6 +704,9 @@ export function createPopupLayerPool<TView = WebContentsView>(
             active: false,
             boundsDip: null,
             zIndex: 0,
+            hasHitRect: false,
+            hitBoundsDip: null,
+            clearForwardTarget: () => {},
           };
           slots.set(slotId, record);
           lockSlotContents(slotId, expectedSlotUrl, record);

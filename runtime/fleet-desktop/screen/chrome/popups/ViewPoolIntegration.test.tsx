@@ -29,6 +29,11 @@ import chromeCssRaw from "../chrome.css?raw";
 import { buildPreviewSnapshot, type PreviewOptions } from "../preview/fixtures.js";
 import type { ChromeLocalModalRequest, ChromePopoverRequest } from "../types.js";
 import type { PageDialogView } from "./PageDialogCard.js";
+import {
+  TOAST_SHADOW_PAD_BOTTOM,
+  TOAST_SHADOW_PAD_X,
+  computeToastSlotRect,
+} from "./pool-context.js";
 
 interface SlotIframeFixture {
   readonly openWindow: ReturnType<typeof vi.fn<(url: string, target?: string, features?: string) => Window | null>>;
@@ -686,7 +691,10 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     const toastSlotOpen = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
     expect(toastSlotOpen?.rect).not.toBeNull();
     expect(toastSlotOpen?.zIndex).toBe(POPUP_LAYER_SLOT_DEFAULT_Z.toast);
-    expect(rectContainedIn(toastSlotOpen!.rect!, geometry.host)).toBe(true);
+    expect(toastSlotOpen?.hitRect).toBeNull();
+    expect(rectContainedIn(toastSlotOpen!.rect!, geometry.page)).toBe(true);
+    expect(rectsOverlap(toastSlotOpen!.rect!, geometry.strip)).toBe(false);
+    expect(rectsOverlap(toastSlotOpen!.rect!, geometry.rail)).toBe(false);
     expect(fixtures.slotDocs.toast.querySelector(".fc-toast")).not.toBeNull();
 
     // Clear toast -> stays mounted with `.is-closing` and expanded rect until transitionend (never flashed null!).
@@ -717,6 +725,75 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     });
     expect(fixtures.slotDocs.toast.querySelector(".fc-toast")).toBeNull();
     expect(findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast")?.rect).toBeNull();
+
+    // 3) Shadow-expanded toast rect covers full 3*sigma drop shadow without overlapping strip/rail,
+    //    and action toast publishes exact pill hitRect (dropping back to null on close).
+    const measuredPill = { x: 768, y: 58, width: 318, height: 26 };
+    const shadowExpanded = computeToastSlotRect({
+      measuredToastRect: measuredPill,
+      pageRect: geometry.page,
+      hostRect: geometry.host,
+    })!;
+    expect(shadowExpanded).toEqual({
+      x: measuredPill.x - TOAST_SHADOW_PAD_X,
+      y: geometry.page.y,
+      width: measuredPill.width + TOAST_SHADOW_PAD_X * 2,
+      height: measuredPill.y + measuredPill.height + TOAST_SHADOW_PAD_BOTTOM - geometry.page.y,
+    });
+    expect(rectContainedIn(shadowExpanded, geometry.page)).toBe(true);
+    expect(rectsOverlap(shadowExpanded, geometry.strip)).toBe(false);
+
+    const toastWin = fixtures.slotWins.toast as unknown as { HTMLElement: typeof HTMLElement };
+    const origToastRect = toastWin.HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(toastWin.HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("fc-toast")) {
+        const off = popupsHandle.chromePool!.getSlotOffset("toast");
+        return makeDOMRect({
+          x: measuredPill.x - off.x,
+          y: measuredPill.y - off.y,
+          width: measuredPill.width,
+          height: measuredPill.height,
+        });
+      }
+      return origToastRect.call(this);
+    });
+
+    act(() => {
+      root.render(
+        <BrowserChrome
+          state={{
+            ...baseState,
+            info: {
+              text: "Now using my profile.",
+              action: { label: "Start new Sessions this way too", defaultProfile: "default" },
+            },
+          }}
+          actions={actions}
+          popups={popupsHandle.slot}
+          chromePool={popupsHandle.chromePool}
+          onPageAreaElement={() => undefined}
+        />,
+      );
+    });
+    const actionToastSlot = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
+    expect(actionToastSlot?.rect).toEqual(shadowExpanded);
+    expect(actionToastSlot?.hitRect).toEqual(measuredPill);
+
+    // Entering `.is-closing` keeps shadow rect expanded but immediately drops hitRect to null for click-through.
+    act(() => {
+      root.render(
+        <BrowserChrome
+          state={{ ...baseState, info: null }}
+          actions={actions}
+          popups={popupsHandle.slot}
+          chromePool={popupsHandle.chromePool}
+          onPageAreaElement={() => undefined}
+        />,
+      );
+    });
+    const closingActionSlot = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
+    expect(closingActionSlot?.rect).toEqual(shadowExpanded);
+    expect(closingActionSlot?.hitRect).toBeNull();
   });
 
   it("places ControlGuard topmost in the guard slot (pageRect for agent, tight pill box for user)", () => {
