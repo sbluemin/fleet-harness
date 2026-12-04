@@ -1432,13 +1432,13 @@ class AgentChatSession {
       if (hosted.by?.kind === "objectiveRecord" && hosted.by.roster === true) {
         // 로스터 전달은 사용자 말풍선이 아니다. 받은 메시지 줄로 서고, 턴이 닫혀 있었으면 그 다음 답이 그 줄에 잇는다.
         this.pushRosterReceived(hosted.by, hosted.display, this.turnOpen);
-        if (!this.turnOpen) this.openTurn({ dispatched: true });
+        if (!this.turnOpen) this.openTurn("handover");
       } else if (this.turnOpen) {
         this.push({ kind: "turn-inject", text: hosted.display, ...format, ...attachments, at: Date.now(), ...by });
       } else {
         // 건네는 사이 턴이 닫혔다. 자식은 이 말로 제 턴을 세우므로 원장도 그렇게 선다.
         this.push({ kind: "dispatch", text: hosted.display, ...format, ...attachments, at: Date.now(), ...by });
-        this.openTurn({ dispatched: true });
+        this.openTurn("handover");
       }
       // 결말은 도는 턴의 것이다 — 이 말만의 `turn-end`는 오지 않으므로 여기서 정산한다.
       hosted.onSettled?.("succeeded");
@@ -3140,7 +3140,7 @@ class AgentChatSession {
       } else if (settling) {
         this.releaseTurnCloseWaiters();
       } else if (event.ok === false) {
-        this.openTurn({ dispatched: false });
+        this.openTurn("child");
         this.closeTurn({ ok: false, ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }), ...(event.failure ? { failure: event.failure } : {}) });
       }
       if (event.ok === false && event.failure?.error === "authentication_failed") {
@@ -3150,7 +3150,7 @@ class AgentChatSession {
     }
     if (event.kind === "request-start") {
       if (!this.turnOpen && !this.settlingStoppedTurn) {
-        this.openTurn({ dispatched: false });
+        this.openTurn("child");
       }
       if (this.turnOpen) this.stepReporter?.observe(event);
       return;
@@ -3158,9 +3158,9 @@ class AgentChatSession {
     // 자발 압축은 정비 줄 밖에서 온다. 이미 열린 턴 안의 자동 압축은 그 턴이 가지고, 유휴일 때만 여기서 연다.
     // 종점은 다음 result이고, result 없이 자식이 끝나면 retireSession이 닫는다. 수동 /compact는 위에서 정비 줄이 가져간다.
     if (event.kind === "command-progress" && event.phase === "compacting" && !this.turnOpen && !this.settlingStoppedTurn) {
-      this.openTurn({ dispatched: false });
+      this.openTurn("child");
     }
-    if (!this.turnOpen && opensChatTurn(event)) this.openTurn({ dispatched: false });
+    if (!this.turnOpen && opensChatTurn(event)) this.openTurn("child");
     if (this.turnOpen) this.stepReporter?.observe(event);
     this.rememberTool(event);
     this.trackJob(event);
@@ -3235,22 +3235,23 @@ class AgentChatSession {
    * (백그라운드가 끝나 모델이 다시 깨어난 턴이 그 상태다), 그때 두 번째 `turn-start`를 세우면
    * 원장에 닫히지 않는 턴이 겹쳐 남는다 — 결말은 하나뿐이기 때문이다.
    */
-  private openTurn(options: { readonly dispatched: boolean }): void {
-    if (this.turnOpen) return;
+  private openTurn(source: "dispatch" | "handover" | "child"): boolean {
+    if (this.turnOpen) return true;
+    // 새 턴의 출처와 무관하게 같은 활동축을 켠다. 아직 보내지 않은 지시만 보고 실패 시 거절할 수 있다.
+    if (!this.seed.reportActivity(true) && source === "dispatch") return false;
     this.turnOpen = true;
     this.observedTurns += 1;
-    // 자식이 스스로 연 턴은 자식이 이미 알고 있다. 디스패치가 연 턴은 `send()`가 닿아야 그렇다.
-    this.turnReachedChild = !options.dispatched;
+    // 자식이 집어 간 지시도 이미 자식의 턴이다. 새 디스패치만 send()가 닿기를 기다린다.
+    this.turnReachedChild = source !== "dispatch";
     this.turnSentTo = [];
     this.turnScheduledWake = false;
     this.pendingWakeCalls.clear();
     // 이 턴을 연 지시 — 지난 턴의 끝 뒤에 선 마지막 dispatch 다. 없으면 자식이 스스로 연 턴이다.
     const opener = this.journal.findLast(({ event }) => event.kind === "dispatch" || event.kind === "turn-end")?.event;
-    this.turnByPerson = options.dispatched && opener?.kind === "dispatch" && opener.by === undefined;
+    this.turnByPerson = source !== "child" && opener?.kind === "dispatch" && opener.by === undefined;
     this.push({ kind: "turn-start", at: Date.now() });
-    // 디스패치 경로는 이미 축을 켜고 들어온다 — 실패하면 턴을 시작하지 않기 때문이다.
-    if (!options.dispatched) this.seed.reportActivity(true);
     this.stepReporter?.turnOpened();
+    return true;
   }
 
   /**
@@ -3460,13 +3461,13 @@ class AgentChatSession {
     }
     // 활동 보고가 먼저다. 실패하면 자식을 부르지 않는다 — 턴이 도는데 축이 휴면이라고 말하는
     // 상태를 만들지 않기 위해, 여기서는 일을 시작하지 않는 쪽을 고른다.
-    if (!this.seed.reportActivity(true)) {
+    const started = lane === null ? this.openTurn("dispatch") : this.seed.reportActivity(true);
+    if (!started) {
       this.push({ kind: "error", code: "chat_activity_unavailable" });
       this.endCommandLane({ ok: false });
       if (lane === null) this.push({ kind: "turn-end", ok: false });
       return;
     }
-    if (lane === null) this.openTurn({ dispatched: true });
     try {
       const session = await this.ensureSession();
       // 세션을 여는 동안 중지가 눌렸다면 이 턴은 이미 아무도 기다리지 않는다. 자식은 그대로 두고

@@ -325,6 +325,29 @@ describe("agent chat mode routes", () => {
     await vi.waitFor(() => expect(harness.consoleControl.observe(owned)?.output.outcome).toBe("succeeded"));
     expect(harness.consoleControl.observe(owned)?.output).not.toHaveProperty("failure");
   });
+  it("keeps board activity in step with a follow-up picked up after the previous turn ends", async () => {
+    const harness = await createHarness({ holdChatTurn: true });
+    const caller = { kind: "plugin" as const, pluginId: "fleet-todo" };
+    const objectiveId = await harness.createSession();
+    const frames = await harness.openChatSocket(objectiveId);
+    const send = (text: string) => harness.consoleControl.request(caller, { kind: "send", objectiveId, text });
+    const result = { type: "result", subtype: "success", is_error: false, duration_ms: 1 };
+    await send("Begin the objective");
+    await vi.waitFor(() => expect(harness.sends).toHaveLength(1));
+    await send("The consultation reply is ready");
+    await vi.waitFor(() => expect(harness.sends).toHaveLength(2));
+    const followUp = harness.messageIds[1];
+    expect(followUp).toBeTypeOf("string");
+    harness.emitToLatest(result);
+    harness.emitToLatest({ type: "command_lifecycle", state: "started", command_uuid: followUp });
+    await vi.waitFor(() => expect(frames.filter(({ event }) => event.kind === "turn-start")).toHaveLength(2));
+    expect(harness.consoleControl.observe(objectiveId)?.activity).toBe("running");
+    expect((await harness.sessions()).find((row) => row.sessionId === objectiveId)?.modelActivity).toBe("working");
+    harness.emitToLatest(result);
+    await vi.waitFor(() => expect(frames.filter(({ event }) => event.kind === "turn-end")).toHaveLength(2));
+    expect(harness.consoleControl.observe(objectiveId)?.activity).toBe("idle");
+  });
+
   it("delivers an attachment-only message as instruction lines while the ledger shows only the attachment", async () => {
     const windowStart = Date.now();
     const harness = await createHarness();
@@ -565,6 +588,7 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
   writeFileSync(claudeBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   vi.stubEnv("CLAUDE_BIN", claudeBin);
   const sends: string[] = [];
+  const messageIds: (string | undefined)[] = [];
   const modelChanges: string[] = [];
   const openSessionRequests: any[] = [];
   let nextSdkSessionId: string | null = null;
@@ -585,8 +609,9 @@ async function createHarness(options: { readonly cliId?: string; readonly holdAt
     const sessionFile = path.join(transcriptDir, `${sessionInitId}.jsonl`);
     try { writeFileSync(sessionFile, "", { flag: "wx" }); } catch {}
     return {
-      send: (text: string) => {
+      send: (text: string, optionsForSend?: { readonly messageId?: string }) => {
         sends.push(text);
+        messageIds.push(optionsForSend?.messageId);
         queue.push(
           { type: "system", subtype: "init", session_id: sessionInitId },
           { type: "assistant", message: { content: [{ type: "text", text: "continuing" }] } },
@@ -794,6 +819,7 @@ ts: { createdAt, updatedAt: createdAt }};
     openSession,
     closeChat,
     sends,
+    messageIds,
     modelChanges,
     responses,
     objectiveRecord: (id: string) => objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id),
