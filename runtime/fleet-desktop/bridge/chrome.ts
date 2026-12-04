@@ -1,3 +1,5 @@
+import type { BridgeDocumentRole } from "./shell.js";
+
 /**
  * Fleet Browser chrome bridge contract shared by main, preload, and renderer.
  *
@@ -295,6 +297,7 @@ export interface ChromeActionSpec<TName extends string, TArgs, TResult = void> {
   readonly validate: (raw: unknown) => TArgs | null;
   readonly budget: ChromeBridgeBudget;
   readonly detachedAllowed: boolean;
+  readonly allowedRoles?: readonly BridgeDocumentRole[];
   /** Phantom type marker for extracting result types from the catalog. */
   readonly _result?: TResult;
 }

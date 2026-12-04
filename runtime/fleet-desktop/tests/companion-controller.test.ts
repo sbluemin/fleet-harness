@@ -784,10 +784,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     const setPermissionCheckHandler = vi.fn();
     const setPermissionRequestHandler = vi.fn();
     const listeners = new Map<string, (...args: unknown[]) => void>();
-    let windowOpenHandler: ((details: { readonly url: string }) => { readonly action: string }) | null = null;
+    const captured: {
+      windowOpenHandler: ((details: { readonly url: string }) => { readonly action: string }) | null;
+    } = { windowOpenHandler: null };
     const contents = {
       on: vi.fn((event: string, listener: (...args: unknown[]) => void) => listeners.set(event, listener)),
-      setWindowOpenHandler: vi.fn((handler: typeof windowOpenHandler) => { windowOpenHandler = handler; }),
+      setWindowOpenHandler: vi.fn((handler: (details: { readonly url: string }) => { readonly action: string }) => {
+        captured.windowOpenHandler = handler;
+      }),
       session: { setPermissionCheckHandler, setPermissionRequestHandler },
     };
 
@@ -798,7 +802,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     expect(setPermissionCheckHandler).not.toHaveBeenCalled();
     expect(setPermissionRequestHandler).not.toHaveBeenCalled();
-    expect(windowOpenHandler?.({ url: "https://example.com" })).toEqual({ action: "deny" });
+    expect(captured.windowOpenHandler).not.toBeNull();
+    expect(captured.windowOpenHandler?.({ url: "https://example.com" })).toEqual({ action: "deny" });
 
     const navToChat = { preventDefault: vi.fn() };
     listeners.get("will-navigate")?.(navToChat, DESKTOP_COMPANION_CHAT_URL);

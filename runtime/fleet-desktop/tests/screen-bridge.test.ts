@@ -809,7 +809,7 @@ describe("--own-screen boot sequence and home-server seam", () => {
 
     // Every main preload action (including ALL 34 chrome.* actions, excluding non-main-only companion actions) exists in DESKTOP_BRIDGE_ACTIONS_BY_NAME AND controller.handlers.
     const expectedMainActions = [...DESKTOP_BRIDGE_ACTIONS_BY_NAME.values()]
-      .filter((spec) => !spec.allowedRoles || spec.allowedRoles.includes("main"))
+      .filter((spec) => !("allowedRoles" in spec) || !spec.allowedRoles || spec.allowedRoles.includes("main"))
       .map((spec) => spec.name)
       .sort();
     expect(mainPreloadActions).toEqual(expectedMainActions);
