@@ -37,7 +37,8 @@ export interface CompanionActorSpec extends WorldCommodoreActorSpec {
 export type CompanionRenderState =
   | "moving"
   | "transition"
-  | "idle-stopped"
+  | "idle-animating"
+  | "empty-stopped"
   | "hidden-stopped";
 
 export type CompanionSnapEdge = "left" | "right" | "top" | "bottom";

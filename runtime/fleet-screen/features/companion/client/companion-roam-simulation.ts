@@ -30,8 +30,7 @@ import type {
  *
  * - 순수 수학/상태 모듈로 WebGL·DOM 의존이 없다.
  * - 캐릭터 표정·동작·이모트 정책은 더 월드 공용 `actor-presentation-policy.ts`를 그대로 소비한다.
- * - 이동·자율 동작·상태 변화·선택/드래그/비키기 중에만 활성 상태를 유지하고, 모든 유한 동작이 끝나면
- *   다음 주기까지 연속 프레임 루프(rAF)를 완전히 중단한다.
+ * - 이동과 유한 동작이 끝나면 다음 행동까지 시뮬레이션만 쉰다. 보이는 리그의 시계는 렌더러가 소유한다.
  */
 
 export type CompanionAutonomousAction =
@@ -258,8 +257,8 @@ export interface CompanionRoamSimulation {
   stopAllMovement(): boolean;
   /** `dtSec`만큼 시뮬레이션을 진행한다. 한 프레임이라도 그릴 변화가 있었으면 `true`. */
   step(dtSec: number): boolean;
-  /** 현재 연속 프레임 루프(rAF)가 필요한지 여부(이동 중 또는 유한 전환/이모트 재생 중). */
-  needsAnimationFrame(): boolean;
+  /** 이동 또는 유한 동작이 진행 중이어서 시뮬레이션 시간을 전진시켜야 하는지 여부. */
+  hasActiveMotion(): boolean;
   /** 정지 상태에서 다음 자율 행동 사이클까지 기다릴 시간(ms). 행동할 액터가 없으면 null. */
   nextRestDelayMs(): number | null;
   /** 오선택 방지 규칙으로 포인터 좌표 `(clientX, clientY)`에 맞은 사령관을 판정한다. */
@@ -1384,7 +1383,7 @@ export function createCompanionRoamSimulation(
         if (reactionTicked) {
           if (hadReactionBefore && !hasActiveActorReactionTimers(actor.reactionTimers)) {
             actor.attentionPulseActive = false;
-            // 이모트 종료 직후 3D 리그 블렌드(0.34s)가 완전히 정착한 뒤 rAF를 멈추도록 짧은 settle을 부여한다.
+            // 이모트 종료 직후 3D 리그 블렌드(0.34s)가 정착할 시간을 두고 다음 행동을 시작한다.
             actor.settleTimer = Math.max(actor.settleTimer, settleDur);
           }
           actorChanged = true;
@@ -1455,7 +1454,7 @@ export function createCompanionRoamSimulation(
       return anyChanged;
     },
 
-    needsAnimationFrame() {
+    hasActiveMotion() {
       for (const actor of actors.values()) {
         if (actor.dragging) continue;
         if (actor.moving) return true;

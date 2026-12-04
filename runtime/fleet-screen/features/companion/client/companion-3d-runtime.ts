@@ -53,8 +53,8 @@ import {
  * - 카메라 거리(`camDist < 16`)를 작업 영역 전역에서 유지해 기존 SDF 셰이더의 솜결 LOD를 무수정 활용한다.
  * - 리그 크기와 배율 상·하한을 함께 축소해 작은 작업 영역과 고해상도에서도 비율을 유지한다.
  * - 클릭과 드래그(6px 임계)를 분리하고, 드래그 중에는 포인터 통과를 `false`로 고정해 놓치지 않는다.
- * - 이벤트 기반 렌더링: 이동·자율 동작·상태 변화·선택/드래그·리사이즈 때만 그리고,
- *   모든 유한 동작이 끝나거나 창이 숨겨지면 `requestAnimationFrame` 루프를 완전히 중단한다.
+ * - 보이는 캐릭터는 쉬고 있어도 같은 리그 시계로 그린다. 위치 이동과 다음 행동 타이머는 별개다.
+ *   숨겨진 창이나 빈 장면은 프레임을 예약하지 않는다.
  * - 측정용 경량 카운터(`window.__fleetCompanionPerf`)를 노출한다.
  */
 
@@ -431,7 +431,7 @@ export function createCompanion3dRuntime(
   let framesRendered = 0;
   let rafTicks = 0;
   let lastRenderAt = 0;
-  let renderState: CompanionRenderState = hostVisible && !documentHidden && !paused ? "idle-stopped" : "hidden-stopped";
+  let renderState: CompanionRenderState = hostVisible && !documentHidden && !paused ? "empty-stopped" : "hidden-stopped";
   let lastRendererInfo: CompanionRendererInfoSnapshot = {
     calls: 0,
     triangles: 0,
@@ -591,32 +591,39 @@ export function createCompanion3dRuntime(
     lastTickMs = sampleMs;
     elapsedSec += dtSec;
 
-    const stepped = dtSec > 0 ? simulation.step(dtSec) : false;
-
-    if (stepped || dirty) {
+    if (simulation.getActorCount() === 0) {
+      if (dirty) renderSingleFrame(sampleMs); // Clear the last silhouette and release its rig.
       dirty = false;
-      renderSingleFrame(sampleMs);
-      if (lastPointerPos !== null && activeGesture === null) {
-        updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
-      }
-    }
-
-    if (simulation.needsAnimationFrame() || dirty) {
-      renderState = simulation.getMovingCount() > 0 ? "moving" : "transition";
+      lastTickMs = 0;
       clearRoamTimer();
-      rafId = raf(tick);
+      renderState = "empty-stopped";
       return;
     }
 
-    // 이동·유한 이모트·전환이 모두 끝나면 연속 rAF 루프를 즉시 중단한다.
-    lastTickMs = 0;
-    renderState = "idle-stopped";
-    if (!hasStartedFirstRoam && simulation.getActorCount() > 0) {
-      hasStartedFirstRoam = true;
-      scheduleRoamTimer(initialRoamDelayMs, true);
-    } else {
-      scheduleRoamTimer(simulation.nextRestDelayMs(), false);
+    // Body animation follows the display clock, not the (much slower) next-behavior timer.
+    // A stationary World rig still breathes, blinks and interpolates its current pose.
+    const stepped = dtSec > 0 && simulation.hasActiveMotion() && simulation.step(dtSec);
+    const updateHit = stepped || dirty;
+    dirty = false;
+    renderSingleFrame(sampleMs);
+    if (updateHit && lastPointerPos !== null && activeGesture === null) {
+      updatePointerHitAt(lastPointerPos.x, lastPointerPos.y, false);
     }
+    if (simulation.hasActiveMotion()) {
+      renderState = simulation.getMovingCount() > 0 ? "moving" : "transition";
+      clearRoamTimer();
+    } else {
+      renderState = "idle-animating";
+      if (roamTimer === null && activeGesture === null) {
+        if (!hasStartedFirstRoam) {
+          hasStartedFirstRoam = true;
+          scheduleRoamTimer(initialRoamDelayMs, true);
+        } else {
+          scheduleRoamTimer(simulation.nextRestDelayMs(), false);
+        }
+      }
+    }
+    ensureFrameScheduled();
   };
 
   const ensureFrameScheduled = (): void => {
@@ -626,8 +633,11 @@ export function createCompanion3dRuntime(
       renderState = "hidden-stopped";
       return;
     }
-    if (rafId !== 0) return;
-    rafId = raf(tick);
+    if (!simulation.getActorCount() && !projectedHitMap.size) {
+      renderState = "empty-stopped";
+      return;
+    }
+    if (rafId === 0) rafId = raf(tick);
   };
 
   const abortActiveGesture = (renderSettle: boolean): void => {
@@ -1010,15 +1020,9 @@ export function createCompanion3dRuntime(
       abortActiveGesture(false);
       clearRoamTimer();
       hasStartedFirstRoam = true;
-      const changed = simulation.stopAllMovement();
-      if (changed && isEffectivelyVisible()) {
+      if (simulation.stopAllMovement()) {
         dirty = true;
         ensureFrameScheduled();
-      } else {
-        stopRaf();
-        if (isEffectivelyVisible()) {
-          renderState = "idle-stopped";
-        }
       }
     },
 
