@@ -262,6 +262,7 @@ export function createShellSlot(
   });
   const companion: DesktopCompanionControls = {
     enabled: companionEnabled,
+    enter() { void bridge.companion.enter().catch(() => undefined); },
     setEnabled(enabled) {
       const normalized = enabled === true;
       const previous = companionEnabled.get();

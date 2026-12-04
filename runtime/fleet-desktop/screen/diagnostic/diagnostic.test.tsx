@@ -247,6 +247,7 @@ describe("Diagnostic screen", () => {
         },
       },
       companion: {
+        async enter() { return { ok: true }; },
         async getState() {
           realCalls.push({ method: "companion.getState", args: {} });
           return {

@@ -716,6 +716,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewport",
       "chrome.suggest",
       "companion.closeChat",
+      "companion.enter",
       "companion.getState",
       "companion.openMainWindow",
       "companion.selectCommodore",
@@ -1356,6 +1357,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     // Trigger remaining shell & companion actions and push topics.
     await callAction("companion.getState", {});
     await callAction("companion.setEnabled", { enabled: true });
+    await callAction("companion.enter", {});
     clockMs += 5_000;
     exercisedActions.add("companion.setPointerPassthrough");
     const passthroughResult = await ipc.invokeCall(

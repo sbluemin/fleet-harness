@@ -52,8 +52,9 @@ describe("desktop state", () => {
     expect(state.companion.load()).toEqual({ enabled: false });
 
     state.zoom.save(1);
-    state.companion.save({ enabled: true });
-    expect(createDesktopState(file).companion.load()).toEqual({ enabled: true });
+    const prefs = { enabled: true, chatSize: { width: 576, height: 480 } };
+    state.companion.save(prefs);
+    expect(createDesktopState(file).companion.load()).toEqual(prefs);
     expect(createDesktopState(file).zoom.load()).toBe(1);
 
     // Corrupt companion entry must fail closed to off (false) while preserving zoom.

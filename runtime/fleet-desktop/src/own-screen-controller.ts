@@ -220,6 +220,7 @@ export type OwnScreenCompanionPort = Pick<
   | "getState"
   | "getOverlayBootstrapData"
   | "getChatBootstrapData"
+  | "enter"
   | "setEnabled"
   | "setPointerPassthrough"
   | "selectCommodore"
@@ -721,6 +722,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       };
     },
 
+    "companion.enter": () => deps.companion?.enter() ?? { ok: true },
     "companion.setEnabled": ({ enabled }): CompanionStateSnapshot => {
       if (deps.companion) return deps.companion.setEnabled(enabled);
       return {
