@@ -162,7 +162,8 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     const { branch, topic, slug } = parseMemoryRef(refOf(input.branch, input.topic, input.slug));
     const ref = refOf(branch, topic, slug);
     checkText([input.title, input.description, input.why, input.how, topic, slug, ...(input.links ?? []), ...(input.sources ?? []).map((source) => source.title)]);
-    checkBody([input.why, input.how]);
+    // 복사는 이미 읽힌 How의 본문 제목까지 보존한다. Why는 다음 절과 구분해야 한다.
+    checkBody([input.why, timestamps ? undefined : input.how]);
     const existing = list(commodoreId);
     if (existing.some((entry) => entry.ref === ref)) throw new CommodoreStoreError("memory_exists");
     if (existing.length >= MAX_MEMORY_ENTRIES) throw new CommodoreStoreError("too_many_memories");

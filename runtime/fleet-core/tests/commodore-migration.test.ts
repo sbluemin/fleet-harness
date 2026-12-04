@@ -21,6 +21,8 @@ import { MAX_MEMORY_ENTRIES, listMemoryEntries, serializeMemoryEntry } from "../
 import { migrateCommodoreData } from "../features/commodore/host/migrate.js";
 import { migrateCommodoreState } from "../features/commodore/host/state-migration.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
+import { createCommodoreCreator } from "../features/commodore/host/creation.js";
+import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -794,7 +796,8 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
       { ref: `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${legacyIntelBaseSlug(betaIntelId)}`, title: "베타 전용 정보", topic: INTEL_MIGRATION_TOPIC },
     ]);
     expect(betaEntries[0]!.why).toContain("custom source: 팀 노트");
-    const legacyWsOwner = createCommodoreOwnership(deps.paths).legacyOwners(workspaceHash(legacyWsRoot))[0]!;
+    const ownership = createCommodoreOwnership(deps.paths);
+    const legacyWsOwner = ownership.legacyOwners(workspaceHash(legacyWsRoot))[0]!;
     expect(legacyWsOwner).toEqual(expect.any(String));
     const legacyWsEntries = (await call("commodore/memory", { commodoreId: legacyWsOwner })).entries as ReturnType<typeof listMemoryEntries>;
     expect(legacyWsEntries.map((entry) => ({ title: entry.title, topic: entry.topic }))).toEqual([
@@ -806,11 +809,14 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
 
     // 사령관 메모리 도구로 '정보' 목록 식별·개별 삭제 가능하고, 삭제 뒤 재구동해도 되살아나지 않는다.
     const alphaStore = createCommodoreStore({
-      dirOf: (id) => (id === alphaId ? alphaDir : null),
-      theatersOf: () => [{ path: alphaRoot }],
-      theaterIdsOf: () => [workspaceHash(alphaRoot)],
-      emit: () => {},
+      dirOf: ownership.entities.dirOf, theatersOf: ownership.entities.theatersOf,
+      theaterIdsOf: () => [], emit: () => {},
     });
+    const create = createCommodoreCreator({ ownership, store: alphaStore, sendMessage: createCommodoreMessenger({
+      store: alphaStore, assertWritable: ownership.assertWritable, acceptsMessage: () => true,
+    }) });
+    const { commodoreId: recipient } = await create(alphaId, { alias: "Successor", theaters: [], description: "", handoff: "See the selected memory", memoryRefs: [migratedCollide.ref] });
+    expect(alphaStore.memory.read(recipient, migratedCollide.ref)).toEqual(migratedCollide);
     const memoryTool = createCommodoreTools({ commodoreId: alphaId, theaterRoot: alphaRoot, store: alphaStore }).find((tool) => tool.name === "memory")!;
     const listed = (await memoryTool.execute({ action: "list" }, { cwd: alphaRoot }) as { structuredContent: { entries: readonly { ref: string; title: string }[] } }).structuredContent;
     expect(listed.entries.filter((entry) => entry.ref.startsWith(`${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/`)).map((entry) => entry.title)).toContain("인계 메모 제목");
