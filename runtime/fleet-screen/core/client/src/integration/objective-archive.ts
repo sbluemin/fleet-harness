@@ -15,7 +15,7 @@ import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { createServerBucket } from "../runtime/server-bucket.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
 import { createListenerSet } from "./listener-set.js";
-import { subscribeServerConsoleChannel } from "./objective-records-sse.js";
+import { subscribeServerConsoleActiveOpen, subscribeServerConsoleChannel } from "./objective-records-sse.js";
 
 export const OBJECTIVE_ARCHIVE_RETAIN_KEY = "core:archive";
 
@@ -189,9 +189,13 @@ export function ensureServerObjectiveArchiveInstalled(store: ServerStore): void 
   const offCluster = subscribeServerConsoleChannel(store, OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
     if (bucket.viewers > 0) void refreshBucket(bucket);
   });
+  const offActiveOpen = subscribeServerConsoleActiveOpen(store, () => {
+    void refreshBucket(bucket);
+  });
   bucket.cleanup = () => {
     offChanged();
     offCluster();
+    offActiveOpen();
   };
   void refreshBucket(bucket);
 }

@@ -140,14 +140,6 @@ const ALLOWED_CYCLE_GROUPS: readonly AllowedCycleGroup[] = [
     ],
   },
   {
-    id: "scc-3-core-sse-and-archive",
-    reason: "SSE 재연결·복귀가 보관함 갱신을 호출하고 보관함 스토어가 서버별 SSE 채널·재연결을 구독함",
-    edges: [
-      "core/client/src/integration/objective-archive.ts -> core/client/src/integration/objective-records-sse.ts",
-      "core/client/src/integration/objective-records-sse.ts -> core/client/src/integration/objective-archive.ts",
-    ],
-  },
-  {
     id: "scc-4-commodore-conversation-ui",
     reason: "사령관 대화·인박스·머리글·참조 입력·원장 컴포넌트 간 기존 상호 참조",
     edges: [
