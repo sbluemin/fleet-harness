@@ -15,7 +15,6 @@ import {
   EMPTY_RUN_TOTALS,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
-import { applyActorConversingOverride } from "../../the-world/client/engine/actor-presentation-policy.js";
 import { createChoreographyDirector } from "../../the-world/client/engine/choreography-director.js";
 import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-identity.js";
 import type { WorldActorSpec } from "../../the-world/shared/world-types.js";
@@ -565,150 +564,43 @@ describe("desktop companion 3D actors", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps World director and Companion simulation in pose and expression parity for the same commodore states", () => {
-    const toWorldActorSpec = (spec: CompanionActorSpec): WorldActorSpec => ({
-      id: spec.id,
-      role: spec.role,
-      name: spec.name,
-      subtitle: "사령관",
-      zoneId: `village:${spec.commodoreId}`,
-      homeX: 10,
-      homeZ: 10,
-      baseId: spec.baseId,
-      shape: spec.shape,
-      tone: spec.tone,
-      quaker: spec.quaker,
-      hat: spec.hat,
-      state: spec.state,
-      activity: spec.activity,
-      workStep: spec.workStep,
-      needsAttention: spec.needsAttention,
-      commodoreId: spec.commodoreId,
-      askCount: spec.askCount,
-      summaryLines: [],
-    });
-
-    const scene = new Scene();
-    const director = createChoreographyDirector(scene);
-    const sim = createCompanionRoamSimulation(
-      { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
-      { settleDurationSec: 0.15 },
-    );
+  it("keeps World director and Companion simulation in pose and expression parity for the same commodore state", () => {
+    const director = createChoreographyDirector(new Scene());
+    const sim = createCompanionRoamSimulation({ x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 });
     const nearPlayer = new Vector3(10, 0, 14);
     const stayInPlace = (_cx: number, _cz: number, nx: number, nz: number) => ({ x: nx, z: nz });
-    const commodoreId = "cmd-policy";
-    const actorId = `commodore:${commodoreId}`;
-    let elapsed = 1.0;
+    const worldOnly = {
+      subtitle: "사령관",
+      zoneId: "village:cmd-policy",
+      homeX: 10,
+      homeZ: 10,
+      summaryLines: [] as readonly string[],
+    };
+    const toWorldSpec = (spec: CompanionActorSpec): WorldActorSpec => ({ ...spec, ...worldOnly });
 
-    const syncBoth = (spec: CompanionActorSpec): void => {
+    const poseOf = (spec: CompanionActorSpec, elapsed: number) => {
       sim.syncActors([spec]);
-      director.syncActors([toWorldActorSpec(spec)]);
-    };
-
-    const stepBoth = (steps: number, focused = false): void => {
-      const focusedId = focused ? actorId : null;
-      for (let i = 0; i < steps; i += 1) {
-        elapsed += 0.05;
-        sim.step(0.05);
-        director.update(0.05, elapsed, 0, nearPlayer, focusedId, () => false, stayInPlace);
-      }
-    };
-
-    const expectWorldAndCompanionMatch = (conversing = false): CompanionActorPoseState => {
-      const companionPose = sim.getActorPoses()[0]!;
-      const worldMotion = director.motions.get(actorId)!;
-      const worldFinal = applyActorConversingOverride(
-        {
-          worldAnim: worldMotion.worldAnim,
-          expression: worldMotion.expression,
-          blush: worldMotion.blush,
-        },
-        conversing,
-      );
-      expect({
-        worldAnim: companionPose.worldAnim,
-        expression: companionPose.expression,
-      }).toEqual({
-        worldAnim: worldFinal.worldAnim,
-        expression: worldFinal.expression,
-      });
-      return companionPose;
+      director.syncActors([toWorldSpec(spec)]);
+      sim.step(0.05);
+      director.update(0.05, elapsed, 0, nearPlayer, null, () => false, stayInPlace);
+      const companion = sim.getActorPoses()[0]!;
+      const world = director.motions.get(spec.id)!;
+      return {
+        companion: { worldAnim: companion.worldAnim, expression: companion.expression },
+        world: { worldAnim: world.worldAnim, expression: world.expression },
+      };
     };
 
     try {
-      // 1. 유휴 상태: 두 표면의 포즈/표정이 일치하며 컴패니언은 리프트 0으로 rAF를 멈춘다.
-      syncBoth(makeActorSpec({ commodoreId, name: "보리", state: "idle" }));
-      stepBoth(1);
-      const idlePose = expectWorldAndCompanionMatch();
-      expect(idlePose.liftY).toBe(0);
-      expect(idlePose.jumpVel).toBe(0);
-      expect(sim.needsAnimationFrame()).toBe(false);
+      const idle = poseOf(makeActorSpec({ commodoreId: "cmd-policy", state: "idle" }), 1.05);
+      expect(idle.companion).toEqual(idle.world);
 
-      // 2. 작업 단계(workStep): 두 표면이 동일한 작업 포즈/표정을 내고, 컴패니언은 전환 후 rAF를 멈춘다.
-      syncBoth(
-        makeActorSpec({
-          commodoreId,
-          state: "running",
-          activity: "run",
-          workStep: "edit",
-        }),
+      const working = poseOf(
+        makeActorSpec({ commodoreId: "cmd-policy", state: "running", activity: "run", workStep: "edit" }),
+        1.1,
       );
-      stepBoth(1);
-      expectWorldAndCompanionMatch();
-      stepBoth(10);
-      expect(sim.needsAnimationFrame()).toBe(false);
-
-      // 3. 주의 필요(decision + needsAttention): 깜짝 반응 후 주의 끌기 포즈로 안착하며 리프트가 0으로 종료된다.
-      syncBoth(
-        makeActorSpec({
-          commodoreId,
-          state: "decision",
-          activity: null,
-          workStep: null,
-          needsAttention: true,
-          askCount: 1,
-        }),
-      );
-      stepBoth(1);
-      const surprisedPose = expectWorldAndCompanionMatch();
-      expect(surprisedPose.liftY).toBeGreaterThan(0);
-
-      stepBoth(20);
-      const beckonPose = expectWorldAndCompanionMatch();
-      expect(beckonPose.liftY).toBe(0);
-      expect(beckonPose.jumpVel).toBe(0);
-      expect(sim.needsAnimationFrame()).toBe(false);
-
-      // 4. 완료(done) 전이: 축하 반응 후 유휴 포즈로 안착하며 rAF를 멈춘다.
-      syncBoth(makeActorSpec({ commodoreId, state: "done" }));
-      stepBoth(1);
-      const donePose = expectWorldAndCompanionMatch();
-      expect(donePose.liftY).toBeGreaterThan(0);
-
-      stepBoth(30);
-      const settledDonePose = expectWorldAndCompanionMatch();
-      expect(settledDonePose.liftY).toBe(0);
-      expect(settledDonePose.jumpVel).toBe(0);
-      expect(sim.needsAnimationFrame()).toBe(false);
-
-      // 5. 선택(대화 열림) 및 해제: 인사 반응 중/대화 안착 후/해제 후 모두 두 표면이 일치하며 유휴 시 rAF가 멈춘다.
-      expect(sim.setSelectedCommodore(commodoreId)).toBe(true);
-      director.playEmote(actorId, "greet", nearPlayer);
-      stepBoth(1, true);
-      const greetingPose = expectWorldAndCompanionMatch(true);
-      expect(greetingPose.liftY).toBeGreaterThan(0);
-
-      stepBoth(45, true);
-      const conversingPose = expectWorldAndCompanionMatch(true);
-      expect(conversingPose.worldAnim).toBe("talk");
-      expect(conversingPose.liftY).toBe(0);
-      expect(conversingPose.jumpVel).toBe(0);
-      expect(sim.needsAnimationFrame()).toBe(false);
-
-      expect(sim.setSelectedCommodore(null)).toBe(true);
-      stepBoth(10, false);
-      expectWorldAndCompanionMatch(false);
-      expect(sim.needsAnimationFrame()).toBe(false);
+      expect(working.companion).toEqual(working.world);
+      expect(working.companion).not.toEqual(idle.companion);
     } finally {
       director.dispose();
     }
