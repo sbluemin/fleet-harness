@@ -1,4 +1,4 @@
-import type { BrowserWindow, BrowserWindowConstructorOptions, Display, Screen, Session } from "electron";
+import type { Display, Screen } from "electron";
 
 import type {
   CompanionAnchor,
@@ -13,7 +13,6 @@ import type {
 import { DESKTOP_COMPANION_CHAT_URL, DESKTOP_COMPANION_OVERLAY_URL } from "./app-scheme.js";
 import type { CompanionStateStore } from "./desktop-state.js";
 import type { BridgeWebContents, ScreenBridge } from "./screen-bridge.js";
-import { applyOwnScreenWindowPolicy } from "./window-policy.js";
 
 /**
  * 데스크톱 컴패니언 창·수명주기·클릭 통과·채팅 포커스 제어기 (`src/companion-controller.ts`).
@@ -669,24 +668,6 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 }
 
-export interface ElectronCompanionWindowFactoryOptions {
-  readonly BrowserWindowCtor: typeof BrowserWindow;
-  readonly screenApi: Pick<Screen, "getPrimaryDisplay" | "on" | "removeListener">;
-  readonly screenPreloadPath: string;
-  readonly screenSession: Session;
-  readonly iconPath: string;
-  readonly platform: NodeJS.Platform;
-  readonly log?: (message: string) => void;
-}
-
-const COMPANION_SECURE_WEB_PREFERENCES = {
-  nodeIntegration: false,
-  contextIsolation: true,
-  sandbox: true,
-  webSecurity: true,
-  backgroundThrottling: false,
-} as const;
-
 export function createElectronCompanionDisplaySource(
   screenApi: Pick<Screen, "getPrimaryDisplay" | "on" | "removeListener">,
 ): CompanionDisplaySource {
@@ -714,88 +695,4 @@ export function createElectronCompanionDisplaySource(
       };
     },
   };
-}
-
-export function createElectronCompanionOverlayWindow(
-  options: ElectronCompanionWindowFactoryOptions,
-  workArea: CompanionWorkArea,
-): CompanionOverlayWindowLike {
-  const windowOptions: BrowserWindowConstructorOptions = {
-    x: workArea.x,
-    y: workArea.y,
-    width: workArea.width,
-    height: workArea.height,
-    show: false,
-    frame: false,
-    transparent: true,
-    hasShadow: false,
-    backgroundColor: "#00000000",
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    focusable: false,
-    alwaysOnTop: true,
-    icon: options.iconPath,
-    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
-    webPreferences: {
-      ...COMPANION_SECURE_WEB_PREFERENCES,
-      preload: options.screenPreloadPath,
-      session: options.screenSession,
-    },
-  };
-  const win = new options.BrowserWindowCtor(windowOptions);
-  applyOwnScreenWindowPolicy(win.webContents, {
-    role: "companion-overlay",
-    installSessionPermissionHandlers: false,
-    onPermissionDenied: (permission, phase) => {
-      options.log?.(`companion overlay permission ${phase} denied permission=${permission}`);
-    },
-  });
-  return win as unknown as CompanionOverlayWindowLike;
-}
-
-export function createElectronCompanionChatWindow(
-  options: ElectronCompanionWindowFactoryOptions,
-  bounds: CompanionBounds,
-): CompanionChatWindowLike {
-  const windowOptions: BrowserWindowConstructorOptions = {
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-    minWidth: COMPANION_CHAT_MIN_WIDTH,
-    minHeight: COMPANION_CHAT_MIN_HEIGHT,
-    show: false,
-    frame: false,
-    transparent: false,
-    hasShadow: true,
-    roundedCorners: true,
-    backgroundColor: "#141416",
-    resizable: true,
-    movable: true,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    focusable: true,
-    alwaysOnTop: true,
-    icon: options.iconPath,
-    webPreferences: {
-      ...COMPANION_SECURE_WEB_PREFERENCES,
-      preload: options.screenPreloadPath,
-      session: options.screenSession,
-    },
-  };
-  const win = new options.BrowserWindowCtor(windowOptions);
-  applyOwnScreenWindowPolicy(win.webContents, {
-    role: "companion-chat",
-    installSessionPermissionHandlers: false,
-    onPermissionDenied: (permission, phase) => {
-      options.log?.(`companion chat permission ${phase} denied permission=${permission}`);
-    },
-  });
-  return win as unknown as CompanionChatWindowLike;
 }

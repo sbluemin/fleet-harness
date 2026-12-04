@@ -17,11 +17,13 @@ import { autoUpdater } from "electron-updater";
 import type { BridgeAppUpdateState, BridgeOsPermissionStatus } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
 import {
+  COMPANION_CHAT_MIN_HEIGHT,
+  COMPANION_CHAT_MIN_WIDTH,
   createCompanionController,
-  createElectronCompanionChatWindow,
   createElectronCompanionDisplaySource,
-  createElectronCompanionOverlayWindow,
+  type CompanionChatWindowLike,
   type CompanionController,
+  type CompanionOverlayWindowLike,
 } from "./companion-controller.js";
 import { persistProfileSessionCookies, PROFILE_SESSION_COOKIE_MAX_AGE_SECONDS, PROFILE_SESSION_COOKIE_PERSIST_TIMEOUT_MS, type ProfileCookieJar, type ProfileCookieRecord } from "./browser-profile-cookies.js";
 import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDialog, isConsoleConflict, showBootFailureAndExit, showConsoleConflictAndQuit } from "./boot-dialogs.js";
@@ -65,7 +67,15 @@ import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { type DesktopShellWindow } from "./shell-window.js";
-import { applyOwnScreenWindowPolicy, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
+import {
+  applyOwnScreenWindowPolicy,
+  createSecureCompanionChatWindow,
+  createSecureCompanionOverlayWindow,
+  createSecureShellWindow,
+  INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
+  CONVERSATION_TOP_ROW,
+  trafficLightPosition,
+} from "./window-policy.js";
 import {
   createDesktopAppProtocolHandler,
   createDetachedWindowAppProtocolHandler,
@@ -1536,15 +1546,6 @@ async function boot(): Promise<void> {
         : {}),
       log: (message) => logger.info(message),
     });
-    const companionWindowFactoryOptions = {
-      BrowserWindowCtor: BrowserWindow,
-      screenApi: screen,
-      screenPreloadPath: desktopResources.screenPreloadPath,
-      screenSession: ownScreenSession,
-      iconPath: desktopResources.iconPath,
-      platform: process.platform,
-      log: (message: string) => logger.info(message),
-    };
     const companionController = createCompanionController({
       platform: process.platform,
       store: desktopState.companion,
@@ -1553,8 +1554,30 @@ async function boot(): Promise<void> {
       initialHomeConnectionId: ownScreenRegistry.homeId(),
       initialMainWindowVisible: true,
       displays: createElectronCompanionDisplaySource(screen),
-      createOverlayWindow: (workArea) => createElectronCompanionOverlayWindow(companionWindowFactoryOptions, workArea),
-      createChatWindow: (bounds) => createElectronCompanionChatWindow(companionWindowFactoryOptions, bounds),
+      createOverlayWindow: (workArea) =>
+        createSecureCompanionOverlayWindow(BrowserWindow, {
+          bounds: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
+          iconPath: desktopResources.iconPath,
+          platform: process.platform,
+          screenPreloadPath: desktopResources.screenPreloadPath,
+          screenSession: ownScreenSession,
+          onPermissionDenied: (permission, phase) => {
+            logger.info(`companion overlay permission ${phase} denied permission=${permission}`);
+          },
+        }) as unknown as CompanionOverlayWindowLike,
+      createChatWindow: (bounds) =>
+        createSecureCompanionChatWindow(BrowserWindow, {
+          bounds,
+          minWidth: COMPANION_CHAT_MIN_WIDTH,
+          minHeight: COMPANION_CHAT_MIN_HEIGHT,
+          iconPath: desktopResources.iconPath,
+          platform: process.platform,
+          screenPreloadPath: desktopResources.screenPreloadPath,
+          screenSession: ownScreenSession,
+          onPermissionDenied: (permission, phase) => {
+            logger.info(`companion chat permission ${phase} denied permission=${permission}`);
+          },
+        }) as unknown as CompanionChatWindowLike,
       showMainWindow: () => lifecycle.show(),
       getBridge: () => screenBridge,
       log: (message) => logger.info(message),

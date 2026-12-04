@@ -1,5 +1,5 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
-import type { BaseWindow, BaseWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
+import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
@@ -114,6 +114,113 @@ export function createSecureShellWindow(
   consoleView.setBackgroundColor(options.backgroundColor ?? CANVAS_FAR_BACKGROUND_COLOR);
   const stack = createDesktopViewStack(base, consoleView);
   return createDesktopShellWindow(base, consoleView, stack);
+}
+
+export interface SecureCompanionWindowOptions {
+  readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly iconPath: string;
+  readonly platform?: NodeJS.Platform;
+  /** 앱 스킴 컴패니언 문서에만 붙는 샌드박스 preload 경로. */
+  readonly screenPreloadPath: string;
+  /** 앱 스킴과 요청 관문이 걸린 화면 전용 세션. */
+  readonly screenSession: Session;
+  readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
+}
+
+export interface SecureCompanionChatWindowOptions extends SecureCompanionWindowOptions {
+  readonly minWidth: number;
+  readonly minHeight: number;
+}
+
+/**
+ * 데스크톱 컴패니언 투명 오버레이 창(`companion-overlay.html`).
+ * 메인 창과 동일한 샌드박스·격리·preload 배선을 이 모듈 한 곳에서 적용하고, 공유 `ownScreenSession`의
+ * 세션 권한 처리기를 덮어쓰지 않으면서 항해·팝업 울타리를 `companion-overlay` 역할로 잠근다.
+ */
+export function createSecureCompanionOverlayWindow(
+  BrowserWindowCtor: typeof BrowserWindow,
+  options: SecureCompanionWindowOptions,
+): BrowserWindow {
+  const windowOptions: BrowserWindowConstructorOptions = {
+    x: options.bounds.x,
+    y: options.bounds.y,
+    width: options.bounds.width,
+    height: options.bounds.height,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: "#00000000",
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    icon: options.iconPath,
+    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+    webPreferences: {
+      ...SECURE_RENDERER_PREFERENCES,
+      backgroundThrottling: false,
+      preload: options.screenPreloadPath,
+      session: options.screenSession,
+    },
+  };
+  const win = new BrowserWindowCtor(windowOptions);
+  applyOwnScreenWindowPolicy(win.webContents, {
+    role: "companion-overlay",
+    installSessionPermissionHandlers: false,
+    ...(options.onPermissionDenied ? { onPermissionDenied: options.onPermissionDenied } : {}),
+  });
+  return win;
+}
+
+/**
+ * 데스크톱 컴패니언 별도 대화 창(`companion-chat.html`).
+ * 포커스 가능한 플로팅 창으로 생성하되, 동일한 샌드박스·격리·preload 배선과 `companion-chat` 역할 울타리를 적용한다.
+ */
+export function createSecureCompanionChatWindow(
+  BrowserWindowCtor: typeof BrowserWindow,
+  options: SecureCompanionChatWindowOptions,
+): BrowserWindow {
+  const windowOptions: BrowserWindowConstructorOptions = {
+    x: options.bounds.x,
+    y: options.bounds.y,
+    width: options.bounds.width,
+    height: options.bounds.height,
+    minWidth: options.minWidth,
+    minHeight: options.minHeight,
+    show: false,
+    frame: false,
+    transparent: false,
+    hasShadow: true,
+    roundedCorners: true,
+    backgroundColor: "#141416",
+    resizable: true,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: true,
+    alwaysOnTop: true,
+    icon: options.iconPath,
+    webPreferences: {
+      ...SECURE_RENDERER_PREFERENCES,
+      backgroundThrottling: false,
+      preload: options.screenPreloadPath,
+      session: options.screenSession,
+    },
+  };
+  const win = new BrowserWindowCtor(windowOptions);
+  applyOwnScreenWindowPolicy(win.webContents, {
+    role: "companion-chat",
+    installSessionPermissionHandlers: false,
+    ...(options.onPermissionDenied ? { onPermissionDenied: options.onPermissionDenied } : {}),
+  });
+  return win;
 }
 
 export interface OwnScreenWindowPolicyOptions {
