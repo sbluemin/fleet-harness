@@ -5,7 +5,7 @@ import path from "node:path";
 import type { RuntimeContextUsage } from "@fleet-console/agent-runtime/canonical";
 import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 
-import { readUserClaudeHomeProvenance, type ClaudeHomeLocation } from "../../../commodore/host/home-overlay.js";
+import { readUserClaudeHomeProvenance, type ClaudeHomeLocation } from "../runtime-inputs/claude-user-layer.js";
 import { pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentContextBreakdown } from "../../shared/agent.js";
 
@@ -51,14 +51,6 @@ export interface ContextProvenance {
   readonly fleetPluginDirs?: readonly string[];
   /** 이 세션에 실린 Fleet 플러그인 MCP 선언들. */
   readonly fleetPluginMcpServers?: readonly ContextPluginMcpEntry[];
-  /** 사용자 Claude 홈의 사용자 MCP 서버 이름들(`~/.claude.json`). */
-  readonly homeMcpServers?: readonly string[];
-  /** 사용자 Claude 홈에서 켜 둔 플러그인 이름들(`~/.claude/plugins`). */
-  readonly homePlugins?: readonly string[];
-  /** 사용자 Claude 홈 플러그인의 MCP 선언들. */
-  readonly homePluginMcpServers?: readonly ContextPluginMcpEntry[];
-  /** 사령관 홈 오버레이가 `~/.claude/skills`를 감쌀 때 쓴 합성 플러그인 이름(예: `home-skills`). */
-  readonly homeSkillsPlugin?: string;
   /** 사용자 Claude 홈 설정 디렉터리(`~/.claude`). 경로 매칭·사용자 홈 읽기에 쓴다. */
   readonly claudeHomeDir?: string;
   /** 사령관에 등록된 작전 구역(Theater) 폴더들. */
@@ -201,7 +193,6 @@ interface ResolvedProvenance {
   readonly homePlugins: readonly string[];
   readonly homePluginMcpMap: ReadonlyMap<string, { readonly plugin: string; readonly server: string }>;
   readonly projectMcpMap: ReadonlyMap<string, { readonly projectLabel?: string; readonly server: string }>;
-  readonly homeSkillsPlugin?: string;
   readonly claudeHomeDir?: string;
   readonly projects: readonly ProjectRootEntry[];
   /** `cwd`가 등록된 작전 구역의 외부 worktree 일 때 `cwd` 경로 → 해당 작전 구역 라벨. */
@@ -263,16 +254,16 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
     homePluginSet.add(fold(name));
     homePlugins.push(name);
   };
-  for (const name of [...(provenance?.homePlugins ?? []), ...(userHome?.homePlugins ?? [])]) addHomePlugin(name);
+  for (const name of userHome?.homePlugins ?? []) addHomePlugin(name);
 
   const homePluginMcpMap = new Map<string, { readonly plugin: string; readonly server: string }>();
-  for (const entry of [...(provenance?.homePluginMcpServers ?? []), ...(userHome?.homePluginMcpServers ?? [])]) {
+  for (const entry of userHome?.homePluginMcpServers ?? []) {
     const key = normalizeMcpServerName(entry.name);
     if (!homePluginMcpMap.has(key)) homePluginMcpMap.set(key, { plugin: entry.plugin, server: entry.server });
   }
 
   const homeMcpMap = new Map<string, string>();
-  for (const name of [...(provenance?.homeMcpServers ?? []), ...(userHome?.homeMcpServers ?? [])]) {
+  for (const name of userHome?.homeMcpServers ?? []) {
     const key = normalizeMcpServerName(name);
     if (!homeMcpMap.has(key)) homeMcpMap.set(key, name);
   }
@@ -363,7 +354,6 @@ function buildResolvedProvenance(provenance?: ContextProvenance): ResolvedProven
     homePlugins,
     homePluginMcpMap,
     projectMcpMap,
-    ...(provenance?.homeSkillsPlugin ? { homeSkillsPlugin: provenance.homeSkillsPlugin } : {}),
     ...(provenance?.claudeHomeDir ? { claudeHomeDir: safeRealpath(provenance.claudeHomeDir) } : {}),
     projects,
     projectAliases,
@@ -471,10 +461,6 @@ function classifySkill(
 
   if (skill.source === "syncedSkills") {
     return withOrigin("home", { originKind: "account" });
-  }
-  if (resolved.homeSkillsPlugin && skill.plugin && fold(skill.plugin) === fold(resolved.homeSkillsPlugin)) {
-    // 합성 `home-skills` 플러그인 이름은 내부 구현이므로 브라우저 DTO에 싣지 않는다.
-    return withOrigin("home", { originKind: "user" });
   }
   if (skill.plugin || skill.source === "plugin") {
     const pluginName = skill.plugin;

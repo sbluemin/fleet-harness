@@ -1,7 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import path from "node:path";
-
 import { assertClaudeGatewayInput } from "./input.js";
 import type { ClaudeGatewayContextUsage, ClaudeGatewayInput, ClaudeGatewayMessage, ClaudeGatewaySdk, ClaudeGatewaySession } from "./contracts.js";
 import { createClaudeExecutionEventDecoder, type ClaudeExecutionEvent, type ClaudeExecutionEventDecoder } from "./execution-events.js";
@@ -14,19 +11,14 @@ export type ClaudeResidentEvent =
   | { readonly kind: "input-cancelled"; readonly id: string };
 
 export interface ClaudeResidentLoopOptions {
-  /** 홈은 `persistent`여야 한다 — 폐기가 트랜스크립트를 지우면 resume할 것이 없다. */
   readonly createSdk: () => Promise<ClaudeGatewaySdk>;
-  /** 자식 하나를 여는 실행 정책. `prompt`·`resume`·`sessionId`는 루프가 쓴다. */
+  /** 자식 하나를 여는 실행 정책. 프롬프트는 별도 입력이며 디스크 좌표는 받지 않는다. */
   readonly buildSession: () => ClaudeExecutionTurn | Promise<ClaudeExecutionTurn>;
-  /** 이 대화의 좌표 파일(세션 id와 모델). 호출자가 소유한 자리이며 루프만 쓴다. */
-  readonly stateFile: string;
   readonly settlement: "result" | "result-required";
   readonly onEvent?: (event: ClaudeResidentEvent) => void;
 }
 
 export interface ClaudeResidentLoop {
-  /** `start()` 뒤에 읽는다 — 남은 대화를 이어 받아 열릴 것인가. */
-  readonly resumed: boolean;
   start(): Promise<void>;
   run(prompt: ClaudeGatewayInput): Promise<void>;
   /** 도는 턴에 말을 건넨다. 도는 턴이 없으면 false. */
@@ -40,20 +32,8 @@ export interface ClaudeResidentLoop {
   dispose(): Promise<void>;
 }
 
-interface ResidentState {
-  readonly sessionId: string;
-  readonly model: string;
-}
-
 interface Child {
   readonly session: ClaudeGatewaySession;
-  /**
-   * 이 자식이 resume으로 열렸고 아직 성공한 턴(`result` with `!isError`)을 내지 않았다 — 그대로 끝나면 resume이 깨진 것이다.
-   * `system/init` 한 줄은 증명이 아니다: 좌표만 맞고 대화를 열지 못한 자식도 init은 낸다.
-   */
-  resumeUnproven: boolean;
-  /** 이 루프가 접으려고 닫았다(중지·폐기) — 스스로 끝난 것이 아니므로 resume 판정에 쓰지 않는다. */
-  closed: boolean;
 }
 
 type ResultEvent = Extract<ClaudeExecutionEvent, { kind: "result" }>;
@@ -67,6 +47,7 @@ interface Turn {
   /** 건넨 말이 집히기 전에 온 결말 — 그 말까지 같은 턴으로 이은 뒤 합쳐 낸다. */
   held: ResultEvent | null;
   heldTimer: ReturnType<typeof setTimeout> | null;
+  interruptTimer?: ReturnType<typeof setTimeout>;
   settle(result: ResultEvent | null, failure?: unknown): void;
 }
 
@@ -76,24 +57,14 @@ const HELD_RESULT_MS = 60_000;
 /**
  * 자식 하나를 턴 사이에도 살려 두는 Claude 실행 루프 — `createClaudeExecutionLoop`의 상주판이다.
  *
- * 턴마다 자식을 세우는 루프는 도는 턴에 말을 넣을 통로가 없고(single-turn 자식은 첫 result에 입력을 닫는다), 세션 id를
- * 메모리에만 들고 있어 프로세스가 바뀌면 대화를 잃는다. 이 루프는 `openSession`의 자식을 살려 두고 `priority:"next"`로
- * 도는 턴에 말을 건네며(`steer`), 세션 id를 좌표 파일에 못박아 다음 인스턴스가 같은 자리에서 resume한다.
- *
- * 좌표는 자식을 띄우기 **전에** 쓴다(채팅이 세션 id를 못박는 방식과 같다) — 띄운 뒤에 쓰면 그 사이에 죽은 프로세스가
- * 트랜스크립트만 남기고 좌표를 잃는다. 모델이 바뀌었거나 트랜스크립트가 없거나, resume으로 연 자식이 성공한 턴 없이
- * (`init`만 내고 `is_error`로 끝나거나 그대로 종료) 끝나면 새 대화로 연다.
- * 중지는 자식을 접는 것이다 — 다음 턴이 같은 대화를 다시 resume하므로 중지 결말을 따로 정산할 것이 없다.
+ * 자식이 살아 있는 동안만 대화를 잇는다. CLI에는 기록이나 resume 좌표를 남기지 않는다.
+ * 자식이 끝나면 호스트가 Fleet 원장에서 새 세션의 첫 입력을 조립한다.
  */
 export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): ClaudeResidentLoop {
   let sdk: ClaudeGatewaySdk | null = null;
   let startFlight: Promise<void> | null = null;
   let disposed = false;
-  let model = "";
-  let state: ResidentState | null = null;
-  let resumed = false;
-  /** 마지막 resume이 깨졌다 — 다음 자식은 새 대화로 연다. */
-  let resumeBroken = false;
+  let childEnded = false;
   let child: Child | null = null;
   let opening: Promise<Child> | null = null;
   let current: Turn | null = null;
@@ -116,10 +87,6 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       const created = await options.createSdk();
       if (disposed) { await created.dispose().catch(() => undefined); throw new Error("Session disposed"); }
       sdk = created;
-      model = (await options.buildSession()).model;
-      state = await readState(options.stateFile);
-      resumed = state !== null && state.model === model && await transcriptExists(created.configDir, state.sessionId);
-      if (!resumed) state = null;
     })();
     try { await startFlight; }
     catch (error) { if (!disposed) startFlight = null; throw error; }
@@ -130,17 +97,9 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     if (!owned || disposed) throw new Error("Session disposed");
     const built = await options.buildSession();
     assertLoopOwnedKeysAbsent(built);
-    model = built.model;
-    const reuse = state !== null && state.model === built.model && !resumeBroken;
-    if (!reuse) {
-      state = { sessionId: randomUUID(), model: built.model };
-      await writeState(options.stateFile, state);
-    }
-    resumeBroken = false;
-    const coordinate = reuse ? { resume: state!.sessionId } : { sessionId: state!.sessionId };
-    const session = await owned.openSession({ ...built, ...coordinate });
+    const session = await owned.openSession({ ...built, persistSession: false });
     if (disposed) { session.close(); throw new Error("Session disposed"); }
-    const opened: Child = { session, resumeUnproven: reuse, closed: false };
+    const opened: Child = { session };
     childCost = 0;
     child = opened;
     void read(opened);
@@ -148,6 +107,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   }
 
   async function ensureChild(): Promise<Child> {
+    if (childEnded) throw new Error("agent_session_ended");
     if (child) return child;
     opening ??= openChild().finally(() => { opening = null; });
     return opening;
@@ -159,17 +119,11 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       for await (const message of owner.session) {
         // 접힌 자식이 늦게 흘린 것은 지금 자식의 턴에 섞지 않는다.
         if (child !== owner) break;
-        handle(message, owner);
+        handle(message);
       }
     } catch (error) { failure = error; }
-    // 자식이 끝났다 — 접힌 것(중지·폐기)이든 스스로 죽은 것이든 다음 턴은 새 자식을 띄워 같은 대화를 resume한다.
-    // 스스로 끝난 자식도 닫는다: SDK 슬롯은 `close()`로만 돌아오므로, 닫지 않으면 다음 `openSession`이 "already running"으로 막힌다.
-    // 접힌 자식의 close는 멱등이고, 그사이 새 자식이 슬롯을 잡았어도 그 슬롯을 건드리지 않는다.
-    try { owner.session.close(); } catch { /* 정리 실패가 다음 턴을 막지 않는다 */ }
-    if (child === owner) child = null;
-    // resume으로 연 자식이 성공한 턴 없이 스스로 끝났다 — 깨진 대화로 보고 다음 자식은 새 세션으로 연다.
-    // 우리가 접으려고 닫은 자식(중지·폐기)은 resume 판정을 바꾸지 않는다.
-    if (owner.resumeUnproven && !owner.closed && !disposed) resumeBroken = true;
+    try { owner.session.close(); } catch { /* 자식이 이미 종료됐다. */ }
+    if (child === owner) { child = null; childEnded = true; }
     const turn = current;
     if (turn && turn.owner === owner && !disposed) {
       cancelHosted(turn.hosted);
@@ -179,17 +133,20 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     }
   }
 
-  function handle(message: ClaudeGatewayMessage, owner: Child): void {
+  function handle(message: ClaudeGatewayMessage): void {
     if (message.type === "command_lifecycle") { lifecycle(message); return; }
     const turn = current;
     const decoder = turn?.decoder ?? strayDecoder;
     for (const event of decoder.decode(message)) {
       if (event.kind !== "result") { emit(event); continue; }
-      // 성공한 턴만 resume이 살아 있음을 증명한다 — init만 내고 error로 끝난 resumed 자식은 깨진 대화다.
-      if (event.isError) { if (owner.resumeUnproven) resumeBroken = true; }
-      else owner.resumeUnproven = false;
       const result = perTurnCost(event);
       if (!turn) { emit(result); continue; }
+      if (turn.interruptTimer) {
+        // 수락 여부가 확인되지 않은 입력은 자식을 닫은 뒤에만 큐로 돌려준다.
+        if (turn.hosted.size || strayHosted.size) endChild(turn);
+        else turn.settle(null);
+        continue;
+      }
       const merged = turn.held ? mergeResults(turn.held, result) : result;
       if (turn.hosted.size > 0) {
         // 건넨 말이 아직 집히지 않았는데 턴이 닫히려 한다 — 자식은 그 말로 곧 이어 간다. 결말을 쥐고 그것까지 같은 턴으로 잇는다.
@@ -269,6 +226,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
         if (settled) return;
         settled = true;
         if (turn.heldTimer !== null) clearTimeout(turn.heldTimer);
+        clearTimeout(turn.interruptTimer);
         if (current === turn) current = null;
         if (failure !== undefined) { rejectTurn(failure); return; }
         pending = result;
@@ -295,17 +253,26 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     return true;
   }
 
+  function endChild(turn: Turn): void {
+    if (current !== turn) return;
+    childEnded = true;
+    child = null;
+    try { turn.owner.session.close(); } catch { /* 이미 끝난 자식 */ }
+    cancelHosted(strayHosted);
+    cancelHosted(turn.hosted);
+    turn.settle(null);
+  }
+
   function cancel(): void {
     if (requests[0]) requests[0].cancelled = true;
     const turn = current;
-    if (!turn) return;
-    // 자식을 접는다. 집히지 않은 말은 모델에 닿지 못했다 — 호출자에게 돌려준다. 다음 턴은 같은 대화를 resume한다.
-    const owner = child;
-    child = null;
-    cancelHosted(turn.hosted);
-    turn.settle(null);
-    // 우리가 접는 자식이다 — 다음 턴의 resume 판정을 깨진 것으로 바꾸지 않는다.
-    if (owner) { owner.closed = true; owner.session.close(); }
+    if (!turn || turn.interruptTimer) return;
+    // 턴의 마지막 result까지 기다려 늦은 사건이 다음 턴에 섞이지 않게 한다. 정상 중단이면 메모리의 대화는 그대로다.
+    turn.held = null;
+    if (turn.heldTimer !== null) clearTimeout(turn.heldTimer);
+    turn.interruptTimer = setTimeout(() => endChild(turn), 10_000);
+    turn.interruptTimer.unref?.();
+    void turn.owner.session.interrupt().catch(() => endChild(turn));
   }
 
   async function dispose(): Promise<void> {
@@ -313,9 +280,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     disposed = true;
     const turn = current;
     if (turn) { cancelHosted(turn.hosted); turn.settle(null); }
-    // 폐기는 우리가 접는 것이다 — resume 판정에 남기지 않는다.
-    if (turn) turn.owner.closed = true;
-    if (child) { child.closed = true; child.session.close(); }
+    child?.session.close();
     child = null;
     await opening?.then((opened) => { opened.session.close(); }, () => undefined);
     await startFlight?.catch(() => undefined);
@@ -325,7 +290,6 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
   }
 
   return {
-    get resumed() { return resumed; },
     start, run, steer, cancel, dispose,
     async contextUsage() {
       const owner = child;
@@ -333,11 +297,6 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       try { return await owner.session.getContextUsage(); } catch { return null; }
     },
   };
-}
-
-/** 남긴 대화를 지운다 — 좌표 파일과 그 홈을 함께. 호출자는 그 대화의 루프를 먼저 폐기한다. */
-export async function forgetClaudeResidentState(root: string): Promise<void> {
-  await rm(root, { recursive: true, force: true });
 }
 
 function mergeResults(first: ResultEvent, next: ResultEvent): ResultEvent {
@@ -349,33 +308,6 @@ function mergeResults(first: ResultEvent, next: ResultEvent): ResultEvent {
         ...(b.contextTokens !== undefined ? { contextTokens: b.contextTokens } : a.contextTokens !== undefined ? { contextTokens: a.contextTokens } : {}) }
     : b ?? a;
   return { ...next, ...(usage ? { usage } : {}) };
-}
-
-async function readState(file: string): Promise<ResidentState | null> {
-  try {
-    const parsed = JSON.parse(await readFile(file, "utf8")) as Partial<ResidentState>;
-    return typeof parsed.sessionId === "string" && /^[0-9a-f-]{36}$/i.test(parsed.sessionId) && typeof parsed.model === "string"
-      ? { sessionId: parsed.sessionId, model: parsed.model }
-      : null;
-  } catch { return null; }
-}
-
-async function writeState(file: string, state: ResidentState): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const staging = `${file}.tmp`;
-  await writeFile(staging, JSON.stringify(state), { mode: 0o600 });
-  await rename(staging, file);
-}
-
-/** 그 세션의 트랜스크립트가 홈에 있는가 — Claude Code는 `projects/<cwd 표기>/<id>.jsonl`에 쓴다. 표기 규칙에 기대지 않고 찾는다. */
-async function transcriptExists(configDir: string, sessionId: string): Promise<boolean> {
-  const projects = path.join(configDir, "projects");
-  let entries: string[];
-  try { entries = await readdir(projects); } catch { return false; }
-  for (const entry of entries) {
-    try { if ((await stat(path.join(projects, entry, `${sessionId}.jsonl`))).isFile()) return true; } catch { /* 다음 */ }
-  }
-  return false;
 }
 
 function assertLoopOwnedKeysAbsent(built: ClaudeExecutionTurn): void {

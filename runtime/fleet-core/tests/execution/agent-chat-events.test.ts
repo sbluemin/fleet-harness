@@ -257,6 +257,7 @@ describe("contextBreakdownOf provenance", () => {
       fs.writeFileSync(path.join(fleetPluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "agent-browser" }));
       fs.mkdirSync(path.join(homeDir, "plugins", "super-review"), { recursive: true });
 
+      fs.writeFileSync(path.join(homeDir, ".claude.json"), JSON.stringify({ mcpServers: { linear: { command: "fixture" } } }));
       const breakdown = contextBreakdownOf(
         {
           usedTokens: 50_000,
@@ -272,7 +273,7 @@ describe("contextBreakdownOf provenance", () => {
           ],
           skills: [
             { name: "agent-browser", source: "plugin", plugin: "agent-browser", path: path.join(fleetPluginDir, "skills", "agent-browser", "SKILL.md"), tokens: 320 },
-            { name: "morning", source: "plugin", plugin: "home-skills", tokens: 150 },
+            { name: "morning", source: "userSettings", tokens: 150 },
             { name: "docs", source: "syncedSkills", tokens: 340 },
             { name: "pr-audit", source: "plugin", plugin: "super-review", path: path.join(homeDir, "plugins", "super-review", "SKILL.md"), tokens: 180 },
             { name: "deploy", source: "projectSettings", path: path.join(theaterA, ".claude", "skills", "deploy", "SKILL.md"), tokens: 220 },
@@ -289,9 +290,6 @@ describe("contextBreakdownOf provenance", () => {
             { plugin: "pdfm-mcp", server: "pdfm-mcp", name: "plugin:pdfm-mcp:pdfm-mcp" },
             { plugin: "cloudflare", server: "workers", name: "plugin:cloudflare:workers" },
           ],
-          homeMcpServers: ["linear"],
-          homePlugins: ["super-review"],
-          homeSkillsPlugin: "home-skills",
           claudeHomeDir: homeDir,
           theaterDirs: [theaterA, theaterB, theaterSingle],
           cwd: worktreeDir,

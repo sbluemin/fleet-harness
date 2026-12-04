@@ -22,12 +22,12 @@ import { createClaudeGatewaySdk } from "./sdk.js";
  *
  * - `session`: one live child per open session (`openSession`) — background work outlives a turn, input can be steered in.
  * - `loop`: one child per turn (`createClaudeExecutionLoop`), resumed between turns for `conversation`.
- * - `resident-loop`: a live child whose coordinate is pinned to `stateFile` and resumed by the next process (`createClaudeResidentLoop`).
+ * - `resident-loop`: a live, non-persisting child (`createClaudeResidentLoop`).
  */
 export type ClaudeRuntimeExecution =
   | { readonly kind: "session" }
   | { readonly kind: "loop"; readonly continuation: "conversation" | "oneshot"; readonly settlement: "result" | "result-required"; readonly watchdogMs?: number }
-  | { readonly kind: "resident-loop"; readonly stateFile: string; readonly settlement: "result" | "result-required" };
+  | { readonly kind: "resident-loop"; readonly settlement: "result" | "result-required" };
 
 /** Claude-only session policy. Model, effort, cwd, roots, title, instructions, MCP endpoints and coordinates come from the open request. */
 export type ClaudeRuntimeSessionOptions = Omit<ClaudeGatewaySessionRequest,
@@ -162,7 +162,7 @@ function claudeRequest(options: ClaudeRuntimePortOptions, request: RuntimeOpenRe
 export function createClaudeRuntimePort(options: ClaudeRuntimePortOptions): RuntimePort {
   const kind = options.execution.kind;
   const capabilities: RuntimeCapabilities = Object.freeze({
-    resume: kind !== "loop", "assign-session-id": kind === "session", "replace-instructions": true, "image-input": true,
+    resume: kind === "session", "assign-session-id": kind === "session", "replace-instructions": true, "image-input": true,
     "compact-events": true, "context-breakdown": kind !== "loop",
     ...(kind === "session" ? {
       steer: true, "change-model": true, "change-effort": true, "command-catalog": true, tasks: true, "stop-task": true,
@@ -693,7 +693,7 @@ async function openLoop(
   };
 
   const createLoop = (): ClaudeExecutionLoop | ClaudeResidentLoop => execution.kind === "resident-loop"
-    ? createClaudeResidentLoop({ createSdk, buildSession: build, stateFile: execution.stateFile, settlement: execution.settlement, onEvent: observe })
+    ? createClaudeResidentLoop({ createSdk, buildSession: build, settlement: execution.settlement, onEvent: observe })
     : createClaudeExecutionLoop({
         createSdk, buildTurn: build,
         continuation: { kind: execution.continuation === "conversation" ? "resume-child" : "oneshot" },

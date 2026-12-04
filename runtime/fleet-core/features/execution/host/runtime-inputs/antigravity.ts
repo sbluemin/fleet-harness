@@ -9,7 +9,7 @@ import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin, ClaudeGa
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { withHidden } from "@fleet-console/process";
 
-import { stageClaudeHomeOverlay, type ClaudeHomeLocation } from "../../../commodore/host/home-overlay.js";
+import { stageClaudeHomeOverlay, type ClaudeHomeLocation } from "./claude-user-layer.js";
 import { pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
 import { serveToolGroups } from "../admiral-mcp.js";
@@ -32,8 +32,8 @@ export interface ClaudeSessionInputs {
   readonly additionalDirectories?: readonly string[];
   /**
    * 이 Claude 세션이 사람의 Claude 홈 사용자 층을 읽는다(Chat 세션의 `settingSources: "user"` — 켜 둔 플러그인·`skills/`·사용자 MCP).
-   * agy 는 그 층을 읽지 않으므로, Fleet 이 그 층을 읽는 같은 코드(`stageClaudeHomeOverlay`, 사령관 홈 오버레이)로 세워 플러그인·MCP·키를
-   * 함께 넘긴다. 위 `plugins`가 같은 이름의 홈 플러그인·스킬보다 먼저다. 사령관처럼 오버레이 결과를 이미 `plugins`로 넘기는 세션은 생략한다.
+   * agy 는 그 층을 읽지 않으므로, Fleet 이 그 층을 읽는 같은 코드(`stageClaudeHomeOverlay`)로 세워 플러그인·MCP·키를
+   * 함께 넘긴다. 위 `plugins`가 같은 이름의 홈 플러그인·스킬보다 먼저다. 사령관은 agy 자신의 홈을 직접 쓰므로 생략한다.
    */
   readonly claudeUserLayer?: { readonly home: ClaudeHomeLocation; readonly reservedGroups?: readonly string[] };
   /**
@@ -131,8 +131,8 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
 }
 
 /**
- * Claude 홈 사용자 층을 사령관과 같은 오버레이로 세워 입력에 더한다. 홈 플러그인은 그 MCP 를 외부 MCP 로 따로 싣는 `skipMcp` 사본이고,
- * 홈 MCP 의 글자 그대로 값은 `${키}`로 들어 `env`로 채운다. 세우지 못하면 그 층 없이 연다(사령관과 같은 처리).
+ * Claude 홈 사용자 층을 채팅 호환용으로 세워 입력에 더한다. 홈 플러그인은 그 MCP 를 외부 MCP 로 따로 싣는 `skipMcp` 사본이고,
+ * 홈 MCP 의 글자 그대로 값은 `${키}`로 들어 `env`로 채운다. 세우지 못하면 그 층 없이 연다.
  */
 async function withClaudeUserLayer(inputs: ClaudeSessionInputs, layer: NonNullable<ClaudeSessionInputs["claudeUserLayer"]>, releases: (() => Promise<void>)[], tempRoot?: string): Promise<ClaudeSessionInputs> {
   try {
@@ -226,8 +226,8 @@ async function stagePlugins(plugins: readonly ClaudeGatewayLocalPlugin[], keys: 
     const sources = path.join(base, "sources");
     for (const [index, plugin] of plugins.entries()) {
       if (deps.signal?.aborted) break;
-      // agy 변환기는 플러그인 폴더 밖을 가리키는 링크가 있으면 통째로 거절한다(agy 1.5.21: "symlink … points outside"). 사령관 홈
-      // 오버레이는 사람의 설치본을 링크로 비춰 세우므로, 링크를 따라간 실제 파일 사본에서 변환한다 — Claude 자식이 그 링크를 따라
+      // agy 변환기는 플러그인 폴더 밖을 가리키는 링크가 있으면 통째로 거절한다(agy 1.5.21: "symlink … points outside"). 사용자 층
+      // 변환은 사람의 설치본을 링크로 비춰 세우므로, 링크를 따라간 실제 파일 사본에서 변환한다 — Claude 자식이 그 링크를 따라
       // 읽는 것과 같은 내용이다. 무엇을 실을지는 바꾸지 않는다.
       const source = path.join(sources, `${index}-${path.basename(plugin.path)}`);
       try {

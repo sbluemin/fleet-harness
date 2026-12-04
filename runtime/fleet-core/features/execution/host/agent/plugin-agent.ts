@@ -10,6 +10,6 @@ export type PluginAgentDeps = AgentSessionHostDeps;
 export function createPluginAgentHost(deps: PluginAgentDeps): AgentHost & { dispose(): Promise<void> } {
   return createAgentSessionHost(deps, async () => {
     const scratch = await fs.mkdtemp(path.join(tmpdir(), "fleet-plugin-agent-"));
-    return { cwd: scratch, scratch, resident: false, release: () => fs.rm(scratch, { recursive: true, force: true }) };
+    return { cwd: scratch, resident: false, release: () => fs.rm(scratch, { recursive: true, force: true }) };
   });
 }
