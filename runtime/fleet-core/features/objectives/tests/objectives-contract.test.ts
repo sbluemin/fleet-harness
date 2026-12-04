@@ -2524,7 +2524,7 @@ describe("Objectives contract", () => {
     for (const attachment of commanderBoard.attachments) expect(fs.readFileSync(attachment.path)).toEqual(PNG);
     // 지휘관이 편성과 기준을 제안한다 — 구성원 모델 제안은 카탈로그 안의 모델·강도만 받고, 거절되면 편성 전체가 남지 않는다.
     const lineup = { missions: [{ title: "verify", text: "verify", member: "worker" }], criteria: [{ text: "Output preserved" }, { text: "Decision applied" }] };
-    expect((await call("plan", { objectiveId: id, ...lineup, members: [{ role: "worker", model: "unlisted" }] }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
+    expect((await call("plan", { objectiveId: id, ...lineup, members: [{ role: "worker", model: "xai--grok-4.7" }] }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
     expect(store.find(id)!.members).toEqual([]);
     await command("plan", { ...lineup, missions: [...lineup.missions, { title: "review", text: "review", member: "reviewer" }], members: [{ role: "worker", model: "sonnet", effort: "low" }, { role: "reviewer", model: "sonnet" }] }, id);
     // 맡은 일 없는 구성원만 지휘관이 거둔다 — 임무를 맡은 구성원과 사람이 더한 구성원은 남는다.
@@ -2537,7 +2537,7 @@ describe("Objectives contract", () => {
     expect(store.find(id)!.members.map((member) => member.role)).toEqual(["worker", "reviewer"]);
     // 개시 전에도 기존 구성원은 도구로 바뀐다 — 사람의 편집 흔적을 만들거나 지우지 않는다.
     const beforeLaunchEdit = { edited: store.find(id)!.edited, actions: store.find(id)!.actions };
-    expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "unlisted" }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
+    expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "xai--grok-4.7" }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
     expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "sonnet" }, "outsider")).structuredContent.error).toBe("not_participant");
     await command("set_member_launch", { member: store.find(id)!.members[0]!.id, mode: "model", model: "sonnet", effort: "low" }, id);
     expect(store.find(id)!.members[0]!.launch).toEqual({ mode: "model", model: "sonnet[1m]", effort: "low" });

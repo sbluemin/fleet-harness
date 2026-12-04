@@ -58,6 +58,7 @@ import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL,
 import { resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { readConsoleQuotaSnapshot } from "../../../features/ai-gateway/host/gateway-loadout.js";
 import { COMMANDER_MODELS_INSTRUCTIONS, createGatewayModelsTool, FLEET_AI_GATEWAY_MCP_SERVER } from "../../../features/ai-gateway/host/models-tool.js";
+import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
 import { createModelRosterHost } from "../../../features/ai-gateway/host/model-roster.js";
 import { createConsoleControl } from "../../../features/execution/host/console-control.js";
 import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-mcp.js";
@@ -1310,6 +1311,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 플러그인의 모델 좌표 해석. Gateway 설정 파일을 플러그인이 직접 열지 않도록 같은 파일의 로스터 투영만 내준다.
     models: createModelRosterHost({
       readProviderStatuses: () => readGatewayProviderStatuses?.(),
+      readClaudeLogin: async () => {
+        const executable = await resolveClaudeExecutable?.();
+        return executable ? (await probeClaudeAuth(executable, { home: "shared" })) !== "signedout" : null;
+      },
       readGatewaySettings: () => readGatewaySettings?.(),
       ensureClaudeNativeModels: async () => { await ensureClaudeNativeModels?.(); },
     }),

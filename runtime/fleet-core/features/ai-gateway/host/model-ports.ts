@@ -1,7 +1,12 @@
-import type { ModelCoordinate, ModelRoster, ModelRosterTarget, ResolvedWireCoordinate } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import type { ModelCoordinate, ModelRoster, ModelRosterRow, ModelRosterTarget, ResolvedWireCoordinate } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 /** 서버 쪽 모델 로스터 읽기. 저장값을 매번 읽으므로 Gateway를 저장한 직후의 요청부터 새 로스터를 본다. */
 export interface ModelRosterHost {
   roster(target: ModelRosterTarget): ModelRoster;
+  /** 사람이 사령관 설정에 명시한 모델 하나만 검사한다. 라우팅 후보를 반환하지 않는다. */
+  personModel(target: ModelRosterTarget, id: string): Promise<
+    | { row: ModelRosterRow }
+    | { error: "model_not_in_roster" | "provider_not_connected" | "provider_credentials_expired" | "provider_subscription_required" }
+  >;
   /**
    * 저장 좌표를 로스터에 대조해 실행 좌표를 정한다. 저장값은 고쳐 쓰지 않는다. 로스터 밖이면 `fallback`
    * 좌표(생략하면 sonnet) 쪽으로 서고 `fallback:true`다 — 소비자는 그 사실을 실행 기록에 남긴다.

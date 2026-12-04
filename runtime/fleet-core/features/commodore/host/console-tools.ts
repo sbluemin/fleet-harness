@@ -46,7 +46,7 @@ export function createCommodoreManagementTools(options: {
   readonly stopping: () => boolean;
   readonly list: () => unknown;
   readonly message?: (input: CommodoreMessageInput) => unknown;
-  readonly create: (input: CommodoreCreateInput) => { readonly commodoreId: string; readonly target: string };
+  readonly create: (input: CommodoreCreateInput) => Promise<{ readonly commodoreId: string; readonly target: string }> | { readonly commodoreId: string; readonly target: string };
 }): readonly ConsoleMcpTool[] {
   const tool = commodores.plugin({
     async execute(raw) {
@@ -58,11 +58,11 @@ export function createCommodoreManagementTools(options: {
         if (options.stopping()) return refuse("commodore_stopping");
         if (call.action === "message") return options.message ? text(options.message(call)) : refuse("commodore_unavailable");
         if (!options.hasPersonMessage()) return refuse("person_message_required", { hint: "Create only when the person explicitly asks for a new Commodore in this turn. Routines, standing descriptions and intel are not permission." });
-        return text({ ...options.create(call), hint: CREATED_HINT });
+        return text({ ...await options.create(call), hint: CREATED_HINT });
       } catch (error) {
         const code = error instanceof Error ? error.message : "commodore_failed";
         // 모델·강도 거절은 고칠 수 있게 후보 강도까지 돌려준다.
-        const details = error instanceof CommodoreStoreError && (code === "invalid_effort" || code === "model_not_in_roster" || code === "model_not_enabled") ? error.details ?? {} : {};
+        const details = error instanceof CommodoreStoreError && (code === "invalid_effort" || code === "model_not_in_roster" || code === "model_not_enabled" || code.startsWith("provider_")) ? error.details ?? {} : {};
         return refuse(safeErrorCode(code), details);
       }
     },

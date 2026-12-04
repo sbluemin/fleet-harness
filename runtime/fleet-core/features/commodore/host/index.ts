@@ -327,6 +327,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     changed: () => deps.events.publish(COMMODORE_SIDEBAR_CHANNEL, { op: "changed" }),
   });
   const commodoreRoutes = createCommodoreRoutes(context, store, {
+    ...(deps.models ? { models: deps.models } : {}),
     sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
     ...(deps.readCliStatus ? { cliStatus: deps.readCliStatus } : {}),
     theaterIds, summary, list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map(summary),
