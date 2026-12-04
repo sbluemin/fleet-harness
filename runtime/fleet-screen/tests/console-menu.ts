@@ -1,6 +1,7 @@
 import { act } from "react";
+import type { ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 
-/** Exercise the same two clicks as a person: open the app menu, then choose a console. */
+/** Open the sidebar app menu (Archive · Help · Settings) the way a person does. */
 export function openConsoleMenu(root: HTMLElement): HTMLElement {
   const trigger = root.querySelector<HTMLButtonElement>('.conversation-dock button[aria-haspopup="menu"]');
   if (!trigger) throw new Error("Sidebar app menu is missing");
@@ -10,13 +11,20 @@ export function openConsoleMenu(root: HTMLElement): HTMLElement {
   return menu;
 }
 
-export function consoleSwitchButton(root: HTMLElement, target: { id: string } | { label: string }): HTMLButtonElement {
-  const match = (button: HTMLButtonElement): boolean => "id" in target
-    ? (button.dataset.serverSwitch ?? button.closest<HTMLElement>("[data-server-id]")?.dataset.serverId) === target.id
-    : !!button.textContent?.includes(target.label);
-  const stopped = [...root.querySelectorAll<HTMLButtonElement>(".screen-status-switch-btn")].find(match);
-  if (stopped) return stopped;
-  const row = [...openConsoleMenu(root).querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(match);
-  if (!row) throw new Error(`No console destination for ${JSON.stringify(target)}`);
-  return row;
+/** The console of a test mount with that id or (part of its) label. */
+export function consoleId(mount: ScreenTestMount | null, target: { id: string } | { label: string }): string {
+  if (!mount) throw new Error("Screen is not mounted with mountScreenForTest");
+  const store = mount.servers.all.get().find((item) => "id" in target ? item.id === target.id : item.connection.label.get().includes(target.label));
+  if (!store) throw new Error(`No console for ${JSON.stringify(target)}`);
+  return store.id;
+}
+
+/**
+ * Switch-contract fixtures select the active console through the mount's own server registry, the runtime call
+ * every product switch path ends in. Tests of the switching UI itself click the real control (a commodore row,
+ * the stopped-screen switcher, the mobile console list) instead.
+ */
+export function selectConsole(mount: ScreenTestMount | null, target: { id: string } | { label: string }): void {
+  const id = consoleId(mount, target);
+  act(() => mount!.servers.select(id));
 }

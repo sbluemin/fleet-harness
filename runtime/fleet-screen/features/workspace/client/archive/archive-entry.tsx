@@ -51,3 +51,14 @@ export function ArchiveMenuItem({ onBeforeOpen }: { readonly onBeforeOpen: () =>
     <span className="conversation-dock-count" aria-hidden="true">{total}</span>
   </button>;
 }
+
+/** 사이드바 「목표」 줄 끝의 보관함 입구 — 하단 메뉴의 보관함과 같은 시트를 연다. 수가 있을 때만 숫자를 붙인다. */
+export function ArchiveInlineButton() {
+  const t = useT();
+  const { total } = useArchiveTotal();
+  const label = t("archive.entryAria", { count: total });
+  return <button type="button" className="side-bar-archive-inline" aria-label={label} title={t("archive.title")} aria-haspopup="dialog" onClick={() => openArchiveSheet()}>
+    <ArchiveGlyph />
+    {total > 0 ? <span className="side-bar-archive-inline-count" aria-hidden="true">{total}</span> : null}
+  </button>;
+}

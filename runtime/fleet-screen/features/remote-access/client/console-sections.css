@@ -169,8 +169,8 @@
 .unified-row-head .side-bar-theater-activate { padding-right: 30px; }
 /* 비중첩 activation 표면에서도 칩은 이름 줄에 남고, 옛 명부 행의 우측 메뉴 자리는 비운다. */
 .unified-row-head.side-bar-theater-header--split > .side-bar-theater-text { padding-right: 30px; }
-/* 다른 머신 행의 이름 옆 칩 — 평상시엔 원격 표식만 두고, 그 표식에 올리거나 초점이 오면 머신 이름이 펼쳐진다.
-   톤은 머신마다 고정(테마를 아는 토큰만 쓴다). 닿지 않는 머신은 행이 흐려진다. */
+/* 사령관 행(집 포함)의 이름 옆 머신 칩 — 평상시엔 머신 표식만 두고, 그 표식에 올리거나 초점이 오면 머신 이름이 펼쳐진다.
+   누르면 그 머신 관리 팝업이 열린다. 톤은 머신마다 고정(테마를 아는 토큰만 쓴다). 닿지 않는 머신은 행이 흐려진다. */
 .unified-machine-chip { position: relative; display: inline-flex; align-items: center; flex: none; gap: 0; height: 17px; max-width: 17px; padding: 0 3px;
   box-sizing: border-box; border: 0; border-radius: var(--radius-pill);
   background: color-mix(in oklch, var(--mc, var(--text-secondary)) 22%, transparent); color: color-mix(in oklch, var(--mc, var(--text-secondary)) 60%, var(--text-primary));

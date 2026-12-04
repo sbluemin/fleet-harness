@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { consoleSwitchButton } from "./console-menu.js";
+import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MountScreen } from "../slots/index.js";
-import { mountScreen } from "../index.js";
+import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { setState } from "../core/client/src/integration/store.js";
 import {
   createFakeScreenSlots,
@@ -556,7 +555,7 @@ function makeDefaultPair(options: { readonly taskforceEnabled?: boolean } = {}) 
 
 describe("Feature B switch freshness across real App (wide + mobile)", () => {
   let root: HTMLDivElement;
-  let activeHandle: ReturnType<MountScreen> | null = null;
+  let activeHandle: ScreenTestMount | null = null;
   let restoreDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -613,14 +612,13 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
       storageInitial: { "fleet-console.locale": "en" },
     });
     act(() => {
-      activeHandle = mountScreen(root, bundle.slots);
+      activeHandle = mountScreenForTest(root, bundle.slots);
     });
     await flushUi(500);
 
     const selectServer = async (id: string) => {
       if (layout === "wide") {
-        const btn = consoleSwitchButton(root, { id });
-        act(() => btn.click());
+        selectConsole(activeHandle, { id });
         await flushUi(500);
         return;
       }
@@ -967,9 +965,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     // First visit A -> B with immediate palette open (before deferred rAF reconnect): must coalesce to 1 marketplaces/list.
     const beforeFirstVisit = serverB.connection.requests.length;
-    const switchBtn = consoleSwitchButton(root, { id: "srv-b" });
     act(() => {
-      switchBtn!.click();
+      activeHandle!.servers.select("srv-b");
       root.querySelector<HTMLButtonElement>(".commodore-plugins-nav")?.click();
     });
     await flushUi(400);

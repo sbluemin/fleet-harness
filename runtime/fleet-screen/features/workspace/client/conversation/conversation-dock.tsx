@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
+import { ChevronGlyph, FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import { DESKTOP_BRAND_MARK_ATTRIBUTE } from "@fleet-console/protocol/desktop/brand";
 import type { SidebarFooterEntryContext, SidebarFooterEntryDescriptor } from "../../shared/surface-contracts.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
@@ -13,16 +13,12 @@ import { SettingsButton } from "../../../../core/client/src/chrome/toolbar/setti
 import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../core/client/src/chrome/components/use-menu-button-keyboard.js";
 import {
   useOptionalActiveServerStore,
-  useOptionalScreenRuntime,
   useOptionalScreenSlots,
-  useOptionalServerStores,
   useOptionalSlotValue,
-  useSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
-import { openAddServerModal, serverStatusMessageKey } from "../../../../core/client/src/runtime/server-navigation.js";
-import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
+import { useCommodoreListFailed } from "../../../commodore/client/commodore-list.js";
 import { ArchiveMenuItem } from "../archive/archive-entry.js";
 import { useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
 import { ScreenMachineCard } from "../sidebar/unified-sidebar-sections.js";
@@ -42,12 +38,6 @@ function kindPathKey(kind: ConsoleKind): CoreMessageKey {
   if (kind === "wsl") return "chrome.consoles.path.wsl";
   if (kind === "remote") return "chrome.consoles.path.remote";
   return "chrome.consoles.path.loopback";
-}
-
-function kindTagClass(kind: ConsoleKind): string {
-  if (kind === "wsl") return "conversation-dock-kind-tag is-wsl";
-  if (kind === "remote") return "conversation-dock-kind-tag is-remote";
-  return "conversation-dock-kind-tag";
 }
 
 function ConsoleKindGlyph({ kind }: { readonly kind: ConsoleKind }) {
@@ -79,14 +69,6 @@ function ChevronUpGlyph({ className }: { readonly className?: string }) {
   return (
     <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
       <path d="M4.5 9.5 8 6l3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function PlusGlyph() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-      <path d="M8 3.2v9.6M3.2 8h9.6" strokeLinecap="round" />
     </svg>
   );
 }
@@ -149,119 +131,68 @@ function dotConnectionFor(
   return "live";
 }
 
-function ConsoleMenuRow({
-  store,
-  isCurrent,
-  isHome,
-  onSelect,
-}: {
-  readonly store: ServerStore;
-  readonly isCurrent: boolean;
-  readonly isHome: boolean;
-  readonly onSelect: (store: ServerStore, isManagedStopped: boolean) => void;
+/**
+ * 사령관 목록을 읽지 못했을 때만 하단 선택기 바로 위에 서는 현재 머신 바. 목록 스크롤 밖에 고정되어 행 칩 대신
+ * 같은 머신 관리 팝업으로 이끈다. 목록이 다시 읽히면 사라진다.
+ */
+function RosterFailureBar({ name, kind, onOpen }: {
+  readonly name: string;
+  readonly kind: ConsoleKind;
+  readonly onOpen: (opener: HTMLButtonElement) => void;
 }) {
   const t = useT();
-  const slots = useOptionalScreenSlots();
-  const label = useSlotValue(store.connection.label);
-  const detail = useSlotValue(store.connection.detail);
-  const connStatus = useSlotValue(store.connection.status);
-  const managed = useManagedServer(store);
-  const shellManaged = slots?.shell.managed ?? null;
-  const [starting, setStarting] = useState(false);
-
-  const kind: ConsoleKind = isHome ? "local" : managed.isManaged ? "wsl" : "remote";
   const kindLabel = t(kindLabelKey(kind));
-  const pathLabel = detail?.trim() || t(kindPathKey(kind));
-  const isManagedStopped = managed.isManaged && !managed.canCreate;
-  const canStart = managed.isManaged && shellManaged !== null && managed.actions.includes("start");
-  const isUnreachable = !managed.isManaged && (
-    connStatus === "closed"
-    || connStatus === "unauthorized"
-    || connStatus === "incompatible"
-    || connStatus === "reconnecting"
-  );
-  const isDim = !isCurrent && (isManagedStopped || isUnreachable);
-
-  const metaText = isCurrent
-    ? `${t("chrome.consoles.menu.currentLocation")} · ${pathLabel}`
-    : managed.isManaged && managed.label !== null
-      ? `${pathLabel} · ${t(managed.label)}`
-      : connStatus !== "open"
-        ? `${pathLabel} · ${t(serverStatusMessageKey(connStatus))}`
-        : `${pathLabel} · ${t("chrome.consoles.menu.switch")}`;
-
+  const label = t("chrome.consoles.rosterFailedBarAria", { machine: name });
   return (
-    <div
-      className={`conversation-dock-console-row${isCurrent ? " is-current" : ""}${isDim ? " is-dim" : ""}`}
-      data-server-id={store.id}
-      data-console-kind={kind}
-      data-connection-status={connStatus}
-      data-lifecycle={managed.lifecycle ?? undefined}
-    >
+    <div className="conversation-dock-failure">
       <button
         type="button"
-        className="conversation-dock-console-btn"
-        role="menuitemradio"
-        aria-checked={isCurrent}
-        data-server-switch={store.id}
-        onClick={() => onSelect(store, isManagedStopped)}
+        className="conversation-dock-failure-bar"
+        data-console-kind={kind}
+        aria-label={label}
+        title={label}
+        aria-haspopup="dialog"
+        onClick={(event) => onOpen(event.currentTarget)}
       >
-        <ConsoleKindGlyph kind={kind} />
-        <span className="conversation-dock-row-main">
-          <span className="conversation-dock-row-title">
-            <span className="conversation-dock-row-name">{label || store.id}</span>
-            <span className={kindTagClass(kind)}>{kindLabel}</span>
-          </span>
-          <span className="conversation-dock-row-meta">{metaText}</span>
+        <span className="conversation-dock-failure-icon" aria-hidden="true">
+          <ConsoleKindGlyph kind={kind} />
+          <span className="conversation-dock-failure-dot" />
         </span>
-        {isCurrent ? <span className="conversation-dock-check" aria-hidden="true">✓</span> : null}
+        <span className="conversation-dock-failure-body">
+          <span className="conversation-dock-failure-title">
+            <span className="conversation-dock-failure-name">{name}</span>
+            <span className="conversation-dock-failure-kind">{kindLabel}</span>
+          </span>
+          <span className="conversation-dock-failure-sub">{t("chrome.consoles.rosterFailedBar")}</span>
+        </span>
+        <ChevronGlyph direction="right" className="conversation-dock-failure-next" />
       </button>
-      {canStart ? (
-        <button
-          type="button"
-          className="conversation-dock-inline-btn"
-          role="menuitem"
-          data-server-action="start"
-          disabled={starting}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (starting) return;
-            setStarting(true);
-            void shellManaged.run(store.id, "start").finally(() => setStarting(false));
-          }}
-        >
-          {t("screen.servers.managedStart")}
-        </button>
-      ) : null}
     </div>
   );
 }
 
 /**
  * 사이드바 바닥 일체형 앱 메뉴 — 현재 활성 콘솔(이름·종류·경로)을 평면 행으로 보여 주고,
- * 펼친 메뉴에서 현재 콘솔 관리, 로컬·WSL·원격 콘솔 전환, 콘솔 추가와 보관함·도움말·설정을 연결한다.
+ * 펼친 메뉴에는 보관함·도움말·설정만 둔다. 머신 관리는 사령관 행의 머신 칩이, 목록을 읽지 못했을 때는
+ * 이 선택기 바로 위의 머신 바가 맡는다. 콘솔 전환은 다른 머신 사령관 행이, 추가는 상단 +가 맡는다.
  */
 export function ConversationSideBarBottom({ connection }: { readonly connection: ConsoleState["connection"] }) {
   const t = useT();
   const state = useConsoleState();
   const compact = useSideBarState().compact;
-  const runtime = useOptionalScreenRuntime();
   const slots = useOptionalScreenSlots();
-  const serverStores = useOptionalServerStores();
   const activeServerStore = useOptionalActiveServerStore();
   const activeLabel = useOptionalSlotValue(activeServerStore?.connection.label ?? null, null);
   const activeDetail = useOptionalSlotValue(activeServerStore?.connection.detail ?? null, null);
   const activeConnStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
-  const activeAccess = useOptionalSlotValue(activeServerStore?.connection.access ?? null, null);
   const activeManaged = useManagedServer(activeServerStore);
+  const commodoresFailed = useCommodoreListFailed();
   const shellManaged = slots?.shell.managed ?? null;
-  const manage = slots?.connections.manage ?? null;
-  const { managesTarget } = activeManaged;
   const homeStoreId = slots?.connections.home?.id ?? null;
 
   const [open, setOpen] = useState(false);
   const [pulsing, setPulsing] = useState(false);
-  const [manageRemote, setManageRemote] = useState<{ id: string; anchor: DOMRect; opener: HTMLButtonElement } | null>(null);
+  const [machineCard, setMachineCard] = useState<{ id: string; anchor: DOMRect; opener: HTMLButtonElement } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverAnchorRef = useRef<HTMLSpanElement>(null);
@@ -278,44 +209,25 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
   const activeKindLabel = t(kindLabelKey(activeKind));
   const activePath = activeDetail?.trim() || t(kindPathKey(activeKind));
 
-  // 활성 콘솔이 바뀌면(메뉴 전환 또는 사령관 심리스 클릭) 메뉴를 닫고 하단 행에 짧은 중립 펄스를 준다.
+  // 활성 콘솔이 바뀌면(사령관 심리스 클릭 등) 메뉴를 닫고 하단 행에 짧은 중립 펄스를 준다.
   useEffect(() => {
     const prev = prevActiveIdRef.current;
     prevActiveIdRef.current = activeId;
     if (prev === null || activeId === null || prev === activeId) return;
     setOpen(false);
-    setManageRemote(null);
+    setMachineCard(null);
     setPulsing(true);
     const timer = window.setTimeout(() => setPulsing(false), SWITCH_PULSE_MS);
     return () => window.clearTimeout(timer);
   }, [activeId]);
 
-  const { localStores, remoteStores } = useMemo(() => {
-    const local: ServerStore[] = [];
-    const remote: ServerStore[] = [];
-    for (const store of serverStores) {
-      const isHome = homeStoreId !== null ? store.id === homeStoreId : store.kind === "home";
-      if (isHome || managesTarget(store.id)) {
-        if (isHome) local.unshift(store);
-        else local.push(store);
-      } else {
-        remote.push(store);
-      }
-    }
-    return { localStores: local, remoteStores: remote };
-  }, [serverStores, homeStoreId, managesTarget]);
-
-  const canAddConsole = manage !== null || shellManaged?.openAddManaged != null;
-  const hasConsoleSwitcher = serverStores.length > 1 || canAddConsole;
-  const canManageManaged = activeServerStore !== null && activeManaged.isManaged && shellManaged?.openDetails != null;
-  const canManageRemote = activeServerStore !== null && !activeIsHome && !activeManaged.isManaged && manage !== null;
-  const canManageActive = canManageManaged || canManageRemote;
+  // 목록이 다시 읽혀 바가 사라지면 그 바에서 연 카드도 함께 닫는다.
+  useEffect(() => {
+    if (!commodoresFailed) setMachineCard(null);
+  }, [commodoresFailed]);
 
   const label = t("chrome.system.menu");
-  const triggerTitle = t(
-    hasConsoleSwitcher ? "chrome.consoles.menu.triggerTitleSwitch" : "chrome.consoles.menu.triggerTitleSingle",
-    { name: activeName, kind: activeKindLabel, path: activePath },
-  );
+  const triggerTitle = t("chrome.consoles.menu.triggerTitleSingle", { name: activeName, kind: activeKindLabel, path: activePath });
   const dockAnchorRefs = useMemo(() => [rootRef] as const, []);
   usePopupDismiss({
     open,
@@ -370,43 +282,24 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
   const showStatus = dotConnection !== "live" || activeKind === "remote";
   const sideSubmenus = useSideSubmenuGroup();
 
-  const activePathMeta = [
-    activePath,
-    ...(activeAccess === "monitoring" ? [t("screen.servers.readOnly")] : []),
-    ...(activeManaged.label !== null
-      ? [t(activeManaged.label)]
-      : activeConnStatus !== null && activeConnStatus !== "open"
-        ? [t(serverStatusMessageKey(activeConnStatus))]
-        : []),
-  ].join(" · ");
-
-  const handleSelectConsole = (store: ServerStore, isManagedStopped: boolean) => {
-    if (store.id === activeId) {
-      setOpen(false);
-      return;
-    }
-    if (isManagedStopped) {
-      setOpen(false);
-      shellManaged?.openDetails?.(store.id);
-      return;
-    }
-    setOpen(false);
-    runtime?.servers.select(store.id);
-  };
-
-  const handleManageActive = () => {
+  // 머신 바는 행 칩과 같은 관리 팝업을 연다 — 이 런타임이 관리하는 콘솔(집·WSL)은 런타임의 상세 대화상자, 그 밖은 머신 카드.
+  // 대화상자는 닫힐 때 직전 초점으로 돌아가므로 먼저 바에 초점을 둔다.
+  const openActiveMachine = (opener: HTMLButtonElement) => {
     if (!activeServerStore) return;
     setOpen(false);
-    if (canManageManaged) {
-      shellManaged?.openDetails?.(activeServerStore.id);
-    } else if (canManageRemote && triggerRef.current) {
-      const opener = triggerRef.current;
-      setManageRemote({ id: activeServerStore.id, anchor: opener.getBoundingClientRect(), opener });
+    if (activeManaged.isManaged && shellManaged?.openDetails) {
+      opener.focus({ preventScroll: true });
+      shellManaged.openDetails(activeServerStore.id);
+      return;
     }
+    setMachineCard({ id: activeServerStore.id, anchor: opener.getBoundingClientRect(), opener });
   };
 
   return (
     <div className={`conversation-dock${compact ? " is-compact" : ""}`} role="group" aria-label={t("conversation.side.systemAria")}>
+      {commodoresFailed && activeServerStore ? (
+        <RosterFailureBar name={activeName} kind={activeKind} onOpen={openActiveMachine} />
+      ) : null}
       <div className="conversation-dock-host" ref={rootRef}>
         {/* 앱 메뉴 문은 Desktop 진입 화면의 착지점(선택 계약)이기도 하다 — 엠블럼·워드마크를 걷은 뒤에도 진입 전환이 닻을 찾느라
             상한(2초)까지 기다리지 않게 이 문이 표식 닻을 진다. 워드마크 닻은 없다(표식만 있는 착지). */}
@@ -438,94 +331,8 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
         </button>
 
         {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
-            다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
+            다시 열면 자식 메뉴는 닫힌 상태로 시작한다. 첫 단계는 보관함·도움말·설정 세 항목뿐이다. */}
         <div key={String(open)} ref={menuRef} id="conversation-host-menu" className="conversation-dock-menu" role={open ? "menu" : undefined} aria-label={label} hidden={!open}>
-          {open ? (
-            <>
-              <div className="conversation-dock-current" data-active-server-id={activeId ?? undefined}>
-                <div className="conversation-dock-current-top">
-                  <span className="conversation-dock-current-kicker">{t("chrome.consoles.menu.currentKicker")}</span>
-                  {canManageActive ? (
-                    <button
-                      type="button"
-                      className="conversation-dock-manage-btn"
-                      role="menuitem"
-                      data-menu-action="manage"
-                      onClick={handleManageActive}
-                    >
-                      {t("chrome.consoles.manageThis")}
-                    </button>
-                  ) : null}
-                </div>
-                <div className="conversation-dock-current-name">
-                  <ConsoleKindGlyph kind={activeKind} />
-                  <span className="conversation-dock-current-title">{activeName}</span>
-                  <span className={kindTagClass(activeKind)}>{activeKindLabel}</span>
-                </div>
-                <div className="conversation-dock-current-path">{activePathMeta}</div>
-              </div>
-
-              {hasConsoleSwitcher ? (
-                <div className="conversation-dock-console-list">
-                  {localStores.length > 0 ? (
-                    <>
-                      <div className="conversation-dock-group-label">{t("chrome.consoles.menu.switchLocal")}</div>
-                      {localStores.map((store) => (
-                        <ConsoleMenuRow
-                          key={store.id}
-                          store={store}
-                          isCurrent={store.id === activeId}
-                          isHome={homeStoreId !== null ? store.id === homeStoreId : store.kind === "home"}
-                          onSelect={handleSelectConsole}
-                        />
-                      ))}
-                    </>
-                  ) : null}
-
-                  {remoteStores.length > 0 || canAddConsole ? (
-                    <>
-                      <div className="conversation-dock-group-label">{t("chrome.consoles.menu.switchRemote")}</div>
-                      {remoteStores.map((store) => (
-                        <ConsoleMenuRow
-                          key={store.id}
-                          store={store}
-                          isCurrent={store.id === activeId}
-                          isHome={false}
-                          onSelect={handleSelectConsole}
-                        />
-                      ))}
-                      {canAddConsole ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="conversation-dock-action-row"
-                          data-menu-action="add-console"
-                          onClick={() => {
-                            setOpen(false);
-                            if (manage !== null) openAddServerModal();
-                            else shellManaged?.openAddManaged?.();
-                          }}
-                        >
-                          <PlusGlyph />
-                          <span className="conversation-dock-row-main">
-                            <span className="conversation-dock-row-title">
-                              <span className="conversation-dock-row-name">{t("chrome.hosts.add")}</span>
-                            </span>
-                            <span className="conversation-dock-row-meta">
-                              {t(shellManaged?.openAddManaged ? "chrome.consoles.menu.addHintWithManaged" : "chrome.consoles.menu.addHintRemote")}
-                            </span>
-                          </span>
-                        </button>
-                      ) : null}
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <div className="conversation-dock-divider" role="separator" />
-            </>
-          ) : null}
-
           <ArchiveMenuItem onBeforeOpen={() => { setOpen(false); triggerRef.current?.focus({ preventScroll: true }); }} />
           <ConsoleHelpMenu menuItem sideSubmenuGroup={sideSubmenus} />
           <div className="conversation-dock-settings" onClick={() => setOpen(false)}><SettingsButton menuItem /></div>
@@ -536,10 +343,10 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
       </div>
       <span className="conversation-dock-popover-anchor" ref={popoverAnchorRef} aria-hidden="true" />
       <SidebarFooterEntries popoverAnchorRef={popoverAnchorRef} />
-      {manageRemote && activeServerStore?.id === manageRemote.id ? (
+      {machineCard && activeServerStore?.id === machineCard.id ? (
         <ScreenMachineCard
-          anchor={manageRemote.anchor} opener={manageRemote.opener} store={activeServerStore}
-          isActive isHome={false} onClose={() => setManageRemote(null)}
+          anchor={machineCard.anchor} opener={machineCard.opener} store={activeServerStore}
+          isActive isHome={activeIsHome} onClose={() => setMachineCard(null)}
         />
       ) : null}
     </div>

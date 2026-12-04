@@ -113,6 +113,7 @@ import {
   judgeConnectionCompatibility,
   resolveServerMark,
   type ServerStore,
+  type ServerStoreRegistry,
 } from "../runtime/server-store.js";
 import { App } from "./app.js";
 
@@ -975,6 +976,24 @@ function MountedScreenShell({
  * 서버별 상태 등록부·타이틀바 컷아웃·언어 알림·진짜 `App` 트리를 마운트하고 `unmount()`를 돌려준다.
  */
 export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots): ScreenHandle => {
+  const { unmount } = mountScreenRuntime(root, slots);
+  return { unmount };
+};
+
+/** 시험이 마운트한 화면의 서버 등록부를 명시적으로 넘겨받는 핸들. UI 조작이 아니라 런타임 계약(`servers.select`)을 직접 부른다. */
+export interface ScreenTestMount extends ScreenHandle {
+  readonly servers: Pick<ServerStoreRegistry, "all" | "activeId" | "get" | "select">;
+}
+
+/**
+ * 전환 자체가 계약인 시험용 마운트 — `mountScreen`과 같은 조립을 하고 그 마운트의 서버 등록부를 돌려준다.
+ * 제품 진입점(웹·Desktop·Mobile)은 `mountScreen`만 쓴다.
+ */
+export function mountScreenForTest(root: HTMLElement, slots: ScreenSlots): ScreenTestMount {
+  return mountScreenRuntime(root, slots);
+}
+
+function mountScreenRuntime(root: HTMLElement, slots: ScreenSlots): ScreenTestMount {
   const storage = createScreenStorage({ backend: slots.shell.storage });
   const layoutPolicy = createLayoutPolicyStore(slots.shell.layout);
   const monitoringNoticeStore = createMonitoringNoticeStore();
@@ -1095,5 +1114,6 @@ export const mountScreen: MountScreen = (root: HTMLElement, slots: ScreenSlots):
       storage.dispose();
       notifyDesktopShellSlotsChanged();
     },
+    servers: serverRegistry,
   };
-};
+}

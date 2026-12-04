@@ -39,7 +39,7 @@ import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScro
 import { commodoreRailTab, isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { requestCommodoreDelete } from "../../../commodore/client/commodore-delete-modal.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
-import { refreshCommodoreList, replaceCommodoreList, replaceSidebarOrder, setZoneCommodore, useCommodoreListLoaded, useSidebarCommodores, useSidebarOrder, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
+import { refreshCommodoreList, replaceCommodoreList, replaceSidebarOrder, setZoneCommodore, useCommodoreListFailed, useCommodoreListLoaded, useSidebarCommodores, useSidebarOrder, type SidebarCommodore } from "../../../commodore/client/commodore-list.js";
 import { saveCommodoreOrder } from "../../../commodore/client/theaters-api.js";
 import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
 import { setCommodoreAlias } from "../../../../core/client/src/integration/api.js";
@@ -79,6 +79,7 @@ import { CommandBoardGlyph } from "../command-board/command-board.js";
 import { useCommandBoardCounts } from "../command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../command-board/command-board-store.js";
 import { useCommandBoardEnabled } from "../command-board/command-board-experiment.js";
+import { ArchiveInlineButton } from "../archive/archive-entry.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { CommodoreHoverDock } from "./commodore-hover-dock.js";
 import { RowToolUse } from "./side-bar-cluster-row.js";
@@ -925,6 +926,7 @@ export function ObjectiveRecordsSideBar({
             {commandBoardCounts.review > 0 || commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-dot" aria-hidden="true" /> : null}
           </button>
         ) : (
+          <div className="side-bar-command-board-line">
           <button
             type="button"
             className={`side-bar-command-board-row${commandBoardOpen ? " is-active" : ""}`}
@@ -943,6 +945,9 @@ export function ObjectiveRecordsSideBar({
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
             {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
           </button>
+          {/* 목표를 보는 자리에서 바로 보관함을 연다 — 하단 메뉴의 보관함과 같은 시트다. */}
+          <ArchiveInlineButton />
+          </div>
         )) : null}
         {lastTopEntries}
       </div>
@@ -1169,12 +1174,22 @@ function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, d
 }
 
 /** 사령관이 없는 사이드바는 목록이 아니라 시작 화면이다 — 유령 행 하나로 빈 높이를 남기지 않고,
-    첫 행동(사령관 만들기)을 이 자리에서 바로 연다. 취역 가이드는 한 번 닫히면 사라지므로 되돌아가는 길도 여기 둔다. */
+    첫 행동(사령관 만들기)을 이 자리에서 바로 연다. 취역 가이드는 한 번 닫히면 사라지므로 되돌아가는 길도 여기 둔다.
+    목록을 읽지 못해 비어 보이는 때는 빈 목록이 아니므로 시작 화면 대신 다시 읽기를 둔다. 머신 관리는 하단 선택기 위 머신 바가 맡는다. */
 function SideBarStarter({ compact }: { readonly compact: boolean }) {
   const t = useT();
   const searchShortcut = useSearchShortcutLabel();
   const server = useManagedServer(useOptionalActiveServerStore());
+  const listFailed = useCommodoreListFailed();
   if (!server.canCreate) return <li className="side-console-note">{t(server.statusLabel)}</li>;
+  if (listFailed) return (
+    <li className="side-console-note side-bar-list-failed" data-testid="side-bar-list-failed">
+      <p>{t("sidebar.commodore.listFailed")}</p>
+      <div className="unified-machine-notice-actions">
+        <button type="button" className="side-console-cert" onClick={() => { void refreshCommodoreList(); }}>{t("common.retry")}</button>
+      </div>
+    </li>
+  );
   return (
     <li className="side-bar-starter" data-testid="side-bar-starter">
       {!compact ? <>

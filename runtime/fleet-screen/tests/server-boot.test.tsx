@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { consoleSwitchButton } from "./console-menu.js";
+import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MountScreen } from "../slots/index.js";
-import { mountScreen } from "../index.js";
+import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { getT } from "../core/client/src/i18n/index.js";
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
@@ -56,7 +55,7 @@ import { registerConnectionSwitchReset } from "../core/client/src/runtime/store-
 
 describe("core:boot authorization and 10-second closed-server silence (M1-나)", () => {
   let root: HTMLDivElement;
-  let activeHandle: ReturnType<MountScreen> | null = null;
+  let activeHandle: ScreenTestMount | null = null;
 
   beforeEach(() => {
     activeHandle = null;
@@ -201,7 +200,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       routeBase: "",
       storageInitial: { "fleet-console.locale": "en" },
     });
-    act(() => { activeHandle = mountScreen(root, coldBundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, coldBundle.slots); });
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
 
     expect(root.querySelector('[data-screen-state="closed"]')).not.toBeNull();
@@ -256,17 +255,15 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
 
     try {
-      act(() => { activeHandle = mountScreen(root, multiBundle.slots); });
+      act(() => { activeHandle = mountScreenForTest(root, multiBundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
       const alphaObjectivesStream = connA.openStreams.get("/api/v1/objectives/events");
       expect(alphaObjectivesStream).not.toBeUndefined();
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
 
-      // Click Closed Beta switch button in M2 formal Wide sidebar section
-      const closedBetaBtn = consoleSwitchButton(root, { id: "srv-closed-b" });
-      expect(closedBetaBtn).not.toBeNull();
-      act(() => { closedBetaBtn!.click(); });
+      // Select Closed Beta through the mount runtime
+      selectConsole(activeHandle, { id: "srv-closed-b" });
 
       // Advance 10 full seconds (past the 6s cold-start status recheck timer too!)
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
@@ -400,7 +397,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
 
     try {
-      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       const storeA = getActiveServer()!;
       expect(storeA.id).toBe("srv-late-a");
@@ -410,10 +407,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       const originatingPromise = requestServer("/api/v1/originating-in-flight-test", undefined, storeA);
       expect(resolveAlphaOriginating).toBeTypeOf("function");
 
-      // Switch Alpha -> Beta via M2 formal Wide sidebar BEFORE Alpha's boot snapshots and originating request resolve
-      const betaBtn = consoleSwitchButton(root, { id: "srv-late-b" });
-      expect(betaBtn).not.toBeNull();
-      act(() => { betaBtn!.click(); });
+      // Switch Alpha -> Beta through the mount runtime BEFORE Alpha's boot snapshots and originating request resolve
+      selectConsole(activeHandle, { id: "srv-late-b" });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       const storeB = getActiveServer()!;
       expect(storeB.id).toBe("srv-late-b");
@@ -549,7 +544,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
 
     try {
-      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
 
       // Open PopupPortal Help menu + KeyboardShortcuts modal + mobile toast before connection stops
@@ -844,7 +839,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ requests: [], entries: [], total: 0, revision: 0, plugins: [] }), { status: 200 })));
 
     try {
-      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(500); });
       const initialShell = root.querySelector(".console-shell");
       expect(initialShell).not.toBeNull();
@@ -1073,7 +1068,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     try {
       // 1) Boot mountScreen FIRST (before any lazy-imported module registers)
       await act(async () => {
-        activeHandle = mountScreen(root, bundle.slots);
+        activeHandle = mountScreenForTest(root, bundle.slots);
         await Promise.resolve();
       });
 
@@ -1142,10 +1137,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       });
 
       try {
-        const switchBtn = consoleSwitchButton(root, { id: "srv-late-b" });
-        expect(switchBtn).not.toBeNull();
         await act(async () => {
-          switchBtn!.click();
+          activeHandle!.servers.select("srv-late-b");
           await Promise.resolve();
         });
 
@@ -1277,7 +1270,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
 
     try {
       await act(async () => {
-        activeHandle = mountScreen(root, bundle.slots);
+        activeHandle = mountScreenForTest(root, bundle.slots);
         await Promise.resolve();
       });
       const createMenuBtn = root.querySelector<HTMLButtonElement>('.conversation-side-actions [aria-haspopup="menu"]');

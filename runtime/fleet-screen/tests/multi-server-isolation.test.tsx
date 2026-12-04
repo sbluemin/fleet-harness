@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { consoleSwitchButton } from "./console-menu.js";
+import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { MountScreen } from "../slots/index.js";
-import { mountScreen } from "../index.js";
+import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { getState, setState } from "../core/client/src/integration/store.js";
 import {
   createFakeScreenSlots,
@@ -420,11 +419,6 @@ async function flushUi(ms = 400): Promise<void> {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
 
-function clickServerChip(root: HTMLElement, label: string): void {
-  const button = consoleSwitchButton(root, { label });
-  act(() => button.click());
-}
-
 function openCommodoreInUi(commodoreId: string): void {
   act(() => {
     expect(openCommodoreConversation(commodoreId)).toBe(true);
@@ -433,7 +427,7 @@ function openCommodoreInUi(commodoreId: string): void {
 
 describe("multi-server real App isolation & live stream verification (M1-다)", () => {
   let root: HTMLDivElement;
-  let activeHandle: ReturnType<MountScreen> | null = null;
+  let activeHandle: ScreenTestMount | null = null;
   let restoreDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -503,7 +497,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(500);
 
     const pngFile = makeTestPng();
@@ -516,7 +510,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(serverA.captured.some((req) => req.method === "POST" && req.path === "/api/v1/agent/attachments")).toBe(true);
 
     serverB.captured.length = 0;
-    clickServerChip(root, "Beta Distinct");
+    selectConsole(activeHandle, { label: "Beta Distinct" });
     await flushUi(600);
     return { serverA, serverB };
   }
@@ -554,7 +548,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(500);
 
     const appShellBefore = root.querySelector(".console-shell");
@@ -600,7 +594,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(root.querySelectorAll("img[src^='blob:']").length).toBeGreaterThanOrEqual(1);
 
     // Switch A -> B without remounting <App />
-    clickServerChip(root, "Beta Clone");
+    selectConsole(activeHandle, { label: "Beta Clone" });
     await flushUi(500);
 
     expect(root.querySelector(".console-shell")).toBe(appShellBefore);
@@ -632,7 +626,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(root.querySelectorAll("img[src^='blob:']").length).toBe(0);
 
     // Switch B -> A: Alpha's Commodore & Objective drafts, attachments, and ask badge survive per-server retain
-    clickServerChip(root, "Alpha Clone");
+    selectConsole(activeHandle, { label: "Alpha Clone" });
     await flushUi(500);
     expect(serverA.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(root.querySelector(".objectives-commodore-mark-badge")?.textContent).toBe("1");
@@ -677,12 +671,12 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(500);
     expect(openAsks(SHARED_COMMODORE_ID)).toHaveLength(1);
     expect(root.querySelector(".objectives-commodore-mark-badge")?.textContent).toBe("1");
 
-    clickServerChip(root, "Beta Clone");
+    selectConsole(activeHandle, { label: "Beta Clone" });
     await flushUi(200);
 
     // Alpha's open ask on the same commodoreId must not linger on Beta while Beta loads.
@@ -690,7 +684,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(root.querySelector(".objectives-commodore-mark-badge")).toBeNull();
 
     // Returning B -> A must restore Alpha's own ask badge rather than retaining Beta's view.
-    clickServerChip(root, "Alpha Clone");
+    selectConsole(activeHandle, { label: "Alpha Clone" });
     await flushUi(500);
     expect(openAsks(SHARED_COMMODORE_ID)).toHaveLength(1);
     expect(root.querySelector(".objectives-commodore-mark-badge")?.textContent).toBe("1");
@@ -736,20 +730,20 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(500);
 
     expect(serverA.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(serverA.connection.openStreams.has("/api/v1/agent/events")).toBe(true);
 
     // A -> B: Beta must open both long-lived SSE streams
-    clickServerChip(root, "Beta Live");
+    selectConsole(activeHandle, { label: "Beta Live" });
     await flushUi(500);
     expect(serverB.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(serverB.connection.openStreams.has("/api/v1/agent/events")).toBe(true);
 
     // B -> A: Alpha must reopen both long-lived SSE streams (not remain disconnected on agent/events)
-    clickServerChip(root, "Alpha Live");
+    selectConsole(activeHandle, { label: "Alpha Live" });
     await flushUi(500);
     expect(serverA.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
     expect(serverA.connection.openStreams.has("/api/v1/agent/events")).toBe(true);
@@ -799,7 +793,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(500);
 
     // Begin attachment upload on Alpha via the real GroupComposer file input and confirm HTTP upload is held in-flight
@@ -818,7 +812,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
 
     // Switch A -> B WHILE the upload is still in-flight, then allow Server A's upload response to finish
     serverB.captured.length = 0;
-    clickServerChip(root, "Beta Upload");
+    selectConsole(activeHandle, { label: "Beta Upload" });
     await flushUi(300);
     act(() => { releaseUpload?.(); });
     await flushUi(300);
@@ -830,7 +824,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     ).toEqual([]);
 
     // Switch B -> A: Alpha's Objective draft & attachment must survive intact with no failure notice
-    clickServerChip(root, "Alpha Upload");
+    selectConsole(activeHandle, { label: "Alpha Upload" });
     await flushUi(500);
     expect(readGroupComposerDraftText(ALPHA_OBJECTIVE_ID)).toBe("ALPHA_INFLIGHT_UPLOAD");
     expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBe(1);
@@ -867,7 +861,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(500);
 
     const getSidebar = () => root.querySelector<HTMLElement>(".objective-records-side-bar") ?? root.querySelector<HTMLElement>("aside");
@@ -879,13 +873,13 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(readSidebarText()).toContain("Alpha Shared Objective");
 
     // Switch A -> B: Beta sidebar renders Beta Commodore (not Alpha's child objective)
-    clickServerChip(root, "Beta Clone");
+    selectConsole(activeHandle, { label: "Beta Clone" });
     await flushUi(500);
     expect(readSidebarText()).toContain("Beta Commodore");
     expect(readSidebarText()).not.toContain("Alpha Shared Objective");
 
     // Switch B -> A: Alpha's expanded Commodore MUST still show its child objective row without re-expanding
-    clickServerChip(root, "Alpha Clone");
+    selectConsole(activeHandle, { label: "Alpha Clone" });
     await flushUi(500);
     expect(readSidebarText()).toContain("Alpha Commodore");
     expect(readSidebarText()).toContain("Alpha Shared Objective");
@@ -925,7 +919,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       storageInitial: { "fleet-console.locale": "en" },
     });
 
-    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
     await flushUi(600);
 
     // Mount live Standalone CLI TerminalSurface on Server A alongside the active Objective chat socket
@@ -941,7 +935,7 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     // Clear Server B observations, switch A -> B, and mount Beta's live Standalone CLI terminal as well
     serverB.captured.length = 0;
     const betaSocketsBefore = serverB.connection.sockets.length;
-    clickServerChip(root, "Beta Sockets");
+    selectConsole(activeHandle, { label: "Beta Sockets" });
     await flushUi(600);
     await act(async () => {
       await selectStandaloneCli("claude", { commodoreId: BETA_COMMODORE_ID, theaterId: BETA_THEATER_ID });

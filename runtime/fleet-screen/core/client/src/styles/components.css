@@ -3104,6 +3104,72 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   background: var(--coral);
 }
 
+/* 「목표」 줄 끝의 보관함 입구 — 줄 전체는 목표 단추로 두고, 보관함 알약만 오른쪽 끝에 얹는다. */
+.side-bar-command-board-line {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.side-bar-command-board-line > .side-bar-command-board-row {
+  padding-right: 56px;
+}
+
+.side-bar-archive-inline {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: background 110ms ease, color 110ms ease;
+}
+
+.side-bar-archive-inline svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.side-bar-command-board-line:hover .side-bar-archive-inline {
+  color: var(--text-secondary);
+}
+
+.side-bar-archive-inline:hover {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+
+.side-bar-archive-inline:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+  color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .side-bar-archive-inline:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-bar-archive-inline { transition: none; }
+}
+
 .side-bar-command-board-compact {
   position: relative;
   display: inline-grid;
