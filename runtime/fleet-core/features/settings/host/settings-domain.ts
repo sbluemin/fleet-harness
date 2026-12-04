@@ -18,7 +18,7 @@ import {
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import { DEFAULT_EXPERIMENT_SETTINGS, isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { isShortcutBindingsInput, sanitizeShortcutBindings, type ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
-import { DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { COMPANION_APPEARANCE_INVALIDATED_HEADER, DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { GlobalSettingsMutationResult, GlobalSettingsState } from "../../../core/host/transport/console-contract-types.js";
 import { createConsoleDataPaths, type ConsoleDataPaths } from "../../../core/host/bootstrap/paths.js";
 
@@ -827,35 +827,40 @@ async function mutateGlobalSettings(
   const beforeUpdate = deps.consoleSettingsStore.load();
   const previousRemoteAccess = beforeUpdate.general?.remoteAccess ?? createDefaultRemoteAccess(crypto.randomInt);
   const nextRemoteAccess = body.remoteAccess !== undefined ? normalizeRemoteAccessInput(body.remoteAccess) : previousRemoteAccess;
-  const updated = deps.consoleSettingsStore.update((current) => ({
-    ...current,
-    version: 1,
-    general: {
-      ...current.general,
-      ...(body.consolePortMode === "dynamic" || body.consolePortMode === "static" ? { consolePortMode: body.consolePortMode } : {}),
-      ...(isValidGlobalStaticPortInput(body.consoleStaticPort) ? { consoleStaticPort: body.consoleStaticPort } : {}),
-      ...(body.language === "auto" || body.language === "en" || body.language === "ko" ? { language: body.language } : {}),
-      ...(body.remoteAccess !== undefined ? { remoteAccess: nextRemoteAccess } : {}),
-      ...(body.seenFeatureTours !== undefined ? { seenFeatureTours: sanitizeSeenFeatureTours(body.seenFeatureTours) ?? [] } : {}),
-      ...(theme !== undefined ? { theme } : {}),
-      ...(typeof body.sideBarDoubleClickOpen === "boolean" ? { sideBarDoubleClickOpen: body.sideBarDoubleClickOpen } : {}),
-      ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
-      ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
-      ...(typeof body.commodoreComposerChipsExpanded === "boolean" ? { commodoreComposerChipsExpanded: body.commodoreComposerChipsExpanded } : {}),
-      ...(commanderSort !== undefined ? { commanderSort } : {}),
-      ...(commanderFolds !== undefined ? { commanderFolds } : {}),
-      ...(typeof body.commanderKeepExpanded === "boolean" ? { commanderKeepExpanded: body.commanderKeepExpanded } : {}),
-      ...(typeof body.commanderShowSettled === "boolean" ? { commanderShowSettled: body.commanderShowSettled } : {}),
-      ...(conversationView !== undefined ? { conversationView } : {}),
-      ...(typeof body.lowerUnfocusedFrameRate === "boolean" ? { lowerUnfocusedFrameRate: body.lowerUnfocusedFrameRate } : {}),
-      ...(typeof body.taskforceBubbleColor === "boolean" ? { taskforceBubbleColor: body.taskforceBubbleColor } : {}),
-      // uiFont는 한 릴리스 읽기 전용으로 남긴다. 새 쓰기는 세 축만 바꾼다.
-      ...(body.fonts !== undefined ? { fonts: readFontSettings(body.fonts)! } : {}),
-      ...(body.experiments !== undefined ? { experiments: nextExperiments } : {}),
-      ...(isShortcutBindingsInput(body.shortcuts) ? { shortcuts: body.shortcuts } : {}),
-      ...(body.archiveRetentionDays === null || body.archiveRetentionDays === 7 || body.archiveRetentionDays === 30 || body.archiveRetentionDays === 90 ? { archiveRetentionDays: body.archiveRetentionDays } : {}),
-    },
-  }));
+  let avatarFuzzChanged = false;
+  const updated = deps.consoleSettingsStore.update((current) => {
+    const previousAvatarFuzz = sanitizeAvatarFuzz(current.general?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ;
+    avatarFuzzChanged = avatarFuzz !== undefined && avatarFuzz !== previousAvatarFuzz;
+    return {
+      ...current,
+      version: 1,
+      general: {
+        ...current.general,
+        ...(body.consolePortMode === "dynamic" || body.consolePortMode === "static" ? { consolePortMode: body.consolePortMode } : {}),
+        ...(isValidGlobalStaticPortInput(body.consoleStaticPort) ? { consoleStaticPort: body.consoleStaticPort } : {}),
+        ...(body.language === "auto" || body.language === "en" || body.language === "ko" ? { language: body.language } : {}),
+        ...(body.remoteAccess !== undefined ? { remoteAccess: nextRemoteAccess } : {}),
+        ...(body.seenFeatureTours !== undefined ? { seenFeatureTours: sanitizeSeenFeatureTours(body.seenFeatureTours) ?? [] } : {}),
+        ...(theme !== undefined ? { theme } : {}),
+        ...(typeof body.sideBarDoubleClickOpen === "boolean" ? { sideBarDoubleClickOpen: body.sideBarDoubleClickOpen } : {}),
+        ...(typeof body.lightMotion === "boolean" ? { lightMotion: body.lightMotion } : {}),
+        ...(avatarFuzz !== undefined ? { avatarFuzz } : {}),
+        ...(typeof body.commodoreComposerChipsExpanded === "boolean" ? { commodoreComposerChipsExpanded: body.commodoreComposerChipsExpanded } : {}),
+        ...(commanderSort !== undefined ? { commanderSort } : {}),
+        ...(commanderFolds !== undefined ? { commanderFolds } : {}),
+        ...(typeof body.commanderKeepExpanded === "boolean" ? { commanderKeepExpanded: body.commanderKeepExpanded } : {}),
+        ...(typeof body.commanderShowSettled === "boolean" ? { commanderShowSettled: body.commanderShowSettled } : {}),
+        ...(conversationView !== undefined ? { conversationView } : {}),
+        ...(typeof body.lowerUnfocusedFrameRate === "boolean" ? { lowerUnfocusedFrameRate: body.lowerUnfocusedFrameRate } : {}),
+        ...(typeof body.taskforceBubbleColor === "boolean" ? { taskforceBubbleColor: body.taskforceBubbleColor } : {}),
+        // uiFont는 한 릴리스 읽기 전용으로 남긴다. 새 쓰기는 세 축만 바꾼다.
+        ...(body.fonts !== undefined ? { fonts: readFontSettings(body.fonts)! } : {}),
+        ...(body.experiments !== undefined ? { experiments: nextExperiments } : {}),
+        ...(isShortcutBindingsInput(body.shortcuts) ? { shortcuts: body.shortcuts } : {}),
+        ...(body.archiveRetentionDays === null || body.archiveRetentionDays === 7 || body.archiveRetentionDays === 30 || body.archiveRetentionDays === 90 ? { archiveRetentionDays: body.archiveRetentionDays } : {}),
+      },
+    };
+  });
   if (theme !== undefined || body.fonts !== undefined) deps.onThemeChanged?.(updated.general?.theme ?? "dark");
   if (body.experiments !== undefined) await deps.onExperimentsChanged?.(updated.general?.experiments ?? DEFAULT_EXPERIMENT_SETTINGS);
   if (body.remoteAccess !== undefined) await deps.onRemoteAccessChanged?.({ previous: previousRemoteAccess, next: nextRemoteAccess });
@@ -865,6 +870,9 @@ async function mutateGlobalSettings(
    * 그 값을 되돌려 쓴다.
    */
   const response: GlobalSettingsMutationResult = { state: withRemoteAccessVisibility(buildGlobalSettingsState(deps.consoleSettingsStore), req, deps) };
+  if (avatarFuzzChanged && typeof res.setHeader === "function") {
+    res.setHeader(COMPANION_APPEARANCE_INVALIDATED_HEADER, "avatarFuzz");
+  }
   deps.writeJson(res, 200, response);
 }
 

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createGlobalSettingsRouter, createSettingsDocumentRouter, sanitizeConsoleSettingsData } from "../features/settings/host/settings-domain.js";
 import type { ConsoleSettingsData, ConsoleGeneralSettings } from "../features/settings/host/settings-domain.js";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
 import { THE_WORLD_METRICS_PATH } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 
@@ -396,6 +397,69 @@ describe("global settings routes", () => {
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
     expect(harness.writes[0]?.status).toBe(401);
     expect(harness.updateCalls).toBe(0);
+  });
+
+  it("marks companion appearance invalidation header ONLY when avatarFuzz persisted value actually changes", async () => {
+    const captureRes = () => {
+      const headers = new Map<string, string>();
+      return {
+        headers,
+        res: {
+          setHeader(name: string, value: string) {
+            headers.set(name.toLowerCase(), value);
+          },
+        } as unknown as http.ServerResponse,
+      };
+    };
+    const headerKey = COMPANION_APPEARANCE_INVALIDATED_HEADER.toLowerCase();
+    const harness = createRouterHarness();
+
+    // Unset effective default (1.05) written as 1.05 -> no-op, no header.
+    harness.setBody({ avatarFuzz: 1.05 });
+    const sameDefault = captureRes();
+    await harness.router({ req: jsonReq("PUT"), res: sameDefault.res, pathname: "/api/v1/settings/global" });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect(sameDefault.headers.get(headerKey)).toBeUndefined();
+
+    // Actual change (1.05 -> 0.4) -> marks "avatarFuzz".
+    harness.setBody({ avatarFuzz: 0.4 });
+    const changed = captureRes();
+    await harness.router({ req: jsonReq("PUT"), res: changed.res, pathname: "/api/v1/settings/global" });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect(changed.headers.get(headerKey)).toBe("avatarFuzz");
+
+    // Re-writing the same persisted value (0.4 -> 0.4) -> no header.
+    harness.setBody({ avatarFuzz: 0.4 });
+    const sameAgain = captureRes();
+    await harness.router({ req: jsonReq("PUT"), res: sameAgain.res, pathname: "/api/v1/settings/global" });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect(sameAgain.headers.get(headerKey)).toBeUndefined();
+
+    // Unrelated settings write -> no header.
+    harness.setBody({ theme: "light", lightMotion: true });
+    const unrelated = captureRes();
+    await harness.router({ req: jsonReq("PUT"), res: unrelated.res, pathname: "/api/v1/settings/global" });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect(unrelated.headers.get(headerKey)).toBeUndefined();
+
+    // Invalid value (400) & GET read -> no header.
+    harness.setBody({ avatarFuzz: 9.9 });
+    const invalid = captureRes();
+    await harness.router({ req: jsonReq("PUT"), res: invalid.res, pathname: "/api/v1/settings/global" });
+    expect(harness.writes.at(-1)?.status).toBe(400);
+    expect(invalid.headers.get(headerKey)).toBeUndefined();
+
+    const readRes = captureRes();
+    await harness.router({ req: req("GET"), res: readRes.res, pathname: "/api/v1/settings/global" });
+    expect(harness.writes.at(-1)?.status).toBe(200);
+    expect(readRes.headers.get(headerKey)).toBeUndefined();
+
+    // Unauthorized write (401) -> no header.
+    const unauthorizedHarness = createRouterHarness({ authorized: false, body: { avatarFuzz: 0.8 } });
+    const unauthorizedRes = captureRes();
+    await unauthorizedHarness.router({ req: jsonReq("PUT"), res: unauthorizedRes.res, pathname: "/api/v1/settings/global" });
+    expect(unauthorizedHarness.writes.at(-1)?.status).toBe(401);
+    expect(unauthorizedRes.headers.get(headerKey)).toBeUndefined();
   });
 });
 

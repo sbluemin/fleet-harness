@@ -2,7 +2,7 @@ import type http from "node:http";
 import path from "node:path";
 
 import { createDurableJsonStore, type DurableJsonStore } from "@fleet-console/infra";
-import { applyAvatarWrite, AVATARS_API_PATH, sanitizeAvatarBook, sanitizeAvatarWrite, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { applyAvatarWrite, AVATARS_API_PATH, commodoreIdOfAvatarKey, COMPANION_APPEARANCE_INVALIDATED_HEADER, sanitizeAvatarBook, sanitizeAvatarWrite, type MongleLook } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 
 /**
@@ -82,14 +82,27 @@ export function createAvatarRouter(deps: {
     if (write.mode === "set" && deps.canWrite && !deps.canWrite(write.key)) { deps.writeJson(res, 404, { error: "avatar_owner_unavailable" }); return true; }
     const admitted = write.mode === "claim" && deps.canWrite ? { ...write, entries: write.entries.filter((entry) => deps.canWrite!(entry.key)) } : write;
     // 저장소가 실제로 바꾼 것만 알린다 — 값이 같아 쓰지 않은 요청은 알리지 않는다.
-    const applied: { wrote?: boolean; before?: MongleLook } = {};
+    const applied: { wrote?: boolean; commodoreChanged?: boolean; before?: MongleLook } = {};
     const saved = deps.store.update((current) => {
+      applied.wrote = false;
+      applied.commodoreChanged = false;
+      applied.before = undefined;
       const avatars = applyAvatarWrite(current.avatars, admitted);
       if (!avatars) return undefined;
       applied.wrote = true;
-      if (admitted.mode === "set") applied.before = current.avatars[admitted.key];
+      if (admitted.mode === "set") {
+        applied.before = current.avatars[admitted.key];
+        applied.commodoreChanged = commodoreIdOfAvatarKey(admitted.key) !== null;
+      } else {
+        applied.commodoreChanged = admitted.entries.some(
+          (entry) => commodoreIdOfAvatarKey(entry.key) !== null && !current.avatars[entry.key] && avatars[entry.key] !== undefined,
+        );
+      }
       return { version: 1, avatars };
     });
+    if (applied.wrote && applied.commodoreChanged && typeof res.setHeader === "function") {
+      res.setHeader(COMPANION_APPEARANCE_INVALIDATED_HEADER, "avatars");
+    }
     deps.writeJson(res, 200, { avatars: saved.avatars });
     if (applied.wrote && admitted.mode === "set") {
       const after = saved.avatars[admitted.key];

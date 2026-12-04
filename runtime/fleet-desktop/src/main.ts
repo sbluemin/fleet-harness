@@ -949,6 +949,9 @@ async function boot(): Promise<void> {
           void ownScreenHomeRepublisher?.onHomeEventStreamOpened(event.origin);
         }
       },
+      onHomeCompanionAppearanceInvalidated: (kind) => {
+        companionControllerRef?.invalidateAppearance(kind);
+      },
       log: (message) => logger.info(message),
     });
     const ownScreenRemoteShellPublisher = createRemoteShellPublisher({

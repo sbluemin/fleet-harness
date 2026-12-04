@@ -371,4 +371,188 @@ describe("world and companion shared commodore projection", () => {
 
     source.dispose();
   });
+
+  it("re-reads only the invalidated appearance source and discards older out-of-order responses", async () => {
+    const summary = makeSummary({
+      commodoreId: "cmd-race",
+      alias: "Bori",
+      run: { phase: "idle", totals: { ...EMPTY_RUN_TOTALS, session: 1 } },
+    });
+
+    interface DeferredResponse {
+      readonly resolve: (res: Response) => void;
+    }
+
+    const requestCounts = {
+      list: 0,
+      state: 0,
+      avatars: 0,
+      settings: 0,
+    };
+    const pendingSettings: DeferredResponse[] = [];
+    const pendingAvatars: DeferredResponse[] = [];
+    let holdNextSettings = false;
+    let holdNextAvatars = false;
+    let currentFuzz = 1.05;
+    let currentBase = 1;
+
+    const jsonResponse = (data: unknown): Response =>
+      new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    const transport: CompanionHostTransport = {
+      request: vi.fn(async (connectionId: string, contractPath: string): Promise<Response> => {
+        if (connectionId !== "home-1") return new Response("unknown", { status: 404 });
+        if (contractPath === COMMODORE_ROUTES.list) {
+          requestCounts.list += 1;
+          return jsonResponse({ commodores: [summary], order: [summary.commodoreId] });
+        }
+        if (contractPath === "/api/v1/commodore/state") {
+          requestCounts.state += 1;
+          return jsonResponse({ commodoreId: summary.commodoreId, asks: { open: 0, objectives: {} } });
+        }
+        if (contractPath === AVATARS_API_PATH) {
+          requestCounts.avatars += 1;
+          if (holdNextAvatars) {
+            return new Promise<Response>((resolve) => {
+              pendingAvatars.push({ resolve });
+            });
+          }
+          return jsonResponse({
+            avatars: { [commodoreAvatarKey("cmd-race")]: { base: currentBase, tone: null, origin: 1 } },
+          });
+        }
+        if (contractPath === "/api/v1/settings/global") {
+          requestCounts.settings += 1;
+          if (holdNextSettings) {
+            return new Promise<Response>((resolve) => {
+              pendingSettings.push({ resolve });
+            });
+          }
+          return jsonResponse({ avatarFuzz: currentFuzz });
+        }
+        if (contractPath === "/api/v1/objectives/events") {
+          const stream = new ReadableStream<Uint8Array>({ start() {} });
+          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+        }
+        return new Response("not found", { status: 404 });
+      }) as CompanionHostTransport["request"],
+    };
+
+    const fuzzEvents: number[] = [];
+    const source = createCompanionCommodoreSource({
+      homeConnectionId: "home-1",
+      transport,
+      locale: "ko",
+      onAvatarFuzzChanged(fuzz) {
+        fuzzEvents.push(fuzz);
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(source.getActors()).toHaveLength(1);
+      expect(source.getActors()[0]?.baseId).toBe(1);
+      expect(requestCounts.settings).toBe(1);
+      expect(requestCounts.avatars).toBe(1);
+    });
+
+    const baselineList = requestCounts.list;
+    const baselineState = requestCounts.state;
+
+    // 1. Narrow avatarFuzz invalidation re-reads ONLY /api/v1/settings/global and guards out-of-order responses.
+    holdNextSettings = true;
+    source.invalidateAppearance("avatarFuzz"); // older slow request #1
+    source.invalidateAppearance("avatarFuzz"); // newer fast request #2
+    expect(pendingSettings).toHaveLength(2);
+    expect(requestCounts.avatars).toBe(1);
+    expect(requestCounts.list).toBe(baselineList);
+    expect(requestCounts.state).toBe(baselineState);
+
+    // Resolve newer request #2 first (0.45), then older request #1 later (0.95): 0.45 must win.
+    pendingSettings[1]!.resolve(jsonResponse({ avatarFuzz: 0.45 }));
+    await vi.waitFor(() => {
+      expect(source.getAvatarFuzz()).toBe(0.45);
+    });
+    pendingSettings[0]!.resolve(jsonResponse({ avatarFuzz: 0.95 }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(source.getAvatarFuzz()).toBe(0.45);
+    expect(fuzzEvents).toEqual([0.45]);
+
+    // 2. Narrow avatars invalidation re-reads ONLY /api/v1/avatars and guards out-of-order responses.
+    holdNextAvatars = true;
+    const settingsBeforeAvatarInvalidation = requestCounts.settings;
+    source.invalidateAppearance("avatars"); // older slow request #1
+    source.invalidateAppearance("avatars"); // newer fast request #2
+    expect(pendingAvatars).toHaveLength(2);
+    expect(requestCounts.settings).toBe(settingsBeforeAvatarInvalidation);
+    expect(requestCounts.list).toBe(baselineList);
+    expect(requestCounts.state).toBe(baselineState);
+
+    // Resolve newer request #2 first (base 17 / bori), then older request #1 later (base 3 / mochi): base 17 must win.
+    pendingAvatars[1]!.resolve(
+      jsonResponse({
+        avatars: { [commodoreAvatarKey("cmd-race")]: { base: 17, tone: null, origin: 1 } },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(source.getActors()[0]?.baseId).toBe(17);
+      expect(source.getActors()[0]?.quaker).toBe("bori");
+    });
+    pendingAvatars[0]!.resolve(
+      jsonResponse({
+        avatars: { [commodoreAvatarKey("cmd-race")]: { base: 3, tone: "amber", origin: 1 } },
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(source.getActors()[0]?.baseId).toBe(17);
+    expect(source.getActors()[0]?.quaker).toBe("bori");
+
+    // 3. Hidden overlay invalidation invalidates in-flight GET seqs, issues zero immediate fetches,
+    // prevents late stale GETs from restoring LoadedAt/state, and refreshes cleanly on setVisible(true).
+    holdNextSettings = true;
+    holdNextAvatars = true;
+    pendingSettings.length = 0;
+    pendingAvatars.length = 0;
+    source.invalidateAppearance("avatarFuzz");
+    source.invalidateAppearance("avatars");
+    expect(pendingSettings).toHaveLength(1);
+    expect(pendingAvatars).toHaveLength(1);
+
+    source.setVisible(false);
+    const settingsBeforeHidden = requestCounts.settings;
+    const avatarsBeforeHidden = requestCounts.avatars;
+    source.invalidateAppearance("avatarFuzz");
+    source.invalidateAppearance("avatars");
+    expect(requestCounts.settings).toBe(settingsBeforeHidden);
+    expect(requestCounts.avatars).toBe(avatarsBeforeHidden);
+
+    // Late resolution of the pre-hide in-flight GETs must be discarded (cannot overwrite state or LoadedAt).
+    pendingSettings[0]!.resolve(jsonResponse({ avatarFuzz: 0.95 }));
+    pendingAvatars[0]!.resolve(
+      jsonResponse({
+        avatars: { [commodoreAvatarKey("cmd-race")]: { base: 3, tone: "amber", origin: 1 } },
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(source.getAvatarFuzz()).toBe(0.45);
+    expect(source.getActors()[0]?.baseId).toBe(17);
+
+    holdNextSettings = false;
+    holdNextAvatars = false;
+    currentFuzz = 0.25;
+    currentBase = 16;
+    source.setVisible(true);
+    await vi.waitFor(() => {
+      expect(source.getAvatarFuzz()).toBe(0.25);
+      expect(source.getActors()[0]?.baseId).toBe(16);
+      expect(source.getActors()[0]?.quaker).toBe("tori");
+    });
+
+    source.dispose();
+  });
 });

@@ -13,6 +13,7 @@ import {
   sanitizeAvatarBook,
   sanitizeAvatarFuzz,
   type AvatarBook,
+  type CompanionAppearanceInvalidationKind,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import {
@@ -62,6 +63,8 @@ export interface CompanionCommodoreSource {
   setLocale(locale: string): void;
   setVisible(visible: boolean): void;
   setCommodoreGifts(gifts: WorldCommodoreGifts | null | undefined): void;
+  /** 홈 연결에서 해당 외형 원천(`avatarFuzz` 또는 `avatars`)이 성공 저장됐을 때 그 원천만 다시 읽는다. */
+  invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
   refreshNow(): Promise<void>;
   dispose(): void;
 }
@@ -147,8 +150,10 @@ export function createCompanionCommodoreSource(
   let commodores: ConsoleCommodoreSummary[] = [];
   let avatarBook: AvatarBook | null = null;
   let avatarLoadedAt = 0;
+  let avatarFetchSeq = 0;
   let avatarFuzz: number = DEFAULT_AVATAR_FUZZ;
   let settingsLoadedAt = 0;
+  let settingsFetchSeq = 0;
   let commodoreGifts: WorldCommodoreGifts = sanitizeWorldCommodoreGifts(options.commodoreGifts);
   const openAsksByCommodoreId = new Map<string, number>();
   const asksSseVersionByCommodoreId = new Map<string, number>();
@@ -197,15 +202,16 @@ export function createCompanionCommodoreSource(
   };
 
   const fetchAvatars = async (connId: string, gen: number): Promise<void> => {
+    const seq = ++avatarFetchSeq;
     try {
       const response = await transport.request(connId, AVATARS_API_PATH, {
         method: "GET",
         headers: { Accept: "application/json" },
       });
-      if (disposed || gen !== generation || connId !== connectionId) return;
+      if (disposed || gen !== generation || connId !== connectionId || seq !== avatarFetchSeq) return;
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
       const payload = (await response.json()) as { readonly avatars?: unknown };
-      if (disposed || gen !== generation || connId !== connectionId) return;
+      if (disposed || gen !== generation || connId !== connectionId || seq !== avatarFetchSeq) return;
       avatarBook = sanitizeAvatarBook(payload?.avatars);
       avatarLoadedAt = Date.now();
       emitActors();
@@ -215,15 +221,16 @@ export function createCompanionCommodoreSource(
   };
 
   const fetchGlobalSettings = async (connId: string, gen: number): Promise<void> => {
+    const seq = ++settingsFetchSeq;
     try {
       const response = await transport.request(connId, GLOBAL_SETTINGS_API_PATH, {
         method: "GET",
         headers: { Accept: "application/json" },
       });
-      if (disposed || gen !== generation || connId !== connectionId) return;
+      if (disposed || gen !== generation || connId !== connectionId || seq !== settingsFetchSeq) return;
       if (!response.ok || response.headers.get(RELAY_ERROR_HEADER)) return;
       const payload = (await response.json()) as { readonly avatarFuzz?: unknown };
-      if (disposed || gen !== generation || connId !== connectionId) return;
+      if (disposed || gen !== generation || connId !== connectionId || seq !== settingsFetchSeq) return;
       settingsLoadedAt = Date.now();
       emitAvatarFuzz(sanitizeAvatarFuzz(payload?.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ);
     } catch {
@@ -485,7 +492,9 @@ export function createCompanionCommodoreSource(
     commodores = [];
     avatarBook = null;
     avatarLoadedAt = 0;
+    avatarFetchSeq += 1;
     settingsLoadedAt = 0;
+    settingsFetchSeq += 1;
     openAsksByCommodoreId.clear();
     asksSseVersionByCommodoreId.clear();
 
@@ -558,6 +567,26 @@ export function createCompanionCommodoreSource(
       if (commodores.length > 0) emitActors();
     },
 
+    invalidateAppearance(kind) {
+      if (disposed || !connectionId) return;
+      if (!visible) {
+        if (kind === "avatarFuzz") {
+          settingsFetchSeq += 1;
+          settingsLoadedAt = 0;
+        } else if (kind === "avatars") {
+          avatarFetchSeq += 1;
+          avatarLoadedAt = 0;
+        }
+        return;
+      }
+      const gen = generation;
+      if (kind === "avatarFuzz") {
+        void fetchGlobalSettings(connectionId, gen);
+      } else if (kind === "avatars") {
+        void fetchAvatars(connectionId, gen);
+      }
+    },
+
     async refreshNow() {
       if (disposed || !connectionId) return;
       const gen = generation;
@@ -572,6 +601,8 @@ export function createCompanionCommodoreSource(
       if (disposed) return;
       disposed = true;
       generation += 1;
+      avatarFetchSeq += 1;
+      settingsFetchSeq += 1;
       stopSse();
       commodores = [];
       avatarBook = null;

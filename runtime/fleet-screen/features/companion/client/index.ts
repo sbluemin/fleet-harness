@@ -1,4 +1,8 @@
 export type {
+  CompanionAppearanceInvalidationKind,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
+
+export type {
   WorldAdmiralHat,
   WorldCommodoreGifts,
 } from "../../the-world/shared/world-actor-identity.js";

@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createAvatarRouter, createAvatarStore } from "../features/workspace/host/avatars.js";
 
 /**
@@ -18,22 +19,30 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function harness(options: { readonly authorized?: boolean } = {}) {
+function harness(options: { readonly authorized?: boolean; readonly canWrite?: (key: string) => boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-avatars-"));
   dirs.push(dir);
   const store = createAvatarStore(dir);
   let body: unknown = null;
-  const writes: { status: number; body: unknown }[] = [];
+  const writes: { status: number; body: unknown; headers: ReadonlyMap<string, string> }[] = [];
+  let currentHeaders = new Map<string, string>();
   const router = createAvatarRouter({
     store,
+    ...(options.canWrite ? { canWrite: options.canWrite } : {}),
     isAuthorized: () => options.authorized !== false,
     readJsonBody: async <T,>() => body as T,
-    writeJson: (_res, status, payload) => { writes.push({ status, body: payload }); },
+    writeJson: (_res, status, payload) => { writes.push({ status, body: payload, headers: currentHeaders }); },
   });
   const call = async (method: "GET" | "PUT", next?: unknown) => {
     body = next ?? null;
+    currentHeaders = new Map<string, string>();
     const req = { method, headers: { "content-type": "application/json" } } as unknown as http.IncomingMessage;
-    await router({ req, res: {} as http.ServerResponse, pathname: "/api/v1/avatars" });
+    const res = {
+      setHeader(name: string, value: string) {
+        currentHeaders.set(name.toLowerCase(), value);
+      },
+    } as unknown as http.ServerResponse;
+    await router({ req, res, pathname: "/api/v1/avatars" });
     return writes.at(-1)!;
   };
   return { dir, store, call };
@@ -79,5 +88,97 @@ describe("avatar store", () => {
     const readonly = harness({ authorized: false });
     expect((await readonly.call("PUT", { mode: "claim", entries: [{ key: "objective:o1", base: 1 }] })).status).toBe(401);
     expect((await readonly.call("GET")).body).toEqual({ avatars: {} });
+  });
+
+  it("marks companion appearance invalidation header ONLY when a commodore avatar actually changes", async () => {
+    const headerKey = COMPANION_APPEARANCE_INVALIDATED_HEADER.toLowerCase();
+    const { call } = harness({
+      canWrite: (key) => key !== "theater:commodore:blocked",
+    });
+
+    // Filtered claim that writes nothing still returns 200, MUST NOT emit header.
+    const filteredClaim = await call("PUT", {
+      mode: "claim",
+      entries: [{ key: "theater:commodore:blocked", base: 2 }],
+    });
+    expect(filteredClaim.status).toBe(200);
+    expect(filteredClaim.headers.get(headerKey)).toBeUndefined();
+
+    // New writable commodore claim writes to store -> emits "avatars".
+    const newClaim = await call("PUT", {
+      mode: "claim",
+      entries: [{ key: "theater:commodore:c1", base: 4 }],
+    });
+    expect(newClaim.status).toBe(200);
+    expect(newClaim.headers.get(headerKey)).toBe("avatars");
+
+    // Duplicate commodore claim (even alongside a new objective claim that DOES write) -> MUST NOT emit header.
+    const dupClaim = await call("PUT", {
+      mode: "claim",
+      entries: [
+        { key: "theater:commodore:c1", base: 9 },
+        { key: "objective:o1", base: 5 },
+      ],
+    });
+    expect(dupClaim.status).toBe(200);
+    expect(dupClaim.headers.get(headerKey)).toBeUndefined();
+
+    // Same-value set on commodore -> no-op write, MUST NOT emit header.
+    const sameSet = await call("PUT", {
+      mode: "set",
+      key: "theater:commodore:c1",
+      base: 4,
+      tone: null,
+    });
+    expect(sameSet.status).toBe(200);
+    expect(sameSet.headers.get(headerKey)).toBeUndefined();
+
+    // Actual set change on commodore -> emits "avatars".
+    const changedSet = await call("PUT", {
+      mode: "set",
+      key: "theater:commodore:c1",
+      base: 17,
+      tone: null,
+    });
+    expect(changedSet.status).toBe(200);
+    expect(changedSet.headers.get(headerKey)).toBe("avatars");
+
+    // Non-commodore set -> MUST NOT emit header.
+    const nonCommodoreSet = await call("PUT", {
+      mode: "set",
+      key: "objective:o1",
+      base: 8,
+      tone: "teal",
+    });
+    expect(nonCommodoreSet.status).toBe(200);
+    expect(nonCommodoreSet.headers.get(headerKey)).toBeUndefined();
+
+    // Failed writes (404 owner unavailable, 400 malformed, 401 unauthorized) & GET -> MUST NOT emit header.
+    const blockedSet = await call("PUT", {
+      mode: "set",
+      key: "theater:commodore:blocked",
+      base: 3,
+      tone: null,
+    });
+    expect(blockedSet.status).toBe(404);
+    expect(blockedSet.headers.get(headerKey)).toBeUndefined();
+
+    const invalidSet = await call("PUT", { mode: "set", key: "theater:commodore:c1", base: 99, tone: null });
+    expect(invalidSet.status).toBe(400);
+    expect(invalidSet.headers.get(headerKey)).toBeUndefined();
+
+    const readRes = await call("GET");
+    expect(readRes.status).toBe(200);
+    expect(readRes.headers.get(headerKey)).toBeUndefined();
+
+    const readonly = harness({ authorized: false });
+    const unauth = await readonly.call("PUT", {
+      mode: "set",
+      key: "theater:commodore:c1",
+      base: 2,
+      tone: null,
+    });
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get(headerKey)).toBeUndefined();
   });
 });

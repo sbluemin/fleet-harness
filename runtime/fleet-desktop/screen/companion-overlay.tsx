@@ -1,7 +1,9 @@
 import "./companion-overlay.css";
 
 import {
+  isCompanionAppearanceInvalidationKind,
   sanitizeWorldCommodoreGifts,
+  type CompanionAppearanceInvalidationKind,
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
@@ -64,6 +66,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionThemeChanged?: ((listener: (payload: { readonly theme: "dark" | "light" } | "dark" | "light") => void) => () => void) | undefined;
     readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
     readonly companionCommodoreGiftsChanged?: ((listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void) => () => void) | undefined;
+    readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
   };
 }
 
@@ -263,6 +266,15 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionCommodoreGiftsChanged((payload) => {
         const nextGifts = sanitizeWorldCommodoreGifts(isRecord(payload) ? payload.commodoreGifts : undefined);
         mount.update({ commodoreGifts: nextGifts });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionAppearanceInvalidated === "function") {
+    cleanups.push(
+      bridge.on.companionAppearanceInvalidated((payload) => {
+        if (!isRecord(payload) || !isCompanionAppearanceInvalidationKind(payload.kind)) return;
+        mount.invalidateAppearance(payload.kind);
       }),
     );
   }

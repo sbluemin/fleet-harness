@@ -4,6 +4,7 @@ import {
   areWorldCommodoreGiftsEqual,
   sanitizeWorldCommodoreGifts,
   type CompanionAnchor,
+  type CompanionAppearanceInvalidationKind,
   type CompanionChatBootstrapData,
   type CompanionChatTarget,
   type CompanionOpenMainWindowInput,
@@ -124,6 +125,8 @@ export interface CompanionController {
   setTheme(theme: "dark" | "light"): void;
   setLocale(locale: string): void;
   setCommodoreGifts(gifts: WorldCommodoreGifts): void;
+  /** 열린 컴패니언 오버레이가 해당 홈 원천(`avatarFuzz` 또는 `avatars`)만 다시 읽도록 무효화 신호를 보낸다. */
+  invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void;
   /** 기동 시 저장된 `enabled === true`면 오버레이를 띄운다. 기본 꺼짐이면 아무 창도 만들지 않는다. */
   reconcile(): void;
   /** 명시적 종료·업데이트 재시작 직전에 호출한다. 모든 컴패니언 창을 close guard 없이 즉시 파기한다. */
@@ -659,6 +662,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       if (areWorldCommodoreGiftsEqual(commodoreGifts, sanitized)) return;
       commodoreGifts = sanitized;
       deps.getBridge()?.emit("companion.commodoreGiftsChanged", { commodoreGifts: { ...commodoreGifts } });
+    },
+
+    invalidateAppearance(kind: CompanionAppearanceInvalidationKind): void {
+      if (disposed || quitting || !enabled) return;
+      if (!overlayVisible || !overlayWindow || overlayWindow.isDestroyed()) return;
+      deps.getBridge()?.emit("companion.appearanceInvalidated", { kind });
     },
 
     reconcile(): void {

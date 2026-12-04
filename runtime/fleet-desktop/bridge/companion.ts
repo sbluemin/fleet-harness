@@ -10,10 +10,12 @@
 
 import {
   areWorldCommodoreGiftsEqual,
+  isCompanionAppearanceInvalidationKind,
   isWorldAdmiralHat,
   parseWorldCommodoreGiftsJson,
   sanitizeWorldCommodoreGifts,
   WORLD_COMMODORE_GIFTS_STORAGE_KEY,
+  type CompanionAppearanceInvalidationKind,
   type WorldAdmiralHat,
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -22,10 +24,12 @@ import type { BridgeActionSpec, BridgeEventSpec } from "./shell.js";
 
 export {
   areWorldCommodoreGiftsEqual,
+  isCompanionAppearanceInvalidationKind,
   isWorldAdmiralHat,
   parseWorldCommodoreGiftsJson,
   sanitizeWorldCommodoreGifts,
   WORLD_COMMODORE_GIFTS_STORAGE_KEY,
+  type CompanionAppearanceInvalidationKind,
   type WorldAdmiralHat,
   type WorldCommodoreGifts,
 };
@@ -289,6 +293,15 @@ export const COMPANION_BRIDGE_EVENTS = {
     "companionCommodoreGiftsChanged",
     { readonly commodoreGifts: WorldCommodoreGifts }
   >,
+  "companion.appearanceInvalidated": {
+    topic: "companion.appearanceInvalidated",
+    subscribeMethod: "companionAppearanceInvalidated",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.appearanceInvalidated",
+    "companionAppearanceInvalidated",
+    { readonly kind: CompanionAppearanceInvalidationKind }
+  >,
 } as const;
 
 /** 오버레이 문서(`companion-overlay.html`)의 `window.fleetDesktop` 축소 표면. */
@@ -308,6 +321,7 @@ export interface CompanionOverlayPreloadApi {
     companionThemeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): () => void;
     companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
     companionCommodoreGiftsChanged(listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void): () => void;
+    companionAppearanceInvalidated(listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void): () => void;
   };
 }
 

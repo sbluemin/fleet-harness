@@ -732,6 +732,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     ]);
     expect("setEnabled" in overlayApi.companion!).toBe(false);
     expect(Object.keys(overlayApi.on!).sort()).toEqual([
+      "companionAppearanceInvalidated",
       "companionChatTargetChanged",
       "companionCommodoreGiftsChanged",
       "companionDisplayChanged",
@@ -805,12 +806,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.closeChat.name, {}))
       .resolves.toEqual({ ok: true });
 
-    // Event audience isolation: displayChanged & commodoreGiftsChanged reach ONLY companion-overlay; main topics never reach companion docs.
+    // Event audience isolation: displayChanged, commodoreGiftsChanged & appearanceInvalidated reach ONLY companion-overlay; main topics never reach companion docs.
     bridge.emit("companion.displayChanged", { workArea: overlayBootstrap.workArea });
     bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
+    bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
     expect(overlayDoc.sent.map((m) => m.envelope.topic)).toEqual([
       "companion.displayChanged",
       "companion.commodoreGiftsChanged",
+      "companion.appearanceInvalidated",
     ]);
     expect(chatDoc.sent).toHaveLength(0);
     expect(mainDoc.sent).toHaveLength(0);
@@ -820,11 +823,13 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     expect(overlayDoc.sent.map((m) => m.envelope.topic)).toEqual([
       "companion.displayChanged",
       "companion.commodoreGiftsChanged",
+      "companion.appearanceInvalidated",
     ]);
     expect(chatDoc.sent).toHaveLength(0);
 
     expect(DESKTOP_BRIDGE_EVENTS["companion.stateChanged"].audience).toEqual(["main", "companion-overlay", "companion-chat"]);
     expect(DESKTOP_BRIDGE_EVENTS["companion.commodoreGiftsChanged"].audience).toEqual(["companion-overlay"]);
+    expect(DESKTOP_BRIDGE_EVENTS["companion.appearanceInvalidated"].audience).toEqual(["companion-overlay"]);
     bridge.dispose();
   });
 
@@ -957,6 +962,20 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       ],
     });
     expect(overlay.webContents.sent.slice(beforeCount)).toHaveLength(1);
+
+    // Narrow appearance invalidation reaches ONLY the open overlay and is suppressed once disabled/closed.
+    const beforeInvalidate = overlay.webContents.sent.length;
+    controller.invalidateAppearance("avatarFuzz");
+    controller.invalidateAppearance("avatars");
+    expect(overlay.webContents.sent.slice(beforeInvalidate).map((m) => m.envelope)).toEqual([
+      { topic: "companion.appearanceInvalidated", payload: { kind: "avatarFuzz" } },
+      { topic: "companion.appearanceInvalidated", payload: { kind: "avatars" } },
+    ]);
+
+    controller.setEnabled(false);
+    const afterDisable = overlay.webContents.sent.length;
+    controller.invalidateAppearance("avatarFuzz");
+    expect(overlay.webContents.sent.length).toBe(afterDisable);
 
     controller.dispose();
     bridge.dispose();

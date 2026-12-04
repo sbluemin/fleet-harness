@@ -5,6 +5,12 @@ import { Readable, type Duplex } from "node:stream";
 import tls from "node:tls";
 
 import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
+import {
+  AVATARS_API_PATH,
+  COMPANION_APPEARANCE_INVALIDATED_HEADER,
+  isCompanionAppearanceInvalidationKind,
+  type CompanionAppearanceInvalidationKind,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { normalizeFingerprint } from "@fleet-console/protocol/remote";
 
 import { validateRelayContractPath, type DesktopRelayHandler, type ParsedRelayPath } from "./app-scheme.js";
@@ -92,6 +98,11 @@ export interface ConnectionRelayDeps {
    * 셸이 시키지 않은 집 Console 재기동 뒤 `publishShellHome` 재게시의 2차 신호로 사용한다.
    */
   readonly onHomeRelayEvent?: (event: HomeRelayLifecycleEvent) => void;
+  /**
+   * 집 서버(`home`)에서 컴패니언이 소비하는 솜결(`avatarFuzz`) 또는 사령관 아바타 쓰기가 2xx로 성공했을 때만 알린다.
+   * 수정된 값이나 전체 설정은 싣지 않고, 열린 오버레이가 해당 원천만 다시 읽게 하는 좁은 무효화 신호다.
+   */
+  readonly onHomeCompanionAppearanceInvalidated?: (kind: CompanionAppearanceInvalidationKind) => void;
   readonly requestTimeoutMs?: number;
   readonly log?: (message: string) => void;
 }
@@ -118,6 +129,7 @@ const DEFAULT_RELAY_TIMEOUT_MS = 0; // SSE 및 장시간 스트림은 타임아�
  */
 export const RELAY_MAX_SOCKETS_PER_SERVER = 12;
 const MAX_401_INSPECT_BYTES = 64 * 1024;
+const GLOBAL_SETTINGS_API_PATH = "/api/v1/settings/global";
 const MAX_RELAY_ID_LENGTH = 128;
 const RELAY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
@@ -165,6 +177,7 @@ const STRIPPED_RESPONSE_HEADERS = new Set([
   "refresh",
   "link",
   RELAY_ERROR_HEADER.toLowerCase(),
+  COMPANION_APPEARANCE_INVALIDATED_HEADER.toLowerCase(),
 ]);
 
 /**
@@ -801,6 +814,27 @@ interface ActiveRelayEntry {
   abortUpstream: () => void;
 }
 
+export function readHomeCompanionAppearanceInvalidation(
+  contractPath: string,
+  method: string,
+  status: number,
+  headers: http.IncomingHttpHeaders,
+): CompanionAppearanceInvalidationKind | null {
+  if (method.toUpperCase() !== "PUT" || status < 200 || status >= 300) return null;
+  const expectedKind: CompanionAppearanceInvalidationKind | null =
+    contractPath === GLOBAL_SETTINGS_API_PATH
+      ? "avatarFuzz"
+      : contractPath === AVATARS_API_PATH
+        ? "avatars"
+        : null;
+  if (expectedKind === null) return null;
+  const raw = headers[COMPANION_APPEARANCE_INVALIDATED_HEADER.toLowerCase()];
+  const marker = Array.isArray(raw) ? (raw.length === 1 ? raw[0] : null) : raw;
+  if (typeof marker !== "string") return null;
+  const trimmed = marker.trim();
+  return isCompanionAppearanceInvalidationKind(trimmed) && trimmed === expectedKind ? expectedKind : null;
+}
+
 export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRelay {
   const { registry } = deps;
   const rawUserAgent = typeof deps.userAgent === "string" && deps.userAgent.trim().length > 0 && !/[\r\n]/u.test(deps.userAgent)
@@ -1096,6 +1130,18 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         upstream.abort();
         cleanupTracking();
         return createRelayErrorResponse("unreachable");
+      }
+
+      if (connection.id === HOME_CONNECTION_ID && !disposed) {
+        const invalidatedKind = readHomeCompanionAppearanceInvalidation(
+          validated.contractPath,
+          method,
+          upstream.status,
+          upstream.headers,
+        );
+        if (invalidatedKind !== null) {
+          deps.onHomeCompanionAppearanceInvalidated?.(invalidatedKind);
+        }
       }
 
       // 상류 Set-Cookie를 쿠키 세대 잠금 안에서 흡수하고 문서 응답에서는 제거한다.

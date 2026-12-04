@@ -266,7 +266,8 @@ type NonMainEventTopic =
   | "companion.chatTargetChanged"
   | "companion.themeChanged"
   | "companion.localeChanged"
-  | "companion.commodoreGiftsChanged";
+  | "companion.commodoreGiftsChanged"
+  | "companion.appearanceInvalidated";
 
 type MainDomainClientMethods<TCatalog extends BridgeActionCatalog> = {
   readonly [M in keyof TCatalog as TCatalog[M]["name"] extends NonMainActionName ? never : M]:
