@@ -438,7 +438,7 @@ function UnifiedSection({ sectionId, name, collapsed, count, dropTarget, unified
   </li>;
 }
 
-/** 통합 배치의 사령관 행 — 집 행에는 칩이 없고, 다른 머신 행에는 이름 바로 오른쪽에 머신 칩이 선다. */
+/** 통합 배치의 사령관 행 — 집 행을 포함한 모든 행의 이름 바로 오른쪽에 머신 칩이 선다. 칩은 행 전환과 따로 머신 관리를 연다. */
 function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenStore, screenActive, compact, standingHome, unified, owningCommodoreId, onOpenHomeCommodore, standingMenu, dragging, dragOffsetY, dropBefore, dropAfter, onCancelPendingDrag, onPointerDragStart }: {
   readonly rowKey: string;
   readonly row: UnifiedSidebarRow;
@@ -476,8 +476,31 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
   const [menu, setMenu] = useState<DOMRect | null>(null);
   const [menuFocusFirst, setMenuFocusFirst] = useState(false);
   const [chipCard, setChipCard] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement } | null>(null);
-  /** 카드를 연 칩을 함께 남긴다 — Escape로 닫을 때 그 칩으로 초점을 돌려준다. */
-  const openChipCard = (anchor: DOMRect, opener: HTMLElement) => setChipCard({ anchor, opener });
+  const slots = useOptionalScreenSlots();
+  const screenManaged = useManagedServer(screenStore);
+  const openDetails = slots?.shell.managed?.openDetails ?? null;
+  // 칩은 행 전환 없이 그 머신의 관리 팝업을 바로 연다. 이 런타임이 관리하는 콘솔(집·WSL)은 런타임의 상세 대화상자,
+  // 그 밖은 머신 카드(이름·상태·허용 동작)다. 옛 셸은 관리 가능한 콘솔이면 셸의 관리 창, 아니면 같은 머신 카드다.
+  const chipOpensDetails = isScreenMode ? screenManaged.isManaged && openDetails !== null : entry !== null && consoleSectionManageable(entry);
+  const chipAvailable = !isScreenMode || screenStore !== null;
+  /** 카드를 연 칩을 함께 남긴다 — Escape로 닫을 때 그 칩으로 초점을 돌려준다. 상세 대화상자는 닫힐 때 직전 초점(칩)으로 돌아간다. */
+  const openMachine = (opener: HTMLElement) => {
+    onCancelPendingDrag();
+    setMenu(null);
+    if (isScreenMode && screenStore && screenManaged.isManaged && openDetails) {
+      opener.focus({ preventScroll: true });
+      openDetails(screenStore.id);
+      return;
+    }
+    if (!isScreenMode && entry && consoleSectionManageable(entry)) {
+      consoles.command({ manage: entry.id });
+      return;
+    }
+    setChipCard({ anchor: opener.getBoundingClientRect(), opener });
+  };
+  const machineChip = !compact && chipAvailable
+    ? <UnifiedMachineChip row={row} managed={screenManaged.isManaged} opensDialog={chipOpensDetails} expanded={chipCard !== null} onOpen={openMachine} />
+    : null;
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const longPress = useLongPress<HTMLDivElement>((element) => openMenu(element.getBoundingClientRect(), returnFocusRef.current));
   const openMenu = (anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst = false) => {
@@ -530,7 +553,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
   const moreCommanders = row.moreCommanders ?? 0;
   const dim = row.status === "unreachable";
   const renderMachineCard = () => {
-    if (!chipCard || row.home) return null;
+    if (!chipCard) return null;
     if (isScreenMode && screenStore) {
       return <ScreenMachineCard anchor={chipCard.anchor} opener={chipCard.opener} store={screenStore} isActive={standingHere} isHome={row.home} onClose={() => setChipCard(null)} />;
     }
@@ -539,7 +562,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
 
   if (standingRow && standingMenu) return <li className={`side-bar-theater-section${current ? " side-bar-theater-section--active" : ""}${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}`}
     data-theater-id={rowKey} data-commodore-id={row.commodoreId} data-server-id={isScreenMode ? row.entryId : undefined}>
-    {standingMenu.renderHeader(row, { accessory: !row.home && !compact ? <UnifiedMachineChip row={row} store={screenStore} expanded={chipCard !== null} onOpenCard={openChipCard} /> : null, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
+    {standingMenu.renderHeader(row, { accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: menu !== null,
       onMenu: (anchor, opener, _atCursor, focusFirst) => openMenu(anchor, opener, focusFirst),
       onPointerDragStart: (event) => onPointerDragStart(event, rowKey) })}
     {!compact ? standingMenu.renderCommanders(row) : null}
@@ -552,7 +575,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
     className={`side-bar-theater-section${dropBefore ? " side-bar-theater-section--drop-before" : ""}${dropAfter ? " side-bar-theater-section--drop-after" : ""}${dim ? " is-unified-dim" : ""}`}
     data-theater-id={rowKey} data-commodore-id={row.commodoreId}>
     <RemoteSidebarRow row={row} console={entry.id} summary={remoteSummary} directory={remotePage} compact={compact}
-      frame={{ accessory: !row.home && !compact ? <UnifiedMachineChip row={row} store={screenStore} expanded={chipCard !== null} onOpenCard={openChipCard} /> : null, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: false, onMenu: onCancelPendingDrag, onPointerDragStart: (event) => onPointerDragStart(event, rowKey) }}
+      frame={{ accessory: machineChip, dragging, dropTarget: dropBefore, dragOffsetY, menuTarget: false, onMenu: onCancelPendingDrag, onPointerDragStart: (event) => onPointerDragStart(event, rowKey) }}
       onOpen={open} placement={(close) => <UnifiedPlacementMenu unified={unified} rowKey={rowKey} onClose={close} />} />
     {renderMachineCard()}
   </li>;
@@ -612,7 +635,7 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
       <span className="side-bar-theater-text">
         <span className="unified-row-line">
           <span className={row.run === "working" ? "side-bar-theater-name is-live" : "side-bar-theater-name"} onClick={(event) => open(null, event.currentTarget.closest<HTMLElement>(".side-bar-theater-header") ?? event.currentTarget)}>{row.name}</span>
-          {!row.home ? <UnifiedMachineChip row={row} store={screenStore} expanded={chipCard !== null} onOpenCard={openChipCard} /> : null}
+          {machineChip}
         </span>
         <span className="side-bar-theater-sub">{previewText}</span>
       </span>
@@ -637,30 +660,35 @@ function UnifiedCommodoreRow({ rowKey, row, consoles, list, remotePage, screenSt
   </li>;
 }
 
-/** 다른 머신 행의 이름 옆 칩. 평상시엔 원격 표식만 두고, 칩에 올리거나 초점이 오면 머신 이름이 펼쳐진다. 이름이 길면 이름이 먼저 줄고 칩은 남는다. */
-function UnifiedMachineChip({ row, store, expanded, onOpenCard }: {
-  readonly store: ServerStore | null;
+/**
+ * 모든 사령관 행(집 포함)의 이름 옆 머신 칩. 평상시엔 머신 톤의 화면 표식만 두고, 행에 올리거나 초점이 오면 머신 이름이 펼쳐진다.
+ * 누르면 행을 전환하지 않고 그 머신의 관리 팝업을 바로 연다. 이름이 길면 이름이 먼저 줄고 칩은 남는다.
+ */
+function UnifiedMachineChip({ row, managed, opensDialog, expanded, onOpen }: {
   readonly row: UnifiedSidebarRow;
+  readonly managed: boolean;
+  /** 런타임 상세 대화상자(또는 옛 셸의 관리 창)로 바로 가는가. 거짓이면 칩에 붙는 머신 카드 메뉴다. */
+  readonly opensDialog: boolean;
   readonly expanded: boolean;
-  readonly onOpenCard: (anchor: DOMRect, opener: HTMLElement) => void;
+  readonly onOpen: (opener: HTMLElement) => void;
 }) {
   const t = useT();
   const tone = unifiedMachineTone(row.consoleId);
-  const managed = useManagedServer(store);
-  const machine = managed.isManaged ? `${row.machineLabel} · WSL` : row.machineLabel;
-  const label = t("sidebar.unified.machineInfo", { machine });
+  const machine = managed && !row.home ? `${row.machineLabel} · WSL` : row.machineLabel;
+  const label = t("sidebar.unified.machineManage", { machine });
   return <button type="button" className="unified-machine-chip"
     style={{ "--mc": `var(--id-${tone})` } as CSSProperties}
     aria-label={label}
-    aria-haspopup="menu"
+    title={label}
+    aria-haspopup={opensDialog ? "dialog" : "menu"}
     // 카드가 열린 동안 칩을 펼친 채로 두어 어느 칩에서 나온 카드인지 보인다.
-    aria-expanded={expanded}
+    aria-expanded={opensDialog ? undefined : expanded}
     onPointerDown={(event) => event.stopPropagation()}
     onClick={(event) => {
       event.stopPropagation();
-      onOpenCard(event.currentTarget.getBoundingClientRect(), event.currentTarget);
+      onOpen(event.currentTarget);
     }}>
-    {/* 접힌 상태에서도 머신 톤과 「다른 머신」이라는 신호만 남기는 원격 화면 글리프. 접근 이름은 aria-label이 읽는다. */}
+    {/* 접힌 상태에서도 머신 톤과 「어느 머신」이라는 신호만 남기는 화면 글리프. 접근 이름은 aria-label이 읽는다. */}
     <svg className="unified-machine-chip-glyph" viewBox="0 0 12 12" aria-hidden="true">
       <rect x="1.2" y="1.8" width="9.6" height="6.4" rx="1.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <path d="M4 10.4h4M6 8.2v2.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />

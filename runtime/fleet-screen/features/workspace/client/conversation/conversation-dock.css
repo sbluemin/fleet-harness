@@ -157,6 +157,130 @@
   display: none;
 }
 
+/* 사령관 목록을 읽지 못했을 때만 선택기 바로 위에 서는 현재 머신 바 — 목록 스크롤 밖에 고정된다.
+   실패라는 상태만 경고 점(signal)이 말하고, 겨눔·초점은 중립 워시로 떠오르며 화살표가 살짝 밀린다. */
+.conversation-dock-failure {
+  padding: 6px 8px 4px;
+  animation: conversation-dock-failure-in var(--duration-base) var(--ease-spring);
+}
+@keyframes conversation-dock-failure-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.conversation-dock-failure-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--wash-hover);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, transform var(--duration-fast) var(--ease-spring);
+}
+.conversation-dock-failure-bar:hover {
+  background: var(--wash-selected);
+  transform: translateY(-1px);
+}
+.conversation-dock-failure-bar:focus-visible {
+  background: var(--wash-selected);
+}
+.conversation-dock-failure-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text-secondary);
+}
+.conversation-dock-failure-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.conversation-dock-failure-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--canvas-side);
+  border-radius: 50%;
+  background: var(--warn);
+}
+.conversation-dock-failure-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.conversation-dock-failure-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.conversation-dock-failure-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.25;
+}
+.conversation-dock-failure-kind {
+  flex: none;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+.conversation-dock-failure-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-2xs);
+  line-height: 1.25;
+  color: var(--text-secondary);
+}
+.conversation-dock-failure-next {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--text-tertiary);
+  transition: transform var(--duration-fast) var(--ease-spring), color var(--duration-fast) ease;
+}
+.conversation-dock-failure-bar:is(:hover, :focus-visible) .conversation-dock-failure-next {
+  color: var(--text-primary);
+  transform: translateX(2px);
+}
+.conversation-dock.is-compact .conversation-dock-failure,
+.objective-records-side-bar.is-compact .conversation-dock-failure {
+  padding: 4px;
+}
+.conversation-dock.is-compact :is(.conversation-dock-failure-body, .conversation-dock-failure-next),
+.objective-records-side-bar.is-compact :is(.conversation-dock-failure-body, .conversation-dock-failure-next) {
+  display: none;
+}
+.conversation-dock.is-compact .conversation-dock-failure-bar,
+.objective-records-side-bar.is-compact .conversation-dock-failure-bar {
+  justify-content: center;
+  padding: 8px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-dock-failure { animation: none; }
+  .conversation-dock-failure-bar,
+  .conversation-dock-failure-next { transition: none; }
+  .conversation-dock-failure-bar:hover,
+  .conversation-dock-failure-bar:is(:hover, :focus-visible) .conversation-dock-failure-next { transform: none; }
+}
+
 /* 남은 호환 바닥 기여 — 기본 앱에서는 비어 렌더되지 않는다. */
 .sidebar-footer-entries {
   display: flex;
@@ -199,220 +323,7 @@
   width: 263px;
 }
 
-/* 현재 서 있는 콘솔 요약 상자 */
-.conversation-dock-current {
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: var(--wash-selected);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-bottom: 2px;
-}
-.conversation-dock-current-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.conversation-dock-current-kicker {
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
-}
-.conversation-dock-manage-btn {
-  border: 0;
-  font: inherit;
-  font-size: var(--t-2xs);
-  color: var(--text-secondary);
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--wash-hover);
-  cursor: pointer;
-}
-.conversation-dock-manage-btn:hover {
-  color: var(--text-primary);
-  background: var(--wash-selected);
-}
-.conversation-dock-current-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--t-md);
-  font-weight: var(--weight-bold);
-  color: var(--text-primary);
-}
-.conversation-dock-current-name svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-  color: var(--text-secondary);
-}
-.conversation-dock-current-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.conversation-dock-current-path {
-  font-size: var(--t-2xs);
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.conversation-dock-kind-tag {
-  flex: none;
-  padding: 0 5px;
-  height: 16px;
-  line-height: 16px;
-  border-radius: 4px;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  background: var(--wash-hover);
-  color: var(--text-secondary);
-  box-shadow: inset 0 0 0 0.5px var(--surface-rim);
-}
-.conversation-dock-kind-tag.is-wsl {
-  color: var(--text-primary);
-  background: color-mix(in oklch, var(--id-teal) 18%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--id-teal) 42%, transparent);
-}
-.conversation-dock-kind-tag.is-remote {
-  color: var(--text-primary);
-  background: color-mix(in oklch, var(--id-indigo) 20%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--id-indigo) 44%, transparent);
-}
-
-/* 콘솔 전환 목록 — 콘솔 수가 많아도 메뉴 전체를 자르지 않고(도움말 옆 서브메뉴 보존) 이 구간만 스크롤한다. */
-.conversation-dock-console-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: min(320px, calc(100 * var(--console-vh, 1vh) - 260px));
-  overflow-y: auto;
-}
-.conversation-dock-group-label {
-  padding: 5px 8px 2px;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-tertiary);
-}
-.conversation-dock-console-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: var(--popover-row);
-  border-radius: var(--popover-row-radius);
-  color: var(--text-primary);
-}
-.conversation-dock-console-row:hover {
-  background: var(--wash-hover);
-}
-.conversation-dock-console-row.is-current {
-  background: var(--wash-selected);
-}
-.conversation-dock-console-row.is-dim {
-  color: var(--text-tertiary);
-}
-
-.conversation-dock-console-btn,
-.conversation-dock-action-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--popover-row);
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--popover-row-radius);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--t-md);
-  text-align: left;
-  cursor: pointer;
-}
-.conversation-dock-console-btn {
-  flex: 1;
-  min-width: 0;
-}
-.conversation-dock-action-row {
-  width: 100%;
-  color: var(--text-primary);
-}
-.conversation-dock-action-row:hover {
-  background: var(--wash-hover);
-}
-.conversation-dock-console-btn > svg,
-.conversation-dock-action-row > svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-  color: var(--text-secondary);
-}
-.conversation-dock-console-row.is-current .conversation-dock-console-btn > svg {
-  color: var(--text-primary);
-}
-.conversation-dock-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.conversation-dock-row-title {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  line-height: 1.25;
-  min-width: 0;
-}
-.conversation-dock-row-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.conversation-dock-row-meta {
-  font-size: var(--t-2xs);
-  color: var(--text-tertiary);
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.conversation-dock-check {
-  flex: none;
-  font-size: var(--t-xs);
-  color: var(--text-primary);
-  font-weight: var(--weight-bold);
-}
-.conversation-dock-inline-btn {
-  flex: none;
-  margin-right: 6px;
-  padding: 2px 7px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--wash-hover);
-  box-shadow: inset 0 0 0 0.5px var(--surface-rim-strong);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.conversation-dock-inline-btn:hover:not(:disabled) {
-  background: var(--wash-selected);
-}
-.conversation-dock-inline-btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-/* 기존 하단 메뉴 항목 (보관함 · 도움말 · 설정) */
+/* 하단 메뉴의 세 항목 (보관함 · 도움말 · 설정) */
 .conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) {
   position: relative;
   display: block;
@@ -466,11 +377,6 @@
   height: 14px;
   color: var(--text-tertiary);
 }
-.conversation-dock-divider {
-  height: var(--popover-divider-width);
-  margin: var(--popover-divider-space);
-  background: var(--popover-divider);
-}
 .conversation-dock :is(button, a):focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
@@ -501,7 +407,6 @@
   transform: rotate(45deg);
 }
 
-/* 원격 콘솔 관리 모달 */
 @media (forced-colors: active) {
   .conversation-dock :is(button, a):focus-visible {
     outline: 2px solid Highlight;

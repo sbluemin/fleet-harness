@@ -430,8 +430,8 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(remoteRow).not.toBeNull();
     expect(wslRow).not.toBeNull();
 
-    // Home row has no machine chip; remote and WSL rows display their machine chips.
-    expect(homeRow!.querySelector(".unified-machine-chip")).toBeNull();
+    // Every row, home included, carries its machine chip.
+    expect(homeRow!.querySelector(".unified-machine-chip")).not.toBeNull();
     expect(remoteRow!.querySelector(".unified-machine-chip")?.textContent).toContain("macos-27.shared");
     expect(wslRow!.querySelector(".unified-machine-chip")?.textContent).toContain("Ubuntu");
 
@@ -595,14 +595,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect((window as { __ext3DocMarker?: string }).__ext3DocMarker).toBe("no-reload-alive");
     expect(homeServer.captured.some((req) => req.path === "/api/v1/commodore/state" && req.body.includes(HOME_COMMODORE_ID))).toBe(true);
 
-    // 5. Remote disconnects (reconnecting): remote rows drop, but the app-menu destination and saved section membership survive.
+    // 5. Remote disconnects (reconnecting): remote rows drop and saved section membership survives. The app menu lists no consoles.
     act(() => { remoteServer.connection.status.set("reconnecting"); });
     await flushUi(300);
     expect(root.querySelector(`[data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).toBeNull();
     expect(root.querySelector(".unified-machine-notice")).toBeNull();
-    const remoteDestination = [...openConsoleMenu(root).querySelectorAll('[role="menuitemradio"]')]
-      .find((row) => row.textContent?.includes(remoteServer.connection.label.get()));
-    expect(remoteDestination).toBeDefined();
+    expect(openConsoleMenu(root).querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(homeServer.getStoredLayout()?.membership.find((m) => m.consoleId === REMOTE_MACHINE_ID && m.commodoreId === REMOTE_COMMODORE_ID)?.sectionId).toBe("sec-meta");
 
     // Remote recovers -> row returns to "플릿 메타" automatically.
@@ -611,7 +609,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
   });
 
-  it("renders Start (calling managed.run) without New-commodore guidance for a stopped managed WSL connection", async () => {
+  it("opens managed machine details straight from home and WSL row chips without switching, and keeps the app menu to its three items", async () => {
     const existingLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -663,18 +661,24 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
     await flushUi(600);
 
-    // A stopped WSL belongs in the app menu, not in the commodore list. Only Start is offered.
+    // A stopped WSL without commodores gets no row, notice, or app-menu entry: the menu holds only Archive, Help and Settings.
     expect(root.querySelector(".unified-machine-notice")).toBeNull();
     const menu = openConsoleMenu(root);
-    const start = [...menu.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Start");
-    expect(start).toBeDefined();
-    expect(menu.textContent).not.toMatch(/Restart|No commodores/);
+    expect(menu.children).toHaveLength(3);
+    expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
+    expect(menu.textContent).not.toMatch(/Start|Restart|No commodores/);
     expect(root.querySelector('[data-testid="side-bar-starter"]')).toBeNull();
-    act(() => start!.click());
-    await flushUi(100);
-    expect(bundle.managed!.runCalls).toEqual([{ target: WSL_CONNECTION_ID, action: "start" }]);
 
-    // Also verify UnifiedMachineCard on a managed WSL row uses managed lifecycle/actions (not connection status).
+    // The home row chip opens the runtime's details dialog for home directly — no intermediate card, no switch.
+    const homeChip = root.querySelector<HTMLButtonElement>(`[data-commodore-id="${HOME_COMMODORE_ID}"] .unified-machine-chip`);
+    expect(homeChip).not.toBeNull();
+    act(() => { homeChip!.click(); });
+    await flushUi(100);
+    expect(bundle.managed!.openDetailsCalls).toEqual(["home"]);
+    expect(document.querySelector(".unified-machine-card")).toBeNull();
+    expect(bundle.managed!.runCalls).toEqual([]);
+
+    // A managed WSL row chip opens that machine's details while the window stays on home.
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     const withWslRowLayout: UnifiedSidebarLayout = {
       v: 1,
@@ -729,21 +733,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(wslChip).not.toBeNull();
     act(() => { wslChip!.click(); });
     await flushUi(100);
-    const cardButtons = () => [...document.querySelectorAll<HTMLButtonElement>(".unified-machine-card button")].map((b) => b.textContent?.trim());
-    expect(cardButtons()).toContain("Start");
-    expect(cardButtons()).not.toContain("Restart");
-    expect(cardButtons()).not.toContain("Stop");
-
-    // Flip managed state to running -> card shows Restart & Stop, no Start.
-    act(() => {
-      setManagedStates(cardBundle.managed!, [
-        ["home", { lifecycle: "running", actions: ["restart", "stop"] }],
-        [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
-      ]);
-    });
-    await flushUi(100);
-    expect(cardButtons()).toEqual(expect.arrayContaining(["Restart", "Stop"]));
-    expect(cardButtons()).not.toContain("Start");
+    expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
+    expect(document.querySelector(".unified-machine-card")).toBeNull();
+    expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe("home");
   });
 
   it("keeps 1-server Desktop unified while leaving Browser, Mobile (home:null regardless of layout), and Old Desktop Shell unchanged", async () => {

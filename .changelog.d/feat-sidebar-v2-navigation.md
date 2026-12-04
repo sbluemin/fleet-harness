@@ -9,5 +9,5 @@ branch: feat/sidebar-v2-navigation
 
 ### fleet-desktop
 #### Changed
-- See your current console and switch between local, WSL, and remote consoles from the sidebar app menu without leaving the commodore list.
-  ko: 사령관 목록을 떠나지 않고 사이드바 앱 메뉴에서 현재 콘솔을 확인하거나 로컬·WSL·원격 콘솔로 전환할 수 있습니다.
+- Manage any machine from the chip beside each of its commodores in the sidebar. If the commodore list can't load, a machine bar just above the sidebar menu opens the same management.
+  ko: 사이드바의 각 사령관 옆 머신 칩에서 그 머신을 바로 관리할 수 있습니다. 사령관 목록을 불러오지 못하면 사이드바 메뉴 바로 위의 머신 바에서 같은 관리 화면을 엽니다.

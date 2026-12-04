@@ -26,6 +26,8 @@ interface CommodoreListBucket {
   commodores: readonly ConsoleCommodoreSummary[];
   loaded: boolean;
   lastRefreshSucceeded: boolean;
+  /** 마지막 목록 읽기가 실패해 지금 보이는 목록을 믿을 수 없다 — 빈 목록(성공)과 가른다. 다음 성공 또는 전체 목록 교체에서 풀린다. */
+  failed: boolean;
   sidebarLayout: CommodoreSidebarLayout;
   sidebarOrder: readonly string[];
   zoneCommodoreId: string | null;
@@ -59,6 +61,7 @@ function createCommodoreListBucket(server: ServerStore | null): CommodoreListBuc
     commodores: [],
     loaded: false,
     lastRefreshSucceeded: false,
+    failed: false,
     sidebarLayout: EMPTY_SIDEBAR_LAYOUT,
     sidebarOrder: [],
     zoneCommodoreId: null,
@@ -79,6 +82,7 @@ function disposeCommodoreListBucket(bucket: CommodoreListBucket): void {
   bucket.commodores = [];
   bucket.loaded = false;
   bucket.lastRefreshSucceeded = false;
+  bucket.failed = false;
   bucket.sidebarLayout = EMPTY_SIDEBAR_LAYOUT;
   bucket.sidebarOrder = [];
   bucket.zoneCommodoreId = null;
@@ -172,6 +176,7 @@ const selectSidebarLayout = (bucket: CommodoreListBucket): CommodoreSidebarLayou
 const selectSidebarOrder = (bucket: CommodoreListBucket): readonly string[] => bucket.sidebarOrder;
 const selectCommodores = (bucket: CommodoreListBucket): readonly ConsoleCommodoreSummary[] => bucket.commodores;
 const selectLoaded = (bucket: CommodoreListBucket): boolean => bucket.loaded;
+const selectFailed = (bucket: CommodoreListBucket): boolean => bucket.loaded && bucket.failed;
 const selectZoneCommodore = (bucket: CommodoreListBucket): string | null => bucket.zoneCommodoreId;
 const selectMobileCommodoreId = (bucket: CommodoreListBucket): string | null => (
   bucket.commodores.some((row) => row.commodoreId === bucket.mobileCommodoreId) ? bucket.mobileCommodoreId : null
@@ -252,6 +257,7 @@ export function replaceCommodoreList(next: readonly ConsoleCommodoreSummary[], t
   bucket.commodores = next.filter((row) => !wasCommodoreRemoved(row.commodoreId));
   forgetMissingMobileCommodore(bucket, server);
   bucket.loaded = true;
+  bucket.failed = false;
   emitBucket(bucket, server);
 }
 
@@ -306,6 +312,7 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
         bucket.sidebarLayout = result.sidebarLayout ?? EMPTY_SIDEBAR_LAYOUT;
         bucket.sidebarOrder = result.order ?? [];
         bucket.lastRefreshSucceeded = true;
+        bucket.failed = false;
         bucket.completedSwitchEpoch = attemptSwitchEpoch;
         forgetMissingMobileCommodore(bucket, server);
       } catch (error) {
@@ -314,6 +321,7 @@ export function refreshCommodoreList(targetServer?: ServerStore | null): Promise
           return;
         }
         bucket.lastRefreshSucceeded = false;
+        bucket.failed = true;
         // 목록이 비어도 기록의 commodoreId 로 섹션은 남는다.
       } finally {
         if (!switchedAway && !bucket.disposed) {
@@ -467,6 +475,11 @@ export function recordsMissingSection(
 
 export function useCommodoreListLoaded(): boolean {
   return useCommodoreListSelector(selectLoaded);
+}
+
+/** 지금 콘솔의 사령관 목록을 마지막에 읽지 못했는가 — 사령관이 없는 빈 목록이면 거짓이다. */
+export function useCommodoreListFailed(): boolean {
+  return useCommodoreListSelector(selectFailed);
 }
 
 /** 목록이 처음 닿기 전에는 섹션을 세우지 않는다 — 기록만으로 세운 섹션은 이름·대화가 없는 기본값으로 보인다. */
