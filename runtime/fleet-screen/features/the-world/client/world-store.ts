@@ -26,6 +26,7 @@ import type {
   WorldInteractionMode,
   WorldLifecycleState,
   WorldPlayerEmote,
+  WorldRoundtableDrawerTab,
   WorldTimeMode,
   WorldVillageBiome,
   WorldVillageEmblem,
@@ -801,9 +802,10 @@ export interface WorldCurrentZoneInfo {
 
 export interface WorldSidebarFocusRequest {
   readonly nonce: number;
-  readonly kind: "commodore" | "objective";
-  readonly commodoreId: string;
+  readonly kind: "commodore" | "objective" | "taskforce";
+  readonly commodoreId?: string | null | undefined;
   readonly objectiveId?: string | null | undefined;
+  readonly taskforceId?: string | null | undefined;
 }
 
 export interface WorldStoreSnapshot {
@@ -840,6 +842,8 @@ export interface WorldStoreSnapshot {
   readonly stampBookOpen: boolean;
   readonly mailboxOpen: boolean;
   readonly roundtableOpen: boolean;
+  readonly activeRoundtableTaskforceId: string | null;
+  readonly roundtableDrawerTab: WorldRoundtableDrawerTab;
   readonly standupOpen: boolean;
   readonly standupFocusedCommodoreId: string | null;
   readonly focusTimerOpen: boolean;
@@ -914,6 +918,11 @@ const STANDUP_RESET = {
   standupFocusedCommodoreId: null,
 } as const;
 
+const ROUNDTABLE_MEETING_RESET = {
+  activeRoundtableTaskforceId: null,
+  roundtableDrawerTab: "discussion" as WorldRoundtableDrawerTab,
+} as const;
+
 function readDeviceWorldPrefs(store: KeyValueStore | null): DeviceWorldPrefs {
   return {
     soundMuted: readInitialSoundMuted(store),
@@ -965,6 +974,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...STANDUP_RESET,
     focusTimerOpen: false,
     focusTodaySessions: readInitialFocusTodaySessions(serverStore),
@@ -1294,6 +1304,7 @@ export function closeAllWorldModals(): void {
     && !s.stampBookOpen
     && !s.admiralCustomizerOpen
     && !s.roundtableOpen
+    && s.activeRoundtableTaskforceId === null
     && s.selectedActorId === null
     && s.interactionMode === "closed"
     && s.inspectedObjectiveId === null
@@ -1316,6 +1327,7 @@ export function closeAllWorldModals(): void {
     stampBookOpen: false,
     admiralCustomizerOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
@@ -1514,6 +1526,10 @@ export function dismissTopOverlayLayer(): boolean {
     deactivateChat();
     return true;
   }
+  if (storeRef.state.activeRoundtableTaskforceId !== null) {
+    closeRoundtableMeeting();
+    return true;
+  }
   if (storeRef.state.interactionMode !== "closed" || storeRef.state.selectedDistrictId !== null) {
     closeActorInteraction();
     return true;
@@ -1562,6 +1578,7 @@ export function enterTheWorld(options?: { readonly reducedMotion?: boolean; read
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...STANDUP_RESET,
     focusTimerOpen: false,
     ...CINEMA_RESET,
@@ -1613,6 +1630,7 @@ export function exitTheWorld(options?: { readonly reducedMotion?: boolean; reado
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...STANDUP_RESET,
     focusTimerOpen: false,
     ...CINEMA_RESET,
@@ -1686,6 +1704,8 @@ export function openActorRadialMenu(actorId: string): void {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -1716,6 +1736,8 @@ export function openActorPanel(actorId: string, mode: WorldActorPanelMode, objec
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
+    ...STANDUP_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -1766,6 +1788,7 @@ export function selectDistrict(districtId: string | null): void {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -1863,6 +1886,7 @@ export function setPhotoMode(enabled: boolean): void {
           stampBookOpen: false,
           mailboxOpen: false,
           roundtableOpen: false,
+          ...ROUNDTABLE_MEETING_RESET,
           ...CINEMA_RESET,
           chatActive: false,
         }
@@ -1927,6 +1951,7 @@ export function openWarRoom(): void {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2004,6 +2029,7 @@ export function openGazette(): void {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2063,6 +2089,7 @@ export function setStampBookOpen(open: boolean): void {
     stampBookOpen: true,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     selectedActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
@@ -2117,6 +2144,7 @@ export function setCinemaMode(enabled: boolean): void {
           stampBookOpen: false,
           mailboxOpen: false,
           roundtableOpen: false,
+          ...ROUNDTABLE_MEETING_RESET,
           chatActive: false,
           photoMode: false,
           overviewMode: false,
@@ -2261,6 +2289,7 @@ export function openAdmiralCustomizer(options?: {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
@@ -2349,6 +2378,7 @@ export function openStandup(focusedCommodoreId?: string | null): void {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     photoMode: false,
     sittingAtCampfire: false,
@@ -2477,6 +2507,7 @@ export function openQuestBoard(): void {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -2536,6 +2567,7 @@ export function setOverviewMode(enabled: boolean): void {
           stampBookOpen: false,
           mailboxOpen: false,
           roundtableOpen: false,
+          ...ROUNDTABLE_MEETING_RESET,
           standupOpen: false,
           standupFocusedCommodoreId: null,
           ...CINEMA_RESET,
@@ -2674,6 +2706,7 @@ export function closeActorInteraction(): void {
     && !storeRef.state.stampBookOpen
     && !storeRef.state.mailboxOpen
     && !storeRef.state.roundtableOpen
+    && storeRef.state.activeRoundtableTaskforceId === null
   ) {
     return;
   }
@@ -2695,6 +2728,7 @@ export function closeActorInteraction(): void {
     stampBookOpen: false,
     mailboxOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
   };
   emit();
 }
@@ -2749,6 +2783,7 @@ export function setEmoteWheelOpen(open: boolean): void {
           stampBookOpen: false,
           mailboxOpen: false,
           roundtableOpen: false,
+          ...ROUNDTABLE_MEETING_RESET,
           chatActive: false,
           photoMode: false,
           ...CINEMA_RESET,
@@ -2866,6 +2901,19 @@ export function requestSidebarFocusObjective(commodoreId: string, objectiveId: s
       kind: "objective",
       commodoreId,
       objectiveId,
+    },
+  };
+  emit();
+}
+
+export function requestSidebarOpenTaskforce(taskforceId: string): void {
+  if (!taskforceId || storeRef.state.lifecycle === "closed") return;
+  storeRef.state = {
+    ...storeRef.state,
+    sidebarFocusRequest: {
+      nonce: nextNonce(),
+      kind: "taskforce",
+      taskforceId,
     },
   };
   emit();
@@ -2991,6 +3039,7 @@ export function setMailboxOpen(open: boolean): void {
     gazetteOpen: false,
     stampBookOpen: false,
     roundtableOpen: false,
+    ...ROUNDTABLE_MEETING_RESET,
     ...CINEMA_RESET,
     chatActive: false,
     photoMode: false,
@@ -3067,6 +3116,58 @@ export function openRoundtable(): void {
 
 export function closeRoundtable(): void {
   setRoundtableOpen(false);
+}
+
+export function openRoundtableMeeting(
+  taskforceId: string,
+  tab: WorldRoundtableDrawerTab = "discussion",
+): void {
+  if (!taskforceId) return;
+  storeRef.state = {
+    ...storeRef.state,
+    ...CLOSED_HUD_POPOVERS,
+    activeRoundtableTaskforceId: taskforceId,
+    roundtableDrawerTab: tab,
+    roundtableOpen: false,
+    ...STANDUP_RESET,
+    selectedActorId: null,
+    interactionMode: "closed",
+    inspectedObjectiveId: null,
+    selectedDistrictId: null,
+    districtContextMenu: null,
+    emoteWheelOpen: false,
+    skyQuickMenu: null,
+    questBoardOpen: false,
+    warRoomOpen: false,
+    admiralCustomizerOpen: false,
+    gazetteOpen: false,
+    stampBookOpen: false,
+    mailboxOpen: false,
+    ...CINEMA_RESET,
+    chatActive: false,
+    photoMode: false,
+    sittingAtCampfire: false,
+    overviewMode: false,
+  };
+  emit();
+}
+
+export function setRoundtableDrawerTab(tab: WorldRoundtableDrawerTab): void {
+  if (storeRef.state.roundtableDrawerTab === tab) return;
+  storeRef.state = {
+    ...storeRef.state,
+    roundtableDrawerTab: tab,
+  };
+  emit();
+}
+
+export function closeRoundtableMeeting(): void {
+  if (storeRef.state.activeRoundtableTaskforceId === null) return;
+  storeRef.state = {
+    ...storeRef.state,
+    ...ROUNDTABLE_MEETING_RESET,
+  };
+  emit();
 }
 
 export function setFocusTimerOpen(open: boolean): void {

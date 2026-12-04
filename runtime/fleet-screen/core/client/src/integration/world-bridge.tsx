@@ -76,12 +76,25 @@ import type {
   WorldQuestAskSummary,
   WorldQuestBoardData,
   WorldQuestMissionSummary,
+  WorldTaskforceLedgerEvent,
+  WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
 } from "../../../../features/the-world/shared/world-types.js";
 import { getWorldT, type TheWorldMessageKey } from "../../../../features/the-world/client/i18n/index.js";
 import { WorldIcon } from "../../../../features/the-world/client/surfaces/world-icons.js";
-import { openTaskforce, requestTaskforceCreate } from "../../../../features/commodore/client/taskforce/taskforce.js";
-import { useTaskforces } from "../../../../features/commodore/client/taskforce/state.js";
+import {
+  openTaskforce,
+  requestTaskforceCreate,
+  requestTaskforceDelete,
+  TaskforceBody,
+  TaskforceDetails,
+} from "../../../../features/commodore/client/taskforce/taskforce.js";
+import {
+  loadTaskforce,
+  useTaskforce,
+  useTaskforces,
+  wasTaskforceRemoved,
+} from "../../../../features/commodore/client/taskforce/state.js";
 import { getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
@@ -1654,6 +1667,7 @@ export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
       list.map((tf) => ({
         id: tf.id,
         name: tf.name,
+        topic: tf.topic,
         memberCommodoreIds: [...tf.members],
         judgingCount: tf.judging.length,
         previewText: tf.preview?.text ?? null,
@@ -1662,12 +1676,94 @@ export function useWorldTaskforces(): readonly WorldTaskforceSummary[] {
   );
 }
 
+export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforceLiveSnapshot | null {
+  const id = taskforceId ?? "";
+  const snapshot = useTaskforce(id);
+  const summaries = useTaskforces();
+
+  useEffect(() => {
+    if (id) void loadTaskforce(id);
+  }, [id]);
+
+  return useMemo<WorldTaskforceLiveSnapshot | null>(() => {
+    if (!id) return null;
+    const summary = summaries.find((row) => row.id === id) ?? null;
+    const removed = wasTaskforceRemoved(id);
+    const recentEntries: readonly WorldTaskforceLedgerEvent[] = snapshot.entries.slice(-16).map((entry) => ({
+      seq: entry.seq,
+      at: entry.at,
+      speakerKind: entry.speaker.kind,
+      ...(entry.speaker.kind === "commodore" ? { commodoreId: entry.speaker.commodoreId } : {}),
+      ...(entry.speaker.kind === "system" ? { systemCode: entry.speaker.code } : {}),
+      text: entry.text,
+      mentions: entry.mentions,
+      actionCount: entry.actions?.length ?? 0,
+    }));
+    return {
+      id,
+      name: snapshot.state?.name ?? summary?.name ?? "",
+      topic: snapshot.state?.topic ?? summary?.topic ?? "",
+      memberCommodoreIds: snapshot.state?.members ?? summary?.members ?? [],
+      judgingCommodoreIds: snapshot.judging.length > 0 ? snapshot.judging : (summary?.judging ?? []),
+      chainPaused: snapshot.state?.chain.paused ?? false,
+      chainCount: snapshot.state?.chain.count ?? 0,
+      loaded: snapshot.loaded,
+      error: snapshot.error,
+      removed,
+      latestEntry: recentEntries.at(-1) ?? null,
+      recentEntries,
+    };
+  }, [id, snapshot, summaries]);
+}
+
+export function renderTaskforceConversation(props: {
+  readonly taskforceId: string;
+  readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
+}): ReactNode {
+  const locale = activeLocale() === "ko" ? "ko" : "en";
+  return (
+    <div className="the-world-console-host the-world-taskforce-host">
+      <TaskforceBody
+        key={props.taskforceId}
+        id={props.taskforceId}
+        language={locale}
+        onOpenObjective={props.onOpenObjective}
+      />
+    </div>
+  );
+}
+
+export function renderTaskforceDetails(props: {
+  readonly taskforceId: string;
+  readonly tab: "overview" | "actions";
+  readonly onOpenCommodore: (commodoreId: string) => void;
+  readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
+}): ReactNode {
+  const locale = activeLocale() === "ko" ? "ko" : "en";
+  return (
+    <div className="the-world-console-host the-world-taskforce-details-host">
+      <TaskforceDetails
+        key={`${props.taskforceId}:${props.tab}`}
+        id={props.taskforceId}
+        tab={props.tab}
+        language={locale}
+        onOpenCommodore={props.onOpenCommodore}
+        onOpenObjective={props.onOpenObjective}
+      />
+    </div>
+  );
+}
+
+export function deleteTaskforceInConsole(taskforceId: string): void {
+  requestTaskforceDelete(taskforceId);
+}
+
 export function openTaskforceInConsole(taskforceId: string): void {
   openTaskforce(taskforceId);
 }
 
-export function openCreateTaskforce(): void {
-  requestTaskforceCreate();
+export function openCreateTaskforce(options?: { readonly onCreated?: (taskforceId: string) => void }): void {
+  requestTaskforceCreate(options?.onCreated ? { onCreated: options.onCreated } : undefined);
 }
 
 export function openTaskforceSettingsInConsole(): void {

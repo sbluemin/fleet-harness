@@ -68,6 +68,7 @@ import { applyActorConversingOverride, computeActorLift } from "./actor-presenta
 import { brookProfile } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
+import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
   createFishingController,
@@ -326,6 +327,18 @@ export interface WorldRuntimeHandle {
   ): void;
   rallyForStandup(viewerX?: number, viewerZ?: number): void;
   focusStandupActor(actor: StandupActorPresentationState): void;
+  syncRoundtableParticipants(
+    participants: readonly RoundtableActorPresentationState[],
+    active: boolean,
+  ): void;
+  rallyForRoundtable(participants: readonly RoundtableActorPresentationState[]): void;
+  focusRoundtablePavilion(): void;
+  releaseRoundtableFocus(): void;
+  triggerRoundtableSpeak(actorId: string, mentionedActorIds: readonly string[]): void;
+  triggerRoundtableDirectiveReaction(
+    participantActorIds: readonly string[],
+    mentionedActorIds: readonly string[],
+  ): void;
   triggerPhotoGroupPose(): void;
   triggerAdmiralEmote(emote: "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit"): void;
   captureSnapshotDataUrl(): string | null;
@@ -1147,6 +1160,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prevNearFishingWater = false;
   let pondViewOpen = false;
   let districtFocusActive = false;
+  let roundtableFocusActive = false;
+  let roundtableFocusBlend = 0;
+  const roundtableCamPosScratch = new Vector3();
+  const roundtableCamTargetScratch = new Vector3();
   const syncPlayerVisibility = (): void => {
     playerRig.group.visible =
       !pondViewOpen && !districtFocusActive && !(customizerOpen && customizerFocusActorId !== null);
@@ -1670,6 +1687,54 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       onBarrelRoll: resolveBarrelRoll,
       onMeteorImpact: resolveMeteorImpact,
     });
+
+    // 합동 작전 원탁 회의 카메라 프레이밍: 우측 드로어(~480px)에 가리지 않도록 타깃을 우측 보정해 정자를 좌측 55~60% 시야 중앙에 배치
+    const reduceMotionNow = config.isReducedMotion();
+    if (roundtableFocusActive) {
+      roundtableFocusBlend = reduceMotionNow
+        ? 1
+        : roundtableFocusBlend + (1 - roundtableFocusBlend) * (1 - Math.exp(-dt * 6.5));
+      if (roundtableFocusBlend > 0.995) roundtableFocusBlend = 1;
+    } else if (roundtableFocusBlend > 0) {
+      roundtableFocusBlend = reduceMotionNow
+        ? 0
+        : roundtableFocusBlend * Math.exp(-dt * 7.0);
+      if (roundtableFocusBlend < 0.004) roundtableFocusBlend = 0;
+    }
+    if (
+      roundtableFocusBlend > 0
+      && !customizerOpen
+      && !cinemaActiveNow
+      && !pondViewOpen
+      && !playerCtrl.isOverviewMode()
+    ) {
+      // 북쪽 열린 초원에서의 3/4 부감 프레이밍(yaw=2.71, pitch=0.34, dist=10.0):
+      // 우측 드로어(~560px) 왼쪽 영역 중앙에 파빌리온·참여 사령관 전원과 말풍선이 대칭으로 들어오고,
+      // 남쪽 소나무(-8.6,1.5)·우물(-3.8,-1.4)·기둥·크리스털 가림 없이 3명 얼굴이 모두 보이게 배치한다.
+      const rtCamYaw = 2.71;
+      const rtCamPitch = 0.34;
+      const rtCamDist = 10.0;
+      const rtGy = Math.max(-0.05, meadow.getGroundHeight(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z));
+      const drawerFraction = Math.min(0.48, 560 / Math.max(640, cssWidth));
+      const halfWidthAtTarget = rtCamDist * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
+      const rightShift = halfWidthAtTarget * drawerFraction * 0.96;
+      const rightX = Math.cos(rtCamYaw);
+      const rightZ = -Math.sin(rtCamYaw);
+      roundtableCamTargetScratch.set(
+        WORLD_ROUNDTABLE_POS.x + rightX * rightShift,
+        rtGy + 1.42,
+        WORLD_ROUNDTABLE_POS.z + rightZ * rightShift,
+      );
+      const cosPitch = Math.cos(rtCamPitch);
+      roundtableCamPosScratch.set(
+        roundtableCamTargetScratch.x + Math.sin(rtCamYaw) * cosPitch * rtCamDist,
+        roundtableCamTargetScratch.y + Math.sin(rtCamPitch) * rtCamDist,
+        roundtableCamTargetScratch.z + Math.cos(rtCamYaw) * cosPitch * rtCamDist,
+      );
+      camera.position.lerp(roundtableCamPosScratch, roundtableFocusBlend);
+      playerCtrl.cameraTarget.lerp(roundtableCamTargetScratch, roundtableFocusBlend);
+      camera.lookAt(playerCtrl.cameraTarget);
+    }
 
     if (playerEmoteHop > 0) {
       playerEmoteHop = Math.max(0, playerEmoteHop - dt * 1.9);
@@ -2454,7 +2519,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         phaseOffset: idx,
         celebrating: director.celebratingTimer > 0,
       });
-      const totalLift = m.flightAlt + lift.totalLift;
+      const totalLift = m.flightAlt + m.seatYOffset + lift.totalLift;
 
       let sp = actorPoseSprings.get(m.spec.id);
       if (!sp) {
@@ -3572,6 +3637,41 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     },
     focusStandupActor(actor) {
       director.focusStandupActor(actor);
+    },
+    syncRoundtableParticipants(participants, active) {
+      director.syncRoundtableParticipants(participants, active);
+    },
+    rallyForRoundtable(participants) {
+      director.rallyForRoundtable(participants);
+    },
+    focusRoundtablePavilion() {
+      if (playerCtrl.isOverviewMode()) {
+        playerCtrl.setOverviewMode(false);
+      }
+      if (playerCtrl.isSittingAtCampfire()) {
+        playerCtrl.setCampfireSit(false);
+      }
+      cancelFishingInternal();
+      // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(우측 드로어 뒤쪽 영역)으로 제독 배치
+      const viewerX = WORLD_ROUNDTABLE_POS.x - 4.2;
+      const viewerZ = WORLD_ROUNDTABLE_POS.z - 2.6;
+      playerCtrl.teleportTo(viewerX, viewerZ, meadow.getGroundHeight, meadow.resolveMovement, {
+        lookAtX: WORLD_ROUNDTABLE_POS.x,
+        lookAtZ: WORLD_ROUNDTABLE_POS.z,
+        exactLanding: true,
+      });
+      prevPlayerX = playerCtrl.player.x;
+      prevPlayerZ = playerCtrl.player.z;
+      roundtableFocusActive = true;
+    },
+    releaseRoundtableFocus() {
+      roundtableFocusActive = false;
+    },
+    triggerRoundtableSpeak(actorId, mentionedActorIds) {
+      director.triggerRoundtableSpeak(actorId, mentionedActorIds);
+    },
+    triggerRoundtableDirectiveReaction(participantActorIds, mentionedActorIds) {
+      director.triggerRoundtableDirectiveReaction(participantActorIds, mentionedActorIds);
     },
     ringParadeBell(rallySpeech) {
       meadow.ringParadeBell();

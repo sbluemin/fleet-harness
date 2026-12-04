@@ -17,14 +17,15 @@ import {
 } from "three";
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
-import type {
-  WorldActorEmote,
-  WorldActorSpec,
-  WorldChoreographyCommand,
-  WorldPlayerEmote,
-  WorldVillageSpec,
-  WorldWeatherMode,
-  WorldZoneSpec,
+import {
+  WORLD_ROUNDTABLE_POS,
+  type WorldActorEmote,
+  type WorldActorSpec,
+  type WorldChoreographyCommand,
+  type WorldPlayerEmote,
+  type WorldVillageSpec,
+  type WorldWeatherMode,
+  type WorldZoneSpec,
 } from "../../shared/world-types.js";
 import {
   advanceActorHopBoost,
@@ -47,6 +48,7 @@ import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
+import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
 
 /**
  * 사령관 · 지휘관 · 구성원 자율 생활 생태계 및 합동 연출 디렉터.
@@ -79,6 +81,8 @@ export interface LiveActorMotion {
   flightAlt: number;
   flightRoll: number;
   flightPitch: number;
+  /** 원탁 쿠션 의자 착석 등 지면 대비 수직 착석 오프셋(m). */
+  seatYOffset: number;
 }
 
 export interface CompanionFlightContext {
@@ -207,6 +211,7 @@ interface ActorPatrolState {
   workFxCooldown: number;
   pendingLeisureTag: LeisureSpotTag | null;
   leisureSpeechCooldown: number;
+  returningFromRoundtable: boolean;
 }
 
 interface CrewNavState {
@@ -353,6 +358,20 @@ export interface ChoreographyDirector {
   focusStandupActor(actor: StandupActorPresentationState): void;
   /** P2-1 광장 아침 점호 항목 1건 처리(또는 전원 완료) 축하 연출 적용. */
   celebrateStandupItem(actorId: string, allCleared?: boolean): void;
+  /** 합동 작전 원탁 회의 참여 사령관 상태 동기화 및 좌석 유지/해제. */
+  syncRoundtableParticipants(
+    participants: readonly RoundtableActorPresentationState[],
+    active: boolean,
+  ): void;
+  /** 합동 작전 원탁 회의 참여 사령관들을 쿠션 의자·외곽 링 좌석으로 집결·안착시킨다. */
+  rallyForRoundtable(participants: readonly RoundtableActorPresentationState[]): void;
+  /** 원탁 회의 사령관 발언 시 강조 모션과 지목 사령관 경청·시선 반응을 재생한다. */
+  triggerRoundtableSpeak(actorId: string, mentionedActorIds: readonly string[]): void;
+  /** 원탁 회의 제독 지시 전송 시 지목·참여 사령관 호응 반응을 재생한다. */
+  triggerRoundtableDirectiveReaction(
+    participantActorIds: readonly string[],
+    mentionedActorIds: readonly string[],
+  ): void;
   update(
     dt: number,
     elapsed: number,
@@ -503,6 +522,18 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     string,
     { state: StandupActorPresentationState; celebrateTimer: number }
   >();
+  interface RoundtableParticipantEntry {
+    state: RoundtableActorPresentationState;
+    speakTimer: number;
+    reactTimer: number;
+    reactionKind: "wave" | "clap";
+    lookAtActorId: string | null;
+    seated: boolean;
+    targetX: number;
+    targetZ: number;
+  }
+  let roundtableActive = false;
+  const roundtableParticipants = new Map<string, RoundtableParticipantEntry>();
   const huddleActivityTracker = new Map<string, { activity: string; calloutCooldown: number }>();
   const huddleGroupsScratch = new Map<string, LiveActorMotion[]>();
   const huddleSlotScratch = new Map<string, { x: number; z: number; hubX: number; hubZ: number }>();
@@ -1248,6 +1279,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         workFxCooldown: 0,
         pendingLeisureTag: null,
         leisureSpeechCooldown: 6 + (order % 4) * 4,
+        returningFromRoundtable: false,
       };
       patrolStates.set(m.spec.id, st);
     }
@@ -2033,6 +2065,229 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     }
   }
 
+  function resolveRoundtableSeatTarget(
+    participant: RoundtableActorPresentationState,
+  ): { readonly x: number; readonly z: number } {
+    if (participant.seat.seatKind === "stool") {
+      // 내부 6석 쿠션 의자는 파빌리온 충돌체 내부 좌석이므로 충돌 보정 없이 정확한 의자 좌표를 유지한다.
+      return { x: participant.seat.x, z: participant.seat.z };
+    }
+    if (navGrid) {
+      return navGrid.snapToOpen(participant.seat.x, participant.seat.z, true);
+    }
+    return { x: participant.seat.x, z: participant.seat.z };
+  }
+
+  function releaseRoundtableActorToPatrol(
+    actorId: string,
+    entry: RoundtableParticipantEntry,
+  ): void {
+    const m = motions.get(actorId);
+    if (!m) return;
+    m.seatYOffset = 0;
+    if (entry.state.seat.seatKind === "stool") {
+      // 파빌리온 충돌체 내부 쿠션 의자에서 일어설 때 외곽 열린 지점으로 자연스럽게 빠져나오게 한다.
+      const outDx = m.x - WORLD_ROUNDTABLE_POS.x;
+      const outDz = m.z - WORLD_ROUNDTABLE_POS.z;
+      const outLen = Math.hypot(outDx, outDz);
+      const nx = outLen > 0.01 ? outDx / outLen : Math.cos(WORLD_ROUNDTABLE_POS.frameYaw);
+      const nz = outLen > 0.01 ? outDz / outLen : Math.sin(WORLD_ROUNDTABLE_POS.frameYaw);
+      const exitRawX = WORLD_ROUNDTABLE_POS.x + nx * 2.48;
+      const exitRawZ = WORLD_ROUNDTABLE_POS.z + nz * 2.48;
+      const exitPos = navGrid ? navGrid.snapToOpen(exitRawX, exitRawZ, true) : { x: exitRawX, z: exitRawZ };
+      m.x = exitPos.x;
+      m.z = exitPos.z;
+      m.tx = exitPos.x;
+      m.tz = exitPos.z;
+    }
+    const ps = patrolStates.get(actorId) ?? getOrCreatePatrolState(m);
+    ps.rallying = false;
+    ps.rallyArrived = false;
+    ps.route.length = 0;
+    ps.stuckTimer = 0;
+    ps.replanCount = 0;
+    ps.awayFromHome = false;
+    ps.startWithExcursion = false;
+    ps.greetCooldown = Math.max(ps.greetCooldown, 14.0);
+    // 회의 마무리 직후에는 외출 롤을 돌리지 않고 즉시 자기 마을 광장으로 복귀 경로를 잡는다.
+    const patrolPlan = m.spec.commodoreId ? villagePatrolPlans.get(m.spec.commodoreId) : undefined;
+    if (patrolPlan) {
+      const homeRoute = buildWorldRoute(m.x, m.z, patrolPlan.plazaPoint, patrolPlan, patrolPlan);
+      const firstHop = homeRoute.shift();
+      if (firstHop) {
+        m.tx = firstHop.x;
+        m.tz = firstHop.z;
+        ps.faceX = firstHop.faceX;
+        ps.faceZ = firstHop.faceZ;
+        ps.route = homeRoute;
+        ps.returningFromRoundtable = true;
+        ps.waitTimer = 5.0 + Math.random() * 2.0;
+        return;
+      }
+    }
+    ps.returningFromRoundtable = false;
+    ps.waitTimer = 0.5 + Math.random() * 1.1;
+  }
+
+  function syncRoundtableParticipants(
+    participants: readonly RoundtableActorPresentationState[],
+    active: boolean,
+  ): void {
+    const wasActive = roundtableActive;
+    roundtableActive = active;
+    if (!active) {
+      if (wasActive) {
+        for (const [id, entry] of roundtableParticipants.entries()) {
+          releaseRoundtableActorToPatrol(id, entry);
+        }
+      }
+      roundtableParticipants.clear();
+      return;
+    }
+
+    const nextIds = new Set<string>();
+    for (const p of participants) {
+      nextIds.add(p.actorId);
+      const target = resolveRoundtableSeatTarget(p);
+      const existing = roundtableParticipants.get(p.actorId);
+      if (existing) {
+        const seatMoved = Math.hypot(target.x - existing.targetX, target.z - existing.targetZ) > 0.35;
+        existing.state = p;
+        existing.targetX = target.x;
+        existing.targetZ = target.z;
+        if (seatMoved) {
+          existing.seated = false;
+        }
+      } else {
+        roundtableParticipants.set(p.actorId, {
+          state: p,
+          speakTimer: 0,
+          reactTimer: 0,
+          reactionKind: "wave",
+          lookAtActorId: null,
+          seated: false,
+          targetX: target.x,
+          targetZ: target.z,
+        });
+      }
+    }
+    for (const [id, entry] of [...roundtableParticipants.entries()]) {
+      if (!nextIds.has(id)) {
+        releaseRoundtableActorToPatrol(id, entry);
+        roundtableParticipants.delete(id);
+      }
+    }
+  }
+
+  function rallyForRoundtable(
+    participants: readonly RoundtableActorPresentationState[],
+  ): void {
+    syncRoundtableParticipants(participants, true);
+    for (const p of participants) {
+      const m = motions.get(p.actorId);
+      const entry = roundtableParticipants.get(p.actorId);
+      if (!m || !entry) continue;
+
+      const distToSeat = Math.hypot(entry.targetX - m.x, entry.targetZ - m.z);
+      if (distToSeat > 7.5) {
+        // 원거리 사령관은 파빌리온 바깥쪽 충돌 없는 접근 지점으로 은은한 별빛 버스트와 함께 신속 접근 후 안착
+        const dirX = entry.targetX - WORLD_ROUNDTABLE_POS.x;
+        const dirZ = entry.targetZ - WORLD_ROUNDTABLE_POS.z;
+        const dirLen = Math.hypot(dirX, dirZ);
+        const nx = dirLen > 0.01 ? dirX / dirLen : 0;
+        const nz = dirLen > 0.01 ? dirZ / dirLen : 1;
+        const stageRadius = entry.state.seat.seatKind === "stool" ? 3.25 : Math.max(3.6, dirLen + 1.35);
+        const stageRawX = WORLD_ROUNDTABLE_POS.x + nx * stageRadius;
+        const stageRawZ = WORLD_ROUNDTABLE_POS.z + nz * stageRadius;
+        const stagePos = navGrid
+          ? navGrid.snapToOpen(stageRawX, stageRawZ, true)
+          : { x: stageRawX, z: stageRawZ };
+        m.x = stagePos.x;
+        m.z = stagePos.z;
+        spawnBurst(m.x, 1.35, m.z, 0xfde047, 8);
+      }
+
+      entry.seated = false;
+      m.tx = entry.targetX;
+      m.tz = entry.targetZ;
+
+      const ps = getOrCreatePatrolState(m);
+      ps.chatPauseTimer = 0;
+      ps.workingCommute = false;
+      ps.rallying = false;
+      ps.rallyArrived = false;
+      ps.route.length = 0;
+      ps.stuckTimer = 0;
+      ps.replanCount = 0;
+
+      const anim = getOrCreateAnimState(m.spec.id);
+      anim.banterTimer = 0;
+      anim.banterPartnerX = null;
+      anim.banterPartnerZ = null;
+      anim.sleepyTimer = 0;
+      anim.wasSleeping = false;
+    }
+  }
+
+  function triggerRoundtableSpeak(
+    actorId: string,
+    mentionedActorIds: readonly string[],
+  ): void {
+    // 새 발언자가 말할 때 이전 원탁 발언자의 말풍선은 부드럽게 정리해 말풍선 겹침을 방지
+    for (const [id] of roundtableParticipants.entries()) {
+      if (id === actorId) continue;
+      const otherMotion = motions.get(id);
+      if (otherMotion && otherMotion.speechTimer > 1.2 && otherMotion.speechTimer < 900) {
+        otherMotion.speechTimer = 1.2;
+      }
+    }
+    const speakerEntry = roundtableParticipants.get(actorId);
+    if (speakerEntry) {
+      speakerEntry.speakTimer = Math.max(speakerEntry.speakTimer, 3.8);
+      speakerEntry.lookAtActorId = null;
+    }
+    const speakerMotion = motions.get(actorId);
+    if (speakerMotion) {
+      speakerMotion.hopBoost = Math.max(speakerMotion.hopBoost, 0.78);
+      if (speakerMotion.speech.length > 0 && speakerMotion.speechTimer < 900) {
+        speakerMotion.speechTimer = Math.max(speakerMotion.speechTimer, 12.0);
+      }
+    }
+    for (const mentionedId of mentionedActorIds) {
+      if (mentionedId === actorId) continue;
+      const mentionedEntry = roundtableParticipants.get(mentionedId);
+      if (mentionedEntry) {
+        mentionedEntry.reactTimer = Math.max(mentionedEntry.reactTimer, 1.8);
+        mentionedEntry.reactionKind = "wave";
+        mentionedEntry.lookAtActorId = actorId;
+      }
+      const mentionedMotion = motions.get(mentionedId);
+      if (mentionedMotion) {
+        mentionedMotion.hopBoost = Math.max(mentionedMotion.hopBoost, 0.52);
+      }
+    }
+  }
+
+  function triggerRoundtableDirectiveReaction(
+    participantActorIds: readonly string[],
+    mentionedActorIds: readonly string[],
+  ): void {
+    const targets = mentionedActorIds.length > 0 ? mentionedActorIds : participantActorIds;
+    for (let i = 0; i < targets.length; i += 1) {
+      const actorId = targets[i]!;
+      const entry = roundtableParticipants.get(actorId);
+      if (entry) {
+        entry.reactTimer = Math.max(entry.reactTimer, 2.0);
+        entry.reactionKind = i % 2 === 0 ? "clap" : "wave";
+        entry.lookAtActorId = null;
+      }
+      const m = motions.get(actorId);
+      if (m) {
+        m.hopBoost = Math.max(m.hopBoost, 0.72);
+      }
+    }
+  }
+
   let lastCommandNonce = 0;
 
   const director: ChoreographyDirector = {
@@ -2099,6 +2354,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             flightAlt: 0,
             flightRoll: 0,
             flightPitch: 0,
+            seatYOffset: 0,
           });
         }
       }
@@ -2111,6 +2367,9 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       // 씬 리빌드·초기 베이크 직후 장애물 콜라이더나 좁은 틈 안에 놓인 캐릭터는 가장 가까운 열린 셀로 즉시 구출한다.
       for (let i = 0; i < motionList.length; i += 1) {
         const m = motionList[i]!;
+        if (roundtableActive && roundtableParticipants.get(m.spec.id)?.state.seat.seatKind === "stool") {
+          continue;
+        }
         if (!grid.isOpen(m.x, m.z, 1)) {
           const safe = grid.snapToOpen(m.x, m.z, true, crewSnapScratch);
           m.x = safe.x;
@@ -2190,6 +2449,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     rallyForStandup,
     focusStandupActor,
     celebrateStandupItem,
+    syncRoundtableParticipants,
+    rallyForRoundtable,
+    triggerRoundtableSpeak,
+    triggerRoundtableDirectiveReaction,
     handleCommand(cmd) {
       if (cmd.nonce === lastCommandNonce) return false;
       lastCommandNonce = cmd.nonce;
@@ -2910,6 +3173,149 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           }
         }
 
+        // 합동 작전 원탁 회의 전용 분기: 점호·일반 순찰·도망·수면에 덮이지 않고 좌석·높이·중앙 응시·반응 연출을 유지
+        const rtEntry = roundtableActive ? roundtableParticipants.get(m.spec.id) ?? null : null;
+        if (rtEntry) {
+          if (rtEntry.speakTimer > 0) {
+            rtEntry.speakTimer = Math.max(0, rtEntry.speakTimer - dt);
+          }
+          if (rtEntry.reactTimer > 0) {
+            rtEntry.reactTimer = Math.max(0, rtEntry.reactTimer - dt);
+            if (rtEntry.reactTimer === 0) {
+              rtEntry.lookAtActorId = null;
+            }
+          }
+
+          const anim = getOrCreateAnimState(m.spec.id);
+          advanceActorReactionTimers(anim, dt);
+          anim.banterTimer = 0;
+          anim.banterPartnerX = null;
+          anim.banterPartnerZ = null;
+          anim.sleepyTimer = 0;
+          anim.wasSleeping = false;
+          anim.shakeTimer = 0;
+
+          const isStool = rtEntry.state.seat.seatKind === "stool";
+          const dx = rtEntry.targetX - m.x;
+          const dz = rtEntry.targetZ - m.z;
+          const dist = Math.hypot(dx, dz);
+
+          if (!rtEntry.seated && dist > 0.14) {
+            const approachSpeed = dist < 1.5 ? Math.max(1.25, 3.8 * (dist / 1.5)) : 4.2;
+            const step = Math.min(dist, approachSpeed * dt);
+            let movedDist = step;
+            let moveYaw = Math.atan2(dx, dz);
+            if (isStool && dist <= 2.35) {
+              // 파빌리온 충돌체 내부 쿠션 의자로 부드럽게 진입·착석(충돌체 밀림 예외)
+              m.x += (dx / dist) * step;
+              m.z += (dz / dist) * step;
+            } else {
+              const steered = stepWithObstacleSteering(
+                m.spec.id,
+                m.x,
+                m.z,
+                rtEntry.targetX,
+                rtEntry.targetZ,
+                step,
+                0.44,
+                dt,
+                resolveMovement,
+              );
+              if (steered.moved < step * 0.22 && ((isStool && dist < 3.6) || (!isStool && dist < 1.15))) {
+                m.x += (dx / dist) * step;
+                m.z += (dz / dist) * step;
+              } else {
+                m.x = steered.x;
+                m.z = steered.z;
+                movedDist = steered.moved;
+                if (steered.moved > 0.002) {
+                  moveYaw = steered.yaw;
+                }
+              }
+            }
+            m.tx = rtEntry.targetX;
+            m.tz = rtEntry.targetZ;
+            m.moving = movedDist > 0.002;
+            m.moveSpeed = dt > 0.0001 ? movedDist / dt : 0;
+            let dYaw = moveYaw - m.yaw;
+            while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+            while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+            m.yaw += dYaw * Math.min(1, dt * 10.5);
+            const targetSeatY = isStool && dist < 0.85 ? rtEntry.state.seat.seatYOffset : 0;
+            m.seatYOffset += (targetSeatY - m.seatYOffset) * Math.min(1, dt * 8.0);
+            m.gazeTargetX = WORLD_ROUNDTABLE_POS.x;
+            m.gazeTargetZ = WORLD_ROUNDTABLE_POS.z;
+          } else {
+            rtEntry.seated = true;
+            const snapT = Math.min(1, dt * 10.0);
+            m.x += (rtEntry.targetX - m.x) * snapT;
+            m.z += (rtEntry.targetZ - m.z) * snapT;
+            m.tx = rtEntry.targetX;
+            m.tz = rtEntry.targetZ;
+            m.moving = false;
+            m.moveSpeed = 0;
+            m.seatYOffset += (rtEntry.state.seat.seatYOffset - m.seatYOffset) * Math.min(1, dt * 10.0);
+
+            let desiredYaw = rtEntry.state.seat.facingYaw;
+            let gazeX: number = WORLD_ROUNDTABLE_POS.x;
+            let gazeZ: number = WORLD_ROUNDTABLE_POS.z;
+            if (rtEntry.reactTimer > 0 && rtEntry.lookAtActorId) {
+              const speakerMotion = motions.get(rtEntry.lookAtActorId);
+              if (speakerMotion) {
+                const speakerYaw = Math.atan2(speakerMotion.x - m.x, speakerMotion.z - m.z);
+                let tilt = speakerYaw - desiredYaw;
+                while (tilt > Math.PI) tilt -= Math.PI * 2;
+                while (tilt < -Math.PI) tilt += Math.PI * 2;
+                desiredYaw += Math.max(-0.42, Math.min(0.42, tilt * 0.35));
+                gazeX = speakerMotion.x;
+                gazeZ = speakerMotion.z;
+              }
+            }
+            let dYaw = desiredYaw - m.yaw;
+            while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+            while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+            m.yaw += dYaw * Math.min(1, dt * 8.0);
+            m.gazeTargetX = gazeX;
+            m.gazeTargetZ = gazeZ;
+          }
+
+          const rtPresentation = resolveActorPresentation({
+            state: m.spec.state,
+            activity: m.spec.activity,
+            workStep: m.spec.workStep ?? null,
+            needsAttention: false,
+            focused: false,
+            moving: m.moving,
+            sprinting: m.moveSpeed > WORLD_ACTOR_SPRINT_SPEED,
+            celebrating: director.celebratingTimer > 0,
+            photoPose: anim.photoPoseTimer > 0,
+            emoteKind: anim.emoteKind,
+            emoteRemainingSec: anim.emoteTimer,
+            emoteElapsedSec: anim.emoteElapsed,
+            roundtable: {
+              activity: rtEntry.state.activity,
+              seatKind: rtEntry.state.seat.seatKind,
+              isSpeakingNow: rtEntry.speakTimer > 0,
+              isReactingNow: rtEntry.reactTimer > 0,
+              reactionKind: rtEntry.reactionKind,
+            },
+            surprised: false,
+            shaking: false,
+            bantering: false,
+            speaking: false,
+            sleeping: false,
+            inAttentionRange: false,
+          });
+          m.animPhase = rtPresentation.animPhase;
+          m.worldAnim = rtPresentation.worldAnim;
+          m.expression = rtPresentation.expression;
+          m.blush = rtPresentation.blush;
+          continue;
+        } else if (m.seatYOffset > 0.001) {
+          m.seatYOffset = Math.max(0, m.seatYOffset - dt * 2.8);
+          if (m.seatYOffset < 0.001) m.seatYOffset = 0;
+        }
+
         const patrolPlan = m.spec.role === "commodore" && m.spec.commodoreId
           ? villagePatrolPlans.get(m.spec.commodoreId)
           : undefined;
@@ -3147,6 +3553,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
               ps.faceZ = nextHop.faceZ;
               ps.stuckTimer = 0;
             } else if (distToTarget < 0.28) {
+              if (ps.returningFromRoundtable) {
+                ps.returningFromRoundtable = false;
+                ps.awayFromHome = false;
+                ps.waitTimer = Math.max(ps.waitTimer, 5.5 + Math.random() * 2.5);
+              }
               if (ps.pendingLeisureTag) {
                 const arrivedTag = ps.pendingLeisureTag;
                 ps.pendingLeisureTag = null;
@@ -3278,7 +3689,13 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 ps.stuckTimer = 0;
               }
             }
-            moveSpeed = ps.leisureSprint && !isNight ? 3.65 : ps.awayFromHome ? 2.45 : 2.15;
+            moveSpeed = ps.returningFromRoundtable
+              ? 4.2
+              : ps.leisureSprint && !isNight
+                ? 3.65
+                : ps.awayFromHome
+                  ? 2.45
+                  : 2.15;
 
             // 마실 중인 두 사령관이 3.2m 이내에서 마주치면(쿨다운 18초) 2.5초간 마주 보고 서서 실제 Fleet 상태 수다!
             if (m.moving && ps.greetCooldown <= 0) {
@@ -3902,10 +4319,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       }
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2) continue;
+        if (a.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(a.spec.id))) continue;
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2) continue;
+          if (b.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(b.spec.id))) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           if (dx * dx + dz * dz < 2.4 * 2.4) {
@@ -3917,7 +4334,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
 
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2) continue;
+        if (a.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(a.spec.id))) continue;
 
         // NPC ↔ 제독 통행 양보: 제독이 다가가면 NPC가 자연스럽게 옆으로 비켜서고, 뒤가 벽이면 측면(접선)으로 빠져나와 절대 가두지 않는다.
         const pdx = a.x - playerPos.x;
@@ -3960,7 +4377,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
 
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2) continue;
+          if (b.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(b.spec.id))) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const d = Math.hypot(dx, dz);
@@ -4146,6 +4563,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       animStates.clear();
       standupActive = false;
       standupParticipants.clear();
+      roundtableActive = false;
+      roundtableParticipants.clear();
       huddleActivityTracker.clear();
       huddleGroupsScratch.clear();
       huddleSlotScratch.clear();

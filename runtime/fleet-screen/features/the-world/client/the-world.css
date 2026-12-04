@@ -14645,3 +14645,369 @@ html[data-window-drag="true"] .the-world-root :is(
   font-size: var(--t-xs);
   color: oklch(93% 0.008 85);
 }
+
+
+/* ── 원탁 회의 인월드 드로어 & 팝오버 진행 중 강조 ── */
+
+.the-world-roundtable-item.is-active {
+  border-color: color-mix(in oklch, var(--mongle-indigo) 66%, oklch(100% 0 0 / 24%));
+  background: color-mix(in oklch, var(--mongle-indigo) 16%, oklch(18% 0.018 255 / 90%));
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 12%);
+}
+
+.the-world-roundtable-item-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.the-world-roundtable-badge.is-active {
+  border-color: color-mix(in oklch, var(--mongle-indigo) 62%, transparent);
+  background: color-mix(in oklch, var(--mongle-indigo) 24%, oklch(15% 0.018 258));
+  color: oklch(96% 0.01 255);
+}
+
+.the-world-roundtable-drawer-topic {
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  color: oklch(83% 0.012 255);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.the-world-roundtable-wrapup-btn {
+  padding-inline: 10px;
+  gap: 5px;
+  background: color-mix(in oklch, var(--mongle-indigo) 20%, oklch(22% 0.022 258 / 92%));
+  border-color: color-mix(in oklch, var(--mongle-indigo) 54%, oklch(100% 0 0 / 18%));
+  color: oklch(97% 0.006 85);
+}
+
+.the-world-roundtable-wrapup-btn:hover {
+  background: color-mix(in oklch, var(--mongle-indigo) 32%, oklch(24% 0.022 258 / 96%));
+  border-color: color-mix(in oklch, var(--mongle-indigo) 72%, oklch(100% 0 0 / 26%));
+  color: oklch(99% 0.004 85);
+}
+
+.the-world-roundtable-delete-btn:hover {
+  border-color: color-mix(in oklch, var(--mongle-crimson) 62%, transparent);
+  background: color-mix(in oklch, var(--mongle-crimson) 20%, oklch(22% 0.022 258 / 94%));
+  color: color-mix(in oklch, var(--mongle-crimson) 72%, oklch(98% 0.005 85));
+}
+
+.the-world-roundtable-member-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 22px 6px var(--space-3);
+  border-bottom: 1px solid oklch(100% 0 0 / 12%);
+  background: oklch(13% 0.02 258 / 74%);
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+  mask-image: linear-gradient(to right, oklch(0% 0 0) 0%, oklch(0% 0 0) calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, oklch(0% 0 0) 0%, oklch(0% 0 0) calc(100% - 20px), transparent 100%);
+}
+
+.the-world-roundtable-member-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.the-world-roundtable-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 0 / 14%);
+  background: oklch(21% 0.02 258 / 86%);
+  color: oklch(88% 0.012 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-roundtable-member-chip:hover {
+  background: oklch(27% 0.022 258 / 96%);
+  border-color: oklch(100% 0 0 / 28%);
+  color: oklch(98% 0.006 85);
+}
+
+.the-world-roundtable-member-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-roundtable-member-chip.is-judging {
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, oklch(100% 0 0 / 16%));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.02 258 / 90%));
+  color: oklch(98% 0.006 85);
+}
+
+.the-world-roundtable-member-name {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes the-world-roundtable-judging-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+.the-world-roundtable-judging-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--mongle-amber);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--mongle-amber) 70%, transparent);
+  animation: the-world-roundtable-judging-pulse 1.5s ease-in-out infinite;
+}
+
+.the-world-roundtable-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px 16px;
+  text-align: center;
+}
+
+.the-world-roundtable-state-text {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  color: oklch(88% 0.01 255);
+}
+
+/* 실제 콘솔 TaskforceBody 임베드 호스트 (flex 스크롤 · 컴포저 하단 고정 · 다크/라이트 글래스 대비) */
+.the-world-taskforce-host {
+  --conversation-surface: transparent;
+  --conversation-human-ink: oklch(98% 0.006 85);
+  --conversation-overlay-top: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  gap: 0;
+  position: relative;
+}
+
+.the-world-taskforce-host > .taskforce-conversation,
+.the-world-taskforce-host .group-chat {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  background: transparent;
+}
+
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .group-chat-log,
+.the-world-taskforce-host .group-chat-log {
+  padding-inline: var(--space-3);
+  padding-top: 14px;
+}
+
+.the-world-taskforce-host .group-chat-column {
+  padding-top: 4px;
+  color: oklch(97% 0.006 85);
+}
+
+:root[data-theme="light"] .the-world-root .the-world-taskforce-host .group-chat-bubble.is-agent,
+.the-world-root .the-world-taskforce-host .group-chat-bubble.is-agent {
+  background: oklch(23% 0.022 258 / 94%);
+  border: 1px solid oklch(100% 0 0 / 16%);
+  color: oklch(97% 0.006 85);
+  box-shadow: 0 4px 14px oklch(5% 0.02 258 / 26%), inset 0 1px 0 oklch(100% 0 0 / 8%);
+}
+
+.the-world-root .the-world-taskforce-host .group-chat-bubble.is-agent.is-capped {
+  --group-chat-bubble-face: oklch(23% 0.022 258 / 96%);
+}
+
+.the-world-root .the-world-taskforce-host .group-chat-bubble.is-human {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-indigo) 46%, oklch(24% 0.024 258 / 96%)) 0%,
+    color-mix(in oklch, var(--mongle-amber) 18%, color-mix(in oklch, var(--mongle-indigo) 32%, oklch(24% 0.024 258 / 96%))) 100%
+  );
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 42%, color-mix(in oklch, var(--mongle-indigo) 56%, oklch(100% 0 0 / 24%)));
+  color: oklch(98% 0.006 85);
+  box-shadow: 0 4px 16px oklch(5% 0.02 258 / 30%), inset 0 1px 0 oklch(98% 0.012 85 / 18%);
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .group-chat-bubble.is-human.is-pending {
+  opacity: 0.76;
+  border: 1px dashed color-mix(in oklch, var(--mongle-amber) 54%, oklch(100% 0 0 / 28%));
+  background: color-mix(in oklch, var(--mongle-indigo) 28%, oklch(22% 0.022 258 / 92%));
+  color: oklch(97% 0.006 85);
+}
+
+.the-world-taskforce-host .group-chat-agent-name,
+.the-world-taskforce-host .group-chat-name {
+  color: oklch(96% 0.006 85);
+}
+
+.the-world-taskforce-host .group-chat-time {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: oklch(21% 0.022 258 / 80%);
+  border: 1px solid oklch(100% 0 0 / 12%);
+  color: oklch(84% 0.012 255);
+}
+
+.the-world-taskforce-host .group-chat-line {
+  color: oklch(86% 0.012 255);
+}
+
+.the-world-taskforce-host :is(.group-chat-membership, .group-chat-board, .group-chat-line-summary, .group-chat-note) {
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  background: oklch(23% 0.022 258 / 86%);
+  border: 1px solid oklch(100% 0 0 / 15%);
+  color: oklch(89% 0.01 255);
+}
+
+.the-world-taskforce-host :is(.group-chat-line-summary:hover, button.group-chat-board:hover) {
+  background: oklch(29% 0.024 258 / 94%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, oklch(100% 0 0 / 20%));
+  color: oklch(97% 0.006 85);
+}
+
+.the-world-taskforce-host .group-chat-line-who {
+  color: oklch(97% 0.006 85);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-taskforce-host :is(.group-chat-line-sep, .group-chat-line-arrow) {
+  color: oklch(78% 0.012 255);
+}
+
+.the-world-taskforce-host .group-chat-line-time {
+  color: oklch(83% 0.012 255);
+}
+
+.the-world-taskforce-host .taskforce-paused {
+  border-color: color-mix(in oklch, var(--mongle-amber) 44%, oklch(100% 0 0 / 14%));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, oklch(20% 0.022 258 / 94%));
+  color: oklch(97% 0.006 85);
+}
+
+.the-world-taskforce-host .taskforce-foot {
+  padding: 8px var(--space-3) var(--space-3);
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .fc-composer-capsule,
+.the-world-root .the-world-taskforce-host .fc-composer-capsule {
+  background: oklch(20% 0.022 258 / 95%);
+  border: 1px solid oklch(100% 0 0 / 20%);
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 8%);
+  color: oklch(97% 0.006 85);
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .fc-composer-capsule:focus-within,
+.the-world-root .the-world-taskforce-host .fc-composer-capsule:focus-within {
+  border-color: color-mix(in oklch, var(--mongle-amber) 68%, oklch(100% 0 0 / 24%));
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mongle-amber) 18%, transparent);
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root .the-world-taskforce-host .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]),
+.the-world-root .the-world-taskforce-host .fc-composer-circle {
+  background: oklch(25% 0.022 258 / 90%);
+  border-color: oklch(100% 0 0 / 16%);
+  color: oklch(92% 0.008 85);
+}
+
+.the-world-root .the-world-taskforce-host .fc-composer-circle:hover {
+  background: oklch(31% 0.024 258 / 96%);
+  color: oklch(98% 0.004 85);
+}
+
+.the-world-root .the-world-taskforce-host .fc-composer-input,
+.the-world-root .the-world-taskforce-host .objectives-commodore-ref-input {
+  color: oklch(97% 0.006 85);
+}
+
+.the-world-root .the-world-taskforce-host .fc-composer-input::placeholder,
+.the-world-root .the-world-taskforce-host .objectives-commodore-ref-input.is-empty::before {
+  color: oklch(80% 0.012 255);
+}
+
+.the-world-taskforce-host .fc-composer-send:not(:disabled):not(.is-idle) {
+  background: var(--mongle-amber);
+  color: oklch(14% 0.018 258);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 72%, oklch(100% 0 0 / 35%));
+}
+
+.the-world-taskforce-host .fc-composer-send.is-idle {
+  background: oklch(26% 0.022 258 / 92%);
+  color: oklch(84% 0.012 255);
+  border: 1px solid oklch(100% 0 0 / 16%);
+}
+
+/* 실제 콘솔 TaskforceDetails 임베드 호스트 (세부 정보 · 활동) */
+.the-world-taskforce-details-host {
+  gap: 0;
+  min-height: 0;
+}
+
+.the-world-taskforce-details-host .taskforce-details {
+  color: var(--text-primary);
+}
+
+.the-world-taskforce-details-host .objectives-commodore-description-preview {
+  color: oklch(94% 0.008 85);
+  background: oklch(19% 0.022 258 / 86%);
+  border: 1px solid oklch(100% 0 0 / 14%);
+  border-radius: var(--radius-md);
+  padding: 9px 11px;
+}
+
+.the-world-taskforce-details-host .objectives-commodore-description-preview:hover {
+  background: oklch(24% 0.022 258 / 94%);
+  border-color: color-mix(in oklch, var(--mongle-indigo) 54%, oklch(100% 0 0 / 20%));
+}
+
+.the-world-taskforce-details-host .taskforce-member:hover,
+.the-world-taskforce-details-host .taskforce-member:focus-within {
+  background: oklch(25% 0.022 258 / 84%);
+}
+
+.the-world-taskforce-details-host .commodore-theaters-add {
+  color: oklch(90% 0.01 255);
+}
+
+.the-world-taskforce-details-host .commodore-theaters-add:hover:not(:disabled) {
+  background: oklch(25% 0.022 258 / 86%);
+  color: oklch(98% 0.006 85);
+}
+
+.the-world-taskforce-details-host .objectives-btn {
+  border: 1px solid oklch(100% 0 0 / 18%);
+  background: oklch(24% 0.022 258 / 90%);
+  color: oklch(96% 0.006 85);
+}
+
+.the-world-taskforce-details-host .objectives-btn:hover:not(:disabled) {
+  background: oklch(30% 0.024 258 / 96%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .the-world-roundtable-judging-dot {
+    animation: none;
+  }
+}

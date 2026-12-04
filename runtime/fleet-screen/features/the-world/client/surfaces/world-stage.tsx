@@ -61,6 +61,7 @@ import {
   closeQuestBoard,
   closeQuickJump,
   closeRoundtable,
+  closeRoundtableMeeting,
   closeSkyQuickMenu,
   closeStandup,
   closeWarRoom,
@@ -76,6 +77,7 @@ import {
   openMailbox,
   openQuestBoard,
   openRoundtable,
+  openRoundtableMeeting,
   openSkyQuickMenu,
   openStandup,
   openWarRoom,
@@ -107,6 +109,7 @@ import {
   setPhotoFov,
   setPhotoMode,
   setQuickJumpOpen,
+  setRoundtableDrawerTab,
   setSittingAtCampfire,
   setStampBookOpen,
   setStandupFocusedCommodore,
@@ -142,6 +145,13 @@ import {
   writeWorldRecapBaseline,
   type WorldRecapDeltaItem,
 } from "./world-recap-card.js";
+import {
+  computeRoundtableSeatLayout,
+  createDefaultRoundtableChoreographyHook,
+  type RoundtableActorPresentationState,
+  type RoundtableChoreographyHook,
+} from "../roundtable/roundtable-choreography-hook.js";
+import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
 import { WorldEmoteWheel, type WorldAdmiralEmoteKind } from "./world-emote-wheel.js";
 import { WorldGazette } from "./world-gazette.js";
@@ -650,18 +660,59 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleOpenTaskforceFromRoundtable = useCallback((taskforceId: string) => {
     closeRoundtable();
-    if (deps.openTaskforceInConsole) {
-      deps.openTaskforceInConsole(taskforceId);
-      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
-    }
-  }, [deps]);
+    openRoundtableMeeting(taskforceId);
+  }, []);
 
   const handleCreateTaskforceFromRoundtable = useCallback(() => {
     closeRoundtable();
     if (deps.openCreateTaskforce) {
-      deps.openCreateTaskforce();
-      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+      deps.openCreateTaskforce({
+        onCreated: (createdId) => {
+          openRoundtableMeeting(createdId);
+        },
+      });
     }
+  }, [deps]);
+
+  const handleCloseRoundtableMeeting = useCallback(() => {
+    closeRoundtableMeeting();
+  }, []);
+
+  const handleSelectCommodoreFromRoundtable = useCallback((commodoreId: string) => {
+    const targetActor = actorsRef.current.find(
+      (actor) => actor.role === "commodore" && actor.commodoreId === commodoreId,
+    );
+    if (!targetActor) return;
+    playDistrictSelect();
+    openActorDialogue(targetActor.id);
+    runtimeRef.current?.approachActor(targetActor.id);
+  }, []);
+
+  const handleOpenObjectiveFromRoundtable = useCallback((commodoreId: string, objectiveId: string) => {
+    const targetActor = actorsRef.current.find(
+      (actor) => actor.role === "commodore" && actor.commodoreId === commodoreId,
+    );
+    if (!targetActor) {
+      deps.openObjectiveInConsole(commodoreId, objectiveId);
+      exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+      return;
+    }
+    playDistrictSelect();
+    openActorPanel(targetActor.id, "goals", objectiveId);
+    runtimeRef.current?.approachActor(targetActor.id);
+  }, [deps]);
+
+  const handleOpenRoundtableInConsole = useCallback(() => {
+    const taskforceId = getWorldStoreSnapshot().activeRoundtableTaskforceId;
+    if (!taskforceId || !deps.openTaskforceInConsole) return;
+    deps.openTaskforceInConsole(taskforceId);
+    exitTheWorld({ reducedMotion: deps.isReducedMotion() });
+  }, [deps]);
+
+  const handleDeleteRoundtableTaskforce = useCallback(() => {
+    const taskforceId = getWorldStoreSnapshot().activeRoundtableTaskforceId;
+    if (!taskforceId) return;
+    deps.deleteTaskforceInConsole?.(taskforceId);
   }, [deps]);
 
   const handleOpenTaskforceSettingsFromRoundtable = useCallback(() => {
@@ -1171,6 +1222,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.stampBookOpen
     || controlsGuideOpen
     || store.roundtableOpen
+    || store.activeRoundtableTaskforceId !== null
     || store.chatActive
     || store.quickJumpOpen
     || store.emoteWheelOpen
@@ -2114,6 +2166,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (getWorldStoreSnapshot().photoMode) setPhotoMode(false);
     if (getWorldStoreSnapshot().cinemaMode) setCinemaMode(false);
     if (getWorldStoreSnapshot().sittingAtCampfire) setSittingAtCampfire(false);
+
+    if (req.kind === "taskforce" && req.taskforceId) {
+      playDistrictSelect();
+      openRoundtableMeeting(req.taskforceId);
+      return;
+    }
 
     const targetActor = req.kind === "objective" && req.objectiveId
       ? (actorsRef.current.find((a) => a.objectiveId === req.objectiveId || a.rootObjectiveId === req.objectiveId)
@@ -3373,11 +3431,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     };
   }, [deps, pushCelebrationToast]);
 
+  const suppressNearPlayerLabels = store.overviewMode || Boolean(store.activeRoundtableTaskforceId);
   const visibleLabelMetas = useMemo(
-    () => (store.overviewMode
+    () => (suppressNearPlayerLabels
       ? labelMetas.map((lbl) => (lbl.isNearPlayer ? { ...lbl, isNearPlayer: false } : lbl))
       : labelMetas),
-    [labelMetas, store.overviewMode],
+    [labelMetas, suppressNearPlayerLabels],
   );
 
   const anyModalOpen = store.questBoardOpen
@@ -3421,6 +3480,146 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     syncHoveredActor,
     syncPlayerHover,
   ]);
+  const activeRoundtableTaskforceId = store.activeRoundtableTaskforceId;
+  const roundtableMeetingOpen = activeRoundtableTaskforceId !== null;
+  const activeRoundtableLive = deps.useWorldTaskforceLive?.(activeRoundtableTaskforceId) ?? null;
+
+  const roundtableParticipants = useMemo<readonly RoundtableActorPresentationState[]>(() => {
+    if (!activeRoundtableTaskforceId) return [];
+    const commodoreById = new Map<string, WorldActorSpec>();
+    for (const actor of snapshot.actors) {
+      if (actor.role === "commodore" && actor.commodoreId) {
+        commodoreById.set(actor.commodoreId, actor);
+      }
+    }
+    const memberIds = activeRoundtableLive?.memberCommodoreIds
+      ?? taskforces.find((tf) => tf.id === activeRoundtableTaskforceId)?.memberCommodoreIds
+      ?? [];
+    const memberActors = memberIds
+      .map((cid) => commodoreById.get(cid))
+      .filter((actor): actor is WorldActorSpec => actor !== undefined);
+    const seats = computeRoundtableSeatLayout(memberActors.length);
+    const judgingSet = new Set(activeRoundtableLive?.judgingCommodoreIds ?? []);
+    const latestCommodoreId = activeRoundtableLive?.recentEntries
+      .findLast((entry) => entry.speakerKind === "commodore" && entry.commodoreId)?.commodoreId ?? null;
+
+    return memberActors.map((actor, index) => {
+      const cid = actor.commodoreId!;
+      return {
+        actorId: actor.id,
+        commodoreId: cid,
+        seat: seats[index]!,
+        activity: judgingSet.has(cid) ? "judging" : "listening",
+        isLatestSpeaker: latestCommodoreId === cid,
+      };
+    });
+  }, [activeRoundtableLive, activeRoundtableTaskforceId, snapshot.actors, taskforces]);
+
+  const roundtableHookRef = useRef<RoundtableChoreographyHook | null>(null);
+  if (roundtableHookRef.current === null) {
+    roundtableHookRef.current = createDefaultRoundtableChoreographyHook(() => runtimeRef.current);
+  }
+  const activeRoundtableStartedIdRef = useRef<string | null>(null);
+  const activeRoundtableMemberKeyRef = useRef<string>("");
+  const lastRoundtableSeqRef = useRef<{ taskforceId: string; seq: number } | null>(null);
+
+  // 원탁 인월드 회의 진입·참여자 동기화·마무리 3D 연출 연결
+  useEffect(() => {
+    const hook = roundtableHookRef.current;
+    if (!hook) return;
+    if (!activeRoundtableTaskforceId || store.lifecycle !== "open") {
+      if (activeRoundtableStartedIdRef.current !== null) {
+        hook.onMeetingEnd();
+        activeRoundtableStartedIdRef.current = null;
+        activeRoundtableMemberKeyRef.current = "";
+        lastRoundtableSeqRef.current = null;
+      }
+      return;
+    }
+    const memberKey = roundtableParticipants.map((p) => p.actorId).join(",");
+    if (activeRoundtableStartedIdRef.current !== activeRoundtableTaskforceId) {
+      if (activeRoundtableStartedIdRef.current !== null) {
+        hook.onMeetingEnd();
+      }
+      activeRoundtableStartedIdRef.current = activeRoundtableTaskforceId;
+      activeRoundtableMemberKeyRef.current = memberKey;
+      lastRoundtableSeqRef.current = null;
+      hook.onMeetingStart(activeRoundtableTaskforceId, roundtableParticipants);
+      return;
+    }
+    hook.onSyncParticipants(roundtableParticipants);
+    if (memberKey !== activeRoundtableMemberKeyRef.current) {
+      activeRoundtableMemberKeyRef.current = memberKey;
+      runtimeRef.current?.rallyForRoundtable?.(roundtableParticipants);
+    }
+  }, [activeRoundtableTaskforceId, roundtableParticipants, store.lifecycle]);
+
+  useEffect(() => () => {
+    if (activeRoundtableStartedIdRef.current !== null) {
+      roundtableHookRef.current?.onMeetingEnd();
+      activeRoundtableStartedIdRef.current = null;
+      activeRoundtableMemberKeyRef.current = "";
+      lastRoundtableSeqRef.current = null;
+    }
+  }, []);
+
+  // 실시간 태스크포스 원장 발언·지시 → 3D 원탁 말풍선 및 반응 애니메이션 동기화
+  useEffect(() => {
+    const hook = roundtableHookRef.current;
+    if (!hook || !activeRoundtableTaskforceId || !activeRoundtableLive || store.lifecycle !== "open") return;
+    if (!activeRoundtableLive.loaded && activeRoundtableLive.recentEntries.length === 0) return;
+
+    const actorIdByCommodore = new Map<string, string>();
+    for (const participant of roundtableParticipants) {
+      actorIdByCommodore.set(participant.commodoreId, participant.actorId);
+    }
+    const participantActorIds = roundtableParticipants.map((p) => p.actorId);
+    const clipSpeech = (raw: string): string => {
+      const compact = raw.replace(/\s+/g, " ").trim();
+      return compact.length > 88 ? `${compact.slice(0, 85)}…` : compact;
+    };
+
+    const entries = activeRoundtableLive.recentEntries;
+    const latestSeq = entries.at(-1)?.seq ?? 0;
+    const cursor = lastRoundtableSeqRef.current;
+
+    if (!cursor || cursor.taskforceId !== activeRoundtableTaskforceId) {
+      lastRoundtableSeqRef.current = { taskforceId: activeRoundtableTaskforceId, seq: latestSeq };
+      // 회의 입장 직후 가장 최근 사령관 발언이 있으면 은은한 말풍선으로 회의 맥락을 시각화한다.
+      const lastCommodoreEntry = entries.findLast(
+        (entry) => entry.speakerKind === "commodore" && entry.commodoreId && entry.text.trim(),
+      );
+      if (lastCommodoreEntry?.commodoreId) {
+        const speakerActorId = actorIdByCommodore.get(lastCommodoreEntry.commodoreId);
+        if (speakerActorId) {
+          const mentionedActorIds = lastCommodoreEntry.mentions
+            .map((cid) => actorIdByCommodore.get(cid))
+            .filter((id): id is string => Boolean(id));
+          hook.onParticipantSpeak(speakerActorId, clipSpeech(lastCommodoreEntry.text), mentionedActorIds);
+        }
+      }
+      return;
+    }
+
+    if (latestSeq <= cursor.seq) return;
+    const freshEntries = entries.filter((entry) => entry.seq > cursor.seq);
+    lastRoundtableSeqRef.current = { taskforceId: activeRoundtableTaskforceId, seq: latestSeq };
+
+    for (const entry of freshEntries) {
+      const mentionedActorIds = entry.mentions
+        .map((cid) => actorIdByCommodore.get(cid))
+        .filter((id): id is string => Boolean(id));
+      if (entry.speakerKind === "commodore" && entry.commodoreId) {
+        const speakerActorId = actorIdByCommodore.get(entry.commodoreId);
+        if (speakerActorId) {
+          hook.onParticipantSpeak(speakerActorId, clipSpeech(entry.text), mentionedActorIds);
+        }
+      } else if (entry.speakerKind === "person") {
+        hook.onPersonDirective(participantActorIds, mentionedActorIds);
+      }
+    }
+  }, [activeRoundtableLive, activeRoundtableTaskforceId, roundtableParticipants, store.lifecycle]);
+
   const panelMode = selectedActor !== null ? resolveDrawerMode(store.interactionMode) : null;
   const activeDrawerVillage = useMemo(() => {
     if (panelMode === null || !selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) {
@@ -3446,6 +3645,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.sittingAtCampfire
     || store.cinemaMode
     || store.overviewMode
+    || roundtableMeetingOpen
     || store.interactionMode !== "closed";
 
   useEffect(() => {
@@ -3743,7 +3943,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         photoMode={store.photoMode}
         cinemaMode={store.cinemaMode}
         sittingAtCampfire={store.sittingAtCampfire || store.overviewMode}
-        suppressInteractPrompts={store.fishingPhase !== "idle" || activeInteractTarget !== "actor"}
+        suppressInteractPrompts={store.fishingPhase !== "idle" || activeInteractTarget !== "actor" || roundtableMeetingOpen}
         activeInteractTarget={activeInteractTarget}
         suppressAllLabels={store.admiralCustomizerOpen || pondViewOpen}
         overviewMode={store.overviewMode}
@@ -3777,7 +3977,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onVillageSignPointerDown={handleVillageSignPointerDown}
         onVillageSignClick={handleVillageSignClick}
         onOpenWarRoom={handleOpenWarRoom}
-        onOpenRoundtable={handleOpenRoundtable}
+        onOpenRoundtable={roundtableMeetingOpen ? undefined : handleOpenRoundtable}
         onSitAtCampfire={handleSitAtCampfireFromSign}
         onOpenQuestBoard={handleOpenQuestBoardFromSign}
         onInteractActor={handleInteractActorFromLabel}
@@ -4024,7 +4224,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               ) : null}
             </div>
           ) : null}
-          {!store.photoMode && !store.cinemaMode && !store.overviewMode && !store.standupOpen && !anyModalOpen && !pondViewOpen && store.interactionMode === "closed"
+          {!store.photoMode && !store.cinemaMode && !store.overviewMode && !store.standupOpen && !roundtableMeetingOpen && !anyModalOpen && !pondViewOpen && store.interactionMode === "closed"
             && (showNearFieldReviewChip || showDockInteractPrompt) ? (
             <div className="the-world-proximity-dock">
               {showNearFieldReviewChip && nearFieldReviewTarget ? (
@@ -4268,6 +4468,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             && !anyModalOpen
             && !pondViewOpen
             && panelMode === null
+            && !roundtableMeetingOpen
             && store.interactionMode === "closed" ? (() => {
               const flag = store.operationFlag;
               const slotOffset = (onboardingHintVisible ? 1 : 0) + (focusTimerDocked ? 1 : 0);
@@ -4315,7 +4516,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 </div>
               );
             })() : null}
-          {recapItems.length > 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && panelMode === null && selectedDistrict === null ? (
+          {recapItems.length > 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && panelMode === null && !roundtableMeetingOpen && selectedDistrict === null ? (
             <WorldRecapCard
               items={recapItems}
               locale={locale}
@@ -4331,6 +4532,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             toastKind={celebrationToast ? "celebration" : "info"}
             hideBottom={
               panelMode !== null
+              || roundtableMeetingOpen
               || store.interactionMode !== "closed"
               || anyModalOpen
               || pondViewOpen
@@ -4437,6 +4639,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             deps={deps}
             hidden={
               panelMode !== null
+              || roundtableMeetingOpen
               || anyModalOpen
               || store.cinemaMode
               || store.photoMode
@@ -4450,7 +4653,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onStatusBanner={pushToast}
             onExecuteSlashCommand={handleExecuteSlashCommand}
           />
-          {liveEventChip && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && selectedDistrict === null ? (
+          {liveEventChip && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && !roundtableMeetingOpen && selectedDistrict === null ? (
             <div
               className={`the-world-live-event-chip is-${liveEventChip.kind}${store.minimapCollapsed ? " is-minimap-collapsed" : ""}`}
               role="status"
@@ -4494,6 +4697,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && !anyModalOpen
               && !pondViewOpen
               && panelMode === null
+              && !roundtableMeetingOpen
               && selectedDistrict === null
             }
             collapsed={store.minimapCollapsed}
@@ -4512,6 +4716,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             open={store.roundtableOpen}
             taskforces={taskforces}
             actors={snapshot.actors}
+            activeTaskforceId={activeRoundtableTaskforceId}
             taskforceEnabled={deps.isTaskforceEnabled?.() ?? false}
             locale={locale}
             onOpenTaskforce={handleOpenTaskforceFromRoundtable}
@@ -4716,6 +4921,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onSwitchActor={handleSwitchPanelActor}
               onJumpToDistrict={handleJumpToPanelDistrict}
               onStatusBanner={pushToast}
+            />
+          ) : null}
+          {activeRoundtableTaskforceId ? (
+            <WorldRoundtableDrawer
+              taskforceId={activeRoundtableTaskforceId}
+              live={activeRoundtableLive}
+              tab={store.roundtableDrawerTab}
+              actors={snapshot.actors}
+              deps={deps}
+              onChangeTab={setRoundtableDrawerTab}
+              onSelectCommodore={handleSelectCommodoreFromRoundtable}
+              onOpenObjective={handleOpenObjectiveFromRoundtable}
+              onOpenInConsole={deps.openTaskforceInConsole ? handleOpenRoundtableInConsole : undefined}
+              onDeleteTaskforce={deps.deleteTaskforceInConsole ? handleDeleteRoundtableTaskforce : undefined}
+              onClose={handleCloseRoundtableMeeting}
             />
           ) : null}
         </>

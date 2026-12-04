@@ -1,6 +1,10 @@
 import type { MongleActivity, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import type { CommodoreStatusKind } from "../../shared/commodore-status-projection.js";
+import type {
+  RoundtableParticipantActivity,
+  RoundtableSeatKind,
+} from "../roundtable/roundtable-choreography-hook.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 
 /**
@@ -156,6 +160,47 @@ export function shouldStandupActorFaceViewer(
   return Boolean(standup) && !moving;
 }
 
+/**
+ * 합동 작전 원탁(Taskforce Roundtable) 인월드 회의 사령관 상태별 동작·표정 우선순위 순수 정책 입력.
+ *
+ * 우선순위 (높음 → 낮음):
+ * 1. 발언 중(`isSpeakingNow` 또는 `activity === "speaking"`) → `talk` + `happy`, 은은한 볼터치
+ * 2. 지시 수신/언급 호응(`isReactingNow` 또는 `activity === "reacting"`) → `clap` 또는 `wave` + `happy`
+ * 3. 조율·판단 중(`activity === "judging"`) → `work-think` + `focused`
+ * 4. 경청(`activity === "listening"`) → 쿠션 의자(`seatKind === "stool"`)면 `sit` + `normal`, 외곽 입석이면 `idle` + `normal`
+ */
+export interface RoundtablePresentationPolicyInput {
+  readonly activity: RoundtableParticipantActivity;
+  readonly seatKind: RoundtableSeatKind;
+  readonly isSpeakingNow?: boolean | undefined;
+  readonly isReactingNow?: boolean | undefined;
+  readonly reactionKind?: "wave" | "clap" | undefined;
+}
+
+export type RoundtablePresentationPose = ActorPoseSurface;
+
+export function resolveRoundtablePresentationPose(
+  input: RoundtablePresentationPolicyInput,
+): RoundtablePresentationPose {
+  if (input.isSpeakingNow || input.activity === "speaking") {
+    return { worldAnim: "talk", expression: "happy", blush: 0.36 };
+  }
+  if (input.isReactingNow || input.activity === "reacting") {
+    return {
+      worldAnim: input.reactionKind === "clap" ? "clap" : "wave",
+      expression: "happy",
+      blush: 0.48,
+    };
+  }
+  if (input.activity === "judging") {
+    return { worldAnim: "work-think", expression: "focused", blush: 0.12 };
+  }
+  if (input.seatKind === "stool") {
+    return { worldAnim: "sit", expression: "normal", blush: 0.08 };
+  }
+  return { worldAnim: "idle", expression: "normal", blush: 0.06 };
+}
+
 export interface ActorPresentationInput {
   readonly state: MongleState;
   readonly activity?: MongleActivity | null | undefined;
@@ -179,6 +224,8 @@ export interface ActorPresentationInput {
   readonly emoteElapsedSec?: number | undefined;
   /** P2-1 광장 아침 점호 참여 상태(정지 중일 때 `resolveStandupPresentationPose` 우선 적용). */
   readonly standup?: StandupPresentationPolicyInput | null | undefined;
+  /** 합동 작전 원탁 회의 참여 상태(정지 중일 때 `resolveRoundtablePresentationPose` 우선 적용). */
+  readonly roundtable?: RoundtablePresentationPolicyInput | null | undefined;
   /** 깜짝 반응 활성 여부. */
   readonly surprised?: boolean | undefined;
   /** 우천 빗물 털기 활성 여부(월드 장면 문맥). */
@@ -330,6 +377,8 @@ export function resolveActorPresentation(input: ActorPresentationInput): ActorPr
     }
   } else if (input.standup && !input.moving) {
     base = resolveStandupPresentationPose(input.standup);
+  } else if (input.roundtable && !input.moving) {
+    base = resolveRoundtablePresentationPose(input.roundtable);
   } else if (input.surprised) {
     base = { worldAnim: "idle", expression: "surprised", blush: 0.35 };
   } else if (input.shaking) {

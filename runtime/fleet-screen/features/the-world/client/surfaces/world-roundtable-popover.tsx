@@ -12,6 +12,7 @@ export interface WorldRoundtablePopoverProps {
   readonly taskforces: readonly WorldTaskforceSummary[];
   readonly actors: readonly WorldActorSpec[];
   readonly taskforceEnabled: boolean;
+  readonly activeTaskforceId?: string | null | undefined;
   readonly locale?: ConsoleLocale | undefined;
   readonly onOpenTaskforce: (taskforceId: string) => void;
   readonly onCreateTaskforce?: (() => void) | undefined;
@@ -31,6 +32,7 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
   taskforces,
   actors,
   taskforceEnabled,
+  activeTaskforceId,
   locale,
   onOpenTaskforce,
   onCreateTaskforce,
@@ -117,26 +119,35 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
                   .map((cid) => commodoreById.get(cid))
                   .filter((a): a is WorldActorSpec => a !== undefined);
                 const isJudging = tf.judgingCount > 0;
+                const isActive = activeTaskforceId === tf.id;
                 return (
                   <button
                     key={tf.id}
                     type="button"
-                    className={`the-world-roundtable-item${isJudging ? " is-judging" : ""}`}
+                    className={`the-world-roundtable-item${isJudging ? " is-judging" : ""}${isActive ? " is-active" : ""}`}
+                    aria-current={isActive ? "true" : undefined}
                     aria-label={t("theWorld.roundtable.openItemAria", { name: tf.name })}
                     onClick={() => onOpenTaskforce(tf.id)}
                   >
                     <div className="the-world-roundtable-item-top">
                       <span className="the-world-roundtable-item-name">{tf.name}</span>
-                      {isJudging ? (
-                        <span className="the-world-roundtable-badge is-judging">
-                          <span className="the-world-work-chip-dot" aria-hidden="true" />
-                          <span>{t("theWorld.roundtable.judgingBadge", { count: tf.judgingCount })}</span>
-                        </span>
-                      ) : (
-                        <span className="the-world-roundtable-badge">
-                          {t("theWorld.roundtable.memberCount", { count: tf.memberCommodoreIds.length })}
-                        </span>
-                      )}
+                      <div className="the-world-roundtable-item-badges">
+                        {isActive ? (
+                          <span className="the-world-roundtable-badge is-active">
+                            {t("theWorld.roundtable.activeBadge")}
+                          </span>
+                        ) : null}
+                        {isJudging ? (
+                          <span className="the-world-roundtable-badge is-judging">
+                            <span className="the-world-work-chip-dot" aria-hidden="true" />
+                            <span>{t("theWorld.roundtable.judgingBadge", { count: tf.judgingCount })}</span>
+                          </span>
+                        ) : (
+                          <span className="the-world-roundtable-badge">
+                            {t("theWorld.roundtable.memberCount", { count: tf.memberCommodoreIds.length })}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {members.length > 0 ? (

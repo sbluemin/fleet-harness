@@ -215,6 +215,7 @@ export function useWorldShortcuts({
       ) {
         if (
           snap.interactionMode === "closed"
+          && snap.activeRoundtableTaskforceId === null
           && snap.selectedDistrictId === null
           && !anyModalOpen
           && !hasOpenHudPopover(snap)
@@ -262,7 +263,7 @@ export function useWorldShortcuts({
           setCinemaMode(false);
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode) {
           event.preventDefault();
           playOverviewToggle(true);
           toggleCinemaMode();
@@ -330,7 +331,7 @@ export function useWorldShortcuts({
           onCloseFastTravel();
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           if (snap.fishingPhase !== "idle") {
             onCancelFishing();
@@ -354,7 +355,7 @@ export function useWorldShortcuts({
           onCloseControlsGuide();
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           onToggleControlsGuide();
           return;
@@ -375,7 +376,7 @@ export function useWorldShortcuts({
           setEmoteWheelOpen(false);
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode && !snap.overviewMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode && !snap.overviewMode) {
           event.preventDefault();
           playDistrictSelect();
           toggleEmoteWheel();
@@ -391,7 +392,7 @@ export function useWorldShortcuts({
         && !event.altKey
         && !event.shiftKey
       ) {
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.cinemaMode) {
           event.preventDefault();
           playPhotoShutter();
           togglePhotoMode();
@@ -459,7 +460,7 @@ export function useWorldShortcuts({
         && !event.altKey
         && !event.shiftKey
       ) {
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           if (pondViewOpenRef.current) {
             onClosePondView();
@@ -482,6 +483,7 @@ export function useWorldShortcuts({
       ) {
         if (
           snap.interactionMode === "closed"
+          && snap.activeRoundtableTaskforceId === null
           && snap.selectedDistrictId === null
           && !hasOpenHudPopover(snap)
           && !anyModalOpen
@@ -529,7 +531,7 @@ export function useWorldShortcuts({
           closeActorInteraction();
           return;
         }
-        if (snap.interactionMode === "closed" && !snap.chatActive) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !snap.chatActive) {
           if (snap.sittingAtCampfire) {
             event.preventDefault();
             setSittingAtCampfire(false);
@@ -620,6 +622,7 @@ export function useWorldShortcuts({
           && !snap.districtContextMenu
           && !snap.mailboxOpen
           && !snap.roundtableOpen
+          && snap.activeRoundtableTaskforceId === null
           && !snap.gazetteOpen
           && !snap.stampBookOpen
           && !snap.warRoomOpen
