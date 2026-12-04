@@ -548,15 +548,26 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     const longFirstLine = "첫 줄은 80자를 넘는 긴 제목이어서 title은 말줄임으로 잘리지만 description은 200자 안쪽이라 원문을 그대로 보존해야 한다 (1234567890)";
     expect(longFirstLine.length).toBeGreaterThan(80);
     expect(longFirstLine.length).toBeLessThan(200);
-    const longDetail = "세부 맥락 ".repeat(320).trim(); // > MAX_MEMORY_BODY(1500), <= MAX_INTEL_TEXT(4000)
-    const collideText = `${longFirstLine}\n## 배포 주의\n${longDetail}`;
+    const longDetail = "세부 맥락 ".repeat(300).trim(); // > MAX_MEMORY_BODY(1500), <= MAX_INTEL_TEXT(4000)
+    const collideText = [
+      longFirstLine,
+      "## 배포 주의",
+      "```bash",
+      "## 코드 블록 안의 샵 주석",
+      "pnpm build",
+      "```",
+      "## How to apply",
+      longDetail,
+    ].join("\n");
     expect(collideText.length).toBeGreaterThan(1_500);
     expect(collideText.length).toBeLessThanOrEqual(4_000);
 
+    const editedCreatedAt = Date.parse("2026-01-10T00:00:00.000Z");
+    const editedUpdatedAt = Date.parse("2026-02-20T12:30:00.000Z");
     const alphaSources = [{ id: "s_gh", kind: "github-issues", label: "Fleet Issues", locator: "example/fleet" }];
     const alphaIntel = [
       { id: collideId, at: 1_700_000_000_000, source: "person", text: collideText },
-      { id: editedId, at: 1_700_010_000_000, editedAt: 1_700_090_000_000, source: "s_gh", text: "릴리스 차단 이슈 추적\n마일스톤 v2 확인" },
+      { id: editedId, at: editedCreatedAt, editedAt: editedUpdatedAt, source: "s_gh", text: "릴리스 차단 이슈 추적\n마일스톤 v2 확인" },
       { id: handoffId, at: 1_700_020_000_000, source: `commodore:${betaId}`, text: "인계 메모 제목\n인계 본문 둘째 줄" },
     ];
     const alphaStateFile = path.join(alphaDir, "state.json");
@@ -569,11 +580,12 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
       theaters: [{ path: alphaRoot }],
     }));
 
-    // Beta: 별도 사령관의 고유 intel(교차 격리 검증)
+    // Beta: 별도 사령관의 고유 intel(교차 격리 + 구형 스키마가 허용하는 공백·유니코드 id/source 보존 검증)
+    const betaIntelId = "한글 ID / Mixed Case";
     write(path.join(betaDir, "state.json"), JSON.stringify({
       ...EMPTY_COMMODORE_STATE,
       alias: "Beta",
-      intel: [{ id: "i_beta", at: 1_700_030_000_000, source: "person", text: "베타 전용 정보\n베타 본문" }],
+      intel: [{ id: betaIntelId, at: 1_700_030_000_000, source: "custom source: 팀 노트", text: "베타 전용 정보\n베타 본문" }],
       theaters: [{ path: betaRoot }],
     }));
 
@@ -729,7 +741,7 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     expect(migratedCollide.title.length).toBeLessThanOrEqual(80);
     expect(migratedCollide.title.endsWith("…")).toBe(true);
     expect(migratedCollide.description).toBe(longFirstLine);
-    expect(migratedCollide.how).toBe(`${longFirstLine}\n### 배포 주의\n${longDetail}`);
+    expect(migratedCollide.how).toBe(collideText);
     expect(migratedCollide.why).toContain("person");
     expect(migratedCollide.why).toContain(new Date(1_700_000_000_000).toISOString());
     expect(migratedCollide.created).toBe(1_700_000_000_000);
@@ -741,13 +753,13 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
       title: "릴리스 차단 이슈 추적",
       description: "릴리스 차단 이슈 추적",
       how: "릴리스 차단 이슈 추적\n마일스톤 v2 확인",
-      created: 1_700_010_000_000,
-      updated: 1_700_090_000_000,
-      verified: 1_700_090_000_000,
+      created: editedCreatedAt,
+      updated: editedUpdatedAt,
+      verified: editedCreatedAt,
     });
     expect(migratedEdited.why).toContain("Fleet Issues (example/fleet, s_gh)");
-    expect(migratedEdited.why).toContain(new Date(1_700_010_000_000).toISOString());
-    expect(migratedEdited.why).toContain(new Date(1_700_090_000_000).toISOString());
+    expect(migratedEdited.why).toContain(new Date(editedCreatedAt).toISOString());
+    expect(migratedEdited.why).toContain(new Date(editedUpdatedAt).toISOString());
 
     const migratedHandoff = alphaEntries.find((entry) => entry.ref === `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${handoffSlug}`)!;
     expect(migratedHandoff).toMatchObject({
@@ -765,14 +777,17 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     expect(alphaIndex).toContain("### 정보");
     expect(alphaIndex).toContain("기존 정보 메모리");
     expect(alphaIndex).toContain("릴리스 차단 이슈 추적");
+    expect(alphaIndex).toContain("(verified 2026-01-10)");
+    expect(alphaIndex).not.toContain("(verified 2026-02-20)");
     expect(alphaIndex).toContain("인계 메모 제목");
     expect(alphaIndex).not.toContain("베타 전용 정보");
 
     // Beta & 구형 workspace 격리 이관 확인
     const betaEntries = (await call("commodore/memory", { commodoreId: betaId })).entries as ReturnType<typeof listMemoryEntries>;
     expect(betaEntries.map((entry) => ({ ref: entry.ref, title: entry.title, topic: entry.topic }))).toEqual([
-      { ref: `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${legacyIntelBaseSlug("i_beta")}`, title: "베타 전용 정보", topic: INTEL_MIGRATION_TOPIC },
+      { ref: `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${legacyIntelBaseSlug(betaIntelId)}`, title: "베타 전용 정보", topic: INTEL_MIGRATION_TOPIC },
     ]);
+    expect(betaEntries[0]!.why).toContain("custom source: 팀 노트");
     const legacyWsOwner = createCommodoreOwnership(deps.paths).legacyOwners(workspaceHash(legacyWsRoot))[0]!;
     expect(legacyWsOwner).toEqual(expect.any(String));
     const legacyWsEntries = (await call("commodore/memory", { commodoreId: legacyWsOwner })).entries as ReturnType<typeof listMemoryEntries>;
@@ -791,6 +806,10 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     const memoryTool = createCommodoreTools({ commodoreId: alphaId, theaterRoot: alphaRoot, store: alphaStore }).find((tool) => tool.name === "memory")!;
     const listed = (await memoryTool.execute({ action: "list" }, { cwd: alphaRoot }) as { structuredContent: { entries: readonly { ref: string; title: string }[] } }).structuredContent;
     expect(listed.entries.filter((entry) => entry.ref.startsWith(`${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/`)).map((entry) => entry.title)).toContain("인계 메모 제목");
+    const viewedCollide = (await memoryTool.execute({ action: "view", ref: migratedCollide.ref }, { cwd: alphaRoot }) as { structuredContent: { how: string; created: string; verified: string } }).structuredContent;
+    expect(viewedCollide.how).toBe(collideText);
+    const viewedEdited = (await memoryTool.execute({ action: "view", ref: migratedEdited.ref }, { cwd: alphaRoot }) as { structuredContent: { created: string; updated: string; verified: string } }).structuredContent;
+    expect(viewedEdited).toMatchObject({ created: new Date(editedCreatedAt).toISOString(), updated: new Date(editedUpdatedAt).toISOString(), verified: new Date(editedCreatedAt).toISOString() });
     const deleted = (await memoryTool.execute({ action: "delete", ref: migratedHandoff.ref, reason: "handover no longer needed" }, { cwd: alphaRoot }) as { isError?: boolean; structuredContent: { deleted: boolean } });
     expect(deleted.isError).not.toBe(true);
     expect(deleted.structuredContent.deleted).toBe(true);

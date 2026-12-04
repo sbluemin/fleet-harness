@@ -34,29 +34,28 @@ export const INTEL_MIGRATION_TOPIC = "정보".normalize("NFC");
 
 /** ISO-8601 4자리 연도(`9999-12-31T23:59:59.999Z`) 상한 — `memory.ts`의 `z.iso.datetime()`이 왕복할 수 있는 범위다. */
 const MAX_LEGACY_TIMESTAMP_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
-const MAX_LEGACY_INTEL_TEXT = 4_000;
 const MEMORY_INDEX_FILE = "MEMORY.md";
 const MIGRATION_MARKER_FILE = ".migration.json";
 const MAX_SLUG_ATTEMPTS = 10_000;
 
 const legacyTimestampSchema = z.number().int().nonnegative().max(MAX_LEGACY_TIMESTAMP_MS);
 
-/** 구형 `state.json`의 `intel` 항목 최소 읽기 스키마. */
+/** 구형 `state.json`의 `intel` 항목 최소 읽기 스키마 — 기존 `commodoreIntelSchema`보다 엄격하지 않게 유지한다. */
 const legacyIntelItemSchema = z.object({
-  id: z.string().min(1).max(128),
+  id: z.string().min(1),
   at: legacyTimestampSchema,
-  source: z.string().min(1).max(128),
-  text: z.string().min(1).max(MAX_LEGACY_INTEL_TEXT).refine((value) => value.trim().length > 0),
+  source: z.string().min(1),
+  text: z.string().min(1).refine((value) => value.trim().length > 0),
   editedAt: legacyTimestampSchema.optional(),
-}).strict();
+});
 
 type LegacyIntelItem = z.output<typeof legacyIntelItemSchema>;
 
 /** `Why` 출처 표기 보강용 구형 `sources` 최소 읽기 스키마 — 손상된 출처가 있어도 유효한 `intel` 이관을 막지 않는다. */
 const legacySourceItemSchema = z.object({
-  id: z.string().min(1).max(128),
-  label: z.string().trim().min(1).max(200),
-  locator: z.string().trim().min(1).max(512),
+  id: z.string().min(1),
+  label: z.string().trim().min(1),
+  locator: z.string().trim().min(1),
 });
 
 type LegacySourceItem = z.output<typeof legacySourceItemSchema>;
@@ -278,15 +277,17 @@ function buildMigratedEntry(
   const sourceMeta = sourcesById.get(item.source);
   const sourceLabel = sourceMeta
     ? `${normalizeSingleLine(sourceMeta.label)} (${normalizeSingleLine(sourceMeta.locator)}, ${normalizeSingleLine(item.source)})`
-    : normalizeSingleLine(item.source);
+    : (normalizeSingleLine(item.source) || "(blank)");
   const atIso = new Date(item.at).toISOString();
   const editedPart = item.editedAt !== undefined ? `, edited: ${new Date(item.editedAt).toISOString()}` : "";
-  const why = sanitizeSectionBody(`Legacy intel migrated (source: ${sourceLabel}, date: ${atIso}${editedPart}).`);
-  const how = sanitizeSectionBody(normalizedText);
+  const why = `Legacy intel migrated (source: ${sourceLabel}, date: ${atIso}${editedPart}).`;
+  // 본문 원문 전체를 변형 없이 보존한다(`## ` 줄·코드 블록 포함).
+  const how = normalizedText.trim();
 
+  // 편집(`editedAt`)은 재검증이 아니므로 created·verified는 최초 `at`, updated만 `editedAt ?? at`으로 보존한다.
   const created = item.at;
-  const verified = item.editedAt !== undefined ? Math.max(item.at, item.editedAt) : item.at;
-  const updated = verified;
+  const updated = item.editedAt ?? item.at;
+  const verified = item.at;
 
   return {
     ref: `${INTEL_MIGRATION_BRANCH}/${INTEL_MIGRATION_TOPIC}/${slug}`,
@@ -319,11 +320,6 @@ function clipText(value: string, max: number): string {
   }
   const prefix = value.slice(0, end).trimEnd();
   return `${prefix || value.slice(0, end)}…`;
-}
-
-function sanitizeSectionBody(value: string): string {
-  // memory.ts의 section()은 줄 맨 앞의 `## `만 절 제목으로 구분한다. 본문 유실을 막기 위해 한 단계 낮춘다.
-  return value.replace(/^## /gm, "### ").trim();
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

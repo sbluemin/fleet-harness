@@ -395,8 +395,7 @@ export function parseMemoryEntryFile(raw: string, branch: MemoryBranch, topic: s
   const parsed = headSchema.safeParse(head);
   if (!parsed.success) return null;
   const body = match[2]!;
-  const why = section(body, "Why");
-  const how = section(body, "How to apply");
+  const { why, how } = parseBodySections(body);
   if (!why || !how) return null;
   return {
     ref: refOf(branch, topic, slug), branch, topic, slug,
@@ -407,14 +406,31 @@ export function parseMemoryEntryFile(raw: string, branch: MemoryBranch, topic: s
   };
 }
 
-function section(body: string, heading: string): string {
+function parseBodySections(body: string): { readonly why: string; readonly how: string } {
   const lines = body.split("\n");
   // 절 제목은 줄 맨 앞의 `## ` 뿐이다 — 쓰기 검사(BODY_HEADING)와 같은 기준이라, 본문의 들여쓴 `## ` 줄은 본문으로 남는다.
-  const start = lines.findIndex((line) => line.trimEnd() === `## ${heading}`);
-  if (start < 0) return "";
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^## /.test(line));
-  return (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  const whyStart = lines.findIndex((line) => line.trimEnd() === "## Why");
+  if (whyStart < 0) return { why: "", how: "" };
+  const howAfterWhy = lines.slice(whyStart + 1).findIndex((line) => line.trimEnd() === "## How to apply");
+  if (howAfterWhy >= 0) {
+    const howStart = whyStart + 1 + howAfterWhy;
+    const whyRest = lines.slice(whyStart + 1, howStart);
+    const whyEnd = whyRest.findIndex((line) => /^## /.test(line));
+    const why = (whyEnd < 0 ? whyRest : whyRest.slice(0, whyEnd)).join("\n").trim();
+    // `## How to apply`는 파일의 마지막 절이므로 끝까지 원문 그대로 복원한다(`## ` 줄·코드 블록 포함).
+    const how = lines.slice(howStart + 1).join("\n").trim();
+    return { why, how };
+  }
+  // 비표준 순서(`## How to apply`가 `## Why` 앞)의 기존 수동 파일 호환.
+  const howStart = lines.findIndex((line) => line.trimEnd() === "## How to apply");
+  if (howStart < 0) return { why: "", how: "" };
+  const howRest = lines.slice(howStart + 1, whyStart);
+  const howEnd = howRest.findIndex((line) => /^## /.test(line));
+  const how = (howEnd < 0 ? howRest : howRest.slice(0, howEnd)).join("\n").trim();
+  const whyRest = lines.slice(whyStart + 1);
+  const whyEnd = whyRest.findIndex((line) => /^## /.test(line));
+  const why = (whyEnd < 0 ? whyRest : whyRest.slice(0, whyEnd)).join("\n").trim();
+  return { why, how };
 }
 
 /** MEMORY.md — 갈래·주제 머리 아래 한 줄씩. 사령관이 턴마다 받는 목록이자 사람이 폴더를 열었을 때의 입구다. */
