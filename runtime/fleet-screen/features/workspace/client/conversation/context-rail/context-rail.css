@@ -2,6 +2,7 @@
    범주 채움은 상태 채널이 아니다. 테마 토큰(--context-cat-*)이 종류를 말한다. */
 
 .conversation-main {
+  --context-rail-chip-width: 58px;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -22,7 +23,7 @@
   right: calc(var(--space-3) - var(--context-rail-pad));
   /* --conversation-dock-height 는 대화 stage 바닥에서 독 top까지다. stage와 .conversation-main 의 바닥이 같으므로 그대로 쓴다. */
   bottom: max(12px, calc(var(--conversation-dock-height, 0px) + 8px));
-  width: calc(58px + 2 * var(--context-rail-pad));
+  width: calc(var(--context-rail-chip-width) + 2 * var(--context-rail-pad));
   pointer-events: none;
 }
 
@@ -52,7 +53,7 @@
   position: absolute;
   right: var(--context-rail-pad);
   z-index: 2;
-  width: 58px;
+  width: var(--context-rail-chip-width);
   height: var(--conversation-top-fade, 16px);
   pointer-events: none;
 }
@@ -258,7 +259,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-chip {
   --context-rail-ink: var(--text-primary);
   position: relative;
-  width: 58px;
+  width: var(--context-rail-chip-width);
   height: 64px;
   box-sizing: border-box;
   display: grid;
@@ -370,7 +371,8 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 }
 .context-rail-chip.is-extra:hover,
 .context-rail-chip.is-extra:focus-visible,
-.context-rail-chip.is-extra[aria-expanded="true"] {
+.context-rail-chip.is-extra[aria-expanded="true"],
+.context-rail-chip.is-extra[aria-pressed="true"] {
   color: var(--text-primary);
 }
 .context-rail-extra-icon {

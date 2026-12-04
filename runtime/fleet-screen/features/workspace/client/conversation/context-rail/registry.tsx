@@ -9,7 +9,8 @@ import type { ContextRailExtraItem, ContextRailScope, ContextRailSession } from 
  */
 export type ContextRailProvider = ComponentType<{
   readonly scope: ContextRailScope;
-  readonly children: (sessions: readonly ContextRailSession[], extras?: readonly ContextRailExtraItem[]) => ReactNode;
+  /** 고정 레일은 세션 칩을 끌 수 없고, 그 아래에 보기 전환 단추가 선다. */
+  readonly children: (sessions: readonly ContextRailSession[], extras?: readonly ContextRailExtraItem[], pinnedControl?: ReactNode) => ReactNode;
 }>;
 
 let providers: readonly ContextRailProvider[] = [];
