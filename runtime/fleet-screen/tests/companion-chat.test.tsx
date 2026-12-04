@@ -255,8 +255,16 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       { commodoreId: COMMODORE_A, text: "Status report please" },
     ]);
 
-    // Deliver live streaming delta + confirmed transcript reply over existing /api/v1/objectives/events SSE.
+    // Deliver real server turn sequence over /api/v1/objectives/events:
+    // transcript(wake) opens the turn boundary required by commodoreConversationLiveEntries,
+    // followed by run(turn) + live(text-delta) streaming, then confirmed transcript(text + result) + run(idle).
     act(() => {
+      fixture.emitCommodoreEvent({
+        op: "transcript",
+        commodoreId: COMMODORE_A,
+        theaterIds: [THEATER_A],
+        entry: { seq: 12, at: Date.now(), kind: "wake", reasons: ["message"] },
+      });
       fixture.emitCommodoreEvent({
         op: "run",
         commodoreId: COMMODORE_A,
@@ -278,7 +286,13 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
         op: "transcript",
         commodoreId: COMMODORE_A,
         theaterIds: [THEATER_A],
-        entry: { seq: 100, at: Date.now(), kind: "text", text: "All systems green, Admiral." },
+        entry: { seq: 13, at: Date.now(), kind: "text", text: "All systems green, Admiral." },
+      });
+      fixture.emitCommodoreEvent({
+        op: "transcript",
+        commodoreId: COMMODORE_A,
+        theaterIds: [THEATER_A],
+        entry: { seq: 14, at: Date.now(), kind: "result", outcome: "ok" },
       });
       fixture.emitCommodoreEvent({
         op: "run",
@@ -289,6 +303,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(60);
     expect(root.textContent).toContain("All systems green, Admiral.");
+    expect(root.textContent).not.toContain("Streaming live answer...");
 
     // Least-privilege check: companion chat never writes global/font settings or host device storage.
     const settingWrites = fixture.requestedPaths.filter(
