@@ -3,7 +3,9 @@ import path from "node:path";
 import type { createCommodoreOwnership } from "./ownership.js";
 import { createCommodoreStore, type CommodoreStore } from "./store.js";
 import type { CommodoreCoordinates } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_TRANSCRIPT_TEXT } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
+import type { CommodoreMessageInput } from "./messaging.js";
 import { canonicalModelId, clampRosterEffort, findRosterRow, isAgentEffort, rosterRowEfforts, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import type { ModelRosterHost } from "../../ai-gateway/host/model-ports.js";
 
@@ -14,7 +16,7 @@ export interface CommodoreCreateInput {
   readonly alias: string;
   readonly theaters: readonly string[];
   readonly description: string;
-  readonly intel: readonly string[];
+  readonly handoff: string;
   readonly memoryRefs?: readonly string[];
   readonly model?: string;
   readonly effort?: CommodoreCoordinates["effort"];
@@ -34,11 +36,15 @@ export async function personModelRow(models: Pick<ModelRosterHost, "personModel"
 export function createCommodoreCreator(deps: {
   readonly ownership: ReturnType<typeof createCommodoreOwnership>;
   readonly store: CommodoreStore;
+  readonly sendMessage: (from: string, input: CommodoreMessageInput) => { readonly messageId: string; readonly to: string; readonly delivered: boolean };
   readonly models?: Pick<ModelRosterHost, "personModel" | "roster" | "enabled">;
   readonly created?: (commodoreId: string) => void;
 }) {
   return async (sourceId: string, input: CommodoreCreateInput) => {
     deps.ownership.assertWritable(sourceId);
+    const handoff = typeof input.handoff === "string" ? input.handoff.trim() : "";
+    if (!handoff || handoff.length > MAX_TRANSCRIPT_TEXT) throw new CommodoreStoreError("invalid_request");
+    if (!deps.store.read(sourceId)) throw new CommodoreStoreError("unknown_commodore");
     const coordinate = async (target: ModelRosterTarget, model: string | undefined, effort: string | undefined, fallbackEffort: string) => {
       const row = model !== undefined ? await personModelRow(deps.models, target, model) : findRosterRow(deps.models?.roster(target), CREATE_DEFAULTS.model);
       const id = row?.launch.model ?? CREATE_DEFAULTS.model;
@@ -85,12 +91,14 @@ export function createCommodoreCreator(deps: {
       staged.setDescription(newId, input.description);
       staged.setCoordinates(newId, { model: own.model, effort: isAgentEffort(own.effort) ? own.effort : CREATE_DEFAULTS.effort });
       staged.setCommander(newId, commander);
-      for (const text of input.intel) staged.addIntel(newId, { text, source: `commodore:${sourceId}` });
       for (const entry of memories) staged.memory.copy(newId, { ...entry, links: entry.links.filter((ref) => refs.has(ref)) });
     });
-    try { deps.created?.(id); }
+    try {
+      deps.created?.(id);
+      deps.sendMessage(sourceId, { to: id, text: handoff });
+    }
     catch (error) {
-      // 호스트 초기화도 실패하면 공개된 새 UUID를 거둔다. 기존 사령관에는 손대지 않는다.
+      // 호스트 초기화나 첫 인계 전달이 실패하면 공개된 새 UUID를 거둔다. 기존 사령관에는 손대지 않는다.
       const retired = entities.remove(id);
       deps.store.forget(id);
       fs.rmSync(retired, { recursive: true, force: true });

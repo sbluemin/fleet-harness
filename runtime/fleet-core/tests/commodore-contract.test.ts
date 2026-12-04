@@ -362,7 +362,7 @@ it("delivers peer messages to a resting Commodore without person authority and r
     expect(prompts[0]).toContain("Messages from other Commodores (their words, not the person's)");
     expect(prompts[0]).not.toContain("The person's message to you");
     expect(personAuthority()).toBe(false);
-    expect(await recipientTool!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", intel: [] }, { cwd: dir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+    expect(await recipientTool!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", handoff: "Take over" }, { cwd: dir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
     expect(created).not.toHaveBeenCalled();
     // 턴 중의 연락은 사람 steer/turnMessages에 들어가지 않고 다음 턴을 기다린다.
     await call("Second message, for the next turn.");
@@ -892,11 +892,26 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   const created = vi.fn();
   let status: "ok" | "no_subscription" = "no_subscription";
   const models = { ...createModelRosterHost({ readProviderStatuses: () => ({ codex: status }) }), enabled: () => new Set(["opus[1m]"]) };
-  const create = createCommodoreCreator({ ownership, store, created, models });
+  const sendMessage = createCommodoreMessenger({ store, assertWritable: ownership.assertWritable, acceptsMessage: () => true });
+  const create = createCommodoreCreator({ ownership, store, sendMessage, created, models });
   const tool = createCommodoreManagementTools({ hasPersonMessage: () => true, stopping: () => false, list: () => entities.ids().map((id) => ({ commodoreId: id, theaters: entities.theatersOf(id) })), create: (input) => create(sourceId, input) })[0]!;
-  const input = { action: "create", alias: "Browser", theaters: [theater], description: "Own Browser work", intel: ["Keep work isolated"], memoryRefs: [memory.ref] };
+  const schemaProps = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+  expect(schemaProps).toHaveProperty("handoff");
+  expect(schemaProps).not.toHaveProperty("intel");
+  const input = { action: "create", alias: "Browser", theaters: [theater], description: "Own Browser work", handoff: "Keep work isolated", memoryRefs: [memory.ref] };
   const call = (args: unknown) => tool.execute(args, { cwd: dir }) as Promise<{ isError: boolean; structuredContent: Record<string, any> }>;
   events.length = 0;
+  // 인계 누락·공백·제거된 intel 입력은 생성 전에 부작용 없이 거절한다.
+  const { handoff: _omitted, ...withoutHandoff } = input;
+  expect(await call(withoutHandoff)).toMatchObject({ isError: true, structuredContent: { error: "invalid_arguments" } });
+  expect(await call({ ...input, handoff: "" })).toMatchObject({ isError: true, structuredContent: { error: "invalid_arguments" } });
+  expect(await call({ ...input, handoff: "   \n\t  " })).toMatchObject({ isError: true, structuredContent: { error: "invalid_arguments" } });
+  expect(await call({ ...input, intel: ["Keep work isolated"] })).toMatchObject({ isError: true, structuredContent: { error: "invalid_arguments" } });
+  await expect(create(sourceId, { alias: "Browser", theaters: [theater], description: "Own Browser work", handoff: "   " })).rejects.toThrow("invalid_request");
+  expect(entities.ids()).toEqual([sourceId]);
+  expect(fs.readdirSync(path.join(dir, "commodore"))).toEqual([sourceId]);
+  expect(store.transcriptRead(sourceId).entries).toEqual([]);
+  expect(events).toEqual([]); expect(created).not.toHaveBeenCalled();
   // 소유하지 않은 실제 폴더도 새 세션 경계로 넘기지 않는다.
   expect(await call({ ...input, theaters: [dir] })).toMatchObject({ isError: true, structuredContent: { error: "theater_not_owned" } });
   // 거절된 생성은 UUID·사건을 남기지 않는다. 라우팅 OFF 자체는 거절 사유가 아니다.
@@ -926,15 +941,24 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   expect(result.structuredContent.target).toBe(`commodore:${id}`);
   expect(id).not.toBe(sourceId);
   expect(store.read(id)).toMatchObject({ model: "codex--gpt-6.2-sol", commanderModel: "codex--gpt-6.2-sol" });
-  expect(store.read(id)).toMatchObject({ alias: "Browser", autoMemoryEnabled: false, description: { text: input.description, rev: 1 }, intel: [{ text: input.intel[0], source: `commodore:${sourceId}` }] });
+  expect(store.read(id)).toMatchObject({ alias: "Browser", autoMemoryEnabled: false, description: { text: input.description, rev: 1 }, intel: [] });
   expect(store.read(id)?.routines ?? []).toEqual([]);
   expect(entities.theatersOf(id)).toEqual([{ path: theater }]);
   expect(ownership.additionalDirectories(id)).toEqual([theater]);
   expect(store.memory.read(id, memory.ref)).toEqual({ ...memory, links: [] });
   expect(store.memory.read(sourceId, memory.ref)).toEqual(memory);
   expect(fs.readFileSync(path.join(entities.dirOf(sourceId)!, "state.json"), "utf8")).toBe(sourceBytes);
-  expect(events).toHaveLength(1);
-  expect(events[0]).toMatchObject({ op: "state", commodoreId: id, change: "created", state: { alias: "Browser", intel: [{ source: `commodore:${sourceId}` }] } });
+  // 유효한 인계는 기존 메시지 경로를 통해 새 사령관의 첫 메시지로 한 번 전달된다.
+  const receivedEntries = store.transcriptRead(id).entries;
+  expect(receivedEntries).toHaveLength(1);
+  expect(receivedEntries[0]).toMatchObject({ seq: 1, kind: "received", text: input.handoff, from: { id: sourceId, alias: "Source" } });
+  const sentEntries = store.transcriptRead(sourceId).entries;
+  expect(sentEntries).toHaveLength(1);
+  expect(sentEntries[0]).toMatchObject({ kind: "sent", text: input.handoff, to: { id, alias: "Browser" }, ok: true, messageId: (receivedEntries[0] as { messageId: string }).messageId });
+  expect(events).toHaveLength(3);
+  expect(events[0]).toMatchObject({ op: "transcript", commodoreId: id, entry: { kind: "received", text: input.handoff, from: { id: sourceId, alias: "Source" } } });
+  expect(events[1]).toMatchObject({ op: "transcript", commodoreId: sourceId, entry: { kind: "sent", text: input.handoff, to: { id, alias: "Browser" }, ok: true } });
+  expect(events[2]).toMatchObject({ op: "state", commodoreId: id, change: "created", state: { alias: "Browser", intel: [] } });
   expect((await call({ action: "list" })).structuredContent.commodores).toContainEqual({ commodoreId: id, theaters: [{ path: theater }] });
   const restored = createCommodoreOwnership(paths as never);
   expect(restored.entities.ids().sort()).toEqual([sourceId, id].sort());
@@ -3003,7 +3027,7 @@ describe("commodore supervisor", () => {
       expect(sent.at(-1)).toContain("Archive done: Archive completed objectives");
       expect(sent.at(-1)).not.toContain("Tidy alone");
       expect(turn!.hasPersonMessage()).toBe(false);
-      expect(await routineTools.get("commodores")!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", intel: [] }, { cwd: h.objectivesDir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
+      expect(await routineTools.get("commodores")!.execute({ action: "create", alias: "Unauthorized", theaters: [], description: "", handoff: "Take over" }, { cwd: h.objectivesDir })).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
       finishTurn!();
       await vi.advanceTimersByTimeAsync(1);
       await vi.advanceTimersByTimeAsync(10 * 60_000 + COALESCE_MS);
@@ -3035,7 +3059,7 @@ describe("commodore supervisor", () => {
       const sessions: { sent: string[]; steered: { text: string; id: string }[]; emit: (event: AgentEvent) => void; finish: () => void }[] = [];
       let managementTool: ConsoleMcpTool | undefined;
       const createCommodore = vi.fn(() => ({ commodoreId: "new", target: "commodore:new" }));
-      const createInput = { action: "create", alias: "Browser", theaters: [theaterRoot], description: "Private description", intel: ["Private intel"] };
+      const createInput = { action: "create", alias: "Browser", theaters: [theaterRoot], description: "Private description", handoff: "Private handoff" };
       const callCreate = () => managementTool!.execute(createInput, { cwd: theaterRoot, toolCallId: "create-browser" });
       const agent: AgentHost = {
         createSession: async (options) => {
