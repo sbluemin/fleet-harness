@@ -4,7 +4,7 @@ Verify the thin Electron shell's ownership boundaries. Run only the lanes requir
 
 ## Inputs and lanes
 
-Record the target worktree, OS/architecture, source SHA, Electron version, and trust level (dev / unpacked / unsigned / signed release). Automation-client architecture and target-app architecture are separate facts.
+Start with the [Desktop target and launch decision](desktop/setup.md#desktop-target-and-launch-decision); the routes below apply only after the target is established. Record the target worktree, OS/architecture, source SHA, Electron version, and trust level (dev / unpacked / unsigned / signed release). Automation-client architecture and target-app architecture are separate facts.
 
 | Claim | Read before execution |
 |---|---|

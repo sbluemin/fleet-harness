@@ -1,8 +1,19 @@
 # Desktop automation setup and ownership
 
+## Desktop target and launch decision
+
+At planning, before choosing preflight, assigning verifier missions, or seeking launch/focus authorization, record separately:
+
+- **Target:** where Electron will run and which OS, architecture, and environment (explicitly selected local host, guest, or remote machine) the claim is about. Honor the target specified by the task or its applicable local harness instructions; record each requested target separately.
+- **Driver host:** where the harness or automation client runs. Its OS, screen state, permissions, and installed tooling do not identify the Desktop target or prove any target-side prerequisite.
+
+If the target is unspecified, resolve it before launch; the driver host is not an implicit default. An explicitly selected local host still uses the existing local route. If a specified target is unavailable or its identity cannot be confirmed, report the affected claims as unverified rather than launching or collecting substitute evidence on the host, another guest, or another OS. Use the authorized execution and observation route for that target, and bind the [lineup's launch and focus decision](#preflight-and-ownership) to it. Target selection is not launch authorization. Confirm the target and approved route when work begins and before launching; the decision does not transfer to another target.
+
+Check screen/input readiness on the target. A locked screen leaves claims that need on-screen pixels or real input/focus unverified until the target is unlocked and preflight is rerun. It does not invalidate otherwise sufficient same-target CDP or inspector values under [Evidence order](../desktop.md#evidence-order). Do not switch targets to recover a blocked lane. Report evidence and unverified claims against the specific target they belong to, not just the driver or OS family.
+
 ## Windows launch decision
 
-On a local Windows target, decide before running a helper or launching Desktop:
+On a local Windows target (including a Windows guest when the helper or app is to run inside it), decide before running a helper or launching Desktop:
 
 - **Shared helper route:** `desktop-preflight.mjs` and `prepare-owned-desktop.mjs` refuse on `win32` with exit `20` and a `local Windows Desktop … is unsupported` diagnostic. That is a blocked helper route, not a finding about whether the app runs. Keep the [launch gate](#launch-gate) refusal intact; exit `20` alone does not identify the cause and never authorizes a retry outside the gate.
 - **Separate development boot check:** The checkout's `pnpm desktop` uses `scripts/run-isolated.mjs`, which invokes the Desktop dev target through a shell for the Windows `pnpm.cmd` shim. Its checkout-local Fleet data defaults can be overridden by inherited values; it does not isolate the home or verify ownership. Consider it only when a standalone Windows development boot check is in scope, not as a fallback for a blocked helper run. Before launch, verify the dedicated checkout, an owned run directory with the clean [owned-path allowlist](../setup.md#keep-the-real-home-out), no conflicting Desktop/Console process, lock or port, and a way to identify and stop only this run's processes. Apply the [launch and focus authorization](#preflight-and-ownership) and [run registration](../setup.md#run-lifetime-and-reclamation) rules. If isolation or ownership cannot be established, or authorization is missing, stop before launch and report the blocker.
@@ -25,6 +36,8 @@ ab skills get dogfood
 Use a unique CDP port and an agent-browser session named by the [agent-browser session rule](../agent-browser.md#load-the-contract) so `close-owned-session.mjs` can close it. CDP grants full renderer control; bind only to loopback, do not expose the port, and terminate the owned app when finished.
 
 ## Preflight and ownership
+
+Settle the [Desktop target and launch decision](#desktop-target-and-launch-decision) during lineup planning; the preflight and authorization below apply to the selected target.
 
 1. Read root and `runtime/fleet-desktop/AGENTS.md`.
 2. Record OS/architecture, source commit, Electron version, and whether the target is dev, unpacked, unsigned, or signed release. When a reused build output, or a measurement taken before a rebase, is cited as a source's result, link the build-time source state (commit plus relevant uncommitted changes), the build's output files, and the files that measurement used; the current HEAD, mtimes, and later hashes do not link them. With no link, record `build revision unverified` and hold only the claims that depend on that source. The implementer-to-verifier handoff stays in [parallel preparation and commit handoff](../setup.md#parallel-preparation-and-commit-handoff).
