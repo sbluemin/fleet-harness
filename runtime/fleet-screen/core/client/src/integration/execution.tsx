@@ -14,6 +14,7 @@ import { connectTerminalFontSettings, connectTerminalSettings } from "../../../.
    같은 설정의 터미널들이 모듈 레벨에서 공유하므로 한 터미널이 비울 수 없다(terminal-surface의
    clearTextureAtlas 주석). 즉 폰트가 늦게 도착하면 첫 한글이 폴백 글리프로 구워져 그대로 남는다.
    통짜 @font-face라야 open 직전에 한 번 선대기해 그 경합을 없앨 수 있다. */
+import "../../../../features/execution/client/terminal/assets/fonts/symbols-nerd-font-mono.css";
 import "@fontsource/nanum-gothic-coding/korean-400.css";
 import "@fontsource/nanum-gothic-coding/korean-700.css";
 

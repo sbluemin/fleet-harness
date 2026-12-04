@@ -1,5 +1,4 @@
 import "@xterm/xterm/css/xterm.css";
-import "../assets/fonts/symbols-nerd-font-mono.css";
 
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
