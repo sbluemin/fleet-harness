@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -27,8 +27,29 @@ export const MAX_MEMORY_SOURCES = 10;
 export const MAX_MEMORY_TITLE = 80;
 export const MAX_MEMORY_DESCRIPTION = 200;
 export const MAX_MEMORY_BODY = 1_500;
-/** 턴마다 싣는 인덱스의 상한 — 넘으면 잘라 싣고 잘렸다고 적는다. */
-export const MAX_MEMORY_INDEX_PROMPT = 8 * 1024;
+/** 턴마다 싣는 인덱스의 상한(UTF-8 바이트) — 넘으면 키만 남기고, 그래도 넘으면 갈래 요약으로 줄인다. */
+export const MAX_MEMORY_INDEX_PROMPT = 4 * 1024;
+
+export interface MemoryProtection {
+  readonly protected: boolean;
+  readonly reason?: "person_branch" | "unknown_source";
+}
+
+export interface MemoryStoredRecord {
+  readonly entry: MemoryEntry;
+  readonly raw: string;
+  readonly version: string;
+  readonly protection: MemoryProtection;
+}
+
+export interface MemoryListFilter {
+  readonly branch?: MemoryBranch;
+  readonly topic?: string;
+}
+
+export interface MemoryChangeMeta {
+  readonly source: "normal" | "consolidation" | "copy" | "restore";
+}
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** 주제 이름은 화면에 그대로 서는 디렉터리 이름이다 — 글자·숫자로 시작하고, 끝이 공백·점이 아니다. */
@@ -60,14 +81,17 @@ export type MemoryChange = "save" | "update" | "verify" | "delete";
 
 export interface CommodoreMemory {
   /** 갈래·주제·제목 순. 사령관 폴더를 모르면 `theater_unavailable`. */
-  list(commodoreId: string): readonly MemoryEntry[];
+  list(commodoreId: string, filter?: MemoryListFilter): readonly MemoryEntry[];
   /** 없으면 `unknown_memory`, 이름이 규칙 밖이면 `invalid_ref`. */
   read(commodoreId: string, ref: string): MemoryEntry;
-  /** 이미 있으면 `memory_exists`, 상한이면 `too_many_memories`, 비밀 값 모양이면(이름·연결 포함) `memory_secret`, 본문에 `## ` 줄이 있으면 `memory_heading`. */
+  /** 디스크 원문·다이제스트 버전·출처·보호 판정까지 함께 읽는다. */
+  inspect(commodoreId: string, ref: string): MemoryStoredRecord;
+  /** 전체 항목의 원문·버전·출처·보호 판정을 읽는다. */
+  inspectAll(commodoreId: string, filter?: MemoryListFilter): readonly MemoryStoredRecord[];
   save(commodoreId: string, input: MemorySaveInput): MemoryEntry;
   /** 새 사령관으로 선택한 기억을 복사한다. 이관은 재검증이 아니므로 원래 시각을 보존한다. */
   copy(commodoreId: string, entry: MemoryEntry): MemoryEntry;
-  /** 준 필드만 바꾸고 갱신·검증 시각을 지금으로. 필드가 없으면 검증 시각만 지금으로(다시 확인함). */
+  /** 준 필드만 바꾸고 갱신·검증 시각을 갱신한다. 빈 패치는 본문을 유지하고 검증 시각만 갱신한다. */
   update(commodoreId: string, ref: string, patch: MemoryPatch): { readonly entry: MemoryEntry; readonly change: "update" | "verify" };
   remove(commodoreId: string, ref: string): void;
   /** MEMORY.md 본문 — 항목이 없으면 빈 문자열. */
@@ -78,7 +102,7 @@ export interface CommodoreMemoryOptions {
   /** Console 데이터의 사령관 폴더(`commodore/<UUID>`). 모르면 `theater_unavailable` 을 던진다. */
   readonly dirFor: (commodoreId: string) => string;
   readonly now: () => number;
-  readonly onChange: (commodoreId: string, change: MemoryChange, ref: string) => void;
+  readonly onChange: (commodoreId: string, change: MemoryChange, ref: string, meta?: MemoryChangeMeta) => void;
   readonly writeFile: (file: string, data: string) => void;
 }
 
@@ -100,6 +124,29 @@ export function looksSecret(text: string): boolean {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+/** 디스크 원문 바이트 기준 CAS 버전 다이제스트. */
+export function memoryContentVersion(raw: string): string {
+  return `sha256:${createHash("sha256").update(raw, "utf8").digest("hex")}`;
+}
+
+/** 호스트 좌표(상대 경로/논리 ID) 검증 — 절대 경로·상위 이동·제어문자·비밀 값 거절. */
+export function isSafeMemoryLocator(locator: string): boolean {
+  const trimmed = locator.trim();
+  if (!trimmed || trimmed.length > 300 || trimmed !== locator) return false;
+  if (/[\r\n\0]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/") || trimmed.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(trimmed)) return false;
+  if (trimmed.split(/[\\/]/).some((segment) => segment === "..")) return false;
+  if (looksSecret(trimmed)) return false;
+  return true;
+}
+
+/** 정리 세션에 넘기기 전과 쓰기 직전에 강제한다. 다른 갈래에 인용된 사람의 말은 세션이 문맥을 보고 보존한다. */
+export function classifyMemoryProtection(entry: Pick<MemoryEntry, "branch" | "sources" | "why">): MemoryProtection {
+  if (entry.branch === "person") return { protected: true, reason: "person_branch" };
+  if (!entry.sources.length && !entry.why.trim()) return { protected: true, reason: "unknown_source" };
+  return { protected: false };
+}
+
 /** ref 를 갈래·주제·slug 로 — 규칙 밖이면 `invalid_ref`. 디렉터리 이름은 NFC 로 맞춘다. */
 export function parseMemoryRef(ref: string): { readonly branch: MemoryBranch; readonly topic: string; readonly slug: string } {
   const parts = ref.normalize("NFC").split("/");
@@ -115,7 +162,17 @@ const refOf = (branch: string, topic: string, slug: string) => `${branch}/${topi
 
 export function createCommodoreMemory(options: CommodoreMemoryOptions): CommodoreMemory {
   const rootFor = (commodoreId: string) => path.join(options.dirFor(commodoreId), "memory");
-  const list = (commodoreId: string): MemoryEntry[] => listMemoryEntries(rootFor(commodoreId));
+  const filterRecords = (records: MemoryStoredRecord[], filter?: MemoryListFilter): MemoryStoredRecord[] => {
+    if (!filter?.branch && !filter?.topic) return records;
+    const topic = filter.topic?.normalize("NFC");
+    return records.filter((record) =>
+      (filter.branch === undefined || record.entry.branch === filter.branch)
+      && (topic === undefined || record.entry.topic === topic));
+  };
+  const inspectAll = (commodoreId: string, filter?: MemoryListFilter): MemoryStoredRecord[] =>
+    filterRecords(listMemoryStoredRecords(rootFor(commodoreId)), filter);
+  const list = (commodoreId: string, filter?: MemoryListFilter): MemoryEntry[] =>
+    inspectAll(commodoreId, filter).map((record) => record.entry);
 
   const fileOf = (commodoreId: string, ref: string) => {
     const { branch, topic, slug } = parseMemoryRef(ref);
@@ -124,12 +181,17 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     return { root, branch, topic, slug, topicDir, file: path.join(topicDir, `${slug}.md`) };
   };
 
-  const find = (commodoreId: string, ref: string): MemoryEntry => {
-    const { branch, topic, slug } = parseMemoryRef(ref);
-    const found = list(commodoreId).find((entry) => entry.branch === branch && entry.topic === topic && entry.slug === slug);
+  const inspect = (commodoreId: string, ref: string): MemoryStoredRecord => {
+    const { root, branch, topic, slug, topicDir, file } = fileOf(commodoreId, ref);
+    if (!isRealDir(root) || !isRealDir(path.join(root, branch)) || !isRealDir(topicDir) || !isRealFile(file) || !containedInMemoryRoot(root, file)) {
+      throw new CommodoreStoreError("unknown_memory");
+    }
+    const found = parseMemoryStoredRecord(fs.readFileSync(file, "utf8"), branch, topic, slug);
     if (!found) throw new CommodoreStoreError("unknown_memory");
     return found;
   };
+
+  const find = (commodoreId: string, ref: string): MemoryEntry => inspect(commodoreId, ref).entry;
 
   /** 항목을 쓰고 인덱스를 다시 만든다. */
   const write = (commodoreId: string, entry: MemoryEntry) => {
@@ -158,10 +220,15 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     return normalized;
   };
 
-  const save = (commodoreId: string, input: MemorySaveInput, timestamps?: Pick<MemoryEntry, "created" | "updated" | "verified">): MemoryEntry => {
+  const save = (
+    commodoreId: string,
+    input: MemorySaveInput,
+    timestamps?: Pick<MemoryEntry, "created" | "updated" | "verified">,
+    source: MemoryChangeMeta["source"] = "normal",
+  ): MemoryEntry => {
     const { branch, topic, slug } = parseMemoryRef(refOf(input.branch, input.topic, input.slug));
     const ref = refOf(branch, topic, slug);
-    checkText([input.title, input.description, input.why, input.how, topic, slug, ...(input.links ?? []), ...(input.sources ?? []).map((source) => source.title)]);
+    checkText([input.title, input.description, input.why, input.how, topic, slug, ...(input.links ?? []), ...(input.sources ?? []).map((src) => src.title)]);
     // 복사는 이미 읽힌 How의 본문 제목까지 보존한다. Why는 다음 절과 구분해야 한다.
     checkBody([input.why, timestamps ? undefined : input.how]);
     const existing = list(commodoreId);
@@ -176,21 +243,24 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
       created: timestamps?.created ?? at, updated: timestamps?.updated ?? at, verified: timestamps?.verified ?? at,
     };
     write(commodoreId, entry);
-    options.onChange(commodoreId, "save", ref);
+    options.onChange(commodoreId, "save", ref, { source });
     return entry;
   };
 
   return {
     list,
     read: find,
-    save,
-    copy: (commodoreId, entry) => save(commodoreId, entry, entry),
+    inspect,
+    inspectAll,
+    save: (commodoreId, input) => save(commodoreId, input, undefined, "normal"),
+    copy: (commodoreId, entry) => save(commodoreId, entry, entry, "copy"),
     update(commodoreId, ref, patch) {
-      const current = find(commodoreId, ref);
-      checkText([patch.title, patch.description, patch.why, patch.how, ...(patch.links ?? []), ...(patch.sources ?? []).map((source) => source.title)]);
+      const currentRecord = inspect(commodoreId, ref);
+      const current = currentRecord.entry;
+      checkText([patch.title, patch.description, patch.why, patch.how, ...(patch.links ?? []), ...(patch.sources ?? []).map((src) => src.title)]);
       checkBody([patch.why, patch.how]);
       const links = checkLinks(commodoreId, current.ref, patch.links);
-      const changed = Object.values(patch).some((value) => value !== undefined);
+      const changed = [patch.title, patch.description, patch.why, patch.how, patch.sources, patch.links].some((value) => value !== undefined);
       const at = options.now();
       const entry: MemoryEntry = {
         ...current,
@@ -205,7 +275,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
       };
       write(commodoreId, entry);
       const change = changed ? "update" : "verify";
-      options.onChange(commodoreId, change, current.ref);
+      options.onChange(commodoreId, change, current.ref, { source: "normal" });
       return { entry, change };
     },
     remove(commodoreId, ref) {
@@ -216,7 +286,7 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
       // 빈 주제 디렉터리는 함께 걷는다 — 화면의 빈 주제가 남지 않게. 갈래 디렉터리는 고정이라 둔다.
       try { fs.rmdirSync(path.dirname(file)); } catch { /* 비어 있지 않으면 그대로 */ }
       rebuildIndex(commodoreId);
-      options.onChange(commodoreId, "delete", current.ref);
+      options.onChange(commodoreId, "delete", current.ref, { source: "normal" });
     },
     index(commodoreId) {
       const file = path.join(rootFor(commodoreId), INDEX_FILE);
@@ -305,10 +375,10 @@ export function rebuildMemoryIndex(
   return rendered;
 }
 
-/** 사령관 `memory/` 트리를 읽어 갈래·주제·제목 순으로 정렬한다. 링크와 깨진 항목은 건너뛴다. */
-export function listMemoryEntries(root: string): MemoryEntry[] {
+/** 사령관 `memory/` 트리를 읽어 원문·버전·출처·보호 판정과 함께 갈래·주제·제목 순으로 정렬한다. */
+export function listMemoryStoredRecords(root: string): MemoryStoredRecord[] {
   if (!isRealDir(root)) return [];
-  const entries: MemoryEntry[] = [];
+  const records: MemoryStoredRecord[] = [];
   for (const branch of MEMORY_BRANCHES) {
     const branchDir = path.join(root, branch);
     if (!isRealDir(branchDir) || !containedInMemoryRoot(root, branchDir)) continue;
@@ -323,13 +393,19 @@ export function listMemoryEntries(root: string): MemoryEntry[] {
         if (!SLUG.test(slug)) continue;
         const file = path.join(topicDir, fileName);
         if (!isRealFile(file) || !containedInMemoryRoot(root, file)) continue;
-        const entry = parseMemoryEntryFile(fs.readFileSync(file, "utf8"), branch, topic, slug);
-        if (entry) entries.push(entry);
+        const raw = fs.readFileSync(file, "utf8");
+        const record = parseMemoryStoredRecord(raw, branch, topic, slug);
+        if (record) records.push(record);
         else console.warn(`[objectives] commodore memory entry unreadable, skipped: ${refOf(branch, topic, slug)}`);
       }
     }
   }
-  return entries.sort(compareEntries);
+  return records.sort((a, b) => compareEntries(a.entry, b.entry));
+}
+
+/** 사령관 `memory/` 트리를 읽어 갈래·주제·제목 순으로 정렬한다. 링크와 깨진 항목은 건너뛴다. */
+export function listMemoryEntries(root: string): MemoryEntry[] {
+  return listMemoryStoredRecords(root).map((record) => record.entry);
 }
 
 function isRealDir(target: string): boolean {
@@ -384,12 +460,12 @@ const headSchema = z.object({
   verified: z.iso.datetime(),
 });
 
-export function parseMemoryEntryFile(raw: string, branch: MemoryBranch, topic: string, slug: string): MemoryEntry | null {
+export function parseMemoryStoredRecord(raw: string, branch: MemoryBranch, topic: string, slug: string): MemoryStoredRecord | null {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw.replaceAll("\r\n", "\n"));
   if (!match) return null;
   const head: Record<string, unknown> = {};
   for (const line of match[1]!.split("\n")) {
-    const field = /^([a-z]+): (.*)$/.exec(line);
+    const field = /^([a-zA-Z]+): (.*)$/.exec(line);
     if (!field) continue;
     try { head[field[1]!] = JSON.parse(field[2]!); } catch { return null; }
   }
@@ -398,13 +474,29 @@ export function parseMemoryEntryFile(raw: string, branch: MemoryBranch, topic: s
   const body = match[2]!;
   const { why, how } = parseBodySections(body);
   if (!why || !how) return null;
-  return {
+  const entry: MemoryEntry = {
     ref: refOf(branch, topic, slug), branch, topic, slug,
     title: parsed.data.title, description: parsed.data.description, why, how,
     sources: parsed.data.sources,
     links: parsed.data.links.filter((link) => { try { parseMemoryRef(link); return true; } catch { return false; } }),
     created: Date.parse(parsed.data.created), updated: Date.parse(parsed.data.updated), verified: Date.parse(parsed.data.verified),
   };
+  const protection = classifyMemoryProtection(entry);
+  return {
+    entry,
+    raw,
+    version: memoryContentVersion(raw),
+    protection,
+  };
+}
+
+export function parseMemoryEntryFile(raw: string, branch: MemoryBranch, topic: string, slug: string): MemoryEntry | null {
+  return parseMemoryStoredRecord(raw, branch, topic, slug)?.entry ?? null;
+}
+
+/** 본문 절 제목(`## `) 포함 여부 — 정리 저장소와 일반 저장소가 같은 검증을 쓴다. */
+export function hasMemoryBodyHeading(text: string): boolean {
+  return BODY_HEADING.test(text);
 }
 
 function parseBodySections(body: string): { readonly why: string; readonly how: string } {

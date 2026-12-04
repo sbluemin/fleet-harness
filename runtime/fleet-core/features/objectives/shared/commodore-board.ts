@@ -46,10 +46,21 @@ export interface CommodoreBoardWatch {
   dispose(): void;
 }
 
+/** 메모리 정리 재확인용 보드 근거 한 건 — 해당 사령관 소유 목표의 제한된 요약만 담는다. */
+export interface CommodoreBoardMemoryEvidence {
+  readonly objectiveId: string;
+  readonly title: string;
+  readonly status: "open" | "done" | "archived" | "removed";
+  readonly updatedAt: number;
+  readonly summary: string;
+}
+
 export interface CommodoreBoardAdapter {
   tools(commodoreId: string, turn: CommodoreTurnBindings): readonly ConsoleMcpTool[];
   watch(commodoreId: string, sink: CommodoreWakeSink): CommodoreBoardWatch;
   objective(commodoreId: string, id: string): { readonly id: string; readonly commodoreId: string; readonly title: string; readonly removed?: true } | null;
+  /** 메모리 정리 재확인용 보드 근거 읽기 — 요청한 목표 id(및 선택적 최근 목표) 중 이 사령관 소유 목표만 제한된 요약으로 돌려준다. */
+  memoryEvidence?(commodoreId: string, objectiveIds: readonly string[], options?: { readonly recentLimit?: number }): readonly CommodoreBoardMemoryEvidence[];
   language?(commodoreId: string): "en" | "ko" | null;
   /** 보내는 사령관의 자기 목표 이미지 — 남의 목표·임의 경로는 읽지 않는다. */
   briefImages?(commodoreId: string): CommodoreAttachmentReader;

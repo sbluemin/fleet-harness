@@ -12,10 +12,11 @@ import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_LINKS, MAX_MEMORY_S
 import { memorySearchInputSchema, searchCommodoreLedger, type MemorySearchTaskforce } from "./memory-search.js";
 
 export type { MemorySearchTaskforce as CommodoreTaskforceLedger };
-import { safeErrorCode, TaskforceStoreError } from "./errors.js";
+import { CommodoreStoreError, safeErrorCode, TaskforceStoreError } from "./errors.js";
 import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_POST_TEXT, MAX_TASKFORCE_TEXT, RECOMMENDED_TASKFORCE_POST_TEXT, TASKFORCE_ID } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
+import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MEMORY_STALE_MS } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { MAX_ASK_REASON, MAX_DESCRIPTION, type CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { routineScheduleSchema } from "./schemas/types.js";
@@ -52,6 +53,8 @@ export interface CommodoreToolsOptions {
    * 기억은 제안이 아니다. memory save 가 그대로 쓴다.
    */
   readonly proposals?: CommodoreDescriptionProposals;
+  /** 사령관 대화 턴 안에서 수동 메모리 정리를 다음 유휴 작업으로 예약한다. 없으면 거절한다. */
+  readonly requestMemoryConsolidation?: () => MemoryConsolidationRequestResult;
 }
 
 /** 같은 턴에 바로잡을 수 있게 거절 사유를 돌려준다 — TaskforceStoreError의 details가 힌트를 싣는다. */
@@ -119,11 +122,13 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
     name: "console_memory",
     description: "Private fleet-memory: save durable facts absent from other records; recheck before relying on them. Commanders cannot read it; pass relevant context in remarks.",
     actions: {
-      list: { kind: "read", callers: ["commodore"], input: z.object({}) },
-      view: { kind: "read", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref (branch/topic/slug). stale marks entries needing a recheck.") }) },
+      list: { kind: "read", callers: ["commodore"], input: z.object({ branch: memoryBranchSchema.optional().describe("Filter by branch."), topic: z.string().trim().min(1).max(40).optional().describe("Filter by exact topic.") }) },
+      view: { kind: "read", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref (branch/topic/slug). stale marks entries needing a recheck; merged/archived refs resolve to archive.") }) },
       save: { kind: "write", callers: ["commodore"], input: z.object({ branch: memoryBranchSchema.describe("person: preferences; theater: Theater facts; lessons: what objectives taught; crew: lineups."), topic: z.string().min(1).max(40).describe("Group name, as written."), slug: z.string().min(1).max(64).describe("Lowercase-hyphen name, unique in its topic; no secrets."), ...memoryFields, sourceObjectiveIds: memoryFields.sourceObjectiveIds.optional(), links: memoryFields.links.optional() }) },
       update: { kind: "write", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref to change; alone records a recheck."), title: memoryFields.title.optional(), description: memoryFields.description.optional(), why: memoryFields.why.optional(), how: memoryFields.how.optional(), sourceObjectiveIds: memoryFields.sourceObjectiveIds.optional(), links: memoryFields.links.optional() }) },
       delete: { kind: "write", callers: ["commodore"], input: z.object({ ref: memoryRefSchema.describe("Entry ref to delete."), reason: z.string().trim().min(1).max(200).describe("Why it no longer applies. Deletion is permanent.") }) },
+      consolidate: { kind: "write", callers: ["commodore"], input: z.object({}) },
+      restore: { kind: "write", callers: ["commodore"], input: z.object({ archiveId: z.string().trim().min(1).max(64).describe("Host-issued archiveId from memory view."), reason: z.string().trim().min(1).max(200).optional().describe("Why restoring.") }) },
     },
   });
   const memory: ConsoleMcpTool = rename(memorySpec.plugin({
@@ -133,11 +138,47 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
       try {
         const call = parsed.call;
         if (call.action === "list") {
-          return text({ entries: options.store.memory.list(options.commodoreId).map(memoryView) });
+          const filter = call.branch !== undefined || call.topic !== undefined
+            ? { ...(call.branch !== undefined ? { branch: call.branch } : {}), ...(call.topic !== undefined ? { topic: call.topic } : {}) }
+            : undefined;
+          return text({ entries: options.store.memory.list(options.commodoreId, filter).map(memoryView) });
         }
         if (call.action === "view") {
-          const entry = options.store.memory.read(options.commodoreId, call.ref);
-          return text({ ...memoryView(entry), why: entry.why, how: entry.how, sources: entry.sources, links: entry.links, created: stamp(entry.created) });
+          const resolved = options.store.memoryConsolidation.resolveRef(options.commodoreId, call.ref);
+          if (resolved.status === "missing") throw new CommodoreStoreError("unknown_memory");
+          if (resolved.status === "active") {
+            const { entry, protection } = resolved.record;
+            return text({
+              ...memoryView(entry),
+              why: entry.why,
+              how: entry.how,
+              sources: entry.sources,
+              links: entry.links,
+              created: stamp(entry.created),
+              protected: protection.protected,
+              ...(protection.reason ? { protectionReason: protection.reason } : {}),
+              ...(resolved.lastArchiveId ? { lastArchiveId: resolved.lastArchiveId } : {}),
+            });
+          }
+          const original = resolved.archive.entry;
+          return text({
+            ref: resolved.ref,
+            status: resolved.status,
+            archiveId: resolved.archiveId,
+            ...(resolved.status === "merged" ? {
+              targetRef: resolved.targetRef,
+              ...(resolved.targetRecord ? { target: memoryView(resolved.targetRecord.entry) } : {}),
+            } : {}),
+            archivedOriginal: {
+              ...memoryView(original),
+              why: original.why,
+              how: original.how,
+              sources: original.sources,
+              links: original.links,
+              created: stamp(original.created),
+              archivedAt: stamp(resolved.archive.archivedAt),
+            },
+          });
         }
         if (call.action === "save") {
           const { branch, topic, slug, title, description, why, how, sourceObjectiveIds, links } = call;
@@ -150,6 +191,18 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
           const sources = memorySources(sourceObjectiveIds);
           const { entry, change } = options.store.memory.update(options.commodoreId, ref, { ...fields, ...(sources ? { sources } : {}) });
           return text({ ...memoryView(entry), change });
+        }
+        if (call.action === "consolidate") {
+          if (!options.requestMemoryConsolidation) throw new Error("memory_consolidation_unavailable");
+          return text(options.requestMemoryConsolidation());
+        }
+        if (call.action === "restore") {
+          const restored = options.store.memoryConsolidation.restoreArchive(
+            options.commodoreId,
+            call.archiveId,
+            call.reason !== undefined ? { reason: call.reason } : undefined,
+          );
+          return text({ archiveId: restored.archiveId, restored: true, ...memoryView(restored.entry) });
         }
         options.store.memory.remove(options.commodoreId, call.ref);
         return text({ ref: call.ref, deleted: true });

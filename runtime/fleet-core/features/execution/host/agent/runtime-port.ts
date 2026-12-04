@@ -264,6 +264,8 @@ export interface AgentRuntimeRequest {
   readonly cwd: string;
   /** Console 내부 상주 대화. 사용자 홈과 장수 자식을 쓴다. */
   readonly resident: boolean;
+  /** 비상주 단기 격리 세션 — 내장 도구와 MCP 상속을 런타임 프로필까지 닫는다. */
+  readonly isolateTools?: true;
   readonly continuation: "conversation" | "oneshot";
   readonly settlement: "result" | "result-required";
   readonly timeoutMs?: number;
@@ -285,7 +287,11 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
     delete env.FLEET_CONSOLE_SESSION_ID;
     // 사령관만 실제 agy 홈을 쓴다. Chat·비상주 세션의 저장 좌표는 그대로 둔다.
     const host = request.resident ? { ...agy, geminiDir: path.join(homedir(), ".gemini") } : agy;
-    const profile = request.resident ? await prepareAgyResidentProfile(request.builtins) : undefined;
+    const profile = request.resident
+      ? await prepareAgyToolProfile(request.builtins, { prefix: "fleet-resident-", description: "Fleet resident agent tool profile.", inheritMcp: true })
+      : request.isolateTools
+        ? await prepareAgyToolProfile(request.builtins, { prefix: "fleet-isolated-", description: "Fleet isolated agent tool profile.", inheritMcp: false })
+        : undefined;
     try {
       const session = await openAntigravity(host, executable, {
         ...(profile ? { mainAgent: profile.name } : {}),
@@ -347,22 +353,25 @@ function agentAllowedTools(request: Pick<AgentRuntimeRequest, "builtins" | "inpu
   ];
 }
 
-/** 상주 사령관은 agy가 구성할 때 내장 도구를 좁힌다. Fleet MCP는 세션이 지목한 서버만 넘긴다. */
-async function prepareAgyResidentProfile(builtins: readonly string[]): Promise<{ name: string; root: string; remove(): Promise<void> }> {
+/** agy 세션의 내장 도구·MCP 상속을 임시 프로필로 제한한다. 사용자 설정 폴더에는 쓰지 않는다. */
+async function prepareAgyToolProfile(
+  builtins: readonly string[],
+  options: { readonly prefix: string; readonly description: string; readonly inheritMcp: boolean },
+): Promise<{ name: string; root: string; remove(): Promise<void> }> {
   const equivalents: Readonly<Record<string, string>> = {
     Bash: "run_command", Read: "read_file", Glob: "find_by_name", Grep: "grep_search",
     WebSearch: "search_web", WebFetch: "read_url_content",
   };
   const tools = [...new Set(builtins.flatMap((builtin) => Object.hasOwn(equivalents, builtin) ? [equivalents[builtin]!] : []))];
-  const name = `fleet-resident-${randomUUID()}`;
+  const name = `${options.prefix}${randomUUID()}`;
   // agy는 session/new의 추가 폴더에서도 .agents/agents/<name>.md를 찾는다. 강제 종료돼도 사용자 설정에는 남지 않는다.
   const root = await mkdtemp(path.join(tmpdir(), "fleet-agy-profile-"));
   const remove = () => rm(root, { recursive: true, force: true });
   try {
     const dir = path.join(root, ".agents", "agents");
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const contents = ["---", `name: ${name}`, "description: Fleet resident agent tool profile.", "mainAgent: true",
-      "subagent: false", "inheritMcp: true", `tools: ${JSON.stringify(tools)}`, "---", ""].join("\n");
+    const contents = ["---", `name: ${name}`, `description: ${options.description}`, "mainAgent: true",
+      "subagent: false", `inheritMcp: ${options.inheritMcp ? "true" : "false"}`, `tools: ${JSON.stringify(tools)}`, "---", ""].join("\n");
     await writeFile(path.join(dir, `${name}.md`), contents, { flag: "wx", mode: 0o600 });
     return { name, root, remove };
   } catch (error) { await remove(); throw error; }

@@ -30,6 +30,7 @@ import type { EffectiveCommodorePluginsView, GlobalPluginsView } from "@fleet-co
 import { commodorePluginSetSchema, effectivePluginsQuerySchema, globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
 import { decisionAnswersSchema } from "./schemas/questions.js";
 import type { CommodoreStore } from "./store.js";
+import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 
@@ -89,6 +90,7 @@ export interface CommodoreRouteHooks {
   readonly skipFailed?: (commodoreId: string) => Promise<void> | void;
   readonly stopTurn?: (commodoreId: string) => Promise<void>;
   readonly clear?: (commodoreId: string) => Promise<void>;
+  readonly consolidateMemory?: (commodoreId: string) => MemoryConsolidationRequestResult;
   readonly objective?: (objectiveId: string) => { readonly id: string; readonly commodoreId: string; readonly title: string; readonly removed?: unknown } | null;
   /** 보드 어댑터가 등록돼 있는가 — 없으면 감독자가 runner를 세우지 않으므로 사령관은 꺼진 것으로 보이고 켜지지 않는다. */
   readonly boardReady?: () => boolean;
@@ -523,6 +525,11 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       read(commodoreId);
       return { commodoreId, entries: store.memory.list(commodoreId) };
     }) },
+    { name: "commodore/memory/consolidate", method: "POST", summary: "Request one fleet-memory consolidation run for this Commodore when idle; no model call when unsupported or no candidates.", handler: json(commodoreRef.strict(), ({ commodoreId }) => {
+      read(commodoreId);
+      if (!hooks.consolidateMemory) throw new CommodoreStoreError("memory_consolidation_unavailable");
+      return { commodoreId, ...hooks.consolidateMemory(commodoreId) };
+    }, false) },
     { name: "commodore/transcript", method: "POST", summary: "Read a page of the Commodore log, newest last; pass the first entry's seq as before to read older entries.", handler: json(commodoreRef.extend({ limit: z.number().int().min(1).max(MAX_TRANSCRIPT_PAGE).optional(), before: z.number().int().nonnegative().optional() }).strict(), ({ commodoreId, limit, before }) => { read(commodoreId); return { commodoreId, ...store.transcriptRead(commodoreId, { limit, before }) }; }) },
   ];
 }
