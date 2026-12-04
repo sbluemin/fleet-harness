@@ -401,9 +401,14 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         const run: Promise<SharedStep> = shared.tail.then(async (): Promise<SharedStep> => {
           if (mine.aborted || shared.lifetime.signal.aborted) return { kind: "result", value: cancelled() };
           if (deps.service.supportsConcurrency() === true && ownerActors.get(shared.label) && ownerActors.get(shared.label) !== scope.participantId) {
-            shared.participants.delete(scope.participantId);
             shared.calls.delete(call);
-            return { kind: "branch", next: runConcurrentParticipant(spec, args, context, scope) };
+            if (![...shared.calls.values()].includes(scope.participantId)) shared.participants.delete(scope.participantId);
+            const next = runConcurrentParticipant(spec, args, context, scope);
+            // 마지막 대기 호출까지 모두 분기해 그룹이 비면 남겨진 공유 소유자·헬퍼를 즉시 회수한다.
+            if (groups.get(scope.contextId) === shared && shared.participants.size === 0 && shared.calls.size === 0) {
+              releaseGroup(scope.contextId);
+            }
+            return { kind: "branch", next };
           }
           if (ownerActors.get(shared.label) !== scope.participantId) { ownerActors.set(shared.label, scope.participantId); deps.onActorChange?.(); }
           const value = await deps.service.execute(spec.id, args, shared.label, AbortSignal.any([shared.lifetime.signal, controller.signal]), { actor, canDeliver: () => !mine.aborted });

@@ -1261,4 +1261,84 @@ describe("Fleet Computer Use", () => {
     } finally { await host.dispose(); }
   });
 
+  it("releases an emptied shared group owner and helper after the last queued participant branches to concurrent mode", async () => {
+    const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+    const f = setup(true, { appConcurrency: true });
+    const base = f.replies.getMockImplementation()!;
+    const helloEntered = deferred();
+    const releaseHello = deferred();
+    let firstHello = true;
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "hello" && firstHello) {
+        firstHello = false;
+        helloEntered.resolve();
+        await releaseHello.promise;
+      }
+      return base(request);
+    });
+    let onActorChangeWaiter: (() => void) | null = null;
+    const waitActorChange = () => new Promise<void>((resolve) => { onActorChangeWaiter = resolve; });
+    const records = [objective("root", allowed), objective("peer-a"), objective("peer-b"), objective("peer-c")];
+    const host = createComputerUseMcpHost({
+      service: f.service,
+      objectiveRecords: () => records,
+      experimentEnabled: () => true,
+      useContext: (participantId) => ({ contextId: "root", participantId, shared: true }),
+      onActorChange: () => { const notify = onActorChangeWaiter; onActorChangeWaiter = null; notify?.(); },
+    });
+    const { createToken, call } = await connect(host);
+    try {
+      const tokRoot = createToken("root")[0]!.token;
+      const tokPeerA = createToken("peer-a")[0]!.token;
+      const tokPeerB = createToken("peer-b")[0]!.token;
+      const tokPeerC = createToken("peer-c")[0]!.token;
+
+      // 콜드 스타트(hello 진행 중): root가 공유 그룹을 열고, peer-b·peer-a(복수 호출)·peer-c가 같은 그룹 큐에 줄을 선다.
+      const rootCall = call(tokRoot, "computer_apps");
+      await helloEntered.promise;
+      const peerBQueued = waitActorChange();
+      const peerBCall = call(tokPeerB, "computer_apps");
+      await peerBQueued;
+      const peerA1Queued = waitActorChange();
+      const peerA1Call = call(tokPeerA, "computer_apps");
+      await peerA1Queued;
+      const peerA2Queued = waitActorChange();
+      const peerA2Call = call(tokPeerA, "computer_session", { op: "status" });
+      await peerA2Queued;
+      const peerCQueued = waitActorChange();
+      const peerCCall = call(tokPeerC, "computer_apps");
+      await peerCQueued;
+
+      // root와 대기 중이던 peer-c가 먼저 빠진다. 남은 참가자(peer-b·peer-a)가 있어 공유 그룹은 유지된다.
+      host.endParticipant("root");
+      expect(text(await rootCall)).toContain("computer_use_call_cancelled");
+      host.endParticipant("peer-c");
+      expect(text(await peerCCall)).toContain("computer_use_call_cancelled");
+
+      // hello가 끝나 appConcurrency=true가 확정되면 peer-b와 peer-a의 복수 대기 호출이 취소되지 않고 모두 분기해 성공하며,
+      // 마지막 대기 호출 분기 직후 비워진 공유 그룹의 소유자·헬퍼는 해제된다.
+      releaseHello.resolve();
+      const [resB, resA1, resA2] = await Promise.all([peerBCall, peerA1Call, peerA2Call]);
+      expect(resB.isError).not.toBe(true);
+      expect(resA1.isError).not.toBe(true);
+      expect(resA2.isError).not.toBe(true);
+      expect(text(resA2)).toContain("status: enabled");
+      await f.service.waitForRelease();
+      expect(f.runtime.spawn).toHaveBeenCalledTimes(3);
+      expect(f.service.activeOperators()).toHaveLength(2);
+      expect(new Set(f.service.activeOperators().map((op) => host.actorForOwner(op.owner)))).toEqual(new Set(["peer-a", "peer-b"]));
+      expect(f.calls("shutdown")).toHaveLength(1);
+
+      // 참가자별 종료는 본인 세션만 닫고, 마지막 참가자 종료 시 기기가 완전히 해제된다.
+      host.endParticipant("peer-b");
+      await f.service.waitForRelease();
+      expect(f.service.activeOperators().map((op) => host.actorForOwner(op.owner))).toEqual(["peer-a"]);
+      expect(f.calls("shutdown")).toHaveLength(2);
+      expect(text(await call(tokPeerA, "computer_session", { op: "end" }))).toBe("end: left; device released");
+      await f.service.waitForRelease();
+      expect(f.service.activeOperators()).toEqual([]);
+      expect(f.calls("shutdown")).toHaveLength(3);
+    } finally { await host.dispose(); }
+  });
+
 });
