@@ -221,6 +221,7 @@ export interface WorldLabelsOverlayProps {
   readonly onOpenQuestBoard: () => void;
   readonly onInteractActor: (actorId: string) => void;
   readonly onOpenUrgentActor?: ((actorId: string) => void) | undefined;
+  readonly onHoverActor?: ((actorId: string | null) => void) | undefined;
   /** 낚시 중 등 액터 `[E] 상호작용` 배지 노출을 일시 억제할 때 `true`. */
   readonly suppressInteractPrompts?: boolean | undefined;
   /** 현재 `E` 키 입력 시 실행될 단일 최우선 대상 (중복 `[E]` 프롬프트 방지). */
@@ -277,6 +278,7 @@ export const WorldLabelsOverlay = memo(
       onOpenQuestBoard,
       onInteractActor,
       onOpenUrgentActor,
+      onHoverActor,
       suppressInteractPrompts = false,
       activeInteractTarget,
       suppressAllLabels = false,
@@ -1621,6 +1623,8 @@ export const WorldLabelsOverlay = memo(
                 className={`the-world-nametag${lbl.isSelected ? " is-selected" : ""}`}
                 aria-label={actorInteractAria}
                 onClick={() => onInteractActor(lbl.actorId)}
+                onPointerEnter={() => onHoverActor?.(lbl.actorId)}
+                onPointerLeave={() => onHoverActor?.(null)}
               >
                 <span className="the-world-tone-dot" data-tone={lbl.tone} />
                 <WorldIcon

@@ -81,7 +81,6 @@ describe("the-world shared resource ref-counting", () => {
       vi.spyOn(rigB.cubeGeo, "dispose"),
       vi.spyOn(rigB.shadowSphereGeo, "dispose"),
       vi.spyOn(rigB.contactGeo, "dispose"),
-      vi.spyOn(rigB.targetRingGeo, "dispose"),
       vi.spyOn(rigB.crateGeo, "dispose"),
       vi.spyOn(rigB.beaconGemGeo, "dispose"),
       vi.spyOn(rigB.shadowMat, "dispose"),

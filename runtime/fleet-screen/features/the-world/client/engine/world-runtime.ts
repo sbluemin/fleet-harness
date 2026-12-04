@@ -338,6 +338,8 @@ export interface WorldRuntimeHandle {
   cancelFishing(): void;
   playPlayerEmote(emote: WorldPlayerEmote): void;
   setDistrictHighlight(hovered: WorldDistrictSpec | null, selected: WorldDistrictSpec | null): void;
+  setHoveredActor(actorId: string | null): void;
+  setPlayerHovered(hovered: boolean): void;
   setDispatchFlags(flags: readonly { readonly x: number; readonly z: number; readonly tone: IdentityTone }[]): void;
   setDistrictNotePins(pins: readonly { readonly x: number; readonly z: number }[]): void;
   triggerLevelUpCelebration(x: number, z: number, tone?: IdentityTone): void;
@@ -911,6 +913,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let overlayInputLocked = false;
   let selectedActorId: string | null = null;
   let prevSelectedActorId: string | null = null;
+  let hoveredActorId: string | null = null;
+  let playerHovered = false;
 
   let cssWidth = 800;
   let cssHeight = 600;
@@ -986,6 +990,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     needsAttention: false,
     isSelected: false,
     isNearPlayer: false,
+    isHovered: false,
     elapsed: 0,
     fuzz: 0,
     sunDir: skyLighting.sunDir,
@@ -1004,6 +1009,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     flightRoll: 0,
     flightPitch: 0,
     nightGlow: 0,
+    sceneNight: 0,
     rainUmbrella: 0,
   };
   const commanderPosPool: Vector3[] = Array.from({ length: 16 }, () => new Vector3());
@@ -2351,6 +2357,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.needsAttention = false;
     poseScratch.isSelected = false;
     poseScratch.isNearPlayer = false;
+    poseScratch.isHovered = playerHovered && currentLifecycle === "open" && currentInteractionMode === "closed";
     poseScratch.elapsed = elapsed;
     poseScratch.fuzz = fuzz;
     poseScratch.sunDir = skyLighting.sunDir;
@@ -2369,6 +2376,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.flightRoll = p.flightRoll;
     poseScratch.flightPitch = p.flightPitch;
     poseScratch.nightGlow = nightFactor;
+    poseScratch.sceneNight = nightFactor;
     poseScratch.rainUmbrella = 0;
     playerRig.updatePose(poseScratch);
 
@@ -2515,6 +2523,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       poseScratch.needsAttention = m.spec.needsAttention;
       poseScratch.isSelected = isSelected;
       poseScratch.isNearPlayer = isNearPlayer;
+      poseScratch.isHovered = hoveredActorId === m.spec.id && currentLifecycle === "open" && currentInteractionMode === "closed";
       poseScratch.elapsed = elapsed;
       poseScratch.fuzz = fuzz;
       poseScratch.sunDir = skyLighting.sunDir;
@@ -2533,6 +2542,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       poseScratch.flightRoll = m.flightRoll;
       poseScratch.flightPitch = m.flightPitch;
       poseScratch.nightGlow = nightFactor;
+      poseScratch.sceneNight = nightFactor;
       poseScratch.rainUmbrella = actorRainUmbrella;
       entry.rig.updatePose(poseScratch);
 
@@ -3725,6 +3735,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       meadow.setHoveredDistrict(hovered?.theaterId ?? hovered?.id ?? null);
       meadow.setDistrictHighlight(hovered, selected);
     },
+    setHoveredActor(actorId) {
+      hoveredActorId = actorId;
+    },
+    setPlayerHovered(hovered) {
+      playerHovered = hovered;
+    },
     setDispatchFlags(flags) {
       meadow.setDispatchFlags(flags);
     },
@@ -3887,14 +3903,17 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const rect = config.canvas.getBoundingClientRect();
       const mx = clientX - rect.left;
       const my = clientY - rect.top;
+      let bestId: string | null = null;
+      let bestDist = Infinity;
       for (let i = 0; i < framePositions.actorCount; i += 1) {
         const lbl = actorPosPool[i]!;
         if (!lbl.visible) continue;
-        if (Math.hypot(mx - lbl.hitX, my - lbl.hitY) <= lbl.hitRadius) {
-          return lbl.actorId;
+        if (Math.hypot(mx - lbl.hitX, my - lbl.hitY) <= lbl.hitRadius && lbl.distance < bestDist) {
+          bestDist = lbl.distance;
+          bestId = lbl.actorId;
         }
       }
-      return null;
+      return bestId;
     },
     pickDistrictAt(clientX, clientY) {
       if (currentVillages.length === 0) return null;

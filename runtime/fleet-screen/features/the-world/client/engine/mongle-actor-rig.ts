@@ -2,7 +2,6 @@ import {
   BackSide,
   BoxGeometry,
   CircleGeometry,
-  DoubleSide,
   GLSL3,
   Group,
   Matrix4,
@@ -10,7 +9,6 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   OctahedronGeometry,
-  RingGeometry,
   ShaderMaterial,
   SphereGeometry,
   Vector3,
@@ -94,6 +92,8 @@ uniform float uJumpVel;
 uniform float uBlush;
 uniform float uRainUmbrella;
 uniform float uNightGlow;
+uniform float uSceneNight;
+uniform float uHover;
 uniform vec3 uBaseCol;
 uniform vec3 uWorldLightDir;
 uniform vec3 uWorldTint;
@@ -705,6 +705,9 @@ void main() {
   float tHit = tEnd;
   float minPlushD = 9.9;
   float minPlushT = tStart;
+  float minOutlineD = 9.9;
+  float minOutlineT = tStart;
+  float minOutlineMat = -1.0;
   vec3 hitP = vec3(0.0);
   vec3 N = vec3(0.0, 0.0, 1.0);
 
@@ -728,6 +731,11 @@ void main() {
     vec2 h = mapScene(evalP, rig);
 
     if (phase == 0) {
+      if (h.y != 10.0 && h.x < minOutlineD) {
+        minOutlineD = h.x;
+        minOutlineT = t;
+        minOutlineMat = h.y;
+      }
 #if ACTOR_KIND != 2
       if ((h.y == 0.0 || h.y == 7.0) && h.x < minPlushD) {
         minPlushD = h.x;
@@ -1196,14 +1204,54 @@ void main() {
   }
 #endif
 
-  float outA = furAlpha + coreAlpha * (1.0 - furAlpha);
+  float bodyA = furAlpha + coreAlpha * (1.0 - furAlpha);
+
+  // 마우스 호버 시 발밑 링 대신 캐릭터 SDF 실루엣 외곽을 따라 은은하게 감싸는 아웃라인 (eco/auto/high · 낮/밤 공통)
+  float hoverAmt = clamp(uHover, 0.0, 1.0);
+  float outlineAlpha = 0.0;
+  vec3 outlineColLin = vec3(0.0);
+  if (hoverAmt > 0.004) {
+    float nightAmt = clamp(uSceneNight, 0.0, 1.0);
+    float hoverBreath = 0.95 + 0.05 * sin(tAnim * 2.4);
+    // 밤에는 어두운 배경 대비가 커지므로 uSceneNight에 맞춰 폭·휘도·알파를 보정해 낮과 동일한 '옅지만 보이는' 은은함을 맞춘다.
+    vec3 tintSrgb = mix(vec3(1.0, 0.97, 0.88), mix(uBaseCol, vec3(1.0), 0.55), mix(0.22, 0.30, nightAmt));
+    // 야간 UnrealBloomPass 임계치(1.08~1.14) 미만으로 선형 휘도를 유지해 auto·eco 공통으로 블룸 과포화를 방지한다.
+    outlineColLin = toLinear(tintSrgb) * mix(1.04, 0.62, nightAmt) * hoverBreath;
+
+    if (hitMat >= 0.0) {
+      float hoverRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), mix(2.8, 3.0, nightAmt));
+      emissiveCol += outlineColLin * hoverRim * mix(0.26, 0.20, nightAmt) * hoverAmt;
+    }
+
+    float furOffset = 0.0;
+#if ACTOR_KIND != 2
+    if (minOutlineMat < 0.5 || abs(minOutlineMat - 7.0) < 0.5) {
+      furOffset = furLen * mix(0.42, 0.28, nightAmt);
+    }
+#endif
+    float outlineBand = clamp(
+      camDist * mix(0.0092, 0.0068, nightAmt),
+      mix(0.056, 0.042, nightAmt),
+      mix(0.120, 0.082, nightAmt)
+    );
+    float effD = max(minOutlineD - furOffset, 0.0);
+    if (effD < outlineBand) {
+      float edge = 1.0 - smoothstep(0.0, outlineBand, effD);
+      float softEdge = pow(edge, mix(1.45, 1.65, nightAmt));
+      outlineAlpha = softEdge * mix(0.66, 0.44, nightAmt) * hoverAmt;
+    }
+  }
+
+  float haloA = outlineAlpha * (1.0 - bodyA);
+  float outA = bodyA + haloA;
   if (outA < 0.02) discard;
 
-  vec3 pre = (furAccum + coreCol * coreAlpha * (1.0 - furAlpha)) * uWorldTint
+  vec3 bodyPre = (furAccum + coreCol * coreAlpha * (1.0 - furAlpha)) * uWorldTint
     + emissiveCol * coreAlpha * (1.0 - furAlpha);
+  vec3 pre = bodyPre + outlineColLin * haloA;
   vec3 outLin = pre / outA;
 
-  float depthT = (hitMat >= 0.0) ? tHit : minPlushT;
+  float depthT = (hitMat >= 0.0) ? tHit : ((furAlpha > 0.01) ? minPlushT : minOutlineT);
   vec3 worldHit = localToWorldPos(ro + rd * depthT);
   vec4 clip = uViewProj * vec4(worldHit, 1.0);
   gl_FragDepth = (clip.z / clip.w) * 0.5 + 0.5;
@@ -1278,6 +1326,7 @@ export interface MongleActorRig {
     readonly needsAttention: boolean;
     readonly isSelected?: boolean | undefined;
     readonly isNearPlayer?: boolean | undefined;
+    readonly isHovered?: boolean | undefined;
     readonly elapsed: number;
     readonly fuzz: number;
     readonly sunDir: Vector3;
@@ -1297,7 +1346,11 @@ export interface MongleActorRig {
     readonly flightPitch?: number | undefined;
     readonly rainUmbrella?: number | undefined;
     readonly nightGlow?: number | undefined;
+    /** 현재 장면의 밤 가중치(`0` 낮 .. `1` 밤, 호버 외곽선 명도·두께 자동 보정용). */
+    readonly sceneNight?: number | undefined;
   }): void;
+  /** 외곽 아웃라인(호버·근접·선택) 페이드 전환이 아직 진행 중인지 반환한다(컴패니언 온디맨드 rAF 제어용). */
+  isHoverTransitioning(): boolean;
   dispose(): void;
 }
 
@@ -1305,7 +1358,6 @@ interface SharedMongleRigResources {
   readonly cubeGeo: BoxGeometry;
   readonly shadowSphereGeo: SphereGeometry;
   readonly contactGeo: CircleGeometry;
-  readonly targetRingGeo: RingGeometry;
   readonly crateGeo: BoxGeometry;
   readonly beaconGemGeo: OctahedronGeometry;
   readonly shadowMat: MeshBasicMaterial;
@@ -1323,8 +1375,6 @@ function getSharedMongleRigResources(): SharedMongleRigResources {
   const shadowSphereGeo = new SphereGeometry(0.55, 10, 8);
   const contactGeo = new CircleGeometry(0.86, 28);
   contactGeo.rotateX(-Math.PI * 0.5);
-  const targetRingGeo = new RingGeometry(0.66, 0.80, 28);
-  targetRingGeo.rotateX(-Math.PI * 0.5);
   const crateGeo = new BoxGeometry(0.38, 0.38, 0.38);
   const beaconGemGeo = new OctahedronGeometry(0.18, 0);
   const shadowMat = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
@@ -1334,7 +1384,6 @@ function getSharedMongleRigResources(): SharedMongleRigResources {
     cubeGeo,
     shadowSphereGeo,
     contactGeo,
-    targetRingGeo,
     crateGeo,
     beaconGemGeo,
     shadowMat,
@@ -1365,7 +1414,6 @@ export function disposeSharedMongleRigResources(): void {
   res.cubeGeo.dispose();
   res.shadowSphereGeo.dispose();
   res.contactGeo.dispose();
-  res.targetRingGeo.dispose();
   res.crateGeo.dispose();
   res.beaconGemGeo.dispose();
   res.shadowMat.dispose();
@@ -2144,6 +2192,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uBlush: { value: 0 },
       uRainUmbrella: { value: 0 },
       uNightGlow: { value: 0 },
+      uSceneNight: { value: 0 },
+      uHover: { value: 0 },
       uBaseCol: { value: new Vector3(initR, initG, initB) },
       uWorldLightDir: { value: new Vector3(0.5, 0.85, 0.4) },
       uWorldTint: { value: new Vector3(1, 1, 1) },
@@ -2197,19 +2247,6 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   contactDisc.renderOrder = 4;
   group.add(contactDisc);
 
-  // 발밑 3D 타깃/선택 링
-  const ringMat = new MeshBasicMaterial({
-    color: 0xfacc15,
-    transparent: true,
-    opacity: 0.82,
-    side: DoubleSide,
-    depthWrite: false,
-  });
-  const targetRing = new Mesh(shared.targetRingGeo, ringMat);
-  targetRing.visible = false;
-  targetRing.renderOrder = 3;
-  group.add(targetRing);
-
   // 결과 운반용 3D 선물 상자 & 승인 대기 다이아몬드 비콘
   const crateMesh = new Mesh(shared.crateGeo, shared.crateMat);
   crateMesh.visible = false;
@@ -2229,6 +2266,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   let animBlend = 1.0;
   let animBlendDur = 0.34;
   let lastPoseElapsed = -1;
+  let hoverAlpha = 0.0;
+  let hoverTarget = 0.0;
 
   return {
     group,
@@ -2288,22 +2327,15 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         contactDisc.scale.set(params.scale * shrink, params.scale * shrink, params.scale * shrink);
       }
 
-      // 선택 링 또는 [E] 근접 링 표시
-      const showRing = Boolean(opts.isSelected || opts.isNearPlayer);
-      targetRing.visible = showRing;
-      if (showRing) {
-        targetRing.position.set(opts.x, opts.groundY + 0.038, opts.z);
-        const pulse = 1 + Math.sin(opts.elapsed * 4.2) * 0.06;
-        targetRing.scale.setScalar(params.scale * pulse);
-        ringMat.color.setHex(opts.isSelected ? 0xfacc15 : 0x38bdf8);
-        ringMat.opacity = opts.isSelected ? 0.88 : 0.62;
-      }
+      // 근접(isNearPlayer)·마우스 호버(isHovered)·선택(isSelected) 모두 발밑 링 없이 은은한 외곽 아웃라인으로 강조한다.
+      const isHighlighted = Boolean(opts.isHovered || opts.isNearPlayer || opts.isSelected);
 
       const nextStateCode = MONGLE_STATE_CODE[opts.state];
       const nextActivityCode = opts.activity ? MONGLE_ACTIVITY_CODE[opts.activity] : 0;
       const nextWorldAnimCode = opts.worldAnim ? WORLD_ANIM_CODE[opts.worldAnim] : 0;
 
-      if (!poseInitialized) {
+      const isFirstPose = !poseInitialized;
+      if (isFirstPose) {
         poseInitialized = true;
         currWorldAnimCode = nextWorldAnimCode;
         currStateCode = nextStateCode;
@@ -2337,6 +2369,17 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
 
       const poseDt = lastPoseElapsed >= 0 ? Math.max(0, Math.min(0.1, opts.elapsed - lastPoseElapsed)) : 0;
       lastPoseElapsed = opts.elapsed;
+      hoverTarget = isHighlighted ? 1.0 : 0.0;
+      if (poseDt <= 0) {
+        if (isFirstPose) hoverAlpha = hoverTarget;
+      } else {
+        const hoverRate = hoverTarget > hoverAlpha ? 13.0 : 10.0;
+        hoverAlpha += (hoverTarget - hoverAlpha) * (1 - Math.exp(-hoverRate * poseDt));
+        if (Math.abs(hoverTarget - hoverAlpha) < 0.004) {
+          hoverAlpha = hoverTarget;
+        }
+      }
+      mat.uniforms["uHover"]!.value = hoverAlpha;
       if (animBlend < 1.0) {
         animBlend = Math.min(1.0, animBlend + poseDt / Math.max(0.01, animBlendDur));
         if (animBlend >= 1.0) {
@@ -2486,6 +2529,9 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       if (opts.nightGlow !== undefined) {
         mat.uniforms["uNightGlow"]!.value = Math.max(0, Math.min(1, opts.nightGlow));
       }
+      if (opts.sceneNight !== undefined) {
+        mat.uniforms["uSceneNight"]!.value = Math.max(0, Math.min(1, opts.sceneNight));
+      }
       (mat.uniforms["uWorldLightDir"]!.value as Vector3).copy(opts.sunDir);
       (mat.uniforms["uWorldTint"]!.value as Vector3).copy(opts.worldTint);
 
@@ -2506,10 +2552,12 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
         beaconMesh.scale.set(0.85 * params.scale, 1.35 * params.scale, 0.85 * params.scale);
       }
     },
+    isHoverTransitioning() {
+      return Math.abs(hoverTarget - hoverAlpha) >= 0.004;
+    },
     dispose() {
       mat.dispose();
       contactMat.dispose();
-      ringMat.dispose();
     },
   };
 }

@@ -456,7 +456,8 @@ html[data-window-drag="true"] .the-world-root :is(
   cursor: var(--tw-cursor-grab);
 }
 
-.the-world-canvas.is-hovering-district {
+.the-world-canvas.is-hovering-district,
+.the-world-canvas.is-hovering-actor {
   cursor: var(--tw-cursor-pointer);
 }
 

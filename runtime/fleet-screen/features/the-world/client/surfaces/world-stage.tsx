@@ -451,6 +451,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const focusStartNonceRef = useRef(0);
   const [debugPanelVisible, setDebugPanelVisible] = useState(false);
   const [playerHovered, setPlayerHovered] = useState(false);
+  const [actorHovered, setActorHovered] = useState(false);
+  const hoveredActorIdRef = useRef<string | null>(null);
   const [skyHoverTarget, setSkyHoverTarget] = useState<WorldSkyHoverTarget | null>(null);
   const [ringComboHud, setRingComboHud] = useState<{ readonly count: number; readonly boost: boolean } | null>(null);
   const [companionRosterOpen, setCompanionRosterOpen] = useState(false);
@@ -2116,6 +2118,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, []);
 
+  const syncHoveredActor = useCallback((nextActorId: string | null) => {
+    if (hoveredActorIdRef.current === nextActorId) return;
+    hoveredActorIdRef.current = nextActorId;
+    runtimeRef.current?.setHoveredActor(nextActorId);
+    setActorHovered(nextActorId !== null);
+  }, []);
+
+  const syncPlayerHover = useCallback((nextHovered: boolean) => {
+    if (playerHoveredRef.current === nextHovered) return;
+    playerHoveredRef.current = nextHovered;
+    runtimeRef.current?.setPlayerHovered(nextHovered);
+    setPlayerHovered(nextHovered);
+  }, []);
+
   const handleCanvasPointerMove = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
     if (pointerDownRef.current !== null) return;
     const snap = getWorldStoreSnapshot();
@@ -2135,7 +2151,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || controlsGuideOpenRef.current
     ) {
       if (snap.hoveredDistrictId !== null) setHoveredDistrict(null);
-      if (playerHoveredRef.current) setPlayerHovered(false);
+      syncHoveredActor(null);
+      syncPlayerHover(false);
       if (skyHoverTargetRef.current !== null) setSkyHoverTarget(null);
       runtimeRef.current?.setLandingPreview(null);
       return;
@@ -2147,7 +2164,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     // 하늘 비행(`overviewMode`) 중 공중 호버 스캔 카드 & 3D 유성 착지 예고 링 갱신 (#11)
     if (snap.overviewMode) {
       if (snap.hoveredDistrictId !== null) setHoveredDistrict(null);
-      if (playerHoveredRef.current) setPlayerHovered(false);
+      syncHoveredActor(null);
+      syncPlayerHover(false);
       if (snap.skyQuickMenu) {
         if (skyHoverTargetRef.current !== null) setSkyHoverTarget(null);
         runtimeRef.current?.setLandingPreview(null);
@@ -2203,18 +2221,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
     if (skyHoverTargetRef.current !== null) setSkyHoverTarget(null);
 
+    // 캐릭터 3D 호버 판정 (공유 SDF 외곽 아웃라인 · 커서 피드백, NPC 우선 → 제독 → 구역)
+    const hitActorId = runtimeRef.current?.pickActorAt(e.clientX, e.clientY) ?? null;
+    syncHoveredActor(hitActorId);
+
     // 제독 3D 캐릭터 호버 판정 (이름표 기본 숨김 → 호버 시 노출, 스테이지 로컬 좌표 기준)
     const pt = labelsOverlayRef.current?.getLastPlayerScreenPoint();
     const rootRect = rootRef.current?.getBoundingClientRect();
     const pointerLocalX = rootRect ? e.clientX - rootRect.left : e.clientX;
     const pointerLocalY = rootRect ? e.clientY - rootRect.top : e.clientY;
     const nearPlayer = Boolean(
-      pt?.visible
+      hitActorId === null
+      && pt?.visible
       && !Number.isNaN(pt.x)
       && Math.hypot(pointerLocalX - pt.x, pointerLocalY - (pt.y + 34)) <= PLAYER_HOVER_RADIUS_PX,
     );
-    if (nearPlayer !== playerHoveredRef.current) {
-      setPlayerHovered(nearPlayer);
+    syncPlayerHover(nearPlayer);
+
+    if (hitActorId !== null || nearPlayer) {
+      if (snap.hoveredDistrictId !== null) setHoveredDistrict(null);
+      return;
     }
 
     const hit = runtimeRef.current?.pickDistrictAt(e.clientX, e.clientY) ?? null;
@@ -2223,20 +2249,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       if (nextId !== null) playDistrictHover();
       setHoveredDistrict(nextId);
     }
-  }, []);
+  }, [syncHoveredActor, syncPlayerHover]);
 
   const handleCanvasPointerLeave = useCallback(() => {
     if (getWorldStoreSnapshot().hoveredDistrictId !== null) {
       setHoveredDistrict(null);
     }
-    if (playerHoveredRef.current) {
-      setPlayerHovered(false);
-    }
+    syncHoveredActor(null);
+    syncPlayerHover(false);
     if (skyHoverTargetRef.current !== null) {
       setSkyHoverTarget(null);
     }
     runtimeRef.current?.setLandingPreview(null);
-  }, []);
+  }, [syncHoveredActor, syncPlayerHover]);
 
   const handleCanvasPointerUp = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
     const start = pointerDownRef.current;
@@ -3341,6 +3366,29 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.stampBookOpen
     || controlsGuideOpen
     || store.roundtableOpen;
+
+  useEffect(() => {
+    if (
+      store.lifecycle !== "open"
+      || store.interactionMode !== "closed"
+      || store.overviewMode
+      || store.cinemaMode
+      || store.photoMode
+      || anyModalOpen
+    ) {
+      syncHoveredActor(null);
+      syncPlayerHover(false);
+    }
+  }, [
+    anyModalOpen,
+    store.cinemaMode,
+    store.interactionMode,
+    store.lifecycle,
+    store.overviewMode,
+    store.photoMode,
+    syncHoveredActor,
+    syncPlayerHover,
+  ]);
   const panelMode = selectedActor !== null ? resolveDrawerMode(store.interactionMode) : null;
   const activeDrawerVillage = useMemo(() => {
     if (panelMode === null || !selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) {
@@ -3575,7 +3623,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     >
       <canvas
         ref={canvasRef}
-        className={`the-world-canvas${store.hoveredDistrictId ? " is-hovering-district" : ""}`}
+        className={`the-world-canvas${store.hoveredDistrictId ? " is-hovering-district" : ""}${actorHovered || playerHovered ? " is-hovering-actor" : ""}`}
         onPointerDown={handleCanvasPointerDown}
         onPointerMove={handleCanvasPointerMove}
         onPointerLeave={handleCanvasPointerLeave}
@@ -3697,6 +3745,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onOpenQuestBoard={handleOpenQuestBoardFromSign}
         onInteractActor={handleInteractActorFromLabel}
         onOpenUrgentActor={handleOpenUrgentActor}
+        onHoverActor={syncHoveredActor}
       />
 
       {store.lifecycle === "open" ? (
