@@ -4,12 +4,11 @@ import path from "node:path";
 
 import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@fleet-console/agent-runtime/claude";
 
-import { inside, staysInside } from "./contained-path.js";
-import { COMPONENT_KEYS, externalMcpServerOf, manifestOf, pluginMcpServers, pluginNameOf, type ResolvedPlugin } from "./plugins.js";
+import { inside, staysInside } from "../../../commodore/host/contained-path.js";
+import { COMPONENT_KEYS, externalMcpServerOf, manifestOf, pluginMcpServers, pluginNameOf, type ResolvedPlugin } from "../../../commodore/host/plugins.js";
 
 /**
- * 사령관 세션에 사람의 실제 Claude 홈에서 MCP 서버·스킬·켜 둔 플러그인만 더한다(+@). 자식의 `CLAUDE_CONFIG_DIR`는
- * 그대로 세션의 임시 홈이고 `settingSources: []`·`strictMcpConfig`도 그대로다 — 홈은 여기서 읽기만 한다.
+ * 지휘관·구성원 등 agy 채팅에 Claude 사용자 층을 변환해 싣는 호환 경로. 사령관은 이 투영본을 쓰지 않는다.
  *
  * 홈의 CLAUDE.md·훅·권한·env·모델·auto-memory는 싣지 않는다. settings.json 에서는 `enabledPlugins`만,
  * `.claude.json` 에서는 최상위 `mcpServers`(사용자 범위)만 읽는다.
@@ -22,7 +21,7 @@ import { COMPONENT_KEYS, externalMcpServerOf, manifestOf, pluginMcpServers, plug
  * 플러그인 MCP 는 strictMcpConfig 가 막으므로 선언을 옮겨 호스트가 연다.
  *
  * 이름이 겹치면 Fleet 이 우선한다 — 플러그인 이름, 스킬·커맨드 이름, 정규화한 MCP 서버 이름, 호스트 예약 도구 묶음.
- * 읽을 수 없거나 형식을 모르는 홈 데이터는 그 항목만 빼고 이유 코드를 남긴다. 어떤 경우에도 사령관 기동을 막지 않는다.
+ * 읽을 수 없거나 형식을 모르는 홈 데이터는 그 항목만 빼고 이유 코드를 남긴다. 이 호환 층의 실패가 세션 기동을 막지 않는다.
  * Console 은 여기서 아무것도 실행하지 않는다 — 싣고 실행하는 쪽은 세션의 Claude 자식이다.
  */
 
@@ -54,20 +53,12 @@ export interface ClaudeHomeProvenance {
   readonly homePluginMcpServers: readonly { readonly plugin: string; readonly server: string; readonly name: string }[];
 }
 
-/** 사령관 홈 오버레이가 실제로 얹은 항목의 출처 메타. */
-export interface ClaudeHomeOverlayProvenance extends ClaudeHomeProvenance {
-  /** `~/.claude/skills` 를 감싼 합성 플러그인 이름(예: `home-skills`). 홈 스킬이 없으면 생략한다. */
-  readonly homeSkillsPlugin?: string;
-}
-
 export interface ClaudeHomeOverlay {
   readonly plugins: readonly ClaudeGatewayLocalPlugin[];
   readonly mcpServers: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
   /** 홈 MCP 선언에서 옮긴 글자 그대로의 헤더·환경 값 — 선언은 `${이름}`만 들고 자식 환경에 얹는다(argv 에 싣지 않는다). */
   readonly env: Readonly<Record<string, string>>;
   readonly skipped: readonly HomeOverlaySkip[];
-  /** 컨텍스트 창 출처 표시용 메타 — 원시 경로와 비밀 값을 싣지 않는다. */
-  readonly provenance: ClaudeHomeOverlayProvenance;
   /** 세운 임시 플러그인 폴더를 지운다. 세션 폐기가 부른다. */
   release(): Promise<void>;
 }
@@ -289,7 +280,7 @@ function placeholdersOf(config: ClaudeGatewayExternalMcpServer): string[] {
  * 세우는 도중 실패하면 그 폴더를 지우고 던진다 — 부른 쪽은 홈 없이 연다.
  */
 export async function stageClaudeHomeOverlay(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, tempRoot: string = os.tmpdir()): Promise<ClaudeHomeOverlay> {
-  const stage = await fs.promises.mkdtemp(path.join(tempRoot, "fleet-commodore-home-"));
+  const stage = await fs.promises.mkdtemp(path.join(tempRoot, "fleet-agy-claude-layer-"));
   const release = () => fs.promises.rm(stage, { recursive: true, force: true });
   try {
     return { ...project(home, fleet, stage), release };
@@ -307,9 +298,7 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
   const plugins: ClaudeGatewayLocalPlugin[] = [];
   const pluginNames = new Set(fleet.plugins.map((plugin) => fold(plugin.name)));
   const fleetSkills = fleetSkillNames(fleet.plugins);
-  const mcpCandidates: { readonly name: string; readonly config: ClaudeGatewayExternalMcpServer; readonly plugin: string; readonly server: string }[] = [];
-  const stagedHomePlugins: string[] = [];
-  let homeSkillsPlugin: string | undefined;
+  const mcpCandidates: { readonly name: string; readonly config: ClaudeGatewayExternalMcpServer }[] = [];
 
   /**
    * `source`를 `target`에 링크로 다시 세운다. 바꿀 자리가 아래에 있는 폴더와, 안에 `root` 밖으로 가는 링크를 품은 폴더
@@ -422,8 +411,7 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
       fs.mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
       fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
       plugins.push({ path: root, skipMcp: true });
-      stagedHomePlugins.push(name);
-      for (const server of pluginMcpServers(dir, name, manifest)) mcpCandidates.push({ name: server.name, config: server.config, plugin: name, server: server.server });
+      for (const server of pluginMcpServers(dir, name, manifest)) mcpCandidates.push(server);
     }
   }
 
@@ -454,14 +442,13 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
     fs.mkdirSync(path.join(root, ".claude-plugin"), { recursive: true });
     fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
     plugins.push({ path: root, skipMcp: true });
-    homeSkillsPlugin = name;
   }
 
   // 사용자 범위 MCP 서버 — 전역 설정 파일의 최상위 `mcpServers`. 프로젝트별(`projects`) 선언은 읽지 않는다.
   const config = readJson(home.configFile);
   if (config === null) skipped.push({ kind: "home", name: path.basename(home.configFile), reason: "unreadable" });
   const declared = isRecord(config) && isRecord(config.mcpServers) ? config.mcpServers : {};
-  const userServers: { readonly name: string; readonly config: ClaudeGatewayExternalMcpServer; readonly plugin?: undefined; readonly server?: undefined }[] = [];
+  const userServers: { readonly name: string; readonly config: ClaudeGatewayExternalMcpServer }[] = [];
   for (const [name, raw] of Object.entries(declared)) {
     const converted = isRecord(raw) && (raw.type === undefined || ["stdio", "http", "sse", "ws"].includes(raw.type as string)) ? externalMcpServerOf(raw) : null;
     if (!converted) { skipped.push({ kind: "mcp", name: name.slice(0, 200), reason: "unsupported" }); continue; }
@@ -474,8 +461,6 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
   const taken = new Set(fleetPrefixes);
   const mcpServers: Record<string, ClaudeGatewayExternalMcpServer> = {};
   const env: Record<string, string> = {};
-  const homeMcpServers: string[] = [];
-  const homePluginMcpServers: { readonly plugin: string; readonly server: string; readonly name: string }[] = [];
   const lift = (value: string): string => {
     if (value.includes("${")) return value;
     const key = `${LIFTED_ENV_PREFIX}${Object.keys(env).length}`;
@@ -491,25 +476,12 @@ function project(home: ClaudeHomeLocation, fleet: HomeOverlayFleet, stage: strin
             : placeholdersOf(server).some((key) => RESERVED_PLACEHOLDER.test(key)) ? "reserved_placeholder" : null;
     if (reason) { skipped.push({ kind: "mcp", name: name.slice(0, 200), reason }); continue; }
     taken.add(prefix(name));
-    if (entry.plugin !== undefined && entry.server !== undefined) homePluginMcpServers.push({ plugin: entry.plugin, server: entry.server, name });
-    else homeMcpServers.push(name);
     mcpServers[name] = server.type === "stdio"
       ? { ...server, ...(server.env ? { env: Object.fromEntries(Object.entries(server.env).map(([key, value]) => [key, lift(value)])) } : {}) }
       : { ...server, ...(server.headers ? { headers: Object.fromEntries(Object.entries(server.headers).map(([key, value]) => [key, lift(value)])) } : {}) };
   }
 
-  return {
-    plugins,
-    mcpServers,
-    env,
-    skipped,
-    provenance: {
-      ...(homeSkillsPlugin ? { homeSkillsPlugin } : {}),
-      homePlugins: stagedHomePlugins,
-      homeMcpServers,
-      homePluginMcpServers,
-    },
-  };
+  return { plugins, mcpServers, env, skipped };
 }
 
 /**

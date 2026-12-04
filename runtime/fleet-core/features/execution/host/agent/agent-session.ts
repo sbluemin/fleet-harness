@@ -7,7 +7,8 @@ import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
-import { mcpToolPrefix, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
+import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
+import { mcpToolPrefix, runtimeOfModel, openAgentRuntime, runtimeToolName, type AgentRuntimeDeps, type AgentRuntimeRequest, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { CLAUDE_AUTO_COMPACT_RESERVE };
 
@@ -31,11 +32,7 @@ export type WorkspaceBuiltin = (typeof WORKSPACE_BUILTINS)[number];
 /**
  * 세션이 다룰 폴더들과 그 폴더가 가져오는 능력. `workspace` 정책을 연 호스트만 받는다.
  *
- * 추가 폴더의 `.claude/skills`는 플러그인으로 싣지 않는다. 그 프로젝트 스킬은 이 세션의 Skill 도구에 오지 않고,
- * 그 Theater 목표의 지휘관·구성원 세션 몫이다. 자식은 디스크 설정 층을 하나도 읽지 않는다 — `project` 층은 작업 폴더에서
- * 상위(체크아웃·데이터 루트)로 올라가며 그곳의 스킬·설정·CLAUDE.md까지 싣기 때문이다. 그래서 작업 폴더와 그 상위, 추가
- * 폴더의 CLAUDE.md·설정 파일은 실리지 않는다. 폴더의 `.mcp.json`도 읽히지 않는다 — MCP 서버는 호출자가 `mcpServers`로
- * 지목한다. 사람이 고른 플러그인만 `plugins`로 남는다.
+ * 추가 폴더 자체를 플러그인으로 등록하지 않는다. 사용자 설정 층은 런타임이 직접 읽는다.
  */
 export interface AgentWorkspace {
   readonly additionalDirectories: readonly string[];
@@ -68,14 +65,13 @@ export interface InternalSessionOptions extends Omit<AgentSessionOptions, "tools
   readonly callerSessionId?: string;
 }
 /** 호스트가 스스로 싣는 MCP 서버 이름 — 호출자의 도구 묶음·외부 서버는 이 이름을 쓸 수 없다. */
-export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
+const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
 /** 호스트가 여는 능력. 기본은 닫혀 있다 — 플러그인 호스트는 셸·작업 폴더 도구를 싣지 않는다. */
 export interface AgentSessionHostPolicy { readonly workspace?: boolean }
 interface SessionResources {
   readonly cwd: string;
-  readonly scratch: string;
   readonly resident: boolean;
-  release(): Promise<void>;
+  release?(): Promise<void>;
 }
 
 /** 실행 자원과 도구 수명은 공유하되, 세션 자리의 소유 정책은 호출자가 고른다. */
@@ -99,8 +95,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     if (!baseUrl) throw new Error("agent_gateway_unavailable");
     if (disposed) throw new Error("agent_host_disposed");
     const resources = await prepare(options);
-    const { cwd, scratch } = resources;
-    const releaseCwd = () => resources.release();
+    const { cwd } = resources;
+    const releaseCwd = () => resources.release?.();
     if (disposed) { await releaseCwd(); throw new Error("agent_host_disposed"); }
     const lifetime = new AbortController();
     let turnController: AbortController | null = null;
@@ -116,7 +112,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let computerConnection: ComputerUsePluginConnection | undefined;
     let browserConnection: BrowserPluginConnection | undefined;
     // 대화 자리 전체(홈·작업 디렉터리)를 가린다. 홈 경로가 먼저 가려지도록 긴 뿌리부터 지운다.
-    const hidden = [scratch, cwd];
+    const claudeHome = resources.resident && runtimeOfModel(options.model) === "claude" ? userClaudeHome() : undefined;
+    const hidden = claudeHome ? [claudeHome.configDir, cwd] : [cwd];
     const redactRoots = [...new Set(hidden.flatMap((root) => [root, root.replaceAll("\\", "/"), root.replaceAll("/", "\\")]))].sort((a, b) => b.length - a.length);
     const redact = (value: unknown): unknown => {
       if (typeof value === "string") return redactRoots.reduce((text, root) => text.split(root).join("[workspace]"), value);
@@ -201,6 +198,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let fleetMcpServers: readonly string[] = [];
     const provenanceForContext = (): ContextProvenance => ({
       ...options.workspace?.contextProvenance,
+      ...(claudeHome ? { readsUserClaudeHome: true, claudeHomeDir: claudeHome.configDir } : {}),
       fleetMcpServers: [...(options.workspace?.contextProvenance?.fleetMcpServers ?? []), ...fleetMcpServers],
     });
     const session: InternalAgentSession = {
@@ -323,7 +321,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         ...(options.sessionName === undefined ? {} : { sessionName: options.sessionName }),
         ...(options.callerSessionId === undefined ? {} : { callerSessionId: options.callerSessionId }),
         instructions: options.systemPrompt,
-        cwd, scratch, resident: resources.resident,
+        cwd, resident: resources.resident,
         continuation: options.continuation, settlement: options.settlement,
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }),

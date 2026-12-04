@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { z } from "zod";
@@ -21,7 +22,7 @@ import {
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
-import { userClaudeHome, type ClaudeHomeLocation } from "../../../commodore/host/home-overlay.js";
+import { userClaudeHome, type ClaudeHomeLocation } from "../runtime-inputs/claude-user-layer.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "../terminal/launch-env.js";
 
 /**
@@ -256,9 +257,7 @@ export interface AgentRuntimeRequest {
   /** 이 세션의 지시 전부 — 런타임 기본 프롬프트를 대신한다. */
   readonly instructions: string;
   readonly cwd: string;
-  /** 대화 자리(홈·좌표)를 둘 이 세션 소유의 임시 폴더. */
-  readonly scratch: string;
-  /** 자식을 턴 사이에도 살려 두고 좌표를 `scratch`에 못박는다(상주 대화). */
+  /** Console 내부 상주 대화. 사용자 홈과 장수 자식을 쓴다. */
   readonly resident: boolean;
   readonly continuation: "conversation" | "oneshot";
   readonly settlement: "result" | "result-required";
@@ -279,9 +278,11 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
     const { inputs } = request;
     const env = { ...stripConsoleInternalEnv(process.env) };
     delete env.FLEET_CONSOLE_SESSION_ID;
-    const profile = request.resident ? await prepareAgyResidentProfile(agy.geminiDir, request.builtins) : undefined;
+    // 사령관만 실제 agy 홈을 쓴다. Chat·비상주 세션의 저장 좌표는 그대로 둔다.
+    const host = request.resident ? { ...agy, geminiDir: path.join(homedir(), ".gemini") } : agy;
+    const profile = request.resident ? await prepareAgyResidentProfile(host.geminiDir, request.builtins) : undefined;
     try {
-      const session = await openAntigravity(agy, executable, {
+      const session = await openAntigravity(host, executable, {
         ...(profile ? { mainAgent: profile.name } : {}),
         model: request.model,
         ...(request.effort ? { effort: request.effort } : {}),
@@ -300,7 +301,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
           ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
           ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
         },
-        label: `agent:${path.basename(request.scratch)}`,
+        label: `agent:${randomUUID()}`,
         env,
         ...(request.callerSessionId ? { callerSessionId: request.callerSessionId } : {}),
       });
@@ -378,7 +379,7 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
   }
   for (const embedded of inputs.embeddedServers ?? []) servers[embedded.name] = embedded.server;
   const execution: ClaudeRuntimeExecution = request.resident
-    ? { kind: "resident-loop", stateFile: path.join(request.scratch, "session.json"), settlement: request.settlement }
+    ? { kind: "resident-loop", settlement: request.settlement }
     : { kind: "loop", continuation: request.continuation, settlement: request.settlement,
         ...(request.timeoutMs === undefined ? {} : { watchdogMs: request.timeoutMs }) };
   return createClaudeRuntimePort({
@@ -396,8 +397,10 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
         ...(deps.spawnProcess === undefined ? {} : { spawnProcess: deps.spawnProcess }),
         ...(request.resident ? { disableBundledSkills: true as const, skillOverrides: SDK_CLAUDE_SKILL_OVERRIDES } : {}),
         ...(request.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: request.autoMemoryEnabled }),
-        // 상주 대화의 홈은 scratch 안에서만 살아 있고, 세션 폐기가 scratch 전체를 회수한다.
-        ...(request.resident ? { home: { kind: "persistent" as const, configDir: path.join(request.scratch, "claude") } } : { tempRoot: request.scratch }),
+        ...(request.resident ? {
+          home: { kind: "shared" as const, configDir: userClaudeHome(env).configDir },
+          settingSources: ["user"], allowAmbientMcpServers: true,
+        } : { tempRoot: request.cwd }),
         ...(executablePath === undefined ? {} : { executablePath }),
         ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
       };

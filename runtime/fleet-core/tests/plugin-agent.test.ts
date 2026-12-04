@@ -9,7 +9,7 @@ import { createPluginAgentHost } from "../features/execution/host/agent/plugin-a
 import type { AgentEvent } from "../features/execution/shared/agent.js";
 
 const roots: string[] = [];
-afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }); });
 
 function sdk(startTurn: (turn: ClaudeGatewayTurn) => Promise<unknown>) { return { startTurn: vi.fn(startTurn), dispose: vi.fn(async () => undefined) } as unknown as ClaudeGatewaySdk; }
 function run(messages: readonly ClaudeGatewayMessage[]) { return { close() {}, getContextUsage: async () => null, async *[Symbol.asyncIterator]() { yield* messages; } }; }
@@ -99,14 +99,17 @@ describe("Console-owned plugin Agent", () => {
     const previousCaller = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
     process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = "inherited-parent-objective";
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-resident-agy-")); roots.push(root);
-    const geminiDir = path.join(root, "agy");
-    const agentDir = path.join(geminiDir, "config", "agents");
+    vi.stubEnv("HOME", root); vi.stubEnv("USERPROFILE", root);
+    const geminiDir = path.join(root, "fleet-agy");
+    const nativeHome = path.join(root, ".gemini");
+    const agentDir = path.join(nativeHome, "config", "agents");
     let profilePath: string | undefined;
     let spawnedEnv: Readonly<Record<string, string | undefined>> | undefined;
     const host = createConsoleResidentAgentHost({
       baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => { throw new Error("wrong backend"); },
       runtimes: { antigravity: { geminiDir, executableOverride: () => process.execPath, spawnProcess: ({ args, env }) => {
         spawnedEnv = env;
+        expect(args[args.indexOf("--gemini-dir") + 1]).toBe(nativeHome);
         const name = args[args.indexOf("--agent") + 1];
         expect(name).toMatch(/^fleet-resident-/);
         expect(args).toContain("--process-per-session");
@@ -136,36 +139,38 @@ describe("Console-owned plugin Agent", () => {
     }
   });
 
-  it("owns a nonpersistent resident conversation: steers, resumes only a live instance and removes scratch without deleting cwd", async () => {
+  it("keeps a resident Claude conversation in memory and never resumes or removes user-owned data", async () => {
     const dataRoot = await fs.mkdtemp(path.join(os.tmpdir(), "fleet-resident-cwd-")); roots.push(dataRoot);
-    const opened: Record<string, unknown>[] = []; const homes: unknown[] = []; const settingSources: unknown[] = []; let push: (message: ClaudeGatewayMessage) => void = () => undefined; let closeChild = () => {}; let dieChild = () => {};
+    const home = path.join(dataRoot, ".claude");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+    await fs.mkdir(home);
+    const original = JSON.stringify({ attribution: { commit: "", pr: "" } });
+    await fs.writeFile(path.join(home, "settings.json"), original);
+    const opened: Record<string, unknown>[] = []; const homes: unknown[] = []; const settingSources: unknown[] = []; let push: (message: ClaudeGatewayMessage) => void = () => undefined; let closeChild = () => {};
     // 자식 하나 — 보낸 말마다 스크립트가 답한다. 트랜스크립트는 Claude Code처럼 홈의 projects 아래에 쌓인다.
+    let unread: string | undefined;
     let reply: (text: string, messageId?: string) => void = () => undefined;
-    let openingGate: Promise<void> | null = null;
-    let onOpening = () => {};
     // 실제 SDK처럼 한 인스턴스의 슬롯은 하나이고 `close()`로만 돌아온다 — 스스로 끝난 자식도 닫지 않으면 다음 자식이 막힌다.
     const engine = (configDir: string) => { let slot = false; return { configDir, dispose: vi.fn(async () => undefined), openSession: vi.fn(async (request: Record<string, unknown>) => {
       if (slot) throw new Error("A turn or session is already running on this instance.");
       slot = true;
       opened.push(request);
-      const gate = openingGate; openingGate = null;
-      if (gate) { onOpening(); await gate; }
-      const id = (request.resume ?? request.sessionId) as string;
-      await fs.mkdir(path.join(configDir, "projects", "-cwd"), { recursive: true }); await fs.writeFile(path.join(configDir, "projects", "-cwd", `${id}.jsonl`), "{}\n");
+      expect(request.persistSession).toBe(false);
+      expect(request).not.toHaveProperty("resume");
       const queue: ClaudeGatewayMessage[] = []; let wake: (() => void) | null = null; let done = false;
-      push = (message) => { queue.push(message); wake?.(); }; closeChild = () => { done = true; slot = false; wake?.(); }; dieChild = () => { done = true; wake?.(); };
-      return { send: (input: unknown, options?: { messageId?: string }) => reply(typeof input === "string" ? input : JSON.stringify(input), options?.messageId), close: () => closeChild(),
+      push = (message) => { queue.push(message); wake?.(); }; closeChild = () => { done = true; slot = false; wake?.(); };
+      return { send: (input: unknown, options?: { messageId?: string }) => reply(typeof input === "string" ? input : JSON.stringify(input), options?.messageId), close: () => closeChild(), interrupt: async () => { if (unread) push({ type: "command_lifecycle", command_uuid: unread, state: "cancelled" }); push({ type: "result", is_error: true }); },
         async *[Symbol.asyncIterator]() { for (;;) { while (queue.length) yield queue.shift()!; if (done) return; await new Promise<void>((r) => { wake = r; }); wake = null; } } };
     }) } as unknown as ClaudeGatewaySdk; };
     let residentEnv: Readonly<Record<string, string | undefined>> | undefined;
-    const hostFor = () => createConsoleResidentAgentHost({ baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { expect(sdkOptions.executablePath).toBe("/installed/claude"); expect(sdkOptions.disableBundledSkills).toBe(true); expect(sdkOptions.skillOverrides).toEqual({ "plugin-authoring": "off" }); homes.push(sdkOptions.home); settingSources.push(sdkOptions.settingSources); residentEnv = sdkOptions.env; return engine((sdkOptions.home as { configDir: string }).configDir); } });
+    const hostFor = () => createConsoleResidentAgentHost({ baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { expect(sdkOptions.executablePath).toBe("/installed/claude"); expect(sdkOptions.allowAmbientMcpServers).toBe(true); expect(sdkOptions.disableBundledSkills).toBe(true); expect(sdkOptions.skillOverrides).toEqual({ "plugin-authoring": "off" }); homes.push(sdkOptions.home); settingSources.push(sdkOptions.settingSources); residentEnv = sdkOptions.env; return engine((sdkOptions.home as { configDir: string }).configDir); } });
     const cwd = dataRoot;
     const events: AgentEvent[] = [];
     const host = hostFor();
     const theater = path.join(dataRoot, "Theater A"); await fs.mkdir(path.join(theater, ".claude", "skills"), { recursive: true });
     const selected = path.join(dataRoot, "selected-plugin"); await fs.mkdir(selected, { recursive: true });
     const session = await host.createSession({ ...options, cwd, callerSessionId: "commodore:comm-claude", workspace: { additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, onEvent: (event) => events.push(event) });
-    expect(homes[0]).toMatchObject({ kind: "persistent", configDir: expect.stringContaining("fleet-commodore-") });
+    expect(homes[0]).toMatchObject({ kind: "shared", configDir: home });
     expect(residentEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-claude");
 
     // 턴 중 건넨 말 — 턴이 그 말을 집기 전에 닫히려 하면 결말을 쥐고, 집힌 뒤의 결말과 합쳐 한 턴으로 낸다.
@@ -187,58 +192,32 @@ describe("Console-owned plugin Agent", () => {
     expect(session.steer!("late", "m2")).toBe(false);
     expect(events.filter((event) => event.kind === "result")).toEqual([expect.objectContaining({ isError: false, usage: expect.objectContaining({ inputTokens: 30, outputTokens: 3, costUsd: 0.25 }) })]);
     expect(events.findIndex((event) => event.kind === "input-started" && event.id === "m1")).toBeLessThan(events.findIndex((event) => event.kind === "text" && event.text === "and that"));
-    expect(opened[0]).toMatchObject({ sessionId: expect.any(String) });
-    // 디스크 설정 층은 열지 않는다. 추가 폴더는 그대로 넘기되 그 `.claude/skills`는 플러그인으로 만들지 않고, 사람이 고른 플러그인만 실린다.
-    expect(settingSources[0]).toBeUndefined();
+    expect(settingSources[0]).toEqual(["user"]);
     expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }] });
-    expect(await fs.stat(path.join(path.dirname((homes[0] as { configDir: string }).configDir), "folder-skills")).catch(() => null)).toBeNull();
-    expect(opened[0]).not.toHaveProperty("resume");
     expect(JSON.stringify(events)).not.toContain(dataRoot);
-    expect(JSON.stringify(events)).not.toContain(path.dirname((homes[0] as { configDir: string }).configDir));
-    expect(events).toContainEqual({ kind: "text", text: "on first at [workspace] with [workspace]/claude" });
+    expect(events).toContainEqual({ kind: "text", text: "on first at [workspace] with [workspace]" });
 
     // 중지는 자식을 접고, 집히지 않은 말은 호출자에게 돌려준다.
-    reply = (_text, messageId) => { if (!messageId) queueMicrotask(() => expect(session.steer!("never read", "m3")).toBe(true)); };
+    reply = (_text, messageId) => { if (messageId) unread = messageId; else queueMicrotask(() => expect(session.steer!("never read", "m3")).toBe(true)); };
     const stopped = session.send("second"); await new Promise((r) => setTimeout(r, 0)); session.cancel(); await stopped;
     expect(events.at(-1)).toEqual({ kind: "cancelled" });
     expect(events).toContainEqual({ kind: "input-cancelled", id: "m3" });
 
-    // 자식 시작 중의 중지는 그 입력만 막는다 — 뒤에 수락한 입력은 순서대로 같은 대화를 resume한다.
-    let releaseOpening!: () => void;
-    const openingEntered = new Promise<void>((resolve) => { onOpening = resolve; });
-    openingGate = new Promise<void>((resolve) => { releaseOpening = resolve; });
-    const sentAfterStop: string[] = [];
-    reply = (text) => { sentAfterStop.push(text); push({ type: "result", is_error: false }); };
-    const preparing = session.send("cancel while opening");
-    await openingEntered;
-    const queued = session.send("third");
-    session.cancel(); session.cancel();
-    releaseOpening();
-    await preparing; await queued;
-    expect(sentAfterStop).toEqual(["third"]);
-    expect(events.at(-1)).toMatchObject({ kind: "result", isError: false });
-    // 같은 살아 있는 세션은 중지 뒤 자기 scratch의 대화만 다시 연다.
-    expect(opened.at(-1)).toEqual(expect.objectContaining({ resume: (opened[0] as { sessionId: string }).sessionId }));
-    // 자식이 스스로 죽었다(close 없이 스트림이 끝남) — 다음 턴은 슬롯을 되찾아 같은 대화를 다시 resume한다.
-    dieChild(); await new Promise((r) => setTimeout(r, 0));
-    const before = opened.length;
-    await session.send("after a crash");
-    expect(opened).toHaveLength(before + 1);
-    expect(opened.at(-1)).toEqual(expect.objectContaining({ resume: (opened[0] as { sessionId: string }).sessionId }));
-    // 폐기는 CLI 홈·좌표를 지우되 제품 cwd는 보존한다. 새 호스트는 언제나 새 UUID 대화다.
-    const scratch = path.dirname((homes[0] as { configDir: string }).configDir);
+    reply = () => push({ type: "result", is_error: false });
+    await session.send("same in-memory conversation");
+    expect(opened).toHaveLength(1);
+    closeChild(); await new Promise((r) => setTimeout(r, 0));
+    // 끊긴 루프는 대화 이력이 없는 자식을 몰래 만들지 않는다. 감독자가 새 세션으로 원장을 이어 준다.
+    await expect(session.send("after crash")).rejects.toThrow("agent_session_ended");
     await host.dispose();
-    await expect(fs.stat(scratch)).rejects.toMatchObject({ code: "ENOENT" });
-    expect((await fs.stat(cwd)).isDirectory()).toBe(true);
     const restarted = hostFor();
     const fresh = await restarted.createSession({ ...options, cwd });
+    reply = () => push({ type: "result", is_error: false });
     await fresh.send("fresh conversation");
-    expect(opened.at(-1)).not.toHaveProperty("resume");
-    expect(opened.at(-1)).toMatchObject({ cwd, sessionId: expect.any(String) });
-    expect(opened.at(-1)!.sessionId).not.toBe(opened[0]!.sessionId);
+    expect(opened).toHaveLength(2);
     await restarted.dispose();
-    await expect(fs.stat(path.dirname((homes.at(-1) as { configDir: string }).configDir))).rejects.toMatchObject({ code: "ENOENT" });
-
+    expect(await fs.readFile(path.join(home, "settings.json"), "utf8")).toBe(original);
+    expect((await fs.stat(cwd)).isDirectory()).toBe(true);
   });
 
   it("rejects unavailable gateways and rolls back SDK creation racing host disposal", async () => {
