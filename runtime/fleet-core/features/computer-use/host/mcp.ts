@@ -8,7 +8,7 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { z } from "zod";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ComputerUseService } from "./computer-use.js";
-import type { ComputerUseHostState } from "../runtime/platform.js";
+import type { ComputerUseHostState, ComputerUseResult } from "../runtime/platform.js";
 import { gateResult, renderSessionEnd, textResult } from "./computer-use-render.js";
 import { computerUseFeedbackTool } from "./computer-use-tools.js";
 import type { createFeedbackStore, FeedbackFields } from "../../feedback/store.js";
@@ -344,7 +344,10 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       };
       const groupHook = { leave: leaveGroup, revoke: releaseGroup };
       groupHooks.add(groupHook);
-      const cancelled = () => ({ content: [{ type: "text", text: JSON.stringify({ error: "computer_use_call_cancelled", hint: "Your turn ended or was stopped, so this call was cancelled for you. The shared Computer Use session stays with the other participants. An action already sent to the app may still complete; read the window again before acting." }) }], isError: true });
+      const cancelled = (): ComputerUseResult => ({ content: [{ type: "text", text: JSON.stringify({ error: "computer_use_call_cancelled", hint: "Your turn ended or was stopped, so this call was cancelled for you. The shared Computer Use session stays with the other participants. An action already sent to the app may still complete; read the window again before acting." }) }], isError: true });
+      type SharedStep =
+        | { readonly kind: "result"; readonly value: ComputerUseResult }
+        | { readonly kind: "branch"; readonly next: Promise<ComputerUseResult> };
       const runConcurrentParticipant = async (spec: ReturnType<ComputerUseService["specs"]>[number], args: unknown, context: Parameters<ReturnType<ComputerUseService["specs"]>[number]["execute"]>[1], scope: ComputerUseScope) => {
         const participantLabel = owner(`p:${scope.contextId}:${scope.participantId}`);
         const actor = owner(scope.participantId);
@@ -395,20 +398,20 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         const call = new AbortController();
         shared.calls.set(call, scope.participantId);
         const mine = AbortSignal.any([call.signal, controller.signal, ...(context.signal ? [context.signal] : [])]);
-        const run = shared.tail.then(() => {
-          if (mine.aborted || shared.lifetime.signal.aborted) return { kind: "result" as const, value: cancelled() };
+        const run: Promise<SharedStep> = shared.tail.then(async (): Promise<SharedStep> => {
+          if (mine.aborted || shared.lifetime.signal.aborted) return { kind: "result", value: cancelled() };
           if (deps.service.supportsConcurrency() === true && ownerActors.get(shared.label) && ownerActors.get(shared.label) !== scope.participantId) {
             shared.participants.delete(scope.participantId);
             shared.calls.delete(call);
-            return { kind: "branch" as const, next: runConcurrentParticipant(spec, args, context, scope) };
+            return { kind: "branch", next: runConcurrentParticipant(spec, args, context, scope) };
           }
           if (ownerActors.get(shared.label) !== scope.participantId) { ownerActors.set(shared.label, scope.participantId); deps.onActorChange?.(); }
-          return deps.service.execute(spec.id, args, shared.label, AbortSignal.any([shared.lifetime.signal, controller.signal]), { actor, canDeliver: () => !mine.aborted })
-            .then((value) => ({ kind: "result" as const, value }));
+          const value = await deps.service.execute(spec.id, args, shared.label, AbortSignal.any([shared.lifetime.signal, controller.signal]), { actor, canDeliver: () => !mine.aborted });
+          return { kind: "result", value };
         });
         shared.tail = run.then(() => undefined, () => undefined);
         try {
-          const settled = await new Promise<Awaited<typeof run>>((resolve, reject) => {
+          const settled = await new Promise<SharedStep>((resolve, reject) => {
             const onAbort = () => resolve({ kind: "result", value: cancelled() });
             if (mine.aborted) { onAbort(); return; }
             mine.addEventListener("abort", onAbort, { once: true });
