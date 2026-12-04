@@ -43,6 +43,7 @@ import {
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
   type BridgePageViewport,
+  type BridgePopupCompleteToastMouseInput,
   type BridgePopupRect,
   type BridgePopupSetSlotsInput,
   type BridgePopupSlotInputMode,
@@ -107,6 +108,7 @@ export {
   type BridgePagePresentation,
   type BridgePagePresentationEntry,
   type BridgePageViewport,
+  type BridgePopupCompleteToastMouseInput,
   type BridgePopupRect,
   type BridgePopupSetSlotsInput,
   type BridgePopupSlotInputMode,
@@ -219,6 +221,7 @@ export interface DesktopBridgeClient {
   readonly popups: {
     setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
     setSlots(input: BridgePopupSetSlotsInput): Promise<{ readonly ok: true }>;
+    completeToastMouse(input: BridgePopupCompleteToastMouseInput): Promise<{ readonly ok: true }>;
   };
   readonly pages: {
     attach(input: { readonly connectionId: string; readonly surfaceId: string; readonly bounds: BridgePageBounds | null }): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
@@ -399,6 +402,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
   popups: Object.freeze([
     "setState",
     "setSlots",
+    "completeToastMouse",
   ] as const satisfies readonly (keyof DesktopBridgeClient["popups"])[]),
   chrome: Object.freeze([
     "navigate",
@@ -1495,6 +1499,13 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       async setSlots(input) {
         record("popups.setSlots", input);
         if (POPUPS_BRIDGE_ACTIONS.setSlots.validate(input) === null) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        return { ok: true };
+      },
+      async completeToastMouse(input) {
+        record("popups.completeToastMouse", input);
+        if (POPUPS_BRIDGE_ACTIONS.completeToastMouse.validate(input) === null) {
           throw createBridgeRejectionError("invalid_args");
         }
         return { ok: true };

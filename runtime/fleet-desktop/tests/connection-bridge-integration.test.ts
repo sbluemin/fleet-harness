@@ -740,6 +740,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "pages.selectSpace",
       "pages.setBounds",
       "pages.setForwardedShortcuts",
+      "popups.completeToastMouse",
       "popups.setSlots",
       "popups.setState",
       "shell.managedClearCapture",
@@ -1343,6 +1344,10 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("popups.setState", { holdCount: 0, showCount: 0 });
     await callAction("popups.setSlots", {
       slots: [{ slot: "primary", rect: { x: 640, y: 52, width: 560, height: 748 }, zIndex: 10, inputMode: "hold" }],
+    });
+    await callAction("popups.completeToastMouse", {
+      type: "mouseDown",
+      modifiers: { shift: false, control: false, alt: false, meta: false },
     });
     bridge.emit("pages.viewportChanged", { width: 600, height: 748 });
     bridge.emit("pages.presentationChanged", { ...homeSurface, presentation: "attached" });

@@ -1285,6 +1285,8 @@ async function boot(): Promise<void> {
             createSlotView: (_slot, opts, sanitized) =>
               createElectronPopupSlotView(WebContentsView, opts, sanitized),
             setPopupPool: (next) => detachedShell.stack.setPopupPool(next),
+            resolvePointerTargetBelow: (sourceView, point) =>
+              detachedShell.stack.resolvePointerTargetBelow(sourceView, point),
             log: (message) => logger.info(message),
           });
           applyOwnScreenWindowPolicy(detachedShell.consoleContents, {
@@ -1824,6 +1826,8 @@ async function boot(): Promise<void> {
           createSlotView: (_slot, opts, sanitized) =>
             createElectronPopupSlotView(WebContentsView, opts, sanitized),
           setPopupPool: (next) => createdWindow.stack.setPopupPool(next),
+          resolvePointerTargetBelow: (sourceView, point) =>
+            createdWindow.stack.resolvePointerTargetBelow(sourceView, point),
           log: (message) => logger.info(message),
         });
         unregisterMainPopupPool = ownScreenPopupPools.register(ownScreenMainWindowId, ownScreenMainPopupPool);

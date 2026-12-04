@@ -196,6 +196,38 @@ describe("popups rect-list bridge contract (bridge/popups.ts)", () => {
         slots: [{ slot: "toast", rect: null, zIndex: 10.5, inputMode: "passive" }],
       }),
     ).toBeNull();
+
+    // Optional hitRect: restricted to toast + passive; accepts null or valid rect, rejects invalid shapes & other slots/modes
+    const baseToast = { slot: "toast", rect: { x: 726, y: 52, width: 402, height: 86 }, zIndex: 30, inputMode: "passive" } as const;
+    for (const hitRect of [null, { x: 768, y: 58, width: 318, height: 26 }]) {
+      expect(spec.validate({ slots: [{ ...baseToast, hitRect }] })).toEqual({ slots: [{ ...baseToast, hitRect }] });
+    }
+    for (const badEntry of [
+      { ...baseToast, hitRect: { x: -1, y: 58, width: 318, height: 26 } },
+      { ...baseToast, hitRect: "none" },
+      { ...baseToast, inputMode: "hold", hitRect: null },
+      { slot: "guard", rect: { x: 760, y: 720, width: 320, height: 64 }, zIndex: 50, inputMode: "passive", hitRect: null },
+      { slot: "primary", rect: { x: 640, y: 52, width: 560, height: 748 }, zIndex: 10, inputMode: "passive", hitRect: null },
+      { slot: "rail", rect: { x: 640, y: 52, width: 237, height: 748 }, zIndex: 20, inputMode: "passive", hitRect: null },
+    ]) {
+      expect(spec.validate({ slots: [badEntry] })).toBeNull();
+    }
+
+    // popups.completeToastMouse accepts ONLY { type, modifiers: 4 booleans } (never targets or coords)
+    const completeSpec = POPUPS_BRIDGE_ACTIONS.completeToastMouse;
+    expect(completeSpec.detachedAllowed).toBe(true);
+    const validMods = { shift: true, control: false, alt: false, meta: true };
+    expect(completeSpec.validate({ type: "mouseDown", modifiers: validMods })).toEqual({
+      type: "mouseDown",
+      modifiers: validMods,
+    });
+    for (const bad of [
+      { type: "mouseMove", modifiers: validMods },
+      { type: "mouseDown", modifiers: { ...validMods, shift: 1 } },
+      { type: "mouseDown", modifiers: null },
+    ]) {
+      expect(completeSpec.validate(bad)).toBeNull();
+    }
   });
 
   it("clamps CSS rectangles strictly to window content bounds without adding or subtracting chrome offsets", () => {
@@ -426,7 +458,7 @@ describe("pages bridge contract (bridge/pages.ts)", () => {
       surfaceId: "s-1",
     });
     expect(PAGES_BRIDGE_ACTIONS.closeWindow.validate({ connectionId: "bad:id", surfaceId: "s-1" })).toBeNull();
-    expect(POPUPS_BRIDGE_ACTIONS_BY_NAME.size).toBe(2);
+    expect(POPUPS_BRIDGE_ACTIONS_BY_NAME.size).toBe(3);
 
     for (const ev of Object.values(PAGES_BRIDGE_EVENTS)) {
       expect(ev.audience).toBe("main");

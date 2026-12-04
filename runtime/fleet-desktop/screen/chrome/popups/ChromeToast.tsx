@@ -16,7 +16,7 @@ import {
 } from "react";
 
 import type { ChromeBridgeClient, ChromeInfoNotice, ChromeSnapshot } from "../../../bridge/chrome.js";
-import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
+import { POPUP_LAYER_SLOT_DEFAULT_Z, type BridgePopupRect } from "../../../bridge/popups.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 import { computeToastSlotRect, useChromePopupPool } from "./pool-context.js";
@@ -50,19 +50,35 @@ export function ChromeToast({
   const pool = poolCtx?.pool ?? null;
   const hostRect = poolCtx?.hostRect ?? null;
   const collapseDoneRef = useRef(false);
+  const lastSlotRectRef = useRef<BridgePopupRect | null>(null);
 
   const isError = noticeText !== null;
   const text = noticeText ?? info?.text ?? null;
+  const action = !isError ? info?.action : undefined;
+  const hasAction = action !== undefined;
 
-  // Pre-expand `toast` slot synchronously before paint, then tighten to measured pill + shadow pad.
-  // While `closing` is true, keep the slot expanded until unmount so collapse animation never clips.
+  // Pre-expand `toast` slot synchronously before paint, then tighten to measured pill + full shadow pad.
+  // Publish `hitRect` (`null` for non-action/closing toasts, exact pill rect for action toasts) so main
+  // forwards clicks in the transparent shadow margin directly to the underlying view.
+  // While `closing` is true, keep the slot expanded until unmount so collapse animation never clips,
+  // while immediately dropping `hitRect` to `null` so clicks pass through during fade-out.
   useLayoutEffect(() => {
     if (!pool) return;
     if (!text) {
+      lastSlotRectRef.current = null;
       pool.setSlotRect("toast", null);
       return;
     }
-    if (closing) return;
+    if (closing) {
+      if (lastSlotRectRef.current) {
+        pool.setSlotRect("toast", lastSlotRectRef.current, {
+          zIndex: POPUP_LAYER_SLOT_DEFAULT_Z.toast,
+          inputMode: "passive",
+          hitRect: null,
+        });
+      }
+      return;
+    }
 
     const pushToastRect = (measured: ViewportRect | null): void => {
       const nextRect = computeToastSlotRect({
@@ -70,9 +86,15 @@ export function ChromeToast({
         pageRect,
         hostRect,
       });
+      lastSlotRectRef.current = nextRect;
+      const hitRect =
+        hasAction && measured && measured.width > 0 && measured.height > 0
+          ? { x: measured.x, y: measured.y, width: measured.width, height: measured.height }
+          : null;
       pool.setSlotRect("toast", nextRect, {
         zIndex: POPUP_LAYER_SLOT_DEFAULT_Z.toast,
         inputMode: "passive",
+        hitRect,
       });
     };
 
@@ -109,7 +131,7 @@ export function ChromeToast({
     return () => {
       observer.disconnect();
     };
-  }, [pool, hostRect, text, closing, pageRect]);
+  }, [pool, hostRect, text, hasAction, closing, pageRect]);
 
   // Park `toast` slot ONLY on unmount (after collapse transition completes).
   // Depend strictly on the stable `pool` instance so geometry updates never park the slot.
@@ -142,9 +164,6 @@ export function ChromeToast({
   }, [closing, onCollapseComplete, poolCtx]);
 
   if (!text) return null;
-
-  const action = !isError ? info?.action : undefined;
-  const hasAction = action !== undefined;
 
   const hasRect = pageRect !== null && pageRect.width > 0;
   const centerX = hasRect ? pageRect.x + pageRect.width / 2 : undefined;

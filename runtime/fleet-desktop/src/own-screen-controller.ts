@@ -199,6 +199,7 @@ export type OwnScreenPagesPorts = Pick<
   | "attachmentResult"
   | "setPopupSlots"
   | "setPopupState"
+  | "completeToastMouse"
   | "getDetachedWindow"
   | "getDetachedWindowBoundsInfo"
   | "getBootstrapPages"
@@ -707,6 +708,11 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "popups.setSlots": (args, caller) => {
       if (deps.pages) return deps.pages.setPopupSlots(args, caller);
+      return { ok: true as const };
+    },
+
+    "popups.completeToastMouse": (args, caller) => {
+      if (deps.pages) return deps.pages.completeToastMouse(args, caller);
       return { ok: true as const };
     },
 

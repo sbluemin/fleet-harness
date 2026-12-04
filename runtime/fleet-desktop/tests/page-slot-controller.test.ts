@@ -469,7 +469,7 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     expect("connections" in detachedApi).toBe(false);
     expect("shell" in detachedApi).toBe(false);
     expect(Object.keys(detachedApi.pages!)).toEqual(["setBounds"]);
-    expect(Object.keys(detachedApi.popups!).sort()).toEqual(["setSlots", "setState"]);
+    expect(Object.keys(detachedApi.popups!).sort()).toEqual(["completeToastMouse", "setSlots", "setState"]);
     expect(Object.keys(detachedApi.window!).sort()).toEqual(["close", "minimize", "toggleMaximize"]);
     expect("detach" in detachedApi.chrome!).toBe(false);
     for (const [key, spec] of Object.entries(CHROME_BRIDGE_ACTIONS)) {

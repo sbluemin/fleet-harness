@@ -686,7 +686,10 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     const toastSlotOpen = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
     expect(toastSlotOpen?.rect).not.toBeNull();
     expect(toastSlotOpen?.zIndex).toBe(POPUP_LAYER_SLOT_DEFAULT_Z.toast);
-    expect(rectContainedIn(toastSlotOpen!.rect!, geometry.host)).toBe(true);
+    expect(toastSlotOpen?.hitRect).toBeNull();
+    expect(rectContainedIn(toastSlotOpen!.rect!, geometry.page)).toBe(true);
+    expect(rectsOverlap(toastSlotOpen!.rect!, geometry.strip)).toBe(false);
+    expect(rectsOverlap(toastSlotOpen!.rect!, geometry.rail)).toBe(false);
     expect(fixtures.slotDocs.toast.querySelector(".fc-toast")).not.toBeNull();
 
     // Clear toast -> stays mounted with `.is-closing` and expanded rect until transitionend (never flashed null!).
@@ -717,6 +720,79 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     });
     expect(fixtures.slotDocs.toast.querySelector(".fc-toast")).toBeNull();
     expect(findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast")?.rect).toBeNull();
+
+    // 3) Action toast slot encloses the visible pill without overlapping strip/rail, publishes exact pill hitRect,
+    //    and drops hitRect to null while keeping the slot expanded during `.is-closing`.
+    const measuredPill = { x: 768, y: 58, width: 318, height: 26 };
+    const toastWin = fixtures.slotWins.toast as unknown as { HTMLElement: typeof HTMLElement };
+    const origToastRect = toastWin.HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(toastWin.HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("fc-toast")) {
+        const off = popupsHandle.chromePool!.getSlotOffset("toast");
+        return makeDOMRect({
+          x: measuredPill.x - off.x,
+          y: measuredPill.y - off.y,
+          width: measuredPill.width,
+          height: measuredPill.height,
+        });
+      }
+      return origToastRect.call(this);
+    });
+
+    act(() => {
+      root.render(
+        <BrowserChrome
+          state={{
+            ...baseState,
+            info: {
+              text: "Now using my profile.",
+              action: { label: "Start new Sessions this way too", defaultProfile: "default" },
+            },
+          }}
+          actions={actions}
+          popups={popupsHandle.slot}
+          chromePool={popupsHandle.chromePool}
+          onPageAreaElement={() => undefined}
+        />,
+      );
+    });
+    const actionToastSlot = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
+    expect(actionToastSlot?.rect).not.toBeNull();
+    expect(rectContainedIn(measuredPill, actionToastSlot!.rect!)).toBe(true);
+    expect(actionToastSlot!.rect!.width).toBeGreaterThan(measuredPill.width);
+    expect(actionToastSlot!.rect!.height).toBeGreaterThan(measuredPill.height);
+    expect(rectContainedIn(actionToastSlot!.rect!, geometry.page)).toBe(true);
+    expect(rectsOverlap(actionToastSlot!.rect!, geometry.strip)).toBe(false);
+    expect(rectsOverlap(actionToastSlot!.rect!, geometry.rail)).toBe(false);
+    expect(actionToastSlot?.hitRect).toEqual(measuredPill);
+
+    act(() => {
+      root.render(
+        <BrowserChrome
+          state={{ ...baseState, info: null }}
+          actions={actions}
+          popups={popupsHandle.slot}
+          chromePool={popupsHandle.chromePool}
+          onPageAreaElement={() => undefined}
+        />,
+      );
+    });
+    const closingActionSlot = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
+    expect(closingActionSlot?.rect).toEqual(actionToastSlot?.rect);
+    expect(closingActionSlot?.hitRect).toBeNull();
+
+    // 4) Toast pass-through catcher emits only per-event modifiers (never targets/coords) on mousedown/mouseup.
+    const catcher = fixtures.slotDocs.toast.querySelector<HTMLElement>("[data-toast-passthrough-catcher]");
+    expect(catcher).not.toBeNull();
+    const toastSlotWin = fixtures.slotWins.toast as unknown as { MouseEvent: typeof MouseEvent };
+    catcher!.dispatchEvent(new toastSlotWin.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true, shiftKey: true }));
+    expect(fake.calls.at(-1)).toMatchObject({
+      action: "popups.completeToastMouse",
+      args: {
+        type: "mouseDown",
+        modifiers: { shift: true, control: false, alt: false, meta: true },
+      },
+    });
   });
 
   it("places ControlGuard topmost in the guard slot (pageRect for agent, tight pill box for user)", () => {

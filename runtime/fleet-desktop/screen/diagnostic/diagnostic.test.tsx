@@ -371,6 +371,10 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "popups.setSlots", args });
           return { ok: true };
         },
+        async completeToastMouse(args) {
+          realCalls.push({ method: "popups.completeToastMouse", args });
+          return { ok: true };
+        },
       },
       chrome: Object.fromEntries(
         PRELOAD_BRIDGE_METHODS.chrome.map((method) => [

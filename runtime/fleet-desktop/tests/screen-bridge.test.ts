@@ -191,6 +191,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "pages.attachmentResult": () => ({ ok: true }),
     "popups.setState": () => ({ ok: true }),
     "popups.setSlots": () => ({ ok: true }),
+    "popups.completeToastMouse": () => ({ ok: true }),
     "updates.check": () => ({ ok: true }),
     "updates.download": () => ({ ok: true }),
     "updates.install": () => ({ ok: true }),

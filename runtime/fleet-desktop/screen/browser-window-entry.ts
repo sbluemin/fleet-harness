@@ -26,6 +26,7 @@ import {
   createMemoryChromeBridgeClient,
   type BridgePageBounds,
   type BridgePlatform,
+  type BridgePopupCompleteToastMouseInput,
   type BridgePopupSetSlotsInput,
   type BridgeTitleBarCutouts,
   type BridgeUnsubscribe,
@@ -107,6 +108,7 @@ export interface DetachedBrowserWindowBridgeClient {
   readonly popups: {
     setState(input: { readonly holdCount: number; readonly showCount: number }): Promise<{ readonly ok: true }>;
     setSlots(input: BridgePopupSetSlotsInput): Promise<{ readonly ok: true }>;
+    completeToastMouse(input: BridgePopupCompleteToastMouseInput): Promise<{ readonly ok: true }>;
   };
   readonly on: {
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
@@ -568,6 +570,10 @@ export function createMemoryDetachedBrowserWindowBridge(
         record("popups.setSlots", input);
         return { ok: true };
       },
+      async completeToastMouse(input) {
+        record("popups.completeToastMouse", input);
+        return { ok: true };
+      },
     },
     on: {
       chromeSnapshot: chromeSnapshot.subscribe,
@@ -609,7 +615,7 @@ export const DETACHED_PRELOAD_METHODS = Object.freeze({
   chrome: DETACHED_PRELOAD_CHROME_METHODS,
   pages: Object.freeze(["setBounds"] as const),
   window: Object.freeze(["minimize", "toggleMaximize", "close"] as const),
-  popups: Object.freeze(["setState", "setSlots"] as const),
+  popups: Object.freeze(["setState", "setSlots", "completeToastMouse"] as const),
 } as const);
 
 export const DETACHED_PRELOAD_ON_TOPICS: readonly (keyof DetachedBrowserWindowBridgeClient["on"])[] = Object.freeze([

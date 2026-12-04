@@ -9,6 +9,11 @@ import type { BaseWindow, Rectangle, TitleBarOverlayOptions, WebContents, WebCon
  * visible=true·nonzero bounds 를 유지하고 사용자 노출은 z-order(parking) 로 구분한다.
  */
 
+export interface DesktopViewPointerTarget {
+  readonly boundsDip: Rectangle;
+  readonly webContents: WebContents;
+}
+
 export interface DesktopViewStack {
   readonly consoleView: WebContentsView;
   /** Console 이 전체 콘텐츠 영역을 불투명하게 덮도록 bounds 를 맞춘다. */
@@ -23,6 +28,14 @@ export interface DesktopViewStack {
     readonly parked: readonly WebContentsView[];
     readonly active: readonly WebContentsView[];
   } | null): void;
+  /**
+   * `sourceView`보다 아래에 있는 표시 중 뷰 가운데 창 DIP 좌표(`windowPointDip`)를 포함하는
+   * 가장 위 뷰를 찾는다. 팝업 슬롯의 비히트(그림자 여백 등) 포인터 입력을 아래 뷰로 전달할 때 사용한다.
+   */
+  resolvePointerTargetBelow(
+    sourceView: WebContentsView,
+    windowPointDip: { readonly x: number; readonly y: number },
+  ): DesktopViewPointerTarget | null;
   /** CDP 는 살아 있지만 Console 뒤에 두고, 창 오른쪽 아래 모서리 한 픽셀에만 걸쳐 입력을 받을 자리를 없앤다(`parkedNativeBounds`). */
   parkBrowser(view: WebContentsView): void;
   /** Console 앞, veil 아래 — 사용자가 보고 만지는 자리. */
@@ -63,6 +76,21 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
   let veil: WebContentsView | null = null;
   let popupPool: { parked: readonly WebContentsView[]; active: readonly WebContentsView[] } | null = null;
 
+  const buildVisibleStack = (): WebContentsView[] => [
+    consoleView,
+    ...presented,
+    ...(popupPool ? popupPool.active : []),
+  ];
+
+  const containsDipPoint = (view: WebContentsView, pt: { readonly x: number; readonly y: number }): Rectangle | null => {
+    if (typeof view.getVisible === "function" && !view.getVisible()) return null;
+    const bounds = typeof view.getBounds === "function" ? view.getBounds() : null;
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
+    return pt.x >= bounds.x && pt.x < bounds.x + bounds.width && pt.y >= bounds.y && pt.y < bounds.y + bounds.height
+      ? bounds
+      : null;
+  };
+
   /** 이미 붙은 뷰는 remove 없이 addChildView(index) 로만 재정렬한다 — CDP 스냅샷마다 renderer churn 을 막는다. */
   const relayout = (): void => {
     if (typeof base.isDestroyed === "function" && base.isDestroyed()) return;
@@ -70,9 +98,7 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
     const ordered: WebContentsView[] = [
       ...parked,
       ...(popupPool ? popupPool.parked : []),
-      consoleView,
-      ...presented,
-      ...(popupPool ? popupPool.active : []),
+      ...buildVisibleStack(),
     ];
     if (veil) ordered.push(veil);
     for (let index = 0; index < ordered.length; index++) root.addChildView(ordered[index]!, index);
@@ -140,6 +166,27 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
         ? { parked: [...next.parked], active: [...next.active] }
         : null;
       relayout();
+    },
+    resolvePointerTargetBelow(sourceView, windowPointDip) {
+      if (typeof base.isDestroyed === "function" && base.isDestroyed()) return null;
+      if (veil !== null) return null;
+      const visibleStack = buildVisibleStack();
+      const sourceIndex = visibleStack.lastIndexOf(sourceView);
+      if (sourceIndex <= 0) return null;
+      // Refuse pass-through when a higher active view (e.g. guard or primary modal) already covers this point.
+      for (let i = visibleStack.length - 1; i > sourceIndex; i -= 1) {
+        if (containsDipPoint(visibleStack[i]!, windowPointDip)) return null;
+      }
+      for (let i = sourceIndex - 1; i >= 0; i -= 1) {
+        const candidate = visibleStack[i]!;
+        if (candidate === sourceView) continue;
+        if (!candidate.webContents || candidate.webContents.isDestroyed()) continue;
+        const bounds = containsDipPoint(candidate, windowPointDip);
+        if (bounds) {
+          return { boundsDip: bounds, webContents: candidate.webContents };
+        }
+      }
+      return null;
     },
     parkBrowser,
     presentBrowser,
