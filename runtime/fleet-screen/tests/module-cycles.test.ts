@@ -11,9 +11,7 @@ import { describe, expect, it } from "vitest";
  * - TS AST로 런타임 모듈 평가 순서에 참여하는 정적 값 간선(`import`, `export ... from`)만 따른다.
  *   (`import type`, `export type`, 전부 `type` 지정자인 import/export, 동적 `import()`는 제외.)
  * - Tarjan SCC로 비자명 강연결성분(`|SCC| > 1` 또는 자기 순환) 안의 모든 간선(`from -> to`)을 뽑는다.
- * - 기존 순환 간선은 아래 허용 목록에 까닭과 함께 고정한다.
- *   - 목록 밖의 새 순환 간선이 하나라도 생기면 실패(새 순환·기존 순환 확장 차단).
- *   - 목록 안 간선이 더 이상 순환에 속하지 않으면 실패(낡은 허용 목록 차단 — 목록은 줄기만 한다).
+ * - 허용 예외 없이 모든 런타임 순환 간선을 차단한다.
  */
 
 const SCREEN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,19 +28,6 @@ const SELF_PACKAGE_EXPORTS: Readonly<Record<string, string>> = {
   "@fleet-console/screen/storage": "core/client/src/runtime/screen-storage.ts",
   "@fleet-console/screen/testing": "core/client/src/runtime/fake-slots.ts",
 };
-
-interface AllowedCycleGroup {
-  readonly id: string;
-  readonly reason: string;
-  readonly edges: readonly string[];
-}
-
-/**
- * 기존 정적 값 순환 허용 목록(`2e6a6282a` 기준 7개 SCC, 63개 파일, 121개 간선).
- * 새 간선을 추가하지 말고, 순환을 끊을 때마다 여기서 간선을 제거한다.
- */
-const ALLOWED_CYCLE_GROUPS: readonly AllowedCycleGroup[] = [
-];
 
 function collectProductFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -203,7 +188,7 @@ function findCycleEdges(adjacency: ReadonlyMap<string, readonly string[]>): {
 }
 
 describe("fleet-screen static value-import module cycle ratchet", () => {
-  it("detects new cycles, self-loops, and stale allowlist entries in synthetic graphs", () => {
+  it("distinguishes acyclic graphs, cycles, and self-loops", () => {
     const dag = new Map<string, readonly string[]>([
       ["a.ts", ["b.ts"]],
       ["b.ts", ["c.ts"]],
@@ -227,38 +212,8 @@ describe("fleet-screen static value-import module cycle ratchet", () => {
     });
   });
 
-  it("blocks new static value-import cycles and fails on stale allowlist entries", () => {
-    const allowSet = new Set<string>();
-    const duplicateAllowEntries: string[] = [];
-    for (const group of ALLOWED_CYCLE_GROUPS) {
-      expect(group.reason.trim().length, `allowlist group ${group.id} must state a reason`).toBeGreaterThan(0);
-      for (const edge of group.edges) {
-        if (allowSet.has(edge)) duplicateAllowEntries.push(edge);
-        allowSet.add(edge);
-      }
-    }
-    expect(duplicateAllowEntries, "duplicate entries in ALLOWED_CYCLE_GROUPS").toEqual([]);
-
-    const adjacency = buildStaticValueGraph(SCREEN_ROOT);
-    const { sccs, edges } = findCycleEdges(adjacency);
-    const observedSet = new Set(edges);
-
-    const newCycleEdges = edges.filter((edge) => !allowSet.has(edge));
-    const staleAllowEntries = [...allowSet].filter((edge) => !observedSet.has(edge)).sort();
-
-    // `objectives-state.ts`는 2e747b8e6으로 순환에서 완전히 벗어났으므로 어떤 순환에도 다시 들어갈 수 없다.
-    const objState = "features/objectives/client/objectives-state.ts";
-    const objStateScc = sccs.find((comp) => comp.includes(objState));
-    expect(objStateScc, "objectives-state.ts must not participate in any module cycle").toBeUndefined();
-
-    expect(
-      newCycleEdges,
-      `New static value-import cycle edge(s) introduced in runtime/fleet-screen (break the cycle instead of adding to allowlist):\n${newCycleEdges.join("\n")}`,
-    ).toEqual([]);
-
-    expect(
-      staleAllowEntries,
-      `Stale module-cycle allowlist entries (cycle was broken — remove them from ALLOWED_CYCLE_GROUPS):\n${staleAllowEntries.join("\n")}`,
-    ).toEqual([]);
+  it("rejects every static value-import cycle in product code", () => {
+    const { edges } = findCycleEdges(buildStaticValueGraph(SCREEN_ROOT));
+    expect(edges, `Static value-import cycle(s) in runtime/fleet-screen:\n${edges.join("\n")}`).toEqual([]);
   });
 });
