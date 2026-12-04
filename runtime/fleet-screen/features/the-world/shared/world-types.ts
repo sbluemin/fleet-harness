@@ -75,6 +75,8 @@ export interface WorldChatFeedEntry {
   readonly badge?: string | undefined;
   readonly text: string;
   readonly detail?: string | undefined;
+  /** 원본 대화가 OpenUI를 허용한 답만 발화 당시의 탐색 범위를 갖는다. */
+  readonly openUIOrigin?: { readonly kind: "commodore" | "objective"; readonly id: string } | undefined;
   readonly streaming?: boolean | undefined;
   readonly failed?: boolean | undefined;
   readonly askId?: string | undefined;
