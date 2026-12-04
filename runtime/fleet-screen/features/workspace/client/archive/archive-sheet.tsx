@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { isDomElement, usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { isDomElement } from "@fleet-console/ui/popup-layer";
 
 import { ApiError, previewObjectivePurge, previewObjectiveBatch, purgeArchivedObjectiveRecords, restoreArchivedObjectiveRecords, restoreObjectiveCluster, undoObjectivePurge } from "../../../execution/client/objective-records.js";
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -7,7 +7,7 @@ import { OBJECTIVE_PURGE_GRACE_MS, type ObjectiveDescription, type ObjectivePend
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ArchiveRetentionDays } from "../../../../core/client/src/integration/types.js";
 
-import { closeSettingsModal } from "../../../settings/client/settings-door.js";
+import { closeSettingsModal, SettingsSectionEscape } from "../../../settings/client/settings-door.js";
 import { SettingsSegments } from "../../../settings/client/preferences-context.js";
 import { loadGlobalSettings, setGlobalSettingsField, useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
 import { useConsoleLocale, useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
@@ -293,18 +293,19 @@ export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) 
   const clearSelection = () => { setSelected(new Set()); anchorRef.current = null; setArmed(null); };
   const changeQuery = (value: string) => { setQuery(value); clearSelection(); };
   const changeScope = (value: string | null) => { setCommodoreId(value); clearSelection(); };
+  const sectionEscape = useContext(SettingsSectionEscape);
   const escape = () => {
     if (armed) setArmed(null);
     else if (retentionOpen) setRetentionOpen(false);
     else if (selectedIds.length) clearSelection();
     else if (query) { changeQuery(""); searchRef.current?.focus(); }
+    else return false;
+    return true;
   };
-  usePopupDismiss({
-    open: Boolean(armed || retentionOpen || selectedIds.length || query),
-    surfaceRef: panelRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => escape(),
+  useLayoutEffect(() => {
+    if (!sectionEscape) return;
+    sectionEscape.current = escape;
+    return () => { sectionEscape.current = null; };
   });
   const select = (id: string, extend: boolean) => {
     if (busyRef.current) return;
@@ -373,6 +374,9 @@ export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) 
     finally { busyRef.current = false; setBusy(false); }
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!sectionEscape && event.key === "Escape" && !event.nativeEvent.isComposing && escape()) {
+      event.preventDefault(); event.stopPropagation(); return;
+    }
     if (event.repeat && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.stopPropagation(); return; }
     const input = isDomElement(event.target) && !!event.target.closest("input, textarea, [contenteditable='true']");
     if (!input && event.key === "/") { event.preventDefault(); event.stopPropagation(); searchRef.current?.focus(); return; }

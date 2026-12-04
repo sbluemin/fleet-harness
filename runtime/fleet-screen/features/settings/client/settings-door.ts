@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore, type RefObject } from "react";
 
 import { getConsoleRouteBase, navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
@@ -12,6 +12,9 @@ import { getViewModeSnapshot } from "../../../core/client/src/integration/view-m
  * 모달의 열림·섹션은 이 모듈이 진다(호스트 번들 안의 모듈 상태 — 플러그인은 pane 목표로 들어오고, 그 길은
  * feature-capabilities 의 showTarget 이 이 문으로 돌린다).
  */
+
+/** The mounted section may consume Escape without taking ownership of the modal focus or scrim. */
+export const SettingsSectionEscape = createContext<RefObject<(() => boolean) | null> | null>(null);
 
 interface SettingsModalState {
   readonly open: boolean;

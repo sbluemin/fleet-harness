@@ -26,7 +26,7 @@ import {
   useNativeBrowserSettingsCapability,
   type SettingsSectionId,
 } from "./sections.js";
-import { closeSettingsModal, openSettingsModal, setSettingsModalSection, useSettingsModal } from "./settings-door.js";
+import { closeSettingsModal, openSettingsModal, setSettingsModalSection, SettingsSectionEscape, useSettingsModal } from "./settings-door.js";
 import { SETTINGS_PANE_ID, SETTINGS_RAIL_ENTRY_ID } from "./settings-entry.js";
 import { buildChips, hostSectionOf, type SettingsChip } from "./settings-pane.js";
 import "./settings-modal.css";
@@ -79,6 +79,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const navRef = useRef<HTMLDivElement>(null);
   const id = useId();
   const layerId = usePopupLayerId();
+  const sectionEscape = useRef<(() => boolean) | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,6 +124,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
 
   const handleDismiss = useCallback((reason: PopupDismissReason) => {
     // 검색이 서 있는 동안의 첫 Esc 는 검색을 거둔다(레일 페인과 같은 층위 문법).
+    if (reason === "escape" && sectionEscape.current?.()) return;
     if (reason === "escape" && trimmed !== "") {
       setQuery("");
       return;
@@ -220,7 +222,9 @@ function SettingsModal({ section }: { readonly section: string | null }) {
             {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
             {/* 카드·행 문법은 레일 페인의 것을 그대로 받고(settings-pane), 모달 그릇의 여백·둥근 면만 덧입힌다(settings-modal.css). */}
             <div className="settings-pane settings-modal-sections">
-              {renderSettingsSection(activeId, state, saving, pluginSections, t)}
+              <SettingsSectionEscape.Provider value={sectionEscape}>
+                {renderSettingsSection(activeId, state, saving, pluginSections, t)}
+              </SettingsSectionEscape.Provider>
             </div>
           </div>
         </section>
