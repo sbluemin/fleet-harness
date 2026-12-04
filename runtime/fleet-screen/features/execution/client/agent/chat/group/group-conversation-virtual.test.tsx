@@ -1,0 +1,699 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createLayoutPolicyStore } from "../../../../../../core/client/src/runtime/layout-policy.js";
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+import { createScreenStorage } from "../../../../../../core/client/src/runtime/screen-storage.js";
+import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { createServerStoreRegistry } from "../../../../../../core/client/src/runtime/server-store.js";
+import { bindActiveServerForTest, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
+import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
+import type { ConversationParticipant, ConversationSpeaker } from "../../../../shared/conversation/types.js";
+import { GroupConversation, type ConversationLogSnapshot } from "./group-conversation.js";
+import { ConversationCommodoreContext } from "./speaker-mark.js";
+import {
+  buildMountedSegments,
+  buildVirtualLayout,
+  computeSelectionKeyRange,
+  computeVirtualRange,
+  estimateVirtualItemHeight,
+  findItemIndexForEntryId,
+  resolveCachedEstimatedHeight,
+  VIRTUALIZE_MIN_ITEMS,
+  type CachedEstimatedHeight,
+} from "./group-conversation-virtual.js";
+
+const COMMANDER: ConversationSpeaker = { kind: "commander", name: "지휘관", objectiveId: "obj-root" };
+const COMMODORE: ConversationSpeaker = { kind: "commodore", name: "사령관", commodoreId: "comm-1" };
+const HUMAN: ConversationSpeaker = { kind: "human", name: "사람" };
+
+const DEFAULT_PARTICIPANTS: readonly ConversationParticipant[] = [
+  { speaker: COMMODORE, activity: "idle" },
+  { speaker: COMMANDER, activity: "idle" },
+];
+
+function makeMessage(index: number, overrides: Partial<Extract<AgentConversationEntry, { kind: "message" }>> = {}): Extract<AgentConversationEntry, { kind: "message" }> {
+  return {
+    kind: "message",
+    id: `msg-${index}`,
+    at: 1_700_000_000_000 + index * 1_000,
+    objectiveId: "obj-root",
+    speaker: index % 2 === 0 ? HUMAN : COMMANDER,
+    text: `Message body #${index}`,
+    streaming: false,
+    ...overrides,
+  };
+}
+
+function makeBoardAction(index: number, overrides: Partial<Extract<AgentConversationEntry, { kind: "board-action" }>> = {}): Extract<AgentConversationEntry, { kind: "board-action" }> {
+  return {
+    kind: "board-action",
+    id: `act-${index}`,
+    at: 1_700_000_000_000 + index * 1_000,
+    speaker: COMMODORE,
+    objectiveId: `obj-${index}`,
+    action: "commence",
+    actionKey: "commence",
+    target: { id: `obj-${index}`, label: `목표 ${index}` },
+    text: `Board action detail #${index}`,
+    ...overrides,
+  };
+}
+
+function makeSnapshot(entries: readonly AgentConversationEntry[], overrides: Partial<ConversationLogSnapshot> = {}): ConversationLogSnapshot {
+  return {
+    rootObjectiveId: "obj-root",
+    entries,
+    participants: DEFAULT_PARTICIPANTS,
+    working: [],
+    decision: null,
+    holds: [],
+    preview: null,
+    loading: false,
+    truncated: false,
+    unavailableObjectiveIds: [],
+    ...overrides,
+  };
+}
+
+interface LayoutHarness {
+  readonly attach: (log: HTMLElement) => void;
+  readonly rowHeights: Map<string, number>;
+  readonly defaultRowHeight: number;
+  readonly fireResize: (targets?: readonly Element[]) => void;
+  readonly getRowViewportTop: (key: string) => number | null;
+  readonly dispose: () => void;
+}
+
+/**
+ * jsdom 에서 `.group-chat-log` 와 마운트 행/스페이서의 실제 세로 레이아웃 기하(높이·gap·scrollHeight·getBoundingClientRect)를
+ * 일관되게 시뮬레이션하는 테스트 하니스. 마운트 전에 ResizeObserver 를 먼저 설치한다.
+ */
+const ORIGINAL_GET_RECT = HTMLElement.prototype.getBoundingClientRect;
+
+function createGeometryHarness(
+  options: { readonly viewportHeight?: number; readonly viewportWidth?: number; readonly gap?: number; readonly defaultRowHeight?: number } = {},
+): LayoutHarness {
+  const viewportHeight = options.viewportHeight ?? 600;
+  const viewportWidth = options.viewportWidth ?? 720;
+  const gap = options.gap ?? 12;
+  const defaultRowHeight = options.defaultRowHeight ?? 80;
+  const rowHeights = new Map<string, number>();
+  let currentLog: HTMLElement | null = null;
+
+  type ObserverEntry = { readonly cb: ResizeObserverCallback; readonly targets: Set<Element>; readonly instance: ResizeObserver };
+  const observers: ObserverEntry[] = [];
+  const OriginalResizeObserver = globalThis.ResizeObserver;
+  class HarnessResizeObserver {
+    private readonly record: ObserverEntry;
+    constructor(cb: ResizeObserverCallback) {
+      this.record = { cb, targets: new Set(), instance: this as unknown as ResizeObserver };
+      observers.push(this.record);
+    }
+    observe(target: Element): void { this.record.targets.add(target); }
+    unobserve(target: Element): void { this.record.targets.delete(target); }
+    disconnect(): void {
+      this.record.targets.clear();
+      const idx = observers.indexOf(this.record);
+      if (idx !== -1) observers.splice(idx, 1);
+    }
+  }
+  vi.stubGlobal("ResizeObserver", HarnessResizeObserver);
+
+  const heightOfChild = (el: Element): number => {
+    if (el.hasAttribute("data-virtual-spacer")) {
+      const parsed = Number.parseFloat((el as HTMLElement).style.height || "0");
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    if (el.hasAttribute("data-virtual-row")) {
+      const key = el.getAttribute("data-virtual-key") ?? "";
+      return rowHeights.get(key) ?? defaultRowHeight;
+    }
+    if (el.classList.contains("group-chat-older")) return 32;
+    return 24;
+  };
+
+  const computeColumnMetrics = (log: HTMLElement): { readonly total: number; readonly tops: Map<Element, number>; readonly heights: Map<Element, number> } => {
+    const column = log.firstElementChild;
+    const tops = new Map<Element, number>();
+    const heights = new Map<Element, number>();
+    if (!column) return { total: 0, tops, heights };
+    let y = 0;
+    let count = 0;
+    for (const child of Array.from(column.children)) {
+      if (child.hasAttribute("data-virtual-a11y-expand")) continue;
+      const h = heightOfChild(child);
+      if (count > 0) y += gap;
+      tops.set(child, y);
+      heights.set(child, h);
+      y += h;
+      count += 1;
+    }
+    return { total: y, tops, heights };
+  };
+
+  const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement): DOMRect {
+    const log = currentLog;
+    if (!log) return ORIGINAL_GET_RECT.call(this);
+    if (this === log) {
+      return { x: 0, y: 0, top: 0, left: 0, width: viewportWidth, height: viewportHeight, right: viewportWidth, bottom: viewportHeight, toJSON: () => ({}) } as DOMRect;
+    }
+    const column = log.firstElementChild;
+    if (column && this.parentElement === column) {
+      const metrics = computeColumnMetrics(log);
+      const topInCol = metrics.tops.get(this) ?? 0;
+      const h = metrics.heights.get(this) ?? 0;
+      const top = topInCol - log.scrollTop;
+      return { x: 0, y: top, top, left: 0, width: viewportWidth, height: h, right: viewportWidth, bottom: top + h, toJSON: () => ({}) } as DOMRect;
+    }
+    if (column && log.contains(this)) {
+      const row = this.closest<HTMLElement>("[data-virtual-row]");
+      if (row && row.parentElement === column) {
+        const metrics = computeColumnMetrics(log);
+        const topInCol = metrics.tops.get(row) ?? 0;
+        const h = metrics.heights.get(row) ?? 0;
+        const top = topInCol - log.scrollTop;
+        return { x: 0, y: top, top, left: 0, width: viewportWidth, height: h, right: viewportWidth, bottom: top + h, toJSON: () => ({}) } as DOMRect;
+      }
+    }
+    return ORIGINAL_GET_RECT.call(this);
+  });
+
+  const attach = (log: HTMLElement) => {
+    currentLog = log;
+    Object.defineProperty(log, "clientHeight", { configurable: true, get: () => viewportHeight });
+    Object.defineProperty(log, "clientWidth", { configurable: true, get: () => viewportWidth });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, get: () => Math.max(viewportHeight, computeColumnMetrics(log).total) });
+  };
+
+  const fireResize = (targets?: readonly Element[]) => {
+    act(() => {
+      for (const obs of [...observers]) {
+        const matched = targets
+          ? targets.filter((t) => obs.targets.has(t))
+          : Array.from(obs.targets);
+        if (matched.length === 0) continue;
+        const entries = matched.map((target) => ({ target } as ResizeObserverEntry));
+        obs.cb(entries, obs.instance);
+      }
+    });
+  };
+
+  const getRowViewportTop = (key: string): number | null => {
+    const el = currentLog?.querySelector<HTMLElement>(`[data-virtual-key="${key}"]`);
+    if (!el) return null;
+    return el.getBoundingClientRect().top;
+  };
+
+  const dispose = () => {
+    currentLog = null;
+    rectSpy.mockRestore();
+    if (OriginalResizeObserver === undefined) {
+      delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    } else {
+      vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+    }
+  };
+
+  return { attach, rowHeights, defaultRowHeight, fireResize, getRowViewportTop, dispose };
+}
+
+describe("group-conversation-virtual pure geometry & segments", () => {
+  it("keeps exact flex-gap-compensated spacer heights across arbitrary pinned rows and unrendered empty entries", () => {
+    const keys = ["k0", "k1", "k2", "k3", "k4", "k5", "k6"];
+    // k2 는 빈 메시지(높이 0, 비렌더)이고 나머지는 가변 높이다.
+    const estimated = [100, 120, 0, 80, 90, 110, 70];
+    const measured = new Map<string, number>([["k1", 150]]);
+    const gap = 12;
+    const layout = buildVirtualLayout(keys, measured, estimated, gap);
+
+    // 실제 렌더 항목 6개: 100 + 150 + 80 + 90 + 110 + 70 = 600, 간격 5개: 5 * 12 = 60 → 총 660
+    expect(layout.totalHeight).toBe(660);
+
+    // 창은 [5..6], 핀은 0(포커스 행) → 세그먼트: item(0), spacer(1..4), item(5), item(6)
+    const segments = buildMountedSegments(layout, { start: 5, end: 6 }, new Set([0]), false);
+    expect(segments.map((s) => (s.kind === "item" ? `i:${s.index}` : `s:${s.start}-${s.end}:${s.height}`))).toEqual([
+      "i:0",
+      // k1(150) + gap(12) + k3(80) + gap(12) + k4(90) = 344 (k2 비렌더는 간격 미포함)
+      "s:1-4:344",
+      "i:5",
+      "i:6",
+    ]);
+
+    // 세그먼트 총 높이 + 세그먼트 간 flex gap(3 * 12) === 원본 총 높이(660)
+    const renderedSum =
+      layout.heights[0]! +
+      (segments[1]!.kind === "spacer" ? segments[1]!.height : 0) +
+      layout.heights[5]! +
+      layout.heights[6]! +
+      (segments.length - 1) * gap;
+    expect(renderedSum).toBe(layout.totalHeight);
+
+    // 역방향 선택 범위와 꼬리 창 계산 확인
+    expect([...computeSelectionKeyRange(keys, "k4", "k1")]).toEqual(["k1", "k2", "k3", "k4"]);
+    const tailRange = computeVirtualRange({ layout, viewportHeight: 200, mode: { kind: "tail" }, overscanPx: 50, minOverscanItems: 1 });
+    expect(tailRange.end).toBe(6);
+  });
+
+  it("matches reveal entryId across plain entries, dispatch groups, and exchanges", () => {
+    const items = [
+      { kind: "entry" as const, entry: makeMessage(0) },
+      {
+        kind: "dispatch-group" as const,
+        id: "dispatch:act-1",
+        anchor: makeBoardAction(1),
+        group: {
+          id: "dispatch:act-1",
+          entryIds: ["act-1", "act-2"],
+          hub: COMMODORE,
+          startedAt: 1,
+          endedAt: 2,
+          targets: [],
+          totalSteps: 2,
+          isLive: false,
+          forceOpen: false,
+          defaultExpanded: false,
+        },
+      },
+    ];
+    expect(findItemIndexForEntryId(items, "msg-0")).toBe(0);
+    expect(findItemIndexForEntryId(items, "act-2")).toBe(1);
+    expect(findItemIndexForEntryId(items, "missing")).toBe(-1);
+  });
+
+  it("reuses cached height estimates for unchanged past items during streaming deltas", () => {
+    const cache = new Map<string, CachedEstimatedHeight>();
+    const estimator = vi.fn(estimateVirtualItemHeight);
+    const pastEntries = Array.from({ length: 100 }, (_, i) => makeMessage(i));
+    const opts = { hasTimeBreak: false, hasDispatchHead: false, fold: false, containerWidth: 720 };
+
+    const stream1 = makeMessage(100, { text: "Hello", streaming: true });
+    const items1 = [...pastEntries, stream1].map((entry) => ({ kind: "entry" as const, entry }));
+    for (const item of items1) resolveCachedEstimatedHeight(cache, item.entry.id, item, opts, estimator);
+    expect(estimator).toHaveBeenCalledTimes(101);
+
+    // 스트리밍 토큰 도착: 과거 100개 엔트리는 동일 객체 참조, 마지막 1개만 새 객체로 교체.
+    estimator.mockClear();
+    const stream2 = makeMessage(100, { text: "Hello world, more tokens arriving...", streaming: true });
+    const items2 = [...pastEntries, stream2].map((entry) => ({ kind: "entry" as const, entry }));
+    for (const item of items2) resolveCachedEstimatedHeight(cache, item.entry.id, item, opts, estimator);
+    expect(estimator).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("GroupConversation mount-window integration contracts", () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length > 0) cleanups.pop()?.();
+  });
+
+  function mountConversation(initialProps: React.ComponentProps<typeof GroupConversation>, wrapper?: (node: React.ReactNode) => React.ReactNode) {
+    const harness = createGeometryHarness({ viewportHeight: 600, defaultRowHeight: 80 });
+    cleanups.push(harness.dispose);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+    const render = (props: React.ComponentProps<typeof GroupConversation>) => {
+      const node = <GroupConversation {...props} />;
+      act(() => { root.render(wrapper ? wrapper(node) : node); });
+    };
+    render(initialProps);
+    const log = host.querySelector<HTMLElement>(".group-chat-log")!;
+    harness.attach(log);
+    harness.fireResize();
+    return { host, log, harness, render };
+  }
+
+  it("limits mounted rows on large conversations to viewport + overscan with accessible spacers and keeps bottom pin on append", () => {
+    const entries = Array.from({ length: 200 }, (_, i) => makeMessage(i));
+    const { log, harness, render } = mountConversation({ snapshot: makeSnapshot(entries), language: "en" });
+
+    const mountedRows = log.querySelectorAll("[data-virtual-row]");
+    expect(mountedRows.length).toBeGreaterThan(0);
+    expect(mountedRows.length).toBeLessThan(45);
+    expect(log.querySelector('[data-entry-id="msg-199"]')).not.toBeNull();
+    expect(log.querySelector('[data-entry-id="msg-0"]')).toBeNull();
+
+    // 스페이서는 보조기술에서 숨겨지고 log role 은 유지된다.
+    expect(log.getAttribute("role")).toBe("log");
+    const spacers = Array.from(log.querySelectorAll<HTMLElement>("[data-virtual-spacer]"));
+    expect(spacers.length).toBeGreaterThan(0);
+    for (const spacer of spacers) {
+      expect(spacer.getAttribute("aria-hidden")).toBe("true");
+      expect(spacer.getAttribute("role")).toBe("presentation");
+    }
+
+    // 바닥 고정 상태에서 새 메시지가 오면 최신 행이 마운트되고 바닥 고정이 유지된다.
+    const appended = [...entries, makeMessage(200), makeMessage(201)];
+    render({ snapshot: makeSnapshot(appended), language: "en" });
+    harness.fireResize();
+    expect(log.querySelector('[data-entry-id="msg-201"]')).not.toBeNull();
+    expect(log.scrollTop).toBeGreaterThanOrEqual(log.scrollHeight - log.clientHeight - 1);
+
+    // 짧은 대화(<= VIRTUALIZE_MIN_ITEMS)는 스페이서 없이 전체 마운트한다.
+    const shortEntries = Array.from({ length: VIRTUALIZE_MIN_ITEMS - 4 }, (_, i) => makeMessage(i));
+    render({ snapshot: makeSnapshot(shortEntries), language: "en" });
+    expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
+    expect(log.querySelectorAll("[data-virtual-row]").length).toBe(shortEntries.length);
+  });
+
+  it("preserves reading row anchor on dynamic height changes, older history prepend, and new message append while scrolled up", () => {
+    const entries = Array.from({ length: 120 }, (_, i) => makeMessage(100 + i));
+    const { log, harness, render } = mountConversation({ snapshot: makeSnapshot(entries), language: "en" });
+
+    // 사용자가 위로 스크롤해 앞쪽(인덱스 ~10 부근)을 읽는다.
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -800 }));
+      log.scrollTop = 920;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    const visibleBefore = Array.from(log.querySelectorAll<HTMLElement>("[data-virtual-row]"))
+      .find((el) => el.getBoundingClientRect().bottom > 1 && el.getBoundingClientRect().top < 600)!;
+    expect(visibleBefore).toBeTruthy();
+    const anchorKey = visibleBefore.dataset.virtualKey!;
+    const anchorIndex = Number.parseInt(visibleBefore.dataset.virtualIndex!, 10);
+    const anchorTopBefore = harness.getRowViewportTop(anchorKey)!;
+
+    // 1) 읽는 행 위쪽의 마운트 행이 동적으로 140px 커져도(이미지·마크다운 로드) 읽던 행의 화면 위치가 유지된다.
+    const aboveRow = log.querySelector<HTMLElement>(`[data-virtual-index="${Math.max(0, anchorIndex - 2)}"]`)!;
+    expect(aboveRow).toBeTruthy();
+    harness.rowHeights.set(aboveRow.dataset.virtualKey!, 220);
+    harness.fireResize([aboveRow]);
+    expect(Math.abs((harness.getRowViewportTop(anchorKey) ?? Infinity) - anchorTopBefore)).toBeLessThan(1);
+
+    // 2) 이전 기록 40건을 앞에 prepend 해도 읽던 행이 언마운트되지 않고 같은 화면 좌표를 유지한다.
+    const topBeforePrepend = harness.getRowViewportTop(anchorKey)!;
+    const olderBatch = Array.from({ length: 40 }, (_, i) => makeMessage(60 + i));
+    const withOlder = [...olderBatch, ...entries];
+    render({ snapshot: makeSnapshot(withOlder), language: "en" });
+    expect(log.querySelector(`[data-virtual-key="${anchorKey}"]`)).not.toBeNull();
+    expect(Math.abs((harness.getRowViewportTop(anchorKey) ?? Infinity) - topBeforePrepend)).toBeLessThan(1);
+
+    // 3) 위로 읽는 도중 새 메시지가 바닥에 도착해도 바닥으로 튀지 않고 읽던 행을 지킨다.
+    const scrollBeforeAppend = log.scrollTop;
+    const withAppended = [...withOlder, makeMessage(220), makeMessage(221)];
+    render({ snapshot: makeSnapshot(withAppended), language: "en" });
+    harness.fireResize();
+    expect(log.scrollTop).toBe(scrollBeforeAppend);
+    expect(Math.abs((harness.getRowViewportTop(anchorKey) ?? Infinity) - topBeforePrepend)).toBeLessThan(1);
+  });
+
+  it("preserves both window-find (Cmd+F/G/F3 -> Escape) and off-screen reveal (with older paging & dispatch auto-expand) separately", () => {
+    const recentEntries: AgentConversationEntry[] = [
+      ...Array.from({ length: 80 }, (_, i) => makeMessage(100 + i)),
+      makeBoardAction(180),
+      ...Array.from({ length: 20 }, (_, i) => makeMessage(181 + i)),
+    ];
+    const applied = vi.fn();
+    const { log, render } = mountConversation({
+      snapshot: makeSnapshot(recentEntries),
+      language: "en",
+      boardActionFlow: true,
+      reveal: { entryId: "act-12", nonce: 1, applied },
+    });
+
+    // 아직 이전 페이지에 있는 act-12 는 소비되지 않는다.
+    expect(applied).not.toHaveBeenCalled();
+
+    // 경로 A: 추가 페이지가 앞에 도착해 act-12 가 화면 밖(앞쪽)에 생기면 전체를 풀지 않고 해당 창만 마운트·이동·펼침 후 applied 호출.
+    const olderPage: AgentConversationEntry[] = [
+      ...Array.from({ length: 12 }, (_, i) => makeMessage(i)),
+      makeBoardAction(12),
+      ...Array.from({ length: 87 }, (_, i) => makeMessage(13 + i)),
+    ];
+    const allEntries = [...olderPage, ...recentEntries];
+    render({
+      snapshot: makeSnapshot(allEntries),
+      language: "en",
+      boardActionFlow: true,
+      reveal: { entryId: "act-12", nonce: 1, applied },
+    });
+    expect(applied).toHaveBeenCalledTimes(1);
+    const revealedNode = log.querySelector<HTMLElement>('[data-entry-id="act-12"]');
+    expect(revealedNode).not.toBeNull();
+    expect(revealedNode!.classList.contains("is-revealed")).toBe(true);
+    // reveal 경로는 전체 200+ 행을 풀지 않고 대상 주변 창만 마운트한다.
+    expect(log.querySelectorAll("[data-virtual-row]").length).toBeLessThan(50);
+
+    // 경로 B: ⌘F 창 찾기 키를 누르면 화면 밖 끝쪽 메시지(msg-199)까지 즉시 DOM 에 마운트되어 브라우저 찾기가 닿는다.
+    expect(log.querySelector('[data-entry-id="msg-199"]')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", metaKey: true, bubbles: true }));
+    });
+    expect(log.querySelector('[data-entry-id="msg-199"]')).not.toBeNull();
+    expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
+
+    // Escape 로 창 찾기를 닫으면 현재 스크롤 위치 기준으로 가상화 창에 안전 복귀한다.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(log.querySelectorAll("[data-virtual-spacer]").length).toBeGreaterThan(0);
+    expect(log.querySelectorAll("[data-virtual-row]").length).toBeLessThan(50);
+  });
+
+  it("pins focused and expanded (<details>) rows off-screen in document order and expands cleanly when Tab/Shift+Tab crosses unmounted boundaries", () => {
+    const entries: AgentConversationEntry[] = [];
+    for (let i = 0; i < 90; i += 1) {
+      if (i === 5) {
+        entries.push(makeBoardAction(5));
+      } else {
+        entries.push(makeMessage(i, {
+          speaker: i === 2 || i === 88 ? COMMANDER : HUMAN,
+        }));
+      }
+    }
+    const onOpenLedger = vi.fn();
+    const { host, log } = mountConversation({
+      snapshot: makeSnapshot(entries),
+      language: "en",
+      older: { label: "Load older", loading: false, load: vi.fn() },
+      composer: <button type="button" data-testid="composer-btn">Send</button>,
+      onOpenLedger,
+    });
+
+    // 1) 맨 위로 스크롤해 msg-2 에 포커스하고 act-5(<details>)를 펼친 뒤 맨 아래로 스크롤한다.
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -9000 }));
+      log.scrollTop = 0;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    const nameplateBtn = log.querySelector<HTMLButtonElement>('[data-entry-id="msg-2"] .group-chat-speaker-hit.is-name')!;
+    const detailsEl = log.querySelector<HTMLDetailsElement>('[data-entry-id="act-5"]')!;
+    expect(nameplateBtn).not.toBeNull();
+    expect(detailsEl).not.toBeNull();
+    act(() => {
+      nameplateBtn.focus();
+      detailsEl.open = true;
+      detailsEl.dispatchEvent(new Event("toggle"));
+    });
+
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 9000 }));
+      log.scrollTop = log.scrollHeight - log.clientHeight;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    // 화면 밖으로 나가도 포커스 행(msg-2)과 펼친 <details> 행(act-5)은 언마운트되지 않고 상태·포커스를 보존한다.
+    expect(document.activeElement).toBe(nameplateBtn);
+    expect(log.querySelector<HTMLDetailsElement>('[data-entry-id="act-5"]')?.open).toBe(true);
+    expect(log.querySelectorAll("[data-virtual-spacer]").length).toBeGreaterThan(0);
+
+    // 2) 문서 순서 보존: 핀 행과 창 행이 항상 엄격한 오름차순으로 배치된다.
+    const mountedIndices = Array.from(log.querySelectorAll<HTMLElement>("[data-virtual-row]"))
+      .map((el) => Number.parseInt(el.dataset.virtualIndex!, 10));
+    for (let i = 1; i < mountedIndices.length; i += 1) {
+      expect(mountedIndices[i]!).toBeGreaterThan(mountedIndices[i - 1]!);
+    }
+
+    // 3) 핀 행(msg-2)에서 Tab 으로 비마운트 간격을 넘으려 하면 preventDefault 없이 전체 읽기 모드로 동기 확장해
+    //    브라우저 기본 탭 순서가 중간 링크·단추를 하나도 건너뛰지 않도록 한다.
+    const tabEvent = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => {
+      nameplateBtn.dispatchEvent(tabEvent);
+    });
+    expect(tabEvent.defaultPrevented).toBe(false);
+    expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
+    expect(log.querySelectorAll("[data-virtual-row]").length).toBe(entries.length);
+
+    // 4) 별도 인스턴스에서 「Load older」→Tab 및 컴포저→Shift+Tab 경계 진입도 전체 읽기 모드로 동기 확장한다.
+    const olderMount = mountConversation({
+      snapshot: makeSnapshot(entries),
+      language: "en",
+      older: { label: "Load older", loading: false, load: vi.fn() },
+      composer: <button type="button" data-testid="composer-btn-2">Send</button>,
+      onOpenLedger,
+    });
+    const olderBtn = olderMount.log.querySelector<HTMLButtonElement>(".group-chat-older")!;
+    expect(olderMount.log.querySelector('[data-entry-id="msg-2"]')).toBeNull();
+    const olderTab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    act(() => {
+      olderBtn.focus();
+      olderBtn.dispatchEvent(olderTab);
+    });
+    expect(olderTab.defaultPrevented).toBe(false);
+    expect(olderMount.log.querySelector('[data-entry-id="msg-2"]')).not.toBeNull();
+
+    const dockMount = mountConversation({
+      snapshot: makeSnapshot(entries),
+      language: "en",
+      composer: <button type="button" data-testid="composer-btn-3">Send</button>,
+      onOpenLedger,
+    });
+    act(() => {
+      dockMount.log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -9000 }));
+      dockMount.log.scrollTop = 0;
+      dockMount.log.dispatchEvent(new Event("scroll"));
+    });
+    expect(dockMount.log.querySelector('[data-entry-id="msg-88"]')).toBeNull();
+    const composerBtn3 = dockMount.host.querySelector<HTMLButtonElement>('[data-testid="composer-btn-3"]')!;
+    const shiftTab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
+    act(() => {
+      composerBtn3.focus();
+      composerBtn3.dispatchEvent(shiftTab);
+    });
+    expect(shiftTab.defaultPrevented).toBe(false);
+    expect(dockMount.log.querySelector('[data-entry-id="msg-88"]')).not.toBeNull();
+    expect(host).toBeTruthy();
+  });
+
+  it("restores the previously read row anchor on re-entry to a large virtualized conversation", () => {
+    const connA = createFakeServerConnection({ id: "srv-a", kind: "home", status: "open" });
+    const fake = createFakeScreenSlots({ connections: [connA] });
+    const storage = createScreenStorage({ backend: fake.storage });
+    const servers = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: storage });
+    const layoutPolicy = createLayoutPolicyStore(fake.slots.shell.layout);
+    const runtime: ScreenRuntimeValue = { slots: fake.slots, storage, servers, layout: layoutPolicy };
+    const serverA = servers.get("srv-a")!;
+    const unbind = bindActiveServerForTest(serverA);
+    cleanups.push(() => {
+      unbind();
+      layoutPolicy.dispose();
+      servers.disposeAll();
+      storage.dispose();
+    });
+
+    const entries = Array.from({ length: 140 }, (_, i) => makeMessage(i));
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+
+    const renderWithRuntime = (mounted: boolean, snapshot?: ConversationLogSnapshot) => {
+      act(() => {
+        root.render(
+          <ScreenRuntimeProvider value={runtime}>
+            {mounted && snapshot ? (
+              <ConversationCommodoreContext.Provider value="comm-1">
+                <GroupConversation snapshot={snapshot} language="en" />
+              </ConversationCommodoreContext.Provider>
+            ) : null}
+          </ScreenRuntimeProvider>,
+        );
+      });
+    };
+
+    const h1 = createGeometryHarness({ viewportHeight: 600, defaultRowHeight: 80 });
+    cleanups.push(h1.dispose);
+    renderWithRuntime(true, makeSnapshot(entries, { rootObjectiveId: null }));
+    const log1 = host.querySelector<HTMLElement>(".group-chat-log")!;
+    h1.attach(log1);
+    h1.fireResize();
+
+    // 중간 행 부근(scrollTop = 3600)으로 스크롤해 읽는다.
+    act(() => {
+      log1.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -4000 }));
+      log1.scrollTop = 3600;
+      log1.dispatchEvent(new Event("scroll"));
+    });
+    const readRow = Array.from(log1.querySelectorAll<HTMLElement>("[data-virtual-row]"))
+      .find((el) => el.getBoundingClientRect().bottom > 1 && el.getBoundingClientRect().top < 600)!;
+    const readKey = readRow.dataset.virtualKey!;
+    const readOffset = readRow.getBoundingClientRect().top;
+
+    // 화면 이탈(언마운트) 후 재진입(비동기 loading -> 데이터 도착).
+    h1.dispose();
+    renderWithRuntime(false);
+    const h2 = createGeometryHarness({ viewportHeight: 600, defaultRowHeight: 80 });
+    cleanups.push(h2.dispose);
+    renderWithRuntime(true, makeSnapshot([], { rootObjectiveId: null, loading: true }));
+    const log2 = host.querySelector<HTMLElement>(".group-chat-log")!;
+    h2.attach(log2);
+    h2.fireResize();
+
+    renderWithRuntime(true, makeSnapshot(entries, { rootObjectiveId: null, loading: false }));
+    h2.fireResize();
+
+    // 재진입 직후 읽던 행이 마운트되어 있고 같은 화면 오프셋으로 복원되며 전체를 마운트하지 않는다.
+    expect(log2.querySelector(`[data-virtual-key="${readKey}"]`)).not.toBeNull();
+    expect(log2.querySelectorAll("[data-virtual-row]").length).toBeLessThan(45);
+    expect(Math.abs((h2.getRowViewportTop(readKey) ?? Infinity) - readOffset)).toBeLessThan(1);
+  });
+
+  it("exposes a discoverable screen-reader full-log control without changing AX log name or Tab order, and preserves DispatchFlowBlock expanded state off-screen", () => {
+    const entries: AgentConversationEntry[] = [
+      makeMessage(0, { text: "oldest hidden line" }),
+      makeBoardAction(1),
+      ...Array.from({ length: 80 }, (_, i) => makeMessage(2 + i)),
+      makeBoardAction(90),
+    ];
+    const { log } = mountConversation({
+      snapshot: makeSnapshot(entries),
+      language: "ko",
+      boardActionFlow: true,
+    });
+
+    // 기준선과 동일한 AX log 이름('그룹 대화') 보존.
+    expect(log.getAttribute("role")).toBe("log");
+    expect(log.getAttribute("aria-label")).toBe("그룹 대화");
+
+    // 1) 위로 스크롤해 접혀 있던 과거 DispatchFlowBlock(act-1)을 펼친 뒤 다시 바닥으로 내려와도 펼쳐진 채 고정된다.
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -9000 }));
+      log.scrollTop = 0;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    const ribbon = log.querySelector<HTMLButtonElement>('[data-entry-id="act-1"] .dispatch-flow-ribbon')!;
+    expect(ribbon).not.toBeNull();
+    act(() => {
+      ribbon.click();
+    });
+    expect(log.querySelector('[data-entry-ids="act-1"] .dispatch-flow-compact')).not.toBeNull();
+
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 9000 }));
+      log.scrollTop = log.scrollHeight - log.clientHeight;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    expect(log.querySelector('[data-entry-ids="act-1"] .dispatch-flow-compact')).not.toBeNull();
+
+    // 2) 스크린리더 읽기 커서가 aria-hidden spacer 너머 숨겨진 기록을 발견·확장할 수 있으며 tabIndex=-1 로 Tab 순서를 바꾸지 않는다.
+    const earlierExpandBtn = log.querySelector<HTMLButtonElement>('[data-virtual-a11y-expand="earlier"]');
+    expect(earlierExpandBtn).not.toBeNull();
+    expect(earlierExpandBtn!.tabIndex).toBe(-1);
+    expect(earlierExpandBtn!.textContent).toContain("숨겨진 이전 기록");
+    expect(log.querySelector('[data-entry-id="msg-0"]')).toBeNull();
+
+    // 스크린리더 활성화 시 전체 기록이 AX 트리에 마운트되고 Escape 로도 풀리지 않는다.
+    act(() => {
+      earlierExpandBtn!.click();
+    });
+    expect(log.querySelector('[data-entry-id="msg-0"]')).not.toBeNull();
+    expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(log.querySelector('[data-entry-id="msg-0"]')).not.toBeNull();
+  });
+});

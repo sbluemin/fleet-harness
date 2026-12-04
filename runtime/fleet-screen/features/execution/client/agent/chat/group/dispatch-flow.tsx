@@ -85,6 +85,8 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   openLabel,
   revealedEntryId,
   revealedNonce,
+  rowKey,
+  onStickyStateChange,
 }: {
   readonly group: DispatchFlowGroup;
   readonly language: ConsoleLocale | undefined;
@@ -92,12 +94,20 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
   readonly openLabel?: string | undefined;
   readonly revealedEntryId?: string | null | undefined;
   readonly revealedNonce?: number | null | undefined;
+  readonly rowKey?: string | undefined;
+  readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   const t = getGroupT(language);
   const references = React.useContext(ChatReferenceContext);
   const [userExpanded, setUserExpanded] = React.useState<boolean | null>(null);
   const [selectedStepId, setSelectedStepId] = React.useState<string | null>(null);
   const [expandedStepTargets, setExpandedStepTargets] = React.useState<Readonly<Record<string, boolean>>>({});
+  const hasStickyState = userExpanded !== null || selectedStepId !== null || Object.keys(expandedStepTargets).length > 0;
+  React.useEffect(() => {
+    if (!rowKey || !onStickyStateChange) return;
+    if (hasStickyState) onStickyStateChange(rowKey, true);
+    else onStickyStateChange(rowKey, false);
+  }, [hasStickyState, onStickyStateChange, rowKey]);
 
   // `reveal` 점프가 들어오면 렌더 단계에서 동기 상태로 1회만 자동 펼침·숨겨진 과거 단계 해제·해당 단계 선택을 반영한다.
   // nonce 를 함께 키로 삼아 같은 단계를 접었다가 다시 점프해도 재펼침이 동작하고,
@@ -545,6 +555,8 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
   openLabel,
   revealedEntryId,
   revealedNonce,
+  rowKey,
+  onStickyStateChange,
 }: {
   readonly exchange: DispatchExchange;
   readonly language: ConsoleLocale | undefined;
@@ -553,10 +565,16 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
   readonly openLabel?: string | undefined;
   readonly revealedEntryId?: string | null | undefined;
   readonly revealedNonce?: number | null | undefined;
+  readonly rowKey?: string | undefined;
+  readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   const t = getGroupT(language);
   const references = React.useContext(ChatReferenceContext);
   const [userExpanded, setUserExpanded] = React.useState<boolean | null>(null);
+  React.useEffect(() => {
+    if (!rowKey || !onStickyStateChange) return;
+    onStickyStateChange(rowKey, userExpanded !== null);
+  }, [onStickyStateChange, rowKey, userExpanded]);
   const [appliedRevealKey, setAppliedRevealKey] = React.useState<string | null>(null);
   const revealedHere = revealedEntryId != null && exchange.entryIds.includes(revealedEntryId);
   const revealKey = revealedHere && revealedEntryId ? `${revealedNonce ?? ""}:${revealedEntryId}` : null;

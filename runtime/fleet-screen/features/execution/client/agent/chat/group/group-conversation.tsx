@@ -1,6 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { useConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
@@ -22,7 +23,36 @@ import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, 
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock } from "./dispatch-flow.js";
-import { buildDispatchTimeline, type DispatchTimelineItem } from "./dispatch-flow-model.js";
+import { buildDispatchTimeline } from "./dispatch-flow-model.js";
+import {
+  bubbleShown,
+  buildMountedSegments,
+  buildVirtualLayout,
+  compensateAnchorScroll,
+  computeVirtualRange,
+  DEFAULT_COLUMN_GAP,
+  DEFAULT_VIEWPORT_HEIGHT,
+  EMPTY_STRING_SET,
+  findItemIndexForEntryId,
+  measureHeaderOffset,
+  MIN_OVERSCAN_ITEMS,
+  queryFocusableElements,
+  readColumnGap,
+  readCurrentVisualAnchor,
+  readSelectionRowKeys,
+  resolveCachedEstimatedHeight,
+  stringSetsEqual,
+  virtualItemKey,
+  VIRTUALIZE_MIN_ITEMS,
+  virtualRangesEqual,
+  type CachedEstimatedHeight,
+  type DelegationEntry,
+  type GroupConversationItem,
+  type MessageEntry,
+  type TimelineItem,
+  type VirtualRange,
+  type VisualAnchor,
+} from "./group-conversation-virtual.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LedgerTargetContext, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
@@ -177,6 +207,317 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   useChromeHeightProperty(dockRef, chatRef, "--m-dock-h");
   useConversationDockHeight(dockRef);
   const nearBottomRef = React.useRef(true);
+  const programmaticTop = React.useRef<number | null>(null);
+
+  // 그룹 루트는 진행 칩과 말풍선 머리 보고로 접고, 사령관 1:1 대화(`boardActionFlow`)는 연속 보드 행위·자문·질문을 인라인 디스패치 플로우로 묶는다.
+  const items = React.useMemo<readonly GroupConversationItem[]>(() => {
+    if (boardActionFlow) return buildDispatchTimeline(entries, language ?? "en", snapshot.working.length > 0);
+    return fold ? foldTimeline(entries, snapshot.participants, snapshot.rootObjectiveId) : entries.map((entry): TimelineItem => ({ kind: "entry", entry }));
+  }, [boardActionFlow, entries, language, snapshot.working.length, fold, snapshot.participants, snapshot.rootObjectiveId]);
+  // 칩·플로우 블록은 말풍선 묶음을 끊는 자리(null)다. 시각 줄은 그 자리의 첫 항목(anchor)으로 센다.
+  const flow = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : null), [items]);
+  const anchors = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : item.anchor), [items]);
+  // 발화자마다 가장 최근 말풍선 묶음의 꼬리 — 그 표식만 발화자의 지금 상태를 보인다(지난 묶음은 쉼).
+  const liveTails = React.useMemo(() => latestBubbleTails(flow), [flow]);
+  // 가운데 시각 줄은 대화가 쉬었다 다시 이어지는 자리에 선다. 묶음의 표식은 마지막 말풍선 옆에 선다(이름은 첫 말풍선 위) —
+  // 시각 줄은 같은 발화자의 말도 두 묶음으로 가른다.
+  const breaks = React.useMemo(() => timeBreaks(anchors), [anchors]);
+  const runTails = React.useMemo(() => bubbleRunTails(flow, breaks), [flow, breaks]);
+  const itemKeys = React.useMemo(() => items.map(virtualItemKey), [items]);
+  const keyToIndex = React.useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < itemKeys.length; i += 1) map.set(itemKeys[i]!, i);
+    return map;
+  }, [itemKeys]);
+
+  // 가상화 상태: 뷰포트·폭·실측 높이·창 범위·핀(포커스·선택·펼침)·창 찾기 확장 모드.
+  const [viewportMetrics, setViewportMetrics] = React.useState<{ readonly height: number; readonly width: number; readonly gap: number }>({
+    height: DEFAULT_VIEWPORT_HEIGHT,
+    width: 720,
+    gap: DEFAULT_COLUMN_GAP,
+  });
+  const viewportMetricsRef = React.useRef(viewportMetrics);
+  viewportMetricsRef.current = viewportMetrics;
+  const [layoutVersion, setLayoutVersion] = React.useState(0);
+  const [windowRange, setWindowRange] = React.useState<VirtualRange | null>(null);
+  const windowRangeRef = React.useRef<VirtualRange | null>(null);
+  const [findExpanded, setFindExpanded] = React.useState(false);
+  const findExpandedRef = React.useRef(false);
+  findExpandedRef.current = findExpanded;
+  const [a11yExpanded, setA11yExpanded] = React.useState(false);
+  const [focusedItemKey, setFocusedItemKey] = React.useState<string | null>(null);
+  const [stickyRowKeys, setStickyRowKeys] = React.useState<ReadonlySet<string>>(EMPTY_STRING_SET);
+  const [detailsOpenKeys, setDetailsOpenKeys] = React.useState<ReadonlySet<string>>(EMPTY_STRING_SET);
+  const [selectionLockedKeys, setSelectionLockedKeys] = React.useState<ReadonlySet<string>>(EMPTY_STRING_SET);
+  const selectionLockedRef = React.useRef<ReadonlySet<string>>(EMPTY_STRING_SET);
+  selectionLockedRef.current = selectionLockedKeys;
+
+  const measuredHeightsRef = React.useRef<Map<string, number>>(new Map());
+  const estimatedHeightCacheRef = React.useRef<Map<string, CachedEstimatedHeight>>(new Map());
+  const rowElementsRef = React.useRef<Map<string, HTMLElement>>(new Map());
+  const elementKeyRef = React.useRef<WeakMap<Element, string>>(new WeakMap());
+  const rowResizeObserverRef = React.useRef<ResizeObserver | null>(null);
+  const lastAnchorRef = React.useRef<VisualAnchor | null>(null);
+  const prevFirstItemKeyRef = React.useRef<string | undefined>(undefined);
+  const prevBindingForVirtualRef = React.useRef<string | null>(scrollBindingId);
+
+  const itemsRef = React.useRef(items);
+  itemsRef.current = items;
+  const itemKeysRef = React.useRef(itemKeys);
+  itemKeysRef.current = itemKeys;
+
+  const estimatedHeights = React.useMemo(() => {
+    const containerWidth = viewportMetrics.width;
+    const cache = estimatedHeightCacheRef.current;
+    return items.map((item, index) => {
+      const anchor = anchors[index]!;
+      const hasTimeBreak = breaks.has(anchor.id) && anchor.at !== null;
+      let hasDispatchHead = false;
+      if (item.kind === "dispatch-group") {
+        const prev = items[index - 1];
+        const sameSpeakerPrev =
+          !breaks.has(anchor.id) &&
+          prev?.kind === "entry" &&
+          prev.entry.kind === "message" &&
+          speakerKey(prev.entry.speaker) === speakerKey(item.group.hub);
+        hasDispatchHead = !sameSpeakerPrev;
+      }
+      return resolveCachedEstimatedHeight(cache, itemKeys[index]!, item, { hasTimeBreak, hasDispatchHead, fold, containerWidth });
+    });
+  }, [items, itemKeys, anchors, breaks, fold, viewportMetrics.width]);
+
+  const layout = React.useMemo(
+    () => buildVirtualLayout(itemKeys, measuredHeightsRef.current, estimatedHeights, viewportMetrics.gap),
+    // layoutVersion 은 실측 높이 맵이 갱신될 때만 오르며 누적 오프셋을 다시 계산한다.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itemKeys, estimatedHeights, viewportMetrics.gap, layoutVersion],
+  );
+  const layoutRef = React.useRef(layout);
+  layoutRef.current = layout;
+
+  const revealed = React.useRef<number | null>(null);
+  const pendingRevealIndex = React.useMemo(() => {
+    if (!reveal || revealed.current === reveal.nonce) return -1;
+    return findItemIndexForEntryId(items, reveal.entryId);
+  }, [items, reveal]);
+  const pendingRevealIndexRef = React.useRef(pendingRevealIndex);
+  pendingRevealIndexRef.current = pendingRevealIndex;
+
+  // 대화 전환(scrollBindingId 변경) 시 가상화 캐시를 초기화한다.
+  const bindingSwitched = prevBindingForVirtualRef.current !== scrollBindingId;
+  if (bindingSwitched) {
+    prevBindingForVirtualRef.current = scrollBindingId;
+    measuredHeightsRef.current.clear();
+    estimatedHeightCacheRef.current.clear();
+    lastAnchorRef.current = null;
+    prevFirstItemKeyRef.current = undefined;
+    windowRangeRef.current = null;
+  }
+
+  // 이전 기록 prepend 감지: 첫 항목이 뒤로 밀렸으면 읽기 창을 같은 몫만큼 밀어 읽던 행을 언마운트하지 않는다.
+  const currentFirstItemKey = itemKeys[0];
+  let shiftedRange: VirtualRange | null = null;
+  if (
+    !bindingSwitched &&
+    prevFirstItemKeyRef.current !== undefined &&
+    prevFirstItemKeyRef.current !== currentFirstItemKey &&
+    windowRangeRef.current !== null &&
+    !nearBottomRef.current
+  ) {
+    const shift = keyToIndex.get(prevFirstItemKeyRef.current);
+    if (shift !== undefined && shift > 0) {
+      const prev = windowRangeRef.current;
+      shiftedRange = {
+        start: Math.max(layout.firstRenderable, prev.start + shift - MIN_OVERSCAN_ITEMS),
+        end: Math.min(layout.lastRenderable, prev.end + shift),
+      };
+    }
+  }
+
+  // 재진입 첫 렌더에서 저장된 스크롤 스냅숏을 바로 읽어 꼬리 대신 읽던 행 창부터 마운트한다.
+  const incomingSavedScroll = appliedScrollBindingRef.current !== scrollBindingId && activeServer && scrollKey
+    ? getServerScrollMemory(activeServer).read(scrollKey)
+    : null;
+  const restoreSnapshot = pendingScrollRestoreRef.current?.snapshot ?? incomingSavedScroll;
+
+  const virtualized = items.length > VIRTUALIZE_MIN_ITEMS && !findExpanded && !a11yExpanded;
+  const virtualizedRef = React.useRef(virtualized);
+  virtualizedRef.current = virtualized;
+
+  const effectiveRange = React.useMemo<VirtualRange>(() => {
+    if (items.length === 0 || layout.firstRenderable === -1) return { start: 0, end: -1 };
+    if (!virtualized) return { start: 0, end: items.length - 1 };
+    if (pendingRevealIndex >= 0) {
+      return computeVirtualRange({
+        layout,
+        viewportHeight: viewportMetrics.height,
+        mode: { kind: "index", index: pendingRevealIndex },
+      });
+    }
+    if (restoreSnapshot && !restoreSnapshot.following) {
+      const anchorIdx = restoreSnapshot.anchorKey ? keyToIndex.get(restoreSnapshot.anchorKey) : undefined;
+      if (anchorIdx !== undefined) {
+        return computeVirtualRange({
+          layout,
+          viewportHeight: viewportMetrics.height,
+          mode: { kind: "index", index: anchorIdx },
+        });
+      }
+      return computeVirtualRange({
+        layout,
+        viewportHeight: viewportMetrics.height,
+        mode: { kind: "scroll", scrollTop: restoreSnapshot.scrollTop },
+      });
+    }
+    if (restoreSnapshot?.following || nearBottomRef.current) {
+      return computeVirtualRange({
+        layout,
+        viewportHeight: viewportMetrics.height,
+        mode: { kind: "tail" },
+      });
+    }
+    if (shiftedRange) return shiftedRange;
+    if (windowRange && !bindingSwitched) {
+      const start = Math.max(layout.firstRenderable, Math.min(layout.lastRenderable, windowRange.start));
+      const end = Math.max(start, Math.min(layout.lastRenderable, windowRange.end));
+      return { start, end };
+    }
+    return computeVirtualRange({
+      layout,
+      viewportHeight: viewportMetrics.height,
+      mode: { kind: "tail" },
+    });
+  }, [
+    items.length,
+    layout,
+    virtualized,
+    pendingRevealIndex,
+    restoreSnapshot,
+    keyToIndex,
+    viewportMetrics.height,
+    windowRange,
+    bindingSwitched,
+    scrollBindingId,
+    shiftedRange,
+  ]);
+  windowRangeRef.current = effectiveRange;
+
+  const pinnedIndices = React.useMemo<ReadonlySet<number>>(() => {
+    if (!virtualized) return new Set<number>();
+    const pinned = new Set<number>();
+    if (pendingRevealIndex >= 0) pinned.add(pendingRevealIndex);
+    if (focusedItemKey) {
+      const idx = keyToIndex.get(focusedItemKey);
+      if (idx !== undefined) pinned.add(idx);
+    }
+    for (const key of stickyRowKeys) {
+      const idx = keyToIndex.get(key);
+      if (idx !== undefined) pinned.add(idx);
+    }
+    for (const key of detailsOpenKeys) {
+      const idx = keyToIndex.get(key);
+      if (idx !== undefined) pinned.add(idx);
+    }
+    for (const key of selectionLockedKeys) {
+      const idx = keyToIndex.get(key);
+      if (idx !== undefined) pinned.add(idx);
+    }
+    return pinned;
+  }, [virtualized, pendingRevealIndex, focusedItemKey, stickyRowKeys, detailsOpenKeys, selectionLockedKeys, keyToIndex]);
+
+  const segments = React.useMemo(
+    () => buildMountedSegments(layout, effectiveRange, pinnedIndices, !virtualized),
+    [layout, effectiveRange, pinnedIndices, virtualized],
+  );
+
+  const syncWindowForScroll = React.useCallback((log: HTMLElement, following: boolean) => {
+    if (!virtualizedRef.current) return;
+    const currentLayout = layoutRef.current;
+    if (currentLayout.count === 0 || currentLayout.firstRenderable === -1) return;
+    const vh = log.clientHeight > 0 ? log.clientHeight : viewportMetricsRef.current.height;
+    const headerOffset = measureHeaderOffset(log.firstElementChild, viewportMetricsRef.current.gap);
+    const localScrollTop = Math.max(0, log.scrollTop - headerOffset);
+    const nextRange = computeVirtualRange({
+      layout: currentLayout,
+      viewportHeight: vh,
+      mode: following ? { kind: "tail" } : { kind: "scroll", scrollTop: localScrollTop },
+      prevRange: following ? null : windowRangeRef.current,
+    });
+    if (!virtualRangesEqual(windowRangeRef.current, nextRange)) {
+      windowRangeRef.current = nextRange;
+      setWindowRange(nextRange);
+    }
+  }, []);
+
+  const exitFindExpanded = React.useCallback((log: HTMLElement | null) => {
+    if (!findExpandedRef.current || selectionLockedRef.current.size > 0) return;
+    const anchor = readCurrentVisualAnchor(log);
+    if (anchor) lastAnchorRef.current = anchor;
+    const currentLayout = layoutRef.current;
+    if (log && currentLayout.count > 0 && currentLayout.firstRenderable !== -1) {
+      const vh = log.clientHeight > 0 ? log.clientHeight : viewportMetricsRef.current.height;
+      const anchorIdx = anchor ? itemKeysRef.current.indexOf(anchor.key) : -1;
+      const headerOffset = measureHeaderOffset(log.firstElementChild, viewportMetricsRef.current.gap);
+      const localScrollTop = Math.max(0, log.scrollTop - headerOffset);
+      const nextRange = computeVirtualRange({
+        layout: currentLayout,
+        viewportHeight: vh,
+        mode: nearBottomRef.current
+          ? { kind: "tail" }
+          : anchorIdx >= 0
+            ? { kind: "index", index: anchorIdx }
+            : { kind: "scroll", scrollTop: localScrollTop },
+      });
+      windowRangeRef.current = nextRange;
+      setWindowRange(nextRange);
+    }
+    setFindExpanded(false);
+  }, []);
+
+  const expandForA11yReading = React.useCallback(() => {
+    const log = logRef.current;
+    if (log) {
+      pendingScrollRestoreRef.current = null;
+      lastAnchorRef.current = readCurrentVisualAnchor(log);
+    }
+    setA11yExpanded(true);
+  }, []);
+
+  const handleRowStickyChange = React.useCallback((rowKey: string, sticky: boolean) => {
+    setStickyRowKeys((current) => {
+      if (current.has(rowKey) === sticky) return current;
+      const next = new Set(current);
+      if (sticky) next.add(rowKey);
+      else next.delete(rowKey);
+      return next;
+    });
+  }, []);
+
+  const rowRefCallbacksRef = React.useRef<Map<string, (el: HTMLElement | null) => void>>(new Map());
+  const registerVirtualRow = React.useCallback((rowKey: string, el: HTMLElement | null) => {
+    const prev = rowElementsRef.current.get(rowKey);
+    if (prev === el) return;
+    if (prev) {
+      rowResizeObserverRef.current?.unobserve(prev);
+      rowElementsRef.current.delete(rowKey);
+    }
+    if (el) {
+      rowElementsRef.current.set(rowKey, el);
+      elementKeyRef.current.set(el, rowKey);
+      rowResizeObserverRef.current?.observe(el);
+    } else {
+      rowRefCallbacksRef.current.delete(rowKey);
+    }
+  }, []);
+  const getRowRef = React.useCallback((rowKey: string) => {
+    let cb = rowRefCallbacksRef.current.get(rowKey);
+    if (!cb) {
+      cb = (el: HTMLElement | null) => registerVirtualRow(rowKey, el);
+      rowRefCallbacksRef.current.set(rowKey, cb);
+    }
+    return cb;
+  }, [registerVirtualRow]);
+
   // 바닥을 따라가는 동안은 브라우저 scroll anchoring 을 끈다 — 보이던 줄(방금 보낸 말 등)이 재정렬로 목록 위쪽으로 옮겨 가면
   // anchoring 이 그 줄을 따라 scrollTop 을 끌어올리고, 그 scroll 사건을 사람이 위로 올린 것으로 읽어 따라가기가 풀린다.
   // 위로 올려 읽는 중에는 anchoring 이 읽던 자리를 지키므로 켜 둔다.
@@ -199,9 +540,14 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
     if (maxScroll === 0 && log.scrollTop === 0) return;
     const captured = captureElementScrollSnapshot(log, 60);
-    getServerScrollMemory(server).save(key, followingOverride === undefined ? captured : { ...captured, following: followingOverride });
+    const effectiveFollowing = followingOverride === undefined ? captured.following : followingOverride;
+    const anchor = effectiveFollowing ? null : (readCurrentVisualAnchor(log) ?? lastAnchorRef.current);
+    getServerScrollMemory(server).save(key, {
+      ...captured,
+      following: effectiveFollowing,
+      ...(anchor ? { anchorKey: anchor.key, anchorOffset: anchor.offsetTop } : {}),
+    });
   }, []);
-  const programmaticTop = React.useRef<number | null>(null);
   const tryApplyPendingScrollRestore = React.useCallback((log: HTMLElement, loading: boolean, entryCount: number, currentGrowth: string): boolean => {
     const pending = pendingScrollRestoreRef.current;
     if (!pending) return false;
@@ -218,6 +564,20 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     if (pending.snapshot.following) {
       log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight);
       programmaticTop.current = log.scrollTop;
+      if (!loading) pendingScrollRestoreRef.current = null;
+      return true;
+    }
+    const anchorKey = pending.snapshot.anchorKey;
+    const anchorEl = anchorKey ? rowElementsRef.current.get(anchorKey) : undefined;
+    const logRect = log.getBoundingClientRect();
+    const anchorRect = anchorEl?.isConnected ? anchorEl.getBoundingClientRect() : null;
+    if (anchorKey && anchorRect && anchorRect.height > 0 && logRect.height > 0) {
+      const targetOffset = pending.snapshot.anchorOffset ?? 0;
+      const desiredTop = log.scrollTop + (anchorRect.top - logRect.top) - targetOffset;
+      const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+      log.scrollTop = Math.min(maxScroll, Math.max(0, desiredTop));
+      programmaticTop.current = log.scrollTop;
+      lastAnchorRef.current = { key: anchorKey, offsetTop: targetOffset };
       if (!loading) pendingScrollRestoreRef.current = null;
       return true;
     }
@@ -254,13 +614,24 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     };
     const find = (event: KeyboardEvent) => {
       endAutoScroll();
-      // 브라우저 찾기는 페이지 밖에서 움직인다 — 찾기를 열거나 다음 결과로 가면 먼저 읽기로 전환한다.
+      // 브라우저 찾기 종료(Escape) 시 선택 영역이 없으면 현재 읽고 있는 위치 중심으로 가상화 창에 복귀한다.
+      if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        exitFindExpanded(logRef.current);
+        return;
+      }
+      // 브라우저 찾기는 페이지 밖에서 움직인다 — 찾기를 열거나 다음 결과로 가면 먼저 읽기로 전환하고 전체 행을 마운트해 화면 밖 텍스트도 찾게 한다.
       if (!((event.metaKey || event.ctrlKey) && ["f", "g"].includes(event.key.toLowerCase())) && event.key !== "F3") return;
       const log = logRef.current;
       if (log && !log.closest("[inert]") && log.clientHeight > 0) {
         pendingScrollRestoreRef.current = null;
         setFollowing(log, false);
+        lastAnchorRef.current = readCurrentVisualAnchor(log);
         saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
+        if (itemsRef.current.length > VIRTUALIZE_MIN_ITEMS && !findExpandedRef.current) {
+          flushSync(() => {
+            setFindExpanded(true);
+          });
+        }
       }
     };
     // 기록 밖에서 놓거나 창을 떠나도 드래그가 남지 않게 한다. 기본 단축키·포인터 동작은 가로채지 않는다.
@@ -280,13 +651,60 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       scrollPointers.current.clear();
       endAutoScroll();
     };
-  }, [markUserScroll, saveScrollSnapshot, setFollowing]);
+  }, [exitFindExpanded, markUserScroll, saveScrollSnapshot, setFollowing]);
   const last = entries[entries.length - 1];
   const first = entries[0]?.id;
   const growth = `${entries.length}:${first ?? ""}:${last?.id ?? ""}:${snapshot.decision?.id ?? ""}:${snapshot.holds.map((hold) => hold.id).join(",")}`;
   const growthRef = React.useRef(growth);
   growthRef.current = growth;
   const placed = React.useRef<{ readonly first: string | undefined; readonly height: number } | null>(null);
+
+  // 대화 전환 시 React 상태(찾기·접근성 확장·포커스·펼침·창)를 정리한다.
+  React.useEffect(() => {
+    setFindExpanded(false);
+    setA11yExpanded(false);
+    setFocusedItemKey(null);
+    setStickyRowKeys(EMPTY_STRING_SET);
+    setDetailsOpenKeys(EMPTY_STRING_SET);
+    setSelectionLockedKeys(EMPTY_STRING_SET);
+    setWindowRange(null);
+  }, [scrollBindingId]);
+
+  // 드래그 선택·찾기 선택이 걸린 행은 언마운트하지 않도록 선택 변화를 구독한다.
+  React.useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onSelectionChange = () => {
+      const next = readSelectionRowKeys(logRef.current, itemKeysRef.current);
+      if (stringSetsEqual(selectionLockedRef.current, next)) return;
+      selectionLockedRef.current = next;
+      setSelectionLockedKeys(next);
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, []);
+
+  // 네이티브 `<details>` 펼침 상태를 추적해 화면 밖으로 스크롤해도 접히지 않게 보존한다.
+  React.useEffect(() => {
+    const log = logRef.current;
+    if (!log) return;
+    const onToggle = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLDetailsElement)) return;
+      const row = target.closest<HTMLElement>("[data-virtual-key]");
+      const rowKey = row?.dataset.virtualKey;
+      if (!row || !rowKey) return;
+      const hasOpen = row.querySelector("details[open]") !== null;
+      setDetailsOpenKeys((current) => {
+        if (current.has(rowKey) === hasOpen) return current;
+        const next = new Set(current);
+        if (hasOpen) next.add(rowKey);
+        else next.delete(rowKey);
+        return next;
+      });
+    };
+    log.addEventListener("toggle", onToggle, true);
+    return () => log.removeEventListener("toggle", onToggle, true);
+  }, []);
 
   // 서버 전환 복귀 시 저장된 스크롤 위치(`core:scroll-memory`)를 첫 페인트 전에 복원한다.
   React.useLayoutEffect(() => {
@@ -310,13 +728,65 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     tryApplyPendingScrollRestore(log, snapshot.loading, entries.length, growth);
   }, [activeServer, scrollKey, scrollBindingId, snapshot.loading, entries.length, growth, setFollowing, tryApplyPendingScrollRestore]);
 
-  // 이전 쪽이 앞에 붙는 경우에만 커밋에서 높이를 읽어 보던 줄을 지킨다. 글자 조각은 이 경로를 돌리지 않는다.
+  // 이전 쪽이 앞에 붙는 경우·가상 창 이동·동적 높이 보정에서 커밋 직후 보던 줄을 지킨다.
   React.useLayoutEffect(() => {
     const log = logRef.current;
     if (!log) return;
+
+    // 창 범위가 prepend/reveal 등으로 파생 계산된 경우 상태에도 동기화해 다음 렌더에서 되돌아가지 않게 한다.
+    if (virtualized && !virtualRangesEqual(windowRange, effectiveRange)) {
+      setWindowRange(effectiveRange);
+    }
+
+    const prevFirstKey = prevFirstItemKeyRef.current;
+    prevFirstItemKeyRef.current = currentFirstItemKey;
+    const isPrepend =
+      prevFirstKey !== undefined &&
+      prevFirstKey !== currentFirstItemKey &&
+      keyToIndex.has(prevFirstKey);
+
     const before = placed.current;
     let height = before?.height ?? 0;
-    if (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
+
+    // 마운트된 행의 실측 높이를 커밋 직후 반영한다(실제 레이아웃이 있는 환경에서만 0이 아닌 높이 기록).
+    if (!log.closest("[inert]") && log.clientHeight > 0) {
+      let measuredChanged = false;
+      for (const [key, el] of rowElementsRef.current) {
+        if (!el.isConnected) continue;
+        const h = el.getBoundingClientRect().height;
+        if (h > 0) {
+          const prevH = measuredHeightsRef.current.get(key);
+          if (prevH === undefined || Math.abs(prevH - h) >= 0.5) {
+            measuredHeightsRef.current.set(key, h);
+            measuredChanged = true;
+          }
+        }
+      }
+      if (measuredChanged && virtualized) {
+        setLayoutVersion((v) => v + 1);
+      }
+    }
+
+    if (pendingScrollRestoreRef.current === null && pendingRevealIndex < 0 && !log.closest("[inert]") && log.clientHeight > 0) {
+      if (nearBottomRef.current) {
+        height = log.scrollHeight;
+        if (height - log.clientHeight - log.scrollTop > 1) {
+          log.scrollTop = Math.max(0, height - log.clientHeight);
+          programmaticTop.current = log.scrollTop;
+        }
+      } else {
+        const compensatedByAnchor = compensateAnchorScroll(log, lastAnchorRef.current, rowElementsRef.current, programmaticTop);
+        if (isPrepend || (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first))) {
+          height = log.scrollHeight;
+          if (!compensatedByAnchor) {
+            log.scrollTop += height - (before?.height ?? 0);
+            programmaticTop.current = log.scrollTop;
+          }
+        }
+        const nextAnchor = readCurrentVisualAnchor(log);
+        if (nextAnchor) lastAnchorRef.current = nextAnchor;
+      }
+    } else if (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
       height = log.scrollHeight;
       if (!nearBottomRef.current) {
         log.scrollTop += height - before.height;
@@ -324,25 +794,89 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     }
     placed.current = { first, height };
-  }, [first]); // eslint-disable-line react-hooks/exhaustive-deps -- 첫 좌표 변화만 이전 쪽의 삽입일 수 있다.
+  }, [first, currentFirstItemKey, effectiveRange, findExpanded, a11yExpanded, keyToIndex, virtualized, windowRange, growth]); // eslint-disable-line react-hooks/exhaustive-deps -- entries 는 growth/first 와 함께 바뀐다.
 
-  // 초기 배치·흐르는 말·늦은 마크다운·결정 카드 모두 레이아웃 완료 뒤 한 통지에서 따라간다.
+  // 초기 배치·흐르는 말·늦은 마크다운·결정 카드·개별 행 동적 크기 변화를 관찰한다.
   React.useEffect(() => {
     const log = logRef.current;
     const column = log?.firstElementChild;
     if (!log || !column || typeof ResizeObserver === "undefined") return;
     setFollowing(log, nearBottomRef.current);
+
+    const updateViewportMetrics = () => {
+      if (log.closest("[inert]") || log.clientHeight === 0) return;
+      const nextH = Math.round(log.clientHeight);
+      const nextW = Math.round(log.clientWidth);
+      const nextGap = readColumnGap(column);
+      const prev = viewportMetricsRef.current;
+      const widthChanged = nextW > 0 && Math.abs(nextW - prev.width) >= 2;
+      const heightChanged = nextH > 0 && Math.abs(nextH - prev.height) >= 2;
+      const gapChanged = Math.abs(nextGap - prev.gap) >= 0.5;
+      if (widthChanged) {
+        // 폭이 바뀌면 줄바꿈이 달라지므로 비마운트 행의 캐시 높이를 비운다.
+        const mountedKeys = new Set(rowElementsRef.current.keys());
+        for (const cachedKey of Array.from(measuredHeightsRef.current.keys())) {
+          if (!mountedKeys.has(cachedKey)) measuredHeightsRef.current.delete(cachedKey);
+        }
+      }
+      if (widthChanged || heightChanged || gapChanged) {
+        setViewportMetrics({
+          height: nextH > 0 ? nextH : prev.height,
+          width: nextW > 0 ? nextW : prev.width,
+          gap: nextGap,
+        });
+      }
+    };
+
+    updateViewportMetrics();
+
+    const rowObserver = new ResizeObserver((observerEntries) => {
+      if (log.closest("[inert]") || log.clientHeight === 0) return;
+      let changed = false;
+      for (const entry of observerEntries) {
+        const key = elementKeyRef.current.get(entry.target);
+        if (!key) continue;
+        const h = entry.target.getBoundingClientRect().height;
+        if (h <= 0) continue;
+        const prevH = measuredHeightsRef.current.get(key);
+        if (prevH === undefined || Math.abs(prevH - h) >= 0.5) {
+          measuredHeightsRef.current.set(key, h);
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      if (pendingScrollRestoreRef.current === null && pendingRevealIndexRef.current < 0) {
+        if (nearBottomRef.current) {
+          const height = log.scrollHeight;
+          placed.current = { first: placed.current?.first, height };
+          log.scrollTop = height;
+          programmaticTop.current = log.scrollTop;
+        } else {
+          compensateAnchorScroll(log, lastAnchorRef.current, rowElementsRef.current, programmaticTop);
+        }
+      }
+      if (virtualizedRef.current) {
+        setLayoutVersion((v) => v + 1);
+      }
+    });
+    rowResizeObserverRef.current = rowObserver;
+    for (const el of rowElementsRef.current.values()) rowObserver.observe(el);
+
     const observer = new ResizeObserver(() => {
       // 산 채로 숨긴 대화의 배치는 읽기 위치나 따라가기 의도를 바꾸지 않는다.
       if (log.closest("[inert]") || log.clientHeight === 0) return;
+      updateViewportMetrics();
       const height = log.scrollHeight;
       placed.current = { first: placed.current?.first, height };
       if (tryApplyPendingScrollRestore(log, snapshotLoadingRef.current, entriesLengthRef.current, growthRef.current)) {
         return;
       }
+      if (pendingRevealIndexRef.current >= 0) return;
       if (nearBottomRef.current) {
         log.scrollTop = height;
         programmaticTop.current = log.scrollTop;
+      } else {
+        compensateAnchorScroll(log, lastAnchorRef.current, rowElementsRef.current, programmaticTop);
       }
     });
     observer.observe(column);
@@ -360,11 +894,15 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       programmaticTop.current = log.scrollTop;
     });
     drawn?.observe(column, { subtree: true, attributes: true, attributeFilter: ["data-openui-state"], attributeOldValue: true });
-    return () => { observer.disconnect(); drawn?.disconnect(); };
+    return () => {
+      observer.disconnect();
+      rowObserver.disconnect();
+      if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
+      drawn?.disconnect();
+    };
   }, [setFollowing, tryApplyPendingScrollRestore]);
 
   // 드러내기 — 그 줄이 아직 없으면(쪽을 읽는 중) 줄이 올 때 다시 찾는다. 찾은 요청만 끝낸다.
-  const revealed = React.useRef<number | null>(null);
   React.useEffect(() => {
     if (!reveal || revealed.current === reveal.nonce) return;
     const nodes = Array.from(logRef.current?.querySelectorAll<HTMLElement>("[data-entry-id], [data-entry-ids]") ?? []);
@@ -383,9 +921,22 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       // 대화 열(독·입력창 포함)을 통째로 위로 밀어 아래를 비운다.
       const box = log.getBoundingClientRect();
       const row = target.getBoundingClientRect();
-      const top = log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
-      log.scrollTop = Math.max(0, Math.min(top, log.scrollHeight - log.clientHeight));
+      let top: number;
+      if (row.height > 0 || box.height > 0) {
+        top = log.scrollTop + row.top - box.top - log.clientTop + row.height / 2 - log.clientHeight / 2;
+      } else {
+        const idx = findItemIndexForEntryId(itemsRef.current, reveal.entryId);
+        const curLayout = layoutRef.current;
+        const headerOffset = measureHeaderOffset(log.firstElementChild, viewportMetricsRef.current.gap);
+        const itemCenter = idx >= 0 ? headerOffset + curLayout.offsets[idx]! + curLayout.heights[idx]! / 2 : 0;
+        top = itemCenter - log.clientHeight / 2;
+      }
+      log.scrollTop = Math.max(0, Math.min(top, Math.max(0, log.scrollHeight - log.clientHeight)));
       programmaticTop.current = log.scrollTop;
+      const revealedRange = windowRangeRef.current;
+      if (revealedRange) setWindowRange(revealedRange);
+      const anchor = readCurrentVisualAnchor(log);
+      if (anchor) lastAnchorRef.current = anchor;
       saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
     }
     target.classList.remove("is-revealed");
@@ -396,26 +947,78 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     // 재실행은 이미 기록한 nonce 에서 돌아와 소비가 영영 빠진다.
     reveal.applied?.();
     return () => window.clearTimeout(timer);
-  }, [reveal, growth, saveScrollSnapshot, setFollowing]);
+  }, [reveal, growth, effectiveRange.start, effectiveRange.end, saveScrollSnapshot, setFollowing]);
 
-  // 그룹 루트는 진행 칩과 말풍선 머리 보고로 접고, 사령관 1:1 대화(`boardActionFlow`)는 연속 보드 행위·자문·질문을 인라인 디스패치 플로우로 묶는다.
-  const items = React.useMemo<readonly (TimelineItem | DispatchTimelineItem)[]>(() => {
-    if (boardActionFlow) return buildDispatchTimeline(entries, language ?? "en", snapshot.working.length > 0);
-    return fold ? foldTimeline(entries, snapshot.participants, snapshot.rootObjectiveId) : entries.map((entry): TimelineItem => ({ kind: "entry", entry }));
-  }, [boardActionFlow, entries, language, snapshot.working.length, fold, snapshot.participants, snapshot.rootObjectiveId]);
-  // 칩·플로우 블록은 말풍선 묶음을 끊는 자리(null)다. 시각 줄은 그 자리의 첫 항목(anchor)으로 센다.
-  const flow = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : null), [items]);
-  const anchors = React.useMemo(() => items.map((item) => item.kind === "entry" ? item.entry : item.anchor), [items]);
-  // 발화자마다 가장 최근 말풍선 묶음의 꼬리 — 그 표식만 발화자의 지금 상태를 보인다(지난 묶음은 쉼).
-  const liveTails = React.useMemo(() => latestBubbleTails(flow), [flow]);
-  // 가운데 시각 줄은 대화가 쉬었다 다시 이어지는 자리에 선다. 묶음의 표식은 마지막 말풍선 옆에 선다(이름은 첫 말풍선 위) —
-  // 시각 줄은 같은 발화자의 말도 두 묶음으로 가른다.
-  const breaks = React.useMemo(() => timeBreaks(anchors), [anchors]);
-  const runTails = React.useMemo(() => bubbleRunTails(flow, breaks), [flow, breaks]);
   // 상대가 하나뿐이면(사령관 채팅, 구성원 없는 지휘관) 말풍선 옆 아바타를 두지 않는다. 구성원이 명부에 서면 다시 붙는다.
   // 사령관 채팅은 전언 상대가 명부에 서도 말풍선의 화자는 하나라 대화가 직접 끈다.
   const showMark = speakerMarks ?? showsSpeakerMarks(snapshot.participants);
   const now = Date.now();
+
+  // 키보드 Tab/Shift+Tab 이 비마운트 경계를 넘으려 할 때 한 번에 전체 읽기 모드로 전환해
+  // 브라우저 기본 탭 순서를 누락 없이 그대로 이어 간다.
+  const handleChatKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!virtualizedRef.current) return;
+    const log = logRef.current;
+    const column = log?.firstElementChild;
+    if (!log || !column || log.closest("[inert]")) return;
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!active) return;
+
+    const currentItems = itemsRef.current;
+    if (currentItems.length === 0) return;
+
+    const mountedRows = Array.from(column.querySelectorAll<HTMLElement>("[data-virtual-row]"))
+      .map((el) => ({ el, index: Number.parseInt(el.dataset.virtualIndex ?? "-1", 10) }))
+      .filter((row) => row.index >= 0);
+    if (mountedRows.length === 0) return;
+
+    const expandForKeyboardTraversal = () => {
+      markUserScroll();
+      setFollowing(log, false);
+      lastAnchorRef.current = readCurrentVisualAnchor(log);
+      flushSync(() => {
+        setA11yExpanded(true);
+      });
+    };
+
+    const activeRowEl = active.closest<HTMLElement>("[data-virtual-row]");
+    if (activeRowEl && log.contains(activeRowEl)) {
+      const pos = mountedRows.findIndex((row) => row.el === activeRowEl);
+      if (pos === -1) return;
+      const curRow = mountedRows[pos]!;
+      const rowFocusables = queryFocusableElements(curRow.el);
+      if (rowFocusables.length === 0) return;
+
+      if (event.shiftKey && active === rowFocusables[0]) {
+        const prevMountedIndex = pos > 0 ? mountedRows[pos - 1]!.index : -1;
+        if (curRow.index - 1 > prevMountedIndex) expandForKeyboardTraversal();
+        return;
+      }
+      if (!event.shiftKey && active === rowFocusables[rowFocusables.length - 1]) {
+        const nextMountedIndex = pos < mountedRows.length - 1 ? mountedRows[pos + 1]!.index : currentItems.length;
+        if (curRow.index + 1 < nextMountedIndex) expandForKeyboardTraversal();
+      }
+      return;
+    }
+
+    // 「이전 기록」 단추에서 Tab 으로 내려갈 때 앞쪽 비마운트 구간이 있으면 전체를 펼쳐 브라우저 기본 순서를 지킨다.
+    if (!event.shiftKey && active.classList.contains("group-chat-older") && log.contains(active)) {
+      if (mountedRows[0]!.index > 0) expandForKeyboardTraversal();
+      return;
+    }
+
+    // 입력 독의 첫 포커스 요소에서 Shift+Tab 으로 올라올 때 뒤쪽 비마운트 구간이 있으면 전체를 펼쳐 마지막 요소부터 이어진다.
+    if (event.shiftKey && dockRef.current?.contains(active)) {
+      const dockFocusables = queryFocusableElements(dockRef.current);
+      if (dockFocusables[0] !== active) return;
+      const lastMounted = mountedRows[mountedRows.length - 1]!;
+      const cardsAfterLast = Array.from(column.children).slice(Array.from(column.children).indexOf(lastMounted.el) + 1)
+        .filter((el) => !el.hasAttribute("data-virtual-spacer") && !el.hasAttribute("data-virtual-a11y-expand"));
+      if (cardsAfterLast.some((el) => queryFocusableElements(el).length > 0)) return;
+      if (lastMounted.index < currentItems.length - 1) expandForKeyboardTraversal();
+    }
+  }, [markUserScroll, setFollowing]);
 
   const unavailableNames = snapshot.unavailableObjectiveIds
     .map((id) => findSpeaker(snapshot, id)?.name)
@@ -427,8 +1030,112 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const inlineWorking = Boolean(renderComposerWithWorking || ((composerTopEntries || composerTopEnd) && renderedComposer));
   const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} commodoreActivity={commodoreActivity} />;
 
+  const renderItemAt = (index: number): React.ReactNode => {
+    const item = items[index]!;
+    const rowKey = itemKeys[index]!;
+    const anchor = anchors[index]!;
+    const time = breaks.has(anchor.id) && anchor.at !== null ? <div className="group-chat-time">{breakLabel(anchor.at, now, language)}</div> : null;
+    let body: React.ReactNode;
+    if (item.kind === "notes") {
+      body = <TurnNotes item={item} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} rowKey={rowKey} onStickyStateChange={handleRowStickyChange} />;
+    } else if (item.kind === "dispatch-group") {
+      const prev = items[index - 1];
+      const sameSpeakerPrev =
+        !breaks.has(anchor.id) &&
+        prev?.kind === "entry" &&
+        prev.entry.kind === "message" &&
+        speakerKey(prev.entry.speaker) === speakerKey(item.group.hub);
+      body = (
+        <>
+          {sameSpeakerPrev ? null : (
+            <DispatchTurnHead
+              speaker={item.group.hub}
+              participants={snapshot.participants}
+              language={language}
+              onOpenLedger={onOpenLedger}
+              onOpenNameplate={onOpenNameplate}
+              nameplateLabel={nameplateLabel}
+            />
+          )}
+          <DispatchFlowBlock
+            group={item.group}
+            language={language}
+            onOpenRecord={onOpenCommodoreRecord}
+            openLabel={boardActionLabel}
+            revealedEntryId={reveal?.entryId ?? null}
+            revealedNonce={reveal?.nonce ?? null}
+            rowKey={rowKey}
+            onStickyStateChange={handleRowStickyChange}
+          />
+        </>
+      );
+    } else if (item.kind === "exchange") {
+      body = (
+        <DispatchExchangeCard
+          exchange={item.exchange}
+          language={language}
+          onOpenRelay={relay.open}
+          onOpenRecord={onOpenCommodoreRecord}
+          openLabel={boardActionLabel}
+          revealedEntryId={reveal?.entryId ?? null}
+          revealedNonce={reveal?.nonce ?? null}
+          rowKey={rowKey}
+          onStickyStateChange={handleRowStickyChange}
+        />
+      );
+    } else if (item.kind === "alert-note") {
+      body = <DispatchAlertNote entry={item.entry} language={language} />;
+    } else {
+      const prevItem = items[index - 1];
+      const continuedAfterDispatch =
+        !breaks.has(item.entry.id) &&
+        prevItem?.kind === "dispatch-group" &&
+        item.entry.kind === "message" &&
+        speakerKey(item.entry.speaker) === speakerKey(prevItem.group.hub);
+      body = (
+        <TimelineEntry
+          entry={item.entry}
+          previous={flow[index - 1] ?? undefined}
+          breakBefore={breaks.has(item.entry.id)}
+          continuedAfterDispatch={continuedAfterDispatch}
+          tail={runTails.has(item.entry.id)}
+          live={liveTails.has(item.entry.id)}
+          participants={snapshot.participants}
+          language={language}
+          onOpenLedger={onOpenLedger}
+          onOpenNameplate={onOpenNameplate}
+          nameplateLabel={nameplateLabel}
+          onOpenCommodoreRecord={onOpenCommodoreRecord}
+          boardActionLabel={boardActionLabel}
+          capped={fold}
+          deferLayout={!virtualized && (fold || findExpanded || a11yExpanded) && items.length >= DEFER_LAYOUT_MIN_ITEMS && index < items.length - EAGER_TAIL_ITEMS}
+          report={"report" in item ? item.report : undefined}
+          showMark={showMark}
+          onOpenRelay={relay.open}
+          onOpenUISend={onOpenUISend}
+          onOpenUIDraft={onOpenUIDraft}
+          rowKey={rowKey}
+          onStickyStateChange={handleRowStickyChange}
+        />
+      );
+    }
+    return (
+      <div
+        key={rowKey}
+        className="group-chat-virtual-row"
+        data-virtual-row=""
+        data-virtual-key={rowKey}
+        data-virtual-index={index}
+        ref={getRowRef(rowKey)}
+      >
+        {time}
+        {body}
+      </div>
+    );
+  };
+
   return (
-    <div ref={chatRef} className="group-chat" style={accent} onClick={onCodeCopyClick}>
+    <div ref={chatRef} className="group-chat" style={accent} onClick={onCodeCopyClick} onKeyDown={handleChatKeyDown}>
       <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
       <div
         ref={logRef}
@@ -447,12 +1154,29 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             setFollowing(event.currentTarget, false);
           }
         }}
-        // Tab·프로그램 포커스 이동이 일으키는 scroll 도 사람의 읽기 위치를 지킨다.
-        onFocusCapture={markUserScroll}
+        // Tab·프로그램 포커스 이동이 일으키는 scroll 도 사람의 읽기 위치를 지키고, 포커스가 든 행은 화면 밖으로 나가도 언마운트하지 않는다.
+        onFocusCapture={(event) => {
+          markUserScroll();
+          const target = event.target instanceof Element ? event.target : null;
+          const rowKey = target?.closest("[data-virtual-key]")?.getAttribute("data-virtual-key") ?? null;
+          setFocusedItemKey((current) => (current === rowKey ? current : rowKey));
+        }}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+          const rowKey = next && logRef.current?.contains(next)
+            ? (next.closest("[data-virtual-key]")?.getAttribute("data-virtual-key") ?? null)
+            : null;
+          setFocusedItemKey((current) => (current === rowKey ? current : rowKey));
+        }}
         onKeyDown={(event) => { if (SCROLL_KEYS.has(event.key)) markUserScroll(); }}
         onScroll={(event) => {
           const log = event.currentTarget;
-          if (log.closest("[inert]") || log.clientHeight === 0 || autoScrolling.current) return;
+          if (log.closest("[inert]") || log.clientHeight === 0) return;
+          if (autoScrolling.current) {
+            lastAnchorRef.current = readCurrentVisualAnchor(log);
+            syncWindowForScroll(log, false);
+            return;
+          }
           const now = performance.now();
           const gesture = scrollPointers.current.size > 0 || now - userScrollAt.current < USER_SCROLL_MS;
           // 우리가 바닥으로 옮긴 scroll 사건은 읽기 의도가 아니다. 포인터 해제가 누락돼도 이 기존 방어는 유지한다.
@@ -474,8 +1198,13 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           // 위로 읽는 중이거나 사람 입력 뒤에는 지금 높이로만 잰다 — 위쪽 성장에 anchoring 된 좌표를 cached 높이와
           // 견줘 바닥으로 오인하지 않는다. 높이는 RO·scroll 때만 읽고 글자 조각의 렌더에서는 읽지 않는다.
           const nextFollowing = height - log.scrollTop - log.clientHeight < 60;
+          lastAnchorRef.current = nextFollowing ? null : readCurrentVisualAnchor(log);
           setFollowing(log, nextFollowing);
+          if (nextFollowing && gesture) {
+            exitFindExpanded(log);
+          }
           saveScrollSnapshot(activeServer, scrollKey, log, nextFollowing);
+          syncWindowForScroll(log, nextFollowing);
         }}
       >
         <div className="group-chat-column">
@@ -490,103 +1219,30 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           ) : null}
           {entries.length === 0 ? (
             <p className="group-chat-empty">{snapshot.loading ? t("group.loading") : empty ?? t("group.empty")}</p>
-          ) : items.map((item, index) => {
-            const anchor = anchors[index]!;
-            const time = breaks.has(anchor.id) && anchor.at !== null ? <div className="group-chat-time">{breakLabel(anchor.at, now, language)}</div> : null;
-            if (item.kind === "notes") {
-              return (
-                <React.Fragment key={item.id}>
-                  {time}
-                  <TurnNotes item={item} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} />
-                </React.Fragment>
-              );
-            }
-            if (item.kind === "dispatch-group") {
-              const prev = items[index - 1];
-              const sameSpeakerPrev =
-                !breaks.has(anchor.id) &&
-                prev?.kind === "entry" &&
-                prev.entry.kind === "message" &&
-                speakerKey(prev.entry.speaker) === speakerKey(item.group.hub);
-              const scopedKey = `${item.group.hub.commodoreId ?? ""}:${item.id}`;
-              return (
-                <React.Fragment key={scopedKey}>
-                  {time}
-                  {sameSpeakerPrev ? null : (
-                    <DispatchTurnHead
-                      speaker={item.group.hub}
-                      participants={snapshot.participants}
-                      language={language}
-                      onOpenLedger={onOpenLedger}
-                      onOpenNameplate={onOpenNameplate}
-                      nameplateLabel={nameplateLabel}
-                    />
-                  )}
-                  <DispatchFlowBlock
-                    group={item.group}
-                    language={language}
-                    onOpenRecord={onOpenCommodoreRecord}
-                    openLabel={boardActionLabel}
-                    revealedEntryId={reveal?.entryId ?? null}
-                    revealedNonce={reveal?.nonce ?? null}
-                  />
-                </React.Fragment>
-              );
-            }
-            if (item.kind === "exchange") {
-              return (
-                <React.Fragment key={item.id}>
-                  {time}
-                  <DispatchExchangeCard
-                    exchange={item.exchange}
-                    language={language}
-                    onOpenRelay={relay.open}
-                    onOpenRecord={onOpenCommodoreRecord}
-                    openLabel={boardActionLabel}
-                    revealedEntryId={reveal?.entryId ?? null}
-                    revealedNonce={reveal?.nonce ?? null}
-                  />
-                </React.Fragment>
-              );
-            }
-            if (item.kind === "alert-note") {
-              return (
-                <React.Fragment key={item.id}>
-                  {time}
-                  <DispatchAlertNote entry={item.entry} language={language} />
-                </React.Fragment>
-              );
-            }
-            const prevItem = items[index - 1];
-            const continuedAfterDispatch =
-              !breaks.has(item.entry.id) &&
-              prevItem?.kind === "dispatch-group" &&
-              item.entry.kind === "message" &&
-              speakerKey(item.entry.speaker) === speakerKey(prevItem.group.hub);
+          ) : segments.map((segment, segIdx) => {
+            if (segment.kind !== "spacer") return renderItemAt(segment.index);
+            const isLeading = segIdx === 0;
+            const isTrailing = segIdx === segments.length - 1;
+            const a11yRole = isLeading ? "earlier" : isTrailing ? "later" : null;
             return (
-              <React.Fragment key={item.entry.id}>
-                {time}
-                <TimelineEntry
-                  entry={item.entry}
-                  previous={flow[index - 1] ?? undefined}
-                  breakBefore={breaks.has(item.entry.id)}
-                  continuedAfterDispatch={continuedAfterDispatch}
-                  tail={runTails.has(item.entry.id)}
-                  live={liveTails.has(item.entry.id)}
-                  participants={snapshot.participants}
-                  language={language}
-                  onOpenLedger={onOpenLedger}
-                  onOpenNameplate={onOpenNameplate}
-                  nameplateLabel={nameplateLabel}
-                  onOpenCommodoreRecord={onOpenCommodoreRecord}
-                  boardActionLabel={boardActionLabel}
-                  capped={fold}
-                  deferLayout={fold && items.length >= DEFER_LAYOUT_MIN_ITEMS && index < items.length - EAGER_TAIL_ITEMS}
-                  report={"report" in item ? item.report : undefined}
-                  showMark={showMark}
-                  onOpenRelay={relay.open}
-                  onOpenUISend={onOpenUISend}
-                  onOpenUIDraft={onOpenUIDraft}
+              <React.Fragment key={segment.key}>
+                {a11yRole ? (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    className="agent-chat-sr-only"
+                    data-virtual-a11y-expand={a11yRole}
+                    onClick={expandForA11yReading}
+                  >
+                    {t(a11yRole === "earlier" ? "group.virtual.showEarlier" : "group.virtual.showLater", { count: segment.hiddenCount })}
+                  </button>
+                ) : null}
+                <div
+                  className="group-chat-virtual-spacer"
+                  data-virtual-spacer=""
+                  aria-hidden="true"
+                  role="presentation"
+                  style={{ height: `${segment.height}px` }}
                 />
               </React.Fragment>
             );
@@ -594,7 +1250,13 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           {cards}
         </div>
       </div>
-      <div ref={dockRef} className="group-chat-dock">
+      <div
+        ref={dockRef}
+        className="group-chat-dock"
+        onFocusCapture={() => {
+          exitFindExpanded(logRef.current);
+        }}
+      >
         {decision?.card}
         {decision?.line}
         {renderComposerWithWorking ? renderComposerWithWorking(workingLine) : <>
@@ -664,10 +1326,6 @@ function sameSpeaker(entry: AgentConversationEntry | undefined, next: Pick<Extra
   return (entry.recipient ? speakerKey(entry.recipient) : null) === (next.recipient ? speakerKey(next.recipient) : null);
 }
 
-/** 말풍선이 서는 말인가 — 문면이 없는 말은 흐르는 중일 때만 「쓰는 중」으로 선다(`MessageBubble` 과 같은 규칙). */
-const bubbleShown = (entry: Extract<GroupTimelineEntry, { kind: "message" }>): boolean =>
-  entry.streaming || entry.text.trim().length > 0 || !!entry.attachments?.length;
-
 /**
  * 사람이 아닌 발화자마다 가장 최근 말풍선 묶음의 꼬리 말 id. 묶음은 같은 발화자의 이어진 말이고 꼬리는 그 마지막으로 서는 말(표식이
  * 서는 자리)이다. 흐르는 중인 응답이 있으면 그 말이 꼬리다. 서는 말이 하나도 없는 묶음은 최신으로 치지 않는다.
@@ -698,16 +1356,6 @@ function bubbleRunTails(entries: readonly (AgentConversationEntry | null)[], bre
   if (tail) tails.add(tail);
   return tails;
 }
-
-type MessageEntry = Extract<GroupTimelineEntry, { kind: "message" }>;
-type DelegationEntry = Extract<GroupTimelineEntry, { kind: "delegation" }>;
-/**
- * 화면의 한 줄 — 원장 줄 하나, 또는 턴 접기의 진행 칩 하나. `report` 는 그 말풍선 머리로 옮긴 구성원 보고 줄이다.
- * 칩은 줄이 아니므로 앞뒤 말풍선의 이어짐(머리 생략)을 끊는다.
- */
-type TimelineItem =
-  | { readonly kind: "entry"; readonly entry: AgentConversationEntry; readonly report?: DelegationEntry }
-  | { readonly kind: "notes"; readonly id: string; readonly speaker: ConversationSpeaker; readonly notes: readonly MessageEntry[]; readonly writing: MessageEntry | null; readonly anchor: MessageEntry };
 
 /** 이 길이보다 짧은 진행 말은 턴 접기에서 칩으로 접힌다(시안 B 기준). 턴의 마지막 말은 길이와 무관하게 말풍선으로 선다. */
 const NOTE_MAX_CHARS = 200;
@@ -797,15 +1445,21 @@ function foldTimeline(entries: readonly AgentConversationEntry[], participants: 
  * 쉰다(접힌 말이 아직 없으면 이름 뒤에 「쓰는 중」). 개수는 화면 글자에 두지 않는다 — 접근성 이름과 툴팁만 진행 말 개수를 말한다.
  * 칩이 그 턴의 유일한 자취일 수 있으므로(아직 도는 턴) 펼친 칸에 그 발화자의 원장 링크를 둔다 — 머리의 원장 열기와 같은 길이다.
  */
-function TurnNotes({ item, participants, language, onOpenLedger }: {
+function TurnNotes({ item, participants, language, onOpenLedger, rowKey, onStickyStateChange }: {
   readonly item: Extract<TimelineItem, { kind: "notes" }>;
   readonly participants: GroupTimelineSnapshot["participants"];
   readonly language: ConsoleLocale | undefined;
   readonly onOpenLedger: GroupConversationProps["onOpenLedger"];
+  readonly rowKey?: string | undefined;
+  readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   const t = getGroupT(language);
   const ledgerOf = React.useContext(LedgerTargetContext);
   const [open, setOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!rowKey || !onStickyStateChange) return;
+    onStickyStateChange(rowKey, open);
+  }, [onStickyStateChange, open, rowKey]);
   const detailId = React.useId();
   const latest = item.writing ?? item.notes[item.notes.length - 1];
   const live = item.writing !== null;
@@ -973,7 +1627,7 @@ function DispatchTurnHead({
   );
 }
 
-const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenLedger, onOpenNameplate, nameplateLabel, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, onOpenRelay, onOpenUISend, onOpenUIDraft }: {
+const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenLedger, onOpenNameplate, nameplateLabel, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, onOpenRelay, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
   readonly entry: AgentConversationEntry;
   readonly previous: AgentConversationEntry | undefined;
   /** 이 말 앞에 가운데 시각 줄이 선다 — 같은 발화자의 이어진 말이어도 새 묶음의 머리다. */
@@ -998,9 +1652,11 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   readonly onOpenRelay?: RelayOpener;
   readonly onOpenUISend?: GroupConversationProps["onOpenUISend"];
   readonly onOpenUIDraft?: GroupConversationProps["onOpenUIDraft"];
+  readonly rowKey?: string | undefined;
+  readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   switch (entry.kind) {
-    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenLedger={onOpenLedger} onOpenNameplate={onOpenNameplate} nameplateLabel={nameplateLabel} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} />;
+    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenLedger={onOpenLedger} onOpenNameplate={onOpenNameplate} nameplateLabel={nameplateLabel} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} rowKey={rowKey} onStickyStateChange={onStickyStateChange} />;
     case "delegation": return <RelayLine entry={entry} language={language} onOpen={onOpenRelay} />;
     case "member-joined":
     case "member-left": return <MembershipLine entry={entry} language={language} />;
@@ -1011,7 +1667,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
     case "note": return <NoteLine entry={entry} language={language} />;
   }
 }, (before, after) => {
-  if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenLedger !== after.onOpenLedger || before.onOpenNameplate !== after.onOpenNameplate || before.nameplateLabel !== after.nameplateLabel || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft) return false;
+  if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenLedger !== after.onOpenLedger || before.onOpenNameplate !== after.onOpenNameplate || before.nameplateLabel !== after.nameplateLabel || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft || before.rowKey !== after.rowKey || before.onStickyStateChange !== after.onStickyStateChange) return false;
   if (before.breakBefore !== after.breakBefore || before.continuedAfterDispatch !== after.continuedAfterDispatch || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark) return false;
   // 결정 답 줄은 받는 이(지휘관)를 참여자에서 읽는다 — 명부가 늦게 와도 그 표식이 선다.
   if (after.entry.kind === "decision-answer") {
@@ -1055,7 +1711,7 @@ function showsSpeakerMarks(participants: readonly ConversationParticipant[]): bo
   return false;
 }
 
-function MessageBubble({ entry, continued, tail, live, participants, language, onOpenLedger, onOpenNameplate, nameplateLabel, capped = false, deferLayout, report, showMark = true, onOpenUISend, onOpenUIDraft }: {
+function MessageBubble({ entry, continued, tail, live, participants, language, onOpenLedger, onOpenNameplate, nameplateLabel, capped = false, deferLayout, report, showMark = true, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
   readonly entry: Extract<GroupTimelineEntry, { kind: "message" }>;
   readonly continued: boolean;
   readonly tail: boolean;
@@ -1074,6 +1730,8 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   readonly showMark?: boolean;
   readonly onOpenUISend?: GroupConversationProps["onOpenUISend"];
   readonly onOpenUIDraft?: GroupConversationProps["onOpenUIDraft"];
+  readonly rowKey?: string | undefined;
+  readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   const t = getGroupT(language);
   const content = React.useContext(ConversationMessageContent)?.(entry);
@@ -1089,6 +1747,11 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   const canDeferLayout = deferLayout && !entry.streaming && !entry.pending;
   const clip = useBubbleClip(capped && entry.speaker.kind === "member", canDeferLayout);
   const [reportOpen, setReportOpen] = React.useState(false);
+  const hasStickyState = reportOpen || clip.expanded;
+  React.useEffect(() => {
+    if (!rowKey || !onStickyStateChange) return;
+    onStickyStateChange(rowKey, hasStickyState);
+  }, [hasStickyState, onStickyStateChange, rowKey]);
   const reportId = React.useId();
   // 문면이 없는 말(표시 문면 없이 보낸 플러그인 지시 등)은 빈 말풍선으로 세우지 않는다. 흐르는 중이면 「쓰는 중」이 선다.
   const text = entry.text;
@@ -1229,7 +1892,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
  * 턴 접기에서 흐르는 구성원 말은 말풍선이 아니라 「쓰는 중」 칩으로 서므로(foldTimeline) 상한이 걸린 말풍선은 이미 완성된 구성원 말이다.
  * 펼친 말풍선은 이 화면을 보는 동안 펼친 채다(같은 말은 완성 때도 같은 key 라 펼침이 이어진다).
  */
-function useBubbleClip(enabled: boolean, deferLayout: boolean): { readonly ref: React.RefCallback<HTMLDivElement>; readonly className: string; readonly clipped: boolean; readonly expand: () => void } {
+function useBubbleClip(enabled: boolean, deferLayout: boolean): { readonly ref: React.RefCallback<HTMLDivElement>; readonly className: string; readonly clipped: boolean; readonly expanded: boolean; readonly expand: () => void } {
   const [element, setElement] = React.useState<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = React.useState(false);
   const [overflowing, setOverflowing] = React.useState(false);
@@ -1257,7 +1920,7 @@ function useBubbleClip(enabled: boolean, deferLayout: boolean): { readonly ref: 
   }, [active, deferLayout, element]);
   const expand = React.useCallback(() => setExpanded(true), []);
   const edges = overflowing ? `${scrolled ? " is-scrolled" : ""}${atEnd ? " is-at-end" : ""}` : "";
-  return { ref: setElement, className: active ? ` is-capped${overflowing ? " is-clipped" : ""}${edges}` : "", clipped: active && overflowing, expand };
+  return { ref: setElement, className: active ? ` is-capped${overflowing ? " is-clipped" : ""}${edges}` : "", clipped: active && overflowing, expanded, expand };
 }
 
 

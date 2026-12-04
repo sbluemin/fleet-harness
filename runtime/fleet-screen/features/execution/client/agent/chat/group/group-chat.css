@@ -39,14 +39,31 @@
   color: var(--text-primary);
 }
 
+/* 가상화 창 밖의 행을 대신하는 간격 상자 — 스크롤 앵커와 포인터·보조기술 대상에서 뺀다. */
+.group-chat-virtual-spacer {
+  flex: none;
+  width: 100%;
+  pointer-events: none;
+  overflow-anchor: none;
+}
+
+/* 가상화 마운트 행 감싸개 — 시각 줄·머리줄·본문이 열과 같은 간격으로 쌓이도록 한다. */
+.group-chat-virtual-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+}
+
 /* 긴 그룹 대화의 지난 말은 DOM과 텍스트를 남기고 화면 밖 배치·칠만 미룬다. 한 번 그린 줄은 마지막 높이를 기억한다.
    OpenUI 팝오버와 포커스·호버·강조는 행 바깥에 그릴 수 있다. 거친 포인터의 넓힌 터치 영역과 인쇄도 종전 배치를 쓴다. */
 @media screen and (pointer: fine) {
   @supports (content-visibility: auto) and (contain-intrinsic-block-size: auto 100px) and (overflow-clip-margin: 6px) {
-    .group-chat-column > :is(.group-chat-agent, .group-chat-human)[data-defer-layout] {
+    :is(.group-chat-column, .group-chat-virtual-row) > :is(.group-chat-agent, .group-chat-human)[data-defer-layout] {
       contain-intrinsic-block-size: auto 100px;
     }
-    .group-chat-column > :is(.group-chat-agent, .group-chat-human)[data-defer-layout]:not(:focus-within, :hover, .is-revealed, :has(.openui-block)) {
+    :is(.group-chat-column, .group-chat-virtual-row) > :is(.group-chat-agent, .group-chat-human)[data-defer-layout]:not(:focus-within, :hover, .is-revealed, :has(.openui-block)) {
       content-visibility: auto;
       overflow-clip-margin: 6px;
     }

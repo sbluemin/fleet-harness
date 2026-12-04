@@ -7,6 +7,8 @@ import { createTranslator } from "@fleet-console/i18n/translate";
  */
 const en = {
   "group.aria.log": "Group conversation",
+  "group.virtual.showEarlier": "Show {count} earlier hidden items in full log",
+  "group.virtual.showLater": "Show {count} later hidden items in full log",
   "group.loading": "Loading the conversation…",
   "group.empty": "No messages yet.",
   "group.truncated": "Earlier messages are past the stored limit and are not shown.",
@@ -199,6 +201,8 @@ export type GroupChatMessageKey = keyof typeof en;
 
 const ko: Record<GroupChatMessageKey, string> = {
   "group.aria.log": "그룹 대화",
+  "group.virtual.showEarlier": "숨겨진 이전 기록 {count}개 전체 펼치기",
+  "group.virtual.showLater": "숨겨진 다음 기록 {count}개 전체 펼치기",
   "group.loading": "대화를 불러오는 중이에요…",
   "group.empty": "아직 오간 말이 없어요.",
   "group.truncated": "앞부분은 보관 상한을 넘어 보여 주지 않아요.",
