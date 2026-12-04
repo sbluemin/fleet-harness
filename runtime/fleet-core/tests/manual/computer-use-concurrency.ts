@@ -34,16 +34,20 @@ try {
   const endpoint = (await connection.getEndpoint()).servers[0]!.url;
   assert(["127.0.0.1", "localhost", "[::1]"].includes(new URL(endpoint).hostname));
   const clients = records.map((obj, index) => {
-    const [{token}] = connection.issueSessionToken({label:obj.id,cwd:process.cwd()});
+    const session = connection.issueSessionToken({label:obj.id,cwd:process.cwd()})[0];
+    assert.ok(session, "The fixture did not receive an MCP session");
+    const {token} = session;
     return async (name:string, args:Record<string,unknown>) => {
       const start = clock();
       const res = await fetch(endpoint, {method:"POST", headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:++requestId,method:"tools/call",params:{name,arguments:args}})});
       assert.equal(res.status,200);
-      const {result} = await res.json();
-      assert.ok(result && Array.isArray(result.content));
+      const envelope: unknown = await res.json();
+      assert.ok(envelope && typeof envelope === "object" && "result" in envelope);
+      const result = envelope.result;
+      assert.ok(result && typeof result === "object" && "content" in result && Array.isArray(result.content));
       const end = clock();
       const text = String(result.content[0]?.text ?? "");
-      const error = result.isError ? (text.match(/computer_use_[a-z_]+/)?.[0] ?? "tool_error") : null;
+      const error = ("isError" in result && result.isError === true) ? (text.match(/computer_use_[a-z_]+/)?.[0] ?? "tool_error") : null;
       console.log(JSON.stringify({caller:index ? "B":"A", name, action:args.action ?? args.op, start,end,error}));
       return {text,error,start,end};
     };

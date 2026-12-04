@@ -213,7 +213,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       const initialCapture = await desktopEvents.waitFor("computer-capture:state", (data) => data.target?.offscreen === false);
       const id = initialCapture.target.id;
       const localUse = await (await fetch(`${origin}/api/v1/objective-use`)).json();
-      expect(localUse.computerOperators).toEqual([expect.objectContaining({ objectiveId: objectiveRecord.id, id: expect.any(String) })]);
+      expect(localUse).toMatchObject({ computerOperators: [expect.objectContaining({ objectiveId: objectiveRecord.id, id: expect.any(String) })] });
       const remoteUse = await remoteRequest(fixture, "GET", "/api/v1/objective-use", undefined, viewer, headers);
       expect(remoteUse.status).toBe(200);
       expect(JSON.parse(remoteUse.body)).not.toHaveProperty("computerOperators");
