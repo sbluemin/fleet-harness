@@ -435,6 +435,7 @@ export function computeSelectionKeyRange(keys: readonly string[], anchorKey: str
 export interface VisualAnchor {
   readonly key: string;
   readonly offsetTop: number;
+  readonly scrollTop: number;
 }
 
 export function stringSetsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -515,20 +516,22 @@ export function readCurrentVisualAnchor(log: HTMLElement | null): VisualAnchor |
     if (!key) continue;
     const rect = child.getBoundingClientRect();
     if (rect.height > 0 && rect.bottom > logRect.top + 1 && rect.top < logRect.bottom) {
-      return { key, offsetTop: rect.top - logRect.top };
+      return { key, offsetTop: rect.top - logRect.top, scrollTop: log.scrollTop };
     }
   }
   return null;
 }
 
-/** 기준 행의 실제 화면 위치 편차를 보정한다. 실측 기하가 없으면 false 를 돌려준다. */
+/** 기준 행의 실제 화면 위치 편차를 보정한다. 외부 스크롤로 scrollTop 이 이미 바뀐 경우나 실측 기하가 없으면 false 를 돌려준다. */
 export function compensateAnchorScroll(
   log: HTMLElement,
-  anchor: VisualAnchor | null,
+  anchorRef: { current: VisualAnchor | null },
   rowElements: ReadonlyMap<string, HTMLElement>,
   programmaticTop: { current: number | null },
 ): boolean {
+  const anchor = anchorRef.current;
   if (!anchor) return false;
+  if (Math.abs(log.scrollTop - anchor.scrollTop) >= 1) return false;
   const anchorEl = rowElements.get(anchor.key);
   if (!anchorEl?.isConnected) return false;
   const rect = anchorEl.getBoundingClientRect();
@@ -538,6 +541,7 @@ export function compensateAnchorScroll(
   if (Math.abs(delta) >= 0.5) {
     log.scrollTop = Math.max(0, log.scrollTop + delta);
     programmaticTop.current = log.scrollTop;
+    anchorRef.current = { key: anchor.key, offsetTop: anchor.offsetTop, scrollTop: log.scrollTop };
   }
   return true;
 }

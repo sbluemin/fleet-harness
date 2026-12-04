@@ -359,7 +359,7 @@ describe("GroupConversation mount-window integration contracts", () => {
       ...Array.from({ length: 20 }, (_, i) => makeMessage(181 + i)),
     ];
     const applied = vi.fn();
-    const { log, render } = mountConversation({
+    const { log, render, harness } = mountConversation({
       snapshot: makeSnapshot(recentEntries),
       language: "en",
       boardActionFlow: true,
@@ -389,20 +389,60 @@ describe("GroupConversation mount-window integration contracts", () => {
     // reveal 경로는 전체 200+ 행을 풀지 않고 대상 주변 창만 마운트한다.
     expect(log.querySelectorAll("[data-virtual-row]").length).toBeLessThan(50);
 
-    // 경로 B: ⌘F 창 찾기 키를 누르면 화면 밖 끝쪽 메시지(msg-199)까지 즉시 DOM 에 마운트되어 브라우저 찾기가 닿는다.
-    expect(log.querySelector('[data-entry-id="msg-199"]')).toBeNull();
+    // 경로 B: End 로 바닥에 고정한 직후 ⌘F 창 찾기 키를 누르면 전체 DOM 이 즉시 마운트되고,
+    // 바닥 근처 클램프 scroll(비제스처)·외부 scrollIntoView 이동·ResizeObserver 가 와도 바닥으로 되돌리지 않는다.
+    const chatRoot = log.closest<HTMLElement>(".group-chat")!;
+    act(() => {
+      log.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    });
+    expect(chatRoot.hasAttribute("data-reading")).toBe(false);
+    expect(log.querySelector('[data-entry-id="msg-20"]')).toBeNull();
+
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", metaKey: true, bubbles: true }));
     });
+    expect(chatRoot.hasAttribute("data-reading")).toBe(true);
+    expect(log.querySelector('[data-entry-id="msg-20"]')).not.toBeNull();
     expect(log.querySelector('[data-entry-id="msg-199"]')).not.toBeNull();
     expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
 
-    // Escape 로 창 찾기를 닫으면 현재 스크롤 위치 기준으로 가상화 창에 안전 복귀한다.
+    // ⌘F 직후 바닥 근처에서 사람 입력 없는 서브픽셀 클램프 scroll 이 와도 따라가기(data-reading=false)가 재점화되지 않는다.
+    const bottomBeforeFindJump = Math.max(0, log.scrollHeight - log.clientHeight);
+    act(() => {
+      log.scrollTop = Math.max(0, bottomBeforeFindJump - 0.5);
+      log.dispatchEvent(new Event("scroll"));
+    });
+    expect(chatRoot.hasAttribute("data-reading")).toBe(true);
+
+    // window.find + scrollIntoView 로 앞쪽 매치 행(msg-20)으로 이동한 직후 onScroll 전후로 RO 가 울려도 좌표가 유지된다.
+    const jumpTargetTop = 1800;
+    harness.rowHeights.set("msg-20", 136);
+    act(() => {
+      log.scrollTop = jumpTargetTop;
+    });
+    harness.fireResize();
+    expect(log.scrollTop).toBe(jumpTargetTop);
+    act(() => {
+      log.dispatchEvent(new Event("scroll"));
+    });
+    expect(log.scrollTop).toBe(jumpTargetTop);
+    expect(chatRoot.hasAttribute("data-reading")).toBe(true);
+
+    // Escape 로 창 찾기를 닫으면 현재 매치 위치 기준으로 가상화 창에 안전 복귀한다.
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(log.querySelectorAll("[data-virtual-spacer]").length).toBeGreaterThan(0);
     expect(log.querySelectorAll("[data-virtual-row]").length).toBeLessThan(50);
+    expect(log.querySelector('[data-entry-id="msg-20"]')).not.toBeNull();
+
+    // 사람이 직접 바닥으로 스크롤(제스처)하면 다시 바닥 추적이 켜진다.
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 20000 }));
+      log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight);
+      log.dispatchEvent(new Event("scroll"));
+    });
+    expect(chatRoot.hasAttribute("data-reading")).toBe(false);
   });
 
   it("pins focused and expanded (<details>) rows off-screen in document order and expands cleanly when Tab/Shift+Tab crosses unmounted boundaries", () => {

@@ -301,10 +301,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   layoutRef.current = layout;
 
   const revealed = React.useRef<number | null>(null);
-  const pendingRevealIndex = React.useMemo(() => {
-    if (!reveal || revealed.current === reveal.nonce) return -1;
-    return findItemIndexForEntryId(items, reveal.entryId);
-  }, [items, reveal]);
+  const revealMatchedIndex = React.useMemo(
+    () => (reveal ? findItemIndexForEntryId(items, reveal.entryId) : -1),
+    [items, reveal],
+  );
+  const pendingRevealIndex = !reveal || revealed.current === reveal.nonce ? -1 : revealMatchedIndex;
   const pendingRevealIndexRef = React.useRef(pendingRevealIndex);
   pendingRevealIndexRef.current = pendingRevealIndex;
 
@@ -601,7 +602,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
       log.scrollTop = Math.min(maxScroll, Math.max(0, desiredTop));
       programmaticTop.current = log.scrollTop;
-      lastAnchorRef.current = { key: anchorKey, offsetTop: targetOffset };
+      lastAnchorRef.current = { key: anchorKey, offsetTop: targetOffset, scrollTop: log.scrollTop };
       if (!loading) pendingScrollRestoreRef.current = null;
       return true;
     }
@@ -649,6 +650,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (!((event.metaKey || event.ctrlKey) && ["f", "g"].includes(event.key.toLowerCase())) && event.key !== "F3") return;
       const log = logRef.current;
       if (log && !log.closest("[inert]") && log.clientHeight > 0) {
+        endPinUntilRef.current = -Infinity;
         pendingScrollRestoreRef.current = null;
         setFollowing(log, false);
         lastAnchorRef.current = readCurrentVisualAnchor(log);
@@ -658,6 +660,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             setFindExpanded(true);
           });
         }
+        lastAnchorRef.current = null;
       }
     };
     // 기록 밖에서 놓거나 창을 떠나도 드래그가 남지 않게 한다. 기본 단축키·포인터 동작은 가로채지 않는다.
@@ -828,7 +831,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           programmaticTop.current = log.scrollTop;
         }
       } else {
-        const compensatedByAnchor = compensateAnchorScroll(log, lastAnchorRef.current, rowElementsRef.current, programmaticTop);
+        const compensatedByAnchor = compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop);
         if (isPrepend || (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first))) {
           height = log.scrollHeight;
           if (!compensatedByAnchor) {
@@ -836,8 +839,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             programmaticTop.current = log.scrollTop;
           }
         }
-        const nextAnchor = readCurrentVisualAnchor(log);
-        if (nextAnchor) lastAnchorRef.current = nextAnchor;
+        if (findExpanded) {
+          lastAnchorRef.current = null;
+        } else {
+          const nextAnchor = readCurrentVisualAnchor(log);
+          if (nextAnchor) lastAnchorRef.current = nextAnchor;
+        }
       }
     } else if (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
       height = log.scrollHeight;
@@ -904,8 +911,8 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           placed.current = { first: placed.current?.first, height };
           log.scrollTop = height;
           programmaticTop.current = log.scrollTop;
-        } else {
-          compensateAnchorScroll(log, lastAnchorRef.current, rowElementsRef.current, programmaticTop);
+        } else if (virtualizedRef.current) {
+          compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop);
         }
       }
       if (virtualizedRef.current) {
@@ -928,8 +935,8 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (nearBottomRef.current) {
         log.scrollTop = height;
         programmaticTop.current = log.scrollTop;
-      } else {
-        compensateAnchorScroll(log, lastAnchorRef.current, rowElementsRef.current, programmaticTop);
+      } else if (virtualizedRef.current) {
+        compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop);
       }
     });
     observer.observe(column);
@@ -1302,9 +1309,9 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             return;
           }
           // 위로 읽는 중이거나 사람 입력 뒤에는 지금 높이로만 잰다 — 위쪽 성장에 anchoring 된 좌표를 cached 높이와
-          // 견줘 바닥으로 오인하지 않는다. 높이는 RO·scroll 때만 읽고 글자 조각의 렌더에서는 읽지 않는다.
-          const nextFollowing = height - log.scrollTop - log.clientHeight < 60;
-          lastAnchorRef.current = nextFollowing ? null : readCurrentVisualAnchor(log);
+          // 견줘 바닥으로 오인하지 않는다. 찾기 전체 DOM 확장 중에는 사람 입력 없는 클램프 scroll 로 따라가기를 다시 켜지 않는다.
+          const nextFollowing = (!findExpandedRef.current || gesture) && (height - log.scrollTop - log.clientHeight < 60);
+          lastAnchorRef.current = nextFollowing || findExpandedRef.current ? null : readCurrentVisualAnchor(log);
           setFollowing(log, nextFollowing);
           if (nextFollowing && gesture) {
             exitFindExpanded(log);
