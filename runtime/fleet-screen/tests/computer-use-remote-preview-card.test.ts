@@ -716,3 +716,93 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
   });
   expect(row2Use).toBeNull();
 });
+
+it("places sidebar stop button after hover-revealed rowGlyphs and stops only the clicked operator without focusing the row", async () => {
+  const { SideBarClusterRow } = await import("../features/workspace/client/sidebar/side-bar-cluster-row.js");
+  fetchMock.mockImplementation(async (input: string) => {
+    const path = String(input);
+    if (path === "/api/v1/objective-use") {
+      return new Response(JSON.stringify({ computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], requests: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (path === COMPUTER_USE_STOP_OPERATOR_PATH) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+
+  const onFocus = vi.fn();
+  const item = {
+    layout: {
+      cluster: {
+        id: "cluster-1",
+        root: "obj-1",
+        commodoreId: "comm-1",
+        title: "Caller A",
+        members: [],
+        row: { fold: ["obj-1"] },
+      },
+      members: [],
+    },
+    row: { fold: ["obj-1"] },
+    anchor: null,
+    fold: [],
+  } as unknown as Parameters<typeof SideBarClusterRow>[0]["item"];
+
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => {
+    root.render(createElement(
+      ComputerScreenShareProvider,
+      {
+        children: createElement(
+          "ol",
+          null,
+          createElement(SideBarClusterRow, {
+            item,
+            selected: false,
+            onFocus,
+            rowGlyphs: createElement("span", { className: "commander-row-glyphs" }, "glyphs"),
+          }),
+        ),
+      },
+    ));
+  });
+  await flush(0);
+
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: ["obj-1"],
+      computerActor: "obj-1",
+      computerCommodores: [],
+      computerOperators: [{ id: "op-row-1", objectiveId: "obj-1", commodoreId: null, actor: "obj-1", apps: ["Notepad"] }],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+
+  const aside = node.querySelector(".side-bar-cluster-row-aside")!;
+  const glyphs = aside.querySelector(".commander-row-glyphs")!;
+  const stopButton = aside.querySelector<HTMLButtonElement>('button.computer-use-stop-button[data-computer-stop-id="op-row-1"]')!;
+  expect(glyphs).not.toBeNull();
+  expect(stopButton).not.toBeNull();
+  // Hover/focus-within reveals .commander-row-glyphs (display:none -> inline-flex); stopButton must come AFTER it so it stays anchored on the right edge.
+  expect(Boolean(glyphs.compareDocumentPosition(stopButton) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(stopButton.closest(".side-bar-cluster-row-main")).toBeNull();
+
+  await act(async () => {
+    stopButton.click();
+  });
+  expect(onFocus).not.toHaveBeenCalled();
+  const stopCall = fetchMock.mock.calls.find(([path]) => path === COMPUTER_USE_STOP_OPERATOR_PATH);
+  expect(stopCall?.[1]).toMatchObject({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "op-row-1" }),
+  });
+});

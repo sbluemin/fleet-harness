@@ -519,11 +519,12 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       {/* 표식이 토글이면 칸 안에 버튼이 서므로 칸 전체를 숨기지 않는다 — 장식인 표식만 숨긴다.
           행 글리프(우측 카드)가 있으면 그 안에 초점 자리가 있으므로 칸을 숨기지 않는다. */}
       <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || computerOperators.length > 0 ? {} : { "aria-hidden": true })}>
+        {/* rowGlyphs는 :hover/:focus-within에서 display:none→inline-flex로 폭이 늘어난다. 개별 중지 버튼을 뒤에 두어야 클릭 중 가로 이동하지 않는다. */}
+        {rowGlyphs}
         {computerOperators.map((operator) => {
           const target = operatorTargetLabel(item, operator, t);
           return <ComputerUseStopButton key={operator.id} operatorId={operator.id} target={target} {...(computerOperators.length > 1 ? { prefix: target } : {})} />;
         })}
-        {rowGlyphs}
         {row.mark ? (row.mark.toggle ? <ClusterRowMarkToggle mark={row.mark} toggle={row.mark.toggle} /> : <ClusterRowMark mark={row.mark} />) : null}
       </span>
     </li>
