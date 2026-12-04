@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import { consoleSwitchButton } from "./console-menu.js";
+import { selectConsole } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_SIDEBAR_LAYOUT } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { COMMODORE_ROUTES, type ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { MountScreen } from "../slots/index.js";
-import { mountScreen } from "../index.js";
+import { mountScreenForTest, type ScreenTestMount } from "../core/client/src/app/mount-screen.js";
 import { getObjectiveArchiveState } from "../core/client/src/integration/objective-archive.js";
 import { subscribeConsoleReconnect } from "../core/client/src/integration/objective-records-sse.js";
 import { getServerConsoleState, getState, setActiveObjective, setState } from "../core/client/src/integration/store.js";
@@ -58,7 +57,7 @@ function makeObjectiveRecord(id: string, commodoreId: string, theaterId: string,
 
 describe("multi-server switch freshness single core path (real App)", () => {
   let root: HTMLDivElement;
-  let activeHandle: ReturnType<MountScreen> | null = null;
+  let activeHandle: ScreenTestMount | null = null;
   let prevGetAnimations: unknown;
   let prevRangeRect: typeof Range.prototype.getBoundingClientRect;
 
@@ -122,9 +121,8 @@ describe("multi-server switch freshness single core path (real App)", () => {
     });
   });
 
-  function switchServerViaUi(serverId: string): void {
-    const button = consoleSwitchButton(root, { id: serverId });
-    act(() => button.click());
+  function switchServer(serverId: string): void {
+    selectConsole(activeHandle, { id: serverId });
   }
 
   function createStatefulServer(options: {
@@ -278,7 +276,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
 
     try {
       // 1) Initial mount on A: global reconnect listener must NOT fire (0)
-      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(getActiveServer()?.id).toBe("srv-fresh-a");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
@@ -288,7 +286,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       //    while cold per-server stores mounting during this switch (updates/progress, browser global state)
       //    fetch once on boot/mount and are not double-fired after paint.
       const beforeColdBReqCount = serverB.conn.requests.length;
-      switchServerViaUi("srv-fresh-b");
+      switchServer("srv-fresh-b");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       const storeB = getActiveServer()!;
       expect(storeB.id).toBe("srv-fresh-b");
@@ -313,7 +311,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       });
 
       // 3) Switch B -> A (normal switch: +1 -> total 2)
-      switchServerViaUi("srv-fresh-a");
+      switchServer("srv-fresh-a");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(getActiveServer()?.id).toBe("srv-fresh-a");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(2);
@@ -341,7 +339,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
 
       // 5) Switch A -> B: deferred until after first paint (0 in switch click tick), keeps previous commodore visible (no flicker)
       const beforeRevisitReqCount = serverB.conn.requests.length;
-      switchServerViaUi("srv-fresh-b");
+      switchServer("srv-fresh-b");
       expect(getActiveServer()?.id).toBe("srv-fresh-b");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(2);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b1"]);
@@ -445,7 +443,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
 
     try {
       // Mount on A: 0 reconnect calls
-      act(() => { activeHandle = mountScreen(root, bundle.slots); });
+      act(() => { activeHandle = mountScreenForTest(root, bundle.slots); });
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       const storeA = getActiveServer()!;
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
@@ -460,12 +458,12 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
 
       // 2) Visit B (archive total = 1), return to A, then drop+reopen B in background with archive total = 4
-      switchServerViaUi("srv-edge-b");
+      switchServer("srv-edge-b");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       const storeB = getActiveServer()!;
       expect(getObjectiveArchiveState(storeB).total).toBe(1);
 
-      switchServerViaUi("srv-edge-a");
+      switchServer("srv-edge-a");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       onGlobalReconnect.mockClear();
 
@@ -480,13 +478,13 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
 
       // Returning to B fires global reconnect exactly once and refreshes B's archive count to 4
-      switchServerViaUi("srv-edge-b");
+      switchServer("srv-edge-b");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
       expect(getObjectiveArchiveState(storeB).total).toBe(4);
 
       // 3) Rapid A -> B -> A before paint drops B's deferred notification (0 requests to B), then late cross-server isolation
-      switchServerViaUi("srv-edge-a");
+      switchServer("srv-edge-a");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       onGlobalReconnect.mockClear();
 
@@ -495,10 +493,10 @@ describe("multi-server switch freshness single core path (real App)", () => {
         bRapidHits += 1;
         return null;
       };
-      switchServerViaUi("srv-edge-b");
+      switchServer("srv-edge-b");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
       // Immediately switch back to A before post-paint tick: B's deferred refresh must be cancelled
-      switchServerViaUi("srv-edge-a");
+      switchServer("srv-edge-a");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(bRapidHits).toBe(0);
       expect(onGlobalReconnect).toHaveBeenCalledTimes(1);
@@ -507,12 +505,12 @@ describe("multi-server switch freshness single core path (real App)", () => {
       serverB.data.interceptCommodores = () => new Promise<Response>((resolve) => { resolveLateB = resolve; });
       serverA.data.commodores = [makeCommodore("cmd-a2", "Alpha Fresh", "th-a2")];
 
-      switchServerViaUi("srv-edge-b");
+      switchServer("srv-edge-b");
       await act(async () => { await vi.advanceTimersByTimeAsync(20); });
       expect(resolveLateB).toBeTypeOf("function");
 
       serverB.data.interceptCommodores = undefined;
-      switchServerViaUi("srv-edge-a");
+      switchServer("srv-edge-a");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-a2"]);
 
@@ -540,7 +538,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(resolveLateA).toBeTypeOf("function");
       serverA.data.interceptCommodores = undefined;
 
-      switchServerViaUi("srv-edge-b");
+      switchServer("srv-edge-b");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(getActiveServer()).toBe(storeB);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b2"]);
@@ -557,7 +555,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
 
       // 4) Switch to halted server C: 0 reconnect calls and 0 requests while closed, then exactly 1 on first open
       onGlobalReconnect.mockClear();
-      switchServerViaUi("srv-edge-c");
+      switchServer("srv-edge-c");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
       expect(serverC.conn.requests).toEqual([]);
@@ -569,7 +567,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-c1"]);
 
       // 5) Background reconnect -> status "connecting" (stream stays open) -> switch -> status "open" flushes archive + snapshots + reconnect once
-      switchServerViaUi("srv-edge-a");
+      switchServer("srv-edge-a");
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       onGlobalReconnect.mockClear();
 
@@ -580,7 +578,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
         streamB.state.set("open");
         serverB.conn.status.set("connecting");
       });
-      switchServerViaUi("srv-edge-b");
+      switchServer("srv-edge-b");
       await act(async () => { await vi.advanceTimersByTimeAsync(50); });
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
 
@@ -592,7 +590,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
 
       // 6) Unmount while a switch notification is still pending cancels it cleanly (0 calls after unmount)
       onGlobalReconnect.mockClear();
-      switchServerViaUi("srv-edge-a");
+      switchServer("srv-edge-a");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
       const handleToUnmount = activeHandle!;
       activeHandle = null;
