@@ -131,7 +131,7 @@ import Dispatch
       selected = only
     }
     guard let path = canonicalApp(selected) else { return ["error": "installed_target_required"] }
-    return ["app": path]
+    return ["app": path, "appKey": AppIdentity.bundleKey(canonicalPath: path)]
   }
 
   private static func openApp(_ request: OpenApp) -> Object {

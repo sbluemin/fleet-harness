@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import Darwin
 
 /// 에이전트가 `foreground`로 명시할 때만 쓰는 전면 폴백. 백그라운드 입력을 버리는 창(가상 머신 게스트 화면 등)과 원격 패널(저장·열기 시트)용이다.
 /// 대상 앱을 잠깐 앞으로 올리고 SkyLight `SLEventPostToPid`로 보낸 뒤 직전 앱으로 되돌린다. 실제 포인터는 옮기지 않는다.
@@ -124,13 +125,43 @@ enum Foreground {
       .flatMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
   }
 
-  private static func waitFront(_ pid: pid_t, ms: Int) async -> Bool {
+  static func windowIsOnscreen(pid: pid_t, window wid: CGWindowID) -> Bool {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [Object] ?? []
+    return rows.contains {
+      $0[kCGWindowOwnerPID as String] as? pid_t == pid &&
+      ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == wid &&
+      $0[kCGWindowLayer as String] as? Int == 0
+    }
+  }
+
+  static func hasOnscreenWindow(of pid: pid_t) -> Bool {
+    frontWindow(of: pid) != nil
+  }
+
+  /// 직전 앱 복원 가능 여부를 판정한다. 대상 앱이 여전히 앞이고 직전 앱의 창이 현재 화면에 있을 때만 참이다.
+  /// 그사이 제3 앱이 앞으로 왔거나 직전 앱이 사라졌으면 복원하지 않는다.
+  static func shouldRestore(
+    switched: Bool,
+    targetPid: pid_t,
+    frontmostPid: pid_t?,
+    previousPid: pid_t?,
+    previousTerminated: Bool,
+    previousHasOnscreenWindow: Bool
+  ) -> Bool {
+    guard switched, let previousPid, !previousTerminated, previousPid != targetPid else { return false }
+    guard frontmostPid == targetPid else { return false }
+    return previousHasOnscreenWindow
+  }
+
+  private static func waitFront(_ pid: pid_t, ms: Int, abortIfNotOneOf allowed: Set<pid_t>? = nil) async -> Bool {
     let deadline = clockNow() + Double(ms) / 1000
-    while NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+    while true {
+      let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+      if front == pid { return true }
+      if let allowed, let front, !allowed.contains(front) { return false }
       guard clockNow() < deadline else { return false }
       try? await pause(15)
     }
-    return true
   }
 
   /// 대상 창을 앞으로 올린다. 이미 앞이면 아무것도 바꾸지 않는다.
@@ -140,7 +171,11 @@ enum Foreground {
     if previous?.processIdentifier == win.key.pid {
       return Session(target: win.key.pid, previous: nil, previousWindow: nil, switched: false, started: started)
     }
-    let session = Session(target: win.key.pid, previous: previous, previousWindow: previous.flatMap { frontWindow(of: $0.processIdentifier) }, switched: true, started: started)
+    let ownBundle = Bundle.main.bundleIdentifier
+    let restorablePrevious = previous.flatMap { app in
+      (app.processIdentifier == getpid() || (ownBundle != nil && !ownBundle!.isEmpty && app.bundleIdentifier == ownBundle)) ? nil : app
+    }
+    let session = Session(target: win.key.pid, previous: restorablePrevious, previousWindow: restorablePrevious.flatMap { frontWindow(of: $0.processIdentifier) }, switched: true, started: started)
     // 가상 머신(eb7cf15c 실측): 앱 활성화(activate) 뒤에는 키가 첫 입력부터 닿았고(KT2 4/4, V5·V6·V8), SkyLight 전면 지정 뒤에는 키가
     // 하나도 닿지 않았다(KT 0/4). 왼쪽 클릭은 두 방식 모두 첫 클릭부터 정확했다(6/6). 입력 종류에 맞는 쪽을 먼저 쓰고, 안 되면 다른 쪽으로 올린다.
     let byActivate = { NSRunningApplication(processIdentifier: win.key.pid)?.activate(options: []) == true }
@@ -157,16 +192,37 @@ enum Foreground {
     return session
   }
 
-  /// 대상 앱이 아직 앞일 때만 직전 앱으로 되돌린다. 그사이 사람이 다른 앱으로 옮겼으면 그대로 둔다.
+  /// 대상 앱이 아직 앞일 때만 직전 앱으로 되돌린다. 그사이 사람이나 다른 호출자가 제3 앱으로 옮겼으면 그대로 둔다.
+  /// 취소된 태스크의 catch에서도 AppKit 런루프에 양보하도록 비취소 태스크에서 복원을 수행한다.
   @MainActor static func restore(_ session: Session) async -> Bool {
-    guard session.switched, let previous = session.previous, !previous.isTerminated else { return true }
-    // 직전 앱이 이미 앞이거나, 대상 앱이 아닌 앱(사람이 그사이 고른 앱)이 앞이면 바꾸지 않는다.
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == session.target else { return true }
-    if let wid = session.previousWindow, front(previous.processIdentifier, window: wid) {
-      if await waitFront(previous.processIdentifier, ms: 400) { return true }
+    if Task.isCancelled {
+      return await Task { @MainActor in await restoreUncancelled(session) }.value
     }
+    return await restoreUncancelled(session)
+  }
+
+  @MainActor private static func restoreUncancelled(_ session: Session) async -> Bool {
+    guard session.switched, let previous = session.previous else { return true }
+    func canRestore() -> Bool {
+      shouldRestore(
+        switched: session.switched,
+        targetPid: session.target,
+        frontmostPid: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        previousPid: previous.processIdentifier,
+        previousTerminated: previous.isTerminated,
+        previousHasOnscreenWindow: hasOnscreenWindow(of: previous.processIdentifier)
+      )
+    }
+    guard canRestore() else { return true }
+    let allowed: Set<pid_t> = [session.target, previous.processIdentifier]
+    if let wid = session.previousWindow, windowIsOnscreen(pid: previous.processIdentifier, window: wid),
+       front(previous.processIdentifier, window: wid) {
+      if await waitFront(previous.processIdentifier, ms: 400, abortIfNotOneOf: allowed) { return true }
+    }
+    // 첫 시도 사이에 제3 앱이 앞으로 왔거나 직전 앱 창이 사라졌으면 fallback activate를 보내지 않는다.
+    guard canRestore() else { return true }
     _ = previous.activate(options: [])
-    return await waitFront(previous.processIdentifier, ms: 400)
+    return await waitFront(previous.processIdentifier, ms: 400, abortIfNotOneOf: allowed)
   }
 
   // MARK: 이벤트
@@ -194,7 +250,7 @@ enum Foreground {
   }
 
   /// 왼쪽 클릭. 같은 자리로 이동 이벤트를 두 번 먼저 보낸다. 화면 밖 프라이머 클릭은 게스트에 실제 클릭으로 들어가므로(44f8f9a9 13a) 보내지 않는다.
-  static func click(route: ForegroundRoute, screen: CGPoint, sent: () -> Void) async throws {
+  static func click(route: ForegroundRoute, screen: CGPoint, shouldStop: () -> Bool = { false }, sent: () -> Void) async throws {
     let local = CGPoint(x: screen.x - route.frame.minX, y: screen.y - route.frame.minY)
     let group = Int64(clockNow() * 1000) & 0xffff_ffff
     // 출처 없이 만든다. HID 상태 출처의 클릭은 원격 시트 패널이 버렸다(eb7cf15c 실측). 가상 머신은 둘 다 받았다.
@@ -207,23 +263,43 @@ enum Foreground {
       e.setIntegerValueField(.mouseEventClickState, value: count)
       return e
     }
-    for _ in 0..<2 { send(try mouse(.mouseMoved, count: 0, phase: 2), to: route.pid); try await pause(60) }
+    for _ in 0..<2 {
+      if Task.isCancelled || shouldStop() { throw CancellationError() }
+      send(try mouse(.mouseMoved, count: 0, phase: 2), to: route.pid)
+      try await pause(60)
+    }
+    if Task.isCancelled || shouldStop() { throw CancellationError() }
     sent()
     send(try mouse(.leftMouseDown, count: 1, phase: 3), to: route.pid)
-    try await pause(28)
+    if Task.isCancelled {
+      await Task<Void, Never> { _ = try? await pause(28) }.value
+    } else {
+      _ = try? await pause(28)
+    }
     send(try mouse(.leftMouseUp, count: 1, phase: 3), to: route.pid)
+    if Task.isCancelled || shouldStop() { throw CancellationError() }
   }
 
   /// 키는 HID 상태 출처로 만든다(가상 머신에서 실측한 조합).
-  static func keys(_ strokes: [KeyStroke], route: ForegroundRoute, sent: () -> Void) async throws {
+  static func keys(_ strokes: [KeyStroke], route: ForegroundRoute, shouldStop: () -> Bool = { false }, sent: () -> Void) async throws {
     let source = CGEventSource(stateID: .hidSystemState)
-    sent()
+    var didSend = false
     for (i, stroke) in strokes.enumerated() {
+      if Task.isCancelled || shouldStop() { throw CancellationError() }
+      if !didSend { didSend = true; sent() }
       for down in [true, false] {
         guard let e = CGEvent(keyboardEventSource: source, virtualKey: stroke.code, keyDown: down) else { throw HelperError("internal", "event_creation_failed") }
         e.flags = stroke.flags
         send(e, to: route.pid)
-        try await pause(down ? 25 : (i + 1 < strokes.count ? 12 : 0))
+        if down {
+          if Task.isCancelled {
+            await Task<Void, Never> { _ = try? await pause(25) }.value
+          } else {
+            _ = try? await pause(25)
+          }
+        } else if i + 1 < strokes.count {
+          try await pause(12)
+        }
       }
     }
   }
