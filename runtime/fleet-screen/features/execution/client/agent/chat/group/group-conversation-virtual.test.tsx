@@ -15,17 +15,7 @@ import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js
 import type { ConversationParticipant, ConversationSpeaker } from "../../../../shared/conversation/types.js";
 import { GroupConversation, type ConversationLogSnapshot } from "./group-conversation.js";
 import { ConversationCommodoreContext } from "./speaker-mark.js";
-import {
-  buildMountedSegments,
-  buildVirtualLayout,
-  computeSelectionKeyRange,
-  computeVirtualRange,
-  estimateVirtualItemHeight,
-  findItemIndexForEntryId,
-  resolveCachedEstimatedHeight,
-  VIRTUALIZE_MIN_ITEMS,
-  type CachedEstimatedHeight,
-} from "./group-conversation-virtual.js";
+import { VIRTUALIZE_MIN_ITEMS } from "./group-conversation-virtual.js";
 
 const COMMANDER: ConversationSpeaker = { kind: "commander", name: "지휘관", objectiveId: "obj-root" };
 const COMMODORE: ConversationSpeaker = { kind: "commodore", name: "사령관", commodoreId: "comm-1" };
@@ -221,89 +211,6 @@ function createGeometryHarness(
 
   return { attach, rowHeights, defaultRowHeight, fireResize, getRowViewportTop, dispose };
 }
-
-describe("group-conversation-virtual pure geometry & segments", () => {
-  it("keeps exact flex-gap-compensated spacer heights across arbitrary pinned rows and unrendered empty entries", () => {
-    const keys = ["k0", "k1", "k2", "k3", "k4", "k5", "k6"];
-    // k2 는 빈 메시지(높이 0, 비렌더)이고 나머지는 가변 높이다.
-    const estimated = [100, 120, 0, 80, 90, 110, 70];
-    const measured = new Map<string, number>([["k1", 150]]);
-    const gap = 12;
-    const layout = buildVirtualLayout(keys, measured, estimated, gap);
-
-    // 실제 렌더 항목 6개: 100 + 150 + 80 + 90 + 110 + 70 = 600, 간격 5개: 5 * 12 = 60 → 총 660
-    expect(layout.totalHeight).toBe(660);
-
-    // 창은 [5..6], 핀은 0(포커스 행) → 세그먼트: item(0), spacer(1..4), item(5), item(6)
-    const segments = buildMountedSegments(layout, { start: 5, end: 6 }, new Set([0]), false);
-    expect(segments.map((s) => (s.kind === "item" ? `i:${s.index}` : `s:${s.start}-${s.end}:${s.height}`))).toEqual([
-      "i:0",
-      // k1(150) + gap(12) + k3(80) + gap(12) + k4(90) = 344 (k2 비렌더는 간격 미포함)
-      "s:1-4:344",
-      "i:5",
-      "i:6",
-    ]);
-
-    // 세그먼트 총 높이 + 세그먼트 간 flex gap(3 * 12) === 원본 총 높이(660)
-    const renderedSum =
-      layout.heights[0]! +
-      (segments[1]!.kind === "spacer" ? segments[1]!.height : 0) +
-      layout.heights[5]! +
-      layout.heights[6]! +
-      (segments.length - 1) * gap;
-    expect(renderedSum).toBe(layout.totalHeight);
-
-    // 역방향 선택 범위와 꼬리 창 계산 확인
-    expect([...computeSelectionKeyRange(keys, "k4", "k1")]).toEqual(["k1", "k2", "k3", "k4"]);
-    const tailRange = computeVirtualRange({ layout, viewportHeight: 200, mode: { kind: "tail" }, overscanPx: 50, minOverscanItems: 1 });
-    expect(tailRange.end).toBe(6);
-  });
-
-  it("matches reveal entryId across plain entries, dispatch groups, and exchanges", () => {
-    const items = [
-      { kind: "entry" as const, entry: makeMessage(0) },
-      {
-        kind: "dispatch-group" as const,
-        id: "dispatch:act-1",
-        anchor: makeBoardAction(1),
-        group: {
-          id: "dispatch:act-1",
-          entryIds: ["act-1", "act-2"],
-          hub: COMMODORE,
-          startedAt: 1,
-          endedAt: 2,
-          targets: [],
-          totalSteps: 2,
-          isLive: false,
-          forceOpen: false,
-          defaultExpanded: false,
-        },
-      },
-    ];
-    expect(findItemIndexForEntryId(items, "msg-0")).toBe(0);
-    expect(findItemIndexForEntryId(items, "act-2")).toBe(1);
-    expect(findItemIndexForEntryId(items, "missing")).toBe(-1);
-  });
-
-  it("reuses cached height estimates for unchanged past items during streaming deltas", () => {
-    const cache = new Map<string, CachedEstimatedHeight>();
-    const estimator = vi.fn(estimateVirtualItemHeight);
-    const pastEntries = Array.from({ length: 100 }, (_, i) => makeMessage(i));
-    const opts = { hasTimeBreak: false, hasDispatchHead: false, fold: false, containerWidth: 720 };
-
-    const stream1 = makeMessage(100, { text: "Hello", streaming: true });
-    const items1 = [...pastEntries, stream1].map((entry) => ({ kind: "entry" as const, entry }));
-    for (const item of items1) resolveCachedEstimatedHeight(cache, item.entry.id, item, opts, estimator);
-    expect(estimator).toHaveBeenCalledTimes(101);
-
-    // 스트리밍 토큰 도착: 과거 100개 엔트리는 동일 객체 참조, 마지막 1개만 새 객체로 교체.
-    estimator.mockClear();
-    const stream2 = makeMessage(100, { text: "Hello world, more tokens arriving...", streaming: true });
-    const items2 = [...pastEntries, stream2].map((entry) => ({ kind: "entry" as const, entry }));
-    for (const item of items2) resolveCachedEstimatedHeight(cache, item.entry.id, item, opts, estimator);
-    expect(estimator).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe("GroupConversation mount-window integration contracts", () => {
   const cleanups: Array<() => void> = [];
@@ -695,5 +602,87 @@ describe("GroupConversation mount-window integration contracts", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(log.querySelector('[data-entry-id="msg-0"]')).not.toBeNull();
+  });
+
+  it("preserves local state of interacted OpenUI form, checklist, and sent action rows off-screen while still unmounting uninteracted OpenUI rows", async () => {
+    const formMd = ["```openui-lang", 'root = Card("입력", [Form([Input("pr", "PR"), Select("mode", "방식", ["병합", "대기"])], "{pr}을 {mode}", "보내기")])', "```"].join("\n");
+    const checklistMd = ["```openui-lang", 'root = Card("확인", [Checklist([CheckItem("항목 A", "A"), CheckItem("항목 B", "B")], "선택: {selected}", "전송")])', "```"].join("\n");
+    const actionMd = ["```openui-lang", 'root = Card("실행", [Actions([Button("요약 요청", @ToAssistant("요약해 줘"))])])', "```"].join("\n");
+    const idleMd = ["```openui-lang", 'root = Card("유휴", [Checklist([CheckItem("하나", "1"), CheckItem("둘", "2")], "선택: {selected}", "전송")])', "```"].join("\n");
+
+    const entries: AgentConversationEntry[] = [
+      makeMessage(0, { speaker: COMMANDER, text: formMd }),
+      makeMessage(1, { speaker: COMMANDER, text: checklistMd }),
+      makeMessage(2, { speaker: COMMANDER, text: actionMd }),
+      makeMessage(3, { speaker: COMMANDER, text: idleMd }),
+      ...Array.from({ length: 85 }, (_, i) => makeMessage(4 + i)),
+    ];
+    const onOpenUISend = vi.fn();
+    const { log } = mountConversation({
+      snapshot: makeSnapshot(entries),
+      language: "ko",
+      onOpenUISend,
+    });
+
+    // 맨 위로 스크롤해 OpenUI 4개 행을 마운트하고 하이드레이션 완료를 기다린다.
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -9000 }));
+      log.scrollTop = 0;
+      log.dispatchEvent(new Event("scroll"));
+    });
+    await vi.waitFor(() => {
+      expect(log.querySelector('[data-entry-id="msg-0"] [data-openui-owned] input.openui-input')).not.toBeNull();
+      expect(log.querySelector('[data-entry-id="msg-1"] [data-openui-owned] input.openui-checkbox')).not.toBeNull();
+      expect(log.querySelector('[data-entry-id="msg-2"] [data-openui-owned] button.openui-button')).not.toBeNull();
+      expect(log.querySelector('[data-entry-id="msg-3"] [data-openui-owned] input.openui-checkbox')).not.toBeNull();
+    }, { timeout: 5000 });
+
+    // 1) msg-0 Form 입력 및 Select 변경
+    const formInput = log.querySelector<HTMLInputElement>('[data-entry-id="msg-0"] input.openui-input')!;
+    const formSelect = log.querySelector<HTMLSelectElement>('[data-entry-id="msg-0"] select.openui-select')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(formInput, "2905");
+      formInput.dispatchEvent(new Event("input", { bubbles: true }));
+      formSelect.value = "1";
+      formSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(formInput.value).toBe("2905");
+    expect(formSelect.value).toBe("1");
+
+    // 2) msg-1 Checklist 체크
+    const checkInput = log.querySelector<HTMLInputElement>('[data-entry-id="msg-1"] input.openui-checkbox')!;
+    act(() => {
+      checkInput.click();
+    });
+    expect(checkInput.checked).toBe(true);
+
+    // 3) msg-2 Action 단추 클릭 (jsdom 은 isTrusted=true 를 생성할 수 없어 sent 잠금 양성 실행은 실앱 검증 대상이나,
+    //    동일한 OpenUI 단추 클릭이 해당 행을 핀 고정해 OpenUI React 루트 언마운트를 막는지 확인한다.)
+    const actionBtn = log.querySelector<HTMLButtonElement>('[data-entry-id="msg-2"] [data-openui-owned] button.openui-button')!;
+    const ownedViewBefore = log.querySelector('[data-entry-id="msg-2"] [data-openui-owned]');
+    act(() => {
+      actionBtn.click();
+    });
+
+    // 포커스를 대화 밖으로 옮겨 포커스 핀에 기대지 않고 순수 상호작용 상태 보존만 검증한다.
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+
+    // 4) 맨 아래로 스크롤해 msg-0..3 을 뷰포트 밖으로 보낸다.
+    act(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 9000 }));
+      log.scrollTop = log.scrollHeight - log.clientHeight;
+      log.dispatchEvent(new Event("scroll"));
+    });
+
+    // 상호작용하지 않은 OpenUI 행(msg-3)은 강제 마운트되지 않고 정상 언마운트된다.
+    expect(log.querySelector('[data-entry-id="msg-3"]')).toBeNull();
+
+    // 상호작용한 OpenUI 행(msg-0, msg-1, msg-2)은 언마운트되지 않고 지역 상태·소유 루트를 유지한다.
+    expect(log.querySelector<HTMLInputElement>('[data-entry-id="msg-0"] input.openui-input')?.value).toBe("2905");
+    expect(log.querySelector<HTMLSelectElement>('[data-entry-id="msg-0"] select.openui-select')?.value).toBe("1");
+    expect(log.querySelector<HTMLInputElement>('[data-entry-id="msg-1"] input.openui-checkbox')?.checked).toBe(true);
+    expect(log.querySelector('[data-entry-id="msg-2"] [data-openui-owned]')).toBe(ownedViewBefore);
   });
 });

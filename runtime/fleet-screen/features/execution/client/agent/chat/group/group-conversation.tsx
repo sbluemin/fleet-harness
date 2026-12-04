@@ -248,6 +248,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const [focusedItemKey, setFocusedItemKey] = React.useState<string | null>(null);
   const [stickyRowKeys, setStickyRowKeys] = React.useState<ReadonlySet<string>>(EMPTY_STRING_SET);
   const [detailsOpenKeys, setDetailsOpenKeys] = React.useState<ReadonlySet<string>>(EMPTY_STRING_SET);
+  const [openUIInteractedKeys, setOpenUIInteractedKeys] = React.useState<ReadonlySet<string>>(EMPTY_STRING_SET);
   const [selectionLockedKeys, setSelectionLockedKeys] = React.useState<ReadonlySet<string>>(EMPTY_STRING_SET);
   const selectionLockedRef = React.useRef<ReadonlySet<string>>(EMPTY_STRING_SET);
   selectionLockedRef.current = selectionLockedKeys;
@@ -418,12 +419,16 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       const idx = keyToIndex.get(key);
       if (idx !== undefined) pinned.add(idx);
     }
+    for (const key of openUIInteractedKeys) {
+      const idx = keyToIndex.get(key);
+      if (idx !== undefined) pinned.add(idx);
+    }
     for (const key of selectionLockedKeys) {
       const idx = keyToIndex.get(key);
       if (idx !== undefined) pinned.add(idx);
     }
     return pinned;
-  }, [virtualized, pendingRevealIndex, focusedItemKey, stickyRowKeys, detailsOpenKeys, selectionLockedKeys, keyToIndex]);
+  }, [virtualized, pendingRevealIndex, focusedItemKey, stickyRowKeys, detailsOpenKeys, openUIInteractedKeys, selectionLockedKeys, keyToIndex]);
 
   const segments = React.useMemo(
     () => buildMountedSegments(layout, effectiveRange, pinnedIndices, !virtualized),
@@ -666,6 +671,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     setFocusedItemKey(null);
     setStickyRowKeys(EMPTY_STRING_SET);
     setDetailsOpenKeys(EMPTY_STRING_SET);
+    setOpenUIInteractedKeys(EMPTY_STRING_SET);
     setSelectionLockedKeys(EMPTY_STRING_SET);
     setWindowRange(null);
   }, [scrollBindingId]);
@@ -683,7 +689,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   }, []);
 
-  // 네이티브 `<details>` 펼침 상태를 추적해 화면 밖으로 스크롤해도 접히지 않게 보존한다.
+  // 네이티브 `<details>` 펼침과 OpenUI 폼·체크리스트·액션 상호작용 행을 추적해 화면 밖 언마운트로 지역 상태가 사라지지 않게 보존한다.
   React.useEffect(() => {
     const log = logRef.current;
     if (!log) return;
@@ -702,8 +708,34 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         return next;
       });
     };
+    const onOpenUIInteract = (event: Event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      const owned = target.closest("[data-openui-owned]");
+      if (!owned) return;
+      if (event.type === "click") {
+        const control = target.closest("button, input, select, textarea, label, [role='tab'], [role='checkbox']");
+        if (!control || (control instanceof HTMLButtonElement && control.disabled)) return;
+      }
+      const rowKey = owned.closest<HTMLElement>("[data-virtual-key]")?.dataset.virtualKey;
+      if (!rowKey) return;
+      setOpenUIInteractedKeys((current) => {
+        if (current.has(rowKey)) return current;
+        const next = new Set(current);
+        next.add(rowKey);
+        return next;
+      });
+    };
     log.addEventListener("toggle", onToggle, true);
-    return () => log.removeEventListener("toggle", onToggle, true);
+    log.addEventListener("input", onOpenUIInteract, true);
+    log.addEventListener("change", onOpenUIInteract, true);
+    log.addEventListener("click", onOpenUIInteract, true);
+    return () => {
+      log.removeEventListener("toggle", onToggle, true);
+      log.removeEventListener("input", onOpenUIInteract, true);
+      log.removeEventListener("change", onOpenUIInteract, true);
+      log.removeEventListener("click", onOpenUIInteract, true);
+    };
   }, []);
 
   // 서버 전환 복귀 시 저장된 스크롤 위치(`core:scroll-memory`)를 첫 페인트 전에 복원한다.
