@@ -14,7 +14,7 @@ import type { CommodoreMessageKey } from "./i18n/index.js";
 import { goToObjective } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { useCommodoreList, commodoreSectionLabel } from "./commodore-list.js";
-import { openCommodoreConversation } from "./commodore-conversation.js";
+import { openCommodoreConversation } from "./commodore-conversation-nav.js";
 import { openCommodoreMobile } from "./commodore-state.js";
 import { findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, readTheater, subscribeFinishedObjectivesStore, useObjectiveTheater, renderObjectiveAvatar } from "./board.js";
 

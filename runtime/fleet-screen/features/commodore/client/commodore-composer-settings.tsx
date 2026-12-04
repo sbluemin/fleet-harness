@@ -14,7 +14,7 @@ import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/sh
 
 import { commanderByJudgment, commanderCoordinates, commanderValue, commodoreCoordinates, commodoreValue } from "./commodore-controls.js";
 import { CommodoreJudgmentMark } from "./commodore-glyphs.js";
-import { CommodoreSessionSettings } from "./commodore-inbox-section.js";
+import { CommodoreSessionSettings } from "./commodore-session-settings.js";
 import { ProviderMark, RoutingPoolGlyphStack, RoutingPoolHelpButton, RoutingPoolPanel, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";
 import { effortWord, qualifying, RankMark, roleGuide, RowIntelligence, rowLadder, rowScores, ScoreReadout, type RoleGuide } from "./commodore-intelligence.js";
 import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";

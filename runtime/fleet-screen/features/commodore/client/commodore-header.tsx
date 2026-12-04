@@ -16,7 +16,8 @@ import {
   useCommodoreName,
 } from "./commodore-state.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
-import { openCommodoreConversation, isCommodoreConversationSelected, subscribeCommodoreConversationActive } from "./commodore-conversation.js";
+import { clockTime } from "./commodore-chat.js";
+import { openCommodoreConversation, isCommodoreConversationSelected, subscribeCommodoreConversationActive } from "./commodore-conversation-nav.js";
 import { subscribe as subscribeConsole } from "../../../core/client/src/integration/store.js";
 import { subscribeConversationSubject } from "../../workspace/client/conversation/conversation-slots.js";
 import { subscribeConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -24,7 +25,7 @@ import { getT } from "./i18n/index.js";
 import { finishedObjectives, finishedObjectivesLoaded, isRunningObjective, isCommodoreWaiting, loadFinishedObjectives, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveTheater } from "./board.js";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 
-export const clockTime = (at: number): string => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+export { clockTime };
 
 function subscribeCommodoreFace(listener: () => void): () => void {
   const offCommodore = subscribeCommodore(listener);
