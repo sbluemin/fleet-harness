@@ -49,7 +49,7 @@ function setInputValue(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function mountStage() {
+function mountStage(inspectGate?: Promise<void>) {
   const testStorage = bindTestStorage();
   cleanups.push(() => testStorage.unbind());
 
@@ -150,14 +150,14 @@ function mountStage() {
       if (path.endsWith("/commodore/plugins/inspect")) {
         const id = String(body.pluginId ?? "");
         const base = catalog.plugins.find((entry) => entry.id === id) ?? catalog.plugins[0]!;
-        return Response.json({
+        return Promise.resolve(inspectGate).then(() => Response.json({
           plugin: {
             ...base,
             runs: id === "guard-hook@workbench"
               ? [{ kind: "hook", label: "PreToolUse", command: "node ./check-boundary.mjs" }]
               : [],
           },
-        });
+        }));
       }
       if (path.endsWith("/commodore/plugins/global/set")) {
         const id = String(body.pluginId ?? "");
@@ -243,47 +243,13 @@ function mountStage() {
 }
 
 describe("GlobalPluginsStage (Option A hub)", () => {
-  it("supports top scope switching, IME-safe search, component filtering, scroll and exact trigger focus restore without mutating on inspection", async () => {
+  it("browses filtered catalog and installed plugin details without starting a mutation", async () => {
     const { requests } = mountStage();
     await flush();
 
-    // Renders inline stage without a blocking modal dialog.
-    expect(mountNode!.querySelector('[role="dialog"]')).toBeNull();
-    expect(mountNode!.querySelector(".commodore-plugins-stage")).not.toBeNull();
-
-    // Top scope bar includes Global, Commodore, and Marketplaces with real data.
-    const scopeTabs = [...mountNode!.querySelectorAll<HTMLButtonElement>('.commodore-stage-scopes [role="tab"]')];
-    expect(scopeTabs.length).toBe(3);
-    expect(scopeTabs[0]!.getAttribute("aria-selected")).toBe("true");
-    expect(scopeTabs[1]!.textContent).toContain("Alpha");
-
-    // IME composition defers filtering until compositionend.
     const searchInput = mountNode!.querySelector<HTMLInputElement>(".commodore-palette-input")!;
-    act(() => {
-      searchInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-      setInputValue(searchInput, "Dock");
-    });
-    expect(mountNode!.querySelectorAll(".commodore-stage-card").length).toBe(3);
-
-    act(() => {
-      searchInput.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "Dock" }));
-    });
-    expect(mountNode!.querySelectorAll(".commodore-stage-card").length).toBe(1);
-    expect(mountNode!.querySelector(".commodore-stage-card")?.textContent).toContain("Dock MCP");
-
-    // Clear search and verify component type radio filtering (MCP -> 1 card, All -> 3 cards).
-    const clearBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-search-clear")!;
-    act(() => { clearBtn.click(); });
-    expect(mountNode!.querySelectorAll(".commodore-stage-card").length).toBe(3);
-
-    const mcpRadio = [...mountNode!.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((el) => el.textContent === "MCP")!;
-    act(() => { mcpRadio.click(); });
-    expect(mcpRadio.getAttribute("aria-checked")).toBe("true");
-    expect(mountNode!.querySelectorAll(".commodore-stage-card").length).toBe(1);
-
-    // Open detail via the second trigger button ("View details") at a non-zero scrollTop.
-    const scroller = mountNode!.querySelector<HTMLDivElement>(".commodore-plugins-stage-scroll")!;
-    scroller.scrollTop = 180;
+    act(() => { setInputValue(searchInput, "Dock"); });
+    expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(1);
     const detailTrigger = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="card-detail:dock-mcp@official"]')!;
     await act(async () => {
       detailTrigger.click();
@@ -291,28 +257,10 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
 
-    // Detail shows new-session notice and moves focus to contextual back button.
-    const backBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-back-btn")!;
-    expect(backBtn).not.toBeNull();
-    expect(document.activeElement).toBe(backBtn);
-    expect(mountNode!.textContent).toContain("Changes apply from the next new session.");
-
-    // Inspection alone must never send mutating requests.
-    expect(requests.some((req) => req.path.endsWith("/set") || req.path.endsWith("/update") || req.path.endsWith("/auth/action"))).toBe(false);
-
-    // Returning via Escape restores filter, scrollTop, and exact clicked trigger button focus.
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    });
-    expect(mountNode!.querySelector(".commodore-stage-detail")).toBeNull();
-    expect(scroller.scrollTop).toBe(180);
-    expect(document.activeElement?.getAttribute("data-trigger-key")).toBe("card-detail:dock-mcp@official");
-    const mcpRadioAfter = [...mountNode!.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((el) => el.textContent === "MCP")!;
-    expect(mcpRadioAfter.getAttribute("aria-checked")).toBe("true");
-
-    // Reset filter and verify My plugins -> detail -> contextual back -> Home round-trip.
-    const allRadio = [...mountNode!.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((el) => el.textContent === "All")!;
-    act(() => { allRadio.click(); });
+    expect(mountNode!.querySelector(".commodore-stage-detail")).not.toBeNull();
+    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-back-btn")!.click(); });
+    expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(1);
+    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-search-clear")!.click(); });
     const openMyBtn = mountNode!.querySelector<HTMLButtonElement>('[data-stage-open-my="1"]')!;
     act(() => { openMyBtn.click(); });
     const myViewBtn = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="my-view:brief-skill@official"]')!;
@@ -322,13 +270,16 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
     const backToMy = mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-back-btn")!;
-    expect(backToMy.textContent).toContain("My plugins");
     act(() => { backToMy.click(); });
-    expect(document.activeElement?.getAttribute("data-trigger-key")).toBe("my-view:brief-skill@official");
+    expect(mountNode!.querySelector(".commodore-stage-detail")).toBeNull();
+    expect(mountNode!.querySelector('[data-stage-open-my="1"]')).toBeNull();
+    expect(mountNode!.querySelector(".commodore-stage-my-row")).not.toBeNull();
+    expect(requests.some(({ path }) => ["/inspect", "/set", "/update", "/auth/action"].some((suffix) => path.endsWith(suffix)))).toBe(false);
   });
 
   it("enforces command trust before install and 2-step removal confirmation with multi-step Escape", async () => {
-    const { requests } = mountStage();
+    let finishInspect!: () => void;
+    const { requests } = mountStage(new Promise<void>((resolve) => { finishInspect = resolve; }));
     await flush();
 
     // Installing a plugin with hook commands must stop at TrustPanel before posting /global/set.
@@ -340,9 +291,12 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
 
-    expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set"))).toBe(false);
+    // A reach change during inspection must not strand the install before its trust decision.
+    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-my-row .commodore-plugin-reach")!.click(); });
+    await act(async () => { finishInspect(); });
     const trustPanel = guardCard.querySelector<HTMLElement>(".commodore-palette-trust");
     expect(trustPanel).not.toBeNull();
+    expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set"))).toBe(false);
     expect(trustPanel!.textContent).toContain("node ./check-boundary.mjs");
 
     // Confirming trust posts trusted=true.

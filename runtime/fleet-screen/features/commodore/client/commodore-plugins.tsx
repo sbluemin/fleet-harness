@@ -2549,7 +2549,7 @@ function StageDetailView({
                   <ObjectiveReachButton
                     t={t}
                     on={isGlobalReachOn}
-                    locked={false}
+                    locked={working || disabled}
                     label={t(isGlobalReachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off", { who: t("commodore.plugins.reach.everyone") })}
                     onToggle={() => onToggleGlobalReach(!isGlobalReachOn)}
                   />
@@ -2611,7 +2611,7 @@ function StageDetailView({
                       <ObjectiveReachButton
                         t={t}
                         on={reachLocked || ownReachOn}
-                        locked={reachLocked}
+                        locked={reachLocked || working || disabled}
                         label={reachLocked ? t("commodore.plugins.reach.locked") : t(ownReachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off", { who: cmName })}
                         onToggle={() => onToggleCommodoreReach(candidate.commodoreId, !ownReachOn)}
                       />
@@ -3186,7 +3186,7 @@ export function GlobalPluginsStage(): ReactNode {
           <ObjectiveReachButton
             t={t}
             on={on}
-            locked={false}
+            locked={busy}
             label={label}
             onToggle={() => {
               const originServer = getActiveServer();
@@ -3214,7 +3214,7 @@ export function GlobalPluginsStage(): ReactNode {
         <ObjectiveReachButton
           t={t}
           on={locked || ownOn}
-          locked={locked}
+          locked={locked || busy}
           label={label}
           onToggle={() => {
             const originServer = getActiveServer();
