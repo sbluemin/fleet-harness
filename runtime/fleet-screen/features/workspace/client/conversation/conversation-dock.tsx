@@ -220,6 +220,7 @@ function ConsoleMenuRow({
         <button
           type="button"
           className="conversation-dock-inline-btn"
+          role="menuitem"
           data-server-action="start"
           disabled={starting}
           onClick={(event) => {
@@ -273,7 +274,7 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
     ? true
     : (homeStoreId !== null ? activeServerStore.id === homeStoreId : activeServerStore.kind === "home");
   const activeKind: ConsoleKind = activeIsHome ? "local" : activeManaged.isManaged ? "wsl" : "remote";
-  const activeName = activeLabel?.trim() || state.consoleName.trim() || window.location.hostname || "Fleet Console";
+  const activeName = activeLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
   const activeKindLabel = t(kindLabelKey(activeKind));
   const activePath = activeDetail?.trim() || t(kindPathKey(activeKind));
 
@@ -448,6 +449,7 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
                     <button
                       type="button"
                       className="conversation-dock-manage-btn"
+                      role="menuitem"
                       data-menu-action="manage"
                       onClick={handleManageActive}
                     >
