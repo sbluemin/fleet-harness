@@ -297,7 +297,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(coldBPaths.filter((p) => p === "/api/v1/updates/progress")).toHaveLength(1);
       expect(coldBPaths.filter((p) => p === "/api/v1/browser/objectives/global/state")).toHaveLength(1);
       expect(coldBPaths.filter((p) => p === "/api/v1/commodore/plugins/global/list")).toHaveLength(1);
-      expect(coldBPaths.filter((p) => p === "/api/v1/commodore/marketplaces/list")).toHaveLength(1);
+      expect(coldBPaths.filter((p) => p === "/api/v1/commodore/marketplaces/list")).toHaveLength(0);
       expect(coldBPaths.filter((p) => p === "/api/v1/settings/quota")).toHaveLength(1);
       expect(coldBPaths.filter((p) => p === COMMODORE_ROUTES.list)).toHaveLength(1);
       expect(readCommodoreList().map((row) => row.commodoreId)).toEqual(["cmd-b1"]);

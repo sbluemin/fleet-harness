@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
-import { PopupPortal, getOwnerDocument, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
-import { ConfirmDialog, FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { FeatureErrorBoundary, useViewportFit } from "@fleet-console/ui/react";
 import { DESKTOP_BRAND_MARK_ATTRIBUTE } from "@fleet-console/protocol/desktop/brand";
 import type { SidebarFooterEntryContext, SidebarFooterEntryDescriptor } from "../../shared/surface-contracts.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
@@ -25,11 +25,11 @@ import type { ServerStore } from "../../../../core/client/src/runtime/server-sto
 import type { ConnectionStatus } from "../../../../slots/index.js";
 import { ArchiveMenuItem } from "../archive/archive-entry.js";
 import { useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
+import { ScreenMachineCard } from "../sidebar/unified-sidebar-sections.js";
 import "./conversation-dock.css";
 
 type ConsoleKind = "local" | "wsl" | "remote";
 
-const EMPTY_MANAGED_TARGETS: readonly string[] = [];
 const SWITCH_PULSE_MS = 720;
 
 function kindLabelKey(kind: ConsoleKind): CoreMessageKey {
@@ -237,202 +237,6 @@ function ConsoleMenuRow({
 }
 
 /**
- * 원격 콘솔에서 「이 콘솔 관리」를 눌렀을 때 여는 관리 대화상자.
- * 호스트명·출처·지문은 노출하지 않고 이름 바꾸기·연결 복구·잊기만 기존 ServerManagement 계약으로 수행한다.
- */
-function RemoteConsoleManageDialog({
-  store,
-  openerRef,
-  onClose,
-}: {
-  readonly store: ServerStore;
-  readonly openerRef: RefObject<HTMLButtonElement | null>;
-  readonly onClose: () => void;
-}) {
-  const t = useT();
-  const titleId = useId();
-  const layerId = usePopupLayerId();
-  const slots = useOptionalScreenSlots();
-  const manage = slots?.connections.manage ?? null;
-  const label = useSlotValue(store.connection.label);
-  const detail = useSlotValue(store.connection.detail);
-  const connStatus = useSlotValue(store.connection.status);
-  const access = useSlotValue(store.connection.access);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(label);
-  const [busy, setBusy] = useState(false);
-  const [confirmForget, setConfirmForget] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setDraft(label);
-  }, [label]);
-
-  usePopupDismiss({
-    open: true,
-    layerId,
-    surfaceRef: cardRef,
-    outsidePolicy: "topmost",
-    onDismiss: () => {
-      if (!confirmForget) onClose();
-    },
-  });
-
-  usePopupFocus({
-    open: true,
-    layerId,
-    containerRef: cardRef,
-    initialFocusRef: inputRef,
-    returnFocusRef: openerRef,
-    trapTab: true,
-    restoreFocus: true,
-  });
-
-  if (!manage) return null;
-
-  const pathLabel = detail?.trim() || t("chrome.consoles.path.remote");
-  const statusSummary = [
-    pathLabel,
-    t(serverStatusMessageKey(connStatus)),
-    ...(access === "monitoring" ? [t("screen.servers.readOnly")] : []),
-  ].join(" · ");
-  const trimmed = draft.trim();
-  const canSave = !busy && trimmed.length > 0 && trimmed !== label;
-
-  const handleRename = () => {
-    if (!canSave) return;
-    setBusy(true);
-    setError(null);
-    void manage.rename(store.id, trimmed)
-      .then(() => { onClose(); })
-      .catch(() => { setError(t("chrome.consoles.editFailed")); })
-      .finally(() => { setBusy(false); });
-  };
-
-  return (
-    <>
-      <PopupPortal open layerId={layerId} mode="modal" blocking>
-        <div className="conversation-dock-manage-overlay" role="presentation">
-          <div className="conversation-dock-manage-scrim" role="presentation" aria-hidden="true" />
-          <div
-            ref={cardRef}
-            className="conversation-dock-manage-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            data-server-id={store.id}
-          >
-            <div className="conversation-dock-manage-head">
-              <h2 id={titleId} className="conversation-dock-manage-title">
-                <span>{label || store.id}</span>
-                <span className={kindTagClass("remote")}>{t("chrome.consoles.remote")}</span>
-              </h2>
-              <button
-                type="button"
-                className="conversation-dock-manage-close"
-                aria-label={t("common.close")}
-                onClick={onClose}
-              >
-                ×
-              </button>
-            </div>
-            <p className="conversation-dock-manage-meta">{statusSummary}</p>
-
-            <form
-              className="conversation-dock-manage-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                handleRename();
-              }}
-            >
-              <label className="conversation-dock-manage-field">
-                <span>{t("screen.servers.renameLabel")}</span>
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={draft}
-                  maxLength={120}
-                  disabled={busy}
-                  onChange={(event) => setDraft(event.target.value)}
-                />
-              </label>
-              {error ? <p className="conversation-dock-manage-error" role="alert">{error}</p> : null}
-              <div className="conversation-dock-manage-actions">
-                {connStatus === "closed" ? (
-                  <button
-                    type="button"
-                    className="conversation-dock-manage-action"
-                    disabled={busy}
-                    onClick={() => { store.reopenByUser(); onClose(); }}
-                  >
-                    {t("screen.servers.reconnect")}
-                  </button>
-                ) : null}
-                {connStatus === "unauthorized" ? (
-                  <button
-                    type="button"
-                    className="conversation-dock-manage-action"
-                    disabled={busy}
-                    onClick={() => { onClose(); openAddServerModal(); }}
-                  >
-                    {t("screen.status.repairSubmit")}
-                  </button>
-                ) : null}
-                {connStatus === "incompatible" ? (
-                  <button
-                    type="button"
-                    className="conversation-dock-manage-action"
-                    disabled={busy}
-                    onClick={() => { store.reopenByUser(); onClose(); }}
-                  >
-                    {t("screen.status.checkAgain")}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="conversation-dock-manage-action is-danger"
-                  disabled={busy}
-                  onClick={() => setConfirmForget(true)}
-                >
-                  {t("screen.servers.forget")}
-                </button>
-                <span className="conversation-dock-manage-spacer" />
-                <button type="button" className="conversation-dock-manage-action" onClick={onClose}>
-                  {t("common.cancel")}
-                </button>
-                <button type="submit" className="conversation-dock-manage-action is-primary" disabled={!canSave}>
-                  {t("chrome.consoles.save")}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      </PopupPortal>
-      {confirmForget ? (
-        <ConfirmDialog
-          question={t("screen.servers.forgetConfirmTitle", { name: label || store.id })}
-          cancelLabel={t("common.cancel")}
-          confirmLabel={t("screen.servers.forget")}
-          danger
-          busy={busy}
-          error={error}
-          onCancel={() => setConfirmForget(false)}
-          onConfirm={() => {
-            setBusy(true);
-            setError(null);
-            void manage.forget(store.id)
-              .then(() => { setConfirmForget(false); onClose(); })
-              .catch(() => { setError(t("chrome.consoles.editFailed")); })
-              .finally(() => { setBusy(false); });
-          }}
-        />
-      ) : null}
-    </>
-  );
-}
-
-/**
  * 사이드바 바닥 일체형 앱 메뉴 — 현재 활성 콘솔(이름·종류·경로)을 평면 행으로 보여 주고,
  * 펼친 메뉴에서 현재 콘솔 관리, 로컬·WSL·원격 콘솔 전환, 콘솔 추가와 보관함·도움말·설정을 연결한다.
  */
@@ -451,12 +255,12 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
   const activeManaged = useManagedServer(activeServerStore);
   const shellManaged = slots?.shell.managed ?? null;
   const manage = slots?.connections.manage ?? null;
-  const managedTargets = useOptionalSlotValue(shellManaged?.targets ?? null, EMPTY_MANAGED_TARGETS);
+  const { managesTarget } = activeManaged;
   const homeStoreId = slots?.connections.home?.id ?? null;
 
   const [open, setOpen] = useState(false);
   const [pulsing, setPulsing] = useState(false);
-  const [manageRemoteId, setManageRemoteId] = useState<string | null>(null);
+  const [manageRemote, setManageRemote] = useState<{ id: string; anchor: DOMRect; opener: HTMLButtonElement } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverAnchorRef = useRef<HTMLSpanElement>(null);
@@ -479,6 +283,7 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
     prevActiveIdRef.current = activeId;
     if (prev === null || activeId === null || prev === activeId) return;
     setOpen(false);
+    setManageRemote(null);
     setPulsing(true);
     const timer = window.setTimeout(() => setPulsing(false), SWITCH_PULSE_MS);
     return () => window.clearTimeout(timer);
@@ -489,7 +294,7 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
     const remote: ServerStore[] = [];
     for (const store of serverStores) {
       const isHome = homeStoreId !== null ? store.id === homeStoreId : store.kind === "home";
-      if (isHome || managedTargets.includes(store.id)) {
+      if (isHome || managesTarget(store.id)) {
         if (isHome) local.unshift(store);
         else local.push(store);
       } else {
@@ -497,23 +302,13 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
       }
     }
     return { localStores: local, remoteStores: remote };
-  }, [serverStores, homeStoreId, managedTargets]);
+  }, [serverStores, homeStoreId, managesTarget]);
 
   const canAddConsole = manage !== null || shellManaged?.openAddManaged != null;
   const hasConsoleSwitcher = serverStores.length > 1 || canAddConsole;
   const canManageManaged = activeServerStore !== null && activeManaged.isManaged && shellManaged?.openDetails != null;
   const canManageRemote = activeServerStore !== null && !activeIsHome && !activeManaged.isManaged && manage !== null;
   const canManageActive = canManageManaged || canManageRemote;
-
-  const manageRemoteStore = useMemo(
-    () => (manageRemoteId ? serverStores.find((store) => store.id === manageRemoteId) ?? null : null),
-    [manageRemoteId, serverStores],
-  );
-  useEffect(() => {
-    if (manageRemoteId !== null && manageRemoteStore === null) {
-      setManageRemoteId(null);
-    }
-  }, [manageRemoteId, manageRemoteStore]);
 
   const label = t("chrome.system.menu");
   const triggerTitle = t(
@@ -603,8 +398,9 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
     setOpen(false);
     if (canManageManaged) {
       shellManaged?.openDetails?.(activeServerStore.id);
-    } else if (canManageRemote) {
-      setManageRemoteId(activeServerStore.id);
+    } else if (canManageRemote && triggerRef.current) {
+      const opener = triggerRef.current;
+      setManageRemote({ id: activeServerStore.id, anchor: opener.getBoundingClientRect(), opener });
     }
   };
 
@@ -738,11 +534,10 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
       </div>
       <span className="conversation-dock-popover-anchor" ref={popoverAnchorRef} aria-hidden="true" />
       <SidebarFooterEntries popoverAnchorRef={popoverAnchorRef} />
-      {manageRemoteStore ? (
-        <RemoteConsoleManageDialog
-          store={manageRemoteStore}
-          openerRef={triggerRef}
-          onClose={() => setManageRemoteId(null)}
+      {manageRemote && activeServerStore?.id === manageRemote.id ? (
+        <ScreenMachineCard
+          anchor={manageRemote.anchor} opener={manageRemote.opener} store={activeServerStore}
+          isActive isHome={false} onClose={() => setManageRemote(null)}
         />
       ) : null}
     </div>

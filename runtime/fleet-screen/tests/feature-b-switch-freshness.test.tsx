@@ -985,10 +985,12 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     // Wait past SYNC_POLL_MS (2000ms): closed GlobalPluginsEntry must NOT start background 2s polling.
     await flushUi(2_150);
     const revisitReqs = serverB.connection.requests.slice(beforeRevisit);
-    expect(revisitReqs.filter((r) => r.path === "/api/v1/commodore/marketplaces/list")).toHaveLength(1);
+    expect(revisitReqs.filter((r) => r.path === "/api/v1/commodore/marketplaces/list")).toHaveLength(0);
     expect(revisitReqs.filter((r) => r.path === "/api/v1/taskforce/list").length).toBeLessThanOrEqual(1);
 
-    // Genuine SSE reconnect on the same active server B (no switch) MUST still refresh marketplaces/list once.
+    // An open palette still refreshes once on a genuine reconnect. Closed navigation needs only the count.
+    act(() => root.querySelector<HTMLButtonElement>(".commodore-plugins-nav")!.click());
+    await flushUi(300);
     const beforeReconnect = serverB.connection.requests.length;
     const streamB = serverB.connection.openStreams.get("/api/v1/objectives/events");
     expect(streamB).toBeDefined();

@@ -821,7 +821,7 @@ function UnifiedMachineNotices({ consoles, machines, rows }: {
  * 새 Desktop 다중 서버 자리 기반 머신 카드 — 주소·출처를 노출하지 않고 `detail`·상태와
  * `useManagedServer(store)`의 허용 동작(`start`/`restart`/`stop`·상세 관리) 또는 원격 `rename`·`forget`·복구 동작을 둔다.
  */
-function ScreenMachineCard({ anchor, opener, store, isActive, isHome, onClose }: {
+export function ScreenMachineCard({ anchor, opener, store, isActive, isHome, onClose }: {
   readonly anchor: DOMRect;
   readonly opener: HTMLElement;
   readonly store: ServerStore;
