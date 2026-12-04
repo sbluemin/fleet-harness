@@ -20,7 +20,15 @@ import { COMMODORE_INBOX_SECTION_ID, loadCommodore, openCommodoreMobile, readCom
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
 import { readCommodoreList, setZoneCommodore, useZoneCommodore } from "./commodore-list.js";
-import { COMMODORE_SURFACE_ID, COMMODORE_UUID, consumeCommodoreReveal, openCommodoreTheaterSettings, readCommodoreConversationParams, useCommodoreReveal } from "./commodore-conversation-nav.js";
+import {
+  COMMODORE_SURFACE_ID,
+  COMMODORE_UUID,
+  consumeCommodoreReveal,
+  openCommodoreConversation,
+  openCommodoreTheaterSettings,
+  readCommodoreConversationParams,
+  useCommodoreReveal,
+} from "./commodore-conversation-nav.js";
 import { getT } from "./i18n/index.js";
 import { ComputerScreenShare } from "../../computer-use/client/computer-screen-share.js";
 import { SpeakerMark } from "../../execution/client/agent/chat/group/speaker-mark.js";
