@@ -4,9 +4,8 @@ import {
   computeActorLift,
   createActorReactionTimers,
   hasActiveActorReactionTimers,
-  isActorWorking,
-  pickSharedAutonomousIdleEmote,
-  resolveActorAttentionPulsePreset,
+  actorLeisurePreset,
+  chooseActorAutonomousBeat,
   resolveActorEmotePreset,
   resolveActorPresentation,
   resolveActorStateTransitionReaction,
@@ -1065,79 +1064,24 @@ export function createCompanionRoamSimulation(
           continue;
         }
 
-        // A. 실제 결정 대기 중인 사령관은 딴청 부리지 않고 유한 주의 환기 펄스만 재생한다.
-        if (actor.spec.needsAttention) {
-          const pulse = resolveActorAttentionPulsePreset();
-          if (startActorEmote(actor, pulse.kind, pulse.durationSec, pulse.hopBoost, true)) {
-            actor.lastAutonomousCategory = "emote";
-            startedAny = true;
-          }
-          continue;
-        }
-
-        // 작업 중인 사령관은 작업 집중 포즈를 중심으로 가끔 둘러보거나 짧게 이동한다.
-        if (isActorWorking(actor.spec)) {
-          const workRoll = rand();
-          if (workRoll < 0.35) {
-            const target = pickRoamWaypoint(actor, plannedTargets, { maxDistanceOverride: 190 });
-            plannedTargets.push(target);
-            if (startActorMove(actor, target)) {
-              actor.lastAutonomousCategory = "move";
-              startedAny = true;
-            }
-          } else if (workRoll < 0.72) {
-            plannedTargets.push({ x: actor.x, y: actor.y });
-            if (startActorLookAround(actor, 1.25)) {
-              actor.lastAutonomousCategory = "look";
-              startedAny = true;
-            }
-          } else {
-            plannedTargets.push({ x: actor.x, y: actor.y });
-            if (startActorEmote(actor, "sit", 1.5, 0, false)) {
-              actor.lastAutonomousCategory = "emote";
-              startedAny = true;
-            }
-          }
-          continue;
-        }
-
-        // 유휴 사령관: 직전 행동과 겹치지 않게 보행·질주·두리번거림·더 월드 공용 유한 이모트를 순환한다.
-        const r = rand();
-        const preferNonMove = actor.lastAutonomousCategory === "move";
-        if (!preferNonMove && r < 0.30) {
-          const target = pickRoamWaypoint(actor, plannedTargets);
+        const beat = chooseActorAutonomousBeat(actor.spec, actor.lastAutonomousCategory, actor.lastEmoteKind, rand);
+        let started = false;
+        if (beat.kind === "move") {
+          const target = pickRoamWaypoint(actor, plannedTargets, beat.sprint ? { maxDistanceOverride: 240 } : {});
           plannedTargets.push(target);
-          if (startActorMove(actor, target)) {
-            actor.lastAutonomousCategory = "move";
-            startedAny = true;
-          }
-        } else if (!preferNonMove && r < 0.44) {
-          const target = pickRoamWaypoint(actor, plannedTargets, { maxDistanceOverride: 240 });
-          plannedTargets.push(target);
-          if (startActorMove(actor, target, { sprint: true })) {
-            actor.lastAutonomousCategory = "move";
-            startedAny = true;
-          }
-        } else if (r < 0.58 && actor.lastAutonomousCategory !== "look") {
-          plannedTargets.push({ x: actor.x, y: actor.y });
-          if (startActorLookAround(actor)) {
-            actor.lastAutonomousCategory = "look";
-            startedAny = true;
-          }
-        } else if (preferNonMove && r < 0.28) {
-          const target = pickRoamWaypoint(actor, plannedTargets, { maxDistanceOverride: 220 });
-          plannedTargets.push(target);
-          if (startActorMove(actor, target, { sprint: r < 0.14 })) {
-            actor.lastAutonomousCategory = "move";
-            startedAny = true;
-          }
+          started = startActorMove(actor, target, { sprint: beat.sprint });
         } else {
           plannedTargets.push({ x: actor.x, y: actor.y });
-          const emoteSpec = pickSharedAutonomousIdleEmote(rand(), actor.lastEmoteKind);
-          if (startActorEmote(actor, emoteSpec.kind, emoteSpec.durationSec, emoteSpec.hopBoost, false)) {
-            actor.lastAutonomousCategory = "emote";
-            startedAny = true;
+          if (beat.kind === "work") continue;
+          if (beat.kind === "look") started = startActorLookAround(actor);
+          if (beat.kind === "emote") {
+            const { kind, durationSec, hopBoost } = beat.preset;
+            started = startActorEmote(actor, kind, durationSec, hopBoost, beat.attention);
           }
+        }
+        if (started) {
+          actor.lastAutonomousCategory = beat.kind;
+          startedAny = true;
         }
       }
       return startedAny;
@@ -1157,20 +1101,7 @@ export function createCompanionRoamSimulation(
         actor.lastAutonomousCategory = "look";
         return startActorLookAround(actor);
       }
-      const matched =
-        action === "wave"
-          ? { durationSec: 1.65, hopBoost: 0.95 }
-          : action === "cheer"
-            ? { durationSec: 1.75, hopBoost: 1.25 }
-            : action === "spin"
-              ? { durationSec: 1.25, hopBoost: 1.15 }
-              : action === "twirl"
-                ? { durationSec: 1.35, hopBoost: 1.10 }
-                : action === "clap"
-                  ? { durationSec: 1.55, hopBoost: 0.85 }
-                  : action === "sit"
-                    ? { durationSec: 2.20, hopBoost: 0 }
-                    : { durationSec: 3.55, hopBoost: 0 };
+      const matched = actorLeisurePreset(action);
       actor.lastAutonomousCategory = "emote";
       return startActorEmote(actor, action, matched.durationSec, matched.hopBoost, false);
     },

@@ -578,6 +578,14 @@ describe("desktop companion 3D actors", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a working commodore in its work pose instead of starting a leisure emote", () => {
+    const sim = createCompanionRoamSimulation({ x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 }, { random: () => 0.98 });
+    sim.syncActors([makeActorSpec({ commodoreId: "focused-editor", state: "running", workStep: "edit" })]);
+    sim.startAutonomousCycle();
+    sim.step(0.05);
+    expect(sim.getActorPoses()[0]?.worldAnim).toBe("work-edit");
+  });
+
   it("keeps World director and Companion simulation in pose and expression parity for the same commodore state", () => {
     const director = createChoreographyDirector(new Scene());
     const sim = createCompanionRoamSimulation({ x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 });

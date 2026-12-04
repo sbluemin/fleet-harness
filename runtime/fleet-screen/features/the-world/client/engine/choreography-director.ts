@@ -30,6 +30,7 @@ import {
   advanceActorHopBoost,
   advanceActorReactionTimers,
   createActorReactionTimers,
+  chooseActorAutonomousBeat,
   isActorWorking,
   resolveActorEmotePreset,
   resolveActorPresentation,
@@ -177,6 +178,8 @@ interface ActorPatrolState {
   nextDistrictIdx: number;
   awayFromHome: boolean;
   startWithExcursion: boolean;
+  playedRestBeat: boolean;
+  leisureSprint: boolean;
   route: PatrolWaypoint[];
   faceX: number | null;
   faceZ: number | null;
@@ -1200,6 +1203,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         nextDistrictIdx: Math.floor(Math.random() * 6),
         awayFromHome: false,
         startWithExcursion: order % 2 === 0,
+        playedRestBeat: false,
+        leisureSprint: false,
         route: [],
         faceX: null,
         faceZ: null,
@@ -2984,7 +2989,28 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 }
               }
               ps.waitTimer -= dt;
+              // Between trips the same actor can take one finite leisure beat. Scene events,
+              // the first excursion, nighttime routines and the actual route remain World-owned.
+              if (ps.waitTimer <= 0 && !ps.playedRestBeat && !ps.startWithExcursion && !isNight && !isFocused && !m.spec.needsAttention && m.speechTimer <= 0) {
+                const anim = getOrCreateAnimState(m.spec.id);
+                if (anim.emoteTimer <= 0 && anim.banterTimer <= 0) {
+                  const beat = chooseActorAutonomousBeat(m.spec, null, anim.emoteKind, Math.random);
+                  ps.leisureSprint = beat.kind === "move" && beat.sprint;
+                  if (beat.kind === "emote") {
+                    triggerActorEmote(m.spec.id, beat.preset.kind, beat.preset.durationSec);
+                    m.hopBoost = Math.max(m.hopBoost, beat.preset.hopBoost);
+                    ps.waitTimer = beat.preset.durationSec;
+                  } else if (beat.kind === "look") {
+                    const yaw = Math.random() * 2 * Math.PI;
+                    ps.faceX = m.x + Math.sin(yaw);
+                    ps.faceZ = m.z + Math.cos(yaw);
+                    ps.waitTimer = 1.65;
+                  }
+                }
+                ps.playedRestBeat = true;
+              }
               if (ps.waitTimer <= 0) {
+                ps.playedRestBeat = false;
                 const wantExcursion = ps.startWithExcursion
                   || (ps.awayFromHome ? Math.random() < 0.52 : Math.random() < (isNight ? 0.68 : 0.62));
                 ps.startWithExcursion = false;
@@ -3081,7 +3107,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 ps.stuckTimer = 0;
               }
             }
-            moveSpeed = ps.awayFromHome ? 2.45 : 2.15;
+            moveSpeed = ps.leisureSprint && !isNight ? 3.65 : ps.awayFromHome ? 2.45 : 2.15;
 
             // 마실 중인 두 사령관이 3.2m 이내에서 마주치면(쿨다운 18초) 2.5초간 마주 보고 서서 실제 Fleet 상태 수다!
             if (m.moving && ps.greetCooldown <= 0) {

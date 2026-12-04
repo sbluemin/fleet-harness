@@ -28,7 +28,7 @@ export interface ActorIdleEmoteSpec {
  * 더 월드와 데스크톱 컴패니언이 공유하는 유한(finite) 자율 이모트 카탈로그.
  * 모든 항목은 유한 시간 뒤 정지 포즈로 안착해 절전 rAF 중단을 보장한다.
  */
-export const SHARED_IDLE_AUTONOMOUS_EMOTES: readonly ActorIdleEmoteSpec[] = [
+const SHARED_IDLE_AUTONOMOUS_EMOTES: readonly ActorIdleEmoteSpec[] = [
   { kind: "wave", durationSec: 1.65, hopBoost: 0.95 },
   { kind: "cheer", durationSec: 1.75, hopBoost: 1.25 },
   { kind: "spin", durationSec: 1.25, hopBoost: 1.15 },
@@ -366,7 +366,7 @@ export function resolveActorAttentionPulsePreset(): ActorEmotePresetSpec {
  * 유휴 상태에서 재생할 공용 유한 자율 이모트 하나를 선택한다.
  * 직전 이모트(`previousKind`)와 연속 중복을 피해 다채로운 행동 순환을 유지한다.
  */
-export function pickSharedAutonomousIdleEmote(
+function pickSharedAutonomousIdleEmote(
   roll: number,
   previousKind?: ActorEmoteKind | null,
 ): ActorIdleEmoteSpec {
@@ -376,6 +376,30 @@ export function pickSharedAutonomousIdleEmote(
   const list = candidates.length > 0 ? candidates : SHARED_IDLE_AUTONOMOUS_EMOTES;
   const normalized = Number.isFinite(roll) ? Math.max(0, Math.min(0.999999, roll - Math.floor(roll))) : 0;
   return list[Math.floor(normalized * list.length)]!;
+}
+
+export function actorLeisurePreset(kind: ActorEmoteKind): ActorIdleEmoteSpec {
+  return SHARED_IDLE_AUTONOMOUS_EMOTES.find((preset) => preset.kind === kind)!;
+}
+
+export type ActorAutonomousBeat =
+  | { kind: "move"; sprint: boolean }
+  | { kind: "look" | "work" }
+  | { kind: "emote"; preset: ActorIdleEmoteSpec; attention: boolean };
+
+/** The actor chooses intent; each surface owns when a beat is due and where it can travel. */
+export function chooseActorAutonomousBeat(
+  actor: ActorWorkContext & { needsAttention?: boolean | undefined },
+  previous: "move" | "look" | "emote" | null,
+  lastEmote: ActorEmoteKind | null,
+  random: () => number,
+): ActorAutonomousBeat {
+  if (actor.needsAttention) return { kind: "emote", preset: resolveActorAttentionPulsePreset(), attention: true };
+  if (isActorWorking(actor)) return { kind: "work" };
+  const roll = random();
+  if (previous !== "move" && roll < 0.44) return { kind: "move", sprint: roll >= 0.30 };
+  if (previous !== "look" && roll < 0.58) return { kind: "look" };
+  return { kind: "emote", preset: pickSharedAutonomousIdleEmote(random(), lastEmote), attention: false };
 }
 
 /**
