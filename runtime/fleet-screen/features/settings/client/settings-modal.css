@@ -211,6 +211,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 .settings-modal .settings-pane .global-settings-card > .global-settings-row { border-radius: var(--radius-lg); background: var(--settings-modal-card-face); }
 .settings-modal .settings-pane .global-settings-card > .global-settings-row:has(+ .global-settings-row) { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .settings-modal .settings-pane .global-settings-card > .global-settings-row + .global-settings-row { margin-top: -8px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.settings-modal .settings-pane .global-settings-row.experiments-sub-row { padding-inline-start: 36px; }
 .settings-modal .settings-pane :is(.appearance-controls, .fc-settings-card__body, .settings-group-surface) > :is(p, .global-settings-help, .global-settings-error) { padding: 10px 20px; }
 .settings-modal .settings-pane .theme-card { border-radius: 12px; }
 /* 원격 접속의 카드·고급 드로어도 모달의 둥근 면·여백을 입는다. */

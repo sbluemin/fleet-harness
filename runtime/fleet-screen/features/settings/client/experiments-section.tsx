@@ -17,7 +17,7 @@ import { useViewMode } from "../../../core/client/src/integration/view-mode-stor
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
-import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import type { DesktopCompanionControls } from "../../../slots/index.js";
 
 export function ExperimentsSection({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
@@ -59,11 +59,24 @@ function useExperimentRowFlash(useToken: () => number, takeToken: () => number):
   return flash;
 }
 
-function DesktopCompanionRow({ companion }: { readonly companion: DesktopCompanionControls }) {
+function DesktopCompanionRow({
+  companion,
+  theWorldEnabled,
+  saving,
+}: {
+  readonly companion: DesktopCompanionControls;
+  readonly theWorldEnabled: boolean;
+  readonly saving: boolean;
+}) {
   const t = useT();
   const enabled = useSyncExternalStore(companion.enabled.subscribe, companion.enabled.get, companion.enabled.get);
+  const locked = !theWorldEnabled;
+  const checked = theWorldEnabled && enabled;
   return (
-    <div className="global-settings-row experiments-row">
+    <div
+      className={`global-settings-row experiments-row experiments-sub-row${locked ? " is-disabled" : ""}`}
+      data-companion-sub-row=""
+    >
       <div className="global-settings-row-text">
         <p className="global-settings-resp-title">
           {t("settings.desktopCompanion.title")}
@@ -71,14 +84,22 @@ function DesktopCompanionRow({ companion }: { readonly companion: DesktopCompani
             <p>{t("settings.desktopCompanion.help")}</p>
           </SettingsHelp>
         </p>
+        {locked ? (
+          <p className="global-settings-help" role="status">
+            {t("settings.desktopCompanion.requiresTheWorld")}
+          </p>
+        ) : null}
       </div>
       <div className="experiments-row-controls">
         <SettingsToggle
-          checked={enabled}
+          checked={checked}
           busy={false}
-          disabled={false}
+          disabled={saving || locked}
           ariaLabel={t("settings.desktopCompanion.title")}
-          onChange={(next) => companion.setEnabled(next)}
+          onChange={(next) => {
+            if (!theWorldEnabled) return;
+            companion.setEnabled(next);
+          }}
         />
       </div>
     </div>
@@ -88,7 +109,11 @@ function DesktopCompanionRow({ companion }: { readonly companion: DesktopCompani
 function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
   const t = useT();
   const experiments = state.experiments;
-  const companion = useOptionalScreenSlots()?.shell.companion ?? null;
+  const slots = useOptionalScreenSlots();
+  const activeServer = useOptionalActiveServerStore();
+  const companion = slots?.shell.companion ?? null;
+  const homeConnectionId = slots?.connections.home?.id ?? null;
+  const isHomeServer = homeConnectionId === null || activeServer === null || activeServer.id === homeConnectionId;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
   const taskforceTarget = useExperimentRowFlash(useTaskforceRowHighlight, takeTaskforceRowHighlight);
   const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
@@ -149,11 +174,16 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
             busy={saving}
             disabled={saving}
             ariaLabel={t("settings.theWorld.title")}
-            onChange={(next) => save({ ...experiments, theWorld: next })}
+            onChange={(next) => {
+              save({ ...experiments, theWorld: next });
+              if (!next && isHomeServer && companion?.enabled.get()) {
+                companion.setEnabled(false);
+              }
+            }}
           />
         </div>
       </div>
-      {companion ? <DesktopCompanionRow companion={companion} /> : null}
+      {companion ? <DesktopCompanionRow companion={companion} theWorldEnabled={experiments.theWorld} saving={saving} /> : null}
     </section>
     </>
   );

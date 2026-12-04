@@ -111,7 +111,9 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
     },
     closeCommandBoard: () => { closeCommandBoard(); closeStageView(); },
     desktopCompanion: {
-      isEnabled: () => getScreenSlots()?.shell.companion?.enabled.get() === true,
+      isEnabled: () =>
+        getGlobalSettingsStoreState().state?.experiments.theWorld === true
+        && getScreenSlots()?.shell.companion?.enabled.get() === true,
       subscribeEnabled: (listener) => {
         let unsubSlot: (() => void) | null = null;
         const bind = () => {
@@ -119,6 +121,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
           unsubSlot = getScreenSlots()?.shell.companion?.enabled.subscribe(listener) ?? null;
         };
         bind();
+        const unsubSettings = subscribeGlobalSettings(listener);
         const unsubHost = subscribeScreenRuntimeHost(() => {
           bind();
           listener();
@@ -126,10 +129,12 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         return () => {
           unsubSlot?.();
           unsubSlot = null;
+          unsubSettings();
           unsubHost();
         };
       },
       enter: () => {
+        if (getGlobalSettingsStoreState().state?.experiments.theWorld !== true) return;
         getScreenSlots()?.shell.companion?.enter();
       },
     },
