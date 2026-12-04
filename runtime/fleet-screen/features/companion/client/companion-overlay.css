@@ -1,0 +1,25 @@
+/* 데스크톱 컴패니언 3D 투명 오버레이 표면(불투명 배경·색 리터럴 없음). */
+.companion-overlay-stage {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.companion-overlay-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  touch-action: none;
+}
+
+.companion-overlay-stage[data-companion-hover="true"] .companion-overlay-canvas {
+  cursor: pointer;
+}

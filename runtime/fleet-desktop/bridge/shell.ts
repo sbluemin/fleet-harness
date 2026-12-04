@@ -14,6 +14,8 @@ export interface BridgeRateBudget {
   readonly refillPerSecond: number;
 }
 
+export type BridgeDocumentRole = "main" | "detached" | "companion-overlay" | "companion-chat";
+
 export interface BridgeActionSpec<
   TName extends string = string,
   TArgs = unknown,
@@ -24,13 +26,18 @@ export interface BridgeActionSpec<
   readonly budget: BridgeRateBudget;
   /** 분리 브라우저 창(`detached` 역할 webContents)에서 호출을 허용할지 여부. */
   readonly detachedAllowed: boolean;
+  /**
+   * 허용 문서 역할 목록. 지정하면 이 목록에 포함된 역할만 호출할 수 있다.
+   * 생략하면 기존 규칙(`main` 허용, `detached`는 `detachedAllowed`에 따름, 그 외 역할은 거절)을 적용한다.
+   */
+  readonly allowedRoles?: readonly BridgeDocumentRole[];
   /** Phantom type marker for extracting result types from the catalog. */
   readonly _result?: TResult;
 }
 
 export type BridgeActionCatalog = Readonly<Record<string, BridgeActionSpec>>;
 
-export type BridgeEventAudience = "main" | "detached" | "both";
+export type BridgeEventAudience = "main" | "detached" | "both" | readonly BridgeDocumentRole[];
 
 export interface BridgeEventSpec<
   TTopic extends string = string,

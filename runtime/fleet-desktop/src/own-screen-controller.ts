@@ -16,12 +16,16 @@ import {
   type ChromeBridgeActionName,
   type ChromeSnapshot,
   type ChromeSurfaceRef,
+  type CompanionChatBootstrapData,
+  type CompanionOverlayBootstrapData,
+  type CompanionStateSnapshot,
   type DesktopBootstrapData,
   type DesktopBridgeCallerContext,
   type DesktopBridgeHandlers,
   type DetachedWindowBootstrapData,
 } from "../bridge/index.js";
 import type { ChromeBridgeWireHandlerMap } from "./browser-chrome-bridge/types.js";
+import type { CompanionController } from "./companion-controller.js";
 import type { ConnectionJoinExecutor } from "./connection-join.js";
 import type { ConnectionProjection, ConnectionRegistry } from "./connection-registry.js";
 import type { ConnectionRelay } from "./connection-relay.js";
@@ -184,6 +188,21 @@ export interface OwnScreenCapturePort {
   readonly clear: () => { readonly ok: true };
 }
 
+export type OwnScreenCompanionPort = Pick<
+  CompanionController,
+  | "isEnabled"
+  | "getState"
+  | "getOverlayBootstrapData"
+  | "getChatBootstrapData"
+  | "setEnabled"
+  | "setPointerPassthrough"
+  | "selectCommodore"
+  | "closeChat"
+  | "openMainWindow"
+  | "setTheme"
+  | "setLocale"
+>;
+
 export interface OwnScreenControllerDeps {
   readonly platform: NodeJS.Platform;
   readonly appVersion: string;
@@ -197,6 +216,7 @@ export interface OwnScreenControllerDeps {
   readonly updates?: OwnScreenUpdatesPort;
   readonly pages?: OwnScreenPagesPorts;
   readonly capture?: OwnScreenCapturePort;
+  readonly companion?: OwnScreenCompanionPort;
   /** 필수 크롬 다리 처리기 묶음(`createOwnScreenChromeController` / `createChromeBridgeHandlers`). */
   readonly chrome: OwnScreenChromePorts;
   readonly onBandChanged?: (bandHeight: number) => void;
@@ -213,6 +233,8 @@ export interface OwnScreenController {
   readonly handlers: DesktopBridgeHandlers;
   getBootstrapData(): DesktopBootstrapData;
   getDetachedBootstrapData(caller: DesktopBridgeCallerContext): DetachedWindowBootstrapData;
+  getCompanionOverlayBootstrapData(): CompanionOverlayBootstrapData;
+  getCompanionChatBootstrapData(): CompanionChatBootstrapData;
   /** 집 Console 기동·채택 결과를 "집 서버 연결 등록" 이음매로 넘긴다. 출처는 메인에만 남긴다. */
   registerHomeServerConnection(home: HomeServerConnectionSeam): void;
   homeServerConnection(): HomeServerConnectionSeam | null;
@@ -342,6 +364,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       locale = nextLocale;
       deps.desktopState.locale.save(nextLocale);
       deps.onLocaleChanged?.(nextLocale);
+      deps.companion?.setLocale(nextLocale);
       activeBridge?.emitTopic("detached.localeChanged", { locale: nextLocale });
       return { ok: true as const };
     },
@@ -353,6 +376,7 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       }
       appearance = nextAppearance;
       applyNativeAppearance();
+      deps.companion?.setTheme(appearance.scheme);
       activeBridge?.emitTopic("detached.themeChanged", { theme: appearance.scheme });
       return { ok: true as const };
     },
@@ -650,6 +674,50 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       if (deps.pages) return deps.pages.setPopupSlots(args, caller);
       return { ok: true as const };
     },
+
+    "companion.getState": (): CompanionStateSnapshot => {
+      if (deps.companion) return deps.companion.getState();
+      return {
+        enabled: false,
+        overlayVisible: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        chatOpen: false,
+        selectedCommodoreId: null,
+      };
+    },
+
+    "companion.setEnabled": ({ enabled }): CompanionStateSnapshot => {
+      if (deps.companion) return deps.companion.setEnabled(enabled);
+      return {
+        enabled: false,
+        overlayVisible: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        chatOpen: false,
+        selectedCommodoreId: null,
+      };
+    },
+
+    "companion.setPointerPassthrough": ({ passthrough }) => {
+      if (deps.companion) return deps.companion.setPointerPassthrough(passthrough);
+      return { ok: true as const };
+    },
+
+    "companion.selectCommodore": (args) => {
+      if (deps.companion) return deps.companion.selectCommodore(args);
+      return { ok: true as const };
+    },
+
+    "companion.closeChat": () => {
+      if (deps.companion) return deps.companion.closeChat();
+      return { ok: true as const };
+    },
+
+    "companion.openMainWindow": (args) => {
+      if (deps.companion) return deps.companion.openMainWindow(args);
+      return { ok: true as const };
+    },
   };
 
   return {
@@ -708,6 +776,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           enabled: deps.updatesEnabled === true,
           state: deps.updates?.state() ?? { phase: "idle" },
         },
+        companion: {
+          enabled: deps.companion?.isEnabled() ?? false,
+        },
         popupLayer: {
           mode: "view-pool",
           slots: [...POPUP_LAYER_SLOT_IDS],
@@ -747,6 +818,42 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           mode: "view-pool",
           slots: [...POPUP_LAYER_SLOT_IDS],
         },
+      };
+    },
+
+    getCompanionOverlayBootstrapData(): CompanionOverlayBootstrapData {
+      if (deps.companion) return deps.companion.getOverlayBootstrapData();
+      return {
+        schemaVersion: 1,
+        document: "companion-overlay",
+        platform,
+        locale,
+        theme: appearance.scheme,
+        enabled: false,
+        overlayVisible: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 1 },
+        chatOpen: false,
+        selectedCommodoreId: null,
+      };
+    },
+
+    getCompanionChatBootstrapData(): CompanionChatBootstrapData {
+      if (deps.companion) return deps.companion.getChatBootstrapData();
+      return {
+        schemaVersion: 1,
+        document: "companion-chat",
+        platform,
+        locale,
+        theme: appearance.scheme,
+        enabled: false,
+        mainWindowVisible: true,
+        homeConnectionId: deps.connections?.registry.homeId() ?? null,
+        open: false,
+        commodoreId: null,
+        anchor: null,
+        displayLabel: null,
       };
     },
 

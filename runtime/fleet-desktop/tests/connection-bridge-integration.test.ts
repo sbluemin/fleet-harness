@@ -21,6 +21,8 @@ import {
 } from "../bridge/index.js";
 import {
   DESKTOP_APP_ORIGIN,
+  DESKTOP_COMPANION_CHAT_URL,
+  DESKTOP_COMPANION_OVERLAY_URL,
   createDesktopAppProtocolHandler,
   createDetachedWindowAppProtocolHandler,
 } from "../src/app-scheme.js";
@@ -641,6 +643,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     // future domain, action, or push topic breaks this test until audited here.
     expect(Object.keys(DESKTOP_BRIDGE_DOMAINS).sort()).toEqual([
       "chrome",
+      "companion",
       "connections",
       "pages",
       "popups",
@@ -653,6 +656,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     expect(declaredActionsFromDomains).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((spec) => spec.name).sort());
     expect(Object.keys(DESKTOP_BRIDGE_EVENTS).sort()).toEqual([
       "chrome.snapshot",
+      "companion.chatTargetChanged",
+      "companion.displayChanged",
+      "companion.localeChanged",
+      "companion.stateChanged",
+      "companion.themeChanged",
       "connections.changed",
       "connections.externalAdd",
       "connections.socketClosed",
@@ -705,6 +713,12 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "chrome.setViewerQuality",
       "chrome.setViewport",
       "chrome.suggest",
+      "companion.closeChat",
+      "companion.getState",
+      "companion.openMainWindow",
+      "companion.selectCommodore",
+      "companion.setEnabled",
+      "companion.setPointerPassthrough",
       "connections.add",
       "connections.cancelRelay",
       "connections.forget",
@@ -1064,7 +1078,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
 
     bridge = createScreenBridge({
       ipcMain: ipc.ipcMain,
-      getBootstrap: () => controller.getBootstrapData(),
+      getBootstrap: (role) => {
+        if (role === "companion-overlay") return controller.getCompanionOverlayBootstrapData();
+        if (role === "companion-chat") return controller.getCompanionChatBootstrapData();
+        return controller.getBootstrapData();
+      },
       handlers: controller.handlers,
       now: () => clockMs,
       log: (msg) => logs.push(msg),
@@ -1086,7 +1104,11 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     });
 
     const mainDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/index.html`);
+    const companionOverlayDoc = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL);
+    const companionChatDoc = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
     bridge.attach(mainDoc.contents, { role: "main", windowId: "win-main" });
+    bridge.attach(companionOverlayDoc.contents, { role: "companion-overlay", windowId: "companion-overlay" });
+    bridge.attach(companionChatDoc.contents, { role: "companion-chat", windowId: "companion-chat" });
     const detachSc6Chrome = sc6Chrome.attachMainWindow("win-main", (_topic, snapshot) => {
       bridge?.emit("chrome.snapshot", snapshot, { windowId: "win-main", surface: snapshot.surface });
     });
@@ -1113,6 +1135,14 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     documentBoundSamples.push({
       label: "bootstrap:initial",
       value: ipc.sendSyncBootstrap(mainDoc.contents, mainDoc.mainFrame),
+    });
+    documentBoundSamples.push({
+      label: "bootstrap:companion-overlay",
+      value: ipc.sendSyncBootstrap(companionOverlayDoc.contents, companionOverlayDoc.mainFrame),
+    });
+    documentBoundSamples.push({
+      label: "bootstrap:companion-chat",
+      value: ipc.sendSyncBootstrap(companionChatDoc.contents, companionChatDoc.mainFrame),
     });
 
     // Exercise ALL shell.* and updates.* actions.
@@ -1321,6 +1351,46 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       pngBytes: new Uint8Array([137, 80, 78, 71]),
     });
 
+    // Trigger remaining shell & companion actions and push topics.
+    await callAction("companion.getState", {});
+    await callAction("companion.setEnabled", { enabled: true });
+    clockMs += 5_000;
+    exercisedActions.add("companion.setPointerPassthrough");
+    const passthroughResult = await ipc.invokeCall(
+      companionOverlayDoc.contents,
+      companionOverlayDoc.mainFrame,
+      "companion.setPointerPassthrough",
+      { passthrough: false },
+    );
+    documentBoundSamples.push({ label: "action:companion.setPointerPassthrough", value: passthroughResult });
+    await callAction("companion.selectCommodore", {
+      commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32",
+      anchor: { x: 240, y: 180 },
+      displayLabel: "Bori",
+    });
+    await callAction("companion.closeChat", {});
+    await callAction("companion.openMainWindow", { commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
+    bridge.emit("companion.stateChanged", {
+      enabled: true,
+      overlayVisible: true,
+      mainWindowVisible: true,
+      homeConnectionId: "home",
+      chatOpen: false,
+      selectedCommodoreId: null,
+    });
+    bridge.emit("companion.displayChanged", {
+      workArea: { x: 0, y: 0, width: 1280, height: 720, scaleFactor: 2 },
+    });
+    bridge.emit("companion.chatTargetChanged", {
+      open: false,
+      commodoreId: null,
+      connectionId: "home",
+      anchor: null,
+      displayLabel: null,
+    });
+    bridge.emit("companion.themeChanged", { theme: "dark" });
+    bridge.emit("companion.localeChanged", { locale: "ko" });
+
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).
     bridge.emit("shell.insetsChanged", { top: 0, right: 0, bottom: 0, left: 0 });
     fakeWin.setWindowState({ fullscreen: true });
@@ -1369,14 +1439,15 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("connections.setClosed", { id: remoteId, closed: true });
     await callAction("connections.forget", { id: remoteId });
 
-    // Verify 100% action coverage and 100% push topic coverage!
+    // Verify 100% action coverage and 100% push topic coverage across all attached document roles!
     expect([...exercisedActions].sort()).toEqual(DESKTOP_BRIDGE_ACTION_LIST.map((s) => s.name).sort());
-    const observedTopics = new Set(mainDoc.sent.map((m) => m.topic));
+    const allSent = [...mainDoc.sent, ...companionOverlayDoc.sent, ...companionChatDoc.sent];
+    const observedTopics = new Set(allSent.map((m) => m.topic));
     expect([...observedTopics].sort()).toEqual(Object.keys(DESKTOP_BRIDGE_EVENTS).sort());
-    expect(mainDoc.sent.every((m) => m.channel === BRIDGE_EVENT_CHANNEL)).toBe(true);
+    expect(allSent.every((m) => m.channel === BRIDGE_EVENT_CHANNEL)).toBe(true);
 
-    for (let i = 0; i < mainDoc.sent.length; i += 1) {
-      const msg = mainDoc.sent[i]!;
+    for (let i = 0; i < allSent.length; i += 1) {
+      const msg = allSent[i]!;
       documentBoundSamples.push({ label: `push[${i}]:${msg.topic}`, value: msg.payload });
     }
 

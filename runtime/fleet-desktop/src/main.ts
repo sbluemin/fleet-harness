@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { app, BaseWindow, clipboard, dialog, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
+import { app, BaseWindow, BrowserWindow, clipboard, dialog, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, WebContentsView, type Session } from "electron";
 
 import { recoverConsoleLockSlot } from "@fleet-console/lifecycle";
 import { DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_PROFILE_ID, REMOTE_FILE_CHOOSER_MAX_FILE_BYTES, REMOTE_FILE_CHOOSER_MAX_FILES, REMOTE_FILE_CHOOSER_MAX_TOTAL_BYTES, type DesktopBrowserPlatform, type RemoteBrowserUploadFile, type ViewerCaptureProfile } from "@fleet-console/protocol/desktop";
@@ -16,6 +16,15 @@ import { autoUpdater } from "electron-updater";
 
 import type { BridgeAppUpdateState, BridgeOsPermissionStatus } from "../bridge/index.js";
 import { createDesktopLifecycle } from "./app-lifecycle.js";
+import {
+  COMPANION_CHAT_MIN_HEIGHT,
+  COMPANION_CHAT_MIN_WIDTH,
+  createCompanionController,
+  createElectronCompanionDisplaySource,
+  type CompanionChatWindowLike,
+  type CompanionController,
+  type CompanionOverlayWindowLike,
+} from "./companion-controller.js";
 import { persistProfileSessionCookies, PROFILE_SESSION_COOKIE_MAX_AGE_SECONDS, PROFILE_SESSION_COOKIE_PERSIST_TIMEOUT_MS, type ProfileCookieJar, type ProfileCookieRecord } from "./browser-profile-cookies.js";
 import { describeConsoleLockRecoverDialog, describeConsoleLockRecoverRefusedDialog, isConsoleConflict, showBootFailureAndExit, showConsoleConflictAndQuit } from "./boot-dialogs.js";
 import { createConsoleControls } from "./console-controls.js";
@@ -58,7 +67,15 @@ import { createBrowserPasswordVault } from "./browser-password-vault.js";
 import { DESKTOP_BROWSER_HISTORY, DESKTOP_BROWSER_CHROME_HISTORY } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS } from "@fleet-console/protocol/desktop/browser-passwords";
 import { type DesktopShellWindow } from "./shell-window.js";
-import { applyOwnScreenWindowPolicy, createSecureShellWindow, INITIAL_WINDOWS_TITLE_BAR_OVERLAY, CONVERSATION_TOP_ROW, trafficLightPosition } from "./window-policy.js";
+import {
+  applyOwnScreenWindowPolicy,
+  createSecureCompanionChatWindow,
+  createSecureCompanionOverlayWindow,
+  createSecureShellWindow,
+  INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
+  CONVERSATION_TOP_ROW,
+  trafficLightPosition,
+} from "./window-policy.js";
 import {
   createDesktopAppProtocolHandler,
   createDetachedWindowAppProtocolHandler,
@@ -888,6 +905,7 @@ async function boot(): Promise<void> {
     });
     return Promise.race([work, timeout]).finally(() => { if (timer) clearTimeout(timer); });
   };
+  let companionControllerRef: CompanionController | null = null;
   const lifecycle = createDesktopLifecycle(app, async () => {
     const ownScreenDeviceStorage = createDeviceStorage(path.join(app.getPath("userData"), "desktop-device-storage.json"));
     const ownScreenKnownHostsPath = path.join(environment.dataDir, "remote", "known-hosts.json");
@@ -1528,6 +1546,43 @@ async function boot(): Promise<void> {
         : {}),
       log: (message) => logger.info(message),
     });
+    const companionController = createCompanionController({
+      platform: process.platform,
+      store: desktopState.companion,
+      initialLocale: desktopState.locale.load() ?? entryLanguage,
+      initialTheme: entryPalette?.scheme ?? "dark",
+      initialHomeConnectionId: ownScreenRegistry.homeId(),
+      initialMainWindowVisible: true,
+      displays: createElectronCompanionDisplaySource(screen),
+      createOverlayWindow: (workArea) =>
+        createSecureCompanionOverlayWindow(BrowserWindow, {
+          bounds: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
+          iconPath: desktopResources.iconPath,
+          platform: process.platform,
+          screenPreloadPath: desktopResources.screenPreloadPath,
+          screenSession: ownScreenSession,
+          onPermissionDenied: (permission, phase) => {
+            logger.info(`companion overlay permission ${phase} denied permission=${permission}`);
+          },
+        }) as unknown as CompanionOverlayWindowLike,
+      createChatWindow: (bounds) =>
+        createSecureCompanionChatWindow(BrowserWindow, {
+          bounds,
+          minWidth: COMPANION_CHAT_MIN_WIDTH,
+          minHeight: COMPANION_CHAT_MIN_HEIGHT,
+          iconPath: desktopResources.iconPath,
+          platform: process.platform,
+          screenPreloadPath: desktopResources.screenPreloadPath,
+          screenSession: ownScreenSession,
+          onPermissionDenied: (permission, phase) => {
+            logger.info(`companion chat permission ${phase} denied permission=${permission}`);
+          },
+        }) as unknown as CompanionChatWindowLike,
+      showMainWindow: () => lifecycle.show(),
+      getBridge: () => screenBridge,
+      log: (message) => logger.info(message),
+    });
+    companionControllerRef = companionController;
     const ownScreenController = createOwnScreenController({
       platform: process.platform,
       appVersion: app.getVersion(),
@@ -1546,6 +1601,7 @@ async function boot(): Promise<void> {
       },
       pages: ownScreenPageSlots,
       capture: ownScreenComputerCapture,
+      companion: companionController,
       chrome: ownScreenChrome,
       updates: {
         state: () => (shellUpdater ? toBridgeAppUpdateState(shellUpdater.snapshot()) : { phase: "idle" }),
@@ -1587,16 +1643,19 @@ async function boot(): Promise<void> {
       ["detached.fontsScaleChanged", { audience: "detached" }],
     ]);
     screenBridge = createScreenBridge({
-      getBootstrap: (role, caller) =>
-        role === "detached"
-          ? ownScreenController.getDetachedBootstrapData(caller)
-          : ownScreenController.getBootstrapData(),
+      getBootstrap: (role, caller) => {
+        if (role === "detached") return ownScreenController.getDetachedBootstrapData(caller);
+        if (role === "companion-overlay") return ownScreenController.getCompanionOverlayBootstrapData();
+        if (role === "companion-chat") return ownScreenController.getCompanionChatBootstrapData();
+        return ownScreenController.getBootstrapData();
+      },
       handlers: ownScreenController.handlers,
       extraTopicPolicies: ownScreenExtraTopicPolicies,
       log: (message) => logger.info(message),
     });
     ownScreenUpdateEmitHook = (state) => { screenBridge?.emit("updates.stateChanged", state); };
     const unsubOwnScreenRegistry = ownScreenRegistry.subscribe(() => {
+      companionController.setHomeConnectionId(ownScreenRegistry.homeId());
       screenBridge?.emit("connections.changed", {
         all: toBridgeConnectionRecords(ownScreenRegistry.listProjections(), ownScreenManagedLifecycle.cachedDetails),
         homeId: ownScreenRegistry.homeId(),
@@ -1661,6 +1720,8 @@ async function boot(): Promise<void> {
       ownScreenChrome = null;
       ownScreenDetachedShells.clear();
       ownScreenPageSlots.dispose();
+      companionController.dispose();
+      if (companionControllerRef === companionController) companionControllerRef = null;
       screenBridge?.dispose();
       ownScreenController.dispose();
     };
@@ -1695,7 +1756,14 @@ async function boot(): Promise<void> {
             getZoomFactor: () => createdWindow.consoleContents.getZoomFactor(),
           })
           : null;
+        createdWindow.base.on("show", () => {
+          companionController.setMainWindowVisible(true);
+        });
+        createdWindow.base.on("hide", () => {
+          companionController.setMainWindowVisible(false);
+        });
         createdWindow.base.once("closed", () => {
+          companionController.setMainWindowVisible(false);
           ownScreenExternalAdd.markDocumentNotReady();
           ownScreenRelay.cancelAll();
           ownScreenSocketRelay.closeForSender(createdWindow.consoleContents);
@@ -1826,6 +1894,7 @@ async function boot(): Promise<void> {
         const signaled = await ownScreenController.waitForSignalReady(3_000);
         logger.info(`own-screen signalReady ${signaled ? "received" : "timed out; continuing dismiss"}`);
         ownScreenExternalAdd.markDocumentReady();
+        companionController.reconcile();
       },
       dev: !isPackaged,
       lang: entryLanguage,
@@ -1965,7 +2034,15 @@ async function boot(): Promise<void> {
     wslConsoles?.unwatch();
     // Quit ends the WSL Consoles this Desktop manages together with its own, each through its stop request.
     await Promise.all([computerUseHost?.stop(), supervisor.stop(), wslConsoles?.stopAll(), persistOpenProfileSessionCookies()]);
-  }));
+  }), {
+    shouldKeepAliveOnWindowAllClosed: () => companionControllerRef?.isEnabled() === true,
+    onBeforeQuit: () => {
+      companionControllerRef?.prepareForQuit();
+    },
+    onQuitPreparationFailed: () => {
+      companionControllerRef?.recoverFromFailedQuit();
+    },
+  });
   const consoleRelaunch = isPackaged
     ? createConsoleRelaunchController({
       currentVersion: () => readInstalledVersion(runtimePaths.latest) ?? "",

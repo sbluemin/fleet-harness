@@ -24,6 +24,8 @@ import {
   type BridgeIpcMainLike,
   type BridgeSenderFrame,
   type BridgeWebContents,
+  type ScreenBridgeCaller,
+  type ScreenBridgeRole,
 } from "../src/screen-bridge.js";
 
 function createTestDispatcher() {
@@ -46,9 +48,9 @@ function createTestDispatcher() {
     },
   };
 
-  const received: Array<{ action: string; args: unknown; role: "main" | "detached" }> = [];
+  const received: Array<{ action: string; args: unknown; role: ScreenBridgeRole }> = [];
   const actions = createBridgeActionRegistry([PAGES_BRIDGE_ACTIONS, POPUPS_BRIDGE_ACTIONS]);
-  const handlers: Record<string, (args: unknown, caller: { role: "main" | "detached" }) => { ok: true }> = {};
+  const handlers: Record<string, (args: unknown, caller: ScreenBridgeCaller) => { ok: true }> = {};
   for (const name of actions.keys()) {
     handlers[name] = (args, caller) => {
       received.push({ action: name, args, role: caller.role });

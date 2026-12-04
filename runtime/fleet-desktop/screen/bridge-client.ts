@@ -60,6 +60,14 @@ import {
   type BridgeWindowState,
   type BridgeWslDistro,
   type BridgeWslInspection,
+  type CompanionAnchor,
+  type CompanionChatBootstrapData,
+  type CompanionChatTarget,
+  type CompanionOpenMainWindowInput,
+  type CompanionOverlayBootstrapData,
+  type CompanionSelectCommodoreInput,
+  type CompanionStateSnapshot,
+  type CompanionWorkArea,
   type DesktopBootstrapData,
   type DesktopPreloadApi,
   type PopupLayerSlotId,
@@ -116,6 +124,14 @@ export {
   type BridgeWindowState,
   type BridgeWslDistro,
   type BridgeWslInspection,
+  type CompanionAnchor,
+  type CompanionChatBootstrapData,
+  type CompanionChatTarget,
+  type CompanionOpenMainWindowInput,
+  type CompanionOverlayBootstrapData,
+  type CompanionSelectCommodoreInput,
+  type CompanionStateSnapshot,
+  type CompanionWorkArea,
   type DesktopBootstrapData,
   type DesktopPreloadApi,
   type PopupLayerSlotId,
@@ -221,6 +237,13 @@ export interface DesktopBridgeClient {
     download(): Promise<{ readonly ok: true }>;
     install(): Promise<{ readonly ok: true }>;
   };
+  readonly companion: {
+    getState(): Promise<CompanionStateSnapshot>;
+    setEnabled(input: { readonly enabled: boolean }): Promise<CompanionStateSnapshot>;
+    selectCommodore(input: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
+    closeChat(): Promise<{ readonly ok: true }>;
+    openMainWindow(input?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
+  };
   readonly on: {
     connectionsChanged(listener: (payload: { readonly all: readonly BridgeConnectionRecord[]; readonly homeId: string | null }) => void): BridgeUnsubscribe;
     connectionsWake(listener: (payload: BridgeConnectionsWakeEvent) => void): BridgeUnsubscribe;
@@ -239,6 +262,7 @@ export interface DesktopBridgeClient {
     attachment(listener: (payload: BridgeAttachmentEvent) => void): BridgeUnsubscribe;
     chromeSnapshot(listener: (snapshot: ChromeSnapshot) => void): BridgeUnsubscribe;
     updatesStateChanged(listener: (payload: BridgeAppUpdateState) => void): BridgeUnsubscribe;
+    companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): BridgeUnsubscribe;
   };
 }
 
@@ -267,7 +291,7 @@ export function createBridgeUnavailableError(action: string): Error {
   return new Error(`bridge_unavailable:${action}`);
 }
 
-export type BridgePreloadDomainName = "shell" | "connections" | "pages" | "popups" | "chrome" | "updates";
+export type BridgePreloadDomainName = "shell" | "connections" | "pages" | "popups" | "chrome" | "updates" | "companion";
 
 export type BridgeDomainKey =
   | "bootstrap"
@@ -305,6 +329,7 @@ const ALL_BRIDGE_DOMAINS: readonly BridgeDomainKey[] = Object.freeze([
   "pages",
   "chrome",
   "updates",
+  "companion",
   "on",
 ]);
 
@@ -316,6 +341,7 @@ export const PRELOAD_BRIDGE_DOMAINS: readonly BridgePreloadDomainName[] = Object
   "popups",
   "chrome",
   "updates",
+  "companion",
 ]);
 
 /**
@@ -414,6 +440,13 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "download",
     "install",
   ] as const satisfies readonly (keyof DesktopBridgeClient["updates"])[]),
+  companion: Object.freeze([
+    "getState",
+    "setEnabled",
+    "selectCommodore",
+    "closeChat",
+    "openMainWindow",
+  ] as const satisfies readonly (keyof DesktopBridgeClient["companion"])[]),
 } as const);
 
 export interface PreloadOnTopicMapping {
@@ -443,6 +476,7 @@ export const PRELOAD_ON_TOPIC_MAPPINGS: readonly PreloadOnTopicMapping[] = Objec
   { clientMethod: "attachment", preloadMethod: "pagesAttachment" },
   { clientMethod: "chromeSnapshot", preloadMethod: "chromeSnapshot" },
   { clientMethod: "updatesStateChanged", preloadMethod: "updatesStateChanged" },
+  { clientMethod: "companionStateChanged", preloadMethod: "companionStateChanged" },
 ]);
 
 const NOOP_UNSUBSCRIBE: BridgeUnsubscribe = () => {};
@@ -457,6 +491,7 @@ export function createAllMemoryFakeDomainSources(): BridgeDomainSources {
     pages: "memory-fake",
     chrome: "memory-fake",
     updates: "memory-fake",
+    companion: "memory-fake",
     on: "memory-fake",
   };
 }
@@ -575,6 +610,12 @@ export function resolveDesktopBridge(
     PRELOAD_BRIDGE_METHODS.updates,
     missingMethods,
   );
+  const companionResult = adaptPreloadDomain(
+    "companion",
+    getRawObject("companion"),
+    PRELOAD_BRIDGE_METHODS.companion,
+    missingMethods,
+  );
 
   // Adapt `on`: bind real preload subscriptions; missing topics become silent no-ops (never fake).
   const rawOn = getRawObject("on");
@@ -605,6 +646,7 @@ export function resolveDesktopBridge(
     pages: pagesResult.source,
     chrome: chromeResult.source,
     updates: updatesResult.source,
+    companion: companionResult.source,
     on: onSource,
   };
 
@@ -621,6 +663,7 @@ export function resolveDesktopBridge(
     pages: pagesResult.adapted as unknown as DesktopBridgeClient["pages"],
     chrome: chromeResult.adapted as unknown as ChromeBridgeClient,
     updates: updatesResult.adapted as unknown as DesktopBridgeClient["updates"],
+    companion: companionResult.adapted as unknown as DesktopBridgeClient["companion"],
     on: adaptedOn as unknown as DesktopBridgeClient["on"],
   };
 
@@ -848,6 +891,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       enabled: true,
       state: { phase: "idle" },
     },
+    companion: {
+      enabled: false,
+    },
     popupLayer: {
       mode: "same-document",
     },
@@ -870,6 +916,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     pages: { ...baseBootstrap.pages, ...options.bootstrap?.pages },
     fonts: { ...baseBootstrap.fonts, ...options.bootstrap?.fonts },
     updates: { ...baseBootstrap.updates, ...options.bootstrap?.updates },
+    companion: { ...baseBootstrap.companion, ...options.bootstrap?.companion },
     popupLayer: { ...baseBootstrap.popupLayer, ...options.bootstrap?.popupLayer },
   };
 
@@ -971,6 +1018,15 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
   const attachment = createTopicEmitter<BridgeAttachmentEvent>();
   const chromeSnapshot = createTopicEmitter<ChromeSnapshot>();
   const updatesStateChanged = createTopicEmitter<BridgeAppUpdateState>();
+  const companionStateChanged = createTopicEmitter<CompanionStateSnapshot>();
+  let companionState: CompanionStateSnapshot = {
+    enabled: bootstrap.companion.enabled,
+    overlayVisible: bootstrap.companion.enabled,
+    mainWindowVisible: true,
+    homeConnectionId: currentHomeId,
+    chatOpen: false,
+    selectedCommodoreId: null,
+  };
 
   const bridge: DesktopBridgeClient = {
     bootstrap,
@@ -1542,6 +1598,59 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         return { ok: true };
       },
     },
+    companion: {
+      async getState() {
+        record("companion.getState", {});
+        return companionState;
+      },
+      async setEnabled(input) {
+        record("companion.setEnabled", input);
+        if (typeof input?.enabled !== "boolean") {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        companionState = {
+          ...companionState,
+          enabled: input.enabled,
+          overlayVisible: input.enabled,
+          chatOpen: input.enabled ? companionState.chatOpen : false,
+          selectedCommodoreId: input.enabled ? companionState.selectedCommodoreId : null,
+        };
+        companionStateChanged.emit(companionState);
+        return companionState;
+      },
+      async selectCommodore(input) {
+        record("companion.selectCommodore", input);
+        if (typeof input?.commodoreId !== "string" || input.commodoreId.length === 0) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        companionState = {
+          ...companionState,
+          chatOpen: true,
+          selectedCommodoreId: input.commodoreId,
+        };
+        companionStateChanged.emit(companionState);
+        return { ok: true };
+      },
+      async closeChat() {
+        record("companion.closeChat", {});
+        companionState = {
+          ...companionState,
+          chatOpen: false,
+          selectedCommodoreId: null,
+        };
+        companionStateChanged.emit(companionState);
+        return { ok: true };
+      },
+      async openMainWindow(input) {
+        record("companion.openMainWindow", input ?? {});
+        companionState = {
+          ...companionState,
+          mainWindowVisible: true,
+        };
+        companionStateChanged.emit(companionState);
+        return { ok: true };
+      },
+    },
     on: {
       connectionsChanged: connectionsChanged.subscribe,
       connectionsWake: connectionsWake.subscribe,
@@ -1560,6 +1669,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       attachment: attachment.subscribe,
       chromeSnapshot: chromeSnapshot.subscribe,
       updatesStateChanged: updatesStateChanged.subscribe,
+      companionStateChanged: companionStateChanged.subscribe,
     },
   };
 

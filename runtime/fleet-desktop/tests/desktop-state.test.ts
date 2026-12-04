@@ -45,6 +45,22 @@ describe("desktop state", () => {
     expect(() => state.window.save({ x: 0, y: 0, width: 1000, height: 700, maximized: false })).not.toThrow();
     expect(state.window.load()).toBeNull();
   });
+
+  it("defaults companion setting to off and preserves it without clobbering sibling fields", () => {
+    const file = statePath();
+    const state = createDesktopState(file);
+    expect(state.companion.load()).toEqual({ enabled: false });
+
+    state.zoom.save(1);
+    state.companion.save({ enabled: true });
+    expect(createDesktopState(file).companion.load()).toEqual({ enabled: true });
+    expect(createDesktopState(file).zoom.load()).toBe(1);
+
+    // Corrupt companion entry must fail closed to off (false) while preserving zoom.
+    fs.writeFileSync(file, JSON.stringify({ zoomLevel: 2, companion: { enabled: "yes" } }));
+    expect(state.companion.load()).toEqual({ enabled: false });
+    expect(state.zoom.load()).toBe(2);
+  });
 });
 
 describe("initial window", () => {

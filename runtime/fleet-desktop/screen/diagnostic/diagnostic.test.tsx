@@ -124,6 +124,7 @@ describe("Diagnostic screen", () => {
         pages: { viewport: null, presentations: [] },
         fonts: { scale: 1 },
         updates: { enabled: false, state: { phase: "idle" } },
+        companion: { enabled: false },
         popupLayer: { mode: "same-document" },
       },
       shell: {
@@ -242,6 +243,42 @@ describe("Diagnostic screen", () => {
         },
         async install() {
           realCalls.push({ method: "updates.install", args: {} });
+          return { ok: true };
+        },
+      },
+      companion: {
+        async getState() {
+          realCalls.push({ method: "companion.getState", args: {} });
+          return {
+            enabled: false,
+            overlayVisible: false,
+            mainWindowVisible: true,
+            homeConnectionId: null,
+            chatOpen: false,
+            selectedCommodoreId: null,
+          };
+        },
+        async setEnabled(args) {
+          realCalls.push({ method: "companion.setEnabled", args });
+          return {
+            enabled: args.enabled,
+            overlayVisible: args.enabled,
+            mainWindowVisible: true,
+            homeConnectionId: null,
+            chatOpen: false,
+            selectedCommodoreId: null,
+          };
+        },
+        async selectCommodore(args) {
+          realCalls.push({ method: "companion.selectCommodore", args });
+          return { ok: true };
+        },
+        async closeChat() {
+          realCalls.push({ method: "companion.closeChat", args: {} });
+          return { ok: true };
+        },
+        async openMainWindow(args) {
+          realCalls.push({ method: "companion.openMainWindow", args: args ?? {} });
           return { ok: true };
         },
       },
@@ -364,6 +401,7 @@ describe("Diagnostic screen", () => {
         pagesAttachment: () => () => {},
         chromeSnapshot: () => () => {},
         updatesStateChanged: () => () => {},
+        companionStateChanged: () => () => {},
       },
     };
 
@@ -381,9 +419,10 @@ describe("Diagnostic screen", () => {
       pages: "preload",
       chrome: "preload",
       updates: "preload",
+      companion: "preload",
       on: "preload",
     });
-    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "on"]);
+    expect(resolved.preloadDomains).toEqual(["bootstrap", "shell", "connections", "popups", "pages", "chrome", "updates", "companion", "on"]);
     expect(resolved.unavailableDomains).toEqual([]);
     expect(resolved.bridge.chrome).toBeDefined();
     expect("fonts" in resolved.bridge).toBe(false);
@@ -404,7 +443,7 @@ describe("Diagnostic screen", () => {
 
       const diagRoot = rootEl.querySelector("[data-fleet-diagnostic='ready']");
       expect(diagRoot?.getAttribute("data-bridge-mode")).toBe("preload");
-      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,on");
+      expect(diagRoot?.getAttribute("data-preload-domains")).toBe("bootstrap,shell,connections,popups,pages,chrome,updates,companion,on");
       expect(diagRoot?.getAttribute("data-unavailable-domains")).toBe("");
       expect(diagRoot?.getAttribute("data-missing-methods")).toBe("");
       // Preload mode NEVER renders fake-preview badge or fake-method summary.
@@ -556,6 +595,7 @@ describe("Diagnostic screen", () => {
       pages: { viewport: null, presentations: [] },
       fonts: { scale: 1 },
       updates: { enabled: true, state: { phase: "idle" } },
+      companion: { enabled: false },
       popupLayer: { mode: "same-document" },
     };
 

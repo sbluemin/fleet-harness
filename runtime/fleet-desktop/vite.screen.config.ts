@@ -122,6 +122,8 @@ export default defineConfig({
         index: path.resolve(screenDir, "index.html"),
         popup: path.resolve(screenDir, "popup.html"),
         browserWindow: path.resolve(screenDir, "browser-window.html"),
+        companionOverlay: path.resolve(screenDir, "companion-overlay.html"),
+        companionChat: path.resolve(screenDir, "companion-chat.html"),
       },
     },
   },

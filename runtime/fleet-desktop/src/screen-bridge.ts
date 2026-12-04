@@ -7,14 +7,14 @@ import {
   DESKTOP_BRIDGE_ACTIONS_BY_NAME,
   DESKTOP_BRIDGE_EVENTS,
   bridgeRejectionError,
+  type AnyDesktopBootstrapData,
   type BridgeActionSpec,
+  type BridgeDocumentRole,
   type BridgeEventAudience,
   type BridgeRateBudget,
-  type DesktopBootstrapData,
   type DesktopBridgeEventPayload,
   type DesktopBridgeEventTopic,
   type DesktopBridgeHandlers,
-  type DetachedWindowBootstrapData,
 } from "../bridge/index.js";
 import { DESKTOP_APP_ORIGIN, isAllowedDesktopDocumentUrl, isDesktopAppOrigin } from "./app-scheme.js";
 
@@ -34,7 +34,7 @@ import { DESKTOP_APP_ORIGIN, isAllowedDesktopDocumentUrl, isDesktopAppOrigin } f
  *   떼어낸 창 문서가 자기 표면·자기 창 이외의 주제(연결·저장소·다른 표면)를 절대 받지 못하게 한다.
  */
 
-export type ScreenBridgeRole = "main" | "detached";
+export type ScreenBridgeRole = BridgeDocumentRole;
 
 export interface ScreenBridgeSurfaceRef {
   readonly connectionId: string;
@@ -145,7 +145,7 @@ export interface ScreenBridgeDeps {
   readonly getBootstrap: (
     role: ScreenBridgeRole,
     caller: ScreenBridgeCaller,
-  ) => DesktopBootstrapData | DetachedWindowBootstrapData;
+  ) => AnyDesktopBootstrapData;
   readonly handlers: DesktopBridgeHandlers;
   /** `bridge/chrome.ts` 등 추가 도메인 동작을 한 분배기에 합칠 때 넘긴다. */
   readonly extraActions?: ReadonlyMap<string, BridgeActionSpec>;
@@ -262,6 +262,16 @@ function extractSurfaceRef(payload: unknown): ScreenBridgeSurfaceRef | null {
 
 function sameSurface(a: ScreenBridgeSurfaceRef | null, b: ScreenBridgeSurfaceRef | null): boolean {
   return a !== null && b !== null && a.connectionId === b.connectionId && a.surfaceId === b.surfaceId;
+}
+
+function isAudienceAllowedForRole(audience: BridgeEventAudience, role: ScreenBridgeRole): boolean {
+  if (Array.isArray(audience)) {
+    return audience.includes(role);
+  }
+  if (audience === "both") {
+    return role === "main" || role === "detached";
+  }
+  return audience === role;
 }
 
 export function buildTopicPoliciesFromCatalog(
@@ -399,8 +409,11 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
       deps.log?.("bridge rejected: unknown_action");
       throw bridgeRejectionError("unknown_action");
     }
-    if (auth.caller.role === "detached" && !spec.detachedAllowed) {
-      deps.log?.(`bridge rejected: unauthorized_frame (detached_disallowed action=${spec.name})`);
+    const roleAllowed = spec.allowedRoles
+      ? spec.allowedRoles.includes(auth.caller.role)
+      : (auth.caller.role === "main" || (auth.caller.role === "detached" && spec.detachedAllowed));
+    if (!roleAllowed) {
+      deps.log?.(`bridge rejected: unauthorized_frame (role_disallowed role=${auth.caller.role} action=${spec.name})`);
       throw bridgeRejectionError("unauthorized_frame");
     }
 
@@ -455,17 +468,17 @@ export function createScreenBridgeDispatcher(deps: ScreenBridgeDispatcherDeps): 
         if (target?.sender && contents !== target.sender) continue;
         if (target?.windowId !== undefined && registration.windowId !== target.windowId) continue;
 
-        if (registration.role === "main") {
-          if (policy.audience === "detached") continue;
-        } else {
+        if (!isAudienceAllowedForRole(policy.audience, registration.role)) continue;
+        if (registration.role === "detached") {
           // 떼어낸 창 문서는 허용된 주제 가운데 자기 표면·자기 창에 해당하는 알림만 받는다.
-          if (policy.audience === "main") continue;
           if (policy.surfaceScoped || target?.surface !== undefined) {
             if (!sameSurface(registration.surface, eventSurface)) continue;
           }
           if (policy.windowScoped) {
             if (target?.windowId === undefined || registration.windowId !== target.windowId) continue;
           }
+        } else if (registration.role !== "main" && policy.windowScoped) {
+          if (target?.windowId === undefined || registration.windowId !== target.windowId) continue;
         }
 
         const frame = contents.mainFrame;

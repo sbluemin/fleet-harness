@@ -1,0 +1,288 @@
+import "./companion-overlay.css";
+
+import {
+  mountCompanionOverlay,
+  type CompanionHostTransport,
+  type CompanionOverlayMountHandle,
+  type CompanionWorkArea,
+} from "@fleet-console/screen/companion";
+
+export interface CompanionOverlayBootstrapData {
+  readonly document: "companion-overlay";
+  readonly platform: "darwin" | "win32" | "linux";
+  readonly locale: string;
+  readonly theme: "dark" | "light";
+  readonly enabled: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly workArea: CompanionWorkArea;
+  readonly chatOpen: boolean;
+  readonly selectedCommodoreId: string | null;
+  readonly overlayVisible?: boolean | undefined;
+}
+
+export interface CompanionStateChangedPayload {
+  readonly enabled: boolean;
+  readonly overlayVisible: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly chatOpen: boolean;
+  readonly selectedCommodoreId: string | null;
+}
+
+export interface CompanionDisplayChangedPayload {
+  readonly workArea: CompanionWorkArea;
+}
+
+export interface CompanionChatTargetChangedPayload {
+  readonly open: boolean;
+  readonly commodoreId: string | null;
+  readonly connectionId: string | null;
+  readonly anchor?: { readonly x: number; readonly y: number } | null | undefined;
+  readonly displayLabel?: string | null | undefined;
+}
+
+export interface CompanionOverlayBridgeApi {
+  readonly bootstrap: CompanionOverlayBootstrapData;
+  readonly companion: {
+    readonly setPointerPassthrough: (args: { readonly passthrough: boolean }) => Promise<unknown>;
+    readonly selectCommodore: (args: {
+      readonly commodoreId: string;
+      readonly anchor: { readonly x: number; readonly y: number };
+      readonly displayLabel?: string | undefined;
+    }) => Promise<unknown>;
+  };
+  readonly on: {
+    readonly companionStateChanged?: ((listener: (payload: CompanionStateChangedPayload) => void) => () => void) | undefined;
+    readonly companionDisplayChanged?: ((listener: (payload: CompanionDisplayChangedPayload) => void) => () => void) | undefined;
+    readonly companionChatTargetChanged?: ((listener: (payload: CompanionChatTargetChangedPayload) => void) => () => void) | undefined;
+    readonly companionThemeChanged?: ((listener: (payload: { readonly theme: "dark" | "light" } | "dark" | "light") => void) => () => void) | undefined;
+    readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isCompanionOverlayBridge(value: unknown): value is CompanionOverlayBridgeApi {
+  if (!isRecord(value)) return false;
+  const bootstrap = value.bootstrap;
+  const companion = value.companion;
+  const on = value.on;
+  if (!isRecord(bootstrap) || bootstrap.document !== "companion-overlay") return false;
+  if (!isRecord(companion)) return false;
+  if (typeof companion.setPointerPassthrough !== "function") return false;
+  if (typeof companion.selectCommodore !== "function") return false;
+  return isRecord(on);
+}
+
+function normalizeTheme(payload: unknown): "dark" | "light" | null {
+  if (payload === "dark" || payload === "light") return payload;
+  if (isRecord(payload) && (payload.theme === "dark" || payload.theme === "light")) {
+    return payload.theme;
+  }
+  return null;
+}
+
+function normalizeLocale(payload: unknown): string | null {
+  if (typeof payload === "string" && payload.trim().length > 0) return payload.trim();
+  if (isRecord(payload) && typeof payload.locale === "string" && payload.locale.trim().length > 0) {
+    return payload.locale.trim();
+  }
+  return null;
+}
+
+function normalizeWorkArea(raw: Partial<CompanionWorkArea> | undefined): CompanionWorkArea {
+  const fallbackW = typeof window !== "undefined" ? Math.max(120, Math.round(window.innerWidth || 1280)) : 1280;
+  const fallbackH = typeof window !== "undefined" ? Math.max(120, Math.round(window.innerHeight || 720)) : 720;
+  const fallbackScale = typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+  return {
+    x: typeof raw?.x === "number" && Number.isFinite(raw.x) ? Math.round(raw.x) : 0,
+    y: typeof raw?.y === "number" && Number.isFinite(raw.y) ? Math.round(raw.y) : 0,
+    width: typeof raw?.width === "number" && Number.isFinite(raw.width) && raw.width > 0 ? Math.round(raw.width) : fallbackW,
+    height: typeof raw?.height === "number" && Number.isFinite(raw.height) && raw.height > 0 ? Math.round(raw.height) : fallbackH,
+    scaleFactor: typeof raw?.scaleFactor === "number" && Number.isFinite(raw.scaleFactor) && raw.scaleFactor > 0 ? raw.scaleFactor : fallbackScale,
+  };
+}
+
+function applyDocumentMeta(theme: "dark" | "light", locale: string): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-theme", theme);
+  document.documentElement.setAttribute("lang", locale);
+}
+
+export function resolveCompanionOverlayBridge(): CompanionOverlayBridgeApi {
+  const raw = (window as unknown as { readonly fleetDesktop?: unknown }).fleetDesktop;
+  if (!isCompanionOverlayBridge(raw)) {
+    throw new Error("Companion overlay preload bridge (window.fleetDesktop) is unavailable or invalid.");
+  }
+  return raw;
+}
+
+export function buildDesktopHomeRelayUrl(connectionId: string, contractPath: string): string {
+  const normalizedPath = contractPath.startsWith("/") ? contractPath : `/${contractPath}`;
+  return `/s/${encodeURIComponent(connectionId)}${normalizedPath}`;
+}
+
+export function createDesktopHomeRelayTransport(
+  fetchImpl: typeof globalThis.fetch = window.fetch.bind(window),
+): CompanionHostTransport {
+  return {
+    request(connectionId, contractPath, init) {
+      return fetchImpl(buildDesktopHomeRelayUrl(connectionId, contractPath), init);
+    },
+  };
+}
+
+export interface CompanionOverlayDocumentHandle {
+  readonly mount: CompanionOverlayMountHandle;
+  dispose(): void;
+}
+
+export interface MountCompanionOverlayDocumentOptions {
+  readonly transport?: CompanionHostTransport | undefined;
+}
+
+export function mountCompanionOverlayDocument(
+  rootEl: HTMLElement,
+  bridge: CompanionOverlayBridgeApi,
+  options: MountCompanionOverlayDocumentOptions = {},
+): CompanionOverlayDocumentHandle {
+  const { bootstrap } = bridge;
+  const transport = options.transport ?? createDesktopHomeRelayTransport();
+  const initialTheme: "dark" | "light" = bootstrap.theme === "light" ? "light" : "dark";
+  const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
+  const initialVisible = typeof bootstrap.overlayVisible === "boolean"
+    ? bootstrap.enabled && bootstrap.overlayVisible
+    : bootstrap.enabled;
+  const initialSelectedId = bootstrap.chatOpen ? bootstrap.selectedCommodoreId : null;
+
+  applyDocumentMeta(initialTheme, initialLocale);
+
+  // 초기 상태는 빈 영역 클릭 통과(passthrough: true)로 동기화한다.
+  void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
+
+  const mount = mountCompanionOverlay(
+    rootEl,
+    {
+      homeConnectionId: bootstrap.homeConnectionId,
+      workArea: normalizeWorkArea(bootstrap.workArea),
+      visible: initialVisible,
+      theme: initialTheme,
+      locale: initialLocale,
+      selectedCommodoreId: initialSelectedId,
+    },
+    {
+      transport,
+      callbacks: {
+        onPointerPassthroughChange(passthrough) {
+          void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
+        },
+        onSelectCommodore(selection) {
+          void bridge.companion.selectCommodore({
+            commodoreId: selection.commodoreId,
+            anchor: { x: selection.anchor.x, y: selection.anchor.y },
+            displayLabel: selection.displayLabel,
+          }).catch(() => {});
+        },
+      },
+    },
+  );
+
+  const cleanups: Array<() => void> = [];
+
+  if (typeof bridge.on.companionStateChanged === "function") {
+    cleanups.push(
+      bridge.on.companionStateChanged((payload) => {
+        mount.update({
+          visible: payload.enabled && payload.overlayVisible,
+          homeConnectionId: payload.homeConnectionId,
+          selectedCommodoreId: payload.chatOpen ? payload.selectedCommodoreId : null,
+        });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionDisplayChanged === "function") {
+    cleanups.push(
+      bridge.on.companionDisplayChanged((payload) => {
+        mount.update({
+          workArea: normalizeWorkArea(payload.workArea),
+        });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionChatTargetChanged === "function") {
+    cleanups.push(
+      bridge.on.companionChatTargetChanged((payload) => {
+        mount.update({
+          selectedCommodoreId: payload.open ? payload.commodoreId : null,
+        });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionThemeChanged === "function") {
+    cleanups.push(
+      bridge.on.companionThemeChanged((payload) => {
+        const nextTheme = normalizeTheme(payload);
+        if (!nextTheme) return;
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("data-theme", nextTheme);
+        }
+        mount.update({ theme: nextTheme });
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionLocaleChanged === "function") {
+    cleanups.push(
+      bridge.on.companionLocaleChanged((payload) => {
+        const nextLocale = normalizeLocale(payload);
+        if (!nextLocale) return;
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("lang", nextLocale);
+        }
+        mount.update({ locale: nextLocale });
+      }),
+    );
+  }
+
+  let disposed = false;
+
+  return {
+    mount,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const off of cleanups) {
+        try { off(); } catch { /* ignore */ }
+      }
+      cleanups.length = 0;
+      mount.unmount();
+      void bridge.companion.setPointerPassthrough({ passthrough: true }).catch(() => {});
+    },
+  };
+}
+
+function bootCompanionOverlay(): void {
+  if (typeof document === "undefined") return;
+  const rootEl = document.getElementById("app");
+  if (!rootEl) return;
+  const bridge = resolveCompanionOverlayBridge();
+  const handle = mountCompanionOverlayDocument(rootEl, bridge);
+  window.addEventListener(
+    "pagehide",
+    () => {
+      handle.dispose();
+    },
+    { once: true },
+  );
+}
+
+// 단위 테스트가 모듈을 import할 때는 #app이 없으므로 자동 부팅이 실행되지 않는다.
+if (typeof window !== "undefined" && typeof document !== "undefined" && document.getElementById("app") !== null) {
+  bootCompanionOverlay();
+}

@@ -21,6 +21,14 @@ export function registerComposerDraft(theaterId: string, handle: ComposerDraftHa
   return () => { if (handles.get(theaterId) === handle) handles.delete(theaterId); };
 }
 
+/** 해당 사령관의 입력창이 마운트돼 있으면 포커스를 옮기고 true를 돌려준다. */
+export function focusCommodoreComposer(theaterId: string): boolean {
+  const handle = handles.get(theaterId);
+  if (!handle) return false;
+  handle.focus();
+  return true;
+}
+
 /**
  * 입력창에 쓴 글로 `send`를 한 번 부른다. 글이 비어 있으면 아무것도 보내지 않고 입력창으로 초점만 옮긴다(`"empty"`).
  * 앞선 글이 보내지는 중이면 겹쳐 보내지 않는다(`"busy"`). 보내는 동안 입력창을 예약해 같은 글이 일반 메시지로 겹쳐 나가지 않게 하고,

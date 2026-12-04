@@ -8,6 +8,7 @@ import {
   type DesktopBridgeClient,
 } from "../bridge-client.js";
 import type {
+  DesktopCompanionControls,
   DeviceStorage,
   ManagedConsoleControls,
   ManagedServerState,
@@ -255,6 +256,27 @@ export function createShellSlot(
     }
   };
 
+  const companionEnabled = createSlotValue<boolean>(bootstrap.companion?.enabled === true);
+  const unsubCompanionState = bridge.on.companionStateChanged((next) => {
+    companionEnabled.set(next.enabled === true);
+  });
+  const companion: DesktopCompanionControls = {
+    enabled: companionEnabled,
+    setEnabled(enabled) {
+      const normalized = enabled === true;
+      const previous = companionEnabled.get();
+      companionEnabled.set(normalized);
+      void bridge.companion.setEnabled({ enabled: normalized }).then(
+        (snapshot) => {
+          companionEnabled.set(snapshot.enabled === true);
+        },
+        () => {
+          companionEnabled.set(previous);
+        },
+      );
+    },
+  };
+
   const slot: ShellSlot = {
     appVersion: bootstrap.appVersion,
     layout: "wide",
@@ -277,6 +299,7 @@ export function createShellSlot(
     window: windowControls,
     back: null,
     managed,
+    companion,
   };
 
   return {
@@ -289,6 +312,7 @@ export function createShellSlot(
       unsubCutouts();
       unsubManagedTargets();
       unsubManagedDetails();
+      unsubCompanionState();
     },
   };
 }

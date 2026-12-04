@@ -1,5 +1,5 @@
 import { MACOS_TRAFFIC_LIGHTS } from "@fleet-console/protocol/desktop/chrome";
-import type { BaseWindow, BaseWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
+import type { BaseWindow, BaseWindowConstructorOptions, BrowserWindow, BrowserWindowConstructorOptions, HandlerDetails, Session, WebContents, WebContentsView, WindowOpenHandlerResponse } from "electron";
 
 import { isAllowedDesktopDocumentUrl } from "./app-scheme.js";
 import { keepWindowEnabled } from "./native-modal-guard.js";
@@ -116,9 +116,122 @@ export function createSecureShellWindow(
   return createDesktopShellWindow(base, consoleView, stack);
 }
 
+export interface SecureCompanionWindowOptions {
+  readonly bounds: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  readonly iconPath: string;
+  readonly platform?: NodeJS.Platform;
+  /** 앱 스킴 컴패니언 문서에만 붙는 샌드박스 preload 경로. */
+  readonly screenPreloadPath: string;
+  /** 앱 스킴과 요청 관문이 걸린 화면 전용 세션. */
+  readonly screenSession: Session;
+  readonly onPermissionDenied?: (permission: string, phase: "check" | "request") => void;
+}
+
+export interface SecureCompanionChatWindowOptions extends SecureCompanionWindowOptions {
+  readonly minWidth: number;
+  readonly minHeight: number;
+}
+
+/**
+ * 데스크톱 컴패니언 투명 오버레이 창(`companion-overlay.html`).
+ * 메인 창과 동일한 샌드박스·격리·preload 배선을 이 모듈 한 곳에서 적용하고, 공유 `ownScreenSession`의
+ * 세션 권한 처리기를 덮어쓰지 않으면서 항해·팝업 울타리를 `companion-overlay` 역할로 잠근다.
+ */
+export function createSecureCompanionOverlayWindow(
+  BrowserWindowCtor: typeof BrowserWindow,
+  options: SecureCompanionWindowOptions,
+): BrowserWindow {
+  const windowOptions: BrowserWindowConstructorOptions = {
+    x: options.bounds.x,
+    y: options.bounds.y,
+    width: options.bounds.width,
+    height: options.bounds.height,
+    show: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    backgroundColor: "#00000000",
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: false,
+    alwaysOnTop: true,
+    icon: options.iconPath,
+    ...(options.platform === "darwin" ? { type: "panel" as const } : {}),
+    webPreferences: {
+      ...SECURE_RENDERER_PREFERENCES,
+      backgroundThrottling: false,
+      preload: options.screenPreloadPath,
+      session: options.screenSession,
+    },
+  };
+  const win = new BrowserWindowCtor(windowOptions);
+  applyOwnScreenWindowPolicy(win.webContents, {
+    role: "companion-overlay",
+    installSessionPermissionHandlers: false,
+    ...(options.onPermissionDenied ? { onPermissionDenied: options.onPermissionDenied } : {}),
+  });
+  return win;
+}
+
+/**
+ * 데스크톱 컴패니언 별도 대화 창(`companion-chat.html`).
+ * 포커스 가능한 플로팅 창으로 생성하되, 동일한 샌드박스·격리·preload 배선과 `companion-chat` 역할 울타리를 적용한다.
+ */
+export function createSecureCompanionChatWindow(
+  BrowserWindowCtor: typeof BrowserWindow,
+  options: SecureCompanionChatWindowOptions,
+): BrowserWindow {
+  const windowOptions: BrowserWindowConstructorOptions = {
+    x: options.bounds.x,
+    y: options.bounds.y,
+    width: options.bounds.width,
+    height: options.bounds.height,
+    minWidth: options.minWidth,
+    minHeight: options.minHeight,
+    show: false,
+    frame: false,
+    transparent: false,
+    hasShadow: true,
+    roundedCorners: true,
+    backgroundColor: "#141416",
+    resizable: true,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    focusable: true,
+    alwaysOnTop: true,
+    icon: options.iconPath,
+    webPreferences: {
+      ...SECURE_RENDERER_PREFERENCES,
+      backgroundThrottling: false,
+      preload: options.screenPreloadPath,
+      session: options.screenSession,
+    },
+  };
+  const win = new BrowserWindowCtor(windowOptions);
+  applyOwnScreenWindowPolicy(win.webContents, {
+    role: "companion-chat",
+    installSessionPermissionHandlers: false,
+    ...(options.onPermissionDenied ? { onPermissionDenied: options.onPermissionDenied } : {}),
+  });
+  return win;
+}
+
 export interface OwnScreenWindowPolicyOptions {
-  /** 창 역할(`"main"` 주 화면 창 또는 `"detached"` 떼어낸 브라우저 창). 기본값 `"main"`. */
-  readonly role?: "main" | "detached";
+  /** 창 역할(`"main"` 주 화면 창, `"detached"` 떼어낸 브라우저 창, `"companion-overlay"`, `"companion-chat"`). 기본값 `"main"`. */
+  readonly role?: "main" | "detached" | "companion-overlay" | "companion-chat";
+  /**
+   * 세션 단위 권한 처리기(`setPermissionCheckHandler`/`setPermissionRequestHandler`)를 설치할지 여부.
+   * 기본값 `true`. 주 화면과 같은 `ownScreenSession`을 공유하는 컴패니언 창에서는 `false`로 두어
+   * 주 화면 세션의 권한 처리기를 덮어쓰지 않는다.
+   */
+  readonly installSessionPermissionHandlers?: boolean;
   /**
    * 팝업 층 구현안이 `window.open`을 쓰기로 확정되면 이 한 곳에서만 허용 대상을 연다.
    * null 또는 미지정이면 모든 `window.open`을 거절한다.
@@ -167,10 +280,18 @@ export function applyOwnScreenWindowPolicy(
     return allowed ?? { action: "deny" };
   });
 
+  if (options.installSessionPermissionHandlers === false) {
+    return;
+  }
+
   const permitsClipboardWrite = (permission: string, requestingUrl: string): boolean =>
-    permission === "clipboard-sanitized-write" && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
+    permission === "clipboard-sanitized-write"
+    && (documentKind === "main" || documentKind === "detached")
+    && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
   const permitsLocalFonts = (permission: string, requestingUrl: string): boolean =>
-    permission === "local-fonts" && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
+    permission === "local-fonts"
+    && (documentKind === "main" || documentKind === "detached")
+    && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
   const permitsDisplayCapture = (permission: string, requestingUrl: string): boolean =>
     permission === "display-capture"
     && documentKind === "main"
