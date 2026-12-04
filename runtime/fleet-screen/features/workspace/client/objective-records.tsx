@@ -41,6 +41,7 @@ import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationP
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
 import { closeCommandBoard } from "./command-board/command-board-store.js";
 import { closeConversationSurface } from "./conversation/conversation-surface-store.js";
+import { closeStageView } from "./conversation/stage-view-store.js";
 import { setConversationObjectiveRename } from "./conversation/conversation-slots.js";
 import { useT } from "../../../core/client/src/i18n/index.js";
 
@@ -385,6 +386,7 @@ export function ObjectiveRecords({ aliasEditor, state, onArchived, deletionToast
 function focusConversationObjective(objectiveRecord: ObjectiveRecord): void {
   revealObjectiveStage();
   closeCommandBoard();
+  closeStageView();
   closeConversationSurface();
   setActiveObjective(objectiveRecord.id);
   requestObjectiveKeyboardFocus(objectiveRecord.id);

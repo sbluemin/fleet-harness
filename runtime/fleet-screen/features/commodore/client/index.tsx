@@ -7,7 +7,7 @@ import type { CommodoreClientHost, CommodoreClientSnapshot } from "../shared/con
 import type { PaneDescriptor } from "../../workspace/shared/pane.js";
 import type { RailEntryDescriptor } from "../../workspace/shared/rail.js";
 import { commodoreInboxSection } from "./commodore-inbox-section.js";
-import { GlobalPluginsHost, GlobalPluginsEntry, installCommodorePluginCatalog } from "./commodore-plugins.js";
+import { GlobalPluginsHost, GlobalPluginsEntry, GlobalPluginsStage, installCommodorePluginCatalog } from "./commodore-plugins.js";
 import { installGlobalPlugins } from "./global-plugins.js";
 import { COMMODORE_MOBILE_PANE, commodoreDestinationTrailing, MobileCommodore, PennantIcon } from "./commodore-mobile.js";
 import { commodoreTheaterContribution } from "./commodore-header.js";
@@ -111,6 +111,7 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
     messageMentionTarget: messageCommodoreMention,
     theaterInboxSections: [commodoreInboxSection],
     sidebarTopEntries: [{ id: "global-plugins", placement: "last", render: () => <GlobalPluginsEntry /> }],
+    stageViews: [{ id: "global-plugins", render: () => <GlobalPluginsStage /> }],
     persistentComponents: [
       { id: "global-plugins", render: () => <GlobalPluginsHost /> },
       { id: "commodore-language", render: ({ language }) => { if (language) noteCommodoreLanguage(language); return null; } },

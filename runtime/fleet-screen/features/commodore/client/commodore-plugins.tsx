@@ -12,6 +12,7 @@ import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -24,6 +25,7 @@ import { commodoreAvatarKey, mongleBase } from "@fleet-console/protocol/features
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import "./commodore-routines.css";
 import "./global-plugins.css";
+import "./commodore-plugins-stage.css";
 import "../../settings/client/settings-modal.css";
 
 type T = Translate<CommodoreMessageKey>;
@@ -495,12 +497,19 @@ function GlobalPluginMark() {
   return <svg className="commodore-global-mark" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 2.2 14 5.3 8 8.4 2 5.3Z" /><path d="M2.4 8.2 8 11.1l5.6-2.9M2.4 11 8 13.9l5.6-2.9" /></svg>;
 }
 
+const GLOBAL_PLUGINS_STAGE_ID = "global-plugins";
+
 let globalTrigger: HTMLElement | null = null;
 const globalPaletteListeners = new Set<() => void>();
 const subscribeGlobalPalette = (listener: () => void) => { globalPaletteListeners.add(listener); return () => { globalPaletteListeners.delete(listener); }; };
 const useGlobalPalette = () => useSyncExternalStore(subscribeGlobalPalette, () => globalTrigger !== null, () => false);
 function openGlobalPalette(trigger: HTMLElement): void {
   globalTrigger = trigger;
+  for (const listener of globalPaletteListeners) listener();
+}
+function dismissGlobalPalette(): void {
+  if (globalTrigger === null) return;
+  globalTrigger = null;
   for (const listener of globalPaletteListeners) listener();
 }
 function closeGlobalPalette(): void {
@@ -534,19 +543,19 @@ export function MobileGlobalPluginsRow() {
 export function GlobalPluginsEntry() {
   const t = getT(useConsoleLocale());
   const global = useGlobalPlugins();
-  const open = useGlobalPalette();
+  const open = useStageViewOpen(GLOBAL_PLUGINS_STAGE_ID);
   const trigger = useRef<HTMLButtonElement>(null);
   const [tip, setTip] = useState<DOMRect | null>(null);
   const plugins = global.view?.plugins ?? [];
   const label = t("commodore.plugins.global.countAria", { n: plugins.length });
   const showTip = () => setTip(trigger.current?.closest(".is-compact") ? trigger.current.getBoundingClientRect() : null);
   return <>
-    <button ref={trigger} type="button" className="commodore-plugins-nav" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => { setTip(null); openGlobalPalette(event.currentTarget); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
+    <button ref={trigger} type="button" className={`commodore-plugins-nav${open ? " is-active" : ""}`} aria-label={label} aria-current={open ? "page" : undefined} onClick={() => { setTip(null); dismissGlobalPalette(); openStageView(GLOBAL_PLUGINS_STAGE_ID); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
       <svg className="commodore-plugins-nav-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
       <span className="commodore-plugins-nav-label">{t("commodore.plugins.global.title")}</span>
       <span className="commodore-plugins-nav-count" aria-hidden="true">{plugins.length}</span>
     </button>
-    <PopupPortal open={Boolean(tip && !open)} mode="passive">
+    <PopupPortal open={Boolean(tip)} mode="passive">
       {tip ? <span className="commodore-plugins-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
     </PopupPortal>
   </>;
@@ -2194,3 +2203,1502 @@ const CloseGlyph = () => (
     <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
   </svg>
 );
+
+/* ── 우측 본문 통합 스테이지 (A안: 통합 허브 + 상단 범위 바) ─────────────── */
+
+const STAGE_MY_PREVIEW_LIMIT = 3;
+
+type StageComponentFilter = "all" | "mcp" | "skills" | "hooks";
+type StageSubview = "home" | "my";
+
+interface StageRowState extends RowState {
+  readonly targetScope: string;
+  readonly server: ServerStore | null;
+}
+
+const BackArrowGlyph = () => (
+  <svg viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M10 3.5 5.5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+function matchesComponentFilter(entry: PluginCatalogEntry, filter: StageComponentFilter): boolean {
+  if (filter === "all") return true;
+  if (!entry.components) return false;
+  if (filter === "mcp") return entry.components.mcp > 0;
+  if (filter === "skills") return entry.components.skills > 0;
+  return entry.components.hooks > 0;
+}
+
+function StageCatalogCard({
+  t,
+  entry,
+  installed,
+  installedGlobally,
+  globalScope,
+  disabled,
+  hint,
+  row,
+  showTrust,
+  onOpen,
+  onInstall,
+  onTrust,
+  onCancel,
+}: {
+  readonly t: T;
+  readonly entry: PluginCatalogEntry;
+  readonly installed: boolean;
+  readonly installedGlobally: boolean;
+  readonly globalScope: boolean;
+  readonly disabled: boolean;
+  readonly hint?: string | undefined;
+  readonly row: StageRowState | null;
+  readonly showTrust: boolean;
+  readonly onOpen: (triggerKey: string) => void;
+  readonly onInstall: () => void;
+  readonly onTrust: (entry: PluginCatalogEntry) => void;
+  readonly onCancel: () => void;
+}) {
+  const shown = row?.entry ?? entry;
+  const working = row?.phase === "checking" || row?.phase === "saving";
+  const trusting = showTrust && row?.phase === "trust" && Boolean(shown.runs?.length);
+  const trustRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => { if (trusting) trustRef.current?.focus({ preventScroll: false }); }, [trusting]);
+  const title = titleOf(shown, entry.name);
+  const byline = [rowVersion(shown.version) || null, shown.author ? t("commodore.plugins.byAuthor", { name: shown.author }) : null].filter(Boolean).join(" · ");
+  const sub = shown.description ?? (byline || null);
+  const openTriggerKey = `card-open:${entry.id}`;
+  const detailTriggerKey = `card-detail:${entry.id}`;
+
+  return (
+    <article className="commodore-stage-card">
+      <button
+        type="button"
+        className="commodore-stage-card-open"
+        data-plugin-id={entry.id}
+        data-trigger-key={openTriggerKey}
+        aria-label={t("commodore.plugins.detail.openAria", { plugin: title })}
+        onClick={() => { if (!working && row?.phase !== "trust") onOpen(openTriggerKey); }}
+      >
+        <PluginTile name={title} iconId={shown.icon ? entry.id : undefined} size="card" />
+        <span className="commodore-stage-item-copy">
+          <span className="commodore-stage-item-head">
+            <span className="commodore-stage-item-name">{title}</span>
+            <Components t={t} components={shown.components} />
+          </span>
+          {sub ? <span className="commodore-stage-item-desc">{sub}</span> : null}
+          <span className="commodore-stage-item-meta">
+            <span>{shown.marketplace}</span>
+            {byline && shown.description ? <span>· {byline}</span> : null}
+          </span>
+          {hint ? <span className="commodore-global-own-hint">{hint}</span> : null}
+        </span>
+      </button>
+      {row?.phase === "failed" && showTrust ? <span className="commodore-plugins-state is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</span> : null}
+      {trusting ? <TrustPanel t={t} entry={shown} onTrust={onTrust} onCancel={onCancel} trustRef={trustRef} /> : null}
+      <div className="commodore-stage-card-foot">
+        <button
+          type="button"
+          className="commodore-plugins-text"
+          data-plugin-id={entry.id}
+          data-trigger-key={detailTriggerKey}
+          onClick={() => { if (!working && row?.phase !== "trust") onOpen(detailTriggerKey); }}
+        >
+          {t("commodore.plugins.stage.viewDetail")}
+        </button>
+        <span className="commodore-stage-row-actions">
+          {installedGlobally ? (
+            <span className="commodore-stage-pill is-info">{t("commodore.plugins.global.installed")}</span>
+          ) : installed ? (
+            <span className="commodore-stage-pill is-positive">{t("commodore.plugins.palette.installed")}</span>
+          ) : row?.phase === "trust" ? null : (
+            <button
+              type="button"
+              className="fc-btn fc-btn--secondary"
+              disabled={working || disabled}
+              aria-label={t(globalScope ? "commodore.plugins.global.installAria" : "commodore.plugins.palette.installAria", { plugin: title })}
+              onClick={onInstall}
+            >
+              {working ? t("commodore.plugins.palette.checking") : t("commodore.plugins.palette.install")}
+            </button>
+          )}
+        </span>
+      </div>
+    </article>
+  );
+}
+
+function StageDetailView({
+  t,
+  titleId,
+  backLabel,
+  activeScope,
+  activeScopeName,
+  commodores,
+  reachByCommodore,
+  entry,
+  detail,
+  loading,
+  error,
+  globalInstalled,
+  globalExcluded,
+  installedInActiveScope,
+  installedGloballyOnly,
+  disabled,
+  row,
+  update,
+  authServers,
+  authControls,
+  authInlineForm,
+  authFailure,
+  dismissConfirm,
+  onBack,
+  onInstallInScope,
+  onRemoveInScope,
+  onToggleGlobalReach,
+  onToggleCommodoreReach,
+  onRetry,
+  onTrust,
+  onCancelTrust,
+}: {
+  readonly t: T;
+  readonly titleId: string;
+  readonly backLabel: string;
+  readonly activeScope: string;
+  readonly activeScopeName: string;
+  readonly commodores: ReturnType<typeof useCommodoreList>;
+  readonly reachByCommodore: ReadonlyMap<string, { readonly plugins: readonly string[]; readonly excluded: readonly string[] }>;
+  readonly entry: PluginCatalogEntry;
+  readonly detail: PluginDetail | undefined;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly globalInstalled: readonly string[];
+  readonly globalExcluded: readonly string[];
+  readonly installedInActiveScope: boolean;
+  readonly installedGloballyOnly: boolean;
+  readonly disabled: boolean;
+  readonly row: StageRowState | null;
+  readonly update?: ReactNode;
+  readonly authServers?: readonly ServerAuth[] | undefined;
+  readonly authControls?: ReactNode;
+  readonly authInlineForm?: ReactNode;
+  readonly authFailure?: string | null;
+  readonly dismissConfirm: { current: () => boolean };
+  readonly onBack: () => void;
+  readonly onInstallInScope: (targetScope: string) => void;
+  readonly onRemoveInScope: (targetScope: string) => void;
+  readonly onToggleGlobalReach: (on: boolean) => void;
+  readonly onToggleCommodoreReach: (commodoreId: string, on: boolean) => void;
+  readonly onRetry: () => void;
+  readonly onTrust: (fresh: PluginCatalogEntry, targetScope: string) => void;
+  readonly onCancelTrust: () => void;
+}) {
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  const trustRef = useRef<HTMLButtonElement | null>(null);
+  const cancelRemoveRef = useRef<HTMLButtonElement | null>(null);
+  const [confirmRemoveScope, setConfirmRemoveScope] = useState<string | null>(null);
+  const shown = detail ? { ...entry, ...detail } : row?.entry ? { ...entry, ...row.entry } : entry;
+  const title = titleOf(shown, entry.name);
+  const working = row?.phase === "checking" || row?.phase === "saving";
+  const trusting = row?.phase === "trust" && Boolean((row.entry ?? shown).runs?.length);
+  const trustEntry = row?.entry ?? shown;
+  const readme = detail?.readme ?? "";
+  const readmeHtml = useMemo(() => (readme ? pluginReadmeHtml(readme) : ""), [readme]);
+  const runs = detail?.runs ?? entry.runs;
+  const sections = trusting ? [] : detailSections(detail?.contents, runs);
+  const homepage = shown.homepage ? httpUrl(shown.homepage) : null;
+  const repository = shown.repository ? httpUrl(shown.repository) : null;
+  const isGlobalInstalled = globalInstalled.includes(entry.id);
+  const isGlobalReachOn = pluginReachOn(globalExcluded, entry.id);
+
+  const facts: (readonly [CommodoreMessageKey, ReactNode])[] = [];
+  if (shown.version) facts.push(["commodore.plugins.detail.version", `v${shown.version}`]);
+  if (shown.author) facts.push(["commodore.plugins.detail.author", shown.author]);
+  if (shown.category) facts.push(["commodore.plugins.detail.category", shown.category]);
+  facts.push(["commodore.plugins.detail.marketplace", shown.marketplace]);
+  if (shown.license) facts.push(["commodore.plugins.detail.license", shown.license]);
+  if (homepage) facts.push(["commodore.plugins.homepage", <a href={homepage} target="_blank" rel="noopener noreferrer">{linkText(homepage)}</a>]);
+  if (repository) facts.push(["commodore.plugins.detail.repository", <a href={repository} target="_blank" rel="noopener noreferrer">{linkText(repository)}</a>]);
+  if (shown.keywords?.length) facts.push(["commodore.plugins.detail.keywords", shown.keywords.join(", ")]);
+
+  useEffect(() => { backRef.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (trusting) trustRef.current?.focus({ preventScroll: false }); }, [trusting]);
+  useEffect(() => {
+    dismissConfirm.current = () => {
+      if (confirmRemoveScope === null) return false;
+      setConfirmRemoveScope(null);
+      return true;
+    };
+    return () => { dismissConfirm.current = () => false; };
+  }, [confirmRemoveScope, dismissConfirm]);
+  useEffect(() => {
+    if (confirmRemoveScope !== null) cancelRemoveRef.current?.focus({ preventScroll: false });
+  }, [confirmRemoveScope]);
+
+  const anyInstalled = isGlobalInstalled || commodores.some((candidate) => (reachByCommodore.get(candidate.commodoreId)?.plugins ?? []).includes(entry.id));
+
+  return (
+    <div className="commodore-stage-detail">
+      <div className="commodore-stage-back-bar">
+        <button ref={backRef} type="button" className="commodore-stage-back-btn" onClick={onBack}>
+          <BackArrowGlyph />
+          <span>{backLabel}</span>
+        </button>
+      </div>
+
+      <header className="commodore-stage-detail-hero">
+        <div className="commodore-stage-detail-id">
+          <PluginTile name={title} iconId={shown.icon ? entry.id : undefined} size="detail" />
+          <div className="commodore-stage-detail-heading">
+            <h2 id={titleId} className="commodore-stage-detail-name">{title}</h2>
+            <p className="commodore-stage-detail-meta">
+              {installedInActiveScope || installedGloballyOnly
+                ? `${shown.marketplace} · ${installedGloballyOnly ? t("commodore.plugins.global.installed") : t("commodore.plugins.palette.installed")}`
+                : shown.marketplace}
+            </p>
+          </div>
+        </div>
+        <div className="commodore-stage-detail-action">
+          {trusting ? null : installedGloballyOnly ? (
+            <span className="commodore-stage-pill is-info">{t("commodore.plugins.global.installed")}</span>
+          ) : installedInActiveScope ? (
+            <button
+              type="button"
+              className="fc-btn fc-btn--secondary"
+              disabled={confirmRemoveScope !== null || working || disabled}
+              onClick={() => setConfirmRemoveScope(activeScope)}
+            >
+              {t("commodore.plugins.detail.remove")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="fc-btn fc-btn--primary"
+              disabled={working || disabled}
+              aria-label={t(activeScope === "global" ? "commodore.plugins.global.installAria" : "commodore.plugins.palette.installAria", { plugin: title })}
+              onClick={() => onInstallInScope(activeScope)}
+            >
+              {working ? t("commodore.plugins.palette.checking") : t("commodore.plugins.stage.installInScope", { scope: activeScopeName })}
+            </button>
+          )}
+          <p className="commodore-stage-session-note">{t("commodore.plugins.stage.appliesNextSession")}</p>
+        </div>
+      </header>
+
+      {shown.description ? <p className="commodore-plugin-detail-desc">{shown.description}</p> : null}
+
+      {confirmRemoveScope !== null ? (
+        <div className="commodore-plugin-detail-notice" role="alert">
+          <p>
+            {t(
+              confirmRemoveScope === "global" ? "commodore.plugins.global.removeConfirm" : "commodore.plugins.removeConfirm",
+              { plugin: title },
+            )}
+          </p>
+          <div className="commodore-plugin-detail-notice-actions">
+            <button ref={cancelRemoveRef} type="button" className="fc-btn fc-btn--secondary" onClick={() => setConfirmRemoveScope(null)}>
+              {t("commodore.plugins.removeCancel")}
+            </button>
+            <button
+              type="button"
+              className="fc-btn fc-btn--secondary is-danger"
+              disabled={working}
+              onClick={() => {
+                const target = confirmRemoveScope;
+                setConfirmRemoveScope(null);
+                onRemoveInScope(target);
+              }}
+            >
+              {t("commodore.plugins.detail.remove")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {confirmRemoveScope !== null ? null : update}
+      {trusting && row ? (
+        <TrustPanel
+          t={t}
+          entry={trustEntry}
+          onTrust={(fresh) => onTrust(fresh, row.targetScope)}
+          onCancel={onCancelTrust}
+          trustRef={trustRef}
+        />
+      ) : null}
+
+      {row?.phase === "failed" ? (
+        <p className="commodore-plugin-detail-status is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</p>
+      ) : null}
+
+      <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-scopes`}>
+        <h3 id={`${titleId}-scopes`} className="commodore-plugin-detail-head">{t("commodore.plugins.stage.scopesSection")}</h3>
+        <div className="commodore-stage-scopes-card">
+          <div className="commodore-stage-scope-row">
+            <div className="commodore-stage-scope-row-info">
+              <span className="commodore-stage-scope-row-name">
+                <GlobalPluginMark />
+                <span>{t("commodore.plugins.global.group")}</span>
+              </span>
+              <span className="commodore-stage-scope-row-hint">
+                {isGlobalInstalled ? t("commodore.plugins.stage.appliesNextSession") : t("commodore.plugins.stage.notInstalled")}
+              </span>
+            </div>
+            <span className="commodore-stage-row-actions">
+              {isGlobalInstalled ? (
+                <>
+                  <ObjectiveReachButton
+                    t={t}
+                    on={isGlobalReachOn}
+                    locked={working || disabled}
+                    label={t(isGlobalReachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off", { who: t("commodore.plugins.reach.everyone") })}
+                    onToggle={() => onToggleGlobalReach(!isGlobalReachOn)}
+                  />
+                  <button
+                    type="button"
+                    className="fc-btn fc-btn--secondary"
+                    disabled={working || disabled}
+                    onClick={() => setConfirmRemoveScope("global")}
+                  >
+                    {t("commodore.plugins.detail.remove")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="fc-btn fc-btn--secondary"
+                  disabled={working || disabled}
+                  aria-label={t("commodore.plugins.global.installAria", { plugin: title })}
+                  onClick={() => onInstallInScope("global")}
+                >
+                  {working && row?.targetScope === "global" ? t("commodore.plugins.palette.checking") : t("commodore.plugins.palette.install")}
+                </button>
+              )}
+            </span>
+          </div>
+
+          {commodores.map((candidate) => {
+            const saved = reachByCommodore.get(candidate.commodoreId);
+            const ownPlugins = saved?.plugins ?? [];
+            const ownExcluded = saved?.excluded ?? [];
+            const ownInstalled = ownPlugins.includes(entry.id);
+            const effective = effectiveCommodorePlugins(globalInstalled, ownPlugins);
+            const replaced = effective.replaced.find((item) => item.pluginId === entry.id);
+            const overlapId = isGlobalInstalled ? entry.id : replaced?.by;
+            const globalReachForOverlap = overlapId ? pluginReachOn(globalExcluded, overlapId) : false;
+            const ownReachOn = pluginReachOn(ownExcluded, entry.id);
+            const reachLocked = Boolean(overlapId) && globalReachForOverlap;
+            const cmName = candidate.alias ?? candidate.label;
+            const hintText = ownInstalled
+              ? t(reachLocked ? "commodore.plugins.reach.effectLocked" : ownReachOn ? "commodore.plugins.reach.effectOwn" : "commodore.plugins.reach.effectOff")
+              : isGlobalInstalled
+                ? t(isGlobalReachOn ? "commodore.plugins.reach.inheritedOn" : "commodore.plugins.reach.inheritedOff")
+                : t("commodore.plugins.stage.notInstalled");
+            return (
+              <div key={candidate.commodoreId} className="commodore-stage-scope-row">
+                <div className="commodore-stage-scope-row-info">
+                  <span className="commodore-stage-scope-row-name">
+                    <CommodoreAvatar commodoreId={candidate.commodoreId} state="idle" size={16} label="" decorative />
+                    <span>{cmName}</span>
+                    {isGlobalInstalled && !ownInstalled ? (
+                      <span className="commodore-stage-pill is-info">{t("commodore.plugins.stage.globalInherited")}</span>
+                    ) : null}
+                  </span>
+                  <span className="commodore-stage-scope-row-hint">{hintText}</span>
+                </div>
+                <span className="commodore-stage-row-actions">
+                  {ownInstalled ? (
+                    <>
+                      <ObjectiveReachButton
+                        t={t}
+                        on={reachLocked || ownReachOn}
+                        locked={reachLocked || working || disabled}
+                        label={reachLocked ? t("commodore.plugins.reach.locked") : t(ownReachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off", { who: cmName })}
+                        onToggle={() => onToggleCommodoreReach(candidate.commodoreId, !ownReachOn)}
+                      />
+                      <button
+                        type="button"
+                        className="fc-btn fc-btn--secondary"
+                        disabled={working || disabled}
+                        onClick={() => setConfirmRemoveScope(candidate.commodoreId)}
+                      >
+                        {t("commodore.plugins.detail.remove")}
+                      </button>
+                    </>
+                  ) : isGlobalInstalled ? (
+                    <span className="commodore-stage-pill is-info">{t("commodore.plugins.global.installed")}</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="fc-btn fc-btn--secondary"
+                      disabled={working || disabled}
+                      onClick={() => onInstallInScope(candidate.commodoreId)}
+                    >
+                      {working && row?.targetScope === candidate.commodoreId ? t("commodore.plugins.palette.checking") : t("commodore.plugins.palette.install")}
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {anyInstalled && authServers?.length ? (
+        <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-auth`}>
+          <h3 id={`${titleId}-auth`} className="commodore-plugin-detail-head">{t("commodore.plugins.auth.section")}</h3>
+          <div className="commodore-plugin-detail-auth">
+            <p className="commodore-plugin-detail-auth-hint">{t("commodore.plugins.auth.sharedHint")}</p>
+            <div className="commodore-plugin-detail-auth-controls">{authControls}</div>
+            {authFailure ? <p className="commodore-plugin-detail-status is-failed" role="alert">{authFailure}</p> : null}
+            {authInlineForm}
+          </div>
+        </section>
+      ) : null}
+
+      {loading ? <p className="commodore-plugin-detail-status" role="status">{t("commodore.plugins.detail.loading")}</p> : null}
+      {error ? (
+        <p className="commodore-plugin-detail-status is-failed" role="alert">
+          <span>{t("commodore.plugins.detail.failed")}</span>
+          <button type="button" className="commodore-plugins-text" onClick={onRetry}>{t("commodore.plugins.detail.retry")}</button>
+        </p>
+      ) : null}
+
+      {sections.map(([key, label, rows]) => <DetailSection key={key} t={t} partKey={key} label={label} rows={rows} />)}
+
+      <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-about`}>
+        <h3 id={`${titleId}-about`} className="commodore-plugin-detail-head">{t("commodore.plugins.detail.about")}</h3>
+        <dl className="commodore-plugin-detail-info">
+          {facts.map(([label, value]) => <div key={label} className="commodore-plugin-detail-fact"><dt>{t(label)}</dt><dd>{value}</dd></div>)}
+        </dl>
+      </section>
+
+      {readmeHtml ? (
+        <section className="commodore-plugin-detail-readme" aria-label={t("commodore.plugins.detail.readme")}>
+          <h3 className="commodore-plugin-detail-head">{t("commodore.plugins.detail.readme")}</h3>
+          {detail?.readmeTruncated ? <p className="commodore-plugin-detail-status">{t("commodore.plugins.detail.readmeTruncated")}</p> : null}
+          <div className="markdown-body" dangerouslySetInnerHTML={{ __html: readmeHtml }} />
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * 우측 본문 통합 플러그인 스테이지(A안: 통합 허브 + 상단 범위 바).
+ * 모달 스크림 없이 대화 스테이지 본문에서 전역·사령관별·마켓플레이스를 상단 범위 바로 전환하고,
+ * 내 플러그인·2열 디렉터리·상세 드릴다운과 검색(IME)·필터·스크롤·초점 복원을 제공한다.
+ */
+export function GlobalPluginsStage(): ReactNode {
+  const t = getT(useConsoleLocale());
+  const activeServerId = useOptionalActiveServerStore()?.id ?? null;
+  const { view, error } = useLiveCatalog(true);
+  const global = useGlobalPlugins();
+  const commodores = useCommodoreList();
+  const [scope, setScope] = useState<string>("global");
+  const [subview, setSubview] = useState<StageSubview>("home");
+  const [detailOrigin, setDetailOrigin] = useState<StageSubview>("home");
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  const [searchDraft, setSearchDraft] = useState("");
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState<StageComponentFilter>("all");
+  const [marketFilter, setMarketFilter] = useState<string | null>(null);
+  const [expandedCounts, setExpandedCounts] = useState<Readonly<Record<string, number>>>({});
+  const [armed, setArmed] = useState<string | null>(null);
+  const [row, setRow] = useState<StageRowState | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailRetry, setDetailRetry] = useState(0);
+  const [reachByCommodore, setReachByCommodore] = useState<ReadonlyMap<string, { readonly plugins: readonly string[]; readonly excluded: readonly string[] }>>(() => new Map());
+
+  const mountedRef = useRef(true);
+  const opGenRef = useRef(0);
+  const invalidateStageOps = useCallback(() => {
+    opGenRef.current += 1;
+  }, []);
+  const isCurrentOp = useCallback((opGen: number, originServer: ServerStore | null): boolean => (
+    mountedRef.current
+    && opGenRef.current === opGen
+    && getActiveServer() === originServer
+  ), []);
+
+  const resetForServerSwitch = useCallback(() => {
+    invalidateStageOps();
+    setScope("global");
+    setSubview("home");
+    setOpenedId(null);
+    setSearchDraft("");
+    setQuery("");
+    setTypeFilter("all");
+    setMarketFilter(null);
+    setExpandedCounts({});
+    setArmed(null);
+    setRow(null);
+    setDetailError(null);
+    void loadPluginCatalog();
+  }, [invalidateStageOps]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const offSwitch = subscribeActiveServer((_store, reason) => {
+      if (reason === "switch") resetForServerSwitch();
+    }, { immediate: false });
+    return () => {
+      mountedRef.current = false;
+      opGenRef.current += 1;
+      offSwitch();
+    };
+  }, [resetForServerSwitch]);
+
+  const prevServerIdRef = useRef<string | null>(activeServerId);
+  useEffect(() => {
+    if (prevServerIdRef.current === activeServerId) return;
+    prevServerIdRef.current = activeServerId;
+    resetForServerSwitch();
+  }, [activeServerId, resetForServerSwitch]);
+
+  const isComposingRef = useRef(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const myBackRef = useRef<HTMLButtonElement | null>(null);
+  const savedDetailScrollRef = useRef(0);
+  const savedHomeScrollRef = useRef(0);
+  const returnTriggerKeyRef = useRef<string | null>(null);
+  const returnPluginIdRef = useRef<string | null>(null);
+  const focusMyBackRef = useRef(false);
+  const restoreMyTriggerRef = useRef(false);
+  const dismissConfirm = useRef<() => boolean>(() => false);
+  const headingId = useId();
+  const detailTitleId = useId();
+  const replacementId = useId();
+
+  const globalScope = scope === "global";
+  const marketScope = scope === MARKET_SCOPE;
+  const commodoreId = globalScope || marketScope ? undefined : scope;
+  const scopeCommodore = useCommodore(commodoreId ?? null);
+  const globalInstalled = global.view?.plugins ?? [];
+  const globalExcluded = global.view?.objectiveExcluded ?? [];
+  const installed = globalScope ? globalInstalled : (scopeCommodore.view?.state.plugins ?? []);
+  const effectiveInfo = useMemo(
+    () => globalScope
+      ? { effective: globalInstalled, replaced: [] as readonly GlobalPluginReplacement[] }
+      : effectiveCommodorePlugins(globalInstalled, installed),
+    [globalScope, globalInstalled, installed],
+  );
+  const effectiveForScope = effectiveInfo.effective;
+  const replacements = useMemo(
+    () => new Map(effectiveInfo.replaced.map((item) => [item.pluginId, item])),
+    [effectiveInfo.replaced],
+  );
+
+  const reportReach = useCallback((id: string, plugins: readonly string[], excluded: readonly string[]) => {
+    setReachByCommodore((current) => {
+      const prev = current.get(id);
+      if (prev && prev.plugins.join("\0") === plugins.join("\0") && prev.excluded.join("\0") === excluded.join("\0")) return current;
+      const next = new Map(current);
+      next.set(id, { plugins, excluded });
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    for (const candidate of commodores) void loadCommodore(candidate.commodoreId);
+  }, [commodores]);
+
+  useEffect(() => {
+    if (!globalScope && !marketScope && !commodores.some((candidate) => candidate.commodoreId === scope)) {
+      setScope("global");
+      setSubview("home");
+      setOpenedId(null);
+    }
+  }, [commodores, globalScope, marketScope, scope]);
+
+  const pluginUpdates = usePluginUpdates();
+  const detailEpoch = useDetailGeneration();
+  const globalAuthKey = globalInstalled.length ? `${globalInstalled.join("\n")}\n${detailEpoch}` : "";
+  const commodoreAuthKey = commodoreId && effectiveForScope.length ? `${effectiveForScope.join("\n")}\n${detailEpoch}` : "";
+  const globalAuth = usePluginAuthController(t, "global", globalAuthKey);
+  const commodoreAuth = usePluginAuthController(t, commodoreId ?? null, commodoreAuthKey);
+  const activeAuth = globalScope ? globalAuth : commodoreAuth;
+  const busy = pluginUpdates.busy || activeAuth.busy || row?.phase === "checking" || row?.phase === "saving";
+
+  useEffect(() => {
+    if (!openedId) return;
+    const id = openedId;
+    if (readCachedPluginDetail(id) !== undefined) { setDetailLoading(false); setDetailError(null); return; }
+    let cancelled = false;
+    setDetailLoading(true);
+    setDetailError(null);
+    void loadPluginDetail(id).then(
+      () => { if (!cancelled) setDetailLoading(false); },
+      (reason) => { if (!cancelled) { setDetailLoading(false); setDetailError(codeOf(reason)); } },
+    );
+    return () => { cancelled = true; };
+  }, [openedId, detailEpoch, detailRetry]);
+
+  // 상세 → 목록 복귀 시 스크롤 위치와 실제 눌렀던 버튼 초점을 복원한다.
+  useEffect(() => {
+    if (openedId !== null) return;
+    const triggerKey = returnTriggerKeyRef.current;
+    const pluginId = returnPluginIdRef.current;
+    if (!triggerKey && !pluginId) return;
+    returnTriggerKeyRef.current = null;
+    returnPluginIdRef.current = null;
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = savedDetailScrollRef.current;
+    const exact = triggerKey
+      ? Array.from(scroller.querySelectorAll<HTMLElement>("[data-trigger-key]")).find((el) => el.getAttribute("data-trigger-key") === triggerKey) ?? null
+      : null;
+    const fallback = pluginId
+      ? Array.from(scroller.querySelectorAll<HTMLElement>("[data-plugin-id]")).find((el) => el.getAttribute("data-plugin-id") === pluginId) ?? null
+      : null;
+    (exact ?? fallback)?.focus({ preventScroll: true });
+  }, [openedId, subview]);
+
+  // 내 플러그인 진입 시 뒤로가기 버튼으로, 홈 복귀 시 스크롤·모두 보기 버튼으로 초점을 이동한다.
+  useEffect(() => {
+    if (openedId !== null || marketScope) return;
+    if (subview === "my" && focusMyBackRef.current) {
+      focusMyBackRef.current = false;
+      myBackRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (subview === "home" && restoreMyTriggerRef.current) {
+      restoreMyTriggerRef.current = false;
+      const scroller = scrollRef.current;
+      if (scroller) {
+        scroller.scrollTop = savedHomeScrollRef.current;
+        scroller.querySelector<HTMLElement>('[data-stage-open-my="1"]')?.focus({ preventScroll: true });
+      }
+    }
+  }, [subview, openedId, marketScope]);
+
+  const enabled = useMemo(() => view?.marketplaces.filter((marketplace) => marketplace.enabled) ?? [], [view]);
+  useEffect(() => {
+    if (marketFilter && !enabled.some((marketplace) => marketplace.name === marketFilter)) setMarketFilter(null);
+  }, [enabled, marketFilter]);
+
+  const total = enabled.reduce((sum, marketplace) => sum + marketplace.pluginCount, 0);
+  const installedSet = useMemo(() => new Set(installed), [installed]);
+  const effectiveSet = useMemo(() => new Set(effectiveForScope), [effectiveForScope]);
+  const entriesById = useMemo(() => new Map((view?.plugins ?? []).map((entry) => [entry.id, entry])), [view]);
+  const marketplacesByName = useMemo(() => new Map((view?.marketplaces ?? []).map((marketplace) => [marketplace.name, marketplace])), [view]);
+
+  const needle = query.trim().toLowerCase();
+  const matchesEntry = (entry: PluginCatalogEntry) => (
+    (marketFilter === null || entry.marketplace === marketFilter)
+    && matchesComponentFilter(entry, typeFilter)
+    && (!needle || [
+      entry.name,
+      entry.displayName,
+      entry.description,
+      entry.category,
+      entry.author,
+      entry.marketplace,
+      entry.license,
+      entry.keywords?.join(" "),
+    ].some((value) => value?.toLowerCase().includes(needle) ?? false))
+  );
+
+  const openDetail = (id: string, origin: StageSubview, triggerKey: string) => {
+    savedDetailScrollRef.current = scrollRef.current?.scrollTop ?? 0;
+    returnTriggerKeyRef.current = triggerKey;
+    returnPluginIdRef.current = id;
+    setDetailOrigin(origin);
+    setDetailError(null);
+    setDetailLoading(readCachedPluginDetail(id) === undefined);
+    setOpenedId(id);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
+
+  const backToList = useCallback(() => {
+    invalidateStageOps();
+    setOpenedId(null);
+    setRow(null);
+  }, [invalidateStageOps]);
+
+  const openMyPlugins = () => {
+    savedHomeScrollRef.current = scrollRef.current?.scrollTop ?? 0;
+    focusMyBackRef.current = true;
+    setSubview("my");
+    setOpenedId(null);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
+
+  const backToHome = useCallback(() => {
+    restoreMyTriggerRef.current = true;
+    setSubview("home");
+    setOpenedId(null);
+  }, []);
+
+  const selectScope = (next: string) => {
+    invalidateStageOps();
+    setScope(next);
+    setSubview("home");
+    setOpenedId(null);
+    setArmed(null);
+    setRow(null);
+    pluginUpdates.setTrust(null);
+  };
+
+  const browseFromMarketplace = (marketplaceName: string) => {
+    setScope("global");
+    setSubview("home");
+    setOpenedId(null);
+    setMarketFilter(marketplaceName);
+    setSearchDraft("");
+    setQuery("");
+    setTypeFilter("all");
+  };
+
+  const resetFilters = () => {
+    isComposingRef.current = false;
+    setSearchDraft("");
+    setQuery("");
+    setTypeFilter("all");
+    setMarketFilter(null);
+  };
+
+  const cancelPendingRow = useCallback(() => {
+    invalidateStageOps();
+    setRow(null);
+  }, [invalidateStageOps]);
+
+  const mutateInScope = (targetScope: string, pluginId: string, selected: boolean, trusted = false) => (
+    targetScope === "global"
+      ? setGlobalPlugin(pluginId, selected, trusted)
+      : setCommodorePlugin(targetScope, pluginId, selected, trusted)
+  );
+
+  const saveInScope = (
+    targetScope: string,
+    pluginId: string,
+    trusted: boolean,
+    entry?: PluginCatalogEntry,
+    continuation?: { readonly opGen: number; readonly originServer: ServerStore | null },
+  ) => {
+    const originServer = continuation ? continuation.originServer : getActiveServer();
+    const opGen = continuation ? continuation.opGen : ++opGenRef.current;
+    if (continuation && !isCurrentOp(opGen, originServer)) return;
+    if (!continuation && row?.phase === "trust" && row.server !== originServer) {
+      cancelPendingRow();
+      return;
+    }
+    setRow({ pluginId, targetScope, server: originServer, phase: "saving", ...(entry ? { entry } : {}) });
+    void mutateInScope(targetScope, pluginId, true, trusted).then(
+      () => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setRow(null);
+      },
+      (reason) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        const code = codeOf(reason);
+        if (code === "trust_required") {
+          void inspectPlugin(pluginId).then(
+            (fresh) => {
+              if (!isCurrentOp(opGen, originServer)) return;
+              setRow({ pluginId, targetScope, server: originServer, phase: "trust", entry: fresh });
+            },
+            (again) => {
+              if (!isCurrentOp(opGen, originServer)) return;
+              setRow({ pluginId, targetScope, server: originServer, phase: "failed", code: codeOf(again) });
+            },
+          );
+          return;
+        }
+        setRow({ pluginId, targetScope, server: originServer, phase: "failed", code, ...(entry ? { entry } : {}) });
+      },
+    );
+  };
+
+  const installInScope = (targetScope: string, entry: PluginCatalogEntry) => {
+    if (!global.view || busy) return;
+    if (targetScope !== "global" && global.view.plugins.includes(entry.id)) return;
+    const originServer = getActiveServer();
+    const opGen = ++opGenRef.current;
+    setRow({ pluginId: entry.id, targetScope, server: originServer, phase: "checking" });
+    void inspectPlugin(entry.id).then(
+      (fresh) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        if (fresh.runs?.length) setRow({ pluginId: entry.id, targetScope, server: originServer, phase: "trust", entry: fresh });
+        else saveInScope(targetScope, entry.id, false, fresh, { opGen, originServer });
+      },
+      (reason) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setRow({ pluginId: entry.id, targetScope, server: originServer, phase: "failed", code: codeOf(reason) });
+      },
+    );
+  };
+
+  const removeInScope = (targetScope: string, pluginId: string) => {
+    if (busy) return;
+    const originServer = getActiveServer();
+    const opGen = ++opGenRef.current;
+    pluginUpdates.setTrust(null);
+    setRow({ pluginId, targetScope, server: originServer, phase: "saving" });
+    void mutateInScope(targetScope, pluginId, false).then(
+      () => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setArmed(null);
+        setRow(null);
+      },
+      (reason) => {
+        if (!isCurrentOp(opGen, originServer)) return;
+        setRow({ pluginId, targetScope, server: originServer, phase: "failed", code: codeOf(reason) });
+      },
+    );
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.documentElement.hasAttribute("data-modal-open")) return;
+      if (dismissConfirm.current()) { event.preventDefault(); return; }
+      if (activeAuth.form) { activeAuth.setForm(null); event.preventDefault(); return; }
+      if (pluginUpdates.trust) { pluginUpdates.setTrust(null); event.preventDefault(); return; }
+      if (row?.phase === "trust") { cancelPendingRow(); event.preventDefault(); return; }
+      if (openedId !== null) { backToList(); event.preventDefault(); return; }
+      if (subview === "my" && !marketScope && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+        backToHome();
+        event.preventDefault();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [activeAuth, backToHome, backToList, cancelPendingRow, marketScope, openedId, pluginUpdates, row, subview]);
+
+  const filtering = Boolean(needle) || marketFilter !== null || typeFilter !== "all";
+  const pool = (view?.plugins ?? []).filter(matchesEntry);
+  const groups = enabled.map((marketplace) => {
+    const allForMarket = pool.filter((entry) => entry.marketplace === marketplace.name);
+    const defaultCap = filtering ? MAX_RESULTS : PREVIEW_PER_MARKETPLACE;
+    const cap = expandedCounts[marketplace.name] ?? defaultCap;
+    const items = allForMarket.slice(0, cap);
+    const remaining = Math.max(0, allForMarket.length - items.length);
+    return { marketplace, items, totalMatched: allForMarket.length, remaining };
+  }).filter((group) => group.items.length > 0);
+
+  const expandMarketplace = (marketplaceName: string, fullCount: number) => {
+    setExpandedCounts((current) => {
+      const prev = current[marketplaceName] ?? (filtering ? MAX_RESULTS : PREVIEW_PER_MARKETPLACE);
+      return { ...current, [marketplaceName]: Math.min(fullCount, prev + EXPAND_STEP) };
+    });
+  };
+
+  const renderUpdate = (entry: PluginCatalogEntry, visible: boolean): ReactNode => {
+    if (!effectiveSet.has(entry.id)) return null;
+    const state = pluginUpdates.updates[entry.id];
+    const trust = visible && pluginUpdates.trust?.pluginId === entry.id ? pluginUpdates.trust : null;
+    const available = Boolean(entry.latestVersion || state?.kind === "failed");
+    if (!available && !state) return null;
+    return (
+      <>
+        <div className="commodore-palette-update">
+          <PluginUpdateMark t={t} entry={entry} state={state} />
+          {available && !trust ? (
+            <button
+              type="button"
+              className="fc-btn fc-btn--secondary"
+              disabled={busy}
+              onClick={() => {
+                if (busy) return;
+                setArmed(null);
+                setRow(null);
+                if (entry.latestVersion && entry.latestRuns?.length) {
+                  pluginUpdates.setTrust({ pluginId: entry.id, version: entry.latestVersion, runs: entry.latestRuns });
+                } else {
+                  void pluginUpdates.update(entry.id);
+                }
+              }}
+            >
+              {t(state?.kind === "failed" ? "commodore.plugins.update.retry" : "commodore.plugins.update.action")}
+            </button>
+          ) : null}
+        </div>
+        {trust ? (
+          <PluginUpdateTrust
+            t={t}
+            trust={trust}
+            busy={busy}
+            onCancel={() => pluginUpdates.setTrust(null)}
+            onUpdate={() => { if (!busy) void pluginUpdates.update(entry.id, trust); }}
+          />
+        ) : null}
+      </>
+    );
+  };
+
+  const scopeName = marketScope
+    ? t("commodore.marketplaces.title")
+    : globalScope
+      ? t("commodore.plugins.scope.global")
+      : commodoreId
+        ? commodoreName(commodoreId, t)
+        : t("commodore.plugins.scope.global");
+  const lede = marketScope
+    ? t("commodore.plugins.scope.ledeMarket")
+    : globalScope
+      ? t("commodore.plugins.scope.ledeGlobal")
+      : t("commodore.plugins.scope.ledeCommodore", { name: scopeName });
+  const marketCount = view?.marketplaces.length ?? 0;
+
+  const entryOf = (pluginId: string): PluginCatalogEntry => {
+    const hit = entriesById.get(pluginId);
+    if (hit) return hit;
+    const parts = splitPluginId(pluginId);
+    return { id: pluginId, name: parts.plugin, marketplace: parts.marketplace };
+  };
+
+  const myPluginIds = useMemo(() => {
+    const all = globalScope ? globalInstalled : [...globalInstalled, ...installed.filter((id) => !globalInstalled.includes(id))];
+    return all.filter((pluginId) => matchesEntry(entryOf(pluginId)));
+  }, [globalScope, globalInstalled, installed, entriesById, marketFilter, typeFilter, needle]);
+
+  const renderMyRow = (pluginId: string, origin: StageSubview): ReactNode => {
+    const entry = entryOf(pluginId);
+    const title = titleOf(entry, entry.name);
+    const isGlobalItem = globalInstalled.includes(pluginId);
+    const isOwnItem = !globalScope && installedSet.has(pluginId);
+    const inheritedOnly = !globalScope && isGlobalItem && !isOwnItem;
+    const replacement = !globalScope ? replacements.get(pluginId) : undefined;
+    const source = marketplacesByName.get(entry.marketplace);
+    const statusMark = view && !source?.enabled
+      ? <span className="commodore-plugins-state is-warn">{t("commodore.plugins.marketplaceOff")}</span>
+      : view && !entriesById.has(pluginId)
+        ? <span className="commodore-plugins-state">{t("commodore.plugins.notListed")}</span>
+        : null;
+    const openKey = `my-open:${pluginId}`;
+    const viewKey = `my-view:${pluginId}`;
+    const removeArmed = armed === pluginId;
+
+    let reachNode: ReactNode = null;
+    if (globalScope) {
+      const on = pluginReachOn(globalExcluded, pluginId);
+      const names = commodores.flatMap((candidate) => {
+        if (on) return [];
+        const saved = reachByCommodore.get(candidate.commodoreId);
+        if (!saved?.plugins.includes(pluginId) || !pluginReachOn(saved.excluded, pluginId)) return [];
+        return [candidate.alias ?? candidate.label];
+      });
+      const label = t(on ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off", { who: t("commodore.plugins.reach.everyone") });
+      reachNode = (
+        <>
+          <ObjectiveReachButton
+            t={t}
+            on={on}
+            locked={busy}
+            label={label}
+            onToggle={() => {
+              const originServer = getActiveServer();
+              const opGen = ++opGenRef.current;
+              void setGlobalPluginReach(pluginId, !on).catch((reason) => {
+                if (!isCurrentOp(opGen, originServer)) return;
+                setRow({ pluginId, targetScope: "global", server: originServer, phase: "failed", code: codeOf(reason) });
+              });
+            }}
+          />
+          {names.length ? <span className="commodore-plugin-reach-note">{t("commodore.plugins.reach.effectException", { names: names.join(", ") })}</span> : null}
+        </>
+      );
+    } else if (inheritedOnly) {
+      reachNode = (
+        <span className="commodore-stage-pill is-info">{t("commodore.plugins.stage.globalInherited")}</span>
+      );
+    } else if (commodoreId) {
+      const overlapId = isGlobalItem ? pluginId : replacement?.by;
+      const globalOn = overlapId ? pluginReachOn(globalExcluded, overlapId) : false;
+      const ownOn = pluginReachOn(scopeCommodore.view?.state.objectiveExcluded, pluginId);
+      const locked = Boolean(overlapId) && globalOn;
+      const label = locked ? t("commodore.plugins.reach.locked") : t(ownOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off", { who: scopeName });
+      reachNode = (
+        <ObjectiveReachButton
+          t={t}
+          on={locked || ownOn}
+          locked={locked || busy}
+          label={label}
+          onToggle={() => {
+            const originServer = getActiveServer();
+            const opGen = ++opGenRef.current;
+            void setCommodorePluginReach(commodoreId, pluginId, !ownOn).catch((reason) => {
+              if (!isCurrentOp(opGen, originServer)) return;
+              setRow({ pluginId, targetScope: commodoreId, server: originServer, phase: "failed", code: codeOf(reason) });
+            });
+          }}
+        />
+      );
+    }
+
+    return (
+      <article
+        key={pluginId}
+        className={`commodore-stage-my-row${replacement ? " is-replaced" : ""}`}
+        aria-describedby={replacement ? `${replacementId}-${pluginId}` : undefined}
+      >
+        <div className="commodore-stage-my-main">
+          <button
+            type="button"
+            className="commodore-stage-row-open"
+            data-plugin-id={pluginId}
+            data-trigger-key={openKey}
+            aria-label={t("commodore.plugins.detail.openAria", { plugin: title })}
+            onClick={() => openDetail(pluginId, origin, openKey)}
+          >
+            {isGlobalItem && !globalScope ? (
+              <span className="commodore-global-tile">
+                <PluginTile name={title} iconId={entry.icon ? pluginId : undefined} size="card" />
+                <span className="commodore-global-badge"><GlobalPluginMark /></span>
+              </span>
+            ) : (
+              <PluginTile name={title} iconId={entry.icon ? pluginId : undefined} size="card" />
+            )}
+            <span className="commodore-stage-item-copy">
+              <span className="commodore-stage-item-head">
+                <span className="commodore-stage-item-name">{title}</span>
+                <span className="commodore-plugins-at">@{entry.marketplace}</span>
+                <Components t={t} components={entry.components} />
+              </span>
+              {entry.description || rowVersion(entry.version) ? (
+                <span className="commodore-stage-item-desc">{entry.description ?? rowVersion(entry.version)}</span>
+              ) : null}
+            </span>
+          </button>
+          <span className="commodore-stage-row-actions">
+            {statusMark}
+            {activeAuth.renderControls(pluginId, true)}
+            {reachNode}
+            {globalScope || isOwnItem ? (
+              <button
+                type="button"
+                className={`fc-btn fc-btn--secondary${removeArmed ? " is-danger" : ""}`}
+                disabled={busy}
+                onClick={() => {
+                  if (removeArmed) removeInScope(globalScope ? "global" : commodoreId!, pluginId);
+                  else setArmed(pluginId);
+                }}
+              >
+                {t(removeArmed ? "commodore.plugins.removeArmed" : "commodore.plugins.remove")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="fc-btn fc-btn--secondary"
+              data-plugin-id={pluginId}
+              data-trigger-key={viewKey}
+              onClick={() => openDetail(pluginId, origin, viewKey)}
+            >
+              {t("commodore.plugins.stage.view")}
+            </button>
+          </span>
+        </div>
+        {renderUpdate(entry, openedId === null)}
+        {activeAuth.renderInlineForm(pluginId, title, false)}
+        {row?.pluginId === pluginId && row.phase === "failed" ? (
+          <span className="commodore-plugins-state is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</span>
+        ) : null}
+        <ReplacementHint t={t} replacement={replacement} id={`${replacementId}-${pluginId}`} />
+      </article>
+    );
+  };
+
+  const scopeBar = (
+    <div className="commodore-stage-scopes" role="tablist" aria-label={t("commodore.plugins.scope.rail")}>
+      <button
+        type="button"
+        className="commodore-stage-scope"
+        role="tab"
+        aria-selected={globalScope}
+        onClick={() => selectScope("global")}
+      >
+        <GlobalPluginMark />
+        <span>{t("commodore.plugins.scope.global")}</span>
+        {globalAuth.pendingCount > 0 ? (
+          <span
+            className="commodore-scope-attn"
+            title={t("commodore.plugins.auth.badgeAria", { n: globalAuth.pendingCount })}
+            aria-label={t("commodore.plugins.auth.badgeAria", { n: globalAuth.pendingCount })}
+          />
+        ) : null}
+        <span className="commodore-stage-scope-count">{globalInstalled.length}</span>
+      </button>
+      {commodores.map((candidate) => {
+        const saved = reachByCommodore.get(candidate.commodoreId);
+        const effCount = effectiveCommodorePlugins(globalInstalled, saved?.plugins ?? []).effective.length;
+        const selected = scope === candidate.commodoreId;
+        return (
+          <button
+            key={candidate.commodoreId}
+            type="button"
+            className="commodore-stage-scope"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => selectScope(candidate.commodoreId)}
+          >
+            <CommodoreAvatar commodoreId={candidate.commodoreId} state="idle" size={16} label="" decorative />
+            <span>{candidate.alias ?? candidate.label}</span>
+            {selected && commodoreAuth.pendingCount > 0 ? (
+              <span
+                className="commodore-scope-attn"
+                title={t("commodore.plugins.auth.badgeAria", { n: commodoreAuth.pendingCount })}
+                aria-label={t("commodore.plugins.auth.badgeAria", { n: commodoreAuth.pendingCount })}
+              />
+            ) : null}
+            <span className="commodore-stage-scope-count">{effCount}</span>
+          </button>
+        );
+      })}
+      <span className="commodore-stage-scope-sep" role="separator" aria-orientation="vertical" />
+      <button
+        type="button"
+        className="commodore-stage-scope"
+        role="tab"
+        aria-selected={marketScope}
+        onClick={() => selectScope(MARKET_SCOPE)}
+      >
+        <MarketplaceMark />
+        <span>{t("commodore.marketplaces.title")}</span>
+        <span className="commodore-stage-scope-count">{enabled.length}/{marketCount}</span>
+      </button>
+    </div>
+  );
+
+  const typeFilters: readonly (readonly [StageComponentFilter, CommodoreMessageKey])[] = [
+    ["all", "commodore.plugins.stage.typeAll"],
+    ["mcp", "commodore.plugins.stage.typeMcp"],
+    ["skills", "commodore.plugins.stage.typeSkills"],
+    ["hooks", "commodore.plugins.stage.typeHooks"],
+  ];
+
+  const toolbar = (
+    <div className="commodore-stage-toolbar">
+      <div className="commodore-stage-toolbar-main">
+        <div className="commodore-palette-search is-inline">
+          <SearchGlyph />
+          <input
+            ref={searchRef}
+            type="search"
+            className="commodore-palette-input"
+            value={searchDraft}
+            placeholder={t("commodore.plugins.palette.search", { n: total })}
+            aria-label={t("commodore.plugins.palette.searchAria")}
+            autoComplete="off"
+            spellCheck={false}
+            onCompositionStart={() => { isComposingRef.current = true; }}
+            onCompositionEnd={(event) => {
+              isComposingRef.current = false;
+              const next = event.currentTarget.value;
+              setSearchDraft(next);
+              setQuery(next);
+            }}
+            onChange={(event) => {
+              const next = event.target.value;
+              setSearchDraft(next);
+              if (!isComposingRef.current && !(event.nativeEvent as InputEvent).isComposing) {
+                setQuery(next);
+              }
+            }}
+          />
+          {searchDraft ? (
+            <button
+              type="button"
+              className="commodore-search-clear"
+              aria-label={t("commodore.plugins.palette.clearSearch")}
+              onClick={() => {
+                isComposingRef.current = false;
+                setSearchDraft("");
+                setQuery("");
+                searchRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              <CloseGlyph />
+            </button>
+          ) : null}
+        </div>
+        <div className="commodore-stage-types" role="radiogroup" aria-label={t("commodore.plugins.stage.typeAria")}>
+          {typeFilters.map(([key, labelKey]) => (
+            <button
+              key={key}
+              type="button"
+              role="radio"
+              aria-checked={typeFilter === key}
+              className="commodore-stage-type-btn"
+              onClick={() => setTypeFilter(key)}
+            >
+              {t(labelKey)}
+            </button>
+          ))}
+        </div>
+      </div>
+      {enabled.length > 0 ? (
+        <div className="commodore-palette-filters" role="group" aria-label={t("commodore.plugins.palette.filterAria")}>
+          <button type="button" className="commodore-palette-chip" aria-pressed={marketFilter === null} onClick={() => setMarketFilter(null)}>
+            {t("commodore.plugins.palette.all")} <span>{total}</span>
+          </button>
+          {enabled.map((marketplace) => (
+            <button
+              key={marketplace.name}
+              type="button"
+              className="commodore-palette-chip"
+              aria-pressed={marketFilter === marketplace.name}
+              onClick={() => setMarketFilter(marketplace.name)}
+            >
+              {marketplace.name} <span>{marketplace.pluginCount}</span>
+            </button>
+          ))}
+          <button type="button" className="commodore-plugins-text commodore-palette-manage-link" onClick={() => selectScope(MARKET_SCOPE)}>
+            {t("commodore.plugins.palette.manageMarketplaces")}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const opened = openedId
+    ? entriesById.get(openedId) ?? (effectiveSet.has(openedId) ? entryOf(openedId) : null)
+    : null;
+  const openedDetail = openedId ? readCachedPluginDetail(openedId) : undefined;
+
+  return (
+    <section className="commodore-plugins-stage" aria-labelledby={opened ? detailTitleId : headingId}>
+      {commodores.map((candidate) => (
+        <CommodoreReachWatch key={candidate.commodoreId} id={candidate.commodoreId} onChange={reportReach} />
+      ))}
+      <div ref={scrollRef} className="commodore-plugins-stage-scroll">
+        <div className="commodore-plugins-stage-inner">
+          {opened ? (
+            <StageDetailView
+              t={t}
+              titleId={detailTitleId}
+              backLabel={t(detailOrigin === "my" ? "commodore.plugins.stage.backToMyPlugins" : "commodore.plugins.stage.backToPlugins")}
+              activeScope={globalScope ? "global" : commodoreId!}
+              activeScopeName={scopeName}
+              commodores={commodores}
+              reachByCommodore={reachByCommodore}
+              entry={opened}
+              detail={openedDetail}
+              loading={detailLoading && !openedDetail}
+              error={detailError}
+              globalInstalled={globalInstalled}
+              globalExcluded={globalExcluded}
+              installedInActiveScope={installedSet.has(opened.id)}
+              installedGloballyOnly={!globalScope && globalInstalled.includes(opened.id) && !installedSet.has(opened.id)}
+              disabled={!global.view || busy}
+              row={row?.pluginId === opened.id ? row : null}
+              update={renderUpdate(opened, true)}
+              authServers={activeAuth.authOf.get(opened.id)}
+              authControls={activeAuth.renderControls(opened.id, false)}
+              authInlineForm={activeAuth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name), false)}
+              authFailure={activeAuth.failure}
+              dismissConfirm={dismissConfirm}
+              onBack={backToList}
+              onInstallInScope={(targetScope) => installInScope(targetScope, opened)}
+              onRemoveInScope={(targetScope) => removeInScope(targetScope, opened.id)}
+              onToggleGlobalReach={(on) => {
+                const originServer = getActiveServer();
+                const opGen = ++opGenRef.current;
+                void setGlobalPluginReach(opened.id, on).catch((reason) => {
+                  if (!isCurrentOp(opGen, originServer)) return;
+                  setRow({ pluginId: opened.id, targetScope: "global", server: originServer, phase: "failed", code: codeOf(reason) });
+                });
+              }}
+              onToggleCommodoreReach={(targetId, on) => {
+                const originServer = getActiveServer();
+                const opGen = ++opGenRef.current;
+                void setCommodorePluginReach(targetId, opened.id, on).catch((reason) => {
+                  if (!isCurrentOp(opGen, originServer)) return;
+                  setRow({ pluginId: opened.id, targetScope: targetId, server: originServer, phase: "failed", code: codeOf(reason) });
+                });
+              }}
+              onRetry={() => setDetailRetry((n) => n + 1)}
+              onTrust={(fresh, targetScope) => saveInScope(targetScope, opened.id, true, fresh)}
+              onCancelTrust={cancelPendingRow}
+            />
+          ) : marketScope ? (
+            <>
+              <header className="commodore-stage-head">
+                <div className="commodore-stage-head-main">
+                  <h1 id={headingId} className="commodore-stage-title">{t("commodore.marketplaces.title")}</h1>
+                  <p className="commodore-stage-lede">{lede}</p>
+                </div>
+              </header>
+              {scopeBar}
+              <MarketplaceSettings onBrowseMarketplace={browseFromMarketplace} />
+            </>
+          ) : subview === "my" ? (
+            <>
+              <div className="commodore-stage-back-bar">
+                <button ref={myBackRef} type="button" className="commodore-stage-back-btn" onClick={backToHome}>
+                  <BackArrowGlyph />
+                  <span>{t("commodore.plugins.stage.backToPlugins")}</span>
+                </button>
+              </div>
+              <header className="commodore-stage-head">
+                <div className="commodore-stage-head-main">
+                  <h1 id={headingId} className="commodore-stage-title">{t("commodore.plugins.stage.myPluginsCount", { scope: scopeName })}</h1>
+                  <p className="commodore-stage-lede">{t("commodore.plugins.stage.myPluginsLede", { scope: scopeName, n: effectiveForScope.length })}</p>
+                </div>
+              </header>
+              {toolbar}
+              {activeAuth.pendingCount > 0 ? (
+                <div className="commodore-stage-banner" role="status">
+                  <span>{t("commodore.plugins.auth.banner", { n: activeAuth.pendingCount })}</span>
+                </div>
+              ) : null}
+              {global.error ? (
+                <p className="commodore-plugins-empty" role="alert">
+                  {errorWord(t, global.error)}{" "}
+                  <button type="button" className="commodore-plugins-text" onClick={() => { void loadGlobalPlugins(); }}>{t("commodore.plugins.detail.retry")}</button>
+                </p>
+              ) : null}
+              {activeAuth.failure ? <p className="global-settings-error" role="alert">{activeAuth.failure}</p> : null}
+              {!global.view ? (
+                <p className="commodore-plugins-empty" role="status">{t("commodore.plugins.loading")}</p>
+              ) : myPluginIds.length > 0 ? (
+                <div className="commodore-stage-my-list">
+                  {myPluginIds.map((pluginId) => renderMyRow(pluginId, "my"))}
+                </div>
+              ) : (
+                <div className="commodore-stage-empty-card">
+                  <p>{filtering ? t("commodore.plugins.stage.myPluginsEmptyFilter") : t("commodore.plugins.empty")}</p>
+                  {filtering ? (
+                    <button type="button" className="fc-btn fc-btn--secondary" onClick={resetFilters}>{t("commodore.plugins.palette.resetFilters")}</button>
+                  ) : null}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <header className="commodore-stage-head">
+                <div className="commodore-stage-head-main">
+                  <h1 id={headingId} className="commodore-stage-title">{t("commodore.plugins.title")}</h1>
+                  <p className="commodore-stage-lede">{lede}</p>
+                </div>
+                <div className="commodore-stage-head-actions">
+                  <button type="button" className="fc-btn fc-btn--secondary" onClick={() => selectScope(MARKET_SCOPE)}>
+                    {t("commodore.plugins.palette.manageMarketplaces")}
+                  </button>
+                </div>
+              </header>
+              {scopeBar}
+              {toolbar}
+              {activeAuth.pendingCount > 0 ? (
+                <div className="commodore-stage-banner" role="status">
+                  <span>{t("commodore.plugins.auth.banner", { n: activeAuth.pendingCount })}</span>
+                  <button type="button" className="fc-btn fc-btn--secondary" onClick={openMyPlugins}>
+                    {t("commodore.plugins.stage.checkInMy")}
+                  </button>
+                </div>
+              ) : null}
+              {global.error ? (
+                <p className="commodore-plugins-empty" role="alert">
+                  {errorWord(t, global.error)}{" "}
+                  <button type="button" className="commodore-plugins-text" onClick={() => { void loadGlobalPlugins(); }}>{t("commodore.plugins.detail.retry")}</button>
+                </p>
+              ) : null}
+              {activeAuth.failure ? <p className="global-settings-error" role="alert">{activeAuth.failure}</p> : null}
+
+              {!filtering ? (
+                <section className="commodore-stage-section" aria-label={t("commodore.plugins.stage.myPlugins")}>
+                  <div className="commodore-stage-section-head">
+                    <h2 className="commodore-stage-section-title">
+                      <span>{t("commodore.plugins.stage.myPlugins")}</span>
+                      <span className="commodore-stage-section-count">{effectiveForScope.length}</span>
+                    </h2>
+                    {effectiveForScope.length > 0 ? (
+                      <button type="button" className="commodore-plugins-text" data-stage-open-my="1" onClick={openMyPlugins}>
+                        {t("commodore.plugins.stage.viewAll")} →
+                      </button>
+                    ) : null}
+                  </div>
+                  {!global.view ? (
+                    <p className="commodore-plugins-empty" role="status">{t("commodore.plugins.loading")}</p>
+                  ) : myPluginIds.length > 0 ? (
+                    <div className="commodore-stage-my-list">
+                      {myPluginIds.slice(0, STAGE_MY_PREVIEW_LIMIT).map((pluginId) => renderMyRow(pluginId, "home"))}
+                    </div>
+                  ) : (
+                    <div className="commodore-stage-empty-card">
+                      <p>{t("commodore.plugins.empty")}</p>
+                    </div>
+                  )}
+                </section>
+              ) : null}
+
+              <section className="commodore-stage-section" aria-label={t(filtering ? "commodore.plugins.stage.searchResults" : "commodore.plugins.stage.catalog")}>
+                <div className="commodore-stage-section-head">
+                  <h2 className="commodore-stage-section-title">
+                    <span>{t(filtering ? "commodore.plugins.stage.searchResults" : "commodore.plugins.stage.catalog")}</span>
+                    <span className="commodore-stage-section-count">{filtering ? pool.length : total}</span>
+                  </h2>
+                </div>
+                {!view ? (
+                  <p className="commodore-plugins-empty" role={error ? "alert" : "status"}>
+                    {error ? errorWord(t, error) : t("commodore.plugins.loading")}
+                  </p>
+                ) : enabled.length === 0 ? (
+                  <div className="commodore-stage-empty-card">
+                    <p>{t("commodore.plugins.palette.none")}</p>
+                    <button type="button" className="fc-btn fc-btn--secondary" onClick={() => selectScope(MARKET_SCOPE)}>
+                      {t("commodore.plugins.palette.manageMarketplaces")}
+                    </button>
+                  </div>
+                ) : groups.length === 0 ? (
+                  <div className="commodore-stage-empty-card">
+                    <p>{needle ? t("commodore.plugins.palette.empty", { query: query.trim() }) : t("commodore.plugins.stage.filterEmpty")}</p>
+                    {filtering ? (
+                      <button type="button" className="fc-btn fc-btn--secondary" onClick={resetFilters}>
+                        {t("commodore.plugins.palette.resetFilters")}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : groups.map(({ marketplace, items, totalMatched, remaining }) => (
+                  <div key={marketplace.name} className="commodore-stage-market-group">
+                    <div className="commodore-stage-section-head">
+                      <h3 className="commodore-stage-section-title">
+                        <span>{marketplace.name}</span>
+                        <span className="commodore-stage-section-count">
+                          {filtering ? t("commodore.plugins.palette.found", { n: totalMatched }) : t("commodore.marketplaces.count", { n: marketplace.pluginCount })}
+                        </span>
+                      </h3>
+                      {remaining > 0 ? (
+                        <button type="button" className="commodore-plugins-text" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
+                          {t("commodore.plugins.palette.showAll", { n: totalMatched })}
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="commodore-stage-grid">
+                      {items.map((entry) => (
+                        <StageCatalogCard
+                          key={entry.id}
+                          t={t}
+                          entry={entry}
+                          installed={installedSet.has(entry.id)}
+                          installedGlobally={!globalScope && globalInstalled.includes(entry.id)}
+                          globalScope={globalScope}
+                          disabled={!global.view || busy}
+                          hint={globalScope && !installedSet.has(entry.id) && global.view?.installedBy[entry.id]?.length
+                            ? t("commodore.plugins.global.alreadyOwn", { name: global.view.installedBy[entry.id]!.map((owner) => owner.alias || commodoreName(owner.commodoreId, t)).join(", ") })
+                            : undefined}
+                          row={row?.pluginId === entry.id && row.targetScope === (globalScope ? "global" : commodoreId) ? row : null}
+                          showTrust={openedId === null}
+                          onOpen={(triggerKey) => openDetail(entry.id, "home", triggerKey)}
+                          onInstall={() => installInScope(globalScope ? "global" : commodoreId!, entry)}
+                          onTrust={(fresh) => saveInScope(globalScope ? "global" : commodoreId!, entry.id, true, fresh)}
+                          onCancel={cancelPendingRow}
+                        />
+                      ))}
+                    </div>
+                    {remaining > 0 ? (
+                      <button type="button" className="commodore-palette-more" onClick={() => expandMarketplace(marketplace.name, totalMatched)}>
+                        {t("commodore.plugins.palette.showMore", { marketplace: marketplace.name, n: remaining })}
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </section>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
