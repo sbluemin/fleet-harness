@@ -7,7 +7,7 @@ import { REMOTE_PREVIEW_MAX_BYTES, REMOTE_PREVIEW_MAX_WIDTH } from "@fleet-conso
 export interface Frame { x: number; y: number; w: number; h: number }
 export interface HelperWindow {
   pid: number; windowId: number; processStartedAt: number; startedAtSource?: "launchDate" | "kernel" | "launch";
-  app: string; bundleId: string; bundlePath: string; title: string; frame: Frame;
+  app: string; bundleId: string; bundlePath: string; appKey?: string; title: string; frame: Frame;
   front: boolean; hidden: boolean; minimized: boolean; onCurrentSpace: boolean;
   engine: "appkit" | "webkit" | "chromium" | "electron" | "catalyst" | "win32" | "winui" | "uwp" | "wpf" | "winforms";
 }
@@ -37,6 +37,8 @@ export interface HelperHello {
   permissionHolder?: string;
   /** 그 앱이 이 Console의 조상이라 종료하면 지금 세션도 끝나는지. 헬퍼가 확인했을 때만 true다. */
   permissionHolderHostsSession?: boolean;
+  /** 헬퍼가 앱 단위 동시 점유 계약(정규 appKey·독립 세션)을 지원하는가. */
+  appConcurrency?: boolean;
 }
 export interface HelperSelfCheck { ok: boolean; reason?: string; ms: number; retryable?: boolean }
 /** requested는 지금 macOS에 물은 권한, deferred는 손쉬운 사용이 켜지면 헬퍼가 이어서 물을 권한(화면 기록)이다. */
@@ -58,6 +60,13 @@ export interface ComputerUseHelperHost {
 }
 
 const WINDOWS_AUMID = /^[A-Za-z0-9][A-Za-z0-9._-]*_[a-z0-9]{13}![A-Za-z0-9._-]+$/;
+
+/** 헬퍼가 정규화해 넘긴 앱 식별 키를 검증한다. 제어 문자·과도한 길이는 거절한다. */
+export function normalizeAppKey(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= 512 && !/[\u0000-\u001f\u007f]/u.test(trimmed) ? trimmed : undefined;
+}
 
 /** hello가 이 Console이 말하는 중계·헬퍼 판과 맞고 헬퍼가 있다고 했는가. */
 function helperReady(hello: DesktopComputerUseHello | null): boolean {
@@ -125,7 +134,11 @@ export function createFleetComputerUsePlatform(desktop: ComputerUseHelperHost): 
     },
     async resolveApp(target, signal) {
       const result = await callPlatform(spawn, "resolveApp", { target }, 3000, signal);
-      if (typeof result?.app === "string" && isLaunchTarget(result.app)) return { app: result.app };
+      if (typeof result?.app === "string" && isLaunchTarget(result.app)) {
+        const appKey = normalizeAppKey(result.appKey);
+        const appLabel = permissionHolderName(result.appLabel);
+        return { app: result.app, ...(appKey ? { appKey } : {}), ...(appLabel ? { appLabel } : {}) };
+      }
       const error = result?.error;
       if (error === "exact_target_required" || error === "unambiguous_target_required" || error === "installed_target_required") return { error };
       throw new FleetHelperError("computer_use_open_failed");
@@ -152,6 +165,7 @@ type Pending = { resolve: (value: object) => void; reject: (error: FleetHelperEr
 
 export class FleetHelperClient {
   private readonly pending = new Map<number, Pending>();
+  private readonly disconnectListeners = new Set<() => void>();
   private readonly exited: Promise<void>;
   private closed = false;
   private stopping?: Promise<boolean>;
@@ -176,12 +190,22 @@ export class FleetHelperClient {
 
   get live() { return !this.closed && !this.stopping; }
 
+  onDisconnect(listener: () => void): () => void {
+    this.disconnectListeners.add(listener);
+    return () => { this.disconnectListeners.delete(listener); };
+  }
+
   async start(): Promise<HelperHello> {
     const hello = await this.send("hello", {});
     if (hello.protocol !== 1 || typeof hello.selfCheck?.ok !== "boolean" || typeof hello.permissions?.accessibility !== "boolean" || typeof hello.permissions?.screenRecording !== "boolean") throw new FleetHelperError("internal");
-    const { permissionHolder, permissionHolderHostsSession, ...rest } = hello;
+    const { permissionHolder, permissionHolderHostsSession, appConcurrency, ...rest } = hello;
     const holder = permissionHolderName(permissionHolder);
-    return this.hello = { ...rest, ...(holder ? { permissionHolder: holder } : {}), ...(holder && permissionHolderHostsSession === true ? { permissionHolderHostsSession: true } : {}) };
+    return this.hello = {
+      ...rest,
+      ...(holder ? { permissionHolder: holder } : {}),
+      ...(holder && permissionHolderHostsSession === true ? { permissionHolderHostsSession: true } : {}),
+      ...(appConcurrency === true ? { appConcurrency: true } : {}),
+    };
   }
 
   request<K extends Exclude<keyof Replies, "shutdown" | "hello" | "recheck">>(method: K, params: object): Promise<Replies[K]> {
@@ -232,6 +256,7 @@ export class FleetHelperClient {
   }
 
   private disconnect() {
+    if (this.closed) return;
     this.closed = true;
     this.buffer = "";
     for (const [id, wait] of this.pending) {
@@ -239,6 +264,10 @@ export class FleetHelperClient {
       clearTimeout(wait.timer);
       wait.reject(new FleetHelperError(wait.input ? "timeout" : "internal", wait.input));
     }
+    for (const listener of [...this.disconnectListeners]) {
+      try { listener(); } catch { /* 연결 종료 리스너 실패가 다른 정리를 막지 않는다. */ }
+    }
+    this.disconnectListeners.clear();
   }
 
   private send<K extends keyof Replies>(method: K, params: object, timeout = this.timeoutMs): Promise<Replies[K]> {

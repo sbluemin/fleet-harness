@@ -13,7 +13,7 @@ import { FleetHelperClient, createFleetComputerUsePlatform, type HelperWindow } 
 import { createComputerUseRouter } from "../../features/computer-use/host/routes.js";
 import { createComputerUseRelayHub } from "../../features/computer-use/host/desktop-relay.js";
 import type { DesktopComputerUseHello, DesktopComputerUseMode, DesktopComputerUsePlatform } from "@fleet-console/protocol/desktop";
-import type { ComputerUsePermissions } from "../../features/computer-use/runtime/platform.js";
+import type { ComputerUsePermissions, ResolvedApp } from "../../features/computer-use/runtime/platform.js";
 import { createComputerUseMcpHost } from "../../features/computer-use/host/mcp.js";
 import { bindComputerUseApprovals } from "../../features/computer-use/host/approval.js";
 import { createApprovalCore } from "@fleet-console/approval";
@@ -44,8 +44,10 @@ afterEach(async () => {
   for (const child of children.splice(0)) { if (child.exitCode === null && child.signalCode === null) child.kill(); }
 });
 
-function setup(installed = true) {
+function setup(installed = true, options?: { readonly appConcurrency?: boolean; readonly platform?: "darwin" | "win32" }) {
   let enabled = true;
+  let appConcurrency = options?.appConcurrency === true;
+  const platform = options?.platform ?? "darwin";
   let selfCheck: { ok: boolean; reason?: string; retryable?: boolean } = { ok: true };
   const rechecks: { ok: boolean; reason?: string; retryable?: boolean }[] = [];
   let granted = { accessibility: true, screenRecording: true };
@@ -58,7 +60,7 @@ function setup(installed = true) {
   ];
   const replies = vi.fn(async (request: Request): Promise<FakeResponse | undefined> => {
     switch (request.method) {
-      case "hello": return { protocol: 1, helperVersion: 1, os: "26.5", permissions: { ...granted }, ...(holder ? { permissionHolder: holder } : {}), selfCheck: granted.accessibility && granted.screenRecording ? { ...selfCheck, ms: 1 } : { ok: false, reason: "permission_required", ms: 1 } };
+      case "hello": return { protocol: 1, helperVersion: 1, os: "26.5", permissions: { ...granted }, ...(holder ? { permissionHolder: holder } : {}), ...(appConcurrency ? { appConcurrency: true } : {}), selfCheck: granted.accessibility && granted.screenRecording ? { ...selfCheck, ms: 1 } : { ok: false, reason: "permission_required", ms: 1 } };
       case "recheck": return { ...(rechecks.shift() ?? selfCheck), ms: 1 };
       case "windows": return { windows: rows };
       case "snapshot": {
@@ -79,9 +81,11 @@ function setup(installed = true) {
       default: return {};
     }
   });
+  const spawned: ChildProcess[] = [];
   const spawnHelper = vi.fn((_mode: DesktopComputerUseMode) => {
     const child = spawn(process.execPath, ["-e", fixture], { stdio: ["pipe", "pipe", "pipe", "ipc"] });
     children.push(child);
+    spawned.push(child);
     child.on("message", (msg: Request) => {
       void replies(msg).then((result) => {
         if (!child.connected || result === undefined) return;
@@ -97,21 +101,22 @@ function setup(installed = true) {
   const diagnostic = vi.fn();
   const openPrivacySettings = vi.fn(async (_permissions: readonly string[]) => true);
   const readPermissions = vi.fn(async (): Promise<ComputerUsePermissions | null> => ({ accessibility: true, screenRecording: true }));
+  const resolveApp = vi.fn(async (target: string): Promise<ResolvedApp> => ({ app: target }));
+  const openApp = vi.fn(async () => ({ requestDispatched: true, windowReady: true }));
   const service = new ComputerUseService({
     enabled: () => enabled, onCaptureTarget, diagnostic,
     platform: {
-      supported: () => true, host: () => ({ status: "connected", platform: "darwin", osRelease: "25.5.0", hostLabel: null }), inspectInstallation: async () => installed,
+      supported: () => true, host: () => ({ status: "connected", platform, osRelease: "25.5.0", hostLabel: null }), inspectInstallation: async () => installed,
       createClient: () => new FleetHelperClient(runtime.spawn),
       preparePaste, readPermissions, openPrivacySettings,
-      windowState: async () => ({ identity: "matches", onscreen: true }), captureStill: async () => null, resolveApp: async (target) => ({ app: target }),
-      openApp: async () => ({ requestDispatched: true, windowReady: true }),
+      windowState: async () => ({ identity: "matches", onscreen: true }), captureStill: async () => null, resolveApp, openApp,
     },
   });
   services.push(service);
   const invoke = (tool: DeviceTool, args: unknown, owner = "owner", actor?: string) => service.execute(tool, args, owner, undefined, { actor });
   const calls = (method: string) => replies.mock.calls.filter(([req]) => req.method === method).map(([req]) => req.params);
   const action = (args: Record<string, unknown>, actor?: string) => invoke("computer_action", { window: "w1", reason: "test", ...args }, "owner", actor);
-  return { service, invoke, action, runtime, calls, replies, onCaptureTarget, preparePaste, finish, diagnostic, readPermissions, openPrivacySettings,
+  return { service, invoke, action, runtime, spawned, calls, replies, onCaptureTarget, preparePaste, finish, diagnostic, readPermissions, openPrivacySettings, resolveApp, openApp,
     enable: (value: boolean) => { enabled = value; }, check: (value: boolean | typeof selfCheck) => { selfCheck = typeof value === "boolean" ? { ok: value } : value; }, recheck: (...values: typeof rechecks) => { rechecks.push(...values); }, grant: (value: typeof granted) => { granted = value; }, holder: (value: string | undefined) => { holder = value; },
     get rows() { return rows; }, set rows(value) { rows = value; }, get elements() { return elements; }, set elements(value) { elements = value; } };
 }
@@ -198,7 +203,7 @@ describe("Fleet Computer Use", () => {
     f.readPermissions.mockResolvedValue({ accessibility: true, screenRecording: false, holder: "Fleet Console Dev" });
     const request = async (service: ComputerUseService, method: string, pathname: string) => {
       const writeJson = vi.fn();
-      const router = createComputerUseRouter({ computerUse: service, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => true });
+      const router = createComputerUseRouter({ computerUse: service, readJsonBody: async () => null, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => true });
       await router({ req: { method } as never, res: {} as never, pathname });
       return writeJson.mock.calls[0]?.slice(1);
     };
@@ -216,7 +221,7 @@ describe("Fleet Computer Use", () => {
     let exact = false;
     const request = async (service: ComputerUseService) => {
       const writeJson = vi.fn();
-      const router = createComputerUseRouter({ computerUse: service, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => exact });
+      const router = createComputerUseRouter({ computerUse: service, readJsonBody: async () => null, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => exact });
       await router({ req: { method: "POST" } as never, res: {} as never, pathname: "/api/v1/computer-use/permission-request" });
       return writeJson.mock.calls[0]?.slice(1);
     };
@@ -280,7 +285,7 @@ describe("Fleet Computer Use", () => {
       f.readPermissions.mockResolvedValue({ accessibility: false, screenRecording: false });
       const press = async () => {
         const writeJson = vi.fn();
-        const router = createComputerUseRouter({ computerUse: f.service, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => true });
+        const router = createComputerUseRouter({ computerUse: f.service, readJsonBody: async () => null, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => true });
         await router({ req: { method: "POST" } as never, res: {} as never, pathname: "/api/v1/computer-use/permission-request" });
         return writeJson.mock.calls[0]?.slice(1);
       };
@@ -325,7 +330,7 @@ describe("Fleet Computer Use", () => {
       return base(request);
     });
     const writeJson = vi.fn();
-    const router = createComputerUseRouter({ computerUse: f.service, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => true });
+    const router = createComputerUseRouter({ computerUse: f.service, readJsonBody: async () => null, writeJson, isLoopbackListener: () => true, isExactConsoleOrigin: () => true });
     const pressing = router({ req: { method: "POST" } as never, res: {} as never, pathname: "/api/v1/computer-use/permission-request" });
     // 요청이 헬퍼에 가 있는 동안 설정에서 끄거나 멈추면, 그 뒤에 온 응답의 헬퍼를 넘겨받지 않고 바로 내린다.
     await askedNow;
@@ -802,6 +807,458 @@ describe("Fleet Computer Use", () => {
       approvals.dispose();
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("overlaps background calls on different apps, blocks same-app contention, isolates caller references, and stops one operator by opaque id", async () => {
+    const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+    const winId = (listed: string, title: string) => new RegExp(`^(w\\d+) "${title}"`, "mu").exec(listed)![1]!;
+    const f = setup(true, { appConcurrency: true });
+    f.rows = [
+      { ...sample, pid: 10, windowId: 101, app: "/Applications/Alpha.app\n", bundleId: "com.example.alpha", bundlePath: "/Applications/Alpha.app", appKey: "app:/Applications/Alpha.app", title: "Alpha 1" },
+      { ...sample, pid: 10, windowId: 102, app: "Alpha", bundleId: "com.example.alpha", bundlePath: "/Applications/Alpha.app", appKey: "app:/Applications/Alpha.app", title: "Alpha 2" },
+      { ...sample, pid: 20, windowId: 201, app: "Beta", bundleId: "com.example.beta", bundlePath: "/Applications/Beta.app", appKey: "app:/Applications/Beta.app", title: "Beta 1" },
+    ];
+    const listedA = text(await f.invoke("computer_apps", {}, "caller-a"));
+    const listedB = text(await f.invoke("computer_apps", {}, "caller-b"));
+    const aAlpha1 = winId(listedA, "Alpha 1");
+    const bAlpha2 = winId(listedB, "Alpha 2");
+    const bBeta1 = winId(listedB, "Beta 1");
+    expect(aAlpha1).not.toBe(bAlpha2);
+
+    const base = f.replies.getMockImplementation()!;
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    const alphaEntered = deferred();
+    const betaEntered = deferred();
+    const releaseSnapshots = deferred();
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "snapshot") {
+        inFlight++;
+        maxConcurrent = Math.max(maxConcurrent, inFlight);
+        if (request.params.windowId === 101) alphaEntered.resolve();
+        if (request.params.windowId === 201) betaEntered.resolve();
+        await releaseSnapshots.promise;
+        inFlight--;
+      }
+      return base(request);
+    });
+    const [obsA, obsB] = await Promise.all([
+      f.invoke("computer_state", { window: aAlpha1, image: true }, "caller-a"),
+      (async () => {
+        const work = f.invoke("computer_state", { window: bBeta1 }, "caller-b");
+        await Promise.all([alphaEntered.promise, betaEntered.promise]);
+        releaseSnapshots.resolve();
+        return work;
+      })(),
+    ]);
+    f.replies.mockImplementation(base);
+    expect(obsA.isError).not.toBe(true);
+    expect(obsB.isError).not.toBe(true);
+    expect(maxConcurrent).toBe(2);
+
+    const operators = f.service.activeOperators();
+    const opA = operators.find((op) => op.owner === "caller-a")!;
+    const opB = operators.find((op) => op.owner === "caller-b")!;
+    expect(operators).toHaveLength(2);
+    expect(opA.id).toMatch(/^[\w-]{1,128}$/u);
+    expect(opA.id).not.toBe(opB.id);
+    // 경로·제어 문자는 표시명에서 제거된다.
+    expect(opA.apps).toEqual(["Alpha"]);
+    expect(opB.apps).toEqual(["Beta"]);
+
+    // 호출자 격리: caller-a의 창·뷰 참조는 caller-b가 쓸 수 없다.
+    expect(text(await f.invoke("computer_state", { window: aAlpha1 }, "caller-b"))).toContain("window_unavailable");
+    const viewA = /^view (v\d+)/mu.exec(text(obsA))![1]!;
+    expect(text(await f.invoke("computer_action", { window: bBeta1, action: "click", x: 5, y: 5, view: viewA, reason: "test" }, "caller-b"))).toContain("coordinates_need_image");
+
+    // 같은 앱(다른 창·computer_open 포함) 경합은 헬퍼 호출 전에 거절된다.
+    const snapshotsBefore = f.calls("snapshot").length;
+    expect(text(await f.invoke("computer_state", { window: bAlpha2 }, "caller-b"))).toContain("computer_use_app_busy");
+    expect(f.calls("snapshot")).toHaveLength(snapshotsBefore);
+    f.resolveApp.mockResolvedValueOnce({ app: "/Applications/Alpha.app", appKey: "app:/Applications/Alpha.app", appLabel: "Alpha" });
+    expect(text(await f.invoke("computer_open", { app: "com.example.alpha", reason: "test" }, "caller-b"))).toContain("computer_use_app_busy");
+    expect(f.openApp).not.toHaveBeenCalled();
+
+    // 개별 중지는 해당 조작자만 멈추고, 타 조작자 유지·앱 재점유·만료 id false를 보장한다.
+    expect(await f.service.stopOperator(opA.id)).toBe(true);
+    expect(f.calls("shutdown")).toHaveLength(1);
+    expect(f.service.activeOperators().map((op) => op.owner)).toEqual(["caller-b"]);
+    expect((await f.invoke("computer_action", { window: bBeta1, action: "click", target: "e1", reason: "test" }, "caller-b")).isError).toBe(false);
+    expect((await f.invoke("computer_state", { window: bAlpha2 }, "caller-b")).isError).not.toBe(true);
+    await f.invoke("computer_apps", {}, "caller-a");
+    const opA2 = f.service.activeOperators().find((op) => op.owner === "caller-a")!;
+    expect(opA2.id).not.toBe(opA.id);
+    expect(await f.service.stopOperator(opA.id)).toBe(false);
+    expect(f.service.activeOperators()).toHaveLength(2);
+  });
+
+  it("serializes foreground, key, and paste through clipboard restoration while overlapping background actions, and guards Windows actions", async () => {
+    const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+    const winId = (listed: string, title: string) => new RegExp(`^(w\\d+) "${title}"`, "mu").exec(listed)![1]!;
+    const f = setup(true, { appConcurrency: true });
+    f.rows = [
+      { ...sample, pid: 10, windowId: 101, app: "Alpha", bundleId: "com.example.alpha", bundlePath: "/Applications/Alpha.app", appKey: "app:/Applications/Alpha.app", title: "Alpha 1" },
+      { ...sample, pid: 20, windowId: 201, app: "Beta", bundleId: "com.example.beta", bundlePath: "/Applications/Beta.app", appKey: "app:/Applications/Beta.app", title: "Beta 1" },
+    ];
+    const aWin = winId(text(await f.invoke("computer_apps", {}, "a")), "Alpha 1");
+    const bWin = winId(text(await f.invoke("computer_apps", {}, "b")), "Beta 1");
+    await Promise.all([
+      f.invoke("computer_state", { window: aWin }, "a"),
+      f.invoke("computer_state", { window: bWin }, "b"),
+    ]);
+
+    // macOS 순수 백그라운드 click은 겹쳐 실행된다.
+    const base = f.replies.getMockImplementation()!;
+    let actInFlight = 0;
+    let maxActConcurrent = 0;
+    const aClicked = deferred();
+    const bClicked = deferred();
+    const releaseClicks = deferred();
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "act") {
+        actInFlight++;
+        maxActConcurrent = Math.max(maxActConcurrent, actInFlight);
+        if (request.params.windowId === 101) aClicked.resolve();
+        if (request.params.windowId === 201) bClicked.resolve();
+        await releaseClicks.promise;
+        actInFlight--;
+      }
+      return base(request);
+    });
+    await Promise.all([
+      f.invoke("computer_action", { window: aWin, action: "click", target: "e1", reason: "test" }, "a"),
+      (async () => {
+        const work = f.invoke("computer_action", { window: bWin, action: "click", target: "e1", reason: "test" }, "b");
+        await Promise.all([aClicked.promise, bClicked.promise]);
+        releaseClicks.resolve();
+        return work;
+      })(),
+    ]);
+    expect(maxActConcurrent).toBe(2);
+
+    // paste는 클립보드 복원(finish)이 끝날 때까지 다음 paste와 직렬화된다.
+    const order: string[] = [];
+    const firstFinishEntered = deferred();
+    const allowFirstFinish = deferred();
+    let pasteSeq = 0;
+    f.preparePaste.mockImplementation(async () => {
+      const tag = ++pasteSeq === 1 ? "first" : "second";
+      order.push(`${tag}:prepare`);
+      return {
+        finish: async () => {
+          order.push(`${tag}:finish_start`);
+          if (tag === "first") { firstFinishEntered.resolve(); await allowFirstFinish.promise; }
+          order.push(`${tag}:finish_end`);
+          return "restored" as const;
+        },
+      };
+    });
+    let waitForNextWindows: (() => void) | null = null;
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "windows" && waitForNextWindows) {
+        const notify = waitForNextWindows;
+        waitForNextWindows = null;
+        queueMicrotask(notify);
+      }
+      if (request.method === "act") order.push(`act:${request.params.windowId}`);
+      return base(request);
+    });
+    const pasteA = f.invoke("computer_action", { window: aWin, action: "paste", target: "e2", text: "one", reason: "test" }, "a");
+    await firstFinishEntered.promise;
+    const bPasteQueued = deferred();
+    waitForNextWindows = bPasteQueued.resolve;
+    const pasteB = f.invoke("computer_action", { window: bWin, action: "paste", target: "e2", text: "two", reason: "test" }, "b");
+    await bPasteQueued.promise;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).toEqual(["first:prepare", "act:101", "first:finish_start"]);
+    allowFirstFinish.resolve();
+    expect((await pasteA).isError).toBe(false);
+    expect((await pasteB).isError).toBe(false);
+    expect(order).toEqual(["first:prepare", "act:101", "first:finish_start", "first:finish_end", "second:prepare", "act:201", "second:finish_start", "second:finish_end"]);
+
+    // foreground와 key는 공유 가드로 직렬화된다.
+    let sharedConcurrent = 0;
+    let maxShared = 0;
+    const fgStarted = deferred();
+    const releaseFg = deferred();
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "windows" && waitForNextWindows) {
+        const notify = waitForNextWindows;
+        waitForNextWindows = null;
+        queueMicrotask(notify);
+      }
+      if (request.method === "act") {
+        sharedConcurrent++;
+        maxShared = Math.max(maxShared, sharedConcurrent);
+        if (request.params.foreground === true) { fgStarted.resolve(); await releaseFg.promise; }
+        sharedConcurrent--;
+      }
+      return base(request);
+    });
+    const fgCall = f.invoke("computer_action", { window: aWin, action: "click", target: "e1", foreground: true, reason: "test" }, "a");
+    await fgStarted.promise;
+    const keyQueued = deferred();
+    waitForNextWindows = keyQueued.resolve;
+    const keyCall = f.invoke("computer_action", { window: bWin, action: "key", key: "Return", target: "e2", reason: "test" }, "b");
+    await keyQueued.promise;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(maxShared).toBe(1);
+    releaseFg.resolve();
+    await Promise.all([fgCall, keyCall]);
+    expect(maxShared).toBe(1);
+
+    // Windows: 같은 ApplicationFrameHost PID여도 AUMID appKey로 분리되어 snapshot은 병렬, action은 보수적으로 직렬화된다.
+    const w = setup(true, { appConcurrency: true, platform: "win32" });
+    w.rows = [
+      { ...sample, pid: 500, windowId: 301, app: "Notepad", bundleId: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", bundlePath: "C:\\Program Files\\WindowsApps\\Notepad\\Notepad.exe", appKey: "aumid:microsoft.windowsnotepad_8wekyb3d8bbwe!app", title: "Untitled", engine: "winui" },
+      { ...sample, pid: 500, windowId: 302, app: "Calculator", bundleId: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", bundlePath: "C:\\Program Files\\WindowsApps\\Calc\\CalculatorApp.exe", appKey: "aumid:microsoft.windowscalculator_8wekyb3d8bbwe!app", title: "Calculator", engine: "uwp" },
+    ];
+    const wNote = winId(text(await w.invoke("computer_apps", {}, "wa")), "Untitled");
+    const wCalc = winId(text(await w.invoke("computer_apps", {}, "wb")), "Calculator");
+    const wBase = w.replies.getMockImplementation()!;
+    let winSnap = 0;
+    let maxWinSnap = 0;
+    const nSnap = deferred();
+    const cSnap = deferred();
+    const releaseWinSnap = deferred();
+    w.replies.mockImplementation(async (request) => {
+      if (request.method === "snapshot") {
+        winSnap++;
+        maxWinSnap = Math.max(maxWinSnap, winSnap);
+        if (request.params.windowId === 301) nSnap.resolve();
+        if (request.params.windowId === 302) cSnap.resolve();
+        await releaseWinSnap.promise;
+        winSnap--;
+      }
+      return wBase(request);
+    });
+    await Promise.all([
+      w.invoke("computer_state", { window: wNote }, "wa"),
+      (async () => {
+        const work = w.invoke("computer_state", { window: wCalc }, "wb");
+        await Promise.all([nSnap.promise, cSnap.promise]);
+        releaseWinSnap.resolve();
+        return work;
+      })(),
+    ]);
+    expect(maxWinSnap).toBe(2);
+    let winAct = 0;
+    let maxWinAct = 0;
+    const noteActStarted = deferred();
+    const releaseNoteAct = deferred();
+    let waitForWinWindows: (() => void) | null = null;
+    w.replies.mockImplementation(async (request) => {
+      if (request.method === "windows" && waitForWinWindows) {
+        const notify = waitForWinWindows;
+        waitForWinWindows = null;
+        queueMicrotask(notify);
+      }
+      if (request.method === "act") {
+        winAct++;
+        maxWinAct = Math.max(maxWinAct, winAct);
+        if (request.params.windowId === 301) { noteActStarted.resolve(); await releaseNoteAct.promise; }
+        winAct--;
+        return { sent: true, via: "uia", changes: [], observation: "none", notes: [] };
+      }
+      return wBase(request);
+    });
+    const wActA = w.invoke("computer_action", { window: wNote, action: "click", target: "e1", reason: "test" }, "wa");
+    await noteActStarted.promise;
+    const wActBQueued = deferred();
+    waitForWinWindows = wActBQueued.resolve;
+    const wActB = w.invoke("computer_action", { window: wCalc, action: "click", target: "e1", reason: "test" }, "wb");
+    await wActBQueued.promise;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(maxWinAct).toBe(1);
+    releaseNoteAct.resolve();
+    await Promise.all([wActA, wActB]);
+    expect(maxWinAct).toBe(1);
+    // .lnk/AUMID 정규화 appKey가 일치하면 computer_open 경합도 차단한다.
+    w.resolveApp.mockResolvedValueOnce({ app: "C:\\Users\\Public\\Desktop\\Notepad.lnk", appKey: "aumid:microsoft.windowsnotepad_8wekyb3d8bbwe!app", appLabel: "Notepad" });
+    expect(text(await w.invoke("computer_open", { app: "C:\\Users\\Public\\Desktop\\Notepad.lnk", reason: "test" }, "wb"))).toContain("computer_use_app_busy");
+    expect(w.openApp).not.toHaveBeenCalled();
+
+    // appConcurrency=true에서 헬퍼가 appKey를 생략한 불확실 .lnk·창은 경로·PID로 임의 병렬 점유를 열지 않는다(fail closed).
+    w.rows = [
+      ...w.rows,
+      { ...sample, pid: 700, windowId: 303, app: "Mystery", bundleId: "", bundlePath: "", title: "Mystery", engine: "win32" },
+    ];
+    w.replies.mockImplementation(wBase);
+    const wMystery = winId(text(await w.invoke("computer_apps", {}, "wb")), "Mystery");
+    const snapBeforeUncertain = w.calls("snapshot").length;
+    expect(text(await w.invoke("computer_state", { window: wMystery }, "wb"))).toContain("computer_use_app_busy");
+    expect(w.calls("snapshot")).toHaveLength(snapBeforeUncertain);
+    w.resolveApp.mockResolvedValueOnce({ app: "C:\\Users\\Public\\Desktop\\Uncertain.lnk" });
+    expect(text(await w.invoke("computer_open", { app: "C:\\Users\\Public\\Desktop\\Uncertain.lnk", reason: "test" }, "wb"))).toContain("computer_use_app_busy");
+    expect(w.openApp).not.toHaveBeenCalled();
+
+    // 반대로 단독 점유자가 appKey 없는 대상을 열면 그 점유가 끝날 때까지 타 호출자의 병렬 진입도 차단된다.
+    await w.service.stop();
+    w.resolveApp.mockResolvedValueOnce({ app: "C:\\Users\\Public\\Desktop\\Uncertain.lnk" });
+    expect((await w.invoke("computer_open", { app: "C:\\Users\\Public\\Desktop\\Uncertain.lnk", reason: "test" }, "wa")).isError).not.toBe(true);
+    expect(w.openApp).toHaveBeenCalledTimes(1);
+    const wCalc2 = winId(text(await w.invoke("computer_apps", {}, "wb")), "Calculator");
+    const snapBeforeExclusive = w.calls("snapshot").length;
+    expect(text(await w.invoke("computer_state", { window: wCalc2 }, "wb"))).toContain("computer_use_app_busy");
+    expect(w.calls("snapshot")).toHaveLength(snapBeforeExclusive);
+  });
+
+  it("stops all sessions and discards queued input on manual stop, keeps user_busy local without replay, and reclaims leases after helper crash", async () => {
+    const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+    const winId = (listed: string, title: string) => new RegExp(`^(w\\d+) "${title}"`, "mu").exec(listed)![1]!;
+    const f = setup(true, { appConcurrency: true });
+    f.rows = [
+      { ...sample, pid: 10, windowId: 101, app: "Alpha", bundleId: "com.example.alpha", bundlePath: "/Applications/Alpha.app", appKey: "app:/Applications/Alpha.app", title: "Alpha 1" },
+      { ...sample, pid: 20, windowId: 201, app: "Beta", bundleId: "com.example.beta", bundlePath: "/Applications/Beta.app", appKey: "app:/Applications/Beta.app", title: "Beta 1" },
+    ];
+    const aWin = winId(text(await f.invoke("computer_apps", {}, "a")), "Alpha 1");
+    const bWin = winId(text(await f.invoke("computer_apps", {}, "b")), "Beta 1");
+    await f.invoke("computer_state", { window: aWin }, "a");
+    await f.invoke("computer_state", { window: bWin }, "b");
+
+    // 기존 user_busy는 해당 호출 전송만 막고 자동 재전송이나 타 세션 중지를 일으키지 않는다.
+    const base = f.replies.getMockImplementation()!;
+    let busyAttempts = 0;
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "act" && request.params.windowId === 101) {
+        busyAttempts++;
+        return { error: { code: "user_busy", dispatch: "not_sent" } };
+      }
+      return base(request);
+    });
+    const busyResult = await f.invoke("computer_action", { window: aWin, action: "click", target: "e1", foreground: true, reason: "test" }, "a");
+    expect(busyResult.isError).toBe(true);
+    expect(text(busyResult)).toContain("not sent: user_busy");
+    expect(busyAttempts).toBe(1);
+    expect(f.service.activeOperators()).toHaveLength(2);
+    expect((await f.invoke("computer_action", { window: bWin, action: "click", target: "e1", reason: "test" }, "b")).isError).toBe(false);
+
+    // 수동 전체 중지는 모든 세션을 멈추고 대기 중인 공유 입력을 폐기하며 클립보드를 복원한다.
+    const aActEntered = deferred();
+    const actWindowIds: unknown[] = [];
+    let waitForBWindows: (() => void) | null = null;
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "windows" && waitForBWindows) {
+        const notify = waitForBWindows;
+        waitForBWindows = null;
+        queueMicrotask(notify);
+      }
+      if (request.method === "act") {
+        actWindowIds.push(request.params.windowId);
+        if (request.params.windowId === 101) { aActEntered.resolve(); return undefined; }
+      }
+      return base(request);
+    });
+    const pasteA = f.invoke("computer_action", { window: aWin, action: "paste", target: "e2", text: "secret", reason: "test" }, "a");
+    await aActEntered.promise;
+    const bQueued = deferred();
+    waitForBWindows = bQueued.resolve;
+    const queuedB = f.invoke("computer_action", { window: bWin, action: "key", key: "Return", target: "e2", reason: "test" }, "b");
+    await bQueued.promise;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const stopping = f.service.stop();
+    const [resA, resB] = await Promise.all([pasteA, queuedB, stopping]);
+    expect(text(resA)).toContain("computer_use_stopped");
+    expect(text(resB)).toContain("computer_use_stopped");
+    // 대기 중이던 b의 key 입력은 폐기되어 헬퍼에 전송되지 않는다.
+    expect(actWindowIds).toEqual([101]);
+    expect(f.finish).toHaveBeenCalledTimes(1);
+    expect(f.service.activeOperators()).toEqual([]);
+
+    // 재점유 후 헬퍼 비정상 종료 시 점유가 회수되어 타 호출자가 즉시 재점유할 수 있다.
+    f.replies.mockImplementation(base);
+    const spawnBefore = f.spawned.length;
+    const aWin2 = winId(text(await f.invoke("computer_apps", {}, "a")), "Alpha 1");
+    const bWin2 = winId(text(await f.invoke("computer_apps", {}, "b")), "Alpha 1");
+    await f.invoke("computer_state", { window: aWin2 }, "a");
+    expect(text(await f.invoke("computer_state", { window: bWin2 }, "b"))).toContain("computer_use_app_busy");
+    f.spawned[spawnBefore]!.kill("SIGKILL");
+    await vi.waitFor(() => expect(f.service.activeOperators().some((op) => op.owner === "a")).toBe(false));
+    await f.service.waitForRelease();
+    expect((await f.invoke("computer_state", { window: bWin2 }, "b")).isError).not.toBe(true);
+  });
+
+  it("enforces single-owner mode on legacy helpers across cold-start races and runs shared Objective participants concurrently when supported", async () => {
+    const deferred = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+    const winId = (listed: string, title: string) => new RegExp(`^(w\\d+) "${title}"`, "mu").exec(listed)![1]!;
+
+    // 구 헬퍼(appConcurrency 미지원)에서는 콜드 스타트 동시 진입도 1명만 허용한다.
+    const legacy = setup(true, { appConcurrency: false });
+    const legacyBase = legacy.replies.getMockImplementation()!;
+    const helloEntered = deferred();
+    const releaseHello = deferred();
+    legacy.replies.mockImplementation(async (request) => {
+      if (request.method === "hello") { helloEntered.resolve(); await releaseHello.promise; }
+      return legacyBase(request);
+    });
+    const first = legacy.invoke("computer_apps", {}, "a");
+    await helloEntered.promise;
+    const second = legacy.invoke("computer_apps", {}, "b");
+    releaseHello.resolve();
+    const [r1, r2] = await Promise.all([first, second]);
+    expect(r1.isError).not.toBe(true);
+    expect(text(r2)).toContain("computer_use_busy");
+    expect(legacy.runtime.spawn).toHaveBeenCalledTimes(1);
+
+    // 새 헬퍼(appConcurrency: true)에서는 같은 Objective의 구성원 둘도 서로 다른 앱을 병렬 조작하고 개별 종료된다.
+    const f = setup(true, { appConcurrency: true });
+    f.rows = [
+      { ...sample, pid: 10, windowId: 101, app: "Alpha", bundleId: "com.example.alpha", bundlePath: "/Applications/Alpha.app", appKey: "app:/Applications/Alpha.app", title: "Alpha 1" },
+      { ...sample, pid: 20, windowId: 201, app: "Beta", bundleId: "com.example.beta", bundlePath: "/Applications/Beta.app", appKey: "app:/Applications/Beta.app", title: "Beta 1" },
+    ];
+    const records = [objective("root", allowed), objective("peer")];
+    const host = createComputerUseMcpHost({
+      service: f.service,
+      objectiveRecords: () => records,
+      experimentEnabled: () => true,
+      useContext: (participantId) => ({ contextId: "root", participantId, shared: true }),
+    });
+    const { createToken, call } = await connect(host);
+    try {
+      const tokRoot = createToken("root")[0]!.token;
+      const tokPeer = createToken("peer")[0]!.token;
+      const rootAlpha = winId(text(await call(tokRoot, "computer_apps")), "Alpha 1");
+      const peerBeta = winId(text(await call(tokPeer, "computer_apps")), "Beta 1");
+      const base = f.replies.getMockImplementation()!;
+      let inFlight = 0;
+      let maxConcurrent = 0;
+      const rootEntered = deferred();
+      const peerEntered = deferred();
+      const release = deferred();
+      f.replies.mockImplementation(async (request) => {
+        if (request.method === "snapshot") {
+          inFlight++;
+          maxConcurrent = Math.max(maxConcurrent, inFlight);
+          if (request.params.windowId === 101) rootEntered.resolve();
+          if (request.params.windowId === 201) peerEntered.resolve();
+          await release.promise;
+          inFlight--;
+        }
+        return base(request);
+      });
+      await Promise.all([
+        call(tokRoot, "computer_state", { window: rootAlpha }),
+        (async () => {
+          const work = call(tokPeer, "computer_state", { window: peerBeta });
+          await Promise.all([rootEntered.promise, peerEntered.promise]);
+          release.resolve();
+          return work;
+        })(),
+      ]);
+      f.replies.mockImplementation(base);
+      expect(maxConcurrent).toBe(2);
+      const ops = f.service.activeOperators();
+      expect(ops).toHaveLength(2);
+      expect(ops.map((op) => host.objectiveIdForOwner(op.owner))).toEqual(["root", "root"]);
+      expect(new Set(ops.map((op) => host.actorForOwner(op.owner)))).toEqual(new Set(["root", "peer"]));
+      host.endParticipant("root");
+      await f.service.waitForRelease();
+      expect(f.service.activeOperators().map((op) => host.actorForOwner(op.owner))).toEqual(["peer"]);
+      expect((await call(tokPeer, "computer_state", { window: peerBeta })).isError).not.toBe(true);
+      host.revokeObjective("root");
+      await f.service.waitForRelease();
+      expect(f.service.activeOperators()).toEqual([]);
+    } finally { await host.dispose(); }
   });
 
 });

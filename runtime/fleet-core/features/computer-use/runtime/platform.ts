@@ -51,7 +51,7 @@ export interface ComputerUseOpenResult {
   readonly error?: string;
 }
 
-export type ResolvedApp = { readonly app: string } | {
+export type ResolvedApp = { readonly app: string; readonly appKey?: string; readonly appLabel?: string } | {
   readonly error: "exact_target_required" | "unambiguous_target_required" | "installed_target_required";
 };
 export interface ComputerUsePermissions {
