@@ -325,19 +325,54 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
 vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode) {
   if (hatCode == 0) {
     vec3 cp = hatOrigin - vec3(0.0, hb, 0.0); cp.yz = rot2(-0.14 - hb * 0.65) * cp.yz;
-    float crown = smin(sdEllipsoid(cp - vec3(0.0, 0.17, -0.02), vec3(0.55, 0.165, 0.49)),
-                       sdEllipsoid(cp - vec3(0.0, 0.22,  0.22), vec3(0.26, 0.12,  0.22)), 0.10);
+
+    // 남색 밴드: 위아래가 오목하게 파이지 않는 직립 타원 원통으로 크라운·챙을 자연스럽게 연결
+    vec2 bandXZ = cp.xz / vec2(0.410, 0.390);
+    float rBand = (length(bandXZ) - 1.0) * 0.390;
+    float hBand = abs(cp.y - 0.012) - 0.072;
+    float band = length(max(vec2(rBand, hBand), 0.0)) + min(max(rBand, hBand), 0.0) - 0.022;
+
+    // 흰 크라운: 밴드 상단에 밀착된 칼라에서 부드럽게 퍼지는 제독모 실루엣
+    float crownBase = sdEllipsoid(cp - vec3(0.0, 0.098, -0.01), vec3(0.455, 0.095, 0.432));
+    float crownTop = smin(
+      sdEllipsoid(cp - vec3(0.0, 0.188, -0.02), vec3(0.555, 0.140, 0.500)),
+      sdEllipsoid(cp - vec3(0.0, 0.228,  0.20), vec3(0.275, 0.105, 0.235)),
+      0.095
+    );
+    float crown = smin(crownBase, crownTop, 0.065);
     res = opU(res, vec2(crown * sMin, 3.0));
-    res = opU(res, vec2(sdEllipsoid(cp - vec3(0.0, -0.015, 0.0), vec3(0.45, 0.092, 0.42)) * sMin, 5.0));
+    res = opU(res, vec2(band * sMin, 5.0));
 
-    vec3 vp = cp - vec3(0.0, -0.095, 0.30); vp.yz = rot2(0.24) * vp.yz;
-    res = opU(res, vec2(sdEllipsoid(vp, vec3(0.30, 0.040, 0.185)) * sMin, 2.0));
+    // 챙(바이저): 남색 밴드 하단 전면에서 자연스럽게 이어지며 좌우로 완만히 휘어지는 곡면 챙
+    vec3 vp = cp - vec3(0.0, -0.052, 0.265);
+    vp.yz = rot2(0.19) * vp.yz;
+    float visorArch = 0.14 * vp.x * vp.x;
+    float visor = sdEllipsoid(vec3(vp.x, vp.y + visorArch, vp.z), vec3(0.365, 0.030, 0.255)) * 0.85;
+    res = opU(res, vec2(visor * sMin, 2.0));
 
-    vec3 ap = cp - vec3(0.0, 0.055, 0.435);
-    float anc = min(sdCapsule(ap, vec3(0.0,-0.055,0.0), vec3(0.0,0.055,0.0), 0.017),
-                    sdCapsule(ap, vec3(-0.044,0.02,0.0), vec3(0.044,0.02,0.0), 0.014));
-    float cord = sdCapsule(cp - vec3(0.0, -0.058, 0.41), vec3(-0.24, 0.018, -0.06), vec3(0.24, 0.018, -0.06), 0.017);
-    res = opU(res, vec2(min(anc, cord) * sMin, 4.0));
+    // 전면 금색 닻 휘장: 세로축·가로대·상단 고리·하단 곡면 닻날
+    vec3 ap = cp - vec3(0.0, 0.034, 0.420);
+    float ancShaft = sdCapsule(ap, vec3(0.0, -0.044, 0.0), vec3(0.0, 0.042, 0.0), 0.012);
+    float ancCross = sdCapsule(ap, vec3(-0.036, 0.020, 0.0), vec3(0.036, 0.020, 0.0), 0.010);
+    float ancRing = sdSphere(ap - vec3(0.0, 0.050, 0.0), 0.014);
+    float flukeX = clamp(ap.x, -0.042, 0.042);
+    float flukeY = -0.044 + (flukeX * flukeX) * 14.0;
+    float ancFluke = length(ap - vec3(flukeX, flukeY, 0.0)) - 0.011;
+    float anc = min(min(ancShaft, ancCross), min(ancRing, ancFluke));
+
+    // 남색 밴드 전면 곡면을 따라 밀착된 곡면 금줄(관통 돌기 제거) + 양측 금단추
+    float cordAng = atan(cp.x / 0.437, (abs(cp.x) + abs(cp.z) < 1e-4) ? 1.0 : (cp.z / 0.418));
+    float cAng = clamp(cordAng, -1.02, 1.02);
+    vec3 cordPt = vec3(sin(cAng) * 0.437, -0.036 + 0.016 * (1.0 - cos(cAng)), cos(cAng) * 0.418);
+    float cord = length(cp - cordPt) - 0.015;
+    float btnX = sin(1.02) * 0.437;
+    float btnY = -0.036 + 0.016 * (1.0 - cos(1.02));
+    float btnZ = cos(1.02) * 0.418;
+    float buttons = min(
+      sdSphere(cp - vec3(-btnX, btnY, btnZ), 0.023),
+      sdSphere(cp - vec3( btnX, btnY, btnZ), 0.023)
+    );
+    res = opU(res, vec2(min(anc, min(cord, buttons)) * sMin, 4.0));
   } else if (hatCode == 1) {
     // 황금 왕관 (Crown + 2차 바운스)
     vec3 crp = hatOrigin - vec3(0.0, 0.02 + hb, 0.0);
@@ -397,11 +432,12 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
   return res;
 }
 
-#if ACTOR_KIND != 2
 float sdPlushOnly(vec3 p, AnimRig rig) {
   vec3 q = toLocal(p, rig);
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
-#if ACTOR_KIND == 1
+#if ACTOR_KIND == 2
+  return sdMarioStar(q, rig) * sMin;
+#elif ACTOR_KIND == 1
   float d = sdQuakerBody(q) * sMin;
   vec3 pq = q - vec3(0.0, 0.08, 0.0);
   vec3 wl = pq - vec3(-0.44, -0.43, -0.03);
@@ -415,7 +451,6 @@ float sdPlushOnly(vec3 p, AnimRig rig) {
   return sdMongleBody(q, uShape) * sMin;
 #endif
 }
-#endif
 
 #if ACTOR_KIND == 0
 float thoughtBubbleScale(float cyc, float inA, float inB, float outA, float outB, float bounceAmp) {
@@ -643,10 +678,12 @@ vec2 mapScene(vec3 p, AnimRig rig) {
 
 vec3 toLinear(vec3 c) { return pow(max(c, vec3(0.0005)), vec3(2.2)); }
 
-#if ACTOR_KIND != 2
 vec3 plushColorAt(vec3 q, bool isWing) {
   vec3 col = uBaseCol;
-#if ACTOR_KIND == 1
+#if ACTOR_KIND == 2
+  float tipBright = smoothstep(0.30, 0.74, length(q.xy));
+  col = mix(col, mix(col, vec3(1.0, 0.98, 0.78), 0.35), tipBright * 0.50);
+#elif ACTOR_KIND == 1
   if (uQuaker == 1) col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.34), 0.28) : uBaseCol;
   else if (uQuaker == 2) col = isWing ? vec3(0.92, 0.89, 0.88) : vec3(0.95, 0.93, 0.92);
   else col = isWing ? mix(uBaseCol, vec3(0.32, 0.52, 0.72), 0.26) : uBaseCol;
@@ -664,7 +701,6 @@ vec3 plushColorAt(vec3 q, bool isWing) {
 #endif
   return col;
 }
-#endif
 
 vec3 worldToLocalPos(vec3 wp) {
   vec3 d = (wp - uCharCenter) / uCharScale;
@@ -736,7 +772,12 @@ void main() {
         minOutlineT = t;
         minOutlineMat = h.y;
       }
-#if ACTOR_KIND != 2
+#if ACTOR_KIND == 2
+      if (h.y == 11.0 && h.x < minPlushD) {
+        minPlushD = h.x;
+        minPlushT = t;
+      }
+#else
       if ((h.y == 0.0 || h.y == 7.0) && h.x < minPlushD) {
         minPlushD = h.x;
         minPlushT = t;
@@ -786,18 +827,14 @@ void main() {
 
 #if ACTOR_KIND == 2
     if (mId == 11) {
-      // 슈퍼마리오 스타 (Power Star) 전용 매끈·광택·반짝이는 3D 플라스틱/세라믹 재질 (털 노이즈 0!)
-      grazeMask = 0.0;
-
+      // 별빛 제독: 사령관들과 재질 톤을 맞추되 과하지 않게 절제한 은은한 벨벳·솜털 림 셰이딩
       vec3 nLoc = N;
       nLoc.xz = rot2(-rig.yawAdd) * nLoc.xz;
       nLoc.xy = rot2(-rig.roll) * nLoc.xy;
       nLoc.yz = rot2(rig.pitchAdd) * nLoc.yz;
       nLoc = normalize(nLoc);
 
-      vec3 starAlbedo = uBaseCol;
-      float tipBright = smoothstep(0.30, 0.74, length(q.xy));
-      starAlbedo = mix(starAlbedo, mix(starAlbedo, vec3(1.0, 0.98, 0.78), 0.35), tipBright * 0.50);
+      vec3 starAlbedo = plushColorAt(q, false);
 
       // 슈퍼마리오 스타 시그니처 세로로 길쭉한 검은 타원 눈(| |) + 5종 표정 + 복숭아 볼터치
       float eyeMask = 0.0;
@@ -851,36 +888,50 @@ void main() {
         starAlbedo = mix(starAlbedo, vec3(0.99, 0.56, 0.54), (1.0 - smoothstep(0.20, 1.0, bM)) * finalBlush * frontFade);
       }
 
-      vec3 baseLin = toLinear(starAlbedo);
-      float diff = clamp((dot(N, L1) + 0.48) / 1.48, 0.0, 1.0);
-      vec3 H1 = normalize(L1 + V);
-      // 딱딱한 플라스틱이나 털뭉치가 아닌 보송한 소프트 새틴·말랑 실리콘 광택
-      float specSoft = pow(max(dot(N, H1), 0.0), 22.0);
-      float specBroad = pow(max(dot(N, H1), 0.0), 8.5);
-      float rim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1);
+      grazeMask = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.55) * 0.58 * (1.0 - eyeMask);
 
-      vec3 shadowCol = baseLin * vec3(0.62, 0.49, 0.38);
-      vec3 litCol = baseLin * 1.08 + vec3(0.02);
-      coreCol = mix(shadowCol, litCol, pow(diff, 0.88));
-      coreCol += baseLin * 0.14;
-      coreCol += vec3(1.0, 0.97, 0.84) * (specSoft * 0.22 + specBroad * 0.24);
-      coreCol += mix(baseLin, vec3(1.0, 0.96, 0.72), 0.60) * rim * 0.54;
+      vec3 baseLin = toLinear(starAlbedo);
+      // 사령관 솜털(0.62)보다 한 단계 절제한 미세 벨벳 노멀·섬유결로 사령관보다 튀지 않으면서 재질 톤 통일
+      vec3 Nf = N;
+      if (camDist < 24.0) {
+        vec3 fp = q * 44.0;
+        float n0 = noise3(fp);
+        vec3 fGrad = vec3(
+          noise3(fp + vec3(0.18, 0.0, 0.0)) - n0,
+          noise3(fp + vec3(0.0, 0.18, 0.0)) - n0,
+          noise3(fp + vec3(0.0, 0.0, 0.18)) - n0
+        );
+        Nf = normalize(N + fGrad * (0.34 * (1.0 - eyeMask)));
+      }
+      float diff = clamp((dot(Nf, L1) + 0.42) / 1.42, 0.0, 1.0);
+      vec3 H1 = normalize(L1 + V);
+      float eyeSpec = pow(max(dot(N, H1), 0.0), 26.0);
+      float velvet = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
+
+      vec3 deepPlush = pow(max(baseLin, vec3(0.002)), vec3(1.34)) * 0.20;
+      vec3 warmShadow = mix(deepPlush, baseLin * vec3(0.54, 0.43, 0.34), 0.55);
+      vec3 litCol = baseLin * 1.08 + vec3(0.020);
+      coreCol = mix(warmShadow, litCol, pow(diff, 1.02));
+      coreCol += mix(baseLin, vec3(0.98, 0.96, 0.88), 0.28) * velvet * (0.30 + 0.10 * diff);
+      if (camDist < 24.0) {
+        coreCol *= (1.0 + (noise3(q * 112.0) - 0.5) * (0.095 * (1.0 - eyeMask)));
+      }
       if (rig.auraBoost > 0.001) {
         // 별빛 비행 · 화이팅 충전 · 회오리 상승 · 유성 급강하 황금 에너지 림/오라 글로우
         float pulseSpd = (uWorldAnim == 17 || uWorldAnim == 21) ? 14.0 : 6.2;
         float auraPulse = 0.88 + 0.14 * sin(tAnim * pulseSpd);
-        coreCol += vec3(1.0, 0.89, 0.38) * (0.24 * rig.auraBoost + rim * (0.96 * rig.auraBoost)) * auraPulse;
+        coreCol += vec3(1.0, 0.89, 0.38) * (0.24 * rig.auraBoost + velvet * (0.96 * rig.auraBoost)) * auraPulse;
       }
       float ng = clamp(uNightGlow, 0.0, 1.0);
       if (ng > 0.01) {
-        // 야간 별빛 제독 은은한 달빛 림 오라 (야간 블룸 과포화 방지, 눈동자·망토 대비 유지)
+        // 야간 별빛 제독 은은한 달빛 림 오라 (야간 블룸 과포화 방지, 눈동자·망토·호버 외곽선 대비 유지)
         float nightPulse = 0.92 + 0.08 * sin(tAnim * 3.1);
         vec3 warmStar = vec3(1.0, 0.87, 0.48);
-        emissiveCol += (baseLin * 0.07 + warmStar * (0.04 + rim * 0.40)) * ng * nightPulse * (1.0 - eyeMask);
+        emissiveCol += (baseLin * 0.06 + warmStar * (0.03 + velvet * 0.34)) * ng * nightPulse * (1.0 - eyeMask);
       }
 
       if (eyeMask > 0.001) {
-        vec3 eyeGloss = vec3(0.012, 0.012, 0.022) + vec3(0.30) * specSoft * 0.30;
+        vec3 eyeGloss = vec3(0.012, 0.012, 0.022) + vec3(0.28) * eyeSpec * 0.28;
         eyeGloss = mix(eyeGloss, vec3(1.12, 1.11, 1.08), eyeGlint);
         coreCol = mix(coreCol, eyeGloss, eyeMask);
       }
@@ -1069,14 +1120,37 @@ void main() {
       }
 #if ACTOR_KIND == 2
       else if (mId == 9) {
-        // 4종 벨벳/오로라 미니 망토 (0=별빛 딥네이비 · 1=영웅 진홍 · 2=숲 에메랄드 · 4=오로라 별빛) + 황금 트림 + 등 중앙 황금 문양
-        float capeRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
+        // 4종 벨벳/오로라 미니 망토 (0=별빛 딥네이비 · 1=영웅 진홍 · 2=숲 에메랄드 · 4=오로라 별빛)
+        // 망토 곡면 UV에 맞춘 선명한 절차적 별·자수 문양(fwidth 안티앨리어싱) + 부드러운 주름 천 음영
+        vec3 nLocC = N;
+        nLocC.xz = rot2(-rig.yawAdd) * nLocC.xz;
+        nLocC.xy = rot2(-rig.roll) * nLocC.xy;
+        nLocC.yz = rot2(rig.pitchAdd) * nLocC.yz;
+        nLocC = normalize(nLocC);
+
+        float smCape = clamp(rig.supermanPose, 0.0, 1.0);
+        float lenSpan = mix(0.48, 0.62, smCape);
+        float flightWind = (uWorldAnim == 21) ? 6.2
+          : ((uWorldAnim == 17) ? 5.6
+          : ((uWorldAnim == 16) ? mix(2.4, 5.4, smCape)
+          : ((uWorldAnim == 24) ? 3.2
+          : ((uWorldAnim == 2) ? 2.6 : 0.0))));
+        float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.0);
+        float rawU = clamp((-0.09 - q.y) / lenSpan, 0.0, 1.0);
+        float billow = (0.10 + spd * 0.046 + max(0.0, -uJumpVel) * 0.048) * (rawU * rawU);
+        float hemY = mix(-0.56, -0.68, smCape) + billow * mix(0.22, 0.08, smCape);
+        float capeSpan = max(-0.09 - hemY, 0.18);
+        float capeU = clamp((-0.09 - q.y) / capeSpan, 0.0, 1.0);
+        float capeHalfW = mix(0.24, mix(0.39, 0.43, smCape), capeU);
+        float capeV = q.x / max(capeHalfW, 0.14);
+
+        float capeRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.35);
         vec3 baseCloth = (uCape == 1)
-          ? vec3(0.68, 0.11, 0.16)
-          : (uCape == 2 ? vec3(0.11, 0.38, 0.22) : vec3(0.11, 0.14, 0.34));
+          ? vec3(0.66, 0.11, 0.16)
+          : (uCape == 2 ? vec3(0.11, 0.37, 0.22) : vec3(0.10, 0.14, 0.33));
         vec3 rimTint = (uCape == 1)
-          ? vec3(0.98, 0.46, 0.34)
-          : (uCape == 2 ? vec3(0.42, 0.84, 0.54) : vec3(0.38, 0.48, 0.92));
+          ? vec3(0.96, 0.48, 0.36)
+          : (uCape == 2 ? vec3(0.42, 0.82, 0.54) : vec3(0.40, 0.50, 0.90));
         if (uCape == 4) {
           // 오로라 별빛 망토: 시안 → 딥 바이올렛 → 별빛 골드 주간/야간 고대비 흐르는 오로라 쉬머
           float rawWave = 0.5 + 0.5 * sin(q.y * 5.6 + q.x * 3.4 - tAnim * 2.1 + sin(q.x * 5.8 + tAnim * 1.4) * 0.85);
@@ -1087,37 +1161,66 @@ void main() {
           vec3 aurStar = vec3(1.0, 0.88, 0.34);
           baseCloth = mix(mix(aurCyan, aurViolet, aurWave), aurStar, aurGold * 0.58);
           rimTint = mix(aurCyan, aurStar, aurWave);
-          emissiveCol += toLinear(baseCloth) * (0.18 + capeRim * 0.36) * (0.62 + clamp(uNightGlow, 0.0, 1.0) * 0.42);
+          emissiveCol += toLinear(baseCloth) * (0.16 + capeRim * 0.32) * (0.60 + clamp(uNightGlow, 0.0, 1.0) * 0.40);
         }
-        vec3 capeVelvet = toLinear(baseCloth) * (0.42 + 0.72 * wrap)
-          + toLinear(rimTint) * capeRim * 0.30;
-        float smCape = clamp(rig.supermanPose, 0.0, 1.0);
-        float lenSpan = mix(0.48, 0.62, smCape);
-        float flightWind = (uWorldAnim == 21) ? 6.2
-          : ((uWorldAnim == 17) ? 5.6
-          : ((uWorldAnim == 16) ? mix(2.4, 5.4, smCape)
-          : ((uWorldAnim == 24) ? 3.2
-          : ((uWorldAnim == 2) ? 2.6 : 0.0))));
-        float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.0);
-        float capeU = clamp((-0.09 - q.y) / lenSpan, 0.0, 1.0);
-        float billow = (0.10 + spd * 0.046 + max(0.0, -uJumpVel) * 0.048) * (capeU * capeU);
-        float hemY = mix(-0.56, -0.68, smCape) + billow * mix(0.22, 0.08, smCape);
-        float hemDist = q.y - hemY;
-        float trimBand = (uCape == 1) ? 0.046 : 0.036;
-        float goldTrim = (1.0 - smoothstep(trimBand, trimBand + 0.024, hemDist)) * smoothstep(-0.18, -0.32, q.z);
-        float backFace = smoothstep(-0.12, -0.32, q.z);
-        float dBackStar = sdStar5_2D(vec2(q.x, q.y + 0.33), (uCape == 1) ? 0.132 : 0.118, (uCape == 2) ? 0.52 : 0.45);
-        float backStarMask = (1.0 - smoothstep(-0.008, 0.010, dBackStar)) * backFace;
-        float starHalo = (1.0 - smoothstep(0.0, 0.095, max(dBackStar, 0.0))) * backFace * 0.30;
-        float tw1 = 0.65 + 0.35 * sin(tAnim * 4.2 + 0.5);
-        float tw2 = 0.65 + 0.35 * sin(tAnim * 3.7 + 2.4);
-        float dots = (1.0 - smoothstep(0.013, 0.022, length(vec2(abs(q.x) - 0.18, q.y + 0.24)))) * tw1
-                   + (1.0 - smoothstep(0.011, 0.020, length(vec2(abs(q.x) - 0.20, q.y + 0.42)))) * tw2;
-        dots *= backFace * ((uCape == 1) ? 0.35 : 1.0);
-        vec3 goldGlow = toLinear(vec3(0.98, 0.80, 0.28)) * (0.58 + 0.55 * wrap) + vec3(0.95, 0.86, 0.52) * spec * 0.50;
-        vec3 sparkTint = (uCape == 2) ? vec3(0.76, 0.98, 0.56) : vec3(0.98, 0.84, 0.40);
-        coreCol = capeVelvet + toLinear(sparkTint) * (starHalo + dots * 0.72);
-        coreCol = mix(coreCol, goldGlow, clamp(max(goldTrim, backStarMask), 0.0, 1.0));
+
+        // 부드러운 천 드레이프 주름 음영 + 근접 직조 벨벳 결
+        float pleat = sin(capeV * 9.0 + sin(tAnim * 2.0 - capeU * 2.8) * 0.32) * smoothstep(0.08, 0.55, capeU);
+        float clothWrap = clamp(wrap + pleat * 0.08, 0.0, 1.0);
+        float clothWeave = (camDist < 20.0)
+          ? (1.0 + (noise3(vec3(capeV * 44.0, capeU * 60.0, q.z * 22.0)) - 0.5) * 0.075)
+          : 1.0;
+        vec3 clothDeep = toLinear(baseCloth) * 0.34;
+        vec3 clothLit = toLinear(baseCloth) * 1.08;
+        vec3 capeVelvet = mix(clothDeep, clothLit, pow(clothWrap, 0.95)) * clothWeave
+          + toLinear(rimTint) * capeRim * (0.24 + 0.08 * clothWrap);
+
+        // 등 바깥면 마스크 및 거리 기반 해석적 안티앨리어싱 자수 이중 금줄 트림 (비균일 분기 fwidth 아티팩트 방지)
+        float backFace = smoothstep(0.12, -0.28, nLocC.z) * smoothstep(-0.14, -0.26, q.z);
+        float pxScale = clamp((camDist / max(uCharScale, 0.25)) * 0.0011, 0.0016, 0.012);
+        float aaU = clamp(pxScale / max(capeSpan, 0.22), 0.0035, 0.024);
+        float outerTrimW = (uCape == 1) ? 0.092 : 0.076;
+        float outerTrim = smoothstep(1.0 - outerTrimW - aaU, 1.0 - outerTrimW + aaU, capeU);
+        float pipeDist = abs(capeU - (1.0 - outerTrimW - 0.052));
+        float innerPipe = 1.0 - smoothstep(0.012 - aaU * 0.65, 0.012 + aaU * 0.65, pipeDist);
+        float goldTrim = clamp(outerTrim + innerPipe * 0.88, 0.0, 1.0) * smoothstep(-0.16, -0.28, q.z);
+
+        // 등 중앙 5각 별 문양 + 가느다란 자수 링 + 좌우 4각 별자리 반짝임 (근접 번짐 제거)
+        vec2 stP = vec2(capeV * 0.31, (0.48 - capeU) * 0.44);
+        float starR = (uCape == 1) ? 0.118 : 0.106;
+        float dBackStar = sdStar5_2D(stP, starR, (uCape == 2) ? 0.50 : 0.44);
+        float aaStar = max(pxScale * 0.95, 0.0018);
+        float backStarMask = (1.0 - smoothstep(-aaStar, aaStar, dBackStar)) * backFace;
+        float starInnerHi = (1.0 - smoothstep(-0.022, -0.003, dBackStar)) * backStarMask;
+
+        float dRing = abs(length(stP) - (starR + 0.032)) - 0.0042;
+        float aaRing = max(pxScale * 0.95, 0.0018);
+        float ringMask = (1.0 - smoothstep(-aaRing, aaRing, dRing)) * backFace * ((uCape == 1) ? 0.50 : 0.68);
+        float starEdgeGlow = (1.0 - smoothstep(0.0, 0.022, max(dBackStar, 0.0))) * backFace * 0.11;
+
+        vec2 s1 = abs(vec2(abs(stP.x) - 0.172, stP.y - 0.068));
+        float dSpark1 = min(max(s1.x * 2.6 + s1.y, s1.y * 0.65), max(s1.y * 2.6 + s1.x, s1.x * 0.65)) - 0.028;
+        float aaSp1 = max(pxScale * 1.15, 0.0020);
+        float tw1 = 0.80 + 0.20 * sin(tAnim * 3.6 + 0.5);
+        float spark1 = (1.0 - smoothstep(-aaSp1, aaSp1, dSpark1)) * tw1;
+
+        vec2 s2 = abs(vec2(abs(stP.x) - 0.186, stP.y + 0.088));
+        float dSpark2 = min(max(s2.x * 2.6 + s2.y, s2.y * 0.65), max(s2.y * 2.6 + s2.x, s2.x * 0.65)) - 0.021;
+        float aaSp2 = max(pxScale * 1.15, 0.0020);
+        float tw2 = 0.80 + 0.20 * sin(tAnim * 3.1 + 2.4);
+        float spark2 = (1.0 - smoothstep(-aaSp2, aaSp2, dSpark2)) * tw2;
+
+        float sparks = clamp(spark1 + spark2, 0.0, 1.0) * backFace * ((uCape == 1) ? 0.45 : 0.92);
+
+        vec3 goldBase = toLinear(vec3(0.96, 0.78, 0.26)) * (0.54 + 0.56 * clothWrap)
+          + vec3(0.95, 0.86, 0.52) * spec * 0.44;
+        vec3 goldEmbossed = goldBase * (0.94 + 0.16 * starInnerHi);
+        vec3 sparkCol = toLinear((uCape == 2) ? vec3(0.76, 0.96, 0.58) : vec3(0.99, 0.88, 0.48))
+          * (0.64 + 0.46 * clothWrap);
+
+        coreCol = capeVelvet + sparkCol * starEdgeGlow;
+        coreCol = mix(coreCol, sparkCol, clamp(max(ringMask * 0.75, sparks), 0.0, 1.0));
+        coreCol = mix(coreCol, goldEmbossed, clamp(max(goldTrim, backStarMask), 0.0, 1.0));
       }
       else if (mId == 10) {
         // 모자 없음 전용: 별 머리 주변을 은은히 맴도는 작은 별빛 반짝임 입자
@@ -1163,9 +1266,13 @@ void main() {
 
   vec3 furAccum = vec3(0.0);
   float furAlpha = 0.0;
-#if ACTOR_KIND != 2
+#if ACTOR_KIND == 2
+  float furLod = 1.0 - smoothstep(14.0, 20.0, camDist);
+  float furLen = 0.042 * uFuzz * furLod;
+#else
   float furLod = 1.0 - smoothstep(16.0, 22.0, camDist);
   float furLen = 0.082 * uFuzz * furLod;
+#endif
   if (furLen > 0.004 && minPlushD < furLen && grazeMask > 0.02) {
     float jitter = hash12(gl_FragCoord.xy);
     float span = (hitMat >= 0.0) ? min(0.088, furLen * 1.22) : 0.22;
@@ -1181,28 +1288,39 @@ void main() {
       if (dp > 0.0 && dp < furLen) {
         vec3 qs = toLocal(ps, rig);
         // 모자 챙 위쪽으로는 몸통 솜결이 새어 나오지 않도록 마스킹 (선물 모자 착용 일반 몽글이 포함)
-#if ACTOR_KIND == 1
+#if ACTOR_KIND == 2
+        float capMask = (uHat != 3)
+          ? smoothstep(0.42 + rig.hatBounce, 0.26 + rig.hatBounce, qs.y)
+          : 1.0;
+        float strand = smoothstep(0.28, 0.86, noise3(qs * 92.0));
+        float furOpacity = 0.30;
+        float furBright = 0.94;
+#elif ACTOR_KIND == 1
         float capMask = (uHat != 3)
           ? smoothstep(0.42 + rig.hatBounce, 0.28 + rig.hatBounce, qs.y)
           : 1.0;
+        float strand = smoothstep(0.24, 0.84, noise3(qs * 78.0));
+        float furOpacity = 0.52;
+        float furBright = 1.05;
 #else
         float capMask = (uGiftHat >= 0 && uGiftHat != 3)
           ? smoothstep(shapeCrownY(uShape) + 0.04 + rig.hatBounce, shapeCrownY(uShape) - 0.10 + rig.hatBounce, qs.y)
           : 1.0;
-#endif
         float strand = smoothstep(0.24, 0.84, noise3(qs * 78.0));
+        float furOpacity = 0.52;
+        float furBright = 1.05;
+#endif
         float tipLen = furLen * (0.25 + 0.75 * strand);
         float h = dp / max(tipLen, 0.001);
         if (h < 1.0 && capMask > 0.01) {
-          float a = (1.0 - smoothstep(0.1, 1.0, h)) * 0.52 * grazeMask * capMask * (1.0 - furAlpha);
-          vec3 bCol = toLinear(plushColorAt(qs, false)) * 1.05;
+          float a = (1.0 - smoothstep(0.1, 1.0, h)) * furOpacity * grazeMask * capMask * (1.0 - furAlpha);
+          vec3 bCol = toLinear(plushColorAt(qs, false)) * furBright;
           furAccum += bCol * a;
           furAlpha += a;
         }
       }
     }
   }
-#endif
 
   float bodyA = furAlpha + coreAlpha * (1.0 - furAlpha);
 
@@ -1224,7 +1342,11 @@ void main() {
     }
 
     float furOffset = 0.0;
-#if ACTOR_KIND != 2
+#if ACTOR_KIND == 2
+    if (abs(minOutlineMat - 11.0) < 0.5) {
+      furOffset = furLen * mix(0.42, 0.28, nightAmt);
+    }
+#else
     if (minOutlineMat < 0.5 || abs(minOutlineMat - 7.0) < 0.5) {
       furOffset = furLen * mix(0.42, 0.28, nightAmt);
     }
