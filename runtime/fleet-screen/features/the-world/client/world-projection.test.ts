@@ -81,7 +81,7 @@ function createWorldDepsFixture(options: {
   return {
     commodore: {
       language: () => options.locale,
-      read: (commodoreId) => ({
+      read: (commodoreId: string) => ({
         commodoreId,
         active: true,
         stalled: [],

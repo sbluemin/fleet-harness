@@ -34,7 +34,7 @@ import {
   readHomeCommodoreGiftsFromStorage,
   type OwnScreenChromePorts,
 } from "../src/own-screen-controller.js";
-import { createDeviceStorage } from "../src/device-storage.js";
+import { createDeviceStorage, type DeviceStorageFileSystem } from "../src/device-storage.js";
 import {
   createScreenBridge,
   type BridgeIpcMainEvent,
@@ -831,9 +831,31 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
   it("syncs only the sanitized home commodoreGifts preference to companion-overlay on bootstrap and live shell.storageSet", async () => {
     const ipc = createFakeIpcMain();
     const workArea: CompanionWorkArea = { x: 0, y: 0, width: 1440, height: 900, scaleFactor: 2 };
-    const displays = createFakeDisplaySource(workArea);
+    const displays = createFakeDisplays(workArea);
     const overlays: Array<ReturnType<typeof createFakeOverlayWindow>> = [];
-    const deviceStorage = createDeviceStorage("/nonexistent/device-storage.json");
+    const memFiles = new Map<string, string>();
+    const memFs: DeviceStorageFileSystem = {
+      readFileSync: (filePath: string) => {
+        const content = memFiles.get(filePath);
+        if (content === undefined) throw new Error("ENOENT");
+        return content;
+      },
+      mkdirSync: () => undefined,
+      writeFileSync: (filePath: string, content: string) => {
+        memFiles.set(filePath, content);
+      },
+      renameSync: (oldPath: string, newPath: string) => {
+        const content = memFiles.get(oldPath);
+        if (content !== undefined) {
+          memFiles.set(newPath, content);
+          memFiles.delete(oldPath);
+        }
+      },
+    };
+    const deviceStorage = createDeviceStorage("/mem/device-storage.json", {
+      fileSystem: memFs,
+      flushDelayMs: 0,
+    });
     deviceStorage.applyEntries([
       {
         key: `c:home-1:${WORLD_COMMODORE_GIFTS_STORAGE_KEY}`,
@@ -845,7 +867,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     let bridge: ScreenBridge | null = null;
     const controller = createCompanionController({
       platform: "darwin",
-      store: createMemoryStore(true),
+      store: createInMemoryCompanionStore({ enabled: true }),
       initialLocale: "ko",
       initialTheme: "dark",
       initialHomeConnectionId: "home-1",
@@ -891,11 +913,11 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
 
     const mainDoc = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
-    bridge.registerWebContents(mainDoc, { role: "main", windowId: "main" });
+    bridge.attach(mainDoc, { role: "main", windowId: "main" });
 
     controller.reconcile();
     const overlay = overlays[0]!;
-    const overlayBootstrap = ipc.sendBootstrap(overlay.webContents) as CompanionOverlayBootstrapData;
+    const overlayBootstrap = ipc.sendSyncBootstrap(overlay.webContents) as CompanionOverlayBootstrapData;
     expect(overlayBootstrap.commodoreGifts).toEqual({ "comm-a": "crown" });
 
     const beforeCount = overlay.webContents.sent.length;
@@ -938,6 +960,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
 
     controller.dispose();
     bridge.dispose();
+    deviceStorage.flush();
   });
 
   it("applies companion navigation/window.open fence without clobbering the shared ownScreenSession permission handlers", () => {
