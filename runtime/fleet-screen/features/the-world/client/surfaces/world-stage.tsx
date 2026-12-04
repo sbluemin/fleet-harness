@@ -902,8 +902,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     };
     emitRoundtableArcs();
     const anyJudging = taskforces.some((tf) => tf.judgingCount > 0);
-    if (!anyJudging) return;
-    const timer = window.setInterval(emitRoundtableArcs, 9_000);
+    const intervalMs = anyJudging ? 8_500 : 10_500;
+    const timer = window.setInterval(emitRoundtableArcs, intervalMs);
     return () => window.clearInterval(timer);
   }, [snapshot.villages, store.lifecycle, taskforces]);
 

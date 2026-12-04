@@ -673,6 +673,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
+  const liveActorPosScratch = { x: 0, z: 0 };
+  const getLiveActorPosition = (actorId: string): { readonly x: number; readonly z: number } | null => {
+    const m = director.motions.get(actorId);
+    if (!m) return null;
+    liveActorPosScratch.x = m.x;
+    liveActorPosScratch.z = m.z;
+    return liveActorPosScratch;
+  };
+  const livingWorkflowCtx = {
+    nightFactor: 0,
+    flightAltitude: 0,
+    getActorPosition: getLiveActorPosition,
+  };
   const villageAura = createVillageAuraController(scene, meadow.getGroundHeight);
   const fishing = createFishingController(scene);
 
@@ -1981,7 +1994,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         config.onSkyRingPass?.(ringHit.comboCount, ringHit.boostTrigger);
       }
     }
-    livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors);
 
     // 거리 기반 공간 자연음 (시냇물·모닥불·숲, 0.12s 스로틀, 0-GC)
     spatialAmbienceAccum += dt;
@@ -2037,7 +2049,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       updateBgmEnvironment(skyLighting.nightFactor, currentWeather);
     }
     scene.environmentIntensity = 0.42 * (1 - skyLighting.nightFactor * 0.65);
-    meadow.update(dt, elapsed, skyLighting.nightFactor, skyLighting.sunDir, camera.quaternion);
+    livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
+    livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
+    livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors, livingWorkflowCtx);
+    meadow.update(dt, elapsed, skyLighting.nightFactor, skyLighting.sunDir, camera.quaternion, getLiveActorPosition);
     villageAura.update(dt, elapsed, skyLighting.nightFactor, camera.quaternion, currentVillages, currentActors);
 
     const useBloom =
