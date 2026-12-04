@@ -14,14 +14,19 @@ import type { ManagedConsoleControls } from "../slots/index.js";
 
 /** 콘솔 SSE 채널을 손으로 흘린다 — 서버가 어느 화면에 무엇을 보내는지는 서버 테스트가 고정한다. */
 const channels = new Map<string, Set<(payload: unknown) => void>>();
-vi.mock("../core/client/src/integration/objective-records-sse.js", () => ({
-  subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => {
-    const set = channels.get(channel) ?? new Set();
-    set.add(listener);
-    channels.set(channel, set);
-    return () => { set.delete(listener); };
-  },
-}));
+vi.mock("../core/client/src/integration/objective-records-sse.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../core/client/src/integration/objective-records-sse.js")>();
+  return {
+    ...actual,
+    subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => {
+      const set = channels.get(channel) ?? new Set();
+      set.add(listener);
+      channels.set(channel, set);
+      return () => { set.delete(listener); };
+    },
+    subscribeConsoleReconnect: () => () => undefined,
+  };
+});
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
 const { ComputerScreenShare, ComputerScreenShareProvider, useObjectivesToolUse, useStopComputerUseOperator } = await import("../features/computer-use/client/computer-screen-share.js");
@@ -718,6 +723,8 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
 });
 
 it("places sidebar stop button after hover-revealed rowGlyphs and stops only the clicked operator without focusing the row", async () => {
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
   const { SideBarClusterRow } = await import("../features/workspace/client/sidebar/side-bar-cluster-row.js");
   fetchMock.mockImplementation(async (input: string) => {
     const path = String(input);
@@ -805,4 +812,7 @@ it("places sidebar stop button after hover-revealed rowGlyphs and stops only the
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: "op-row-1" }),
   });
+  } finally {
+    canvas.mockRestore();
+  }
 });
