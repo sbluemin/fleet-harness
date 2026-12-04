@@ -374,36 +374,3 @@ public class ForegroundRestoreDecisionTests
         Assert.Equal(ForegroundRestoreDecision.SkipThirdWindow, ForegroundGuard.DecideRestore(301, 300, 100, false));
     }
 }
-
-public class HumanInputMonitorTests
-{
-    [Fact]
-    public void FiresOnceOnNewTickAfterBaselineIncludingWrapAround()
-    {
-        uint? tick = 1000u;
-        var count = 0;
-        using var monitor = new HumanInputMonitor(() => tick, () => count++);
-        Assert.False(monitor.PollOnce()); // captures baseline = 1000
-        Assert.False(monitor.PollOnce()); // unchanged
-        Assert.Equal(0, count);
-
-        tick = 1042u;
-        Assert.True(monitor.PollOnce());
-        Assert.Equal(1, count);
-        Assert.True(monitor.Triggered);
-
-        tick = 2000u;
-        Assert.False(monitor.PollOnce()); // strictly once
-        Assert.Equal(1, count);
-
-        uint? wrapTick = null;
-        var wrapCount = 0;
-        using var wrapMonitor = new HumanInputMonitor(() => wrapTick, () => wrapCount++);
-        Assert.False(wrapMonitor.PollOnce()); // unavailable tick does not trigger
-        wrapTick = uint.MaxValue;
-        Assert.False(wrapMonitor.PollOnce()); // first observed tick sets baseline
-        wrapTick = 0u;
-        Assert.True(wrapMonitor.PollOnce()); // wrap-around change triggers once
-        Assert.Equal(1, wrapCount);
-    }
-}

@@ -12,7 +12,6 @@ internal static unsafe class Native
 {
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; public int W => R - L; public int H => B - T; }
-    [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize, dwTime; }
     [StructLayout(LayoutKind.Sequential)]
     public struct GUITHREADINFO
     {
@@ -106,7 +105,6 @@ internal static unsafe class Native
     [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint code, uint type);
     [DllImport("user32.dll")] public static extern short VkKeyScanW(char ch);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
-    [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
     [DllImport("user32.dll")] public static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll")] public static extern bool CloseDesktop(nint desktop);
     [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint action, uint param, out RECT value, uint winIni);
@@ -197,13 +195,6 @@ internal static unsafe class Native
     }
 
     public static double FileTimeToEpochSeconds(long fileTime) => (fileTime - 116444736000000000L) / 1e7;
-
-    /// <summary>Tick count of the last hardware/HID input in the interactive session (never carries keys, coordinates or targets).</summary>
-    public static uint? LastInputTick()
-    {
-        var info = new LASTINPUTINFO { cbSize = (uint)sizeof(LASTINPUTINFO) };
-        return GetLastInputInfo(ref info) ? info.dwTime : null;
-    }
 
     public static RECT Rect(nint h) { GetWindowRect(h, out var r); return r; }
 }
