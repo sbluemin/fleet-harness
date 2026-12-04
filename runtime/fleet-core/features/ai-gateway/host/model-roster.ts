@@ -183,6 +183,8 @@ export function createModelRosterHost(deps: {
    * 공급자 로그인 상태. 없으면, 또는 읽기에 실패하면 상태를 모르는 것으로 보고 카탈로그 전체를 보인다.
    */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
+  /** Claude 사용량 수집 동의는 로그인이 아니다. 이 경우에만 대상 세션의 CLI 로그인을 확인한다. */
+  readonly readClaudeLogin?: () => Promise<boolean | null>;
   readonly subscribe?: (listener: () => void) => () => void;
   /** Gateway 저장 설정. 켠 모델 목록(`enabled`)을 읽는다. 없거나 읽기에 실패하면 `enabled`는 null이다. */
   readonly readGatewaySettings?: () => AiGatewayStoredSettings | undefined;
@@ -201,6 +203,20 @@ export function createModelRosterHost(deps: {
   };
   return {
     roster,
+    async personModel(target, id) {
+      const model = findClaudeGatewayModel(id);
+      if (!model) return { error: "model_not_in_roster" };
+      try {
+        const status = deps.readProviderStatuses?.()?.[model.provider];
+        if (status === "no_subscription") return { error: "provider_subscription_required" };
+        if (status === "expired") return { error: "provider_credentials_expired" };
+        if (model.provider === "claude" && status === "not_connected") {
+          const loggedIn = await deps.readClaudeLogin?.();
+          if (loggedIn === false) return { error: "provider_not_connected" };
+        } else if (status === "signed_out" || status === "not_connected") return { error: "provider_not_connected" };
+      } catch { /* 조회 실패는 사용 불가 판정이 아니다. */ }
+      return { row: toRosterRow(model, target) };
+    },
     resolve: (stored: ModelCoordinate, target: ModelRosterTarget, fallback?: ModelCoordinate): ResolvedWireCoordinate => {
       const resolved = resolveRosterCoordinate(roster(target), stored, fallback ?? { model: ROSTER_FALLBACK_MODEL });
       return { ...resolved, wireModel: rosterWireModelId(resolved.model) };

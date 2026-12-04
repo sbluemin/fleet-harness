@@ -23,6 +23,7 @@ import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore
 import type { ConsoleResidentAgentHost as AgentHost, ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createCommodoreFeature, createCommodoreOwnership } from "../features/commodore/host/index.js";
+import { createModelRosterHost } from "../features/ai-gateway/host/model-roster.js";
 import { createCommodoreCreator } from "../features/commodore/host/creation.js";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
 import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
@@ -120,6 +121,7 @@ it("persists UUID section order through the public route without rewriting entit
     { id: "codex--gpt-6.2-astra", label: "Astra", launch: { model: "codex--gpt-6.2-astra" } },
   ] }];
   const models = {
+    personModel: createModelRosterHost({}).personModel,
     roster: () => launchRoster,
     resolve: (stored: ModelCoordinate) => {
       const resolved = resolveRosterCoordinate(launchRoster, stored);
@@ -888,8 +890,8 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   const memory = store.memory.save(sourceId, { branch: "lessons", topic: "Browser", slug: "isolation", title: "Isolation", description: "Use disposable state", why: "Protect user data", how: "Use an isolated root", sources: [{ objectiveId: "o1", title: "Browser work" }], links: ["lessons/Browser/unselected"] });
   const sourceBytes = fs.readFileSync(path.join(entities.dirOf(sourceId)!, "state.json"), "utf8");
   const created = vi.fn();
-  // 화면 선택기와 같은 로스터에는 Haiku가 있지만 사람이 AI Gateway에서 켠 지휘관 모델은 Opus뿐이다.
-  const models = { roster: () => [{ id: "gateway:claude", label: "Claude", rows: [{ id: "haiku[1m]", label: "Haiku", launch: { model: "haiku[1m]" } }] }], enabled: () => new Set(["opus[1m]"]) };
+  let status: "ok" | "no_subscription" = "no_subscription";
+  const models = { ...createModelRosterHost({ readProviderStatuses: () => ({ codex: status }) }), enabled: () => new Set(["opus[1m]"]) };
   const create = createCommodoreCreator({ ownership, store, created, models });
   const tool = createCommodoreManagementTools({ hasPersonMessage: () => true, stopping: () => false, list: () => entities.ids().map((id) => ({ commodoreId: id, theaters: entities.theatersOf(id) })), create: (input) => create(sourceId, input) })[0]!;
   const input = { action: "create", alias: "Browser", theaters: [theater], description: "Own Browser work", intel: ["Keep work isolated"], memoryRefs: [memory.ref] };
@@ -897,8 +899,9 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   events.length = 0;
   // 소유하지 않은 실제 폴더도 새 세션 경계로 넘기지 않는다.
   expect(await call({ ...input, theaters: [dir] })).toMatchObject({ isError: true, structuredContent: { error: "theater_not_owned" } });
-  // 사령관이 넘긴 지휘관 모델은 켠 것만 받는다 — 거절된 생성은 UUID·사건을 남기지 않는다.
-  expect(await call({ ...input, commanderModel: "haiku[1m]" })).toMatchObject({ isError: true, structuredContent: { error: "model_not_enabled", model: "haiku[1m]" } });
+  // 거절된 생성은 UUID·사건을 남기지 않는다. 라우팅 OFF 자체는 거절 사유가 아니다.
+  expect(await call({ ...input, commanderModel: "codex--gpt-6.2-sol" })).toMatchObject({ isError: true, structuredContent: { error: "provider_subscription_required", model: "codex--gpt-6.2-sol" } });
+  status = "ok";
   expect(entities.ids()).toEqual([sourceId]);
   // 기억 항목을 쓴 뒤 인덱스 쓰기를 실패시킨다. 일부 파일·UUID·사건도 남아서는 안 된다.
   const rename = fs.renameSync;
@@ -917,11 +920,12 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   expect(fs.readdirSync(path.join(dir, "commodore"))).toEqual([sourceId]);
   expect(events).toEqual([]);
 
-  const result = await call(input);
+  const result = await call({ ...input, model: "codex--gpt-6.2-sol", commanderModel: "codex--gpt-6.2-sol" });
   expect(result.isError).toBe(false);
   const id = result.structuredContent.commodoreId as string;
   expect(result.structuredContent.target).toBe(`commodore:${id}`);
   expect(id).not.toBe(sourceId);
+  expect(store.read(id)).toMatchObject({ model: "codex--gpt-6.2-sol", commanderModel: "codex--gpt-6.2-sol" });
   expect(store.read(id)).toMatchObject({ alias: "Browser", autoMemoryEnabled: false, description: { text: input.description, rev: 1 }, intel: [{ text: input.intel[0], source: `commodore:${sourceId}` }] });
   expect(store.read(id)?.routines ?? []).toEqual([]);
   expect(entities.theatersOf(id)).toEqual([{ path: theater }]);
@@ -1000,7 +1004,7 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
   const route = async (name: string, body: Record<string, unknown>, hooks: CommodoreRouteHooks = {}, method?: string) => {
     routeBody = body;
     routeResult = { status: 0, value: null };
-    const target = createCommodoreRoutes(ctx, store, { theaterIds: () => ["t1"], ...hooks }).find((entry) => entry.name === name)!;
+    const target = createCommodoreRoutes(ctx, store, { theaterIds: () => ["t1"], models: createModelRosterHost({}), ...hooks }).find((entry) => entry.name === name)!;
     const query = new URLSearchParams(Object.entries(body).map(([key, value]): [string, string] => [key, String(value)]));
     const res = {
       writeHead: (status: number, headers: unknown) => { routeResult = { status, value: { headers } }; },
@@ -1011,6 +1015,24 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
   };
   return { ctx, store, events, route, objectivesDir, experiments: () => experiments, setExperiments: (next: Partial<typeof experiments>) => { experiments = resolveExperimentSettings({ ...experiments, ...next }); }, setAuthorized: (next: boolean) => { authorized = next; } };
 }
+
+it("refuses a known unusable person selection without changing either saved model or language", async () => {
+  const h = harness();
+  const id = { commodoreId: "t1" };
+  let codex: "signed_out" | "expired" | "stale" = "stale";
+  const hooks = { models: createModelRosterHost({ readProviderStatuses: () => ({ codex, claude: "not_connected" }), readClaudeLogin: async () => false }) };
+  const saved = { ...id, model: "codex--gpt-6.2-sol", effort: "medium" };
+  expect((await h.route("commodore/coordinates", saved, hooks)).status).toBe(200);
+  expect((await h.route("commodore/commander", saved, hooks)).status).toBe(200);
+  const before = h.store.read("t1");
+  codex = "signed_out";
+  expect((await h.route("commodore/commander", { ...saved, language: "ko" }, hooks)).value.error).toBe("provider_not_connected");
+  codex = "expired";
+  expect((await h.route("commodore/coordinates", { ...saved, language: "ko" }, hooks)).value.error).toBe("provider_credentials_expired");
+  expect((await h.route("commodore/coordinates", { ...saved, model: "sonnet" }, hooks)).value.error).toBe("provider_not_connected");
+  expect((await h.route("commodore/commander", { ...saved, model: "nonexistent-model" }, hooks)).value.error).toBe("model_not_in_roster");
+  expect(h.store.read("t1")).toEqual(before);
+});
 
 describe("commodore cli gate", () => {
   it("reports the host CLI status and stays open when no probe is wired", async () => {
