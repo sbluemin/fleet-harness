@@ -1,7 +1,7 @@
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 import type { ActorPresentation } from "../../the-world/client/engine/actor-presentation-policy.js";
-import type { WorldAnimMode } from "../../the-world/client/engine/mongle-actor-rig.js";
+import type { WorldAnimMode, WorldExpression } from "../../the-world/client/engine/mongle-actor-rig.js";
 import type { WorldCommodoreActorSpec } from "../../the-world/shared/world-actor-identity.js";
 
 /**
@@ -40,6 +40,25 @@ export type CompanionRenderState =
   | "idle-stopped"
   | "hidden-stopped";
 
+export type CompanionSnapEdge = "left" | "right" | "top" | "bottom";
+
+export type CompanionBehaviorKind =
+  | "idle"
+  | "walk"
+  | "sprint"
+  | "wave"
+  | "cheer"
+  | "spin"
+  | "twirl"
+  | "clap"
+  | "sit"
+  | "doze"
+  | "look-around"
+  | "attention"
+  | "work"
+  | "drag"
+  | "step-aside";
+
 export interface CompanionActorPerfEntry {
   readonly commodoreId: string;
   readonly connectionId: string;
@@ -52,6 +71,14 @@ export interface CompanionActorPerfEntry {
   readonly moving: boolean;
   readonly state: MongleState;
   readonly worldAnim: WorldAnimMode;
+  readonly expression: WorldExpression;
+  readonly needsAttention: boolean;
+  readonly askCount: number;
+  readonly dragging: boolean;
+  readonly snappedEdge: CompanionSnapEdge | null;
+  readonly behaviorKind: CompanionBehaviorKind;
+  readonly actorSizePx: number;
+  readonly rigScale: number;
 }
 
 export interface CompanionRendererInfoSnapshot {
@@ -73,6 +100,7 @@ export interface CompanionRenderPerfStats {
   readonly movingActorCount: number;
   readonly selectedCommodoreId: string | null;
   readonly hoveredCommodoreId: string | null;
+  readonly draggingCommodoreId: string | null;
   readonly pointerPassthrough: boolean;
   readonly lastRenderAt: number;
   readonly renderer: CompanionRendererInfoSnapshot;
@@ -95,6 +123,9 @@ export interface CompanionActorPoseState extends ActorPresentation {
   readonly jumpVel: number;
   readonly isSelected: boolean;
   readonly isHovered: boolean;
+  readonly dragging: boolean;
+  readonly snappedEdge: CompanionSnapEdge | null;
+  readonly behaviorKind: CompanionBehaviorKind;
   readonly anchor: CompanionAnchorPoint;
 }
 

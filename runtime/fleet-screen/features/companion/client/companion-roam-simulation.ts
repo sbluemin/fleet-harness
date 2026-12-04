@@ -4,11 +4,15 @@ import {
   computeActorLift,
   createActorReactionTimers,
   hasActiveActorReactionTimers,
+  isActorWorking,
+  pickSharedAutonomousIdleEmote,
+  resolveActorAttentionPulsePreset,
   resolveActorEmotePreset,
   resolveActorPresentation,
   resolveActorStateTransitionReaction,
   triggerActorEmoteTimers,
   WORLD_ACTOR_SPRINT_SPEED,
+  type ActorEmoteKind,
   type ActorPresentation,
   type ActorReactionTimers,
 } from "../../the-world/client/engine/actor-presentation-policy.js";
@@ -17,17 +21,40 @@ import type {
   CompanionActorSelection,
   CompanionActorSpec,
   CompanionAnchorPoint,
+  CompanionBehaviorKind,
+  CompanionSnapEdge,
   CompanionWorkArea,
 } from "../shared/companion-types.js";
 
 /**
- * 작업 영역 내 3D 사령관 배회·충돌 분리·히트테스트·절전 상태 전이 시뮬레이터.
+ * 작업 영역 내 3D 사령관 배회·자율 행동·드래그/가장자리 스냅·잠깐 비키기·충돌 분리·절전 시뮬레이터.
  *
  * - 순수 수학/상태 모듈로 WebGL·DOM 의존이 없다.
- * - 여러 사령관이 있을 때도 공유 휴식(rest) 구간에 함께 정지해 연속 렌더링을 확실히 멈춘다.
- * - 이동·상태 변화·선택/호버 반응 중에만 활성(active) 상태를 유지하고, 정지 후에는
- *   다음 배회 시작 시각(`nextRoamDelayMs`)까지 프레임 루프를 완전히 중단한다.
+ * - 캐릭터 표정·동작·이모트 정책은 더 월드 공용 `actor-presentation-policy.ts`를 그대로 소비한다.
+ * - 이동·자율 동작·상태 변화·선택/드래그/비키기 중에만 활성 상태를 유지하고, 모든 유한 동작이 끝나면
+ *   다음 주기까지 연속 프레임 루프(rAF)를 완전히 중단한다.
  */
+
+export type CompanionAutonomousAction =
+  | "walk"
+  | "sprint"
+  | "look-around"
+  | ActorEmoteKind;
+
+export interface CompanionDragEndResult {
+  readonly commodoreId: string;
+  readonly x: number;
+  readonly y: number;
+  readonly snappedEdge: CompanionSnapEdge | null;
+}
+
+export interface CompanionHitCandidate<T> {
+  readonly item: T;
+  readonly y: number;
+  readonly hitX: number;
+  readonly hitY: number;
+  readonly hitRadius: number;
+}
 
 export interface CompanionRoamConfig {
   /** 기본 배회 이동 속도(CSS px/s). */
@@ -36,8 +63,10 @@ export interface CompanionRoamConfig {
   readonly restMinMs?: number | undefined;
   /** 정지 휴식 구간 최대 시간(ms). */
   readonly restMaxMs?: number | undefined;
-  /** 도착 후 정면 정렬 전환 지속 시간(s). */
+  /** 도착·동작 종료 후 정면/포즈 정렬 전환 지속 시간(s). */
   readonly settleDurationSec?: number | undefined;
+  /** 드래그 놓기 시 가장자리 자석 스냅 반경(CSS px). */
+  readonly edgeSnapThresholdPx?: number | undefined;
   /** 결정론적 테스트용 난수 함수(0..1). */
   readonly random?: (() => number) | undefined;
 }
@@ -51,6 +80,12 @@ interface InternalActorState {
   yaw: number;
   targetYaw: number;
   moving: boolean;
+  sprinting: boolean;
+  snapGliding: boolean;
+  stepAsideActive: boolean;
+  stepAsideSkips: number;
+  dragging: boolean;
+  snappedEdge: CompanionSnapEdge | null;
   moveSpeed: number;
   liftY: number;
   jumpVel: number;
@@ -58,6 +93,11 @@ interface InternalActorState {
   phaseSec: number;
   phaseOffset: number;
   settleTimer: number;
+  lookAroundTimer: number;
+  lookAroundDuration: number;
+  attentionPulseActive: boolean;
+  lastEmoteKind: ActorEmoteKind | null;
+  lastAutonomousCategory: "move" | "emote" | "look" | null;
   reactionTimers: ActorReactionTimers;
   hitX: number;
   hitY: number;
@@ -65,10 +105,18 @@ interface InternalActorState {
   presentation: ActorPresentation;
 }
 
-const DEFAULT_WALK_SPEED = 84;
+const LEGACY_ACTOR_SIZE_RATIO = 0.11;
+const LEGACY_ACTOR_MIN_PX = 76;
+const LEGACY_ACTOR_MAX_PX = 112;
+export const COMPANION_SIZE_DIVISOR = 2.5;
+export const COMPANION_EDGE_SNAP_THRESHOLD_PX = 56;
+
+const DEFAULT_WALK_SPEED = 68;
 const DEFAULT_REST_MIN_MS = 5_200;
 const DEFAULT_REST_MAX_MS = 7_600;
-const DEFAULT_SETTLE_DURATION_SEC = 0.32;
+const DEFAULT_SETTLE_DURATION_SEC = 0.36;
+const LOOK_AROUND_DURATION_SEC = 1.65;
+const DRAG_CARRY_LIFT_Y = 0.18;
 const ARRIVAL_EPSILON_PX = 3.0;
 const YAW_EPSILON_RAD = 0.02;
 
@@ -99,9 +147,18 @@ function hashSeed(input: string): number {
   return h >>> 0;
 }
 
+/**
+ * 1차 기준(짧은 변 11%, 76–112 CSS px)의 선형 1/2.5(40%) 목표 높이(30–45 CSS px)를 계산한다.
+ * 예: 짧은 변 900px → 기존 99px → 39.6px → 반올림 40px.
+ */
 export function resolveCompanionActorSizePx(width: number, height: number): number {
   const shortEdge = Math.max(200, Math.min(width, height));
-  return clamp(Math.round(shortEdge * 0.11), 76, 112);
+  const legacyPx = clamp(
+    Math.round(shortEdge * LEGACY_ACTOR_SIZE_RATIO),
+    LEGACY_ACTOR_MIN_PX,
+    LEGACY_ACTOR_MAX_PX,
+  );
+  return clamp(Math.round(legacyPx / COMPANION_SIZE_DIVISOR), 30, 45);
 }
 
 export interface SafeRoamBounds {
@@ -117,10 +174,11 @@ export function computeSafeRoamBounds(width: number, height: number): SafeRoamBo
   const w = Math.max(120, Math.round(width));
   const h = Math.max(120, Math.round(height));
   const actorSizePx = resolveCompanionActorSizePx(w, h);
-  const hitRadiusPx = Math.round(actorSizePx * 0.52);
-  const padX = clamp(Math.round(actorSizePx * 0.78), 44, Math.floor(w * 0.35));
-  const padTop = clamp(Math.round(actorSizePx * 0.96), 54, Math.floor(h * 0.35));
-  const padBottom = clamp(Math.round(actorSizePx * 0.62), 40, Math.floor(h * 0.35));
+  // 1/2.5 축소 시에도 마우스 클릭·드래그가 편안한 조작 반경(지름 44~56px)을 유지한다.
+  const hitRadiusPx = clamp(Math.round(actorSizePx * 0.62), 22, 28);
+  const padX = clamp(Math.round(actorSizePx * 0.65), 22, Math.floor(w * 0.35));
+  const padTop = clamp(Math.round(actorSizePx * 1.25), 40, Math.floor(h * 0.35));
+  const padBottom = clamp(Math.round(actorSizePx * 0.42), 14, Math.floor(h * 0.35));
   return {
     minX: padX,
     maxX: Math.max(padX, w - padX),
@@ -131,6 +189,48 @@ export function computeSafeRoamBounds(width: number, height: number): SafeRoamBo
   };
 }
 
+/**
+ * 다중 사령관 오선택 방지 히트 판정.
+ *
+ * - 몸통 코어(`hitRadius * 0.72`) 안이면 시각적 전경(y가 큰 캐릭터)을 우선한다.
+ * - 외곽 조작 여유 영역끼리 겹친 경우엔 포인터에 가장 가까운 중심을 택해 옆 사령관에게 클릭이 뺏기지 않게 한다.
+ */
+export function pickCompanionHitTarget<T>(
+  candidates: readonly CompanionHitCandidate<T>[],
+  clientX: number,
+  clientY: number,
+): T | null {
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || candidates.length === 0) return null;
+
+  let bestCore: { readonly item: T; readonly y: number; readonly dist: number } | null = null;
+  let bestHalo: { readonly item: T; readonly y: number; readonly dist: number } | null = null;
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i]!;
+    const dist = Math.hypot(clientX - c.hitX, clientY - c.hitY);
+    if (dist > c.hitRadius) continue;
+
+    const coreRadius = c.hitRadius * 0.72;
+    if (dist <= coreRadius) {
+      if (
+        !bestCore
+        || c.y > bestCore.y + 0.5
+        || (Math.abs(c.y - bestCore.y) <= 0.5 && dist < bestCore.dist)
+      ) {
+        bestCore = { item: c.item, y: c.y, dist };
+      }
+    } else if (
+      !bestHalo
+      || dist < bestHalo.dist - 0.5
+      || (Math.abs(dist - bestHalo.dist) <= 0.5 && c.y > bestHalo.y)
+    ) {
+      bestHalo = { item: c.item, y: c.y, dist };
+    }
+  }
+
+  return bestCore ? bestCore.item : bestHalo ? bestHalo.item : null;
+}
+
 export interface CompanionRoamSimulation {
   readonly workArea: CompanionWorkArea;
   setWorkArea(area: CompanionWorkArea): boolean;
@@ -139,15 +239,31 @@ export interface CompanionRoamSimulation {
   setHoveredCommodore(commodoreId: string | null): boolean;
   /** 대기 중인 비선택 사령관들에게 작업 영역 내 새 배회 목적지를 부여한다. */
   startRoamCycle(): boolean;
+  /** 보행·질주·두리번거림·더 월드 공용 유한 이모트·결정 대기 펄스를 순환 실행한다. */
+  startAutonomousCycle(): boolean;
+  /** 특정 사령관에게 지정된 유한 행동을 즉시 재생한다. */
+  triggerActorBehavior(commodoreId: string, action: CompanionAutonomousAction): boolean;
+  /** 포인터 누름 직후 클릭/드래그 판정 동안 해당 사령관의 이동을 잠깐 멈춘다. */
+  pauseActorForPointer(commodoreId: string): boolean;
+  /** 사용자 드래그 이동을 시작한다. */
+  beginDrag(commodoreId: string, x: number, y: number): boolean;
+  /** 드래그 중인 사령관을 작업 영역 안전 경계 안에서 포인터 위치로 갱신한다. */
+  updateDrag(commodoreId: string, x: number, y: number): boolean;
+  /** 드래그를 마치고 가장자리 근접 시 자석 스냅을 적용한다. */
+  endDrag(commodoreId: string): CompanionDragEndResult | null;
+  /** 진행 중인 드래그를 현재 안전 위치에서 안전하게 종료한다. */
+  cancelDrag(): boolean;
+  /** 커서 위치 `(avoidX, avoidY)`에서 벗어나 가까운 빈 가장자리로 잠깐 비킨다. */
+  stepAside(commodoreId: string, avoidX: number, avoidY: number): boolean;
   /** 모든 사령관을 현재 위치에서 즉시 정지 상태로 전환한다(측정·숨김·대화 집중용). */
   stopAllMovement(): boolean;
   /** `dtSec`만큼 시뮬레이션을 진행한다. 한 프레임이라도 그릴 변화가 있었으면 `true`. */
   step(dtSec: number): boolean;
-  /** 현재 연속 프레임 루프(rAF)가 필요한지 여부(이동 중 또는 짧은 전환 애니메이션 중). */
+  /** 현재 연속 프레임 루프(rAF)가 필요한지 여부(이동 중 또는 유한 전환/이모트 재생 중). */
   needsAnimationFrame(): boolean;
-  /** 정지 상태에서 다음 배회 사이클까지 기다릴 시간(ms). 배회할 액터가 없으면 null. */
+  /** 정지 상태에서 다음 자율 행동 사이클까지 기다릴 시간(ms). 행동할 액터가 없으면 null. */
   nextRestDelayMs(): number | null;
-  /** 앞→뒤 깊이 순서로 포인터 좌표 `(clientX, clientY)`에 맞은 사령관을 판정한다. */
+  /** 오선택 방지 규칙으로 포인터 좌표 `(clientX, clientY)`에 맞은 사령관을 판정한다. */
   hitTest(clientX: number, clientY: number): CompanionActorPoseState | null;
   /** 선택 전달용 스냅샷(사령관 ID·로컬 DIP 앵커 점·표시 라벨)을 만든다. */
   getSelectionPayload(commodoreId: string): CompanionActorSelection | null;
@@ -155,6 +271,7 @@ export interface CompanionRoamSimulation {
   getActorPoses(): readonly CompanionActorPoseState[];
   getSelectedCommodoreId(): string | null;
   getHoveredCommodoreId(): string | null;
+  getDraggingCommodoreId(): string | null;
   getMovingCount(): number;
   getActorCount(): number;
   getSafeBounds(): SafeRoamBounds;
@@ -168,6 +285,7 @@ export function createCompanionRoamSimulation(
   const restMinMs = Math.max(400, config.restMinMs ?? DEFAULT_REST_MIN_MS);
   const restMaxMs = Math.max(restMinMs, config.restMaxMs ?? DEFAULT_REST_MAX_MS);
   const settleDur = Math.max(0.1, config.settleDurationSec ?? DEFAULT_SETTLE_DURATION_SEC);
+  const edgeSnapThresholdPx = Math.max(0, config.edgeSnapThresholdPx ?? COMPANION_EDGE_SNAP_THRESHOLD_PX);
   const rand = config.random ?? Math.random;
 
   let workArea: CompanionWorkArea = {
@@ -182,32 +300,150 @@ export function createCompanionRoamSimulation(
   let actorOrder: string[] = [];
   let selectedCommodoreId: string | null = null;
   let hoveredCommodoreId: string | null = null;
+  let draggingCommodoreId: string | null = null;
+
+  const getMinActorSeparation = (): number =>
+    Math.max(bounds.actorSizePx * 1.8, bounds.hitRadiusPx * 2.4);
 
   const updateHitBox = (actor: InternalActorState): void => {
-    // 3D 캐릭터 중심은 접지점(y)보다 위로 약간 올라와 있으므로 히트 중심을 몸통 중앙에 맞춘다.
+    // 3D 리그의 몸통 중심은 접지점(y)보다 위로 `0.62 / 1.45 ≈ 0.43 * actorSizePx`에 위치한다.
     actor.hitX = actor.x;
-    actor.hitY = actor.y - bounds.actorSizePx * 0.36;
+    actor.hitY = actor.y - bounds.actorSizePx * 0.43;
     actor.hitRadius = bounds.hitRadiusPx;
   };
 
-  const computeSpawnPosition = (commodoreId: string, index: number, total: number): { readonly x: number; readonly y: number } => {
-    const spanX = Math.max(0, bounds.maxX - bounds.minX);
-    const spanY = Math.max(0, bounds.maxY - bounds.minY);
-    const slotFrac = total <= 1 ? 0.5 : (index + 0.5) / total;
-    const jitter = ((hashSeed(commodoreId) % 1000) / 1000 - 0.5) * 0.08;
-    const x = clamp(bounds.minX + spanX * clamp(slotFrac + jitter, 0.08, 0.92), bounds.minX, bounds.maxX);
-    // 초기 스폰은 작업 영역 하단~중하단(68%..88%)에 고르게 배치해 상단 창 제목줄을 가리지 않는다.
-    const yFrac = 0.72 + ((hashSeed(`${commodoreId}:y`) % 1000) / 1000) * 0.16;
-    const y = clamp(bounds.minY + spanY * yFrac, bounds.minY, bounds.maxY);
-    return { x, y };
+  const applySnappedEdgeCoordinate = (actor: InternalActorState): void => {
+    if (actor.snappedEdge === "left") actor.x = bounds.minX;
+    else if (actor.snappedEdge === "right") actor.x = bounds.maxX;
+    else if (actor.snappedEdge === "top") actor.y = bounds.minY;
+    else if (actor.snappedEdge === "bottom") actor.y = bounds.maxY;
   };
 
-  const pickRoamWaypoint = (actor: InternalActorState, plannedTargets: readonly { readonly x: number; readonly y: number }[]): { readonly x: number; readonly y: number } => {
+  const computeSpawnPosition = (
+    commodoreId: string,
+    index: number,
+    total: number,
+  ): { readonly x: number; readonly y: number } => {
+    const spanX = Math.max(0, bounds.maxX - bounds.minX);
+    const spanY = Math.max(0, bounds.maxY - bounds.minY);
+    const minSep = getMinActorSeparation();
+
+    const makeCandidate = (slotFrac: number, yShift = 0): { readonly x: number; readonly y: number } => {
+      const jitter = ((hashSeed(commodoreId) % 1000) / 1000 - 0.5) * 0.06;
+      const x = clamp(bounds.minX + spanX * clamp(slotFrac + jitter, 0.08, 0.92), bounds.minX, bounds.maxX);
+      const baseYFrac = 0.74 + ((hashSeed(`${commodoreId}:y`) % 1000) / 1000) * 0.16;
+      const y = clamp(bounds.minY + spanY * clamp(baseYFrac + yShift, 0.25, 0.96), bounds.minY, bounds.maxY);
+      return { x, y };
+    };
+
+    const baseFrac = total <= 1 ? 0.5 : (index + 0.5) / total;
+    const primary = makeCandidate(baseFrac);
+    if (actors.size === 0) return primary;
+
+    const minDistToExisting = (pt: { readonly x: number; readonly y: number }): number => {
+      let closest = Number.POSITIVE_INFINITY;
+      for (const existing of actors.values()) {
+        const d = Math.hypot(pt.x - existing.x, pt.y - existing.y);
+        if (d < closest) closest = d;
+      }
+      return closest;
+    };
+
+    if (minDistToExisting(primary) >= minSep) return primary;
+
+    let best = primary;
+    let bestMinDist = minDistToExisting(primary);
+    const probeCount = Math.max(6, total + 4);
+    for (let i = 0; i < probeCount; i += 1) {
+      const frac = (i + 0.5) / probeCount;
+      const cand = makeCandidate(frac, i % 2 === 0 ? 0 : -0.14);
+      const d = minDistToExisting(cand);
+      if (d >= minSep) return cand;
+      if (d > bestMinDist) {
+        bestMinDist = d;
+        best = cand;
+      }
+    }
+    return best;
+  };
+
+  const pickEdgePatrolWaypoint = (
+    actor: InternalActorState,
+    edge: CompanionSnapEdge,
+    plannedTargets: readonly { readonly x: number; readonly y: number }[],
+  ): { readonly x: number; readonly y: number } => {
     const spanX = Math.max(1, bounds.maxX - bounds.minX);
     const spanY = Math.max(1, bounds.maxY - bounds.minY);
-    const minDistFromSelf = Math.min(Math.hypot(spanX, spanY) * 0.28, Math.max(96, bounds.actorSizePx * 1.4));
-    const maxDistFromSelf = Math.max(minDistFromSelf + 80, Math.min(460, Math.hypot(spanX, spanY) * 0.55));
-    const minSeparation = bounds.actorSizePx * 1.25;
+    const minSep = getMinActorSeparation();
+    const isHorizontal = edge === "bottom" || edge === "top";
+    const span = isHorizontal ? spanX : spanY;
+    const minDist = Math.min(span * 0.28, Math.max(72, bounds.actorSizePx * 2.0));
+    const maxDist = Math.max(minDist + 64, Math.min(360, span * 0.55));
+
+    let bestX = actor.x;
+    let bestY = actor.y;
+    let bestScore = Number.NEGATIVE_INFINITY;
+
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const rx = isHorizontal ? bounds.minX + rand() * spanX : (edge === "left" ? bounds.minX : bounds.maxX);
+      const ry = isHorizontal ? (edge === "top" ? bounds.minY : bounds.maxY) : bounds.minY + rand() * spanY;
+      const dSelf = Math.hypot(rx - actor.x, ry - actor.y);
+      if (dSelf < minDist * 0.5) continue;
+
+      let minOther = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < plannedTargets.length; i += 1) {
+        const pt = plannedTargets[i]!;
+        const d = Math.hypot(rx - pt.x, ry - pt.y);
+        if (d < minOther) minOther = d;
+      }
+      const distPenalty = dSelf > maxDist ? (dSelf - maxDist) * 0.45 : 0;
+      const sepScore = Number.isFinite(minOther) ? Math.min(minOther, minSep * 2) : minSep * 2;
+      const score = sepScore - distPenalty + Math.min(dSelf, maxDist) * 0.25;
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = rx;
+        bestY = ry;
+      }
+      if (minOther >= minSep && dSelf >= minDist && dSelf <= maxDist) {
+        return { x: rx, y: ry };
+      }
+    }
+
+    if (bestScore === Number.NEGATIVE_INFINITY || Math.hypot(bestX - actor.x, bestY - actor.y) <= ARRIVAL_EPSILON_PX) {
+      if (isHorizontal) {
+        const midX = (bounds.minX + bounds.maxX) * 0.5;
+        const step = Math.max(ARRIVAL_EPSILON_PX * 4, Math.min(180, spanX * 0.32));
+        bestX = clamp(actor.x + (actor.x >= midX ? -step : step), bounds.minX, bounds.maxX);
+        bestY = edge === "top" ? bounds.minY : bounds.maxY;
+      } else {
+        const midY = (bounds.minY + bounds.maxY) * 0.5;
+        const step = Math.max(ARRIVAL_EPSILON_PX * 4, Math.min(150, spanY * 0.32));
+        bestX = edge === "left" ? bounds.minX : bounds.maxX;
+        bestY = clamp(actor.y + (actor.y >= midY ? -step : step), bounds.minY, bounds.maxY);
+      }
+    }
+
+    return {
+      x: clamp(bestX, bounds.minX, bounds.maxX),
+      y: clamp(bestY, bounds.minY, bounds.maxY),
+    };
+  };
+
+  const pickRoamWaypoint = (
+    actor: InternalActorState,
+    plannedTargets: readonly { readonly x: number; readonly y: number }[],
+    options: { readonly respectSnappedEdge?: boolean; readonly maxDistanceOverride?: number } = {},
+  ): { readonly x: number; readonly y: number } => {
+    if (options.respectSnappedEdge !== false && actor.snappedEdge !== null) {
+      return pickEdgePatrolWaypoint(actor, actor.snappedEdge, plannedTargets);
+    }
+
+    const spanX = Math.max(1, bounds.maxX - bounds.minX);
+    const spanY = Math.max(1, bounds.maxY - bounds.minY);
+    const minDistFromSelf = Math.min(Math.hypot(spanX, spanY) * 0.25, Math.max(78, bounds.actorSizePx * 2.0));
+    const maxDistFromSelf = options.maxDistanceOverride
+      ?? Math.max(minDistFromSelf + 80, Math.min(420, Math.hypot(spanX, spanY) * 0.52));
+    const minSeparation = getMinActorSeparation();
 
     let bestX = actor.x;
     let bestY = actor.y;
@@ -217,7 +453,7 @@ export function createCompanionRoamSimulation(
       // 작업 영역 전역 배회(하단 65%에 자연스러운 가중치)
       const rx = bounds.minX + rand() * spanX;
       const rawY = rand();
-      const biasedY = rawY < 0.7 ? 0.35 + (rawY / 0.7) * 0.65 : (rawY - 0.7) / 0.3 * 0.35;
+      const biasedY = rawY < 0.7 ? 0.35 + (rawY / 0.7) * 0.65 : ((rawY - 0.7) / 0.3) * 0.35;
       const ry = clamp(bounds.minY + biasedY * spanY, bounds.minY, bounds.maxY);
 
       const dSelf = Math.hypot(rx - actor.x, ry - actor.y);
@@ -246,8 +482,8 @@ export function createCompanionRoamSimulation(
     if (bestScore === Number.NEGATIVE_INFINITY || Math.hypot(bestX - actor.x, bestY - actor.y) <= ARRIVAL_EPSILON_PX) {
       const midX = (bounds.minX + bounds.maxX) * 0.5;
       const midY = (bounds.minY + bounds.maxY) * 0.5;
-      const fallbackStepX = Math.max(ARRIVAL_EPSILON_PX * 4, Math.min(220, spanX * 0.35));
-      const fallbackStepY = Math.max(ARRIVAL_EPSILON_PX * 3, Math.min(140, spanY * 0.25));
+      const fallbackStepX = Math.max(ARRIVAL_EPSILON_PX * 4, Math.min(200, spanX * 0.35));
+      const fallbackStepY = Math.max(ARRIVAL_EPSILON_PX * 3, Math.min(130, spanY * 0.25));
       const dirX = actor.x >= midX ? -1 : 1;
       const dirY = actor.y >= midY ? -1 : 1;
       bestX = clamp(actor.x + dirX * fallbackStepX, bounds.minX, bounds.maxX);
@@ -260,40 +496,149 @@ export function createCompanionRoamSimulation(
     };
   };
 
+  const resolveEdgeSnapTarget = (
+    actor: InternalActorState,
+  ): { readonly edge: CompanionSnapEdge; readonly x: number; readonly y: number } | null => {
+    if (edgeSnapThresholdPx <= 0) return null;
+    const candidates: Array<{
+      readonly edge: CompanionSnapEdge;
+      readonly dist: number;
+      readonly x: number;
+      readonly y: number;
+    }> = [
+      { edge: "bottom", dist: Math.abs(bounds.maxY - actor.y), x: actor.x, y: bounds.maxY },
+      { edge: "left", dist: Math.abs(actor.x - bounds.minX), x: bounds.minX, y: actor.y },
+      { edge: "right", dist: Math.abs(bounds.maxX - actor.x), x: bounds.maxX, y: actor.y },
+      { edge: "top", dist: Math.abs(actor.y - bounds.minY), x: actor.x, y: bounds.minY },
+    ];
+
+    candidates.sort((a, b) => a.dist - b.dist);
+    const nearest = candidates[0]!;
+    if (nearest.dist > edgeSnapThresholdPx) return null;
+
+    let snapX = clamp(nearest.x, bounds.minX, bounds.maxX);
+    let snapY = clamp(nearest.y, bounds.minY, bounds.maxY);
+
+    // 같은 가장자리에 이미 앉은 다른 사령관과 정중앙이 겹치면 가장자리를 따라 살짝 비켜 배치한다.
+    const minSnapSep = bounds.hitRadiusPx * 1.8;
+    const horizontal = nearest.edge === "bottom" || nearest.edge === "top";
+    for (const other of actors.values()) {
+      if (other.spec.commodoreId === actor.spec.commodoreId) continue;
+      if (Math.hypot(snapX - other.x, snapY - other.y) < minSnapSep) {
+        if (horizontal) {
+          const dir = snapX >= other.x ? 1 : -1;
+          const shifted = clamp(other.x + dir * minSnapSep, bounds.minX, bounds.maxX);
+          snapX = Math.abs(shifted - other.x) >= minSnapSep * 0.7
+            ? shifted
+            : clamp(other.x - dir * minSnapSep, bounds.minX, bounds.maxX);
+        } else {
+          const dir = snapY >= other.y ? 1 : -1;
+          const shifted = clamp(other.y + dir * minSnapSep, bounds.minY, bounds.maxY);
+          snapY = Math.abs(shifted - other.y) >= minSnapSep * 0.7
+            ? shifted
+            : clamp(other.y - dir * minSnapSep, bounds.minY, bounds.maxY);
+        }
+      }
+    }
+
+    return { edge: nearest.edge, x: snapX, y: snapY };
+  };
+
+  const resolveStepAsideTarget = (
+    actor: InternalActorState,
+    avoidX: number,
+    avoidY: number,
+  ): { readonly edge: CompanionSnapEdge; readonly x: number; readonly y: number } => {
+    const spanX = Math.max(1, bounds.maxX - bounds.minX);
+    const spanY = Math.max(1, bounds.maxY - bounds.minY);
+    const minAvoidDist = Math.min(Math.hypot(spanX, spanY) * 0.45, Math.max(132, bounds.actorSizePx * 3.4));
+    const minSep = getMinActorSeparation();
+    const safeAvoidX = Number.isFinite(avoidX) ? avoidX : actor.x;
+    const safeAvoidY = Number.isFinite(avoidY) ? avoidY : actor.y;
+
+    const shift = Math.max(minAvoidDist, 140);
+    const rawCandidates: Array<{ readonly edge: CompanionSnapEdge; readonly x: number; readonly y: number }> = [
+      { edge: "left", x: bounds.minX, y: clamp(actor.y, bounds.minY, bounds.maxY) },
+      { edge: "right", x: bounds.maxX, y: clamp(actor.y, bounds.minY, bounds.maxY) },
+      { edge: "bottom", x: clamp(actor.x, bounds.minX, bounds.maxX), y: bounds.maxY },
+      { edge: "top", x: clamp(actor.x, bounds.minX, bounds.maxX), y: bounds.minY },
+      { edge: "bottom", x: clamp(safeAvoidX - shift, bounds.minX, bounds.maxX), y: bounds.maxY },
+      { edge: "bottom", x: clamp(safeAvoidX + shift, bounds.minX, bounds.maxX), y: bounds.maxY },
+      { edge: "left", x: bounds.minX, y: clamp(safeAvoidY - shift, bounds.minY, bounds.maxY) },
+      { edge: "left", x: bounds.minX, y: clamp(safeAvoidY + shift, bounds.minY, bounds.maxY) },
+      { edge: "right", x: bounds.maxX, y: clamp(safeAvoidY - shift, bounds.minY, bounds.maxY) },
+      { edge: "right", x: bounds.maxX, y: clamp(safeAvoidY + shift, bounds.minY, bounds.maxY) },
+      { edge: "bottom", x: bounds.minX, y: bounds.maxY },
+      { edge: "bottom", x: bounds.maxX, y: bounds.maxY },
+      { edge: "top", x: bounds.minX, y: bounds.minY },
+      { edge: "top", x: bounds.maxX, y: bounds.minY },
+    ];
+
+    const minDistToOthers = (x: number, y: number): number => {
+      let closest = Number.POSITIVE_INFINITY;
+      for (const other of actors.values()) {
+        if (other.spec.commodoreId === actor.spec.commodoreId) continue;
+        const d = Math.hypot(x - other.x, y - other.y);
+        if (d < closest) closest = d;
+      }
+      return closest;
+    };
+
+    let bestClear: { readonly edge: CompanionSnapEdge; readonly x: number; readonly y: number; readonly travel: number } | null = null;
+    let bestFallback: { readonly edge: CompanionSnapEdge; readonly x: number; readonly y: number; readonly avoidDist: number } | null = null;
+
+    for (let i = 0; i < rawCandidates.length; i += 1) {
+      const c = rawCandidates[i]!;
+      const avoidDist = Math.hypot(c.x - safeAvoidX, c.y - safeAvoidY);
+      const travel = Math.hypot(c.x - actor.x, c.y - actor.y);
+      const otherDist = minDistToOthers(c.x, c.y);
+
+      if (avoidDist >= minAvoidDist && otherDist >= minSep * 0.75 && travel > ARRIVAL_EPSILON_PX) {
+        if (!bestClear || travel < bestClear.travel) {
+          bestClear = { edge: c.edge, x: c.x, y: c.y, travel };
+        }
+      }
+      if (!bestFallback || avoidDist > bestFallback.avoidDist) {
+        bestFallback = { edge: c.edge, x: c.x, y: c.y, avoidDist };
+      }
+    }
+
+    if (bestClear) return { edge: bestClear.edge, x: bestClear.x, y: bestClear.y };
+    const fb = bestFallback!;
+    return { edge: fb.edge, x: fb.x, y: fb.y };
+  };
+
   const evaluatePresentation = (
-    spec: CompanionActorSpec,
-    moving: boolean,
-    moveSpeed: number,
-    reactionTimers: Readonly<ActorReactionTimers>,
+    actor: InternalActorState,
   ): ActorPresentation => {
-    const focused = spec.commodoreId === selectedCommodoreId;
+    const focused = actor.spec.commodoreId === selectedCommodoreId;
     return resolveActorPresentation({
-      state: spec.state,
-      activity: spec.activity,
-      workStep: spec.workStep,
-      needsAttention: spec.needsAttention,
-      focused,
-      conversing: focused,
-      moving,
-      sprinting: moving && moveSpeed > WORLD_ACTOR_SPRINT_SPEED,
-      emoteKind: reactionTimers.emoteKind,
-      emoteRemainingSec: reactionTimers.emoteTimer,
-      emoteElapsedSec: reactionTimers.emoteElapsed,
-      surprised: reactionTimers.surprisedTimer > 0,
+      state: actor.spec.state,
+      activity: actor.spec.activity,
+      workStep: actor.spec.workStep,
+      needsAttention: actor.spec.needsAttention,
+      focused: focused && !actor.dragging,
+      conversing: focused && !actor.dragging,
+      moving: actor.moving,
+      sprinting: actor.moving && (actor.sprinting || actor.moveSpeed > WORLD_ACTOR_SPRINT_SPEED),
+      emoteKind: actor.reactionTimers.emoteKind,
+      emoteRemainingSec: actor.reactionTimers.emoteTimer,
+      emoteElapsedSec: actor.reactionTimers.emoteElapsed,
+      surprised: actor.dragging || actor.reactionTimers.surprisedTimer > 0,
       inAttentionRange: true,
     });
   };
 
   const syncPresentation = (actor: InternalActorState): void => {
-    actor.presentation = evaluatePresentation(
-      actor.spec,
-      actor.moving,
-      actor.moveSpeed,
-      actor.reactionTimers,
-    );
+    actor.presentation = evaluatePresentation(actor);
   };
 
   const syncLift = (actor: InternalActorState): void => {
+    if (actor.dragging) {
+      actor.liftY = DRAG_CARRY_LIFT_Y;
+      actor.jumpVel = 0;
+      return;
+    }
     const lift = computeActorLift({
       moving: actor.moving,
       hopBoost: actor.hopBoost,
@@ -302,6 +647,113 @@ export function createCompanionRoamSimulation(
     });
     actor.liftY = lift.totalLift;
     actor.jumpVel = lift.jumpVel;
+  };
+
+  const resolveBehaviorKind = (actor: InternalActorState): CompanionBehaviorKind => {
+    if (actor.dragging) return "drag";
+    if (actor.stepAsideActive) return "step-aside";
+    if (actor.moving) return actor.sprinting || actor.moveSpeed > WORLD_ACTOR_SPRINT_SPEED ? "sprint" : "walk";
+    if (actor.lookAroundTimer > 0) return "look-around";
+    if (actor.attentionPulseActive) return "attention";
+    if (actor.reactionTimers.emoteTimer > 0 && actor.reactionTimers.emoteKind !== null) {
+      return actor.reactionTimers.emoteKind;
+    }
+    if (actor.presentation.attentionBeckon) return "attention";
+    if (actor.presentation.working) return "work";
+    return "idle";
+  };
+
+  const collectPlannedTargets = (excludeId?: string): Array<{ readonly x: number; readonly y: number }> => {
+    const out: Array<{ readonly x: number; readonly y: number }> = [];
+    for (const actor of actors.values()) {
+      if (actor.spec.commodoreId === excludeId) continue;
+      if (
+        actor.spec.commodoreId === selectedCommodoreId
+        || actor.dragging
+        || actor.spec.needsAttention
+        || !actor.moving
+      ) {
+        out.push({ x: actor.x, y: actor.y });
+      } else {
+        out.push({ x: actor.targetX, y: actor.targetY });
+      }
+    }
+    return out;
+  };
+
+  const startActorMove = (
+    actor: InternalActorState,
+    target: { readonly x: number; readonly y: number },
+    options: { readonly sprint?: boolean; readonly snapGlide?: boolean; readonly stepAside?: boolean } = {},
+  ): boolean => {
+    const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
+    if (dist <= ARRIVAL_EPSILON_PX) return false;
+    actor.targetX = clamp(target.x, bounds.minX, bounds.maxX);
+    actor.targetY = clamp(target.y, bounds.minY, bounds.maxY);
+    actor.moving = true;
+    actor.sprinting = Boolean(options.sprint);
+    actor.snapGliding = Boolean(options.snapGlide);
+    actor.stepAsideActive = Boolean(options.stepAside);
+    actor.lookAroundTimer = 0;
+    actor.lookAroundDuration = 0;
+    actor.settleTimer = 0;
+    actor.attentionPulseActive = false;
+    actor.reactionTimers = createActorReactionTimers();
+    if (!options.stepAside) {
+      actor.hopBoost = 0;
+    }
+    syncLift(actor);
+    syncPresentation(actor);
+    return true;
+  };
+
+  const startActorEmote = (
+    actor: InternalActorState,
+    kind: ActorEmoteKind,
+    durationSec: number,
+    hopBoost: number,
+    attentionPulse = false,
+  ): boolean => {
+    actor.moving = false;
+    actor.sprinting = false;
+    actor.snapGliding = false;
+    actor.stepAsideActive = false;
+    actor.moveSpeed = 0;
+    actor.targetX = actor.x;
+    actor.targetY = actor.y;
+    actor.targetYaw = 0;
+    actor.lookAroundTimer = 0;
+    actor.lookAroundDuration = 0;
+    actor.attentionPulseActive = attentionPulse;
+    actor.lastEmoteKind = kind;
+    actor.reactionTimers = createActorReactionTimers();
+    if (hopBoost > 0 && actor.hopBoost <= 0) {
+      actor.phaseSec = 0;
+    }
+    actor.hopBoost = Math.max(actor.hopBoost, hopBoost);
+    triggerActorEmoteTimers(actor.reactionTimers, kind, durationSec);
+    syncLift(actor);
+    syncPresentation(actor);
+    return true;
+  };
+
+  const startActorLookAround = (actor: InternalActorState, durationSec = LOOK_AROUND_DURATION_SEC): boolean => {
+    actor.moving = false;
+    actor.sprinting = false;
+    actor.snapGliding = false;
+    actor.stepAsideActive = false;
+    actor.moveSpeed = 0;
+    actor.targetX = actor.x;
+    actor.targetY = actor.y;
+    actor.attentionPulseActive = false;
+    actor.reactionTimers = createActorReactionTimers();
+    actor.hopBoost = 0;
+    actor.lookAroundDuration = Math.max(0.6, durationSec);
+    actor.lookAroundTimer = actor.lookAroundDuration;
+    actor.targetYaw = -0.68;
+    syncLift(actor);
+    syncPresentation(actor);
+    return true;
   };
 
   const toPoseState = (actor: InternalActorState): CompanionActorPoseState => {
@@ -326,6 +778,9 @@ export function createCompanionRoamSimulation(
       jumpVel: actor.jumpVel,
       isSelected: actor.spec.commodoreId === selectedCommodoreId,
       isHovered: actor.spec.commodoreId === hoveredCommodoreId,
+      dragging: actor.dragging,
+      snappedEdge: actor.snappedEdge,
+      behaviorKind: resolveBehaviorKind(actor),
       anchor,
     };
   };
@@ -361,6 +816,9 @@ export function createCompanionRoamSimulation(
       for (const actor of actors.values()) {
         actor.x = clamp(actor.x, bounds.minX, bounds.maxX);
         actor.y = clamp(actor.y, bounds.minY, bounds.maxY);
+        if (!actor.dragging) {
+          applySnappedEdgeCoordinate(actor);
+        }
         actor.targetX = clamp(actor.targetX, bounds.minX, bounds.maxX);
         actor.targetY = clamp(actor.targetY, bounds.minY, bounds.maxY);
         updateHitBox(actor);
@@ -392,6 +850,12 @@ export function createCompanionRoamSimulation(
             yaw: 0,
             targetYaw: 0,
             moving: false,
+            sprinting: false,
+            snapGliding: false,
+            stepAsideActive: false,
+            stepAsideSkips: 0,
+            dragging: false,
+            snappedEdge: null,
             moveSpeed: 0,
             liftY: 0,
             jumpVel: 0,
@@ -399,11 +863,26 @@ export function createCompanionRoamSimulation(
             phaseSec: 0,
             phaseOffset: (hashSeed(spec.commodoreId) % 100) * 0.05,
             settleTimer: 0,
+            lookAroundTimer: 0,
+            lookAroundDuration: 0,
+            attentionPulseActive: false,
+            lastEmoteKind: null,
+            lastAutonomousCategory: null,
             reactionTimers,
             hitX: spawn.x,
             hitY: spawn.y,
             hitRadius: bounds.hitRadiusPx,
-            presentation: evaluatePresentation(spec, false, 0, reactionTimers),
+            presentation: resolveActorPresentation({
+              state: spec.state,
+              activity: spec.activity,
+              workStep: spec.workStep,
+              needsAttention: spec.needsAttention,
+              focused: spec.commodoreId === selectedCommodoreId,
+              conversing: spec.commodoreId === selectedCommodoreId,
+              moving: false,
+              sprinting: false,
+              inAttentionRange: true,
+            }),
           };
           updateHitBox(created);
           actors.set(spec.commodoreId, created);
@@ -427,7 +906,33 @@ export function createCompanionRoamSimulation(
           if (visualChanged) {
             const transitionReaction = resolveActorStateTransitionReaction(prev, spec);
             existing.spec = spec;
-            if (transitionReaction) {
+
+            // 실제 결정 대기가 발생하면 배회·졸기 대신 즉시 정면으로 주의 환기한다.
+            if (!prev.needsAttention && spec.needsAttention && !existing.dragging) {
+              existing.moving = false;
+              existing.sprinting = false;
+              existing.snapGliding = false;
+              existing.stepAsideActive = false;
+              existing.moveSpeed = 0;
+              existing.targetX = existing.x;
+              existing.targetY = existing.y;
+              existing.targetYaw = 0;
+              existing.lookAroundTimer = 0;
+              existing.lookAroundDuration = 0;
+              existing.attentionPulseActive = false;
+              existing.reactionTimers = createActorReactionTimers();
+            }
+
+            // 실제 결정 대기가 해제되면 진행 중이던 주의 펄스를 즉시 정리하고 정상 포즈로 복귀한다.
+            if (prev.needsAttention && !spec.needsAttention) {
+              if (existing.attentionPulseActive || existing.reactionTimers.surprisedTimer > 0) {
+                existing.reactionTimers = createActorReactionTimers();
+                existing.attentionPulseActive = false;
+              }
+              existing.settleTimer = Math.max(existing.settleTimer, settleDur);
+            }
+
+            if (transitionReaction && !existing.dragging) {
               if (transitionReaction.hopBoost > 0 && !existing.moving && existing.hopBoost <= 0) {
                 existing.phaseSec = 0;
               }
@@ -455,6 +960,7 @@ export function createCompanionRoamSimulation(
           actors.delete(existingId);
           if (selectedCommodoreId === existingId) selectedCommodoreId = null;
           if (hoveredCommodoreId === existingId) hoveredCommodoreId = null;
+          if (draggingCommodoreId === existingId) draggingCommodoreId = null;
           changed = true;
         }
       }
@@ -479,8 +985,9 @@ export function createCompanionRoamSimulation(
       if (prevId) {
         const prevActor = actors.get(prevId);
         if (prevActor) {
-          if (!prevActor.moving) {
+          if (!prevActor.moving && !prevActor.dragging) {
             prevActor.reactionTimers = createActorReactionTimers();
+            prevActor.attentionPulseActive = false;
             prevActor.hopBoost = 0;
             syncLift(prevActor);
             prevActor.settleTimer = Math.max(prevActor.settleTimer, settleDur);
@@ -491,21 +998,10 @@ export function createCompanionRoamSimulation(
 
       if (normalized) {
         const actor = actors.get(normalized);
-        if (actor) {
+        if (actor && !actor.dragging) {
           // 선택된 사령관은 즉시 걸음을 멈추고 공용 인사 이모트 프리셋(`greet`)을 재생한다.
-          actor.moving = false;
-          actor.moveSpeed = 0;
-          actor.targetX = actor.x;
-          actor.targetY = actor.y;
-          actor.targetYaw = 0;
           const preset = resolveActorEmotePreset("greet");
-          if (actor.hopBoost <= 0) {
-            actor.phaseSec = 0;
-          }
-          actor.hopBoost = Math.max(actor.hopBoost, preset.hopBoost);
-          triggerActorEmoteTimers(actor.reactionTimers, preset.kind, preset.durationSec);
-          syncLift(actor);
-          syncPresentation(actor);
+          startActorEmote(actor, preset.kind, preset.durationSec, preset.hopBoost, false);
         }
       }
       return true;
@@ -522,7 +1018,7 @@ export function createCompanionRoamSimulation(
       if (actors.size === 0) return false;
       const plannedTargets: { readonly x: number; readonly y: number }[] = [];
       for (const actor of actors.values()) {
-        if (actor.spec.commodoreId === selectedCommodoreId) {
+        if (actor.spec.commodoreId === selectedCommodoreId || actor.dragging) {
           plannedTargets.push({ x: actor.x, y: actor.y });
         }
       }
@@ -531,32 +1027,316 @@ export function createCompanionRoamSimulation(
       for (const id of actorOrder) {
         const actor = actors.get(id);
         if (!actor) continue;
-        if (actor.spec.commodoreId === selectedCommodoreId) continue;
+        if (actor.spec.commodoreId === selectedCommodoreId || actor.dragging) continue;
 
         const target = pickRoamWaypoint(actor, plannedTargets);
         plannedTargets.push(target);
-        const dist = Math.hypot(target.x - actor.x, target.y - actor.y);
-        if (dist <= ARRIVAL_EPSILON_PX) continue;
-
-        actor.targetX = target.x;
-        actor.targetY = target.y;
-        actor.moving = true;
-        actor.settleTimer = 0;
-        actor.reactionTimers = createActorReactionTimers();
-        actor.hopBoost = 0;
-        syncLift(actor);
-        syncPresentation(actor);
-        startedAny = true;
+        if (startActorMove(actor, target)) {
+          actor.lastAutonomousCategory = "move";
+          startedAny = true;
+        }
       }
       return startedAny;
     },
 
+    startAutonomousCycle() {
+      if (actors.size === 0) return false;
+      const plannedTargets: Array<{ readonly x: number; readonly y: number }> = [];
+      for (const actor of actors.values()) {
+        if (
+          actor.spec.commodoreId === selectedCommodoreId
+          || actor.dragging
+          || actor.spec.needsAttention
+        ) {
+          plannedTargets.push({ x: actor.x, y: actor.y });
+        }
+      }
+
+      let startedAny = false;
+      for (const id of actorOrder) {
+        const actor = actors.get(id);
+        if (!actor) continue;
+        if (actor.spec.commodoreId === selectedCommodoreId || actor.dragging) continue;
+
+        // 잠깐 비키기 직후에는 일정 주기 동안 제자리에 머물러 사용자 작업을 방해하지 않는다.
+        if (actor.stepAsideSkips > 0) {
+          actor.stepAsideSkips -= 1;
+          plannedTargets.push({ x: actor.x, y: actor.y });
+          continue;
+        }
+
+        // A. 실제 결정 대기 중인 사령관은 딴청 부리지 않고 유한 주의 환기 펄스만 재생한다.
+        if (actor.spec.needsAttention) {
+          const pulse = resolveActorAttentionPulsePreset();
+          if (startActorEmote(actor, pulse.kind, pulse.durationSec, pulse.hopBoost, true)) {
+            actor.lastAutonomousCategory = "emote";
+            startedAny = true;
+          }
+          continue;
+        }
+
+        // 작업 중인 사령관은 작업 집중 포즈를 중심으로 가끔 둘러보거나 짧게 이동한다.
+        if (isActorWorking(actor.spec)) {
+          const workRoll = rand();
+          if (workRoll < 0.35) {
+            const target = pickRoamWaypoint(actor, plannedTargets, { maxDistanceOverride: 190 });
+            plannedTargets.push(target);
+            if (startActorMove(actor, target)) {
+              actor.lastAutonomousCategory = "move";
+              startedAny = true;
+            }
+          } else if (workRoll < 0.72) {
+            plannedTargets.push({ x: actor.x, y: actor.y });
+            if (startActorLookAround(actor, 1.25)) {
+              actor.lastAutonomousCategory = "look";
+              startedAny = true;
+            }
+          } else {
+            plannedTargets.push({ x: actor.x, y: actor.y });
+            if (startActorEmote(actor, "sit", 1.5, 0, false)) {
+              actor.lastAutonomousCategory = "emote";
+              startedAny = true;
+            }
+          }
+          continue;
+        }
+
+        // 유휴 사령관: 직전 행동과 겹치지 않게 보행·질주·두리번거림·더 월드 공용 유한 이모트를 순환한다.
+        const r = rand();
+        const preferNonMove = actor.lastAutonomousCategory === "move";
+        if (!preferNonMove && r < 0.30) {
+          const target = pickRoamWaypoint(actor, plannedTargets);
+          plannedTargets.push(target);
+          if (startActorMove(actor, target)) {
+            actor.lastAutonomousCategory = "move";
+            startedAny = true;
+          }
+        } else if (!preferNonMove && r < 0.44) {
+          const target = pickRoamWaypoint(actor, plannedTargets, { maxDistanceOverride: 240 });
+          plannedTargets.push(target);
+          if (startActorMove(actor, target, { sprint: true })) {
+            actor.lastAutonomousCategory = "move";
+            startedAny = true;
+          }
+        } else if (r < 0.58 && actor.lastAutonomousCategory !== "look") {
+          plannedTargets.push({ x: actor.x, y: actor.y });
+          if (startActorLookAround(actor)) {
+            actor.lastAutonomousCategory = "look";
+            startedAny = true;
+          }
+        } else if (preferNonMove && r < 0.28) {
+          const target = pickRoamWaypoint(actor, plannedTargets, { maxDistanceOverride: 220 });
+          plannedTargets.push(target);
+          if (startActorMove(actor, target, { sprint: r < 0.14 })) {
+            actor.lastAutonomousCategory = "move";
+            startedAny = true;
+          }
+        } else {
+          plannedTargets.push({ x: actor.x, y: actor.y });
+          const emoteSpec = pickSharedAutonomousIdleEmote(rand(), actor.lastEmoteKind);
+          if (startActorEmote(actor, emoteSpec.kind, emoteSpec.durationSec, emoteSpec.hopBoost, false)) {
+            actor.lastAutonomousCategory = "emote";
+            startedAny = true;
+          }
+        }
+      }
+      return startedAny;
+    },
+
+    triggerActorBehavior(commodoreId, action) {
+      const actor = actors.get(commodoreId);
+      if (!actor || actor.dragging) return false;
+      if (action === "walk" || action === "sprint") {
+        const planned = collectPlannedTargets(commodoreId);
+        const target = pickRoamWaypoint(actor, planned);
+        const started = startActorMove(actor, target, { sprint: action === "sprint" });
+        if (started) actor.lastAutonomousCategory = "move";
+        return started;
+      }
+      if (action === "look-around") {
+        actor.lastAutonomousCategory = "look";
+        return startActorLookAround(actor);
+      }
+      const matched =
+        action === "wave"
+          ? { durationSec: 1.65, hopBoost: 0.95 }
+          : action === "cheer"
+            ? { durationSec: 1.75, hopBoost: 1.25 }
+            : action === "spin"
+              ? { durationSec: 1.25, hopBoost: 1.15 }
+              : action === "twirl"
+                ? { durationSec: 1.35, hopBoost: 1.10 }
+                : action === "clap"
+                  ? { durationSec: 1.55, hopBoost: 0.85 }
+                  : action === "sit"
+                    ? { durationSec: 2.20, hopBoost: 0 }
+                    : { durationSec: 3.55, hopBoost: 0 };
+      actor.lastAutonomousCategory = "emote";
+      return startActorEmote(actor, action, matched.durationSec, matched.hopBoost, false);
+    },
+
+    pauseActorForPointer(commodoreId) {
+      const actor = actors.get(commodoreId);
+      if (!actor || actor.dragging) return false;
+      if (!actor.moving && actor.lookAroundTimer <= 0) return false;
+      actor.moving = false;
+      actor.sprinting = false;
+      actor.snapGliding = false;
+      actor.stepAsideActive = false;
+      actor.moveSpeed = 0;
+      actor.targetX = actor.x;
+      actor.targetY = actor.y;
+      actor.targetYaw = 0;
+      actor.lookAroundTimer = 0;
+      actor.lookAroundDuration = 0;
+      syncLift(actor);
+      syncPresentation(actor);
+      return true;
+    },
+
+    beginDrag(commodoreId, x, y) {
+      const actor = actors.get(commodoreId);
+      if (!actor) return false;
+      if (draggingCommodoreId !== null && draggingCommodoreId !== commodoreId) {
+        const prev = actors.get(draggingCommodoreId);
+        if (prev) {
+          prev.dragging = false;
+          syncLift(prev);
+          syncPresentation(prev);
+        }
+      }
+      draggingCommodoreId = commodoreId;
+      actor.dragging = true;
+      actor.moving = false;
+      actor.sprinting = false;
+      actor.snapGliding = false;
+      actor.stepAsideActive = false;
+      actor.stepAsideSkips = 0;
+      actor.snappedEdge = null;
+      actor.moveSpeed = 0;
+      actor.lookAroundTimer = 0;
+      actor.lookAroundDuration = 0;
+      actor.attentionPulseActive = false;
+      actor.reactionTimers = createActorReactionTimers();
+      actor.hopBoost = 0;
+      actor.settleTimer = 0;
+
+      const nextX = clamp(Number.isFinite(x) ? x : actor.x, bounds.minX, bounds.maxX);
+      const nextY = clamp(Number.isFinite(y) ? y : actor.y, bounds.minY, bounds.maxY);
+      actor.x = nextX;
+      actor.y = nextY;
+      actor.targetX = nextX;
+      actor.targetY = nextY;
+      actor.targetYaw = 0;
+      updateHitBox(actor);
+      syncLift(actor);
+      syncPresentation(actor);
+      return true;
+    },
+
+    updateDrag(commodoreId, x, y) {
+      if (draggingCommodoreId !== commodoreId) return false;
+      const actor = actors.get(commodoreId);
+      if (!actor || !actor.dragging) return false;
+      const nextX = clamp(Number.isFinite(x) ? x : actor.x, bounds.minX, bounds.maxX);
+      const nextY = clamp(Number.isFinite(y) ? y : actor.y, bounds.minY, bounds.maxY);
+      const dx = nextX - actor.x;
+      const dy = nextY - actor.y;
+      if (Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05) return false;
+      actor.x = nextX;
+      actor.y = nextY;
+      actor.targetX = nextX;
+      actor.targetY = nextY;
+      actor.yaw = clamp(dx * 0.035, -0.55, 0.55);
+      actor.targetYaw = 0;
+      updateHitBox(actor);
+      syncLift(actor);
+      syncPresentation(actor);
+      return true;
+    },
+
+    endDrag(commodoreId) {
+      if (draggingCommodoreId !== commodoreId) return null;
+      const actor = actors.get(commodoreId);
+      draggingCommodoreId = null;
+      if (!actor) return null;
+
+      actor.dragging = false;
+      actor.targetYaw = 0;
+
+      const snap = resolveEdgeSnapTarget(actor);
+      if (snap) {
+        actor.snappedEdge = snap.edge;
+        const dist = Math.hypot(snap.x - actor.x, snap.y - actor.y);
+        if (dist > ARRIVAL_EPSILON_PX) {
+          startActorMove(actor, { x: snap.x, y: snap.y }, { snapGlide: true });
+        } else {
+          actor.x = snap.x;
+          actor.y = snap.y;
+          actor.targetX = snap.x;
+          actor.targetY = snap.y;
+          actor.phaseSec = 0;
+          actor.hopBoost = Math.max(actor.hopBoost, 0.35);
+          actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+          updateHitBox(actor);
+          syncLift(actor);
+          syncPresentation(actor);
+        }
+        return {
+          commodoreId,
+          x: actor.targetX,
+          y: actor.targetY,
+          snappedEdge: actor.snappedEdge,
+        };
+      }
+
+      actor.snappedEdge = null;
+      actor.targetX = actor.x;
+      actor.targetY = actor.y;
+      actor.phaseSec = 0;
+      actor.hopBoost = Math.max(actor.hopBoost, 0.25);
+      actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+      updateHitBox(actor);
+      syncLift(actor);
+      syncPresentation(actor);
+      return {
+        commodoreId,
+        x: actor.x,
+        y: actor.y,
+        snappedEdge: null,
+      };
+    },
+
+    cancelDrag() {
+      if (draggingCommodoreId === null) return false;
+      return this.endDrag(draggingCommodoreId) !== null;
+    },
+
+    stepAside(commodoreId, avoidX, avoidY) {
+      const actor = actors.get(commodoreId);
+      if (!actor || actor.dragging) return false;
+      const target = resolveStepAsideTarget(actor, avoidX, avoidY);
+      actor.snappedEdge = target.edge;
+      actor.stepAsideSkips = 2;
+      actor.phaseSec = 0;
+      actor.hopBoost = Math.max(actor.hopBoost, 0.65);
+      if (!startActorMove(actor, { x: target.x, y: target.y }, { sprint: true, stepAside: true })) {
+        actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+        syncLift(actor);
+        syncPresentation(actor);
+      }
+      return true;
+    },
+
     stopAllMovement() {
       let changed = false;
+      draggingCommodoreId = null;
       for (const actor of actors.values()) {
         if (
           actor.moving
+          || actor.dragging
           || actor.settleTimer > 0
+          || actor.lookAroundTimer > 0
           || actor.hopBoost > 0
           || hasActiveActorReactionTimers(actor.reactionTimers)
           || actor.liftY !== 0
@@ -564,6 +1344,10 @@ export function createCompanionRoamSimulation(
           || Math.abs(normalizeAngle(actor.yaw)) > YAW_EPSILON_RAD
         ) {
           actor.moving = false;
+          actor.sprinting = false;
+          actor.snapGliding = false;
+          actor.stepAsideActive = false;
+          actor.dragging = false;
           actor.moveSpeed = 0;
           actor.targetX = actor.x;
           actor.targetY = actor.y;
@@ -573,6 +1357,9 @@ export function createCompanionRoamSimulation(
           actor.liftY = 0;
           actor.jumpVel = 0;
           actor.settleTimer = 0;
+          actor.lookAroundTimer = 0;
+          actor.lookAroundDuration = 0;
+          actor.attentionPulseActive = false;
           actor.reactionTimers = createActorReactionTimers();
           syncPresentation(actor);
           changed = true;
@@ -590,9 +1377,11 @@ export function createCompanionRoamSimulation(
         .map((id) => actors.get(id))
         .filter((a): a is InternalActorState => a !== undefined);
 
-      // 1. 이동 및 공용 연출 타이머·리프트 곡선 갱신
+      // 1. 이동·두리번거림·공용 연출 타이머·리프트 곡선 갱신
       for (let i = 0; i < list.length; i += 1) {
         const actor = list[i]!;
+        if (actor.dragging) continue;
+
         let actorChanged = false;
         const hadMotionOrHop = actor.moving || actor.hopBoost > 0;
 
@@ -604,25 +1393,47 @@ export function createCompanionRoamSimulation(
           if (dist <= ARRIVAL_EPSILON_PX) {
             actor.x = clamp(actor.targetX, bounds.minX, bounds.maxX);
             actor.y = clamp(actor.targetY, bounds.minY, bounds.maxY);
+            const wasSnapGlide = actor.snapGliding;
+            const wasStepAside = actor.stepAsideActive;
+            const wasSprint = actor.sprinting;
             actor.moving = false;
+            actor.sprinting = false;
+            actor.snapGliding = false;
+            actor.stepAsideActive = false;
             actor.moveSpeed = 0;
             actor.targetYaw = 0;
             actor.settleTimer = settleDur;
+            if (wasSnapGlide || wasStepAside) {
+              actor.phaseSec = 0;
+              actor.hopBoost = Math.max(actor.hopBoost, 0.35);
+            } else if (wasSprint) {
+              actor.phaseSec = 0;
+              actor.hopBoost = Math.max(actor.hopBoost, 0.48);
+            }
             updateHitBox(actor);
             actorChanged = true;
           } else {
-            // 목표 근처에서 부드럽게 감속
-            const easeSpeed = dist < 44 ? walkSpeed * (0.38 + 0.62 * (dist / 44)) : walkSpeed;
+            const baseSpeed = actor.snapGliding
+              ? Math.max(walkSpeed * 3.2, 260)
+              : actor.sprinting
+                ? Math.max(walkSpeed * 2.15, 170)
+                : walkSpeed;
+            const easeSpeed = dist < 44 && !actor.snapGliding
+              ? baseSpeed * (0.38 + 0.62 * (dist / 44))
+              : baseSpeed;
             const stepDist = Math.min(dist, easeSpeed * dt);
             const vx = (dx / dist) * stepDist;
             const vy = (dy / dist) * stepDist;
             actor.x = clamp(actor.x + vx, bounds.minX, bounds.maxX);
             actor.y = clamp(actor.y + vy, bounds.minY, bounds.maxY);
-            actor.moveSpeed = (stepDist / Math.max(dt, 0.001)) / 36;
+            const rawSpeed = (stepDist / Math.max(dt, 0.001)) / 36;
+            actor.moveSpeed = actor.sprinting
+              ? Math.max(WORLD_ACTOR_SPRINT_SPEED + 0.65, rawSpeed)
+              : Math.min(WORLD_ACTOR_SPRINT_SPEED - 0.5, rawSpeed);
             // 수평 이동 방향에 따라 자연스럽게 고개를 돌린다(정면 기준 ±52° 범위 유지해 얼굴 표정이 늘 잘 보임)
             const dirX = dx / dist;
             actor.targetYaw = clamp(dirX * 0.92, -0.95, 0.95);
-            actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 6.5);
+            actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * (actor.sprinting ? 9.0 : 6.5));
             updateHitBox(actor);
             actorChanged = true;
           }
@@ -637,13 +1448,38 @@ export function createCompanionRoamSimulation(
           actorChanged = true;
         }
 
+        const hadReactionBefore = hasActiveActorReactionTimers(actor.reactionTimers);
         const reactionTicked = advanceActorReactionTimers(actor.reactionTimers, dt);
         if (reactionTicked) {
+          if (hadReactionBefore && !hasActiveActorReactionTimers(actor.reactionTimers)) {
+            actor.attentionPulseActive = false;
+            // 이모트 종료 직후 3D 리그 블렌드(0.34s)가 완전히 정착한 뒤 rAF를 멈추도록 짧은 settle을 부여한다.
+            actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+          }
+          actorChanged = true;
+        }
+
+        if (actor.lookAroundTimer > 0) {
+          actor.lookAroundTimer = Math.max(0, actor.lookAroundTimer - dt);
+          const progress = 1 - actor.lookAroundTimer / Math.max(0.1, actor.lookAroundDuration);
+          if (progress < 0.38) {
+            actor.targetYaw = -0.68;
+          } else if (progress < 0.78) {
+            actor.targetYaw = 0.68;
+          } else {
+            actor.targetYaw = 0;
+          }
+          actor.yaw = stepAngle(actor.yaw, actor.targetYaw, dt * 4.8);
+          if (actor.lookAroundTimer === 0) {
+            actor.targetYaw = 0;
+            actor.settleTimer = Math.max(actor.settleTimer, settleDur);
+          }
           actorChanged = true;
         }
 
         if (
           !actor.moving
+          && actor.lookAroundTimer <= 0
           && (actor.settleTimer > 0 || Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD)
         ) {
           actor.settleTimer = Math.max(0, actor.settleTimer - dt);
@@ -661,11 +1497,11 @@ export function createCompanionRoamSimulation(
         }
       }
 
-      // 2. 이동 중인 사령관끼리 겹치지 않도록 소프트 분리
-      const minSep = bounds.actorSizePx * 0.96;
+      // 2. 이동 중인 사령관끼리 겹치지 않도록 소프트 분리(스냅 글라이드·드래그 제외)
+      const minSep = Math.max(bounds.actorSizePx * 1.15, bounds.hitRadiusPx * 1.9);
       for (let i = 0; i < list.length; i += 1) {
         const a = list[i]!;
-        if (!a.moving) continue;
+        if (!a.moving || a.snapGliding || a.dragging) continue;
         for (let j = 0; j < list.length; j += 1) {
           if (i === j) continue;
           const b = list[j]!;
@@ -676,6 +1512,9 @@ export function createCompanionRoamSimulation(
             const push = ((minSep - dist) / minSep) * 48 * dt;
             a.x = clamp(a.x + (dx / dist) * push, bounds.minX, bounds.maxX);
             a.y = clamp(a.y + (dy / dist) * push, bounds.minY, bounds.maxY);
+            if (a.snappedEdge !== null && !a.stepAsideActive) {
+              applySnappedEdgeCoordinate(a);
+            }
             updateHitBox(a);
             anyChanged = true;
           }
@@ -687,9 +1526,11 @@ export function createCompanionRoamSimulation(
 
     needsAnimationFrame() {
       for (const actor of actors.values()) {
+        if (actor.dragging) continue;
         if (actor.moving) return true;
         if (hasActiveActorReactionTimers(actor.reactionTimers)) return true;
         if (actor.hopBoost > 0) return true;
+        if (actor.lookAroundTimer > 0) return true;
         if (actor.settleTimer > 0) return true;
         if (Math.abs(normalizeAngle(actor.targetYaw - actor.yaw)) > YAW_EPSILON_RAD) return true;
       }
@@ -697,30 +1538,30 @@ export function createCompanionRoamSimulation(
     },
 
     nextRestDelayMs() {
-      let roamEligible = 0;
+      let eligible = 0;
       for (const actor of actors.values()) {
-        if (actor.spec.commodoreId !== selectedCommodoreId) roamEligible += 1;
+        if (actor.spec.commodoreId !== selectedCommodoreId && !actor.dragging) eligible += 1;
       }
-      if (roamEligible === 0) return null;
+      if (eligible === 0) return null;
       return Math.round(restMinMs + rand() * (restMaxMs - restMinMs));
     },
 
     hitTest(clientX, clientY) {
-      if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || actors.size === 0) return null;
-      // 화면 아래쪽(y가 클수록 전경) 캐릭터를 우선 히트 판정한다.
-      const sorted = actorOrder
-        .map((id) => actors.get(id))
-        .filter((a): a is InternalActorState => a !== undefined)
-        .sort((a, b) => b.y - a.y);
-
-      for (let i = 0; i < sorted.length; i += 1) {
-        const actor = sorted[i]!;
-        const dist = Math.hypot(clientX - actor.hitX, clientY - actor.hitY);
-        if (dist <= actor.hitRadius) {
-          return toPoseState(actor);
-        }
+      if (actors.size === 0) return null;
+      const candidates: CompanionHitCandidate<InternalActorState>[] = [];
+      for (const id of actorOrder) {
+        const actor = actors.get(id);
+        if (!actor) continue;
+        candidates.push({
+          item: actor,
+          y: actor.y,
+          hitX: actor.hitX,
+          hitY: actor.hitY,
+          hitRadius: actor.hitRadius,
+        });
       }
-      return null;
+      const matched = pickCompanionHitTarget(candidates, clientX, clientY);
+      return matched ? toPoseState(matched) : null;
     },
 
     getSelectionPayload(commodoreId) {
@@ -749,6 +1590,10 @@ export function createCompanionRoamSimulation(
 
     getHoveredCommodoreId() {
       return hoveredCommodoreId;
+    },
+
+    getDraggingCommodoreId() {
+      return draggingCommodoreId;
     },
 
     getMovingCount() {

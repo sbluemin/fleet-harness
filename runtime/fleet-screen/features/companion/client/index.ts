@@ -13,18 +13,26 @@ export type {
   CompanionActorSelection,
   CompanionActorSpec,
   CompanionAnchorPoint,
+  CompanionBehaviorKind,
   CompanionHostTransport,
   CompanionOverlayHostCallbacks,
   CompanionRendererInfoSnapshot,
   CompanionRenderPerfStats,
   CompanionRenderState,
+  CompanionSnapEdge,
   CompanionWorkArea,
 } from "../shared/companion-types.js";
 
 export {
+  COMPANION_EDGE_SNAP_THRESHOLD_PX,
+  COMPANION_SIZE_DIVISOR,
   computeSafeRoamBounds,
   createCompanionRoamSimulation,
+  pickCompanionHitTarget,
   resolveCompanionActorSizePx,
+  type CompanionAutonomousAction,
+  type CompanionDragEndResult,
+  type CompanionHitCandidate,
   type CompanionRoamConfig,
   type CompanionRoamSimulation,
   type SafeRoamBounds,
@@ -46,7 +54,9 @@ export {
 } from "./i18n.js";
 
 export {
+  COMPANION_DRAG_THRESHOLD_PX,
   createCompanion3dRuntime,
+  resolveCompanionActorScale,
   type Companion3dRuntimeHandle,
   type Companion3dRuntimeOptions,
   type CompanionActorProjection,
