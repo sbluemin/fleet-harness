@@ -17,6 +17,9 @@ export interface ScrollSnapshot {
   readonly scrollTop: number;
   readonly following: boolean;
   readonly bottomDistance: number;
+  /** 가상화 목록 재진입 시 읽던 행을 정확히 되찾기 위한 선택 앵커 좌표. */
+  readonly anchorKey?: string | null;
+  readonly anchorOffset?: number;
 }
 
 export interface ServerScrollMemory {
@@ -43,6 +46,8 @@ function createServerScrollMemory(): ServerScrollMemory {
         scrollTop: Math.max(0, Number.isFinite(snapshot.scrollTop) ? snapshot.scrollTop : 0),
         following: snapshot.following,
         bottomDistance: Math.max(0, Number.isFinite(snapshot.bottomDistance) ? snapshot.bottomDistance : 0),
+        ...(snapshot.anchorKey !== undefined ? { anchorKey: snapshot.anchorKey } : {}),
+        ...(snapshot.anchorOffset !== undefined && Number.isFinite(snapshot.anchorOffset) ? { anchorOffset: snapshot.anchorOffset } : {}),
       });
     },
     read(scrollKey: string): ScrollSnapshot | null {
