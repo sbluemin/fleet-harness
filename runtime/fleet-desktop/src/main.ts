@@ -44,7 +44,7 @@ import { createManagedConnections, type ManagedLookupEntry, type ManagedLookupRe
 import { configureTray, createDesktopTray, shouldConfigureTray } from "./tray.js";
 import { createConsoleRelaunchController, createDisabledNativeUpdateActions, createNoopConsoleRelaunchController, type NativeUpdateActions } from "./update-controller.js";
 import { createShellUpdater, type ShellUpdater } from "./shell-update.js";
-import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher } from "./title-bar-overlay-refresh.js";
+import { createTitleBarOverlayRefresher, type TitleBarOverlayRefresher, type DesktopTitleBarOverlay } from "./title-bar-overlay-refresh.js";
 import { createOwnScreenComputerCapture, openScreenRecordingSettings, requestAccessibilityPermission } from "./computer-capture.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "./computer-use-host.js";
 import { createBrowserPasswordPageAgent, type PasswordPrompt } from "./browser-password-page.js";
@@ -1189,6 +1189,14 @@ async function boot(): Promise<void> {
         },
       },
     });
+    // 캡션은 버튼과 기호만 그린다. 브라우저가 그 아래에 있을 때는 화면의 실제
+    // 주소줄/탭 색과 1px 구분선이 비치게 해 줌·배율마다 경계를 다시 맞추지 않는다.
+    let screenOverlay: DesktopTitleBarOverlay = rememberedTheme?.titleBarOverlay ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY;
+    const detachedOverlays = new Set<TitleBarOverlayRefresher>();
+    const browserOverlay = (): DesktopTitleBarOverlay => ({ color: "#00000000", symbolColor: screenOverlay.symbolColor, height: CONVERSATION_TOP_ROW });
+    const mainOverlay = (): DesktopTitleBarOverlay => ownScreenPageSlots.getBootstrapPages().presentations.some((p) => p.presentation === "attached")
+      ? { ...screenOverlay, color: "#00000000" }
+      : screenOverlay;
     const ownScreenManagedSurfaceIds = new Map<string, string>();
     const ownScreenPageSlots: PageSlotController<WebContentsView> = createPageSlotController<WebContentsView>({
         popupPools: ownScreenPopupPools,
@@ -1208,6 +1216,7 @@ async function boot(): Promise<void> {
             screenBridge?.emit("pages.viewportChanged", viewport);
           },
           emitPresentationChanged: (entry) => {
+            overlayRefresher?.applyOverlay(mainOverlay());
             screenBridge?.emit("pages.presentationChanged", entry);
           },
           emitHostRequest: (request) => {
@@ -1222,12 +1231,18 @@ async function boot(): Promise<void> {
             iconPath: desktopResources.iconPath,
             platform: process.platform,
             ...(entryPalette ? { backgroundColor: entryPalette.canvas } : {}),
-            ...(rememberedTheme ? { titleBarOverlay: rememberedTheme.titleBarOverlay } : {}),
+            titleBarOverlay: browserOverlay(),
             ...(chromeBand !== undefined ? { chromeBand } : {}),
             ...(ownScreenDetachedSession
               ? { screenPreloadPath: desktopResources.screenPreloadPath, screenSession: ownScreenDetachedSession }
               : {}),
           });
+          const caption = process.platform === "win32" ? createTitleBarOverlayRefresher(detachedShell.base, {
+            screen,
+            initialOverlay: browserOverlay(),
+            getZoomFactor: () => detachedShell.consoleContents.getZoomFactor(),
+          }) : null;
+          if (caption) detachedOverlays.add(caption);
           ownScreenDetachedShells.set(windowId, detachedShell);
           const detachedPool = createPopupLayerPool<WebContentsView>({
             windowId,
@@ -1271,11 +1286,16 @@ async function boot(): Promise<void> {
           });
           detachedShell.consoleContents.on("zoom-changed", () => {
             if (!detachedShell.consoleContents.isDestroyed()) {
+              caption?.refresh();
               onZoomChanged(detachedShell.consoleContents.getZoomFactor());
               ownScreenChrome?.notifyWindowMetricsChanged(windowId);
             }
           });
           detachedShell.base.once("closed", () => {
+            if (caption) {
+              caption.stop();
+              detachedOverlays.delete(caption);
+            }
             ownScreenDetachedShells.delete(windowId);
             ownScreenPasswordReveal?.clearForWindow(windowId);
             detachDetachedChrome();
@@ -1550,11 +1570,9 @@ async function boot(): Promise<void> {
         ownScreenAppearanceForeground = appearance.foreground;
         const color = backdropTransparent ? "#00000000" : appearance.background;
         const symbolColor = appearance.foreground;
-        overlayRefresher?.applyOverlay({
-          color,
-          symbolColor,
-          height: ownScreenController.currentBandHeight(),
-        });
+        screenOverlay = { color, symbolColor, height: ownScreenController.currentBandHeight() };
+        overlayRefresher?.applyOverlay(mainOverlay());
+        for (const caption of detachedOverlays) caption.applyOverlay(browserOverlay());
       },
       publishShellHome: (origin) => ownScreenHomeRepublisher.noteActiveOrigin(origin),
       onHomeServerRegistered: () => {
@@ -1673,9 +1691,8 @@ async function boot(): Promise<void> {
         overlayRefresher = process.platform === "win32"
           ? createTitleBarOverlayRefresher(createdWindow.base, {
             screen,
-            initialOverlay: rememberedTheme?.titleBarOverlay ?? INITIAL_WINDOWS_TITLE_BAR_OVERLAY,
+            initialOverlay: mainOverlay(),
             getZoomFactor: () => createdWindow.consoleContents.getZoomFactor(),
-            inset: () => 0,
           })
           : null;
         createdWindow.base.once("closed", () => {
