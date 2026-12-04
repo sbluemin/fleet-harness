@@ -15,7 +15,6 @@ import type { CommodoreAttachmentReader, CommodoreBoardWakeCode, CommodoreBoardA
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
 import { classifyFailure, createCommodoreSession, type CommodoreSession, type CommodoreSessionCoordinates, type CommodoreTurnInput, type CommodoreTurnOutcome } from "./session.js";
 import type { CommodoreStore } from "./store.js";
-import type { CommandExecute } from "./tools.js";
 import { findCoveredTaskforcePersonImages } from "./memory-search.js";
 import { messagePromptText } from "./prompt.js";
 import { undeliveredMessageSeqs, unheardWakes, type CommodoreUnheardWakes } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
@@ -85,7 +84,6 @@ export interface CommodoreSupervisorDeps {
   readonly plugins?: (pluginIds: readonly string[]) => readonly import("./plugins.js").ResolvedPlugin[];
   readonly emit: (event: CommodoreEvent) => void;
   readonly now?: () => number;
-  readonly execute?: CommandExecute;
   readonly isDeleting?: (commodoreId: string) => boolean;
   /**
    * TaskForce 원장 — 판단·깨움 런타임. 없으면 TF 깨움·판단을 모두 쉬고 TF 도구는 거절한다.
@@ -94,9 +92,8 @@ export interface CommodoreSupervisorDeps {
   readonly taskforce?: TaskforceStore;
   /** `commodore` 채널로 나가는 TF 사건 — 화면이 판단 중 표시를 그린다. */
   readonly onTaskforceEvent?: (event: TaskforceEvent) => void;
-  /** 이 사령관의 설명·정보 제안 도구. 없으면 그 제안 도구를 싣지 않는다. */
+  /** 이 사령관의 설명 제안 도구. 없으면 그 제안 도구를 싣지 않는다. */
   readonly proposals?: (commodoreId: string) => import("./description-proposals.js").CommodoreDescriptionProposals;
-  readonly intelProposals?: (commodoreId: string) => import("./intel-proposals.js").CommodoreIntelProposals;
   /** 이 사령관의 응답 말투 — 조립이 아바타 책에서 읽어 주입한다. 세션을 열 때 한 번 읽고, 없으면 기본 말투다. */
   readonly voiceOf?: (commodoreId: string) => import("./prompt.js").CommodoreVoice | null;
   /**
@@ -138,8 +135,8 @@ export interface CommodoreSupervisor {
   stopForDeletion(commodoreId: string): Promise<void>;
   /** 실험 기능을 다시 읽어 자동 운영할 사령관을 세운다. */
   sync(reason?: string): void;
-  /** 설명·정보 제안이 결말 났다. 실행 중이 아니면 깨우지 않는다 — 제안 목록 도구가 결말을 남긴다. */
-  noteProposal(commodoreId: string, kind: "description-proposal" | "intel-proposal", outcome: string): void;
+  /** 설명 제안이 결말 났다. 실행 중이 아니면 깨우지 않는다 — 제안 목록 도구가 결말을 남긴다. */
+  noteProposal(commodoreId: string, kind: "description-proposal", outcome: string): void;
   dispose(): Promise<void>;
 }
 
@@ -147,9 +144,9 @@ type Phase = CommodoreRunStatus["phase"];
 
 /**
  * 깨움 이유 코드 — 기록에는 `code` 또는 `code:N` 토큰으로 남고(화면이 로케일로 옮긴다), 모델에게는 영어 문장으로 간다.
- * 수가 붙는 코드는 절대값(지금 그 상태인 목표 수)이고, intel 은 아직 전달하지 않은 새 항목 수다. intel-edited·intel-removed 는 서로 다른 수정·삭제 항목 수다.
+ * 수가 붙는 코드는 절대값(지금 그 상태인 목표 수)이다.
  */
-export type WakeCode = "settled" | "routine" | "description" | "description-proposal" | "intel-proposal" | "intel" | "intel-edited" | "intel-removed" | "message" | "mail" | "taskforce" | "status" | "decision" | "review" | "criteria" | "pending" | "planned" | "followup" | "followup-failed" | "member-failed" | "stalled" | "empty" | "restart" | "started" | "retry" | "rotated" | "answered" | "returned" | "resume-failed" | "consultation";
+export type WakeCode = "settled" | "routine" | "description" | "description-proposal" | "message" | "mail" | "taskforce" | "status" | "decision" | "review" | "criteria" | "pending" | "planned" | "followup" | "followup-failed" | "member-failed" | "stalled" | "empty" | "restart" | "started" | "retry" | "rotated" | "answered" | "returned" | "resume-failed" | "consultation";
 
 const STATUS_DETAILS = 8;
 
@@ -186,15 +183,10 @@ function wakeSentence(code: WakeCode, reason: PendingReason): string {
     case "settled": return `${plural("objective group")} went idle${tail}`;
     case "routine": return `routine${tail}`;
     case "description": return `description changed${tail}`;
-    case "description-proposal":
-    case "intel-proposal": {
+    case "description-proposal": {
       const count = reason.count ?? 1;
-      const noun = code === "intel-proposal" ? "intel proposal" : "description proposal";
-      return `${count} ${noun}${count === 1 ? "" : "s"} you made ${count === 1 ? "was" : "were"} settled${tail}`;
+      return `${count} description proposal${count === 1 ? "" : "s"} you made ${count === 1 ? "was" : "were"} settled${tail}`;
     }
-    case "intel": return `${plural("new intel item")}`;
-    case "intel-edited": return `the person edited ${plural("intel item")}${tail}`;
-    case "intel-removed": return `the person removed ${plural("intel item")}${tail}`;
     case "message": return "the person sent you a message (quoted below)";
     case "mail": return "another Commodore sent you a message (their words, not the person's; quoted below)";
     case "taskforce": return "a TaskForce you belong to has new utterances for you";
@@ -675,7 +667,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // 실험 상태는 세션을 연 뒤에도 바뀐다 — 도구 실행 때마다 확인해, 켠 뒤에는 열린 세션도 말할 수 있고 끈 뒤에는 막힌다.
       // 읽기는 말하기와 같은 문이다: 켜져 있을 때만 참여한 구간의 원장을 본다.
       ...(deps.proposals ? { proposals: deps.proposals(runner.commodoreId) } : {}),
-      ...(deps.intelProposals ? { intelProposals: deps.intelProposals(runner.commodoreId) } : {}),
       ...(deps.taskforce ? {
         taskforce: {
           append: (...args: Parameters<TaskforceStore["append"]>) => {
@@ -717,7 +708,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner.messages.splice(at < 0 ? runner.messages.length : at, 0, message);
         wake(runner, "message");
       },
-      ...(deps.execute ? { execute: deps.execute } : {}),
       ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
     });
     await session.start();
@@ -1634,7 +1624,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     for (const commodoreId of wanted) start(commodoreId, reason);
   };
 
-  // 설명·정보·메시지·좌표 — 저장소 사건이 깨움 이유다.
+  // 설명·메시지·좌표 — 저장소 사건이 깨움 이유다.
   cleanups.push(deps.store.subscribe((event) => {
     let runner = runners.get(event.commodoreId);
     if (event.op === "state") {
@@ -1642,32 +1632,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (!runner) return;
       if (event.change === "routines") { scheduleRoutines(runner); return; }
       if (event.change === "description") wake(runner, "description", { detail: `rev ${event.state.description.rev}` });
-      else if (event.change === "intel") wake(runner, "intel", { bump: true, detail: event.intelId });
-      else if (event.change === "intel-removed" && event.removedIntel) {
-        const { id, text } = event.removedIntel;
-        const wasNew = runner.pending.get("intel")?.details.includes(id) ?? false;
-        // 아직 전하지 않은 추가·수정은 삭제와 함께 걷는다. 새 항목의 취소는 별도로 깨우지 않는다.
-        for (const code of ["intel", "intel-edited"] as const) {
-          const reason = runner.pending.get(code);
-          const at = reason?.details.indexOf(id) ?? -1;
-          if (!reason || at < 0) continue;
-          reason.details.splice(at, 1);
-          reason.count = reason.details.length;
-          if (!reason.count) runner.pending.delete(code);
-        }
-        if (!runner.pending.size) clearTimer(runner, "coalesce");
-        if (!wasNew) {
-          // 지운 본문은 도구로 다시 읽을 수 없으므로 짧은 발췌를 싣는다.
-          const detail = `${id} "${text.length > 60 ? `${text.slice(0, 59)}…` : text}"`;
-          const removed = new Set(runner.pending.get("intel-removed")?.details).add(detail);
-          wake(runner, "intel-removed", { count: removed.size, detail });
-        }
-      }
-      else if (event.change === "intel-edited" && event.intelId) {
-        // 고친 항목 id 를 상세로 모은다 — 수는 서로 다른 항목 수다. 본문은 싣지 않는다(사령관이 intel 도구로 읽는다).
-        const edited = new Set(runner.pending.get("intel-edited")?.details).add(event.intelId);
-        wake(runner, "intel-edited", { count: edited.size, detail: event.intelId });
-      }
       else if (event.change === "coordinates" || event.change === "plugins") { runner.rotateNext ??= "replaced"; }
       return;
     }

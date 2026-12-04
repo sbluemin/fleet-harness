@@ -662,7 +662,9 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     expect(JSON.parse(fs.readFileSync(alphaStateFile, "utf8")).intel).toEqual(alphaIntel);
     expect(fs.existsSync(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${collideSlug}-2.md`))).toBe(true);
     expect(fs.existsSync(path.join(alphaDir, "memory", INTEL_MIGRATION_BRANCH, INTEL_MIGRATION_TOPIC, `${editedSlug}.md`))).toBe(false);
-    expect(JSON.parse(fs.readFileSync(path.join(betaDir, "state.json"), "utf8")).intel).toEqual([]);
+    const betaStateAfter = JSON.parse(fs.readFileSync(path.join(betaDir, "state.json"), "utf8"));
+    expect(betaStateAfter).not.toHaveProperty("intel");
+    expect(betaStateAfter).not.toHaveProperty("sources");
     expect(fs.existsSync(path.join(emptyDir, "memory"))).toBe(false);
     expect(fs.readFileSync(emptyStateFile, "utf8")).toBe(emptyStateRaw);
     expect(fs.readdirSync(outsideDir)).toEqual([]);
@@ -670,7 +672,9 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     expect(fs.existsSync(path.join(corruptDir, "memory"))).toBe(false);
     expect(JSON.parse(fs.readFileSync(corruptStateFile, "utf8")).intel).toEqual(corruptIntel);
     expect(listMemoryEntries(path.join(overCapDir, "memory"))).toHaveLength(MAX_MEMORY_ENTRIES + 2);
-    expect(JSON.parse(fs.readFileSync(path.join(overCapDir, "state.json"), "utf8")).intel).toEqual([]);
+    const overCapStateAfter = JSON.parse(fs.readFileSync(path.join(overCapDir, "state.json"), "utf8"));
+    expect(overCapStateAfter).not.toHaveProperty("intel");
+    expect(overCapStateAfter).not.toHaveProperty("sources");
 
     // 2단계 중단: 재시도 시 충돌 회피한 -2.md를 중복(-3.md) 없이 재사용하고, MEMORY.md 갱신에서 중단.
     const failIndex = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
@@ -726,8 +730,10 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
 
     // Alpha: 원본 비움, 기존 필드(alias·description) 보존, 충돌 기존 메모리 보존 + 이관 3건(총 5건, 중복 없음)
     const alphaStateAfter = JSON.parse(fs.readFileSync(alphaStateFile, "utf8"));
-    expect(alphaStateAfter).toMatchObject({ alias: "Alpha Renamed", description: { text: "Alpha standing description", rev: 2 }, intel: [] });
-    // 완료(intel: []) 뒤에는 preservePendingLegacyIntel이 더 이상 구형 필드를 끌고 가지 않는다.
+    expect(alphaStateAfter).toMatchObject({ alias: "Alpha Renamed", description: { text: "Alpha standing description", rev: 2 } });
+    expect(alphaStateAfter).not.toHaveProperty("intel");
+    expect(alphaStateAfter).not.toHaveProperty("sources");
+    // 완료(원시 키 제거) 뒤에는 preservePendingLegacyIntel이 더 이상 구형 필드를 끌고 가지 않는다.
     expect(preservePendingLegacyIntel(alphaStateFile, strippedPayload)).toEqual(strippedPayload);
 
     const alphaMemoryResponse = await call("commodore/memory", { commodoreId: alphaId });
@@ -794,7 +800,9 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     expect(legacyWsEntries.map((entry) => ({ title: entry.title, topic: entry.topic }))).toEqual([
       { title: "구형 워크스페이스 정보", topic: INTEL_MIGRATION_TOPIC },
     ]);
-    expect(JSON.parse(fs.readFileSync(path.join(entitiesRoot, legacyWsOwner, "state.json"), "utf8")).intel).toEqual([]);
+    const legacyWsStateAfter = JSON.parse(fs.readFileSync(path.join(entitiesRoot, legacyWsOwner, "state.json"), "utf8"));
+    expect(legacyWsStateAfter).not.toHaveProperty("intel");
+    expect(legacyWsStateAfter).not.toHaveProperty("sources");
 
     // 사령관 메모리 도구로 '정보' 목록 식별·개별 삭제 가능하고, 삭제 뒤 재구동해도 되살아나지 않는다.
     const alphaStore = createCommodoreStore({
@@ -823,9 +831,13 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
     expect(listMemoryEntries(path.join(alphaDir, "memory"))).toHaveLength(4);
     expect(listMemoryEntries(path.join(alphaDir, "memory")).some((entry) => entry.ref === migratedHandoff.ref)).toBe(false);
     expect(listMemoryEntries(path.join(symlinkDir, "memory")).map((entry) => entry.title)).toEqual(["링크 차단 정보"]);
-    expect(JSON.parse(fs.readFileSync(symlinkStateFile, "utf8")).intel).toEqual([]);
+    const symlinkStateAfter = JSON.parse(fs.readFileSync(symlinkStateFile, "utf8"));
+    expect(symlinkStateAfter).not.toHaveProperty("intel");
+    expect(symlinkStateAfter).not.toHaveProperty("sources");
     expect(listMemoryEntries(path.join(corruptDir, "memory")).map((entry) => entry.title)).toEqual(["복구된 항목"]);
-    expect(JSON.parse(fs.readFileSync(corruptStateFile, "utf8")).intel).toEqual([]);
+    const corruptStateAfter = JSON.parse(fs.readFileSync(corruptStateFile, "utf8"));
+    expect(corruptStateAfter).not.toHaveProperty("intel");
+    expect(corruptStateAfter).not.toHaveProperty("sources");
     expect(migrateCommodoreIntel(data)).toEqual({ migratedCommodores: 0, migratedEntries: 0, unresolved: 0 });
     expect(warn).toHaveBeenCalled();
   } finally {

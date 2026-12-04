@@ -941,7 +941,8 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   expect(result.structuredContent.target).toBe(`commodore:${id}`);
   expect(id).not.toBe(sourceId);
   expect(store.read(id)).toMatchObject({ model: "codex--gpt-6.2-sol", commanderModel: "codex--gpt-6.2-sol" });
-  expect(store.read(id)).toMatchObject({ alias: "Browser", autoMemoryEnabled: false, description: { text: input.description, rev: 1 }, intel: [] });
+  expect(store.read(id)).toMatchObject({ alias: "Browser", autoMemoryEnabled: false, description: { text: input.description, rev: 1 } });
+  expect(store.read(id)).not.toHaveProperty("intel");
   expect(store.read(id)?.routines ?? []).toEqual([]);
   expect(entities.theatersOf(id)).toEqual([{ path: theater }]);
   expect(ownership.additionalDirectories(id)).toEqual([theater]);
@@ -958,7 +959,7 @@ it("creates a Commodore with owned Theaters and selected context atomically, rol
   expect(events).toHaveLength(3);
   expect(events[0]).toMatchObject({ op: "transcript", commodoreId: id, entry: { kind: "received", text: input.handoff, from: { id: sourceId, alias: "Source" } } });
   expect(events[1]).toMatchObject({ op: "transcript", commodoreId: sourceId, entry: { kind: "sent", text: input.handoff, to: { id, alias: "Browser" }, ok: true } });
-  expect(events[2]).toMatchObject({ op: "state", commodoreId: id, change: "created", state: { alias: "Browser", intel: [] } });
+  expect(events[2]).toMatchObject({ op: "state", commodoreId: id, change: "created", state: { alias: "Browser" } });
   expect((await call({ action: "list" })).structuredContent.commodores).toContainEqual({ commodoreId: id, theaters: [{ path: theater }] });
   const restored = createCommodoreOwnership(paths as never);
   expect(restored.entities.ids().sort()).toEqual([sourceId, id].sort());
@@ -1134,7 +1135,7 @@ describe("commodore theater state", () => {
     const stateFile = path.join(h.objectivesDir, "state.json");
 
     h.setExperiments({ commodore: false }); // 옛 저장값은 사령관 표면을 숨기지 않는다.
-    expect((await h.route("commodore/state", { commodoreId: "t1" })).value).toMatchObject({ enabled: true, active: true, run: { phase: "idle", totals: { session: 0, costUsd: 0, actions: 0 } }, state: { description: { text: "", rev: 0 }, intel: [] } });
+    expect((await h.route("commodore/state", { commodoreId: "t1" })).value).toMatchObject({ enabled: true, active: true, run: { phase: "idle", totals: { session: 0, costUsd: 0, actions: 0 } }, state: { description: { text: "", rev: 0 } } });
     expect((await h.route("commodore/state", { commodoreId: "unknown" })).status).toBe(404);
     expect(fs.existsSync(stateFile)).toBe(false);
     expect(createCommodoreRoutes(h.ctx, h.store).some((route) => route.name === "commodore/autonomy")).toBe(false);
@@ -1158,20 +1159,9 @@ describe("commodore theater state", () => {
     expect((await h.route("commodore/description", { commodoreId: "t1", text: "Fix remote first." })).value.state).toMatchObject({ description: { rev: 1 } });
     expect(h.events.length).toBe(before);
 
-    // 정보 — 최신이 앞이고 출처는 사람이다.
-    await h.route("commodore/intel/add", { commodoreId: "t1", text: "Users report dropped remote sessions." });
-    const added = await h.route("commodore/intel/add", { commodoreId: "t1", text: "Pairing fails after sleep." });
-    expect(added.value.state!.intel).toMatchObject([{ source: "person", text: "Pairing fails after sleep." }, { source: "person", text: "Users report dropped remote sessions." }]);
-    expect((await h.route("commodore/intel/remove", { commodoreId: "t1", intelId: "nope" })).status).toBe(404);
-    // 수정 — 그 자리에서 본문만 바뀌고 id·출처·자리·추가 시각은 그대로, editedAt 이 남는다. 같은 본문은 사건을 내지 않는다.
-    const older = (added.value.state!.intel as { id: string; at: number }[])[1]!;
-    const edited = await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: older.id, text: "  Users report dropped remote sessions on Wi-Fi.  " });
-    expect(edited.value.state!.intel).toMatchObject([{ text: "Pairing fails after sleep." }, { id: older.id, at: older.at, source: "person", text: "Users report dropped remote sessions on Wi-Fi.", editedAt: expect.any(Number) }]);
-    const eventsBeforeSame = h.events.length;
-    await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: older.id, text: "Users report dropped remote sessions on Wi-Fi." });
-    expect(h.events.length).toBe(eventsBeforeSame);
-    expect((await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: "nope", text: "x" })).status).toBe(404);
-    expect((await h.route("commodore/intel/edit", { commodoreId: "t1", intelId: older.id, text: "   " })).status).toBe(400);
+    // 정보 라우트는 제거됐다.
+    const routeNames = createCommodoreRoutes(h.ctx, h.store, { theaterIds: () => ["t1"], models: createModelRosterHost({}) }).map((entry) => entry.name);
+    expect(routeNames.some((name) => name.startsWith("commodore/intel/"))).toBe(false);
     expect((await h.route("commodore/coordinates", { commodoreId: "t1", model: "sonnet", effort: null })).status).toBe(400);
     // Gateway scoped Claude 표기도 받되 정준 id(실행 id)로 접어 저장한다.
     expect((await h.route("commodore/coordinates", { commodoreId: "t1", model: "claude--sonnet", effort: "xhigh" })).value.state).toMatchObject({ model: "sonnet[1m]", effort: "xhigh" });
@@ -1187,7 +1177,7 @@ describe("commodore theater state", () => {
     expect(createCommodoreStore({ dirOf: (id) => (id === "t1" ? h.objectivesDir : null), commodoreIds: () => ["t1", "gone"], emit: () => undefined }).availableCommodores()).toEqual(["t1"]);
     h.setExperiments({ commodore: false });
     expect(commodoreActive(h.ctx, h.store, "t1")).toBe(true);
-    expect(h.events.map((event) => event.op === "state" ? event.change : event.op)).toEqual(["alias", "alias", "language", "description", "intel", "intel", "intel-edited", "coordinates", "coordinates"]);
+    expect(h.events.map((event) => event.op === "state" ? event.change : event.op)).toEqual(["alias", "alias", "language", "description", "coordinates", "coordinates"]);
 
     // SDK 기억 정책도 같은 영속·인가 경계를 쓴다. 기존 파일이나 Fleet 기억은 삭제하지 않는다.
     expect(h.store.read("t1")?.autoMemoryEnabled ?? true).toBe(true);
@@ -2300,8 +2290,6 @@ describe("commodore session", () => {
     fs.writeFileSync(path.join(theaterRoot, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { command: "node", args: ["./mcp.js"] } } }));
     const outside = path.join(h.objectivesDir, "..", "..", "..", "outside.txt");
     h.store.setDescription("t1", "Fix remote first.");
-    h.store.addIntel("t1", { text: "older" });
-    const newest = h.store.addIntel("t1", { text: "newest" }).item;
     const stub = agentStub();
     let nextFeedback: string | null = null;
     const session = createCommodoreSession({
@@ -2313,7 +2301,6 @@ describe("commodore session", () => {
         defineConsoleTool({ name: "console_objectives_detail", description: "objective", actions: { complete: { kind: "write", input: z.object({ objectiveId: z.string() }) } } })
           .plugin({ execute: async (args) => (args as { action?: unknown }).action === "complete" ? { content: [{ type: "text", text: JSON.stringify({ error: "not_awaiting_review", hint: "secret hint" }) }], isError: true } : { content: [] } }),
       ], now: () => 10_000,
-      execute: async () => ({ stdout: JSON.stringify([]), stderr: "" }),
     });
 
     stub.setScript(async () => {
@@ -2335,15 +2322,16 @@ describe("commodore session", () => {
       stub.emit({ kind: "tool-end", id: "u5", isError: true });
       stub.emit({ kind: "result", isError: false, source: "message", usage: { inputTokens: 1200, outputTokens: 300, costUsd: 0.25 } });
     });
-    const outcome = await session.turn({ reasons: ["description changed (rev 1)", "1 new intel item"] });
+    const outcome = await session.turn({ reasons: ["description changed (rev 1)"] });
     expect(outcome).toMatchObject({ outcome: "ok", actions: 1, usage: { costUsd: 0.25 } });
 
-    // 세션 — 베이스 프롬프트뿐이고 지시·정보 본문은 프롬프트에도 깨움 턴에도 없다.
+    // 세션 — 베이스 프롬프트뿐이고 지시 본문은 프롬프트에도 깨움 턴에도 없으며, 정보 도구와 프롬프트 안내도 노출하지 않는다.
     const options = stub.created[0]!;
     expect(options).toMatchObject({ model: "opus[1m]", effort: "high", continuation: "conversation" });
     expect(options.systemPrompt).toContain("owner UUID t1");
     expect(options.systemPrompt).toContain("The person reads the log in English.");
     expect(options.systemPrompt).not.toContain("Fix remote first.");
+    expect(options.systemPrompt).not.toMatch(/\bintel\b/i);
     expect(options.tools).toMatchObject({ builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"], browser: { scopeId: "commodore:t1" }, computerUse: { resident: true, commodoreId: "t1" } });
     // 컴퓨터 사용은 사령관 기본 승인 — 사람 허용 칸 없이 항상 허용이고, 켜고 끄는 것은 호스트의 실험 스위치 하나다.
     expect(options.tools?.computerUse?.enabled()).toBe(true);
@@ -2351,10 +2339,9 @@ describe("commodore session", () => {
     expect(options.workspace?.additionalDirectories).toEqual([theaterRoot]);
     expect(options.workspace?.mcpServers).toBeUndefined();
     expect(options.systemPrompt).not.toContain("project skills of the Theaters you had");
-    expect(options.tools!.custom!.map((group) => [group.name, group.tools.map((tool) => tool.name)])).toEqual([["fleet-commodore", ["description", "intel", "memory", "conversation", "ask", "routines", "taskforce", "console_objectives", "console_objectives_detail"]]]);
+    expect(options.tools!.custom!.map((group) => [group.name, group.tools.map((tool) => tool.name)])).toEqual([["fleet-commodore", ["description", "memory", "conversation", "ask", "routines", "taskforce", "console_objectives", "console_objectives_detail"]]]);
     expect(stub.sent).toHaveLength(1);
-    expect(stub.sent[0]).toMatch(/^\[wake \d\d:\d\d · prompt v\d+\] description changed \(rev 1\); 1 new intel item\.\n\nYour fleet-memory is empty\.\n\nCurrent added Theaters: \[\{"theaterId":"th1","label":"fleet-harness","root":".+"\},\{"theaterId":"th2","label":"gone","available":false\}\]\n\nCurrent alias: none\. You have no alias for this turn\.$/);
-    expect(stub.sent[0]).not.toContain("newest");
+    expect(stub.sent[0]).toMatch(/^\[wake \d\d:\d\d · prompt v\d+\] description changed \(rev 1\)\.\n\nYour fleet-memory is empty\.\n\nCurrent added Theaters: \[\{"theaterId":"th1","label":"fleet-harness","root":".+"\},\{"theaterId":"th2","label":"gone","available":false\}\]\n\nCurrent alias: none\. You have no alias for this turn\.$/);
 
     // 기록 — 사고·텍스트는 블록으로, 보드 행위는 action·objectiveId·title 만, 도구 입력의 나머지는 없다.
     const log = h.store.transcriptRead("t1").entries;
@@ -2374,18 +2361,18 @@ describe("commodore session", () => {
     expect(log[9]).toMatchObject({ kind: "result", outcome: "ok", costUsd: 0.25, inputTokens: 1200 });
     expect(h.store.read("t1")!.run).toEqual({ session: 0, costUsd: 0.25, actions: 1 });
 
-    // 사령관 전용 도구 — 지시·정보는 저장소에서.
+    // 사령관 전용 도구 — 지시는 저장소에서 읽고, 정보 도구는 노출되지 않는다.
     const tools = Object.fromEntries(options.tools!.custom![0]!.tools.map((tool) => [tool.name, tool]));
+    expect(tools.intel).toBeUndefined();
     const call = async (name: string, args: Record<string, unknown>) => await tools[name]!.execute(args, { cwd: theaterRoot }) as { isError: boolean; structuredContent: Record<string, unknown> };
     expect((await call("description", { action: "read" })).structuredContent).toMatchObject({ text: "Fix remote first.", rev: 1 });
-    const intel = (await call("intel", { action: "read" })).structuredContent as { items: { text: string }[]; sources: { kind: string }[] };
-    expect(intel.items.map((item) => item.text)).toEqual(["newest", "older"]);
-    expect(intel.sources).toEqual([]);
-    expect(((await call("intel", { action: "read", since: newest.id })).structuredContent as { items: unknown[] }).items).toEqual([]);
-    // 이미 본 항목이 그 뒤에 고쳐지면 since 로도 보인다 — id 와 자리는 그대로, editedAt 이 붙는다.
-    const olderId = h.store.read("t1")!.intel[1]!.id;
-    h.store.editIntel("t1", olderId, "older, corrected");
-    expect(((await call("intel", { action: "read", since: newest.id })).structuredContent as { items: unknown[] }).items).toEqual([{ id: olderId, at: expect.any(String), editedAt: expect.any(String), source: "person", text: "older, corrected" }]);
+    // 과거 기록에 남은 intel·issue_list 도구 호출과 intel 깨움 토큰은 계속 읽힌다.
+    h.store.transcriptAppend("t1", { kind: "wake", reasons: ["intel:1"] });
+    h.store.transcriptAppend("t1", { kind: "tool", name: "intel", summary: "since i_legacy", ok: true });
+    expect(h.store.transcriptRead("t1").entries.slice(-2)).toMatchObject([
+      { kind: "wake", reasons: ["intel:1"] },
+      { kind: "tool", name: "intel", summary: "since i_legacy", ok: true },
+    ]);
     const routine = (await call("routines", { action: "add", name: "Check merge", task: "Read the review", schedule: { kind: "every", minutes: 60 } })).structuredContent;
     expect(routine).toMatchObject({ enabled: true, name: "Check merge" });
     const routineId = routine.id as string;
@@ -2403,8 +2390,6 @@ describe("commodore session", () => {
     expect((await call("routines", { action: "list" })).structuredContent).toMatchObject({ routines: [{ id: routineId, nextRunAt: expect.any(Number) }] });
     expect((await call("routines", { action: "remove", routineId, reason: "Finished" })).isError).toBe(false);
     expect(h.store.read("t1")?.routines).toEqual([]);
-    // 정보 출처 쓰기 경로가 없다 — 읽기는 빈 목록을 돌려준다.
-    expect((await call("intel", { action: "read" })).structuredContent).toMatchObject({ sources: [] });
 
     // fleet-memory — 사령관 도구로만 쓰고, 다음 깨움부터 인덱스가 턴에 실린다. 출처는 이 Theater 보드의 목표만 받는다.
     expect((await call("memory", { action: "save", branch: "lessons", topic: "Console E2E", slug: "offline-keeps-sse", title: "Offline keeps SSE", description: "CDP offline leaves an open EventSource alive.", why: "A reconnect repro stayed connected.", how: "Fire onerror on a hooked EventSource.", sourceObjectiveIds: ["elsewhere"] })).structuredContent).toMatchObject({ error: "unknown_objective" });
@@ -2786,7 +2771,6 @@ describe("commodore supervisor", () => {
     try {
       h.setExperiments({ commodore: true });
       h.store.setDescription("t1", "Keep the description.");
-      h.store.addIntel("t1", { text: "Keep the intel." });
       h.store.setCoordinates("t1", { model: "sonnet", effort: "high" });
       h.store.setCommander("t1", { model: "opus[1m]", effort: "high" });
       h.store.routineAdd("t1", { name: "Standing routine", task: "Keep the routine", schedule: { kind: "every", minutes: 120 } });
@@ -3512,32 +3496,16 @@ describe("commodore supervisor", () => {
       expect(supervisor.status("t1")!.nextWakeAt).toBeUndefined();
       expect(h.store.read("t1")!.run).toMatchObject({ session: 1, costUsd: 0.01 });
 
-      // 지시·정보·메시지 — 몇 초 안의 이유는 한 턴으로, 정보는 누적 수로, 메시지는 본문째.
+      // 지시·메시지 — 몇 초 안의 이유는 한 턴으로, 메시지는 본문째.
       h.store.setDescription("t1", "Ship remote first.");
-      const first = h.store.addIntel("t1", { text: "a" }).item; h.store.addIntel("t1", { text: "b" });
-      // 수정은 새 정보가 아니라 수정으로 깨운다 — 같은 항목을 거듭 고쳐도 한 항목이다.
-      h.store.editIntel("t1", first.id, "a2"); h.store.editIntel("t1", first.id, "a3");
-      // 턴 전에 지운 새 정보는 추가·수정 이유 모두에서 빠져 기존 수와 문장을 바꾸지 않는다.
-      const cancelled = h.store.addIntel("t1", { text: "cancelled" }).item;
-      h.store.editIntel("t1", cancelled.id, "cancelled edit");
-      h.store.removeIntel("t1", cancelled.id);
       h.store.transcriptAppend("t1", { kind: "message", text: "Keep objectives small." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(tokens().at(-1)).toEqual(["description", "intel:2", "intel-edited:1", "message"]);
+      expect(tokens().at(-1)).toEqual(["description", "message"]);
       const note = sessions[0]!.sent.at(-1)!;
-      expect(note).toContain(`description changed: rev 1; 2 new intel items; the person edited 1 intel item: ${first.id}; the person sent you a message`);
+      expect(note).toContain("description changed: rev 1; the person sent you a message");
       expect(note).toContain("> Keep objectives small.");
       expect(note).not.toContain("Ship remote first.");
 
-      // 남은 이유가 없는 취소는 모델 턴과 빈 깨움 기록을 만들지 않는다.
-      const wakesBeforeCancel = tokens().length;
-      const turnsBeforeCancel = sessions[0]!.sent.length;
-      const transient = h.store.addIntel("t1", { text: "transient" }).item;
-      h.store.editIntel("t1", transient.id, "transient edit");
-      h.store.removeIntel("t1", transient.id);
-      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(tokens()).toHaveLength(wakesBeforeCancel);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeCancel);
       // 보드 — 기준 제안과 단계 이동은 그룹이 일하는 동안 깨우지 않는다. 결정 요청은 더 이상 대기 이유가 아니다.
       const settleWait = SETTLE_MS + SETTLE_CHECK_MS + COALESCE_MS + 10;
       const turnsBeforeBoard = sessions[0]!.sent.length;
@@ -3720,17 +3688,9 @@ describe("commodore supervisor", () => {
       expect(restNotices).toEqual(["o1"]);
       expect(supervisor.status("t1")).toMatchObject({ stalled: ["o1"] });
 
-      // 이미 전달한 항목의 삭제는 수정 이유를 걷고 별도 이유와 본문 발췌로 한 턴 깨운다.
-      h.store.editIntel("t1", first.id, "x".repeat(70));
-      h.store.removeIntel("t1", first.id);
-      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(tokens().at(-1)).toEqual(["intel-removed:1"]);
-      expect(sessions[0]!.sent.at(-1)).toContain(`the person removed 1 intel item: ${first.id} "${"x".repeat(59)}…"`);
-      expect(h.store.read("t1")!.intel.some((item) => item.id === first.id)).toBe(false);
-
       // 오류 — 1·5·15분 뒤 재시도, 자율 운영은 그대로. 사람의 「지금 다시 시도」는 곧바로 한 턴.
       fail = "rate limit exceeded";
-      h.store.addIntel("t1", { text: "c" });
+      h.store.setDescription("t1", "Retry trigger.");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       const near = (at: number | undefined, expected: number) => { expect(at).toBeGreaterThan(expected - 100); expect(at).toBeLessThanOrEqual(expected); };
       expect(supervisor.status("t1")).toMatchObject({ phase: "retrying", reason: "rate_limited" });
@@ -3743,19 +3703,19 @@ describe("commodore supervisor", () => {
       await supervisor.retry("t1");
       expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
       // 두 번째 연속 일시 오류는 같은 세션에 다시 보내지 않는다 — 사람의 「지금 다시 시도」가 새 세션으로 연다.
-      expect(tokens().at(-1)).toEqual(["intel:1", "retry", "rotated"]);
+      expect(tokens().at(-1)).toEqual(["description", "retry", "rotated"]);
       await expect(supervisor.retry("t1")).rejects.toThrow("commodore_not_retrying");
 
       // 압축 — 문맥이 길어져도 세션을 바꾸지 않는다. 세션은 창(폴백 Sonnet 1M)에 500k 상한의 압축 지점을 받아 같은 세션에서
       // 대화를 요약해 이어 가고, 그 사실이 기록에 남는다. 미터는 턴 합계가 아니라 마지막 호출의 대화 크기와 그 지점을 읽는다.
       expect(sessions.at(-1)!.options.compactAt).toBe(500_000);
       inputTokens = 510_000;
-      h.store.addIntel("t1", { text: "d" });
+      h.store.setDescription("t1", "Compact trigger 1.");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(supervisor.status("t1")).toMatchObject({ context: { window: 1_000_000, inputTokens: 510_000, compactAt: 500_000 } });
       compaction = { preTokens: 510_000, postTokens: 12_000 };
       inputTokens = 14_000;
-      h.store.addIntel("t1", { text: "e" });
+      h.store.setDescription("t1", "Compact trigger 2.");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(sessions).toHaveLength(2);
       expect(sessions.at(-1)!.disposed).toBe(false);
@@ -3764,7 +3724,7 @@ describe("commodore supervisor", () => {
 
       // 교대 — 요약이 실패해 넘친 세션은 같은 세션으로 다시 시도하지 않는다. 다음 시도가 새 세션 + 최근 행위 요약으로 연다.
       compactionFails = true;
-      h.store.addIntel("t1", { text: "f" });
+      h.store.setDescription("t1", "Rotate trigger.");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(supervisor.status("t1")).toMatchObject({ phase: "retrying" });
       expect(sessions).toHaveLength(2);
@@ -3774,7 +3734,7 @@ describe("commodore supervisor", () => {
       expect(sessions).toHaveLength(3);
       expect(sessions[1]!.disposed).toBe(true);
       expect(sessionEvents()).toEqual(["opened", "restarted", "replaced", "replaced"]);
-      expect(tokens().at(-1)).toEqual(["intel:1", "retry", "rotated"]);
+      expect(tokens().at(-1)).toEqual(["description", "retry", "rotated"]);
       expect(sessions.at(-1)!.sent[0]).toContain("This is a replacement session. Summary of your recent actions");
       expect(h.store.read("t1")!.run!.session).toBe(3);
 

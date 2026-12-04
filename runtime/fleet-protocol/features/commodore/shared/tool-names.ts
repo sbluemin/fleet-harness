@@ -1,5 +1,5 @@
 /**
- * 사령관 세션의 MCP 묶음. 기억·루틴·인텔과 보드·사령관 도구가 이 하나다.
+ * 사령관 세션의 MCP 묶음. 기억·루틴과 보드·사령관 도구가 이 하나다.
  * `console_` 이름이나 `console` 묶음으로는 싣지 않는다.
  */
 export const FLEET_COMMODORE_TOOL_GROUP = "fleet-commodore";
@@ -34,7 +34,6 @@ const COMMODORE_TOOL_RENAMES: Readonly<Record<string, string>> = {
   console_memory: "memory",
   console_conversation: "conversation",
   console_description: "description",
-  console_intel: "intel",
   console_ask: "ask",
   console_routines: "routines",
   console_taskforce: "taskforce",

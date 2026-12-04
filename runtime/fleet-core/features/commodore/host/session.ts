@@ -14,7 +14,7 @@ import type { AgentToolGroup } from "../../execution/shared/agent.js";
 import { aliasNote, commodoreSystemPrompt, memoryNote, messageNote, replacementNote, wakeNote, type CommodoreLanguage, type CommodoreVoice } from "./prompt.js";
 import type { CommodoreStore } from "./store.js";
 import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
-import { createCommodoreTools, type CommandExecute, type CommodoreTaskforceLedger } from "./tools.js";
+import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
 import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 사령관 세션 — Console 내부 상주 자식을 매번 새 대화로 연다. 제품 기록·기억만 다음 세션으로 이어진다. */
@@ -63,12 +63,10 @@ export interface CommodoreSessionOptions {
   /** `steer` 로 건넨 말의 행방 — 도는 턴이 집었다(started) 또는 모델에 닿지 못했다(cancelled). id 는 건넬 때 준 그대로다. */
   readonly onInput?: (event: { readonly id: string; readonly state: "started" | "cancelled" }) => void;
   readonly now?: () => number;
-  readonly execute?: CommandExecute;
   /** 속한 TaskForce 원장 — 판단 턴의 taskforce 말하기와 conversation 읽기에 닿는다. */
   readonly taskforce?: CommodoreTaskforceLedger;
-  /** 설명·정보 변경 제안. 없으면 그 제안 도구를 싣지 않는다. */
+  /** 설명 변경 제안. 없으면 그 제안 도구를 싣지 않는다. */
   readonly proposals?: import("./description-proposals.js").CommodoreDescriptionProposals;
-  readonly intelProposals?: import("./intel-proposals.js").CommodoreIntelProposals;
   /**
    * Console의 로컬 오류 로그(`errors.jsonl`) 포트 — 호스트(조립부)가 건넨다.
    * 턴 실패의 원문은 여기 남고 화면에는 안전한 1줄 요약만 간다. 없으면 기록하지 않는다.
@@ -311,7 +309,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
-    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.execute ? { execute: options.execute } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.intelProposals ? { intelProposals: options.intelProposals } : {}) });
+    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}) });
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
     // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
     const selected = options.plugins?.() ?? [];
@@ -498,12 +496,10 @@ function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<
     return { name, action, objectiveId: str("objectiveId"), title: str("title"), ...(summary ? { summary } : {}), counts: !!action };
   }
   switch (name) {
-    // 여덟 도구 — 바꾸는 일은 action 입력으로 고른다. 기록 요약은 옛 낱말 도구와 같은 자리를 잇는다.
+    // 일곱 도구 — 바꾸는 일은 action 입력으로 고른다. 기록 요약은 옛 낱말 도구와 같은 자리를 잇는다.
     case "conversation": return { name, summary: str("action") === "search" ? (str("query") ?? str("target")) : undefined, counts: false };
-    case "intel": { const action = str("action"); if (action === "read") return { name, summary: str("since") ? `since ${str("since")}` : undefined, counts: false }; if (action === "issues") return { name, summary: str("sourceId"), counts: false }; return { name, counts: false }; }
     case "routines": { const action = str("action"); return { name, summary: action === "add" || action === "update" || action === "remove" ? [str("name") ?? str("routineId"), str("reason")].filter(Boolean).join(" · ") || undefined : undefined, counts: false }; }
     case "routine_add": case "routine_update": case "routine_remove": return { name, summary: [str("name") ?? str("routineId"), str("reason")].filter(Boolean).join(" · "), counts: false };
-    case "issue_list": return { name, summary: str("sourceId"), counts: false };
     case "memory_search": return { name, summary: str("query") ?? str("target"), counts: false };
     // 내장 도구의 경로·명령은 절대 경로를 담을 수 있다 — 기록(브라우저에 보이는)에는 경로를 싣지 않는다.
     // Read는 도구명·성공 여부만, Bash는 모델이 쓴 한 줄 설명만, Glob·Grep은 패턴만, Skill은 스킬 이름만 남긴다.

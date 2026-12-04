@@ -41,8 +41,6 @@ function makeCommodoreView(commodoreId: string, alias: string, theaterId: string
     state: {
       alias,
       description: { text: "", rev: 0, updatedAt: 0 },
-      intel: [],
-      sources: [],
       asks: [],
     },
     enabled: true,

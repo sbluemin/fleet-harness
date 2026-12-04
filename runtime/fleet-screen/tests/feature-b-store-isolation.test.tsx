@@ -1335,7 +1335,6 @@ describe("feature-b (다) store multi-server isolation", () => {
       state: {
         alias,
         description: `${alias} description`,
-        intel: [],
         routines: [],
         asks: asks.map((ask) => ({
           id: ask.id,

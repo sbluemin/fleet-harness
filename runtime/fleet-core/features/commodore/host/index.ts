@@ -45,7 +45,6 @@ import { createCommodoreSupervisor } from "./supervisor.js";
 import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ApprovalCore } from "@fleet-console/approval";
 import { bindDescriptionProposals, type DescriptionProposalBinding } from "./description-proposals.js";
-import { bindIntelProposals, type IntelProposalBinding } from "./intel-proposals.js";
 
 export interface CommodoreFeatureDeps {
   readonly folderGrants?: Pick<FolderGrantStore, "consume">;
@@ -113,21 +112,20 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     ...(deps.processes ? { processes: deps.processes } : {}),
   });
   const store = createCommodoreStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
-  // 승인 채널은 조립이 이미 열었다. 여기서는 타입만 등록한다.
+  // 승인 채널은 조립이 이미 열었다. 여기서는 타입만 등록하고, 퇴역한 정보 제안 대기분은 조용히 정리한다.
   let proposals: DescriptionProposalBinding | null = null;
-  let intelProposals: IntelProposalBinding | null = null;
-  let noteProposal = (_commodoreId: string, _kind: "description-proposal" | "intel-proposal", _outcome: string) => {};
+  let noteProposal = (_commodoreId: string, _kind: "description-proposal", _outcome: string) => {};
   if (deps.approvals) {
     const known = (id: string) => entities.dirOf(id) !== null;
+    deps.approvals.silence(() => {
+      for (const request of deps.approvals!.snapshot().requests) {
+        if (request.type === "commodore.intel") deps.approvals!.withdraw(request.id);
+      }
+    });
     proposals = bindDescriptionProposals({
       core: deps.approvals, store, known,
       onSettled: (proposerId, status, reason) => noteProposal(proposerId, "description-proposal", reason ?? status),
       onReplaced: (proposerId) => noteProposal(proposerId, "description-proposal", "replaced"),
-    });
-    intelProposals = bindIntelProposals({
-      core: deps.approvals, store, known,
-      onSettled: (proposerId, status, reason) => noteProposal(proposerId, "intel-proposal", reason ?? status),
-      onReplaced: (proposerId) => noteProposal(proposerId, "intel-proposal", "replaced"),
     });
   }
   /**
@@ -192,7 +190,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     taskforce: taskforce.store,
     onTaskforceEvent: (event) => emit(event),
     ...(proposals ? { proposals: (commodoreId: string) => proposals!.forCommodore(commodoreId) } : {}),
-    ...(intelProposals ? { intelProposals: (commodoreId: string) => intelProposals!.forCommodore(commodoreId) } : {}),
   });
   noteProposal = (commodoreId, kind, status) => supervisor.noteProposal(commodoreId, kind, status);
   /**
@@ -442,7 +439,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     async dispose() {
       if (disposed) return;
       disposed = true;
-      try { await supervisor.dispose(); } finally { proposals?.dispose(); intelProposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
+      try { await supervisor.dispose(); } finally { proposals?.dispose(); await pluginAuth.dispose().catch(() => undefined); await agent.dispose(); releaseChannel(); releaseSidebarChannel(); }
     },
   };
 }

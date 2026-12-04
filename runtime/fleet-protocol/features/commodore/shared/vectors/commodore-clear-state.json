@@ -5,15 +5,6 @@
       "rev": 2,
       "updatedAt": 1791460869003
     },
-    "intel": [
-      {
-        "id": "intel-1",
-        "at": 1791460800000,
-        "source": "person",
-        "text": "Keep the intel."
-      }
-    ],
-    "sources": [],
     "model": "sonnet[1m]",
     "effort": "high",
     "commanderModel": "opus[1m]",

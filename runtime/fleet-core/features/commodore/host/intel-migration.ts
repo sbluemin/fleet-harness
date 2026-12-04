@@ -102,12 +102,10 @@ export function preservePendingLegacyIntel(
   };
 }
 
-/**
- * 현재 스키마 호환을 위해 `intel`을 빈 배열로 비운다.
- * 스키마에서 `intel`/`sources`가 제거된 뒤에는 키 삭제로 줄여도 이관 멱등성이 그대로 유지된다.
- */
+/** 이관이 끝나 검증된 사령관의 `state.json`에서 구형 `intel`·`sources` 원시 키를 제거한다. */
 function clearLegacyIntel(record: Record<string, unknown>): Record<string, unknown> {
-  return { ...record, intel: [] };
+  const { intel: _intel, sources: _sources, ...rest } = record;
+  return rest;
 }
 
 /** Console 슬롯 lock 아래, `migrateCommodoreData` 직후이자 `createCommodoreEntities` 전에 실행한다. */
