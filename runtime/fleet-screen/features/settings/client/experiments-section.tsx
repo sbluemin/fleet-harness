@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ExperimentalBadge, SettingsCard, SettingsRow, SettingsToggle } from "./preferences-context.js";
 import {
@@ -17,6 +17,8 @@ import { useViewMode } from "../../../core/client/src/integration/view-mode-stor
 import { useT } from "../../../core/client/src/i18n/index.js";
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import type { GlobalSettingsState } from "../../../core/client/src/integration/types.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
+import type { DesktopCompanionControls } from "../../../slots/index.js";
 
 export function ExperimentsSection({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
   // The phone reads the same experiments through group rows and sheets (S-48): no boxed effort
@@ -57,9 +59,36 @@ function useExperimentRowFlash(useToken: () => number, takeToken: () => number):
   return flash;
 }
 
+function DesktopCompanionRow({ companion }: { readonly companion: DesktopCompanionControls }) {
+  const t = useT();
+  const enabled = useSyncExternalStore(companion.enabled.subscribe, companion.enabled.get, companion.enabled.get);
+  return (
+    <div className="global-settings-row experiments-row">
+      <div className="global-settings-row-text">
+        <p className="global-settings-resp-title">
+          {t("settings.desktopCompanion.title")}
+          <SettingsHelp title={t("settings.desktopCompanion.title")}>
+            <p>{t("settings.desktopCompanion.help")}</p>
+          </SettingsHelp>
+        </p>
+      </div>
+      <div className="experiments-row-controls">
+        <SettingsToggle
+          checked={enabled}
+          busy={false}
+          disabled={false}
+          ariaLabel={t("settings.desktopCompanion.title")}
+          onChange={(next) => companion.setEnabled(next)}
+        />
+      </div>
+    </div>
+  );
+}
+
 function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsState; readonly saving: boolean }) {
   const t = useT();
   const experiments = state.experiments;
+  const companion = useOptionalScreenSlots()?.shell.companion ?? null;
   const save = (next: ConsoleExperimentSettings) => void setGlobalSettingsField("experiments", next);
   const taskforceTarget = useExperimentRowFlash(useTaskforceRowHighlight, takeTaskforceRowHighlight);
   const theWorldTarget = useExperimentRowFlash(useTheWorldRowHighlight, takeTheWorldRowHighlight);
@@ -124,6 +153,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
           />
         </div>
       </div>
+      {companion ? <DesktopCompanionRow companion={companion} /> : null}
     </section>
     </>
   );

@@ -210,6 +210,13 @@ export interface ShellSlot {
   readonly back: BackNavigation | null;
   /** Start, restart and stop of a Console this runtime manages. Null elsewhere. */
   readonly managed: ManagedConsoleControls | null;
+  /** Optional Desktop Companion overlay toggle (Desktop-only, experimental, off by default). Null/undefined outside Desktop. */
+  readonly companion?: DesktopCompanionControls | null;
+}
+
+export interface DesktopCompanionControls {
+  readonly enabled: SlotValue<boolean>;
+  setEnabled(enabled: boolean): void;
 }
 
 export interface WindowControls {

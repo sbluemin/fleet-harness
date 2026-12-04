@@ -1,0 +1,811 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  BRIDGE_BOOTSTRAP_CHANNEL,
+  BRIDGE_CALL_CHANNEL,
+  CHROME_BRIDGE_ACTIONS,
+  COMPANION_BRIDGE_ACTIONS,
+  DESKTOP_BRIDGE_ACTIONS_BY_NAME,
+  DESKTOP_BRIDGE_EVENTS,
+  type CompanionChatBootstrapData,
+  type CompanionOverlayBootstrapData,
+  type CompanionWorkArea,
+} from "../bridge/index.js";
+import { createScreenPreloadApi, type PreloadIpcClient } from "../preload/api.js";
+import {
+  DESKTOP_APP_ORIGIN,
+  DESKTOP_COMPANION_CHAT_URL,
+  DESKTOP_COMPANION_OVERLAY_URL,
+  DESKTOP_SCREEN_ENTRY_URL,
+} from "../src/app-scheme.js";
+import {
+  computeCompanionChatBounds,
+  createCompanionController,
+  type CompanionBounds,
+  type CompanionChatWindowLike,
+  type CompanionDisplaySource,
+  type CompanionOverlayWindowLike,
+  type CompanionWebContentsLike,
+} from "../src/companion-controller.js";
+import type { CompanionPrefs, CompanionStateStore } from "../src/desktop-state.js";
+import { createOwnScreenController, type OwnScreenChromePorts } from "../src/own-screen-controller.js";
+import { createDeviceStorage } from "../src/device-storage.js";
+import {
+  createScreenBridge,
+  type BridgeIpcMainEvent,
+  type BridgeIpcMainInvokeEvent,
+  type BridgeIpcMainLike,
+  type BridgeSenderFrame,
+  type ScreenBridge,
+} from "../src/screen-bridge.js";
+import { createShellUpdater } from "../src/shell-update.js";
+import { createConsoleRelaunchController } from "../src/update-controller.js";
+import { createDesktopLifecycle } from "../src/app-lifecycle.js";
+import { applyOwnScreenWindowPolicy } from "../src/window-policy.js";
+import type { WebContents } from "electron";
+
+interface FakeWebContents extends CompanionWebContentsLike {
+  readonly sent: Array<{ readonly channel: string; readonly envelope: { readonly topic: string; readonly payload: unknown } }>;
+  emit(event: string, ...args: unknown[]): void;
+  destroy(): void;
+}
+
+function createFakeWebContents(url: string): FakeWebContents {
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  const sent: Array<{ readonly channel: string; readonly envelope: { readonly topic: string; readonly payload: unknown } }> = [];
+  let destroyed = false;
+  const mainFrame: BridgeSenderFrame = {
+    url,
+    origin: DESKTOP_APP_ORIGIN,
+    send(channel, ...args) {
+      sent.push({ channel, envelope: args[0] as { readonly topic: string; readonly payload: unknown } });
+    },
+  };
+  return {
+    sent,
+    get mainFrame() {
+      return destroyed ? null : mainFrame;
+    },
+    isDestroyed: () => destroyed,
+    on(event: string, listener: (...args: unknown[]) => void) {
+      let bucket = listeners.get(event);
+      if (!bucket) {
+        bucket = new Set();
+        listeners.set(event, bucket);
+      }
+      bucket.add(listener);
+    },
+    removeListener(event: string, listener: (...args: unknown[]) => void) {
+      listeners.get(event)?.delete(listener);
+    },
+    emit(event: string, ...args: unknown[]) {
+      for (const listener of [...(listeners.get(event) ?? [])]) {
+        listener(...args);
+      }
+    },
+    destroy() {
+      destroyed = true;
+    },
+  };
+}
+
+function createFakeOverlayWindow(initialWorkArea: CompanionWorkArea) {
+  const webContents = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL);
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  let destroyed = false;
+  let visible = false;
+  let bounds: CompanionBounds = {
+    x: initialWorkArea.x,
+    y: initialWorkArea.y,
+    width: initialWorkArea.width,
+    height: initialWorkArea.height,
+  };
+  const ignoreCalls: Array<{ readonly ignore: boolean; readonly forward?: boolean }> = [];
+  const alwaysOnTopCalls: Array<{ readonly flag: boolean; readonly level?: string }> = [];
+  const workspacesCalls: Array<{ readonly visible: boolean; readonly options?: unknown }> = [];
+  const loadedUrls: string[] = [];
+
+  const emit = (event: string, ...args: unknown[]): void => {
+    for (const listener of [...(listeners.get(event) ?? [])]) {
+      listener(...args);
+    }
+  };
+
+  const win: CompanionOverlayWindowLike = {
+    webContents,
+    isDestroyed: () => destroyed,
+    isVisible: () => visible && !destroyed,
+    setBounds: (next) => { bounds = { ...next }; },
+    setIgnoreMouseEvents: (ignore, options) => {
+      ignoreCalls.push({ ignore, ...(options?.forward !== undefined ? { forward: options.forward } : {}) });
+    },
+    setAlwaysOnTop: (flag, level) => {
+      alwaysOnTopCalls.push({ flag, ...(level ? { level } : {}) });
+    },
+    setVisibleOnAllWorkspaces: (flag, options) => {
+      workspacesCalls.push({ visible: flag, options });
+    },
+    showInactive: () => { visible = true; },
+    hide: () => { visible = false; },
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      visible = false;
+      webContents.destroy();
+      emit("closed");
+    },
+    loadURL: async (url) => { loadedUrls.push(url); },
+    on(event, listener) {
+      let bucket = listeners.get(event);
+      if (!bucket) {
+        bucket = new Set();
+        listeners.set(event, bucket);
+      }
+      bucket.add(listener);
+    },
+    once(event, listener) {
+      const wrapped = (...args: unknown[]) => {
+        listeners.get(event)?.delete(wrapped);
+        listener(...args);
+      };
+      this.on(event, wrapped);
+    },
+  };
+
+  return {
+    win,
+    webContents,
+    ignoreCalls,
+    alwaysOnTopCalls,
+    workspacesCalls,
+    loadedUrls,
+    getBounds: () => bounds,
+    emit,
+  };
+}
+
+function createFakeChatWindow(initialBounds: CompanionBounds) {
+  const webContents = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  let destroyed = false;
+  let visible = false;
+  let bounds: CompanionBounds = { ...initialBounds };
+  const loadedUrls: string[] = [];
+  const showCalls = vi.fn(() => { visible = true; });
+  const focusCalls = vi.fn();
+  const blurCalls = vi.fn();
+  const hideCalls = vi.fn(() => { visible = false; });
+
+  const emit = (event: string, ...args: unknown[]): void => {
+    for (const listener of [...(listeners.get(event) ?? [])]) {
+      listener(...args);
+    }
+  };
+
+  const win: CompanionChatWindowLike = {
+    webContents,
+    isDestroyed: () => destroyed,
+    isVisible: () => visible && !destroyed,
+    getBounds: () => ({ ...bounds }),
+    setBounds: (next) => { bounds = { ...next }; },
+    setAlwaysOnTop: vi.fn(),
+    setVisibleOnAllWorkspaces: vi.fn(),
+    show: showCalls,
+    focus: focusCalls,
+    blur: blurCalls,
+    hide: hideCalls,
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      visible = false;
+      webContents.destroy();
+      emit("closed");
+    },
+    loadURL: async (url) => { loadedUrls.push(url); },
+    on(event, listener) {
+      let bucket = listeners.get(event);
+      if (!bucket) {
+        bucket = new Set();
+        listeners.set(event, bucket);
+      }
+      bucket.add(listener);
+    },
+    once(event, listener) {
+      const wrapped = (...args: unknown[]) => {
+        listeners.get(event)?.delete(wrapped);
+        listener(...args);
+      };
+      this.on(event, wrapped);
+    },
+  };
+
+  return {
+    win,
+    webContents,
+    loadedUrls,
+    showCalls,
+    focusCalls,
+    blurCalls,
+    hideCalls,
+    getBounds: () => bounds,
+    emit,
+  };
+}
+
+function createFakeIpcMain() {
+  let bootstrapListener: ((event: BridgeIpcMainEvent) => void) | null = null;
+  let callListener: ((event: BridgeIpcMainInvokeEvent, action: unknown, args: unknown) => Promise<unknown>) | null = null;
+  const ipcMain: BridgeIpcMainLike = {
+    on(channel, listener) {
+      if (channel === BRIDGE_BOOTSTRAP_CHANNEL) bootstrapListener = listener;
+    },
+    removeListener(channel) {
+      if (channel === BRIDGE_BOOTSTRAP_CHANNEL) bootstrapListener = null;
+    },
+    handle(channel, listener) {
+      if (channel === BRIDGE_CALL_CHANNEL) callListener = listener;
+    },
+    removeHandler(channel) {
+      if (channel === BRIDGE_CALL_CHANNEL) callListener = null;
+    },
+  };
+  return {
+    ipcMain,
+    sendSyncBootstrap(sender: FakeWebContents) {
+      const event: BridgeIpcMainEvent = { sender, senderFrame: sender.mainFrame, returnValue: undefined };
+      bootstrapListener?.(event);
+      return event.returnValue;
+    },
+    async invokeCall(sender: FakeWebContents, action: string, args: unknown) {
+      if (!callListener) throw new Error("no_call_listener");
+      return callListener({ sender, senderFrame: sender.mainFrame }, action, args);
+    },
+  };
+}
+
+function createInMemoryCompanionStore(initial: CompanionPrefs = { enabled: false }): CompanionStateStore {
+  let current: CompanionPrefs = { ...initial };
+  return {
+    load: () => ({ ...current }),
+    save: (next) => { current = { enabled: next.enabled === true }; },
+  };
+}
+
+function createFakeDisplays(initial: CompanionWorkArea) {
+  let area = { ...initial };
+  const listeners = new Set<() => void>();
+  const source: CompanionDisplaySource = {
+    getPrimaryWorkArea: () => ({ ...area }),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+  return {
+    source,
+    setWorkArea(next: CompanionWorkArea) {
+      area = { ...next };
+      for (const listener of [...listeners]) listener();
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
+describe("companion controller: default off, overlay visibility, click-through, chat focus, and quit/update", () => {
+  const workArea: CompanionWorkArea = { x: 0, y: 25, width: 1440, height: 875, scaleFactor: 2 };
+
+  it("stays completely inert while default off and creates zero windows", () => {
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const displays = createFakeDisplays(workArea);
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore(),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: displays.source,
+      createOverlayWindow: (area) => {
+        const fake = createFakeOverlayWindow(area);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        chats.push(fake);
+        return fake.win;
+      },
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+
+    controller.reconcile();
+    expect(controller.isEnabled()).toBe(false);
+    expect(controller.getState().overlayVisible).toBe(false);
+    expect(overlays).toHaveLength(0);
+    expect(chats).toHaveLength(0);
+    expect(displays.listenerCount()).toBe(0);
+
+    // Selecting while disabled is a no-op and spawns no chat window.
+    controller.selectCommodore({
+      commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32",
+      anchor: { x: 400, y: 300 },
+    });
+    expect(chats).toHaveLength(0);
+    controller.dispose();
+  });
+
+  it("keeps overlay visible independently of main window visibility, defaults to click-through, and handles passthrough resets", () => {
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const displays = createFakeDisplays(workArea);
+    const showMainWindow = vi.fn();
+    let bridge: ScreenBridge | null = null;
+
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore(),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      initialMainWindowVisible: true,
+      displays: displays.source,
+      createOverlayWindow: (area) => {
+        const fake = createFakeOverlayWindow(area);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        chats.push(fake);
+        return fake.win;
+      },
+      showMainWindow,
+      getBridge: () => bridge,
+    });
+
+    // Enable while main window is STILL open: overlay must appear immediately with bootstrap.overlayVisible === true.
+    const enabledState = controller.setEnabled(true);
+    expect(enabledState.enabled).toBe(true);
+    expect(enabledState.overlayVisible).toBe(true);
+    expect(enabledState.mainWindowVisible).toBe(true);
+    expect(overlays).toHaveLength(1);
+
+    const overlay = overlays[0]!;
+    expect(overlay.loadedUrls).toEqual([DESKTOP_COMPANION_OVERLAY_URL]);
+    expect(overlay.workspacesCalls).toEqual([{ visible: true, options: { visibleOnFullScreen: true, skipTransformProcessType: true } }]);
+    expect(overlay.ignoreCalls).toEqual([{ ignore: true, forward: true }]);
+
+    // Initial bootstrap read BEFORE did-finish-load already reports overlayVisible: true (no race).
+    const overlayBootstrap = controller.getOverlayBootstrapData();
+    expect(overlayBootstrap.overlayVisible).toBe(true);
+    expect(overlayBootstrap.enabled).toBe(true);
+    expect(overlayBootstrap.homeConnectionId).toBe("home");
+
+    // Hovering a 3D character turns passthrough off; duplicate calls are deduped; leaving restores forward click-through.
+    controller.setPointerPassthrough(false);
+    controller.setPointerPassthrough(false);
+    controller.setPointerPassthrough(true);
+    expect(overlay.ignoreCalls).toEqual([
+      { ignore: true, forward: true },
+      { ignore: false },
+      { ignore: true, forward: true },
+    ]);
+
+    // Closing/hiding the main window keeps overlay visible and openMainWindow restores main window.
+    controller.setMainWindowVisible(false);
+    expect(controller.getState().overlayVisible).toBe(true);
+    expect(controller.getState().mainWindowVisible).toBe(false);
+    controller.openMainWindow({ commodoreId: "f2878677-5f2f-4c08-859f-06731367fe32" });
+    expect(showMainWindow).toHaveBeenCalledWith("f2878677-5f2f-4c08-859f-06731367fe32");
+
+    // Display workArea change resizes overlay immediately.
+    displays.setWorkArea({ x: 0, y: 0, width: 1920, height: 1040, scaleFactor: 1 });
+    expect(overlay.getBounds()).toEqual({ x: 0, y: 0, width: 1920, height: 1040 });
+
+    // Turning off destroys overlay and resets passthrough safely.
+    controller.setEnabled(false);
+    expect(overlay.win.isDestroyed()).toBe(true);
+    expect(displays.listenerCount()).toBe(0);
+  });
+
+  it("eliminates first-select and in-flight re-select bootstrap/event races and releases focus on closeChat", () => {
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const displays = createFakeDisplays(workArea);
+    const ipc = createFakeIpcMain();
+    let bridge: ScreenBridge | null = null;
+
+    const controller = createCompanionController({
+      platform: "win32",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "en",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: displays.source,
+      createOverlayWindow: (area) => {
+        const fake = createFakeOverlayWindow(area);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        chats.push(fake);
+        return fake.win;
+      },
+      showMainWindow: vi.fn(),
+      getBridge: () => bridge,
+    });
+
+    const stubChrome: OwnScreenChromePorts = {
+      byActionName: Object.fromEntries(
+        Object.values(CHROME_BRIDGE_ACTIONS).map((spec) => [spec.name, () => ({ ok: true })]),
+      ) as unknown as OwnScreenChromePorts["byActionName"],
+    };
+
+    const ownScreen = createOwnScreenController({
+      platform: "win32",
+      appVersion: "1.0.0",
+      initialLocale: "en",
+      deviceStorage: createDeviceStorage("/nonexistent/device-storage.json"),
+      desktopState: { locale: { load: () => "en", save: () => undefined } },
+      openExternal: async () => undefined,
+      getWindow: () => null,
+      companion: controller,
+      chrome: stubChrome,
+    });
+
+    bridge = createScreenBridge({
+      ipcMain: ipc.ipcMain,
+      getBootstrap: (role, caller) => {
+        if (role === "detached") return ownScreen.getDetachedBootstrapData(caller);
+        if (role === "companion-overlay") return ownScreen.getCompanionOverlayBootstrapData();
+        if (role === "companion-chat") return ownScreen.getCompanionChatBootstrapData();
+        return ownScreen.getBootstrapData();
+      },
+      handlers: ownScreen.handlers,
+    });
+
+    controller.reconcile();
+    const overlay = overlays[0]!;
+
+    // First selection: authoritative state is set BEFORE chat document finishes loading.
+    controller.selectCommodore({
+      commodoreId: "comm-alpha-1",
+      anchor: { x: 1380, y: 780 },
+      displayLabel: "Alpha",
+    });
+    expect(chats).toHaveLength(1);
+    const chat = chats[0]!;
+    expect(chat.showCalls).toHaveBeenCalledTimes(1);
+    expect(chat.focusCalls).toHaveBeenCalledTimes(1);
+
+    // Bounds must stay clamped inside workArea (anchor near right-bottom flips left and clamps y).
+    const chatBounds = chat.getBounds();
+    expect(chatBounds.x).toBeGreaterThanOrEqual(workArea.x);
+    expect(chatBounds.x + chatBounds.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+    expect(chatBounds.y).toBeGreaterThanOrEqual(workArea.y);
+    expect(chatBounds.y + chatBounds.height).toBeLessThanOrEqual(workArea.y + workArea.height);
+
+    // Preload synchronous bootstrap sees the first-selected commodore immediately.
+    const initialBootstrap = ipc.sendSyncBootstrap(chat.webContents) as CompanionChatBootstrapData;
+    expect(initialBootstrap.document).toBe("companion-chat");
+    expect(initialBootstrap.open).toBe(true);
+    expect(initialBootstrap.commodoreId).toBe("comm-alpha-1");
+    expect(initialBootstrap.displayLabel).toBe("Alpha");
+    expect(initialBootstrap.homeConnectionId).toBe("home");
+
+    // In-flight re-selection BEFORE did-finish-load updates authoritative state and re-emits on did-finish-load.
+    controller.selectCommodore({
+      commodoreId: "comm-beta-2",
+      anchor: { x: 200, y: 200 },
+      displayLabel: "Beta",
+    });
+    expect(chats).toHaveLength(1);
+    chat.webContents.sent.length = 0;
+    chat.webContents.emit("did-finish-load");
+
+    const targetPush = chat.webContents.sent.find((m) => m.envelope.topic === "companion.chatTargetChanged");
+    expect(targetPush?.envelope.payload).toEqual({
+      open: true,
+      commodoreId: "comm-beta-2",
+      connectionId: "home",
+      anchor: { x: 200, y: 200 },
+      displayLabel: "Beta",
+    });
+
+    // Closing chat blurs + hides chat window (returning input to underlying app) and resets overlay passthrough.
+    controller.setPointerPassthrough(false);
+    controller.closeChat();
+    expect(chat.blurCalls).toHaveBeenCalledTimes(1);
+    expect(chat.hideCalls).toHaveBeenCalledTimes(1);
+    expect(overlay.ignoreCalls.at(-1)).toEqual({ ignore: true, forward: true });
+    expect(controller.getState().chatOpen).toBe(false);
+    expect(controller.getState().selectedCommodoreId).toBeNull();
+
+    // Closing via OS window close while not quitting hides cleanly without destroying.
+    controller.selectCommodore({ commodoreId: "comm-alpha-1", anchor: { x: 300, y: 300 } });
+    const closeEvent = { preventDefault: vi.fn() };
+    chat.emit("close", closeEvent);
+    expect(closeEvent.preventDefault).toHaveBeenCalledOnce();
+    expect(chat.win.isDestroyed()).toBe(false);
+    expect(controller.getState().chatOpen).toBe(false);
+
+    bridge.dispose();
+    controller.dispose();
+  });
+
+  it("never blocks explicit quit, shell updater quitAndInstall, or console relaunch with close guards", async () => {
+    const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+    const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+    const displays = createFakeDisplays(workArea);
+
+    const controller = createCompanionController({
+      platform: "darwin",
+      store: createInMemoryCompanionStore({ enabled: true }),
+      initialLocale: "ko",
+      initialTheme: "dark",
+      initialHomeConnectionId: "home",
+      displays: displays.source,
+      createOverlayWindow: (area) => {
+        const fake = createFakeOverlayWindow(area);
+        overlays.push(fake);
+        return fake.win;
+      },
+      createChatWindow: (bounds) => {
+        const fake = createFakeChatWindow(bounds);
+        chats.push(fake);
+        return fake.win;
+      },
+      showMainWindow: vi.fn(),
+      getBridge: () => null,
+    });
+
+    const appListeners = new Map<string, (...args: unknown[]) => void>();
+    const app = {
+      on: vi.fn((event: string, listener: (...args: unknown[]) => void) => appListeners.set(event, listener)),
+      quit: vi.fn(),
+    };
+    const mainCloseListeners: Array<(event: { preventDefault(): void }) => void> = [];
+    const mainWindow = {
+      base: { on: vi.fn((event: string, listener: (e: { preventDefault(): void }) => void) => { if (event === "close") mainCloseListeners.push(listener); }) },
+      isDestroyed: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      hide: vi.fn(),
+    };
+    const lifecycle = createDesktopLifecycle(
+      app as never,
+      async () => mainWindow as never,
+      async () => undefined,
+      {
+        shouldKeepAliveOnWindowAllClosed: () => controller.isEnabled(),
+        onBeforeQuit: () => controller.prepareForQuit(),
+        onQuitPreparationFailed: () => controller.recoverFromFailedQuit(),
+      },
+    );
+    await lifecycle.start();
+    controller.reconcile();
+    controller.selectCommodore({ commodoreId: "comm-1", anchor: { x: 100, y: 100 } });
+    expect(overlays[0]!.win.isDestroyed()).toBe(false);
+    expect(chats[0]!.win.isDestroyed()).toBe(false);
+
+    // Shell updater restart path (`prepareToQuit` -> `quitAndInstall`) destroys companion windows and drops main close guard.
+    const updaterListeners = new Map<string, (...args: unknown[]) => void>();
+    const fakeAutoUpdater = {
+      autoDownload: true,
+      autoInstallOnAppQuit: true,
+      logger: {},
+      on: vi.fn((event: string, listener: (...args: unknown[]) => void) => updaterListeners.set(event, listener)),
+      checkForUpdates: vi.fn(async () => ({ updateInfo: { version: "2.0.0" } })),
+      downloadUpdate: vi.fn(async () => undefined),
+      quitAndInstall: vi.fn(),
+    };
+    const shellUpdater = createShellUpdater({
+      updater: fakeAutoUpdater as never,
+      currentVersion: () => "1.0.0",
+      publish: vi.fn(),
+      log: vi.fn(),
+      prepareToQuit: () => lifecycle.prepareToQuit(),
+    });
+    await shellUpdater.check();
+    updaterListeners.get("update-downloaded")?.({ version: "2.0.0" });
+    await shellUpdater.restart();
+
+    expect(overlays[0]!.win.isDestroyed()).toBe(true);
+    expect(chats[0]!.win.isDestroyed()).toBe(true);
+    expect(fakeAutoUpdater.quitAndInstall).toHaveBeenCalledOnce();
+    const mainCloseEvent = { preventDefault: vi.fn() };
+    for (const listener of mainCloseListeners) listener(mainCloseEvent);
+    expect(mainCloseEvent.preventDefault).not.toHaveBeenCalled();
+
+    // Console relaunch controller path also invokes prepareToQuit -> relaunch -> quit without stalling.
+    const relaunch = vi.fn();
+    const quit = vi.fn();
+    const prepareToQuit = vi.fn(async () => undefined);
+    const consoleRelaunch = createConsoleRelaunchController({
+      currentVersion: () => "1.0.0",
+      prepareToQuit,
+      relaunch,
+      quit,
+    });
+    await consoleRelaunch.applyRequested("1.0.1");
+    expect(prepareToQuit).toHaveBeenCalledOnce();
+    expect(relaunch).toHaveBeenCalledOnce();
+    expect(quit).toHaveBeenCalledOnce();
+  });
+
+  it("clamps chat bounds strictly inside small work areas", () => {
+    const small: CompanionWorkArea = { x: 100, y: 50, width: 420, height: 420, scaleFactor: 1 };
+    const bounds = computeCompanionChatBounds(small, { x: 410, y: 410 });
+    expect(bounds.x).toBeGreaterThanOrEqual(small.x);
+    expect(bounds.y).toBeGreaterThanOrEqual(small.y);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(small.x + small.width);
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(small.y + small.height);
+  });
+});
+
+describe("companion least-privilege preload, cross-role bridge rejection, and session permission isolation", () => {
+  it("exposes strictly narrowed preload surfaces per companion role and rejects cross-role IPC calls", async () => {
+    const overlayBootstrap: CompanionOverlayBootstrapData = {
+      schemaVersion: 1,
+      document: "companion-overlay",
+      platform: "darwin",
+      locale: "ko",
+      theme: "dark",
+      enabled: true,
+      overlayVisible: true,
+      mainWindowVisible: false,
+      homeConnectionId: "home",
+      workArea: { x: 0, y: 25, width: 1440, height: 875, scaleFactor: 2 },
+      chatOpen: false,
+      selectedCommodoreId: null,
+    };
+    const chatBootstrap: CompanionChatBootstrapData = {
+      schemaVersion: 1,
+      document: "companion-chat",
+      platform: "darwin",
+      locale: "ko",
+      theme: "dark",
+      enabled: true,
+      mainWindowVisible: false,
+      homeConnectionId: "home",
+      open: true,
+      commodoreId: "comm-1",
+      anchor: { x: 200, y: 300 },
+      displayLabel: "Bori",
+    };
+
+    const makeIpc = (bootstrap: unknown): PreloadIpcClient => ({
+      sendSync: () => bootstrap,
+      invoke: vi.fn(async () => ({ ok: true })),
+      on: vi.fn(),
+    });
+
+    const overlayApi = createScreenPreloadApi(makeIpc(overlayBootstrap)) as unknown as Record<string, Record<string, unknown>>;
+    expect(Object.keys(overlayApi).sort()).toEqual(["bootstrap", "companion", "on"]);
+    expect(Object.keys(overlayApi.companion!).sort()).toEqual([
+      "closeChat",
+      "getState",
+      "openMainWindow",
+      "selectCommodore",
+      "setPointerPassthrough",
+    ]);
+    expect("setEnabled" in overlayApi.companion!).toBe(false);
+    expect(Object.keys(overlayApi.on!).sort()).toEqual([
+      "companionChatTargetChanged",
+      "companionDisplayChanged",
+      "companionLocaleChanged",
+      "companionStateChanged",
+      "companionThemeChanged",
+    ]);
+
+    const chatApi = createScreenPreloadApi(makeIpc(chatBootstrap)) as unknown as Record<string, Record<string, unknown>>;
+    expect(Object.keys(chatApi).sort()).toEqual(["bootstrap", "companion", "on"]);
+    expect(Object.keys(chatApi.companion!).sort()).toEqual([
+      "closeChat",
+      "getState",
+      "openMainWindow",
+    ]);
+    expect("setPointerPassthrough" in chatApi.companion!).toBe(false);
+    expect("selectCommodore" in chatApi.companion!).toBe(false);
+    expect("setEnabled" in chatApi.companion!).toBe(false);
+    expect(Object.keys(chatApi.on!).sort()).toEqual([
+      "companionChatTargetChanged",
+      "companionLocaleChanged",
+      "companionStateChanged",
+      "companionThemeChanged",
+    ]);
+
+    // Server-side screen-bridge enforces cross-role rejection even if renderer fabricates an IPC call.
+    const ipc = createFakeIpcMain();
+    const handlers: Record<string, () => unknown> = {};
+    for (const actionName of DESKTOP_BRIDGE_ACTIONS_BY_NAME.keys()) {
+      handlers[actionName] = () => ({ ok: true });
+    }
+    const bridge = createScreenBridge({
+      ipcMain: ipc.ipcMain,
+      getBootstrap: (role) => (role === "companion-overlay" ? overlayBootstrap : chatBootstrap),
+      handlers: handlers as never,
+    });
+
+    const mainDoc = createFakeWebContents(DESKTOP_SCREEN_ENTRY_URL);
+    const overlayDoc = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL);
+    const chatDoc = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
+    const detachedDoc = createFakeWebContents(`${DESKTOP_APP_ORIGIN}/browser-window.html`);
+    const wrongUrlOverlayDoc = createFakeWebContents(DESKTOP_COMPANION_CHAT_URL);
+
+    bridge.attach(mainDoc, { role: "main", windowId: "main" });
+    bridge.attach(overlayDoc, { role: "companion-overlay", windowId: "companion-overlay" });
+    bridge.attach(chatDoc, { role: "companion-chat", windowId: "companion-chat" });
+    bridge.attach(detachedDoc, { role: "detached", windowId: "detached-1", surface: { connectionId: "home", surfaceId: "s1" } });
+    bridge.attach(wrongUrlOverlayDoc, { role: "companion-overlay", windowId: "wrong-overlay" });
+
+    // Cross-role rejections:
+    await expect(ipc.invokeCall(mainDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: true }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.setEnabled.name, { enabled: false }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(overlayDoc, "shell.storageSet", { entries: [{ key: "k", value: "v" }] }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.selectCommodore.name, { commodoreId: "c1", anchor: { x: 1, y: 1 } }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chatDoc, "connections.add", { accessLink: "fleet://join?code=abc" }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(detachedDoc, COMPANION_BRIDGE_ACTIONS.getState.name, {}))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(wrongUrlOverlayDoc, COMPANION_BRIDGE_ACTIONS.getState.name, {}))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+
+    // Allowed role-scoped calls succeed:
+    await expect(ipc.invokeCall(overlayDoc, COMPANION_BRIDGE_ACTIONS.setPointerPassthrough.name, { passthrough: false }))
+      .resolves.toEqual({ ok: true });
+    await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.closeChat.name, {}))
+      .resolves.toEqual({ ok: true });
+
+    // Event audience isolation: displayChanged reaches ONLY companion-overlay; main topics never reach companion docs.
+    bridge.emit("companion.displayChanged", { workArea: overlayBootstrap.workArea });
+    expect(overlayDoc.sent.map((m) => m.envelope.topic)).toEqual(["companion.displayChanged"]);
+    expect(chatDoc.sent).toHaveLength(0);
+    expect(mainDoc.sent).toHaveLength(0);
+
+    bridge.emit("connections.changed", { all: [], homeId: "home" });
+    expect(mainDoc.sent.map((m) => m.envelope.topic)).toEqual(["connections.changed"]);
+    expect(overlayDoc.sent.map((m) => m.envelope.topic)).toEqual(["companion.displayChanged"]);
+    expect(chatDoc.sent).toHaveLength(0);
+
+    expect(DESKTOP_BRIDGE_EVENTS["companion.stateChanged"].audience).toEqual(["main", "companion-overlay", "companion-chat"]);
+    bridge.dispose();
+  });
+
+  it("applies companion navigation/window.open fence without clobbering the shared ownScreenSession permission handlers", () => {
+    const setPermissionCheckHandler = vi.fn();
+    const setPermissionRequestHandler = vi.fn();
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    let windowOpenHandler: ((details: { readonly url: string }) => { readonly action: string }) | null = null;
+    const contents = {
+      on: vi.fn((event: string, listener: (...args: unknown[]) => void) => listeners.set(event, listener)),
+      setWindowOpenHandler: vi.fn((handler: typeof windowOpenHandler) => { windowOpenHandler = handler; }),
+      session: { setPermissionCheckHandler, setPermissionRequestHandler },
+    };
+
+    applyOwnScreenWindowPolicy(contents as unknown as WebContents, {
+      role: "companion-overlay",
+      installSessionPermissionHandlers: false,
+    });
+
+    expect(setPermissionCheckHandler).not.toHaveBeenCalled();
+    expect(setPermissionRequestHandler).not.toHaveBeenCalled();
+    expect(windowOpenHandler?.({ url: "https://example.com" })).toEqual({ action: "deny" });
+
+    const navToChat = { preventDefault: vi.fn() };
+    listeners.get("will-navigate")?.(navToChat, DESKTOP_COMPANION_CHAT_URL);
+    expect(navToChat.preventDefault).toHaveBeenCalledOnce();
+
+    const navToOverlay = { preventDefault: vi.fn() };
+    listeners.get("will-navigate")?.(navToOverlay, DESKTOP_COMPANION_OVERLAY_URL);
+    expect(navToOverlay.preventDefault).not.toHaveBeenCalled();
+  });
+});

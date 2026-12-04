@@ -16,6 +16,12 @@ import {
   type ChromeSnapshot,
 } from "./chrome.js";
 import {
+  COMPANION_BRIDGE_ACTIONS,
+  COMPANION_BRIDGE_EVENTS,
+  type CompanionChatBootstrapData,
+  type CompanionOverlayBootstrapData,
+} from "./companion.js";
+import {
   CONNECTIONS_BRIDGE_ACTIONS,
   CONNECTIONS_BRIDGE_EVENTS,
   type BridgeConnectionRecord,
@@ -36,6 +42,7 @@ import {
   SHELL_BRIDGE_EVENTS,
   type BridgeActionCatalog,
   type BridgeActionSpec,
+  type BridgeDocumentRole,
   type BridgeInsets,
   type BridgeTitleBarCutouts,
   type BridgeWindowState,
@@ -47,6 +54,7 @@ import {
 } from "./updates.js";
 
 export * from "./chrome.js";
+export * from "./companion.js";
 export * from "./connections.js";
 export * from "./pages.js";
 export * from "./popups.js";
@@ -110,12 +118,21 @@ export interface DesktopBootstrapData {
     readonly enabled: boolean;
     readonly state: BridgeAppUpdateState;
   };
+  readonly companion: {
+    readonly enabled: boolean;
+  };
   readonly popupLayer: {
     readonly mode: "same-document" | "view-pool" | "child-window";
     readonly layerUrl?: string;
     readonly slots?: readonly PopupLayerSlotId[];
   };
 }
+
+export type AnyDesktopBootstrapData =
+  | DesktopBootstrapData
+  | DetachedWindowBootstrapData
+  | CompanionOverlayBootstrapData
+  | CompanionChatBootstrapData;
 
 /** 떼어낸 브라우저 창 문서(`fleet-desktop://app/browser-window.html`) 전용 최소 부트스트랩. */
 export interface DetachedWindowBootstrapData {
@@ -174,6 +191,7 @@ export const DESKTOP_BRIDGE_DOMAINS = {
   popups: POPUPS_BRIDGE_ACTIONS,
   chrome: CHROME_BRIDGE_ACTIONS,
   updates: UPDATES_BRIDGE_ACTIONS,
+  companion: COMPANION_BRIDGE_ACTIONS,
 } as const;
 
 export const DESKTOP_BRIDGE_EVENTS = {
@@ -182,6 +200,7 @@ export const DESKTOP_BRIDGE_EVENTS = {
   ...PAGES_BRIDGE_EVENTS,
   ...CHROME_BRIDGE_EVENTS,
   ...UPDATES_BRIDGE_EVENTS,
+  ...COMPANION_BRIDGE_EVENTS,
 } as const;
 
 export type DesktopBridgeDomains = typeof DESKTOP_BRIDGE_DOMAINS;
@@ -226,7 +245,7 @@ export type DesktopBridgeEventPayload<T extends DesktopBridgeEventTopic> =
 /** 메인 프로세스가 반드시 1:1로 구현해야 하는 동작 처리기 표. */
 export interface DesktopBridgeCallerContext {
   readonly sender: unknown;
-  readonly role: "main" | "detached";
+  readonly role: BridgeDocumentRole;
   readonly windowId: string;
   readonly surface: { readonly connectionId: string; readonly surfaceId: string } | null;
 }
@@ -241,22 +260,32 @@ export type DesktopBridgeHandlers = {
 type SpecArgs<S> = S extends BridgeActionSpec<string, infer A, unknown> ? A : never;
 type SpecResult<S> = S extends BridgeActionSpec<string, unknown, infer R> ? R : never;
 
-type DomainClientMethods<TCatalog extends BridgeActionCatalog> = {
-  readonly [M in keyof TCatalog]: Record<string, never> extends SpecArgs<TCatalog[M]>
-    ? (args?: SpecArgs<TCatalog[M]>) => Promise<SpecResult<TCatalog[M]>>
-    : (args: SpecArgs<TCatalog[M]>) => Promise<SpecResult<TCatalog[M]>>;
+type NonMainActionName = "companion.setPointerPassthrough";
+type NonMainEventTopic =
+  | "companion.displayChanged"
+  | "companion.chatTargetChanged"
+  | "companion.themeChanged"
+  | "companion.localeChanged";
+
+type MainDomainClientMethods<TCatalog extends BridgeActionCatalog> = {
+  readonly [M in keyof TCatalog as TCatalog[M]["name"] extends NonMainActionName ? never : M]:
+    Record<string, never> extends SpecArgs<TCatalog[M]>
+      ? (args?: SpecArgs<TCatalog[M]>) => Promise<SpecResult<TCatalog[M]>>
+      : (args: SpecArgs<TCatalog[M]>) => Promise<SpecResult<TCatalog[M]>>;
 };
 
+type MainDesktopBridgeEventTopic = Exclude<DesktopBridgeEventTopic, NonMainEventTopic>;
+
 type EventSubscriptionMap = {
-  readonly [T in DesktopBridgeEventTopic as DesktopBridgeEvents[T]["subscribeMethod"]]: (
+  readonly [T in MainDesktopBridgeEventTopic as DesktopBridgeEvents[T]["subscribeMethod"]]: (
     listener: (payload: DesktopBridgeEventPayload<T>) => void,
   ) => () => void;
 };
 
-/** preload가 `window.fleetDesktop`에 노출하는 고정 표면. */
+/** preload가 메인 화면 문서(`index.html`)의 `window.fleetDesktop`에 노출하는 고정 표면. */
 export type DesktopPreloadApi = {
   readonly bootstrap: DesktopBootstrapData;
   readonly on: EventSubscriptionMap;
 } & {
-  readonly [D in DesktopBridgeDomainName]: DomainClientMethods<DesktopBridgeDomains[D]>;
+  readonly [D in DesktopBridgeDomainName]: MainDomainClientMethods<DesktopBridgeDomains[D]>;
 };

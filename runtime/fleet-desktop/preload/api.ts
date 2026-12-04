@@ -10,6 +10,12 @@
 
 import { CHROME_BRIDGE_ACTIONS, CHROME_BRIDGE_TOPICS } from "../bridge/chrome.js";
 import {
+  COMPANION_BRIDGE_ACTIONS,
+  COMPANION_BRIDGE_EVENTS,
+  type CompanionChatBootstrapData,
+  type CompanionOverlayBootstrapData,
+} from "../bridge/companion.js";
+import {
   BRIDGE_BOOTSTRAP_CHANNEL,
   BRIDGE_CALL_CHANNEL,
   BRIDGE_EVENT_CHANNEL,
@@ -47,12 +53,43 @@ function isDetachedWindowBootstrap(value: unknown): value is DetachedWindowBoots
   );
 }
 
+function isCompanionOverlayBootstrap(value: unknown): value is CompanionOverlayBootstrapData {
+  return (
+    typeof value === "object"
+    && value !== null
+    && (value as { readonly document?: unknown }).document === "companion-overlay"
+  );
+}
+
+function isCompanionChatBootstrap(value: unknown): value is CompanionChatBootstrapData {
+  return (
+    typeof value === "object"
+    && value !== null
+    && (value as { readonly document?: unknown }).document === "companion-chat"
+  );
+}
+
 const DETACHED_WINDOW_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
   { topic: CHROME_BRIDGE_TOPICS.snapshot, method: "chromeSnapshot" },
   { topic: "shell.titleBarCutoutsChanged", method: "titleBarCutoutsChanged" },
   { topic: "detached.themeChanged", method: "themeChanged" },
   { topic: "detached.localeChanged", method: "localeChanged" },
   { topic: "detached.fontsScaleChanged", method: "fontsScaleChanged" },
+];
+
+const COMPANION_OVERLAY_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
+  { topic: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.displayChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.displayChanged"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].subscribeMethod },
+];
+
+const COMPANION_CHAT_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
+  { topic: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.stateChanged"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].subscribeMethod },
+  { topic: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].subscribeMethod },
 ];
 
 function createEventRouter(
@@ -133,22 +170,61 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
     return Object.freeze(detachedApi) as unknown as DesktopPreloadApi;
   }
 
-  // 도메인별 고정 동작 함수 묶음 조립. 등록된 동작 목록 외의 이름은 호출할 수 없다.
+  // 컴패니언 오버레이 문서(`companion-overlay.html`)에는 오버레이 허용 companion 동작·구독만 노출한다.
+  if (isCompanionOverlayBootstrap(bootstrap)) {
+    const companionObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
+    for (const [methodName, spec] of Object.entries(COMPANION_BRIDGE_ACTIONS)) {
+      if (!spec.allowedRoles?.includes("companion-overlay")) continue;
+      const fixedActionName = spec.name;
+      companionObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
+    }
+    const overlayApi = {
+      bootstrap,
+      companion: Object.freeze(companionObj),
+      on: createEventRouter(ipc, COMPANION_OVERLAY_TOPICS),
+    };
+    return Object.freeze(overlayApi) as unknown as DesktopPreloadApi;
+  }
+
+  // 컴패니언 대화 창 문서(`companion-chat.html`)에는 대화 창 허용 companion 동작·구독만 노출한다.
+  if (isCompanionChatBootstrap(bootstrap)) {
+    const companionObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
+    for (const [methodName, spec] of Object.entries(COMPANION_BRIDGE_ACTIONS)) {
+      if (!spec.allowedRoles?.includes("companion-chat")) continue;
+      const fixedActionName = spec.name;
+      companionObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
+    }
+    const chatApi = {
+      bootstrap,
+      companion: Object.freeze(companionObj),
+      on: createEventRouter(ipc, COMPANION_CHAT_TOPICS),
+    };
+    return Object.freeze(chatApi) as unknown as DesktopPreloadApi;
+  }
+
+  // 도메인별 고정 동작 함수 묶음 조립. 메인 문서에 허용된 등록 동작만 노출한다.
   const exposed: Record<string, unknown> = { bootstrap: bootstrap as DesktopBootstrapData };
   for (const [domainName, catalog] of Object.entries(DESKTOP_BRIDGE_DOMAINS)) {
     const domainObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
     for (const [methodName, spec] of Object.entries(catalog)) {
+      if (spec.allowedRoles && !spec.allowedRoles.includes("main")) continue;
       const fixedActionName = spec.name;
       domainObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
     }
     exposed[domainName] = Object.freeze(domainObj);
   }
 
-  // 고정 주제별 구독 함수 묶음 조립. 단일 내부 리스너가 알려진 주제로만 분배한다.
-  const eventMappings = (Object.keys(DESKTOP_BRIDGE_EVENTS) as DesktopBridgeEventTopic[]).map((topic) => ({
-    topic: DESKTOP_BRIDGE_EVENTS[topic].topic,
-    method: DESKTOP_BRIDGE_EVENTS[topic].subscribeMethod,
-  }));
+  // 고정 주제별 구독 함수 묶음 조립. 메인 문서에 허용된 주제만 분배한다.
+  const eventMappings = (Object.keys(DESKTOP_BRIDGE_EVENTS) as DesktopBridgeEventTopic[])
+    .filter((topic) => {
+      const audience = DESKTOP_BRIDGE_EVENTS[topic].audience;
+      if (audience === undefined || audience === "main" || audience === "both") return true;
+      return Array.isArray(audience) && audience.includes("main");
+    })
+    .map((topic) => ({
+      topic: DESKTOP_BRIDGE_EVENTS[topic].topic,
+      method: DESKTOP_BRIDGE_EVENTS[topic].subscribeMethod,
+    }));
   exposed.on = createEventRouter(ipc, eventMappings);
   return Object.freeze(exposed) as unknown as DesktopPreloadApi;
 }

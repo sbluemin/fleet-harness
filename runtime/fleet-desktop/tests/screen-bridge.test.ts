@@ -135,6 +135,7 @@ function makeStubBootstrap(): DesktopBootstrapData {
     pages: { viewport: null, presentations: [] },
     fonts: { scale: 1 },
     updates: { enabled: false, state: { phase: "idle" } },
+    companion: { enabled: false },
     popupLayer: { mode: "same-document" },
   };
 }
@@ -193,6 +194,26 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "updates.check": () => ({ ok: true }),
     "updates.download": () => ({ ok: true }),
     "updates.install": () => ({ ok: true }),
+    "companion.getState": () => ({
+      enabled: false,
+      overlayVisible: false,
+      mainWindowVisible: true,
+      homeConnectionId: null,
+      chatOpen: false,
+      selectedCommodoreId: null,
+    }),
+    "companion.setEnabled": ({ enabled }) => ({
+      enabled,
+      overlayVisible: enabled,
+      mainWindowVisible: true,
+      homeConnectionId: null,
+      chatOpen: false,
+      selectedCommodoreId: null,
+    }),
+    "companion.setPointerPassthrough": () => ({ ok: true }),
+    "companion.selectCommodore": () => ({ ok: true }),
+    "companion.closeChat": () => ({ ok: true }),
+    "companion.openMainWindow": () => ({ ok: true }),
   };
 }
 
@@ -464,7 +485,7 @@ describe("sandboxed preload API surface", () => {
     expect(Object.isFrozen(api)).toBe(true);
     expect(Object.isFrozen(api.bootstrap)).toBe(true);
     expect(Object.isFrozen(api.bootstrap.storage.entries)).toBe(true);
-    expect(Object.keys(api).sort()).toEqual(["bootstrap", "chrome", "connections", "on", "pages", "popups", "shell", "updates"]);
+    expect(Object.keys(api).sort()).toEqual(["bootstrap", "chrome", "companion", "connections", "on", "pages", "popups", "shell", "updates"]);
     expect("ipcRenderer" in api).toBe(false);
     expect("invoke" in api).toBe(false);
     expect("send" in api).toBe(false);
@@ -474,14 +495,16 @@ describe("sandboxed preload API surface", () => {
     expect("invoke" in api.popups).toBe(false);
     expect("invoke" in api.chrome).toBe(false);
     expect("invoke" in api.updates).toBe(false);
+    expect("invoke" in api.companion).toBe(false);
 
-    // Fixed methods match declared domain catalogs 1:1
+    // Fixed methods match declared domain catalogs 1:1 (main excludes overlay-only setPointerPassthrough)
     expect(Object.keys(api.shell).sort()).toEqual(Object.keys(SHELL_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.connections).sort()).toEqual(Object.keys(CONNECTIONS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.pages).sort()).toEqual(Object.keys(PAGES_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.popups).sort()).toEqual(Object.keys(POPUPS_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.chrome).sort()).toEqual(Object.keys(CHROME_BRIDGE_ACTIONS).sort());
     expect(Object.keys(api.updates).sort()).toEqual(Object.keys(UPDATES_BRIDGE_ACTIONS).sort());
+    expect(Object.keys(api.companion).sort()).toEqual(["closeChat", "getState", "openMainWindow", "selectCommodore", "setEnabled"]);
     await api.shell.setLocale({ locale: "ko" });
     expect(invokeSpy).toHaveBeenLastCalledWith(BRIDGE_CALL_CHANNEL, "shell.setLocale", { locale: "ko" });
 
@@ -784,8 +807,12 @@ describe("--own-screen boot sequence and home-server seam", () => {
     const mainPreloadActions = await collectPreloadActionNames(mainDoc);
     const detachedPreloadActions = await collectPreloadActionNames(detachedDoc);
 
-    // Every main preload action (including ALL 34 chrome.* actions) exists in DESKTOP_BRIDGE_ACTIONS_BY_NAME AND controller.handlers.
-    expect(mainPreloadActions).toEqual([...DESKTOP_BRIDGE_ACTIONS_BY_NAME.keys()].sort());
+    // Every main preload action (including ALL 34 chrome.* actions, excluding non-main-only companion actions) exists in DESKTOP_BRIDGE_ACTIONS_BY_NAME AND controller.handlers.
+    const expectedMainActions = [...DESKTOP_BRIDGE_ACTIONS_BY_NAME.values()]
+      .filter((spec) => !spec.allowedRoles || spec.allowedRoles.includes("main"))
+      .map((spec) => spec.name)
+      .sort();
+    expect(mainPreloadActions).toEqual(expectedMainActions);
     for (const actionName of mainPreloadActions) {
       expect(typeof (controller.handlers as unknown as Record<string, unknown>)[actionName]).toBe("function");
     }

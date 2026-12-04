@@ -117,8 +117,14 @@ export function createSecureShellWindow(
 }
 
 export interface OwnScreenWindowPolicyOptions {
-  /** 창 역할(`"main"` 주 화면 창 또는 `"detached"` 떼어낸 브라우저 창). 기본값 `"main"`. */
-  readonly role?: "main" | "detached";
+  /** 창 역할(`"main"` 주 화면 창, `"detached"` 떼어낸 브라우저 창, `"companion-overlay"`, `"companion-chat"`). 기본값 `"main"`. */
+  readonly role?: "main" | "detached" | "companion-overlay" | "companion-chat";
+  /**
+   * 세션 단위 권한 처리기(`setPermissionCheckHandler`/`setPermissionRequestHandler`)를 설치할지 여부.
+   * 기본값 `true`. 주 화면과 같은 `ownScreenSession`을 공유하는 컴패니언 창에서는 `false`로 두어
+   * 주 화면 세션의 권한 처리기를 덮어쓰지 않는다.
+   */
+  readonly installSessionPermissionHandlers?: boolean;
   /**
    * 팝업 층 구현안이 `window.open`을 쓰기로 확정되면 이 한 곳에서만 허용 대상을 연다.
    * null 또는 미지정이면 모든 `window.open`을 거절한다.
@@ -167,10 +173,18 @@ export function applyOwnScreenWindowPolicy(
     return allowed ?? { action: "deny" };
   });
 
+  if (options.installSessionPermissionHandlers === false) {
+    return;
+  }
+
   const permitsClipboardWrite = (permission: string, requestingUrl: string): boolean =>
-    permission === "clipboard-sanitized-write" && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
+    permission === "clipboard-sanitized-write"
+    && (documentKind === "main" || documentKind === "detached")
+    && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
   const permitsLocalFonts = (permission: string, requestingUrl: string): boolean =>
-    permission === "local-fonts" && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
+    permission === "local-fonts"
+    && (documentKind === "main" || documentKind === "detached")
+    && isAllowedDesktopDocumentUrl(requestingUrl, documentKind);
   const permitsDisplayCapture = (permission: string, requestingUrl: string): boolean =>
     permission === "display-capture"
     && documentKind === "main"

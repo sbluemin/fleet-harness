@@ -121,4 +121,60 @@ describe("desktop lifecycle", () => {
     expect(shell.stack.removeVeil).toHaveBeenCalledWith(failed.view);
     expect(failed.app.quit).not.toHaveBeenCalled();
   });
+
+  it("keeps non-macOS window-all-closed default quit when companion is off, keeps alive when enabled, and tears down on quit/update", async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const listeners = new Map<string, (...args: unknown[]) => void>();
+      const app = { on: vi.fn((event: string, listener: (...args: unknown[]) => void) => listeners.set(event, listener)), quit: vi.fn() };
+      const window = { base: { on: vi.fn() }, isDestroyed: () => false, show: vi.fn(), focus: vi.fn(), hide: vi.fn() };
+      let companionEnabled = false;
+      const onBeforeQuit = vi.fn();
+      const onQuitPreparationFailed = vi.fn();
+      let failNextStop = false;
+      const lifecycle = createDesktopLifecycle(
+        app as never,
+        async () => window as never,
+        async () => {
+          if (failNextStop) {
+            failNextStop = false;
+            throw new Error("stop_failed");
+          }
+        },
+        {
+          shouldKeepAliveOnWindowAllClosed: () => companionEnabled,
+          onBeforeQuit,
+          onQuitPreparationFailed,
+        },
+      );
+
+      await lifecycle.start();
+
+      // Default off: existing Windows window-all-closed quits immediately.
+      listeners.get("window-all-closed")?.();
+      expect(app.quit).toHaveBeenCalledTimes(1);
+
+      // Companion enabled: window-all-closed does not quit while not quitting.
+      companionEnabled = true;
+      listeners.get("window-all-closed")?.();
+      expect(app.quit).toHaveBeenCalledTimes(1);
+      expect(lifecycle.isQuitting()).toBe(false);
+
+      // Failed quit preparation invokes recovery callback and leaves quitting=false.
+      failNextStop = true;
+      await expect(lifecycle.prepareToQuit()).rejects.toThrow("stop_failed");
+      expect(onBeforeQuit).toHaveBeenCalledTimes(1);
+      expect(onQuitPreparationFailed).toHaveBeenCalledTimes(1);
+      expect(lifecycle.isQuitting()).toBe(false);
+
+      // Explicit quit / update restart tears down companion first and lets window-all-closed quit.
+      await lifecycle.quit();
+      expect(onBeforeQuit).toHaveBeenCalledTimes(2);
+      expect(lifecycle.isQuitting()).toBe(true);
+      expect(app.quit).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
+    }
+  });
 });

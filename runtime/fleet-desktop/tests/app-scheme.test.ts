@@ -14,6 +14,8 @@ import {
   DESKTOP_APP_ORIGIN,
   DESKTOP_APP_PRIVILEGED_SCHEME,
   DESKTOP_APP_SCHEME,
+  DESKTOP_COMPANION_CHAT_URL,
+  DESKTOP_COMPANION_OVERLAY_URL,
   DESKTOP_DETACHED_WINDOW_PARTITION,
   DESKTOP_SCREEN_ENTRY_URL,
   createDesktopAppProtocolHandler,
@@ -666,11 +668,23 @@ describe("fleet-screen route & desktop entry URL allowlist drift guard", () => {
   it("accepts every fleet-screen ALL_SCREEN_ROUTE_PATHS entry, subpath, root/wildcard redirect target, restored default route, and desktop entry URL", () => {
     const contract = readFleetScreenRouteContract();
 
-    // Desktop main & detached startup entry URLs loaded by src/main.ts
+    // Desktop main, detached, and companion startup entry URLs loaded by src/main.ts
     expect(isAllowedDesktopDocumentUrl(DESKTOP_SCREEN_ENTRY_URL, "main")).toBe(true);
     expect(isAllowedDesktopDocumentUrl(DESKTOP_SCREEN_ENTRY_URL, "detached")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_SCREEN_ENTRY_URL, "companion-overlay")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_SCREEN_ENTRY_URL, "companion-chat")).toBe(false);
     expect(isAllowedDesktopDocumentUrl(DESKTOP_BROWSER_WINDOW_URL, "detached")).toBe(true);
     expect(isAllowedDesktopDocumentUrl(DESKTOP_BROWSER_WINDOW_URL, "main")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_BROWSER_WINDOW_URL, "companion-overlay")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_BROWSER_WINDOW_URL, "companion-chat")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_OVERLAY_URL, "companion-overlay")).toBe(true);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_OVERLAY_URL, "companion-chat")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_OVERLAY_URL, "main")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_OVERLAY_URL, "detached")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_CHAT_URL, "companion-chat")).toBe(true);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_CHAT_URL, "companion-overlay")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_CHAT_URL, "main")).toBe(false);
+    expect(isAllowedDesktopDocumentUrl(DESKTOP_COMPANION_CHAT_URL, "detached")).toBe(false);
 
     // Every ALL_SCREEN_ROUTE_PATHS entry must be allowed for "main" (exact, with query/hash, and subpaths)
     expect(contract.allScreenRoutePaths.length).toBeGreaterThan(0);

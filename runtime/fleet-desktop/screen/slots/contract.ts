@@ -5,6 +5,7 @@ export type {
   BackNavigation,
   ConnectionSlot,
   ConnectionStatus,
+  DesktopCompanionControls,
   DevicePreferences,
   DeviceStorage,
   FontSlot,

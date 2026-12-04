@@ -27,6 +27,8 @@ export const DESKTOP_APP_ORIGIN = `${DESKTOP_APP_SCHEME}://${DESKTOP_APP_HOST}`;
 /** Desktop 화면의 라우터 기준 경로(`shell.routeBase`, `""` 또는 `/` 시작·끝 `/` 없음). */
 export const DESKTOP_APP_ROUTE_BASE = "";
 export const DESKTOP_SCREEN_ENTRY_URL = `${DESKTOP_APP_ORIGIN}${DESKTOP_APP_ROUTE_BASE}/index.html`;
+export const DESKTOP_COMPANION_OVERLAY_URL = `${DESKTOP_APP_ORIGIN}/companion-overlay.html`;
+export const DESKTOP_COMPANION_CHAT_URL = `${DESKTOP_APP_ORIGIN}/companion-chat.html`;
 export const DESKTOP_SCREEN_PARTITION = "persist:fleet-desktop-screen";
 /**
  * 떼어낸 브라우저 창 문서(`browser-window.html`) 전용 세션 파티션.
@@ -217,7 +219,27 @@ export function isAllowedPopupSlotDocumentUrl(url: string): boolean {
   return parsePopupSlotUrl(url, DESKTOP_APP_ORIGIN) !== null;
 }
 
-export type DesktopAppDocumentKind = "any" | "main" | "detached" | "popup";
+/** 데스크톱 컴패니언 투명 오버레이 문서 허용 경로(`/companion-overlay.html`). */
+export function isAllowedCompanionOverlayDocumentUrl(url: string): boolean {
+  const pathname = parseSafeDesktopAppPathname(url);
+  if (pathname === null) return false;
+  return pathname === "/companion-overlay.html";
+}
+
+/** 데스크톱 컴패니언 별도 대화 창 문서 허용 경로(`/companion-chat.html`). */
+export function isAllowedCompanionChatDocumentUrl(url: string): boolean {
+  const pathname = parseSafeDesktopAppPathname(url);
+  if (pathname === null) return false;
+  return pathname === "/companion-chat.html";
+}
+
+export type DesktopAppDocumentKind =
+  | "any"
+  | "main"
+  | "detached"
+  | "popup"
+  | "companion-overlay"
+  | "companion-chat";
 
 /**
  * `fleet-desktop://app` 안의 앱 문서 경로인지 판정하는 단일 규칙.
@@ -227,7 +249,9 @@ export type DesktopAppDocumentKind = "any" | "main" | "detached" | "popup";
  * - `"main"`: `/`, `/index.html`, SPA 라우트 `/objectives`(·하위), `/settings`(·하위)
  * - `"detached"`: `/browser-window.html`
  * - `"popup"`: `/popup.html?slot=<primary|guard|toast|rail>`
- * - `"any"`(기본값): 위 셋 중 하나
+ * - `"companion-overlay"`: `/companion-overlay.html`
+ * - `"companion-chat"`: `/companion-chat.html`
+ * - `"any"`(기본값): 위 다섯 중 하나
  *
  * `/s/…` 중계, `/chrome-frames/…`, 정적 자산(`/assets/…`), 탐색 우회(`..`·`%2e`·`\`·`//`),
  * 그 밖의 경로와 다른 출처는 모두 거절한다.
@@ -239,9 +263,13 @@ export function isAllowedDesktopDocumentUrl(
   if (kind === "main") return isAllowedMainScreenDocumentUrl(url);
   if (kind === "detached") return isAllowedDetachedWindowDocumentUrl(url);
   if (kind === "popup") return isAllowedPopupSlotDocumentUrl(url);
+  if (kind === "companion-overlay") return isAllowedCompanionOverlayDocumentUrl(url);
+  if (kind === "companion-chat") return isAllowedCompanionChatDocumentUrl(url);
   return isAllowedMainScreenDocumentUrl(url)
     || isAllowedPopupSlotDocumentUrl(url)
-    || isAllowedDetachedWindowDocumentUrl(url);
+    || isAllowedDetachedWindowDocumentUrl(url)
+    || isAllowedCompanionOverlayDocumentUrl(url)
+    || isAllowedCompanionChatDocumentUrl(url);
 }
 
 /** 화면 문서 항해 울타리 별칭(`isAllowedDesktopDocumentUrl(url, "any")`). */

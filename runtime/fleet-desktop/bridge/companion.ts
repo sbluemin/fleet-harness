@@ -1,0 +1,296 @@
+/**
+ * `companion` 도메인 브리지 동작·푸시 주제 목록과 순수 인자 검증.
+ *
+ * - Node·DOM·Electron을 가져오지 않는다.
+ * - `companion-overlay`(3D 캐릭터 오버레이)와 `companion-chat`(별도 대화 창) 문서는
+ *   최소 권한 역할(`allowedRoles`·`audience`)로 잠긴다.
+ * - 사령관 목록·대화 전송은 기존 `/s/<homeConnectionId>/api/v1/commodore/...` 중계 경로를 그대로 쓰며,
+ *   서버 출처·호스트·포트·쿠키·토큰은 절대 이 DTO에 싣지 않는다.
+ */
+
+import type { BridgeActionSpec, BridgeEventSpec } from "./shell.js";
+
+export interface CompanionWorkArea {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly scaleFactor: number;
+}
+
+/** 오버레이 뷰포트(주 디스플레이 `workArea` 좌상단 원점) 기준 DIP 좌표. */
+export interface CompanionAnchor {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface CompanionStateSnapshot {
+  readonly enabled: boolean;
+  readonly overlayVisible: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly chatOpen: boolean;
+  readonly selectedCommodoreId: string | null;
+}
+
+export interface CompanionChatTarget {
+  readonly open: boolean;
+  readonly commodoreId: string | null;
+  readonly connectionId: string | null;
+  readonly anchor: CompanionAnchor | null;
+  readonly displayLabel: string | null;
+}
+
+export interface CompanionSelectCommodoreInput {
+  readonly commodoreId: string;
+  readonly anchor: CompanionAnchor;
+  readonly displayLabel?: string;
+}
+
+export interface CompanionOpenMainWindowInput {
+  readonly commodoreId?: string;
+}
+
+/** 투명 오버레이 문서(`fleet-desktop://app/companion-overlay.html`) 전용 최소 부트스트랩. */
+export interface CompanionOverlayBootstrapData {
+  readonly schemaVersion: 1;
+  readonly document: "companion-overlay";
+  readonly platform: "darwin" | "win32" | "linux";
+  readonly locale: string;
+  readonly theme: "dark" | "light";
+  readonly enabled: boolean;
+  readonly overlayVisible: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly workArea: CompanionWorkArea;
+  readonly chatOpen: boolean;
+  readonly selectedCommodoreId: string | null;
+}
+
+/** 별도 컴패니언 대화 창 문서(`fleet-desktop://app/companion-chat.html`) 전용 최소 부트스트랩. */
+export interface CompanionChatBootstrapData {
+  readonly schemaVersion: 1;
+  readonly document: "companion-chat";
+  readonly platform: "darwin" | "win32" | "linux";
+  readonly locale: string;
+  readonly theme: "dark" | "light";
+  readonly enabled: boolean;
+  readonly mainWindowVisible: boolean;
+  readonly homeConnectionId: string | null;
+  readonly open: boolean;
+  readonly commodoreId: string | null;
+  readonly anchor: CompanionAnchor | null;
+  readonly displayLabel: string | null;
+}
+
+export const COMPANION_COMMODORE_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
+const MAX_DISPLAY_LABEL_LENGTH = 120;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
+const MIN_ANCHOR_COORD = -16_384;
+const MAX_ANCHOR_COORD = 32_768;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validateEmptyObject(raw: unknown): Record<string, never> | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  return Object.keys(raw).length === 0 ? {} : null;
+}
+
+export function isValidCompanionCommodoreId(value: unknown): value is string {
+  return typeof value === "string"
+    && value !== "."
+    && value !== ".."
+    && COMPANION_COMMODORE_ID_PATTERN.test(value);
+}
+
+function validateSetEnabledArgs(raw: unknown): { readonly enabled: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.enabled !== "boolean") return null;
+  return { enabled: raw.enabled };
+}
+
+function validateSetPointerPassthroughArgs(raw: unknown): { readonly passthrough: boolean } | null {
+  if (!isPlainRecord(raw) || typeof raw.passthrough !== "boolean") return null;
+  return { passthrough: raw.passthrough };
+}
+
+function validateAnchor(raw: unknown): CompanionAnchor | null {
+  if (!isPlainRecord(raw)) return null;
+  const { x, y } = raw;
+  if (
+    typeof x !== "number"
+    || typeof y !== "number"
+    || !Number.isFinite(x)
+    || !Number.isFinite(y)
+    || x < MIN_ANCHOR_COORD
+    || x > MAX_ANCHOR_COORD
+    || y < MIN_ANCHOR_COORD
+    || y > MAX_ANCHOR_COORD
+  ) {
+    return null;
+  }
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+function validateSelectCommodoreArgs(raw: unknown): CompanionSelectCommodoreInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (!isValidCompanionCommodoreId(raw.commodoreId)) return null;
+  const anchor = validateAnchor(raw.anchor);
+  if (!anchor) return null;
+  if (raw.displayLabel !== undefined) {
+    if (typeof raw.displayLabel !== "string" || CONTROL_CHAR_PATTERN.test(raw.displayLabel)) {
+      return null;
+    }
+    const trimmed = raw.displayLabel.trim();
+    if (trimmed.length === 0 || trimmed.length > MAX_DISPLAY_LABEL_LENGTH) {
+      return null;
+    }
+    return { commodoreId: raw.commodoreId, anchor, displayLabel: trimmed };
+  }
+  return { commodoreId: raw.commodoreId, anchor };
+}
+
+function validateOpenMainWindowArgs(raw: unknown): CompanionOpenMainWindowInput | null {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) return null;
+  const keys = Object.keys(raw);
+  if (keys.length === 0) return {};
+  if (keys.length === 1 && keys[0] === "commodoreId") {
+    if (raw.commodoreId === undefined) return {};
+    if (!isValidCompanionCommodoreId(raw.commodoreId)) return null;
+    return { commodoreId: raw.commodoreId };
+  }
+  return null;
+}
+
+function defineCompanionAction<TName extends string, TArgs, TResult>(
+  spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
+): BridgeActionSpec<TName, TArgs, TResult> {
+  return spec;
+}
+
+export const COMPANION_BRIDGE_ACTIONS = {
+  getState: defineCompanionAction<"companion.getState", Record<string, never>, CompanionStateSnapshot>({
+    name: "companion.getState",
+    budget: { capacity: 20, refillPerSecond: 10 },
+    detachedAllowed: false,
+    allowedRoles: ["main", "companion-overlay", "companion-chat"],
+    validate: validateEmptyObject,
+  }),
+  setEnabled: defineCompanionAction<"companion.setEnabled", { readonly enabled: boolean }, CompanionStateSnapshot>({
+    name: "companion.setEnabled",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["main"],
+    validate: validateSetEnabledArgs,
+  }),
+  setPointerPassthrough: defineCompanionAction<
+    "companion.setPointerPassthrough",
+    { readonly passthrough: boolean },
+    { readonly ok: true }
+  >({
+    name: "companion.setPointerPassthrough",
+    budget: { capacity: 120, refillPerSecond: 60 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay"],
+    validate: validateSetPointerPassthroughArgs,
+  }),
+  selectCommodore: defineCompanionAction<
+    "companion.selectCommodore",
+    CompanionSelectCommodoreInput,
+    { readonly ok: true }
+  >({
+    name: "companion.selectCommodore",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay", "main"],
+    validate: validateSelectCommodoreArgs,
+  }),
+  closeChat: defineCompanionAction<"companion.closeChat", Record<string, never>, { readonly ok: true }>({
+    name: "companion.closeChat",
+    budget: { capacity: 20, refillPerSecond: 5 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-chat", "companion-overlay", "main"],
+    validate: validateEmptyObject,
+  }),
+  openMainWindow: defineCompanionAction<
+    "companion.openMainWindow",
+    CompanionOpenMainWindowInput,
+    { readonly ok: true }
+  >({
+    name: "companion.openMainWindow",
+    budget: { capacity: 10, refillPerSecond: 2 },
+    detachedAllowed: false,
+    allowedRoles: ["companion-overlay", "companion-chat", "main"],
+    validate: validateOpenMainWindowArgs,
+  }),
+} as const;
+
+export const COMPANION_BRIDGE_EVENTS = {
+  "companion.stateChanged": {
+    topic: "companion.stateChanged",
+    subscribeMethod: "companionStateChanged",
+    audience: ["main", "companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.stateChanged", "companionStateChanged", CompanionStateSnapshot>,
+  "companion.displayChanged": {
+    topic: "companion.displayChanged",
+    subscribeMethod: "companionDisplayChanged",
+    audience: ["companion-overlay"],
+  } as BridgeEventSpec<
+    "companion.displayChanged",
+    "companionDisplayChanged",
+    { readonly workArea: CompanionWorkArea }
+  >,
+  "companion.chatTargetChanged": {
+    topic: "companion.chatTargetChanged",
+    subscribeMethod: "companionChatTargetChanged",
+    audience: ["companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.chatTargetChanged", "companionChatTargetChanged", CompanionChatTarget>,
+  "companion.themeChanged": {
+    topic: "companion.themeChanged",
+    subscribeMethod: "companionThemeChanged",
+    audience: ["companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.themeChanged", "companionThemeChanged", { readonly theme: "dark" | "light" }>,
+  "companion.localeChanged": {
+    topic: "companion.localeChanged",
+    subscribeMethod: "companionLocaleChanged",
+    audience: ["companion-overlay", "companion-chat"],
+  } as BridgeEventSpec<"companion.localeChanged", "companionLocaleChanged", { readonly locale: string }>,
+} as const;
+
+/** 오버레이 문서(`companion-overlay.html`)의 `window.fleetDesktop` 축소 표면. */
+export interface CompanionOverlayPreloadApi {
+  readonly bootstrap: CompanionOverlayBootstrapData;
+  readonly companion: {
+    getState(): Promise<CompanionStateSnapshot>;
+    setPointerPassthrough(args: { readonly passthrough: boolean }): Promise<{ readonly ok: true }>;
+    selectCommodore(args: CompanionSelectCommodoreInput): Promise<{ readonly ok: true }>;
+    closeChat(): Promise<{ readonly ok: true }>;
+    openMainWindow(args?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
+  };
+  readonly on: {
+    companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;
+    companionDisplayChanged(listener: (payload: { readonly workArea: CompanionWorkArea }) => void): () => void;
+    companionChatTargetChanged(listener: (payload: CompanionChatTarget) => void): () => void;
+    companionThemeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): () => void;
+    companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
+  };
+}
+
+/** 별도 대화 창 문서(`companion-chat.html`)의 `window.fleetDesktop` 축소 표면. */
+export interface CompanionChatPreloadApi {
+  readonly bootstrap: CompanionChatBootstrapData;
+  readonly companion: {
+    getState(): Promise<CompanionStateSnapshot>;
+    closeChat(): Promise<{ readonly ok: true }>;
+    openMainWindow(args?: CompanionOpenMainWindowInput): Promise<{ readonly ok: true }>;
+  };
+  readonly on: {
+    companionStateChanged(listener: (payload: CompanionStateSnapshot) => void): () => void;
+    companionChatTargetChanged(listener: (payload: CompanionChatTarget) => void): () => void;
+    companionThemeChanged(listener: (payload: { readonly theme: "dark" | "light" }) => void): () => void;
+    companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
+  };
+}

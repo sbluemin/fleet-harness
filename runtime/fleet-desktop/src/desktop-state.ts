@@ -61,13 +61,24 @@ export interface LocaleStore {
   save(locale: string): void;
 }
 
-/** desktop-state.json 한 파일을 줌·창·브라우저 탭 표시줄·언어가 나눠 쓴다 — 한쪽을 쓸 때 다른 쪽을 지우지 않는다. */
+/** 데스크톱 컴패니언(실험 기능) 설정 — 기본 꺼짐이다. */
+export interface CompanionPrefs {
+  readonly enabled: boolean;
+}
+
+export interface CompanionStateStore {
+  load(): CompanionPrefs;
+  save(prefs: CompanionPrefs): void;
+}
+
+/** desktop-state.json 한 파일을 줌·창·브라우저 탭 표시줄·언어·컴패니언이 나눠 쓴다 — 한쪽을 쓸 때 다른 쪽을 지우지 않는다. */
 export interface DesktopState {
   readonly zoom: ZoomState;
   readonly window: WindowStateStore;
   readonly browserStrip: BrowserStripStore;
   readonly browserViewer: BrowserViewerStore;
   readonly locale: LocaleStore;
+  readonly companion: CompanionStateStore;
 }
 
 export function clampZoomLevel(zoomLevel: number): number {
@@ -81,6 +92,7 @@ interface PersistedDesktopState {
   browserStrip?: BrowserStripPrefs;
   viewerQuality?: ViewerCaptureQuality;
   locale?: string;
+  companion?: CompanionPrefs;
 }
 
 const LOCALE_PATTERN = /^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$/u;
@@ -103,6 +115,8 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
       if (typeof record.locale === "string" && record.locale.length <= 32 && LOCALE_PATTERN.test(record.locale)) {
         state.locale = record.locale;
       }
+      const companion = parseCompanionPrefs(record.companion);
+      if (companion) state.companion = companion;
       return state;
     } catch {
       return {};
@@ -140,7 +154,18 @@ export function createDesktopState(statePath: string, fileSystem: DesktopStateFi
         if (locale.length > 0 && locale.length <= 32 && LOCALE_PATTERN.test(locale)) write({ locale });
       },
     },
+    companion: {
+      load: () => read().companion ?? { enabled: false },
+      save: (prefs) => write({ companion: { enabled: prefs.enabled === true } }),
+    },
   };
+}
+
+function parseCompanionPrefs(value: unknown): CompanionPrefs | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { enabled } = value as Record<string, unknown>;
+  if (typeof enabled !== "boolean") return null;
+  return { enabled };
 }
 
 function parseBrowserStrip(value: unknown): BrowserStripPrefs | null {
