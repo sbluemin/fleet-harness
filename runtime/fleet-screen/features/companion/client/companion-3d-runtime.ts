@@ -39,6 +39,7 @@ import type {
 import {
   createCompanionRoamSimulation,
   pickCompanionHitTarget,
+  COMPANION_SIZE_DIVISOR,
   resolveCompanionActorSizePx,
   type CompanionAutonomousAction,
   type CompanionRoamConfig,
@@ -50,7 +51,7 @@ import {
  *
  * - 기존 `mongle-actor-rig.ts`의 three.js 몽글 3D 리그만 재사용한다(2D 대체 캐릭터 없음).
  * - 카메라 거리(`camDist < 16`)를 작업 영역 전역에서 유지해 기존 SDF 셰이더의 솜결 LOD를 무수정 활용한다.
- * - 실제 3D 리그 배율을 1차 기준의 1/2.5로 축소하며 하한 클램프(`0.12`)까지 맞춰 왜곡을 막는다.
+ * - 리그 크기와 배율 상·하한을 함께 축소해 작은 작업 영역과 고해상도에서도 비율을 유지한다.
  * - 클릭과 드래그(6px 임계)를 분리하고, 드래그 중에는 포인터 통과를 `false`로 고정해 놓치지 않는다.
  * - 이벤트 기반 렌더링: 이동·자율 동작·상태 변화·선택/드래그·리사이즈 때만 그리고,
  *   모든 유한 동작이 끝나거나 창이 숨겨지면 `requestAnimationFrame` 루프를 완전히 중단한다.
@@ -63,12 +64,12 @@ const CAMERA_POS_Y = 2.0;
 const CAMERA_POS_Z = 12.2;
 const INITIAL_ROAM_DELAY_MS = 900;
 const MAX_DPR = 2;
-const MIN_ACTOR_SCALE = 0.12;
-const MAX_ACTOR_SCALE = 0.44;
+const MIN_ACTOR_SCALE = 0.32 / COMPANION_SIZE_DIVISOR;
+const MAX_ACTOR_SCALE = 0.88 / COMPANION_SIZE_DIVISOR;
 export const COMPANION_DRAG_THRESHOLD_PX = 6;
 
 /**
- * 작업 영역 크기에 대응하는 3D 몽글 리그 실제 배율(1차 기준의 선형 1/2.5, 하한 클램프 `0.12`).
+ * 작업 영역 크기에 대응하는 3D 몽글 리그 실제 배율(1차 기준의 선형 약 1/2.5).
  */
 export function resolveCompanionActorScale(width: number, height: number): number {
   const safeHeight = Math.max(120, Math.round(height));

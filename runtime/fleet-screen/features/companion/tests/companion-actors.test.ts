@@ -230,7 +230,8 @@ describe("desktop companion 3D actors", () => {
     expect(resolveCompanionActorScale(1440, 900)).toBeCloseTo(0.246, 2);
     expect(resolveCompanionActorScale(1920, 1080)).toBeCloseTo(0.231, 2);
     expect(resolveCompanionActorScale(2560, 1440)).toBeCloseTo(0.173, 2);
-    expect(resolveCompanionActorScale(3840, 2160)).toBe(0.12);
+    expect(resolveCompanionActorScale(3840, 2160)).toBeCloseTo(0.32 / 2.5, 6);
+    expect(resolveCompanionActorScale(640, 320)).toBeCloseTo(0.88 / 2.5, 6);
   });
 
   it("loads real commodores and avatars from the home relay and applies live SSE updates", async () => {
