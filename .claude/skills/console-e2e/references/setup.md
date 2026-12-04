@@ -2,6 +2,12 @@
 
 Build and boot the owned Console before connecting with the selected browser driver. Consult **Isolated Development Data** in `docs/fleet-development-reference.md`. If the run may start Claude (terminal or SDK/chat), complete [Claude state and trust preflight](claude-state.md) first, leaving only its folder-dialog Theater trust step for after boot; Fleet slot isolation alone does not isolate agent state.
 
+## Final-build evidence
+
+For change verification, name the implementation and any specific integrated changes the claim depends on. Before building, record how the exact source revision selected for the run contains those changes: use commit ancestry where it establishes inclusion, or verify the landed change in the source when ancestry alone does not establish it. Do not accept a build as evidence for the target if inclusion is unproven. This check complements the existing SHA-to-running-assets check; it does not require unrelated newer commits.
+
+For each key visual acceptance criterion, inspect and save a representative capture from the final verified build that actually shows the required state unobscured. A missing, blank, or obscured scene is not passing evidence. If that evidence is missing, capture just the needed scene on the final build or leave the criterion unverified, rather than rerunning the full suite. For other criteria unaffected by the delta, reuse earlier evidence only if it actually demonstrates the criterion; a prior capture that does not show the required state still does not count.
+
 ## Parallel preparation and commit handoff
 
 When an Objective has an implementer and a separate real-app verifier, use this split for both browser and Desktop work. Set it at lineup planning, not after implementation finishes; retain the existing decisions for current-state measurement, routing, Desktop launch, and PR delivery.
@@ -21,7 +27,7 @@ The implementer's ready handoff identifies the full commit SHA, worktree/branch,
 3. Binds evidence to the checked SHA, successful build command/exit, local and served asset names, and the owned host's launch/PID from that checkout. Check HEAD and source cleanliness before and after the run. Apply the existing [build, asset, reload, and restart checks](#isolate-the-console); a baseline build or an unchanged running host is not proof of the new commit.
 4. Runs the acceptance scenarios with fresh diagnostics and the existing [source-backed observations](verification.md#measure-from-the-source), including applicable screenshots and inverse paths. Report criterion, revision, actual result, raw source and time, cleanup, and unverified scope.
 
-After a fix or rebase, compare the new commit with the checked revision and rerun **only criteria affected by that delta**, including their relevant inverse and regression paths. Retain earlier evidence for unaffected criteria with its original SHA and the reason it still applies; do not relabel it as a new run. Shared dependencies or contracts can widen the affected scope.
+After a fix or rebase, compare the new commit with the checked revision and rerun **only criteria affected by that delta**, including their relevant inverse and regression paths. Apply the [final-build evidence rules](#final-build-evidence) when deciding what to capture or reuse. Retain earlier evidence for unaffected criteria with its original SHA and the reason it still applies; do not relabel it as a new run. Shared dependencies or contracts can widen the affected scope.
 
 The Commander reviews the diff and criterion-to-evidence mapping, directly checking only changed behavior left uncovered or in conflict; do not restart the entire acceptance run ceremonially. Reuse valid evidence through PR workflow's [measured-verification route](../../pr-workflow/references/review-wait.md#measured-verification-route), without weakening its remaining delivery gates.
 
