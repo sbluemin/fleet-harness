@@ -35,6 +35,7 @@ import {
 } from "../world-store.js";
 import { playSend, playWakeChime } from "../engine/world-audio.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { WorldInlineMarkdown } from "./world-inline-markdown.js";
 import { isExplicitMailboxReport, type WorldMailboxItem } from "./world-mailbox.js";
 
 type ChatFilterKey =
@@ -261,7 +262,9 @@ function formatClock(at: number): string {
 
 const MAX_COMPACT_CACHE = 512;
 const compactLineCache = new Map<string, string>();
-function compactLine(text: string, maxLen = 220): string {
+
+/** 마크다운 링크 `[라벨](https://...)` 중간을 자르지 않도록 보존하며 요약을 압축한다. */
+function compactReportSummary(text: string, maxLen = 240): string {
   const key = `${maxLen}:${text}`;
   const cached = compactLineCache.get(key);
   if (cached !== undefined) return cached;
@@ -271,37 +274,30 @@ function compactLine(text: string, maxLen = 220): string {
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-  const result = cleaned.length <= maxLen ? cleaned : `${cleaned.slice(0, maxLen - 1)}…`;
+  let result: string;
+  if (cleaned.length <= maxLen) {
+    result = cleaned;
+  } else {
+    let cut = maxLen - 1;
+    const linkRe = /\[[^\]\r\n]+\]\([^()\r\n]+(?:\([^()\r\n]*\)[^()\r\n]*)*\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = linkRe.exec(cleaned)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (start < cut && end > cut) {
+        cut = end <= maxLen + 120 ? end : start;
+        break;
+      }
+    }
+    const sliced = cleaned.slice(0, cut).trimEnd();
+    result = sliced.length < cleaned.length ? `${sliced}…` : sliced;
+  }
   if (compactLineCache.size >= MAX_COMPACT_CACHE) {
     const oldestKey = compactLineCache.keys().next().value;
     if (oldestKey !== undefined) compactLineCache.delete(oldestKey);
   }
   compactLineCache.set(key, result);
   return result;
-}
-
-/** 마크다운 링크 `[라벨](https://...)` 중간을 자르지 않도록 보존하며 보고 요약을 압축한다. */
-function compactReportSummary(text: string, maxLen = 240): string {
-  const cleaned = text
-    .replace(/\*\*(.*?)\*\*/g, "$1")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (cleaned.length <= maxLen) return cleaned;
-  let cut = maxLen - 1;
-  const linkRe = /\[[^\]\r\n]+\]\([^()\r\n]+(?:\([^()\r\n]*\)[^()\r\n]*)*\)/g;
-  let match: RegExpExecArray | null;
-  while ((match = linkRe.exec(cleaned)) !== null) {
-    const start = match.index;
-    const end = start + match[0].length;
-    if (start < cut && end > cut) {
-      cut = end <= maxLen + 120 ? end : start;
-      break;
-    }
-  }
-  const sliced = cleaned.slice(0, cut).trimEnd();
-  return sliced.length < cleaned.length ? `${sliced}…` : sliced;
 }
 
 /** 접힌 텍스트 미리보기에는 카드의 프로그램 대신 앞선 설명(없으면 카드 표지)을 남긴다. */
@@ -492,7 +488,7 @@ const ChatLogLine = memo(function ChatLogLine({
   const canExpand = Boolean(clampLines && onToggleExpand);
   const clampClass = clampLines ? (expanded ? " is-expanded-line" : " is-clamped") : "";
   const useMarkdown = !ambient || expanded;
-  const formatBody = (raw: string, limit: number) => (expanded ? raw : compactLine(raw, limit));
+  const formatBody = (raw: string, limit: number) => (expanded ? raw : compactReportSummary(raw, limit));
   const handleLineClick = canExpand
     ? (e: ReactMouseEvent<HTMLDivElement>) => {
       if ((e.target as HTMLElement).closest('button, a, input, select, summary, [data-action="copy-code"], .diagram-block')) return;
@@ -545,7 +541,11 @@ const ChatLogLine = memo(function ChatLogLine({
           >
             {entry.actorName}
           </button>
-          {bodyText ? <span className="the-world-chat-notice-text">{bodyText}</span> : null}
+          {bodyText ? (
+            <span className="the-world-chat-notice-text">
+              <WorldInlineMarkdown text={bodyText} />
+            </span>
+          ) : null}
           {entry.streaming ? <span className="the-world-chat-cursor">⋯</span> : null}
           {timeNode}
         </span>
@@ -574,7 +574,9 @@ const ChatLogLine = memo(function ChatLogLine({
               {useMarkdown ? (
                 renderChatMarkdown(entry, locale)
               ) : (
-                <span className="the-world-chat-bubble-body">{formatBody(entry.text, 240)}</span>
+                <span className="the-world-chat-bubble-body">
+                  <WorldInlineMarkdown text={formatBody(entry.text, 240)} />
+                </span>
               )}
             </div>
           </div>
@@ -672,7 +674,9 @@ const ChatLogLine = memo(function ChatLogLine({
               {useMarkdown ? (
                 renderChatMarkdown(entry, locale)
               ) : (
-                <span className="the-world-chat-bubble-body">{formatBody(entry.text, 200)}</span>
+                <span className="the-world-chat-bubble-body">
+                  <WorldInlineMarkdown text={formatBody(entry.text, 200)} />
+                </span>
               )}
             </div>
           ) : (
@@ -698,7 +702,9 @@ const ChatLogLine = memo(function ChatLogLine({
               {useMarkdown ? (
                 renderChatMarkdown(entry, locale)
               ) : (
-                <span className="the-world-chat-bubble-body">{formatBody(previewWords(entry, t), ambient ? 160 : 260)}</span>
+                <span className="the-world-chat-bubble-body">
+                  <WorldInlineMarkdown text={formatBody(previewWords(entry, t), ambient ? 160 : 260)} />
+                </span>
               )}
               {entry.streaming ? <span className="the-world-chat-cursor">▌</span> : null}
             </div>

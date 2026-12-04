@@ -497,7 +497,7 @@ export function useWorldShortcuts({
         }
       }
 
-      // E: 통합 상호작용 키 (연못 구경 종료 → 낚시 중 차단/입질 릴 감기 → 방사형 닫기 → 불멍 기상 → 우체통 → 소집 종 → 모닥불 착석 → 별빛 연못 구경 → 시냇가 낚시 → 사령관 대화)
+      // E: 통합 상호작용 키 (연못 구경 종료 → 낚시 중 차단/입질 릴 감기 → 방사형 닫기 → 불멍 기상 → 우체통 → 소집 종 → 모닥불 착석 → 별빛 연못 구경 → 사령관 대화 → 시냇가 낚시)
       // 주의: 비행 중(`snap.overviewMode === true`)에는 `player-controller.ts`가 `KeyE`(상승)/`KeyQ`(하강)를 소유하므로 지상 상호작용 완전 차단.
       if (
         event.code === "KeyE"
@@ -555,15 +555,15 @@ export function useWorldShortcuts({
             onTogglePondView();
             return;
           }
-          if (nearFishingWaterRef.current) {
-            event.preventDefault();
-            onStartFishing();
-            return;
-          }
           if (snap.nearActorId) {
             event.preventDefault();
             playMongleChirp();
             openActorRadialMenu(snap.nearActorId);
+            return;
+          }
+          if (nearFishingWaterRef.current) {
+            event.preventDefault();
+            onStartFishing();
             return;
           }
         }

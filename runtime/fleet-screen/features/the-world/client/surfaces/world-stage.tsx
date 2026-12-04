@@ -44,7 +44,7 @@ import {
   setBgmEnabled,
   setWorldAudioMuted,
 } from "../engine/world-audio.js";
-import { getWorldT, koParticle, type TheWorldMessageKey } from "../i18n/index.js";
+import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { useWorldSnapshot } from "../world-projection.js";
 import {
   addCompanionActorId,
@@ -279,28 +279,6 @@ const FISH_RARITY_KEYS: Readonly<Record<WorldFishRarity, TheWorldMessageKey>> = 
   rare: "theWorld.fishing.rarityRare",
   legendary: "theWorld.fishing.rarityLegendary",
 };
-
-function formatWarpToast(
-  label: string,
-  wasFlying: boolean,
-  lang: ReturnType<TheWorldClientDeps["commodore"]["language"]>,
-): string {
-  const tNow = getWorldT(lang);
-  if (wasFlying) {
-    return tNow("theWorld.flight.diveToast", { label });
-  }
-  const trimmed = label.trim();
-  if (lang === "en") {
-    if (trimmed.toLowerCase().includes("plaza")) {
-      return tNow("theWorld.stage.warpPlazaToast");
-    }
-    return tNow("theWorld.stage.warpVillageToast", { name: trimmed });
-  }
-  if (trimmed.includes("광장") || trimmed.endsWith("마을") || trimmed.endsWith("HQ")) {
-    return `${koParticle(trimmed, "으로")} 이동했습니다.`;
-  }
-  return `${trimmed} 마을로 이동했습니다.`;
-}
 
 function resolveDrawerMode(mode: string): WorldActorPanelMode | null {
   if (mode === "dialogue" || mode === "chat") return "chat";
@@ -779,7 +757,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setPondViewOpen(false);
   }, []);
 
-  const handleWarpTo = useCallback((x: number, z: number, label: string) => {
+  const handleWarpTo = useCallback((x: number, z: number, _label: string) => {
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
@@ -791,8 +769,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       setOverviewMode(false);
     }
     requestWorldTeleport(x, z);
-    pushToast(formatWarpToast(label, wasFlying, deps.commodore.language()));
-  }, [deps, dismissFishCatch, pushToast]);
+  }, [dismissFishCatch]);
 
   const handleWarpToDistrict = useCallback((district: WorldDistrictSpec, _village: WorldVillageSpec) => {
     closeQuickJump();
@@ -807,13 +784,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     requestWorldTeleport(district.x, district.z);
     selectDistrict(district.id);
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(
-      wasFlying
-        ? tNow("theWorld.flight.diveToast", { label: district.label })
-        : tNow("theWorld.district.warpedToast", { name: district.label }),
-    );
-  }, [deps, dismissFishCatch, pushToast]);
+  }, [dismissFishCatch]);
 
   const handleWarpAndChat = useCallback((village: WorldVillageSpec, district?: WorldDistrictSpec) => {
     closeQuickJump();
@@ -837,15 +808,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       (a) => a.role === "commodore" && a.commodoreId === village.commodoreId,
     );
     openActorPanel(actor?.id ?? `commodore:${village.commodoreId}`, "chat", null);
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(
-      district
-        ? wasFlying
-          ? tNow("theWorld.flight.diveToast", { label: district.label })
-          : tNow("theWorld.district.warpedToast", { name: district.label })
-        : formatWarpToast(village.label, wasFlying, deps.commodore.language()),
-    );
-  }, [deps, dismissFishCatch, pushToast]);
+  }, [dismissFishCatch]);
 
   const handleResetWorldLocalData = useCallback(() => {
     resetWorldProgressData();
@@ -1576,15 +1539,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
-    const actor = actorsRef.current.find((a) => a.id === actorId);
     playMongleChirp();
     requestApproachActor(actorId);
     openActorPanel(actorId, "chat");
-    if (actor) {
-      const tNow = getWorldT(deps.commodore.language());
-      pushToast(tNow("theWorld.hud.workingToast", { name: actor.name }));
-    }
-  }, [deps, pushToast]);
+  }, []);
 
   const handleFocusNextUrgentActor = useCallback(() => {
     const tNow = getWorldT(deps.commodore.language());
@@ -1601,7 +1559,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     urgentCursorRef.current = nextIdx;
     const target = urgent[nextIdx]!;
     handleOpenUrgentActor(target.id);
-    pushToast(tNow("theWorld.urgent.focusedToast", { name: target.name }));
   }, [deps, handleOpenUrgentActor, pushToast]);
 
   const handleOpenMailbox = useCallback(() => {
@@ -2102,9 +2059,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       } else {
         openActorDialogue(targetActor.id);
       }
-      pushToast(tNow("theWorld.sidebarFocus.toast", { name: targetActor.name }));
     }
-  }, [deps, pushToast, store.lifecycle, store.sidebarFocusRequest]);
+  }, [deps, store.lifecycle, store.sidebarFocusRequest]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
@@ -2320,8 +2276,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           lookAtZ: hitVillage.z,
         });
         setOverviewMode(false);
-        const tNow = getWorldT(deps.commodore.language());
-        pushToast(tNow("theWorld.flight.diveToast", { label: hitVillage.label }));
         return;
       }
       const hitFlightDistrict = runtimeRef.current?.pickDistrictAt(e.clientX, e.clientY) ?? null;
@@ -2331,8 +2285,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           lookAtZ: hitFlightDistrict.z,
         });
         setOverviewMode(false);
-        const tNow = getWorldT(deps.commodore.language());
-        pushToast(tNow("theWorld.flight.diveToast", { label: hitFlightDistrict.label }));
         return;
       }
       const groundPt = runtimeRef.current?.pickGroundPointAt(e.clientX, e.clientY) ?? null;
@@ -2437,8 +2389,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       setOverviewMode(false);
     }
     requestWorldTeleport(village.x, village.z);
-    pushToast(formatWarpToast(village.label, wasFlying, deps.commodore.language()));
-  }, [deps, dismissFishCatch, pushToast]);
+  }, [dismissFishCatch]);
 
   const handleVillageSignClick = useCallback((village: WorldVillageSpec) => {
     if (suppressVillageClickRef.current) return;
@@ -2451,11 +2402,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const next = !getWorldStoreSnapshot().overviewMode;
     playOverviewToggle(next);
     toggleOverviewMode();
-    if (!next) {
-      const tNow = getWorldT(deps.commodore.language());
-      pushToast(tNow("theWorld.flight.landToast"));
-    }
-  }, [deps, dismissFishCatch, pushToast]);
+  }, [dismissFishCatch]);
 
   const handleWarpFromMailbox = useCallback((village: WorldVillageSpec) => {
     closeMailbox();
@@ -2526,15 +2473,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         selectDistrict(found.district.id);
       }
     }
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(
-      wasFlying
-        ? tNow("theWorld.flight.diveToast", { label: flag.label })
-        : flag.districtId
-          ? tNow("theWorld.district.warpedToast", { name: flag.label })
-          : formatWarpToast(flag.label, false, deps.commodore.language()),
-    );
-  }, [deps, dismissFishCatch, pushToast]);
+  }, [dismissFishCatch]);
 
   const handleChatOperationFlag = useCallback((flag: WorldOperationFlag) => {
     playDistrictSelect();
@@ -2565,12 +2504,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     selectDistrict(district.id);
   }, []);
 
-  const handleTeleportToDistrict = useCallback((x: number, z: number, label: string) => {
+  const handleTeleportToDistrict = useCallback((x: number, z: number, _label: string) => {
     selectDistrict(null);
     requestWorldTeleport(x, z);
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(tNow("theWorld.district.warpedToast", { name: label }));
-  }, [deps, pushToast]);
+  }, []);
 
   const handleOpenDistrictDialogue = useCallback((actorId: string) => {
     openActorDialogue(actorId);
@@ -2657,11 +2594,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     openActorDialogue(actorId);
   }, []);
 
-  const handleSkyDiveToTarget = useCallback((x: number, z: number, label: string) => {
+  const handleSkyDiveToTarget = useCallback((x: number, z: number, _label: string) => {
     requestWorldTeleport(x, z);
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(tNow("theWorld.flight.diveToast", { label }));
-  }, [deps, pushToast]);
+  }, []);
 
   const handleSkyOpenNotebook = useCallback((actorId: string) => {
     setOverviewMode(false);
@@ -2766,12 +2701,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       if (match) {
         closeActorInteraction();
         requestWorldTeleport(match.x, match.z);
-        const tNow = getWorldT(deps.commodore.language());
-        pushToast(tNow("theWorld.district.warpedToast", { name: match.label }));
         return;
       }
     }
-  }, [deps, pushToast]);
+  }, []);
   const selectedAnchorLabel = store.interactionMode === "radial" && selectedActor
     ? (runtimeRef.current?.getActorScreenAnchor(selectedActor.id) ?? null)
     : null;
@@ -3091,7 +3024,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         if (actor) {
           playWarp();
           requestApproachActor(actor.id);
-          pushToast(formatWarpToast(actor.name, false, deps.commodore.language()));
           return true;
         }
         pushToast(tNow("theWorld.chat.slashWarpNotFoundToast", { query: arg }));
@@ -3367,6 +3299,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || controlsGuideOpen
     || store.roundtableOpen;
 
+  // 모달이 열리면 잔류 일반 상태 토스트를 즉시 정리해 하단 중앙 점프를 방지한다.
+  useEffect(() => {
+    if (!anyModalOpen) return;
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage(null);
+  }, [anyModalOpen]);
+
   useEffect(() => {
     if (
       store.lifecycle !== "open"
@@ -3480,8 +3422,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (nearParadeBell) return "paradeBell";
     if (nearCampfire) return "campfire";
     if (nearPond) return "pond";
-    if (nearFishingWater) return "fishing";
     if (store.nearActorId) return "actor";
+    if (nearFishingWater) return "fishing";
     return null;
   }, [
     anyModalOpen,

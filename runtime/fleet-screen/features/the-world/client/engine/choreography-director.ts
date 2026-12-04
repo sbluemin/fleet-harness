@@ -35,6 +35,7 @@ import {
   resolveActorEmotePreset,
   resolveActorPresentation,
   resolveActorStateTransitionReaction,
+  shouldStandupActorFaceViewer,
   triggerActorEmoteTimers,
   WORLD_ACTOR_SPRINT_SPEED,
   WORLD_ATTENTION_BECKON_RANGE,
@@ -1949,38 +1950,46 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       const slot = navGrid ? navGrid.snapToOpen(rawX, rawZ, true) : { x: rawX, z: rawZ };
 
       const distToSlot = Math.hypot(m.x - slot.x, m.z - slot.z);
-      if (distToSlot > 9.0) {
-        // 원거리 사령관은 슬롯 바깥쪽(~3.0m) 충돌 없는 지점으로 별빛 버스트와 함께 신속 합류 후 짧은 조깅으로 안착
-        const stageRawX = slot.x + Math.cos(angle) * 3.0;
-        const stageRawZ = slot.z + Math.sin(angle) * 3.0;
-        const stagePos = navGrid
-          ? navGrid.snapToOpen(stageRawX, stageRawZ, true)
-          : { x: stageRawX, z: stageRawZ };
-        m.x = stagePos.x;
-        m.z = stagePos.z;
-        spawnBurst(m.x, 1.4, m.z, 0xfde047, 10);
-      }
-
+      const faceViewerYaw = Math.atan2(viewerX - slot.x, viewerZ - slot.z);
       const ps = getOrCreatePatrolState(m);
       ps.chatPauseTimer = 0;
       ps.workingCommute = false;
       ps.rallying = true;
-      ps.rallyArrived = false;
       ps.rallyHoldTimer = 20.0;
       ps.rallySpeech = null;
       ps.rallyEmote = "wave";
       ps.awayFromHome = true;
       ps.stuckTimer = 0;
       ps.progressCheckTimer = 0;
-      ps.progressCheckX = m.x;
-      ps.progressCheckZ = m.z;
       ps.goalDistCheckPrev = Infinity;
       ps.replanCount = 0;
       ps.route = [];
       ps.faceX = viewerX;
       ps.faceZ = viewerZ;
-      m.tx = slot.x;
-      m.tz = slot.z;
+      if (distToSlot > 9.0) {
+        // 원거리 사령관은 길드 회관 충돌을 피하고 열린 점호 아치 슬롯으로 별빛 버스트와 함께 즉시 합류해 제독 정면을 바라본다.
+        m.x = slot.x;
+        m.z = slot.z;
+        m.tx = slot.x;
+        m.tz = slot.z;
+        m.moving = false;
+        m.moveSpeed = 0;
+        m.yaw = faceViewerYaw;
+        m.gazeTargetX = viewerX;
+        m.gazeTargetZ = viewerZ;
+        m.hopBoost = Math.max(m.hopBoost, 1.45);
+        ps.rallyArrived = true;
+        ps.progressCheckX = m.x;
+        ps.progressCheckZ = m.z;
+        triggerActorEmote(m.spec.id, ps.rallyEmote, 2.4);
+        spawnBurst(m.x, 1.4, m.z, 0xfde047, 10);
+      } else {
+        ps.rallyArrived = false;
+        ps.progressCheckX = m.x;
+        ps.progressCheckZ = m.z;
+        m.tx = slot.x;
+        m.tz = slot.z;
+      }
     }
   }
 
@@ -2939,8 +2948,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             const baseRallySpeed = ps.rallySpeech ? 4.8 : 4.2;
             if (ps.rallyArrived) {
               if (standupActive && standupParticipants.has(m.spec.id)) {
-                // 아침 점호 의식이 열려 있는 동안에는 사령관이 광장 반원 대형을 유지한다.
+                // 아침 점호 의식이 열려 있는 동안에는 사령관이 광장 반원 대형을 유지하며 실시간 제독 위치를 바라본다.
                 ps.rallyHoldTimer = Math.max(ps.rallyHoldTimer, 2.0);
+                ps.faceX = playerPos.x;
+                ps.faceZ = playerPos.z;
               } else {
                 ps.rallyHoldTimer -= dt;
               }
@@ -3825,6 +3836,23 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         if (standupEntry && standupEntry.celebrateTimer > 0) {
           standupEntry.celebrateTimer = Math.max(0, standupEntry.celebrateTimer - dt);
         }
+        const standupPolicy = standupEntry
+          ? {
+              status: standupEntry.state.status,
+              isFocused: standupEntry.state.isFocused,
+              isCleared: standupEntry.state.isCleared,
+              attentionCount: standupEntry.state.attentionCount,
+              celebrating: standupEntry.celebrateTimer > 0,
+            }
+          : null;
+        const standupFaceViewer = shouldStandupActorFaceViewer(standupPolicy, m.moving);
+        if (standupFaceViewer) {
+          const viewerYaw = Math.atan2(playerPos.x - m.x, playerPos.z - m.z);
+          let dStandupYaw = viewerYaw - m.yaw;
+          while (dStandupYaw > Math.PI) dStandupYaw -= Math.PI * 2;
+          while (dStandupYaw < -Math.PI) dStandupYaw += Math.PI * 2;
+          m.yaw += dStandupYaw * Math.min(1, dt * 12.0);
+        }
 
         // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정(단일 캐릭터 연출 정책 호출)
         const presentation = resolveActorPresentation({
@@ -3840,15 +3868,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           emoteKind: anim.emoteKind,
           emoteRemainingSec: anim.emoteTimer,
           emoteElapsedSec: anim.emoteElapsed,
-          standup: standupEntry
-            ? {
-                status: standupEntry.state.status,
-                isFocused: standupEntry.state.isFocused,
-                isCleared: standupEntry.state.isCleared,
-                attentionCount: standupEntry.state.attentionCount,
-                celebrating: standupEntry.celebrateTimer > 0,
-              }
-            : null,
+          standup: standupPolicy,
           surprised: anim.surprisedTimer > 0,
           shaking: anim.shakeTimer > 0,
           bantering: anim.banterTimer > 0,
@@ -3857,12 +3877,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           inAttentionRange: distToPlayer < WORLD_ATTENTION_BECKON_RANGE,
         });
 
-        m.gazeTargetX = (standupEntry && !m.moving) || presentation.attentionBeckon
+        m.gazeTargetX = standupFaceViewer || presentation.attentionBeckon
           ? playerPos.x
           : anim.banterTimer > 0
             ? anim.banterPartnerX
             : null;
-        m.gazeTargetZ = (standupEntry && !m.moving) || presentation.attentionBeckon
+        m.gazeTargetZ = standupFaceViewer || presentation.attentionBeckon
           ? playerPos.z
           : anim.banterTimer > 0
             ? anim.banterPartnerZ

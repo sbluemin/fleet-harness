@@ -51,7 +51,12 @@ import { useLocalizedSnapshot } from "../../../../features/execution/client/agen
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { approvalItems, approvalTick, openApprovalList, subscribeApprovals } from "../../../../features/execution/client/approval/store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { bandReason, objectiveBoardActions } from "../../../../features/objectives/client/board-actions.js";
+import { HandedInboxDetail } from "../../../../features/objectives/client/handed-inbox.js";
+import { getT as getObjectivesT } from "../../../../features/objectives/client/i18n/index.js";
 import { CommanderRowPanel } from "../../../../features/objectives/client/objectives-panel.js";
+import { findAnyObjective, loadObjective, subscribeObjectiveOrFinished } from "../../../../features/objectives/client/objectives-state.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import {
@@ -1391,16 +1396,227 @@ export function renderCommodoreAsks(commodoreId: string): ReactNode {
   return <WorldCommodoreAsksView commodoreId={commodoreId} />;
 }
 
-export function renderObjectivePanel(props: {
+function WorldObjectiveReviewBar({
+  objectiveId,
+  language,
+}: {
+  readonly objectiveId: string;
+  readonly language: ConsoleLocale;
+}) {
+  const objective = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    () => findAnyObjective(objectiveId),
+    () => null,
+  );
+  const t = getObjectivesT(language);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [expandedActionId, setExpandedActionId] = useState<string | null>(null);
+  const [contextText, setContextText] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBusyId(null);
+    setExpandedActionId(null);
+    setContextText("");
+    setNotice(null);
+  }, [objectiveId]);
+
+  if (!objective || objective.removed || objective.done) return null;
+
+  const hasReviewHold = livePersonHold(objective, "review");
+  const hasCriteriaHold = livePersonHold(objective, "criteria");
+
+  if (hasReviewHold || hasCriteriaHold) {
+    return (
+      <div className="the-world-objective-review-slot">
+        {hasReviewHold ? (
+          <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} phone={false} />
+        ) : null}
+        {hasCriteriaHold ? (
+          <HandedInboxDetail objectiveId={objective.id} kind="criteria" language={language} phone={false} />
+        ) : null}
+      </div>
+    );
+  }
+
+  if (!objective.awaitingReview) return null;
+
+  const board = objectiveBoardActions(objective);
+  const actions = [...board.suggestions, ...(board.more ?? [])];
+  if (actions.length === 0) return null;
+
+  const expandedAction = expandedActionId
+    ? actions.find((item) => item.id === expandedActionId) ?? null
+    : null;
+
+  const runBoardAction = async (actionId: string, context = "") => {
+    if (busyId) return;
+    setBusyId(actionId);
+    setNotice(null);
+    try {
+      const result = await board.run(actionId, context);
+      if (result.outcome === "failed") {
+        setNotice(result.notice ? readLocalized(result.notice.text, language) : t("objectives.band.failedAction", { reason: "unknown" }));
+      } else {
+        setExpandedActionId(null);
+        setContextText("");
+      }
+    } catch (error) {
+      setNotice(t("objectives.band.failedAction", { reason: bandReason(t, error) }));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="the-world-objective-review-slot">
+      <div className="the-world-objective-review-bar">
+        <span className="the-world-objective-review-sub">
+          {objective.criteria.length > 0 ? t("objectives.review.subCriteria") : t("objectives.review.sub")}
+        </span>
+        <div className="the-world-objective-review-actions">
+          {actions.map((action) => {
+            const label = readLocalized(action.label, language);
+            const isPrimary = action.emphasis === "review" || action.emphasis === "primary";
+            const needsInput = Boolean(action.context?.required);
+            return (
+              <button
+                key={action.id}
+                type="button"
+                className={`the-world-objective-review-btn${isPrimary ? " is-primary" : ""}`}
+                disabled={busyId !== null || Boolean(action.unavailable)}
+                aria-busy={busyId === action.id || undefined}
+                title={action.unavailable ? readLocalized(action.unavailable, language) : undefined}
+                onClick={() => {
+                  if (needsInput) {
+                    setExpandedActionId((cur) => (cur === action.id ? null : action.id));
+                    return;
+                  }
+                  void runBoardAction(action.id);
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {expandedAction?.context ? (
+        <form
+          className="the-world-objective-review-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const trimmed = contextText.trim();
+            if (expandedAction.context?.required && !trimmed) return;
+            void runBoardAction(expandedAction.id, trimmed);
+          }}
+        >
+          <textarea
+            className="the-world-objective-review-input"
+            rows={2}
+            maxLength={expandedAction.context.maxLength}
+            value={contextText}
+            placeholder={readLocalized(expandedAction.context.placeholder, language)}
+            onChange={(event) => setContextText(event.target.value)}
+          />
+          <div className="the-world-objective-review-form-foot">
+            <button
+              type="button"
+              className="the-world-objective-review-btn"
+              disabled={busyId !== null}
+              onClick={() => {
+                setExpandedActionId(null);
+                setContextText("");
+              }}
+            >
+              {t("objectives.panel.close")}
+            </button>
+            <button
+              type="submit"
+              className="the-world-objective-review-btn is-primary"
+              disabled={busyId !== null || (expandedAction.context.required && !contextText.trim())}
+            >
+              {readLocalized(expandedAction.label, language)}
+            </button>
+          </div>
+        </form>
+      ) : null}
+      {notice ? (
+        <p className="the-world-objective-review-error" role="alert">
+          {notice}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function WorldObjectiveDetailView(props: {
   readonly commodoreId: string;
   readonly objectiveId: string;
   readonly tab: "goal" | "crew";
   readonly onSwitchTab: (tab: "goal" | "crew") => void;
   readonly onOpenObjective: (objectiveId: string) => void;
-}): ReactNode {
+}) {
   const locale = activeLocale();
+  const t = getObjectivesT(locale);
+  const objective = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    () => findAnyObjective(props.objectiveId),
+    () => null,
+  );
+
+  useEffect(() => {
+    if (!findAnyObjective(props.objectiveId)) {
+      void loadObjective(props.objectiveId).catch(() => undefined);
+    }
+  }, [props.objectiveId]);
+
+  const statusTone = objective?.done
+    ? "done"
+    : objective?.awaitingReview
+      ? "review"
+      : objective?.commander.started
+        ? "running"
+        : "fresh";
+  const statusText = objective?.done
+    ? t("objectives.review.complete")
+    : objective?.awaitingReview
+      ? t("objectives.review.sub").split("·")[0]?.trim() ?? t("objectives.review.complete")
+      : objective?.commander.started
+        ? t("objectives.state.running")
+        : t("objectives.state.fresh");
+
   return (
-    <div className="the-world-console-host">
+    <div className="the-world-console-host the-world-objective-detail-host">
+      {objective ? (
+        <header className="the-world-objective-header">
+          <div className="the-world-objective-title-row">
+            <h3 className="the-world-objective-title">{objective.title}</h3>
+            <span className={`the-world-objective-status-pill is-${statusTone}`}>{statusText}</span>
+          </div>
+          <div className="the-world-objective-subtabs" role="tablist" aria-label={t("objectives.tabs.aria")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={props.tab === "goal"}
+              className={`the-world-objective-subtab${props.tab === "goal" ? " is-active" : ""}`}
+              onClick={() => props.onSwitchTab("goal")}
+            >
+              {t("objectives.tabs.goal")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={props.tab === "crew"}
+              className={`the-world-objective-subtab${props.tab === "crew" ? " is-active" : ""}`}
+              onClick={() => props.onSwitchTab("crew")}
+            >
+              {t("objectives.missions.title")}
+            </button>
+          </div>
+        </header>
+      ) : null}
+      <WorldObjectiveReviewBar objectiveId={props.objectiveId} language={locale} />
       <CommanderRowPanel
         commodoreId={props.commodoreId}
         objectiveId={props.objectiveId}
@@ -1411,6 +1627,16 @@ export function renderObjectivePanel(props: {
       />
     </div>
   );
+}
+
+export function renderObjectivePanel(props: {
+  readonly commodoreId: string;
+  readonly objectiveId: string;
+  readonly tab: "goal" | "crew";
+  readonly onSwitchTab: (tab: "goal" | "crew") => void;
+  readonly onOpenObjective: (objectiveId: string) => void;
+}): ReactNode {
+  return <WorldObjectiveDetailView {...props} />;
 }
 
 export function openCreateCommodore(): void {

@@ -13490,7 +13490,7 @@ html[data-window-drag="true"] .the-world-root :is(
   transform: translateX(-50%);
   z-index: 26;
   width: min(720px, calc(100% - 32px));
-  max-height: min(268px, 31vh);
+  max-height: min(460px, 54vh);
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
@@ -13730,6 +13730,8 @@ html[data-window-drag="true"] .the-world-root :is(
   flex: 1 1 auto;
   overflow-y: auto;
   min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: oklch(100% 0 0 / 28%) transparent;
 }
 
 .the-world-standup-stage-head {
@@ -13917,6 +13919,191 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-standup-secondary-btn:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
+}
+
+/* ── 인월드 목표 상세 헤더 · 검토 승인/반려 바 ── */
+
+.the-world-objective-detail-host {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.the-world-objective-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid oklch(100% 0 0 / 12%);
+  background: oklch(17% 0.018 258 / 82%);
+}
+
+.the-world-objective-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.the-world-objective-title {
+  margin: 0;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  line-height: 1.35;
+  color: oklch(97% 0.006 85);
+  min-width: 0;
+  word-break: break-word;
+}
+
+.the-world-objective-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 0 / 14%);
+  background: oklch(22% 0.018 258 / 90%);
+  color: oklch(88% 0.01 255);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.the-world-objective-status-pill.is-review {
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, transparent);
+  background: color-mix(in oklch, var(--mongle-amber) 18%, oklch(18% 0.02 258));
+  color: color-mix(in oklch, var(--mongle-amber) 86%, oklch(98% 0.005 85));
+}
+
+.the-world-objective-status-pill.is-done {
+  border-color: color-mix(in oklch, var(--mongle-teal) 52%, transparent);
+  background: color-mix(in oklch, var(--mongle-teal) 16%, oklch(18% 0.02 258));
+  color: color-mix(in oklch, var(--mongle-teal) 84%, oklch(98% 0.005 85));
+}
+
+.the-world-objective-subtabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.the-world-objective-subtab {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 0 / 12%);
+  background: oklch(20% 0.018 258 / 72%);
+  color: oklch(80% 0.01 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-objective-subtab.is-active {
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 54%, transparent);
+  background: color-mix(in oklch, var(--mongle-cerulean) 20%, oklch(20% 0.02 258));
+  color: oklch(98% 0.005 85);
+}
+
+.the-world-objective-subtab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-objective-review-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 38%, oklch(100% 0 0 / 12%));
+  background: color-mix(in oklch, var(--mongle-amber) 10%, oklch(17% 0.02 258 / 88%));
+}
+
+.the-world-objective-review-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.the-world-objective-review-sub {
+  font-size: var(--t-xs);
+  color: oklch(92% 0.008 85);
+}
+
+.the-world-objective-review-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.the-world-objective-review-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 0 / 16%);
+  background: oklch(23% 0.02 258 / 90%);
+  color: oklch(93% 0.008 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.the-world-objective-review-btn.is-primary {
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, transparent);
+  background: color-mix(in oklch, var(--mongle-amber) 24%, oklch(21% 0.022 258));
+  color: oklch(99% 0.004 85);
+}
+
+.the-world-objective-review-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.the-world-objective-review-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-objective-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.the-world-objective-review-input {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid oklch(100% 0 0 / 16%);
+  background: oklch(14% 0.018 258 / 90%);
+  color: oklch(96% 0.006 85);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  resize: vertical;
+}
+
+.the-world-objective-review-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.the-world-objective-review-error {
+  margin: 0;
+  font-size: var(--t-2xs);
+  color: var(--coral);
 }
 
 .the-world-standup-empty,

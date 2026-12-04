@@ -684,7 +684,7 @@ export const WorldHud = memo(function WorldHud({
     return () => window.cancelAnimationFrame(id);
   }, [expandedVillageIds, filteredVillages, isFastTravelOpen, updateListScrollHint]);
 
-  const handleWarpDestination = (x: number, z: number, label: string, toastText?: string) => {
+  const handleWarpDestination = (x: number, z: number, label: string, _toastText?: string) => {
     if (!guardDrawerDraftBeforeSwitch()) return;
     closeAllPopovers();
     playWarp();
@@ -693,7 +693,6 @@ export const WorldHud = memo(function WorldHud({
     } else {
       closeAllWorldModals();
       requestWorldTeleport(x, z);
-      onStatusBanner(toastText ?? t("theWorld.stage.warpVillageToast", { name: label }));
     }
   };
 
@@ -712,7 +711,6 @@ export const WorldHud = memo(function WorldHud({
     } else {
       closeAllWorldModals();
       requestWorldTeleport(approachX, approachZ);
-      onStatusBanner(t("theWorld.stage.warpVillageToast", { name: `${village.label} · ${district.label}` }));
     }
     selectDistrict(district.id);
   };
@@ -826,12 +824,64 @@ export const WorldHud = memo(function WorldHud({
     onOnboardingHintVisibleChange?.(showOnboardingHint);
   }, [onOnboardingHintVisibleChange, showOnboardingHint]);
 
-  // 첫 이동(WASD/방향키) 또는 카메라 드래그 입력 시 1회성 조작 힌트를 자동 페이드아웃해 시야를 비운다.
+  const onboardingShownRef = useRef(false);
+  useEffect(() => {
+    if (showOnboardingHint) {
+      onboardingShownRef.current = true;
+    }
+  }, [showOnboardingHint]);
+
+  // 첫 드로어·모달·점호·비행·팝오버 진입이 발생하면 1회성 조작 힌트를 영구 정리해 닫은 뒤 다시 뜨지 않게 한다.
+  useEffect(() => {
+    if (onboardingDismissed || !onboardingShownRef.current) return;
+    if (
+      hideBottom
+      || store.interactionMode !== "closed"
+      || store.selectedDistrictId !== null
+      || store.overviewMode
+      || store.chatActive
+      || store.sittingAtCampfire
+      || store.focusTimerOpen
+      || store.photoMode
+      || store.cinemaMode
+      || store.standupOpen
+      || store.questBoardOpen
+      || store.mailboxOpen
+      || store.warRoomOpen
+      || store.admiralCustomizerOpen
+      || store.gazetteOpen
+      || store.stampBookOpen
+      || store.roundtableOpen
+      || isAnyPopoverOpen
+    ) {
+      handleDismissOnboarding();
+    }
+  }, [
+    handleDismissOnboarding,
+    hideBottom,
+    isAnyPopoverOpen,
+    onboardingDismissed,
+    store.admiralCustomizerOpen,
+    store.chatActive,
+    store.cinemaMode,
+    store.focusTimerOpen,
+    store.gazetteOpen,
+    store.interactionMode,
+    store.mailboxOpen,
+    store.overviewMode,
+    store.photoMode,
+    store.questBoardOpen,
+    store.roundtableOpen,
+    store.selectedDistrictId,
+    store.sittingAtCampfire,
+    store.stampBookOpen,
+    store.standupOpen,
+    store.warRoomOpen,
+  ]);
+
+  // 첫 이동·단축키(WASD/방향키/Tab/G/E/F 등) 또는 첫 클릭/드래그 입력 시 1회성 조작 힌트를 자동 정리해 시야를 비운다.
   useEffect(() => {
     if (!showOnboardingHint) return;
-    let dragStartX = 0;
-    let dragStartY = 0;
-    let dragging = false;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
       if (event.target instanceof HTMLElement) {
@@ -848,36 +898,42 @@ export const WorldHud = memo(function WorldHud({
         || code === "ArrowDown"
         || code === "ArrowLeft"
         || code === "ArrowRight"
+        || code === "Tab"
+        || code === "KeyG"
+        || code === "KeyE"
+        || code === "KeyF"
+        || code === "KeyR"
+        || code === "KeyC"
+        || code === "KeyP"
+        || code === "KeyM"
+        || code === "Enter"
+        || code === "Space"
+        || code === "Slash"
+        || code === "Digit1"
+        || code === "Digit2"
+        || code === "Digit3"
       ) {
         handleDismissOnboarding();
       }
     };
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof HTMLCanvasElement) {
-        dragging = true;
-        dragStartX = event.clientX;
-        dragStartY = event.clientY;
-      }
-    };
-    const onPointerMove = (event: PointerEvent) => {
-      if (!dragging) return;
-      if (Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY) > 18) {
-        dragging = false;
+      if (event.button !== 0) return;
+      const target = event.target;
+      if (target instanceof HTMLCanvasElement) {
         handleDismissOnboarding();
+        return;
       }
-    };
-    const onPointerUp = () => {
-      dragging = false;
+      if (target instanceof HTMLElement && !target.closest(".the-world-onboarding-hint")) {
+        if (target.closest("button, a, [role='button'], [role='tab']")) {
+          handleDismissOnboarding();
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown, { passive: true });
     window.addEventListener("pointerdown", onPointerDown, { passive: true });
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
-    window.addEventListener("pointerup", onPointerUp, { passive: true });
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
     };
   }, [handleDismissOnboarding, showOnboardingHint]);
 

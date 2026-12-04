@@ -87,7 +87,6 @@ export function WorldRadialMenu({
       label: t("theWorld.radial.approach"),
       run: () => {
         requestApproachActor(actor.id);
-        onStatusBanner(t("theWorld.radial.approachToast", { name: actor.name }));
       },
     };
 

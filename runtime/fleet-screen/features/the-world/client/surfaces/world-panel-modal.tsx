@@ -506,7 +506,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       <div className="the-world-drawer-tabs" role="tablist" aria-label={t("theWorld.panel.tabsAria")}>
         {tabs.map((tab) => {
           const active = isCommodore
-            ? (!inspectedObjectiveId && mode === tab.id)
+            ? (inspectedObjectiveId ? tab.id === "goals" : mode === tab.id)
             : mode === tab.id;
           return (
             <button

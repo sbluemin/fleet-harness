@@ -145,6 +145,17 @@ export function resolveStandupPresentationPose(
     : { worldAnim: "idle", expression: "normal", blush: 0.12 };
 }
 
+/**
+ * P2-1 광장 아침 점호 중 정지한 사령관이 제독(관람자)을 정면으로 바라봐야 하는지 결정하는 점호 전용 정책.
+ * 더 월드와 데스크톱 컴패니언이 공유하는 캐릭터 연출 원본(`actor-presentation-policy.ts`)이 소유한다.
+ */
+export function shouldStandupActorFaceViewer(
+  standup: StandupPresentationPolicyInput | null | undefined,
+  moving: boolean,
+): boolean {
+  return Boolean(standup) && !moving;
+}
+
 export interface ActorPresentationInput {
   readonly state: MongleState;
   readonly activity?: MongleActivity | null | undefined;
