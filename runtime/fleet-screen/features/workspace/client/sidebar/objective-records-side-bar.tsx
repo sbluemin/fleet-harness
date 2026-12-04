@@ -879,6 +879,12 @@ export function ObjectiveRecordsSideBar({
   const otherConsoles = consoles.sectioned ? consoles.entries.filter((entry) => !entry.active).map(rosterSection) : null;
   const beforeConsoles = seamOrder ? consoles.entries.slice(0, Math.max(0, activeIndex)).map(rosterSection) : null;
   const afterConsoles = seamOrder ? consoles.entries.slice(activeIndex + 1).map(rosterSection) : otherConsoles;
+  const topEntries: ReactNode[] = [];
+  const lastTopEntries: ReactNode[] = [];
+  for (const { id, placement, render: Render } of registry.sidebarTopEntries) {
+    const entries = placement === "last" ? lastTopEntries : topEntries;
+    entries.push(<FeatureErrorBoundary key={id} fallback={null}><Render compact={compact} /></FeatureErrorBoundary>);
+  }
 
   return (
     <aside
@@ -898,14 +904,7 @@ export function ObjectiveRecordsSideBar({
 
       <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
         <ApprovalSidebarEntry compact={compact} />
-        {registry.sidebarTopEntries.map((entry) => {
-          const Render = entry.render;
-          return (
-            <FeatureErrorBoundary key={entry.id} fallback={null}>
-              <Render compact={compact} />
-            </FeatureErrorBoundary>
-          );
-        })}
+        {topEntries}
         {commandBoardEnabled ? (compact ? (
           <button
             type="button"
@@ -940,11 +939,12 @@ export function ObjectiveRecordsSideBar({
               toggleCommandBoard();
             }}
           >
-            <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={14} /></span>
+            <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={15} /></span>
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
             {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
           </button>
         )) : null}
+        {lastTopEntries}
       </div>
 
       <div className="side-bar-wide">

@@ -3082,7 +3082,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 .side-bar-command-board-icon {
   display: inline-grid;
   place-items: center;
-  width: 24px;
+  width: 15px;
   height: 24px;
   flex: none;
   color: var(--text-primary);
