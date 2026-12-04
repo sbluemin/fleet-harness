@@ -33,13 +33,14 @@ export interface SidebarFooterEntryDescriptor {
   readonly render: (context: SidebarFooterEntryContext) => ReactNode;
 }
 
-/** 왼쪽 사이드바 최상단(「목표」 행 바로 아래)에 고정되는 플러그인 진입 항목. */
+/** 왼쪽 사이드바 상단 탐색 묶음의 진입 항목. */
 export interface SidebarTopEntryContext {
   readonly compact: boolean;
 }
 
 export interface SidebarTopEntryDescriptor {
   readonly id: string;
+  readonly placement?: "last";
   readonly render: (context: SidebarTopEntryContext) => ReactNode;
 }
 

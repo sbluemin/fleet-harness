@@ -110,7 +110,7 @@ export function createCommodoreClient(board: CommodoreBoardClient | null) {
     subscribeMentionTargets: subscribeCommodoreMentions,
     messageMentionTarget: messageCommodoreMention,
     theaterInboxSections: [commodoreInboxSection],
-    sidebarTopEntries: [{ id: "global-plugins", render: () => <GlobalPluginsEntry /> }],
+    sidebarTopEntries: [{ id: "global-plugins", placement: "last", render: () => <GlobalPluginsEntry /> }],
     persistentComponents: [
       { id: "global-plugins", render: () => <GlobalPluginsHost /> },
       { id: "commodore-language", render: ({ language }) => { if (language) noteCommodoreLanguage(language); return null; } },
