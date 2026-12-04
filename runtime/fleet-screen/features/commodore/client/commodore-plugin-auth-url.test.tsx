@@ -8,7 +8,7 @@ import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } fr
 import { bindScreenSlotsForTest } from "../../../core/client/src/runtime/screen-runtime.js";
 import { bindActiveServerController, createActiveServerController } from "../../../core/client/src/runtime/server-bucket.js";
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
-import { GlobalPluginsEntry, GlobalPluginsHost, safePluginAuthUrl } from "./commodore-plugins.js";
+import { GlobalPluginsHost, MobileGlobalPluginsRow, safePluginAuthUrl } from "./commodore-plugins.js";
 import { installCommodoreState } from "./commodore-state.js";
 import type { CommodoreClientDeps } from "./deps.js";
 import { installGlobalPlugins } from "./global-plugins.js";
@@ -130,9 +130,7 @@ function mountPluginsAuthHost(options: {
     cleanups.push(installGlobalPlugins(consoleEvents));
     root!.render(
       <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
-        <div className="is-compact">
-          <GlobalPluginsEntry />
-        </div>
+        <MobileGlobalPluginsRow />
         <GlobalPluginsHost />
       </PopupLayerProvider>,
     );
@@ -143,10 +141,10 @@ function mountPluginsAuthHost(options: {
 
 async function openPaletteAndClickSignIn(hostContainer: HTMLElement): Promise<void> {
   await flush();
-  const pill = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
-  expect(pill).not.toBeNull();
+  const trigger = mountNode!.querySelector<HTMLButtonElement>(".mobile-group-row");
+  expect(trigger).not.toBeNull();
   await act(async () => {
-    pill!.click();
+    trigger!.click();
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();

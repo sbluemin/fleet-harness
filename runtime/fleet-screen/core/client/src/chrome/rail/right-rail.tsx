@@ -53,6 +53,8 @@ interface RightRailProps {
    * 최소 폭과 여백을 넘긴다. 카드 폭 상한만 바뀌고, 기억한 외곽 폭은 그대로 보존된다.
    */
   readonly reservedArenaWidth?: number;
+  /** 참이면 열린 패널의 선택·폭 기억을 건드리지 않고 시각·점유 폭(0)만 숨긴다(독립 본문 스테이지용). */
+  readonly hidden?: boolean;
 
 }
 
@@ -77,7 +79,7 @@ function declaredWidthOf(binding: RailEntryBinding | null): number {
  * 도구 탭(RailToolIcons)을 세우고, 카드는 켜진 도구가 있을 때만 선다.
  */
 // 부모(ObjectiveRecords)는 운영 상태가 바뀔 때마다 다시 그린다 — 받는 값이 그대로면 레일(과 열린 패널 본문)은 따라 그리지 않는다.
-export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjective, header, panelClassName, panelStyle, reservedArenaWidth = 148 }: RightRailProps) {
+export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjective, header, panelClassName, panelStyle, reservedArenaWidth = 148, hidden = false }: RightRailProps) {
   const t = useT();
   const connection = useSyncExternalStore(subscribe, () => getState().connection, () => "connecting" as const);
   const connectionLostAt = useSyncExternalStore(subscribe, () => getState().connectionLostAt, () => null);
@@ -107,7 +109,7 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
     : (paneEntries.find((binding) => binding.entry.id === activePanelId) ?? null);
   // 빈 대화에서는 Theater 도구의 본문을 내린다. 선택한 도구 id는 보존해 다음 대화에서 같은 도구가 다시 선다.
   // 사령관 대화는 등록 때 opensWithoutTheater 를 표시한다. Theater가 0개여도 그 패널은 연다.
-  const hasPanel = activeBinding !== null && (theaterId !== null || standsWithoutTheater(activeBinding.entry));
+  const hasPanel = !hidden && activeBinding !== null && (theaterId !== null || standsWithoutTheater(activeBinding.entry));
   const [viewportWidth, setViewportWidth] = useState(() => getConsoleAreaWidth());
   // 부유 사이드바 카드의 점유 폭 — 두 카드는 같은 층(z --z-rail)의 절대 배치라 그리드가
   // 겹침을 막아 주지 않는다. 레일 폭 상한이 이 점유를 빼지 않으면 드래그·End 키 한 번에
@@ -226,7 +228,7 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
     overlayReturnRef.current = { id: activePanelId!, previous: lastPanelRef.current, occupied: getRailStoreSnapshot().railOccupiedPx };
   }
   const restoringOverlay = activePanelId === null && overlayReturnRef.current !== null;
-  const occupiedWidth = wholeOverlay || restoringOverlay ? overlayReturnRef.current?.occupied ?? 0 : slotWidth;
+  const occupiedWidth = hidden ? 0 : wholeOverlay || restoringOverlay ? overlayReturnRef.current?.occupied ?? 0 : slotWidth;
   useLayoutEffect(() => {
     const previous = overlayReturnRef.current;
     if (activePanelId === null && previous) {
@@ -238,7 +240,7 @@ export const RightRail = memo(function RightRail({ theaterId, api, onLaunchObjec
     lastPanelRef.current = activePanelId;
     reportRailOccupiedPx(occupiedWidth, !isDragging);
   }, [activePanelId, wholeOverlay, occupiedWidth, isDragging]);
-  usePaneOverlay(wholeOverlay, rootRef, () => { if (activePanelId) dismissRailPanel(activePanelId); });
+  usePaneOverlay(wholeOverlay && !hidden, rootRef, () => { if (activePanelId) dismissRailPanel(activePanelId); });
 
 
   const handleResizeDragStart = useCallback((e: React.PointerEvent) => {

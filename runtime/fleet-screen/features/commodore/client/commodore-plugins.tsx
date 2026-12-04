@@ -12,6 +12,7 @@ import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { openStageView, useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import type { ClientConsoleEventsCapability } from "../../workspace/shared/navigation-ports.js";
 import { SettingsGroup, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { effectiveCommodorePlugins, marketplaceIconPath, pluginIconPath, splitPluginId, type GlobalPluginReplacement, type CommodorePluginAuthView, type PluginServerAuthView, type MarketplaceErrorCode, type MarketplaceView, type PluginCatalogEntry, type PluginCatalogView, type PluginComponents, type PluginContents, type PluginDetail } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
@@ -495,12 +496,19 @@ function GlobalPluginMark() {
   return <svg className="commodore-global-mark" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 2.2 14 5.3 8 8.4 2 5.3Z" /><path d="M2.4 8.2 8 11.1l5.6-2.9M2.4 11 8 13.9l5.6-2.9" /></svg>;
 }
 
+const GLOBAL_PLUGINS_STAGE_ID = "global-plugins";
+
 let globalTrigger: HTMLElement | null = null;
 const globalPaletteListeners = new Set<() => void>();
 const subscribeGlobalPalette = (listener: () => void) => { globalPaletteListeners.add(listener); return () => { globalPaletteListeners.delete(listener); }; };
 const useGlobalPalette = () => useSyncExternalStore(subscribeGlobalPalette, () => globalTrigger !== null, () => false);
 function openGlobalPalette(trigger: HTMLElement): void {
   globalTrigger = trigger;
+  for (const listener of globalPaletteListeners) listener();
+}
+function dismissGlobalPalette(): void {
+  if (globalTrigger === null) return;
+  globalTrigger = null;
   for (const listener of globalPaletteListeners) listener();
 }
 function closeGlobalPalette(): void {
@@ -534,19 +542,19 @@ export function MobileGlobalPluginsRow() {
 export function GlobalPluginsEntry() {
   const t = getT(useConsoleLocale());
   const global = useGlobalPlugins();
-  const open = useGlobalPalette();
+  const open = useStageViewOpen(GLOBAL_PLUGINS_STAGE_ID);
   const trigger = useRef<HTMLButtonElement>(null);
   const [tip, setTip] = useState<DOMRect | null>(null);
   const plugins = global.view?.plugins ?? [];
   const label = t("commodore.plugins.global.countAria", { n: plugins.length });
   const showTip = () => setTip(trigger.current?.closest(".is-compact") ? trigger.current.getBoundingClientRect() : null);
   return <>
-    <button ref={trigger} type="button" className="commodore-plugins-nav" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => { setTip(null); openGlobalPalette(event.currentTarget); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
+    <button ref={trigger} type="button" className={`commodore-plugins-nav${open ? " is-active" : ""}`} aria-label={label} aria-current={open ? "page" : undefined} onClick={() => { setTip(null); dismissGlobalPalette(); openStageView(GLOBAL_PLUGINS_STAGE_ID); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
       <svg className="commodore-plugins-nav-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
       <span className="commodore-plugins-nav-label">{t("commodore.plugins.global.title")}</span>
       <span className="commodore-plugins-nav-count" aria-hidden="true">{plugins.length}</span>
     </button>
-    <PopupPortal open={Boolean(tip && !open)} mode="passive">
+    <PopupPortal open={Boolean(tip)} mode="passive">
       {tip ? <span className="commodore-plugins-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
     </PopupPortal>
   </>;

@@ -40,7 +40,8 @@ import { CommodoreDeleteDialog } from "./commodore-delete-modal.js";
 import type { CommodoreDeleteFrame } from "./commodore-delete-body.js";
 import { replaceCommodoreList } from "./commodore-list.js";
 import { MobileCommodore } from "./commodore-mobile.js";
-import { GlobalPluginsEntry, GlobalPluginsHost } from "./commodore-plugins.js";
+import { GlobalPluginsEntry, GlobalPluginsHost, MobileGlobalPluginsRow } from "./commodore-plugins.js";
+import { __resetStageViewStoreForTests, isStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import { installCommodoreState, loadCommodore, openCommodoreMobile } from "./commodore-state.js";
 import type { CommodoreClientDeps } from "./deps.js";
@@ -297,10 +298,11 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
       if (withProvider) expect(fake.popups.getHoldCount()).toBe(0);
     });
 
-    it(`uses passive show() for GlobalPluginsEntry tooltip and preserves PluginPalette multi-step Escape (${mode})`, async () => {
+    it(`uses passive show() for GlobalPluginsEntry tooltip, routes desktop entry to stage without modal hold, and preserves PluginPalette multi-step Escape (${mode})`, async () => {
       const { fake, wrap, hostContainer } = setupHost(withProvider);
       const testStorage = bindTestStorage();
       cleanups.push(() => testStorage.unbind());
+      cleanups.push(() => __resetStageViewStoreForTests());
 
       const conn = createFakeServerConnection({
         id: "srv-p2b",
@@ -342,6 +344,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
             <div className="is-compact">
               <GlobalPluginsEntry />
             </div>
+            <MobileGlobalPluginsRow />
             <GlobalPluginsHost />
           </>,
         ));
@@ -350,7 +353,9 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
       });
 
       const pill = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
+      const mobileRow = mountNode!.querySelector<HTMLButtonElement>(".mobile-group-row");
       expect(pill).not.toBeNull();
+      expect(mobileRow).not.toBeNull();
 
       // Focusing the compact pill opens its passive tooltip via show() without acquiring a modal hold().
       act(() => { pill!.focus(); });
@@ -362,7 +367,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
         expect(fake.popups.getHoldCount()).toBe(0);
       }
 
-      // Clicking the pill closes the tooltip and opens the blocking PluginPalette modal.
+      // Clicking the desktop left-nav pill closes the tooltip and opens the stage view without a blocking modal hold.
       await act(async () => {
         pill!.click();
         await Promise.resolve();
@@ -370,11 +375,26 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
       });
 
       expect(hostContainer.querySelector(".commodore-plugins-nav-tip")).toBeNull();
+      expect(isStageViewOpen("global-plugins")).toBe(true);
+      expect(pill!.getAttribute("aria-current")).toBe("page");
+      expect(hostContainer.querySelector(".commodore-palette")).toBeNull();
+      if (withProvider) {
+        expect(fake.popups.getShowCount()).toBe(0);
+        expect(fake.popups.getHoldCount()).toBe(0);
+        expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);
+      }
+
+      // Clicking the explicit mobile/palette entry still opens the blocking PluginPalette modal.
+      await act(async () => {
+        mobileRow!.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
       const palette = hostContainer.querySelector<HTMLElement>(".commodore-palette");
       expect(palette).not.toBeNull();
       if (withProvider) {
         expect(popupHost!.contains(palette!)).toBe(true);
-        expect(fake.popups.getShowCount()).toBe(0);
         expect(fake.popups.getHoldCount()).toBe(1);
         expect(document.documentElement.hasAttribute("data-modal-open")).toBe(true);
       }
@@ -401,11 +421,11 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
       expect(hostContainer.querySelector(".commodore-plugin-detail")).toBeNull();
       if (withProvider) expect(fake.popups.getHoldCount()).toBe(1);
 
-      // Escape #2 closes PluginPalette and restores focus to the opener pill.
+      // Escape #2 closes PluginPalette and restores focus to the opener button.
       pressEscape();
       expect(leakedBubble).not.toHaveBeenCalled();
       expect(hostContainer.querySelector(".commodore-palette")).toBeNull();
-      expect(document.activeElement).toBe(pill);
+      expect(document.activeElement).toBe(mobileRow);
       if (withProvider) {
         expect(fake.popups.getHoldCount()).toBe(0);
         expect(document.documentElement.hasAttribute("data-modal-open")).toBe(false);

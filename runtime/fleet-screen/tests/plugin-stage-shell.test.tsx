@@ -1,0 +1,457 @@
+// @vitest-environment jsdom
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+
+import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, resetRailStoreHydration } from "../core/client/src/chrome/rail/rail-store.js";
+import { FeatureRegistryProvider, useFeatureRegistry, type FeatureRegistry } from "../core/client/src/integration/feature-registry.js";
+import { getState } from "../core/client/src/integration/store.js";
+import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
+import { bindTestStorage, createFakeScreenSlots, createFakeServerConnection } from "../core/client/src/runtime/fake-slots.js";
+import { bindScreenSlotsForTest } from "../core/client/src/runtime/screen-runtime.js";
+import { bindActiveServerController, bindActiveServerForTest, createActiveServerController } from "../core/client/src/runtime/server-bucket.js";
+import { createServerStore, createServerStoreRegistry } from "../core/client/src/runtime/server-store.js";
+import { GlobalPluginsEntry, GlobalPluginsHost, MobileGlobalPluginsRow } from "../features/commodore/client/commodore-plugins.js";
+import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
+import type { CommodoreClientDeps } from "../features/commodore/client/deps.js";
+import { installGlobalPlugins } from "../features/commodore/client/global-plugins.js";
+import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
+import { openCommanderConversation } from "../features/workspace/client/commander-tab/commander-navigation.js";
+import { __resetCommandBoardStoreForTests, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
+import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
+import { getContextRailState, setContextFlyout, setContextRailEnabled } from "../features/workspace/client/conversation/context-rail/store.js";
+import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
+import { openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
+import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
+import { openWorkbenchTile, resetWorkbenchForTest } from "../features/workspace/client/conversation/workbench/workbench-store.js";
+import type { ConversationSurfaceDescriptor } from "../features/workspace/shared/conversation-surfaces.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+if (typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect !== "function") {
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+
+const SURFACE_WITH_RAIL_ID = "test-commodore-with-rail";
+const SURFACE_PLAIN_ID = "test-commodore-plain";
+
+let root: Root | null = null;
+let mountNode: HTMLDivElement | null = null;
+let popupHost: HTMLDivElement | null = null;
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  act(() => root?.unmount());
+  mountNode?.remove();
+  popupHost?.remove();
+  root = null;
+  mountNode = null;
+  popupHost = null;
+  while (cleanups.length > 0) cleanups.pop()?.();
+  __resetStageViewStoreForTests();
+  __resetCommandBoardStoreForTests();
+  resetWorkbenchForTest();
+  resetRailStoreHydration();
+  bindViewModeLayoutPolicy("auto");
+  vi.restoreAllMocks();
+});
+
+function createTestRegistry(base: FeatureRegistry, options: {
+  readonly worldActiveRef: { current: boolean };
+  readonly onWorldClose: () => void;
+}): FeatureRegistry {
+  const worldListeners = new Set<() => void>();
+  const surfaceWithRail: ConversationSurfaceDescriptor = {
+    id: SURFACE_WITH_RAIL_ID,
+    title: () => "Surface With Rail",
+    defaultTab: "test-conv-tab",
+    tabs: [{ id: "test-conv-tab", title: "Overview", icon: null, render: () => <div data-testid="rail-tab-body">Rail Tab</div> }],
+    render: () => <div data-testid="surface-with-rail-body">Conversation With Rail</div>,
+  };
+  const surfacePlain: ConversationSurfaceDescriptor = {
+    id: SURFACE_PLAIN_ID,
+    title: () => "Plain Surface",
+    render: () => <div data-testid="surface-plain-body">Plain Conversation</div>,
+  };
+  return {
+    ...base,
+    stageViews: [
+      ...base.stageViews.filter((view) => view.id !== "global-plugins"),
+      { id: "global-plugins", render: () => <div data-testid="plugins-stage-body">Global Plugins Stage</div> },
+    ],
+    railEntries: [
+      ...base.railEntries,
+      { id: "test-extra-rail", title: "Extra", icon: null, scope: "fleet", opensWithoutTheater: true, conversationTab: true, panes: ["test-extra-pane"], pluginId: "test" },
+    ],
+    panes: [
+      ...base.panes,
+      { id: "test-extra-pane", role: "primary", mounts: ["rail"], title: () => "Extra", render: () => <div data-testid="extra-rail-body">Extra Rail</div> },
+    ],
+    conversationSurfaces: [
+      ...base.conversationSurfaces,
+      { ...surfaceWithRail, pluginId: "test" },
+      { ...surfacePlain, pluginId: "test" },
+    ],
+    theWorld: {
+      ...base.theWorld,
+      isEnabled: () => true,
+      subscribeEnabled: () => () => {},
+      isActive: () => options.worldActiveRef.current,
+      subscribeActive: (listener) => {
+        worldListeners.add(listener);
+        return () => { worldListeners.delete(listener); };
+      },
+      close: () => {
+        if (!options.worldActiveRef.current) return;
+        options.worldActiveRef.current = false;
+        options.onWorldClose();
+        for (const listener of worldListeners) listener();
+      },
+      Layer: () => (options.worldActiveRef.current ? <div data-testid="world-layer">The World</div> : null),
+    },
+  };
+}
+
+function setupShellHarness() {
+  const testStorage = bindTestStorage();
+  cleanups.push(() => testStorage.unbind());
+
+  const conn = createFakeServerConnection({
+    id: "srv-stage",
+    kind: "home",
+    status: "open",
+    onRequest: (path) => {
+      if (path.endsWith("/commodore/plugins/global/list")) {
+        return Response.json({ plugins: ["alpha@official"], objectiveExcluded: [], installedBy: {} });
+      }
+      if (path.endsWith("/commodore/marketplaces/list")) {
+        return Response.json({ marketplaces: [], plugins: [] });
+      }
+      return Response.json({});
+    },
+  });
+  const fake = createFakeScreenSlots({ connections: [conn], layout: "wide" });
+  cleanups.push(bindScreenSlotsForTest(fake.slots));
+
+  const store = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+  cleanups.push(() => store.dispose());
+  cleanups.push(bindActiveServerForTest(store));
+
+  const consoleEvents = { subscribe: () => () => {}, onReconnect: () => () => {} };
+  cleanups.push(installCommodoreState({
+    api: { fetch: (path: string, init?: RequestInit) => conn.request(path, init), url: (path: string) => path },
+    consoleEvents,
+    consoleState: { subscribe: () => () => {}, getConnection: () => "live" },
+    experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true }), subscribe: () => () => {} },
+  } as unknown as CommodoreClientDeps));
+  cleanups.push(installGlobalPlugins(consoleEvents));
+
+  // Enable commandBoard & theWorld experiments on this server store so openCommandBoard succeeds.
+  hydrateGlobalSettings({
+    experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
+    shortcuts: {},
+  } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
+
+  // Register a lightweight context-rail provider for SURFACE_WITH_RAIL_ID so we observe ContextRail hide/restore.
+  cleanups.push(registerContextRailProvider(({ scope, children }) => {
+    if (scope.kind !== "surface" || scope.surfaceId !== SURFACE_WITH_RAIL_ID) return null;
+    return children(
+      [{
+        id: "ctx-session-1",
+        name: "Commodore",
+        role: "commodore",
+        focus: true,
+        measure: { occupied: 1000, max: 10000, slices: [], memoryFiles: [], mcpTools: [], skills: [] },
+      }],
+      [],
+    );
+  }));
+
+  popupHost = document.createElement("div");
+  document.body.append(popupHost);
+  fake.popups.root.set(popupHost);
+
+  mountNode = document.createElement("div");
+  document.body.append(mountNode);
+  root = createRoot(mountNode);
+
+  const worldActiveRef = { current: false };
+  const onWorldClose = vi.fn();
+
+  function Harness() {
+    const base = useFeatureRegistry();
+    const registry = createTestRegistry(base, { worldActiveRef, onWorldClose });
+    const railApi = {
+      fetch: async () => new Response("{}", { status: 200 }),
+      url: (path: string) => path,
+      subscribe: () => () => {},
+      resync: () => () => {},
+    };
+    return (
+      <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
+        <FeatureRegistryProvider value={registry}>
+          <ConversationShellHost />
+          <div className="side-bar-nav-wrap">
+            <GlobalPluginsEntry />
+          </div>
+          <MobileGlobalPluginsRow />
+          <GlobalPluginsHost />
+          <ConversationStage
+            state={getState()}
+            insets={{ top: 0, right: 0, bottom: 0, left: 0 }}
+            language="en"
+            objectiveRecordKinds={[]}
+            onClose={() => {}}
+            toolContext={{
+              language: "en",
+              theme: "dark",
+              theaterId: "t1",
+              commodoreId: "c1",
+              pathContext: { kind: "root", relPath: null, label: "Theater" },
+              api: railApi,
+            } as unknown as Parameters<typeof ConversationStage>[0]["toolContext"]}
+          />
+          <ConversationRightRail theaterId="t1" api={railApi} />
+        </FeatureRegistryProvider>
+      </PopupLayerProvider>
+    );
+  }
+
+  act(() => {
+    root!.render(<Harness />);
+  });
+
+  return { store, fake, worldActiveRef, onWorldClose };
+}
+
+describe("plugin stage shell integration", () => {
+  it("enters GlobalPluginsStage idempotently on desktop without a modal scrim, and exits cleanly via other navigation", () => {
+    const { store, worldActiveRef, onWorldClose } = setupShellHarness();
+
+    act(() => {
+      openConversationSurface(SURFACE_PLAIN_ID, {}, store);
+    });
+    expect(mountNode!.querySelector('[data-testid="surface-plain-body"]')).not.toBeNull();
+
+    const navBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav")!;
+    expect(navBtn).not.toBeNull();
+    expect(navBtn.getAttribute("aria-haspopup")).toBeNull();
+    expect(navBtn.getAttribute("aria-current")).toBeNull();
+
+    // Clicking Plugins opens the right-hand stage body with no modal or scrim.
+    act(() => { navBtn.click(); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    expect(navBtn.getAttribute("aria-current")).toBe("page");
+    expect(navBtn.classList.contains("is-active")).toBe(true);
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
+    expect(mountNode!.querySelector('[data-testid="surface-plain-body"]')).toBeNull();
+    expect(popupHost!.querySelector('[aria-modal="true"]')).toBeNull();
+
+    // Clicking Plugins again while already active is idempotent (does NOT toggle back to conversation).
+    act(() => { navBtn.click(); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
+
+    // Navigating to Command Board closes Plugins stage; clicking Plugins again closes Command Board.
+    act(() => { expect(openCommandBoard(undefined, store)).toBe(true); });
+    expect(isCommandBoardOpen(store)).toBe(true);
+    expect(isStageViewOpen("global-plugins")).toBe(false);
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).toBeNull();
+
+    act(() => { navBtn.click(); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    expect(isCommandBoardOpen(store)).toBe(false);
+
+    // Opening Plugins while The World is active closes The World.
+    worldActiveRef.current = true;
+    act(() => { openStageView("global-plugins"); });
+    expect(onWorldClose).toHaveBeenCalledTimes(1);
+    expect(worldActiveRef.current).toBe(false);
+
+    // Navigating to another conversation exits Plugins without stealing focus from a focused destination control.
+    const externalFocus = document.createElement("button");
+    mountNode!.append(externalFocus);
+    externalFocus.focus();
+    act(() => { openConversationSurface(SURFACE_PLAIN_ID, {}, store); });
+    expect(isStageViewOpen("global-plugins")).toBe(false);
+    expect(mountNode!.querySelector('[data-testid="surface-plain-body"]')).not.toBeNull();
+    expect(document.activeElement).toBe(externalFocus);
+
+    // Navigating via openCommanderConversation also exits Plugins stage cleanly.
+    act(() => { navBtn.click(); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+    act(() => { openCommanderConversation("c1", "obj-1"); });
+    expect(isStageViewOpen("global-plugins")).toBe(false);
+  });
+
+  it("hides right conversation sidebar chrome on Plugins entry, restores prior open vs collapsed state on return, and avoids false reappearance on non-sidebar bodies", () => {
+    const { store } = setupShellHarness();
+
+    // 1) Conversation with ContextRail OPEN, ConversationWorkbench OPEN, and RightRail tab OPEN.
+    act(() => {
+      setContextRailEnabled(true, store);
+      openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store);
+    });
+    act(() => {
+      openWorkbenchTile({ kind: "surface", surfaceId: "test-workbench-surface", params: {} }, {}, store);
+    });
+    expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
+    expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
+    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-conv-tab");
+
+    act(() => { setContextFlyout("ctx-session-1", store); });
+    expect(getContextRailState(store).flyout).toBe("ctx-session-1");
+
+    // Enter Plugins -> ContextRail hidden, flyout cleared, ConversationWorkbench hidden, RightRail hidden with 0 occupied width, enabled preserved.
+    const navBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav")!;
+    act(() => { navBtn.click(); });
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
+    expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
+    expect(mountNode!.querySelector(".conversation-workbench")).toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
+    expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
+    expect(getContextRailState(store).flyout).toBeNull();
+    expect(getContextRailState(store).enabled).toBe(true);
+
+    // Return to conversation -> ContextRail (open), ConversationWorkbench (open), and RightRail tab (open) all restore.
+    act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
+    expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
+    expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
+    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-conv-tab");
+
+    // 2) Collapse both ContextRail and RightRail tab, enter Plugins, then return -> stays collapsed.
+    act(() => {
+      setContextRailEnabled(false, store);
+      dismissRailPanel("test-conv-tab");
+    });
+    expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
+
+    act(() => { navBtn.click(); });
+    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
+
+    act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
+    expect(getContextRailState(store).enabled).toBe(false);
+    expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
+
+    // 3) Re-open sidebar on conversation, enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> sidebar does NOT appear.
+    act(() => {
+      setContextRailEnabled(true, store);
+      openRailPanel("test-conv-tab");
+    });
+    expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
+
+    act(() => { navBtn.click(); });
+    act(() => { openCommandBoard(undefined, store); });
+    expect(isCommandBoardOpen(store)).toBe(true);
+    expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
+
+    act(() => { navBtn.click(); });
+    act(() => { openConversationSurface(SURFACE_PLAIN_ID, {}, store); });
+    expect(mountNode!.querySelector('[data-testid="surface-plain-body"]')).not.toBeNull();
+    expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
+    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
+
+    // 4) Non-surface RightRail panel hides visually/width-wise during Plugins without losing activePanelId, and restores on return.
+    act(() => { openRailPanel("test-extra-rail"); });
+    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
+    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
+
+    act(() => { navBtn.click(); });
+    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
+    expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
+    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
+
+    act(() => { openConversationSurface(SURFACE_PLAIN_ID, {}, store); });
+    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
+    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");
+  });
+
+  it("closes Plugins stage on server switch and desktop-to-mobile switch while preserving MobileGlobalPluginsRow palette", async () => {
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const connA = createFakeServerConnection({
+      id: "srv-a",
+      kind: "home",
+      status: "open",
+      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [], installedBy: {} }),
+    });
+    const connB = createFakeServerConnection({
+      id: "srv-b",
+      kind: "remote",
+      status: "open",
+      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [], installedBy: {} }),
+    });
+    const fake = createFakeScreenSlots({ connections: [connA, connB], layout: "wide" });
+    cleanups.push(bindScreenSlotsForTest(fake.slots));
+
+    const serverRegistry = createServerStoreRegistry({ connections: fake.slots.connections, screenStorage: testStorage.storage });
+    const controller = createActiveServerController(serverRegistry);
+    const unbindController = bindActiveServerController(controller);
+    cleanups.push(() => {
+      unbindController();
+      controller.dispose();
+      serverRegistry.disposeAll();
+    });
+
+    const consoleEvents = { subscribe: () => () => {}, onReconnect: () => () => {} };
+    cleanups.push(installCommodoreState({
+      api: { fetch: (path: string, init?: RequestInit) => (controller.active()?.request(path, init) ?? connA.request(path, init)), url: (path: string) => path },
+      consoleEvents,
+      consoleState: { subscribe: () => () => {}, getConnection: () => "live" },
+      experiments: { read: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }), subscribe: () => () => {} },
+    } as unknown as CommodoreClientDeps));
+    cleanups.push(installGlobalPlugins(consoleEvents));
+
+    popupHost = document.createElement("div");
+    document.body.append(popupHost);
+    fake.popups.root.set(popupHost);
+    mountNode = document.createElement("div");
+    document.body.append(mountNode);
+    root = createRoot(mountNode);
+
+    act(() => {
+      root!.render(
+        <PopupLayerProvider slot={fake.slots.popups} screenRoot={mountNode}>
+          <GlobalPluginsEntry />
+          <MobileGlobalPluginsRow />
+          <GlobalPluginsHost />
+        </PopupLayerProvider>,
+      );
+    });
+
+    // Server switch A -> B closes the Plugins stage cleanly.
+    act(() => { expect(openStageView("global-plugins")).toBe(true); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+
+    act(() => {
+      const storeB = serverRegistry.get("srv-b");
+      controller.commitSwitch(storeB);
+    });
+    expect(isStageViewOpen("global-plugins")).toBe(false);
+
+    // Desktop -> mobile switch closes the stage and refuses desktop stage open, while mobile settings row still opens PluginPalette.
+    act(() => { expect(openStageView("global-plugins")).toBe(true); });
+    expect(isStageViewOpen("global-plugins")).toBe(true);
+
+    act(() => { cleanups.push(bindViewModeLayoutPolicy("compact")); });
+    expect(isStageViewOpen("global-plugins")).toBe(false);
+    expect(openStageView("global-plugins")).toBe(false);
+
+    const mobileRow = mountNode!.querySelector<HTMLButtonElement>(".mobile-group-row")!;
+    await act(async () => {
+      mobileRow.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(popupHost!.querySelector(".commodore-palette")).not.toBeNull();
+  });
+});

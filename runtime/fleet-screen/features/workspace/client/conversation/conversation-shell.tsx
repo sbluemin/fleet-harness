@@ -83,6 +83,7 @@ import type { ContextRailScope } from "../../shared/context-rail.js";
 import { setSideBarConversationCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
 import { CommandBoardStage } from "../command-board/command-board.js";
 import { useCommandBoardOpen } from "../command-board/command-board-store.js";
+import { onStageViewOpen, useActiveStageViewId } from "./stage-view-store.js";
 import { ConversationDockHost } from "./conversation-dock-height.js";
 import "./conversation.css";
 
@@ -271,7 +272,9 @@ function SideBarBrowserButton() {
  */
 export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
   const surface = useConversationSurface();
-  const { conversationSurfaces } = useFeatureRegistry();
+  const { conversationSurfaces, stageViews } = useFeatureRegistry();
+  const activeStageViewId = useActiveStageViewId();
+  const stageViewOpen = activeStageViewId !== null && stageViews.some((view) => view.id === activeStageViewId);
   const state = useConsoleState();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const descriptor = surface === null ? null : conversationSurfaces.find((entry) => entry.id === surface.surfaceId) ?? null;
@@ -284,7 +287,7 @@ export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
   // 설정·파일 같은 전역/작전구역 도구는 중립으로 남고, 대화에 딸린 탭만 주인의 색을 받는다.
   const tabs = useConversationObjectiveTabPanels();
   const ownedPanel = tabs.some((tab) => tab.id === activeId) || entries.some(({ entry }) => entry.id === activeId && isConversationTab(entry));
-  return <RightRail {...props} {...(ownedPanel && accent ? { panelClassName: "workspace-avatar-panel", panelStyle: accent } : {})} />;
+  return <RightRail {...props} hidden={props.hidden === true || stageViewOpen} {...(ownedPanel && accent ? { panelClassName: "workspace-avatar-panel", panelStyle: accent } : {})} />;
 }
 
 export function ConversationPanelHeader({ context }: { readonly context: RailToolContext }) {
@@ -822,8 +825,12 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   // 가운데 칸 어느 대화(사령관·지휘관·일반 Objective·빈 칸)든 머리 줄 도구모음은 같다. 지구본은 칩 옆 도구와 따로 맨 위 줄 오른쪽 끝에 선다.
   const [band, setBand] = useState<HTMLDivElement | null>(null);
   const [stageElement, setStageElement] = useState<HTMLElement | null>(null);
-  const { theWorld } = useFeatureRegistry();
+  const { theWorld, stageViews } = useFeatureRegistry();
   const worldActive = useSyncExternalStore(theWorld.subscribeActive, theWorld.isActive, theWorld.isActive);
+  const activeStageViewId = useActiveStageViewId();
+  const activeStageView = activeStageViewId === null ? null : stageViews.find((view) => view.id === activeStageViewId) ?? null;
+  const stageViewOpen = activeStageView !== null;
+  useEffect(() => onStageViewOpen(() => { if (theWorld.isActive()) theWorld.close(); }), [theWorld]);
   const standaloneCliOpen = useSyncExternalStore(subscribeStandaloneCli, isStandaloneCliLayerOpen, isStandaloneCliLayerOpen);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
@@ -832,8 +839,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   useConversationSidebarCompact(stageElement, viewport, insets.right);
   const tools = (lead: ReactNode = null, trail: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} trail={trail} tail={tail} band={band} />;
 
-  const splitRight = commandBoardOpen || worldActive ? 0 : geometry.conversationRight;
-  const splitBottom = commandBoardOpen || worldActive ? 0 : geometry.conversationBottom;
+  const splitRight = commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
+  const splitBottom = commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
 
   return (
     <>
@@ -857,7 +864,11 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       aria-label={t("conversation.stage.aria")}
     >
       <ConversationDockHost.Provider value={stageElement}>
-      {commandBoardOpen ? (
+      {activeStageView ? (
+        <div className="conversation-stage-view" data-stage-view-id={activeStageView.id}>
+          <FeatureErrorBoundary fallback={null}>{activeStageView.render()}</FeatureErrorBoundary>
+        </div>
+      ) : commandBoardOpen ? (
         <CommandBoardStage />
       ) : surfaceDescriptor && surface ? (
         <ConversationSurfaceColumn
@@ -904,7 +915,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       {/* 더 월드 3D 초원 — 좌측 사이드바를 유지한 채 메인 스테이지 위에 서고, 사이드바에서 다시 누르면 콘솔로 돌아온다. */}
       <theWorld.Layer />
     </section>
-    {!commandBoardOpen && !worldActive ? (
+    {!commandBoardOpen && !worldActive && !stageViewOpen ? (
       <ConversationWorkbench
         layerRef={workbenchLayerRef}
         insets={insets}

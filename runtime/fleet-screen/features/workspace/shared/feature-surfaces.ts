@@ -10,7 +10,7 @@ import type { ExperimentModelOption } from "@fleet-console/protocol/features/set
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 import type { LaunchContext, ObjectiveKindDescriptor } from "../../execution/shared/client-contract.js";
 import type { MentionTargetDescriptor } from "../../execution/shared/composer-ports.js";
-import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
+import type { CommandBandEntryDescriptor, SidebarFooterEntryDescriptor, SidebarTopEntryDescriptor, StageViewDescriptor, ComposerTopEntryDescriptor, PersistentComponentDescriptor, ObjectiveCaptionContribution, TheaterContribution } from "./surface-contracts.js";
 import type { ConversationSurfaceDescriptor } from "./conversation-surfaces.js";
 import type { ArchiveSectionDescriptor } from "../../execution/shared/archive-surfaces.js";
 import type { ObjectiveClusterSource } from "../../objectives/shared/objective-clusters.js";
@@ -40,6 +40,8 @@ export interface ClientFeatureDescriptor {
   readonly commandBandEntries?: readonly CommandBandEntryDescriptor[];
   /** 사이드바 맨 위 「목표」 행 바로 아래의 고정 진입 항목. */
   readonly sidebarTopEntries?: readonly SidebarTopEntryDescriptor[];
+  /** 좌측 내비 오른쪽 메인 스테이지를 단독으로 차지하는 기능 화면(예: 플러그인 허브). */
+  readonly stageViews?: readonly StageViewDescriptor[];
   /** 사이드바 맨 아래 아바타 옆의 요약 칸. Command Band 와 독립적으로 등록한다. */
   readonly sidebarFooterEntries?: readonly SidebarFooterEntryDescriptor[];
   /** 사령관·그룹 대화가 명시적으로 여는 컴포저 위쪽 요약 칸. */
