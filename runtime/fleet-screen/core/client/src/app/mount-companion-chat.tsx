@@ -21,7 +21,7 @@ import "../styles/components.css";
 import "../../../../features/commodore/client/commodore.css";
 import "./companion-chat.css";
 
-import type { ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
+import type { DeviceStorage, ScreenHandle, ScreenSlots, ServerEventStream } from "../../../../slots/index.js";
 import { installCommodoreBoard, useObjectiveTheater } from "../../../../features/commodore/client/board.js";
 import { CommodoreAvatar, useCommodoreMongleActivity } from "../../../../features/commodore/client/commodore-avatar.js";
 import {
@@ -73,6 +73,7 @@ import {
   openConversationSurface,
   subscribeConversationSurface,
 } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
+import { bindConsoleRouteBase } from "../integration/console-location.js";
 import { createClientCapabilities } from "../integration/http-capabilities.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
 import { setActiveTheme } from "../integration/store.js";
@@ -1063,6 +1064,29 @@ function CompanionServerBody({
 }
 
 /**
+ * Write-free storage backend for independent companion chat documents: reads fall through to
+ * any initial read-only `source` snapshot, while all runtime writes stay inside a per-mount
+ * memory map and never touch `slots.shell.storage`, `localStorage`, or `sessionStorage`.
+ */
+function createWriteFreeStorageBackend(source: DeviceStorage | null): DeviceStorage {
+  const overlay = new Map<string, string | null>();
+  return {
+    get(key: string): string | null {
+      if (overlay.has(key)) return overlay.get(key) ?? null;
+      if (!source) return null;
+      try {
+        return source.get(key);
+      } catch {
+        return null;
+      }
+    },
+    set(key: string, value: string | null): void {
+      overlay.set(key, value);
+    },
+  };
+}
+
+/**
  * Independent Desktop Companion chat mount (`@fleet-console/screen/companion-chat`).
  *
  * Reuses the existing Commodore conversation path (`commodore-state`, `commodore-list`,
@@ -1074,7 +1098,10 @@ export function mountCompanionChat(
   slots: ScreenSlots,
   options: CompanionChatOptions,
 ): CompanionChatHandle {
-  const storage = createScreenStorage({ backend: slots.shell.storage });
+  const storage = createScreenStorage({
+    backend: createWriteFreeStorageBackend(slots.shell.storage),
+    sessionBackend: createWriteFreeStorageBackend(null),
+  });
   const layoutPolicy = createLayoutPolicyStore(slots.shell.layout);
   const serverRegistry = createServerStoreRegistry({
     connections: slots.connections,
@@ -1090,14 +1117,6 @@ export function mountCompanionChat(
     locale: initialLocale,
   });
 
-  if (typeof document !== "undefined") {
-    document.documentElement.dataset.theme = initialTheme;
-    document.documentElement.dataset.viewMode = "desktop";
-    document.documentElement.lang = initialLocale;
-  }
-  setActiveTheme(initialTheme);
-  noteCommodoreLanguage(initialLocale);
-
   const sseHub = createCompanionSseHub((next) => {
     uiStore.setConnection(next);
   });
@@ -1109,7 +1128,17 @@ export function mountCompanionChat(
   cleanups.push(bindScreenRuntimeHost({ slots, storage }));
   setPopupLayerFallbackWarning(true);
   cleanups.push(() => setPopupLayerFallbackWarning(false));
+  cleanups.push(bindConsoleRouteBase(slots.shell.routeBase));
   cleanups.push(bindViewModeLayoutPolicy(slots.shell.layout));
+
+  // Apply initial theme and language only after runtime host & active server bindings are live.
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.theme = initialTheme;
+    document.documentElement.dataset.viewMode = "desktop";
+    document.documentElement.lang = initialLocale;
+  }
+  setActiveTheme(initialTheme);
+  noteCommodoreLanguage(initialLocale);
 
   const baseCaps = createClientCapabilities(() => undefined, activeServerController);
   const consoleEvents = {

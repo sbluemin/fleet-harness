@@ -16,6 +16,7 @@ import {
   createFakeServerConnection,
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
+import { hasScreenStorage } from "../core/client/src/runtime/screen-runtime.js";
 import { fillCommodoreComposerDraft } from "../features/commodore/client/commodore-inbox-section.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -202,14 +203,17 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     document.documentElement.removeAttribute("lang");
   });
 
-  it("recovers initial selection from bootstrap, sends to the selected commodoreId, receives live SSE replies, and writes no settings", async () => {
+  it("recovers initial selection from bootstrap, sends to the selected commodoreId, receives live SSE replies, and writes no settings or host storage", async () => {
     const fixture = createCompanionFixture();
-    const { slots } = createFakeScreenSlots({
+    const bundle = createFakeScreenSlots({
       connections: [fixture.connection],
       home: fixture.connection,
       preferred: "home",
       layout: "wide",
+      withStorage: true,
     });
+    const hostStorageSetSpy = vi.spyOn(bundle.storage, "set");
+    const { slots } = bundle;
     const onClose = vi.fn();
 
     act(() => {
@@ -286,11 +290,60 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(60);
     expect(root.textContent).toContain("All systems green, Admiral.");
 
-    // Least-privilege check: companion chat never writes global or font settings.
+    // Least-privilege check: companion chat never writes global/font settings or host device storage.
     const settingWrites = fixture.requestedPaths.filter(
       (req) => req.path.startsWith("/api/v1/settings/") && req.method !== "GET",
     );
     expect(settingWrites).toEqual([]);
+    expect(hostStorageSetSpy).not.toHaveBeenCalled();
+
+    // Theme/locale updates bind cleanly against the write-free storage and leave host storage untouched.
+    act(() => {
+      handle?.setTheme("light");
+      handle?.setLocale("ko");
+    });
+    await flushUi(40);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(document.documentElement.getAttribute("lang")).toBe("ko");
+    expect(hostStorageSetSpy).not.toHaveBeenCalled();
+  });
+
+  it("binds and releases a write-free ScreenStorage even when slots.shell.storage is null", async () => {
+    const fixture = createCompanionFixture();
+    const { slots } = createFakeScreenSlots({
+      connections: [fixture.connection],
+      home: fixture.connection,
+      preferred: "home",
+      layout: "wide",
+      withStorage: false,
+    });
+    expect(slots.shell.storage).toBeNull();
+    expect(hasScreenStorage()).toBe(false);
+
+    const localStorageSetSpy = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      act(() => {
+        handle = mountCompanionChat(root, slots, {
+          initialTarget: { open: true, commodoreId: COMMODORE_A },
+          initialTheme: "dark",
+          initialLocale: "en",
+          onClose: () => undefined,
+        });
+      });
+      await flushUi(60);
+
+      expect(hasScreenStorage()).toBe(true);
+      expect(localStorageSetSpy).not.toHaveBeenCalled();
+
+      const closing = handle;
+      handle = null;
+      act(() => {
+        closing?.unmount();
+      });
+      expect(hasScreenStorage()).toBe(false);
+    } finally {
+      localStorageSetSpy.mockRestore();
+    }
   });
 
   it("switches to another selected commodoreId without cross-leaking messages", async () => {
