@@ -1,4 +1,4 @@
-import { getViewedTheaterId } from "../../integration/viewed-theater.js";
+import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
 import type { ReactNode } from "react";
 
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
@@ -42,7 +42,7 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
     label: resolveLocalizedText(binding.entry.mobile?.destination?.label ?? binding.entry.title, locale),
     trailing: trailing.get(binding.entry.id) ?? null,
     count: attention.filter((row) => row.kind === "plugin" && row.entryId === binding.entry.id).length,
-    run: () => openMobilePluginDestination(binding.entry.id, getViewedTheaterId()),
+    run: () => openMobilePluginDestination(binding.entry.id, getViewedTheaterId(), getViewedCommodoreId()),
   }));
   rows.push({ key: "archive", icon: { name: "archive" }, label: t("mobile.home.archive"), count: 0, run: () => setMobileDestination({ kind: "archive" }) });
   if (mobilePluginRows(bindings).length > 0) {

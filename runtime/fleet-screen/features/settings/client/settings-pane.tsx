@@ -8,7 +8,7 @@ import type { SettingsSectionDescriptor, SettingsSectionGroup } from "../shared/
 import { getGlobalSettingsStoreState, loadGlobalSettings, useGlobalSettingsStore } from "./global-settings-store.js";
 import { getT, useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { getBrowserEngineSnapshot, useBrowserEngine } from "../../browser/client/browser-engine.js";
-import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
+import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import { closeRailPanel } from "../../../core/client/src/chrome/rail/rail-store.js";
 import {
   browserSettingsSectionVisible,

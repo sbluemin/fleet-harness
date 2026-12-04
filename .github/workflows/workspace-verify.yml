@@ -84,6 +84,10 @@ jobs:
       # 게이트는 검증 안에서 돌아야 게이트다 — 정의만 해 두면 새 위반이 그대로 통과한다.
       - name: Check localized user-facing attributes
         run: pnpm check:localized-attributes
+      - name: Build and boot-check Desktop screen and Mobile web bundles
+        run: |
+          pnpm --filter @dotobokuri/fleet-desktop build:screen
+          pnpm --filter @dotobokuri/fleet-mobile web:build
       - name: Restore TypeScript incremental state
         id: tsc-cache
         uses: actions/cache/restore@v4

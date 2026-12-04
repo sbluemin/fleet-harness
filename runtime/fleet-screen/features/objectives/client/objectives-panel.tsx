@@ -20,9 +20,9 @@ import { actorDid, criterionApproval } from "./actors.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useLaunchRows, type CommanderLaunchChoice, type MemberLaunchChoice } from "./launch-control.js";
-import { canOpenLedger, toggleLedger, useLedgerObjective, focusObjective, loadBoard, post, useObjectiveSummaries, objectivesApi, findAnyObjective, subscribeObjectiveOrFinished, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
+import { canOpenLedger, toggleLedger, useLedgerObjective, focusObjective, loadBoard, post, useObjectiveSummaries, objectivesApi, findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 import { goToObjective } from "./fresh-conversation.js";
-import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
+import { DETAIL_TABS, detailTabOf, getObjectivePopupRequest, openObjectivePopup, resetObjectivePopup, subscribeObjectivePopup, type DetailTab } from "./objective-popup-state.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import {
@@ -39,12 +39,7 @@ type T = Translate<ObjectiveMessageKey>;
 
 const TrashGlyph = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M5 4.5l.6 8h4.8l.6-8" /></svg>;
 
-/** 목표·구성원 팝업과 폰 상세의 본문 탭. 증거는 별도 뷰어를 연다. */
-export const DETAIL_TABS = ["goal", "crew"] as const;
-export type DetailTab = (typeof DETAIL_TABS)[number];
-/** 합쳐진 옛 탭 — 임무는 구성원 아래로, 결정사항과 옛 결과물 탭은 목표 아래로 갔다. 증거는 뷰어가 연다. */
-const MERGED_TABS: Readonly<Record<string, DetailTab>> = { missions: "crew", decisions: "goal", results: "goal" };
-export const detailTabOf = (value: string | undefined): DetailTab => (DETAIL_TABS as readonly string[]).includes(value ?? "") ? value as DetailTab : MERGED_TABS[value ?? ""] ?? "goal";
+export { DETAIL_TABS, detailTabOf, openObjectivePopup, resetObjectivePopup, type DetailTab };
 /** 한글 IME 조합 중의 Return 은 확정이지 제출이 아니다 — 조합 확정과 제출로 두 번 오는 keydown 중 앞의 것을 거른다. */
 function submitKey(event: ReactKeyboardEvent<HTMLElement>): boolean { return event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229; }
 /** 기록 시각 — 오늘이면 시:분, 아니면 월·일과 시:분. 옛 결과에서 옮긴 기록은 시각이 없다. */
@@ -216,20 +211,8 @@ function CommanderDetailDialog({ commodoreId, objectiveId, title, language, acce
 /** 임무 팝업 카드 최소 폭 — 로스터 한 줄(이름·모델·상태)이 접히지 않는 폭. 좁은 창에서는 100%로 줄어든다. */
 const COMMANDER_MISSIONS_WIDTH = 880;
 
-/** 목표·임무 팝업은 대화 이동과 독립적이다. 우측 사이드바의 선택·열림은 바꾸지 않는다. */
-type PopupRequest = { readonly objectiveId: string; readonly tab: DetailTab; readonly missionId?: string; readonly opener: HTMLElement | null };
-let popupRequest: PopupRequest | null = null;
-const popupListeners = new Set<() => void>();
-const notifyPopup = () => { for (const listener of popupListeners) listener(); };
-export function resetObjectivePopup(): void { popupRequest = null; notifyPopup(); }
-export function openObjectivePopup(objectiveId: string, tab: DetailTab = "goal", missionId?: string, opener?: HTMLElement): void {
-  if (getViewModeSnapshot().effective === "mobile") { openObjectiveOnPhone(objectiveId); return; }
-  popupRequest = { objectiveId, tab, ...(missionId ? { missionId } : {}), opener: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
-  notifyPopup();
-  if (!findAnyObjective(objectiveId)) void loadObjective(objectiveId).catch(() => undefined);
-}
 export function ObjectivePopupHost({ language, mobile }: { readonly language?: ConsoleLocale; readonly mobile: boolean }) {
-  const request = useSyncExternalStore((listener) => { popupListeners.add(listener); return () => { popupListeners.delete(listener); }; }, () => popupRequest, () => null);
+  const request = useSyncExternalStore(subscribeObjectivePopup, getObjectivePopupRequest, () => null);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => request ? findAnyObjective(request.objectiveId) : null, () => null);
   const accent = useAvatarAccent(objective ? commodoreAvatarKey(objective.commodoreId) : null);
   if (mobile || !request || !objective) return null;

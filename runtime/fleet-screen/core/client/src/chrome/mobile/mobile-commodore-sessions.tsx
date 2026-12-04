@@ -5,6 +5,7 @@ import { useCommandBoardEnabled } from "../../../../../features/workspace/client
 import { isNotStartedRow, useCommanderRows } from "../../../../../features/workspace/client/commander-tab/commander-rows.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
+import { getViewedCommodoreId } from "../../integration/viewed-theater.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason } from "./mobile-attention.js";
 import { MobileArchivedFinished } from "./mobile-archived-finished.js";
@@ -63,7 +64,7 @@ export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commo
                 </span>
               </button>
             ) : (
-            <button type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(() => { if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, commodoreId); row.item.open(); })}>
+            <button type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(() => { if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, commodoreId, getViewedCommodoreId()); row.item.open(); })}>
               <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static">{entryIconOf(bindings, row.entryId)}</span></span>
               <span className="mobile-conv-row-copy">
                 <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{row.item.title}</span></span>

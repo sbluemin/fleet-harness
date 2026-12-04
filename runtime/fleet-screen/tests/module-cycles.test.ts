@@ -11,9 +11,7 @@ import { describe, expect, it } from "vitest";
  * - TS AST로 런타임 모듈 평가 순서에 참여하는 정적 값 간선(`import`, `export ... from`)만 따른다.
  *   (`import type`, `export type`, 전부 `type` 지정자인 import/export, 동적 `import()`는 제외.)
  * - Tarjan SCC로 비자명 강연결성분(`|SCC| > 1` 또는 자기 순환) 안의 모든 간선(`from -> to`)을 뽑는다.
- * - 기존 순환 간선은 아래 허용 목록에 까닭과 함께 고정한다.
- *   - 목록 밖의 새 순환 간선이 하나라도 생기면 실패(새 순환·기존 순환 확장 차단).
- *   - 목록 안 간선이 더 이상 순환에 속하지 않으면 실패(낡은 허용 목록 차단 — 목록은 줄기만 한다).
+ * - 허용 예외 없이 모든 런타임 순환 간선을 차단한다.
  */
 
 const SCREEN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -30,182 +28,6 @@ const SELF_PACKAGE_EXPORTS: Readonly<Record<string, string>> = {
   "@fleet-console/screen/storage": "core/client/src/runtime/screen-storage.ts",
   "@fleet-console/screen/testing": "core/client/src/runtime/fake-slots.ts",
 };
-
-interface AllowedCycleGroup {
-  readonly id: string;
-  readonly reason: string;
-  readonly edges: readonly string[];
-}
-
-/**
- * 기존 정적 값 순환 허용 목록(`2e6a6282a` 기준 7개 SCC, 63개 파일, 121개 간선).
- * 새 간선을 추가하지 말고, 순환을 끊을 때마다 여기서 간선을 제거한다.
- */
-const ALLOWED_CYCLE_GROUPS: readonly AllowedCycleGroup[] = [
-  {
-    id: "scc-1-feature-registry-and-chrome-hub",
-    reason: "기존 조합 레지스트리(feature-registry·pane-registry·mobile-sheet-host)와 기능 표면(workspace·settings·commodore·browser) 간 상호 참조",
-    edges: [
-      "core/client/src/chrome/mobile/mobile-archived-finished.tsx -> core/client/src/chrome/mobile/mobile-destinations.ts",
-      "core/client/src/chrome/mobile/mobile-archived-finished.tsx -> core/client/src/chrome/pane/pane-registry.ts",
-      "core/client/src/chrome/mobile/mobile-commander-actions.tsx -> core/client/src/chrome/mobile/mobile-sheet-host.tsx",
-      "core/client/src/chrome/mobile/mobile-commander-list.tsx -> core/client/src/chrome/mobile/mobile-commander-actions.tsx",
-      "core/client/src/chrome/mobile/mobile-commander-list.tsx -> core/client/src/chrome/mobile/mobile-conversation-row.tsx",
-      "core/client/src/chrome/mobile/mobile-commander-list.tsx -> features/workspace/client/sidebar/side-bar-cluster-row.tsx",
-      "core/client/src/chrome/mobile/mobile-commander-sheet.tsx -> core/client/src/chrome/mobile/mobile-commander-actions.tsx",
-      "core/client/src/chrome/mobile/mobile-commander-sheet.tsx -> core/client/src/chrome/mobile/mobile-sheet-host.tsx",
-      "core/client/src/chrome/mobile/mobile-commander-sheet.tsx -> features/workspace/client/commander-tab/commander-list.tsx",
-      "core/client/src/chrome/mobile/mobile-commodore-sessions.tsx -> core/client/src/chrome/mobile/mobile-archived-finished.tsx",
-      "core/client/src/chrome/mobile/mobile-commodore-sessions.tsx -> core/client/src/chrome/mobile/mobile-commander-list.tsx",
-      "core/client/src/chrome/mobile/mobile-commodore-sessions.tsx -> core/client/src/chrome/mobile/mobile-destinations.ts",
-      "core/client/src/chrome/mobile/mobile-commodore-sessions.tsx -> core/client/src/chrome/pane/pane-registry.ts",
-      "core/client/src/chrome/mobile/mobile-commodore-sessions.tsx -> features/workspace/client/command-board/command-board.tsx",
-      "core/client/src/chrome/mobile/mobile-commodore-sessions.tsx -> features/workspace/client/commander-tab/commander-rows.ts",
-      "core/client/src/chrome/mobile/mobile-commodore-sessions.tsx -> features/workspace/client/objective-clusters.ts",
-      "core/client/src/chrome/mobile/mobile-conversation-row.tsx -> features/workspace/client/objective-clusters.ts",
-      "core/client/src/chrome/mobile/mobile-destinations.ts -> core/client/src/chrome/pane/pane-registry.ts",
-      "core/client/src/chrome/mobile/mobile-destinations.ts -> core/client/src/integration/feature-registry.ts",
-      "core/client/src/chrome/mobile/mobile-destinations.ts -> features/settings/client/settings-pane.tsx",
-      "core/client/src/chrome/mobile/mobile-settings-page.tsx -> core/client/src/integration/feature-registry.ts",
-      "core/client/src/chrome/mobile/mobile-settings-page.tsx -> features/settings/client/sections.tsx",
-      "core/client/src/chrome/mobile/mobile-sheet-host.tsx -> core/client/src/chrome/mobile/mobile-destinations.ts",
-      "core/client/src/chrome/mobile/mobile-sheet-host.tsx -> core/client/src/chrome/mobile/mobile-settings-page.tsx",
-      "core/client/src/chrome/mobile/mobile-sheet-host.tsx -> core/client/src/integration/use-host-capabilities.ts",
-      "core/client/src/chrome/mobile/mobile-sheet-host.tsx -> features/commodore/client/taskforce/taskforce.tsx",
-      "core/client/src/chrome/pane/expanded-pane-surface.tsx -> core/client/src/chrome/pane/pane-body.tsx",
-      "core/client/src/chrome/pane/expanded-pane-surface.tsx -> core/client/src/chrome/pane/pane-registry.ts",
-      "core/client/src/chrome/pane/pane-body.tsx -> core/client/src/integration/use-host-capabilities.ts",
-      "core/client/src/chrome/pane/pane-registry.ts -> core/client/src/integration/feature-registry.ts",
-      "core/client/src/chrome/pane/pane-registry.ts -> features/settings/client/settings-pane.tsx",
-      "core/client/src/integration/execution.tsx -> features/browser/client/browser-session-host.tsx",
-      "core/client/src/integration/feature-registry.ts -> core/client/src/chrome/mobile/mobile-commander-sheet.tsx",
-      "core/client/src/integration/feature-registry.ts -> core/client/src/chrome/mobile/mobile-commodore-sessions.tsx",
-      "core/client/src/integration/feature-registry.ts -> core/client/src/chrome/mobile/mobile-sheet-host.tsx",
-      "core/client/src/integration/feature-registry.ts -> core/client/src/chrome/pane/expanded-pane-surface.tsx",
-      "core/client/src/integration/feature-registry.ts -> core/client/src/integration/execution.tsx",
-      "core/client/src/integration/feature-registry.ts -> features/commodore/client/index.tsx",
-      "core/client/src/integration/feature-registry.ts -> features/workspace/client/commander-tab/commander-tasks-list.tsx",
-      "core/client/src/integration/use-host-capabilities.ts -> core/client/src/chrome/pane/pane-registry.ts",
-      "features/browser/client/browser-session-host.tsx -> features/browser/client/browser-shortcuts-sync.ts",
-      "features/browser/client/browser-shortcuts-sync.ts -> core/client/src/integration/feature-registry.ts",
-      "features/commodore/client/commodore-context-rail.tsx -> features/commodore/client/taskforce/taskforce.tsx",
-      "features/commodore/client/index.tsx -> features/commodore/client/commodore-context-rail.tsx",
-      "features/commodore/client/index.tsx -> features/commodore/client/taskforce/taskforce.tsx",
-      "features/commodore/client/taskforce/taskforce.tsx -> features/workspace/client/sidebar/group-context-menu.tsx",
-      "features/settings/client/sections.tsx -> features/settings/client/shortcuts-section.tsx",
-      "features/settings/client/settings-pane.tsx -> core/client/src/integration/feature-registry.ts",
-      "features/settings/client/settings-pane.tsx -> features/settings/client/sections.tsx",
-      "features/settings/client/shortcuts-section.tsx -> core/client/src/integration/feature-registry.ts",
-      "features/workspace/client/command-board/command-board-data.ts -> features/workspace/client/objective-clusters.ts",
-      "features/workspace/client/command-board/command-board.tsx -> features/workspace/client/command-board/command-board-data.ts",
-      "features/workspace/client/commander-tab/commander-list.tsx -> features/workspace/client/commander-tab/commander-rows.ts",
-      "features/workspace/client/commander-tab/commander-list.tsx -> features/workspace/client/objective-clusters.ts",
-      "features/workspace/client/commander-tab/commander-list.tsx -> features/workspace/client/sidebar/side-bar-cluster-row.tsx",
-      "features/workspace/client/commander-tab/commander-rows.ts -> features/workspace/client/objective-clusters.ts",
-      "features/workspace/client/commander-tab/commander-rows.ts -> features/workspace/client/sidebar/side-bar-cluster-row.tsx",
-      "features/workspace/client/commander-tab/commander-tasks-list.tsx -> features/workspace/client/commander-tab/commander-list.tsx",
-      "features/workspace/client/commander-tab/commander-tasks-list.tsx -> features/workspace/client/objective-clusters.ts",
-      "features/workspace/client/objective-clusters.ts -> core/client/src/integration/feature-registry.ts",
-      "features/workspace/client/sidebar/group-context-menu.tsx -> core/client/src/integration/feature-registry.ts",
-      "features/workspace/client/sidebar/side-bar-cluster-row.tsx -> core/client/src/integration/feature-registry.ts",
-      "features/workspace/client/sidebar/side-bar-cluster-row.tsx -> features/workspace/client/objective-clusters.ts",
-    ],
-  },
-  {
-    id: "scc-2-core-store-settings-commodore-list",
-    reason: "기존 코어 스토어(store·viewed-theater·mobile-store·objective-search)와 전역 설정·사령관 목록·소유자 조회 간 상호 참조",
-    edges: [
-      "core/client/src/chrome/mobile/mobile-objective-url.ts -> core/client/src/chrome/mobile/mobile-store.ts",
-      "core/client/src/chrome/mobile/mobile-store.ts -> core/client/src/integration/viewed-theater.ts",
-      "core/client/src/i18n/index.ts -> features/settings/client/global-settings-store.ts",
-      "core/client/src/integration/objective-search.ts -> features/commodore/client/commodore-list.ts",
-      "core/client/src/integration/objective-search.ts -> features/execution/client/objective-activity.ts",
-      "core/client/src/integration/objective-search.ts -> features/settings/client/global-settings-store.ts",
-      "core/client/src/integration/store.ts -> core/client/src/integration/objective-search.ts",
-      "core/client/src/integration/store.ts -> features/commodore/client/commodore-list.ts",
-      "core/client/src/integration/store.ts -> features/commodore/client/theater-owner.ts",
-      "core/client/src/integration/store.ts -> features/onboarding/client/seen-store.ts",
-      "core/client/src/integration/store.ts -> features/settings/client/global-settings-store.ts",
-      "core/client/src/integration/viewed-theater.ts -> core/client/src/chrome/mobile/mobile-objective-url.ts",
-      "core/client/src/integration/viewed-theater.ts -> core/client/src/chrome/mobile/mobile-store.ts",
-      "core/client/src/integration/viewed-theater.ts -> core/client/src/integration/store.ts",
-      "core/client/src/integration/viewed-theater.ts -> features/commodore/client/commodore-list.ts",
-      "features/commodore/client/commodore-list.ts -> core/client/src/integration/store.ts",
-      "features/commodore/client/theater-owner.ts -> core/client/src/integration/viewed-theater.ts",
-      "features/commodore/client/theater-owner.ts -> features/commodore/client/commodore-list.ts",
-      "features/execution/client/objective-activity.ts -> core/client/src/i18n/index.ts",
-      "features/execution/client/objective-activity.ts -> features/settings/client/global-settings-store.ts",
-      "features/onboarding/client/seen-store.ts -> features/settings/client/global-settings-store.ts",
-      "features/settings/client/global-settings-store.ts -> core/client/src/integration/store.ts",
-    ],
-  },
-  {
-    id: "scc-3-core-sse-and-archive",
-    reason: "SSE 재연결·복귀가 보관함 갱신을 호출하고 보관함 스토어가 서버별 SSE 채널·재연결을 구독함",
-    edges: [
-      "core/client/src/integration/objective-archive.ts -> core/client/src/integration/objective-records-sse.ts",
-      "core/client/src/integration/objective-records-sse.ts -> core/client/src/integration/objective-archive.ts",
-    ],
-  },
-  {
-    id: "scc-4-commodore-conversation-ui",
-    reason: "사령관 대화·인박스·머리글·참조 입력·원장 컴포넌트 간 기존 상호 참조",
-    edges: [
-      "features/commodore/client/commodore-chat.ts -> features/commodore/client/commodore-header.tsx",
-      "features/commodore/client/commodore-cli-status.tsx -> features/commodore/client/commodore-chat.ts",
-      "features/commodore/client/commodore-composer-settings.tsx -> features/commodore/client/commodore-inbox-section.tsx",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/commodore-chat.ts",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/commodore-cli-status.tsx",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/commodore-composer-settings.tsx",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/commodore-header.tsx",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/commodore-inbox-section.tsx",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/commodore-peer-ledger.tsx",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/commodore-reference-input.tsx",
-      "features/commodore/client/commodore-conversation.tsx -> features/commodore/client/openui-ports.ts",
-      "features/commodore/client/commodore-header.tsx -> features/commodore/client/commodore-conversation.tsx",
-      "features/commodore/client/commodore-inbox-section.tsx -> features/commodore/client/commodore-chat.ts",
-      "features/commodore/client/commodore-inbox-section.tsx -> features/commodore/client/commodore-cli-status.tsx",
-      "features/commodore/client/commodore-inbox-section.tsx -> features/commodore/client/commodore-conversation.tsx",
-      "features/commodore/client/commodore-inbox-section.tsx -> features/commodore/client/commodore-header.tsx",
-      "features/commodore/client/commodore-inbox-section.tsx -> features/commodore/client/commodore-reference-input.tsx",
-      "features/commodore/client/commodore-inbox-section.tsx -> features/commodore/client/openui-ports.ts",
-      "features/commodore/client/commodore-peer-ledger.tsx -> features/commodore/client/commodore-chat.ts",
-      "features/commodore/client/commodore-peer-ledger.tsx -> features/commodore/client/commodore-reference-input.tsx",
-      "features/commodore/client/commodore-reference-input.tsx -> features/commodore/client/commodore-conversation.tsx",
-      "features/commodore/client/openui-ports.ts -> features/commodore/client/commodore-reference-input.tsx",
-    ],
-  },
-  {
-    id: "scc-5-objectives-board-actions-and-inbox",
-    reason: "목표 보드 어댑터(board-commodore)·행동(board-actions)·인계 인박스/후속 컴포넌트 간 기존 상호 참조",
-    edges: [
-      "features/objectives/client/board-actions.tsx -> features/objectives/client/board-commodore.tsx",
-      "features/objectives/client/board-commodore.tsx -> features/objectives/client/conversation.ts",
-      "features/objectives/client/board-commodore.tsx -> features/objectives/client/handed-followups.tsx",
-      "features/objectives/client/board-commodore.tsx -> features/objectives/client/handed-inbox.tsx",
-      "features/objectives/client/conversation.ts -> features/objectives/client/board-commodore.tsx",
-      "features/objectives/client/handed-followups.tsx -> features/objectives/client/board-actions.tsx",
-      "features/objectives/client/handed-inbox.tsx -> features/objectives/client/board-actions.tsx",
-    ],
-  },
-  {
-    id: "scc-6-objectives-panel-and-fresh-conversation",
-    reason: "목표 패널(objectives-panel)과 새 대화 표면(fresh-conversation) 간 기존 2파일 UI 상호 참조",
-    edges: [
-      "features/objectives/client/fresh-conversation.tsx -> features/objectives/client/objectives-panel.tsx",
-      "features/objectives/client/objectives-panel.tsx -> features/objectives/client/fresh-conversation.tsx",
-    ],
-  },
-  {
-    id: "scc-7-sidebar-row-rendering",
-    reason: "사이드바 본체·통합 섹션·원격 행 렌더러 간 기존 3파일 순환",
-    edges: [
-      "features/workspace/client/sidebar/objective-records-side-bar.tsx -> features/workspace/client/sidebar/unified-sidebar-sections.tsx",
-      "features/workspace/client/sidebar/remote-sidebar-row.tsx -> features/workspace/client/sidebar/objective-records-side-bar.tsx",
-      "features/workspace/client/sidebar/unified-sidebar-sections.tsx -> features/workspace/client/sidebar/remote-sidebar-row.tsx",
-    ],
-  },
-];
 
 function collectProductFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -366,7 +188,7 @@ function findCycleEdges(adjacency: ReadonlyMap<string, readonly string[]>): {
 }
 
 describe("fleet-screen static value-import module cycle ratchet", () => {
-  it("detects new cycles, self-loops, and stale allowlist entries in synthetic graphs", () => {
+  it("distinguishes acyclic graphs, cycles, and self-loops", () => {
     const dag = new Map<string, readonly string[]>([
       ["a.ts", ["b.ts"]],
       ["b.ts", ["c.ts"]],
@@ -390,38 +212,8 @@ describe("fleet-screen static value-import module cycle ratchet", () => {
     });
   });
 
-  it("blocks new static value-import cycles and fails on stale allowlist entries", () => {
-    const allowSet = new Set<string>();
-    const duplicateAllowEntries: string[] = [];
-    for (const group of ALLOWED_CYCLE_GROUPS) {
-      expect(group.reason.trim().length, `allowlist group ${group.id} must state a reason`).toBeGreaterThan(0);
-      for (const edge of group.edges) {
-        if (allowSet.has(edge)) duplicateAllowEntries.push(edge);
-        allowSet.add(edge);
-      }
-    }
-    expect(duplicateAllowEntries, "duplicate entries in ALLOWED_CYCLE_GROUPS").toEqual([]);
-
-    const adjacency = buildStaticValueGraph(SCREEN_ROOT);
-    const { sccs, edges } = findCycleEdges(adjacency);
-    const observedSet = new Set(edges);
-
-    const newCycleEdges = edges.filter((edge) => !allowSet.has(edge));
-    const staleAllowEntries = [...allowSet].filter((edge) => !observedSet.has(edge)).sort();
-
-    // `objectives-state.ts`는 2e747b8e6으로 순환에서 완전히 벗어났으므로 어떤 순환에도 다시 들어갈 수 없다.
-    const objState = "features/objectives/client/objectives-state.ts";
-    const objStateScc = sccs.find((comp) => comp.includes(objState));
-    expect(objStateScc, "objectives-state.ts must not participate in any module cycle").toBeUndefined();
-
-    expect(
-      newCycleEdges,
-      `New static value-import cycle edge(s) introduced in runtime/fleet-screen (break the cycle instead of adding to allowlist):\n${newCycleEdges.join("\n")}`,
-    ).toEqual([]);
-
-    expect(
-      staleAllowEntries,
-      `Stale module-cycle allowlist entries (cycle was broken — remove them from ALLOWED_CYCLE_GROUPS):\n${staleAllowEntries.join("\n")}`,
-    ).toEqual([]);
+  it("rejects every static value-import cycle in product code", () => {
+    const { edges } = findCycleEdges(buildStaticValueGraph(SCREEN_ROOT));
+    expect(edges, `Static value-import cycle(s) in runtime/fleet-screen:\n${edges.join("\n")}`).toEqual([]);
   });
 });

@@ -10,7 +10,7 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { bandReason } from "./board-actions.js";
+import { bandReason } from "./board-action-reasons.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, newBatchId, openFollowups } from "./followups.js";
 import { getT } from "./i18n/index.js";

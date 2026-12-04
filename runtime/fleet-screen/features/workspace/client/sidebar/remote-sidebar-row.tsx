@@ -21,7 +21,7 @@ import { CommanderSidebarSections } from "../commander-tab/commander-list.js";
 import { MongleAvatar } from "../components/mongle-avatar.js";
 import { fallbackMongleBase, objectiveRecordAvatarKey, commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { SideBarClusterRow, type SideBarRowItem } from "./side-bar-cluster-row.js";
-import { TheaterSectionHeader } from "./objective-records-side-bar.js";
+import { TheaterSectionHeader } from "./theater-section-header.js";
 import type { UnifiedStandingFrame } from "./unified-sidebar-sections.js";
 import { CommodoreHoverDock } from "./commodore-hover-dock.js";
 import { SectionMenu, MenuItem } from "./commodore-sidebar-sections.js";

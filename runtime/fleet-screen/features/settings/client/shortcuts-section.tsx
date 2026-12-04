@@ -6,7 +6,7 @@ import type { CompanionPanelDescriptor } from "../../execution/shared/client-con
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
-import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
+import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import {
   CORE_SHORTCUT_COMMANDS,
   chordFromKeyboardEvent,

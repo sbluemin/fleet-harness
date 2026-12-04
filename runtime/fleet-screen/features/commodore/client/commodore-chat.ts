@@ -11,8 +11,9 @@ import type { CommodoreAsk, CommodoreLiveEvent, CommodoreTranscriptEntry } from 
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
-import { clockTime } from "./commodore-header.js";
 import { commodoreEn, type CommodoreMessageKey } from "./i18n/index.js";
+
+export const clockTime = (at: number): string => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
 type T = Translate<CommodoreMessageKey>;
 

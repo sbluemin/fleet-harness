@@ -2,7 +2,7 @@ import * as React from "react";
 import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
-import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
+import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import {
   companionDefaultChord,
   companionShortcutCommandId,

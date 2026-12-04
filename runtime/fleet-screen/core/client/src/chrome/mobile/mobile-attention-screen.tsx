@@ -16,7 +16,7 @@ import { MobileMarkedRow } from "./mobile-row-mark.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { attentionMovesFirst, entryIconOf } from "./mobile-destinations.js";
-import { getViewedTheaterId } from "../../integration/viewed-theater.js";
+import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
 import { openMobilePluginDestination, setMobileDestination } from "./mobile-store.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
 
@@ -54,7 +54,7 @@ export function MobileAttentionScreen() {
                     <span className="mobile-group-row-copy">{row.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
                   </button>
                 ) : (
-                  <button type="button" className="mobile-group-row is-two" onClick={() => { if (attentionMovesFirst(bindings, row.entryId)) { openMobilePluginDestination(row.entryId, getViewedTheaterId()); navigateConsoleRoute("/objectives"); } row.item.open(); }}>
+                  <button type="button" className="mobile-group-row is-two" onClick={() => { if (attentionMovesFirst(bindings, row.entryId)) { openMobilePluginDestination(row.entryId, getViewedTheaterId(), getViewedCommodoreId()); navigateConsoleRoute("/objectives"); } row.item.open(); }}>
                     <span className="mobile-group-row-icon" aria-hidden="true">{entryIconOf(bindings, row.entryId)}</span>
                     <span className="mobile-group-row-copy">{row.item.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
                     {sourceName(row.entryId) ? <span className="mobile-group-row-value">{sourceName(row.entryId)}</span> : null}

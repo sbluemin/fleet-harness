@@ -5,7 +5,7 @@ import type { ObjectiveLaunchKind } from "@fleet-console/protocol/features/objec
 import type { PaneContext, PaneDescriptor } from "../../../../../features/workspace/shared/pane.js";
 import type { RailEntryDescriptor, RailPanelDescriptor } from "../../../../../features/workspace/shared/rail.js";
 
-import { useFeatureRegistry, type ResolvedRailEntry } from "../../integration/feature-registry.js";
+import { useFeatureRegistry, type ResolvedRailEntry } from "../../integration/feature-registry-context.js";
 import { useConversationObjectiveTabPanels } from "../rail/objective-tabs.js";
 import { settingsPanes, settingsRailEntry } from "../../../../../features/settings/client/settings-pane.js";
 

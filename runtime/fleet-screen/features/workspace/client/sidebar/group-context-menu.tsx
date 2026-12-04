@@ -13,7 +13,7 @@ import { MenuCheckGlyph, FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { findAgentObjectiveKind } from "../../../execution/shared/objective-kind.js";
 import { ArchiveGlyph } from "../components/archive-glyph.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
-import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
+import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry-context.js";
 import type { ObjectiveGroup, ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
 import { accentToneLabels, resolveAccentColor } from "../objective-accent.js";

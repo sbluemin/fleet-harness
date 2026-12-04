@@ -17,7 +17,7 @@ import {
   type PluginSettingsNavItem,
   type SettingsSectionId,
 } from "../../../../../features/settings/client/sections.js";
-import { useFeatureRegistry } from "../../integration/feature-registry.js";
+import { useFeatureRegistry } from "../../integration/feature-registry-context.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { openConsoleSwitcher, setMobileColorMode, setMobileFontScale, useMobileAppearance, type MobileAppearanceSnapshot, type MobileColorMode, type MobileFontScale } from "../../integration/mobile-appearance-store.js";
 import { openWhatsNew } from "../../integration/store.js";

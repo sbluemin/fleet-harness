@@ -105,7 +105,7 @@ export interface HostCapabilityDependencies {
 function revealRailPanel(entryId: string): void {
   openRailPanel(entryId);
   if (getViewModeSnapshot().effective === "mobile") {
-    setMobileTool({ kind: "rail", id: entryId }, getViewedTheaterId());
+    setMobileTool({ kind: "rail", id: entryId }, { theaterId: getViewedTheaterId(), commodoreId: getViewedCommodoreId() });
     navigateConsoleRoute("/objectives");
   }
 }
