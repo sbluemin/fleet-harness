@@ -16,6 +16,7 @@ import {
   type BridgePageSetBoundsInput,
   type BridgePageSurfaceRef,
   type BridgePageViewport,
+  type BridgePopupCompleteToastMouseInput,
   type BridgePopupSetSlotsInput,
   type BridgePopupSetStateInput,
   type DesktopBridgeCallerContext,
@@ -219,6 +220,7 @@ export interface PageSlotController<TView = WebContentsView> {
   attachmentResult(args: BridgePageAttachmentResultInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
   setPopupSlots(args: BridgePopupSetSlotsInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
   setPopupState(args: BridgePopupSetStateInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
+  completeToastMouse(args: BridgePopupCompleteToastMouseInput, caller: DesktopBridgeCallerContext): { readonly ok: true };
 
   // ─── Detached window & host lifecycle ──────────────────────────────────────
   openDetachedWindow(surface: BridgePageSurfaceRef): { readonly ok: boolean; readonly windowId: string | null };
@@ -610,6 +612,11 @@ export function createPageSlotController<TView = WebContentsView>(
 
     setPopupState(args, caller) {
       deps.popupPools.applyStateForWindow(caller.windowId, args);
+      return { ok: true };
+    },
+
+    completeToastMouse(args, caller) {
+      deps.popupPools.completeToastMouseForWindow(caller.windowId, args);
       return { ok: true };
     },
 

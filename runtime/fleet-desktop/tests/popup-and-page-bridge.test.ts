@@ -212,6 +212,22 @@ describe("popups rect-list bridge contract (bridge/popups.ts)", () => {
     ]) {
       expect(spec.validate({ slots: [badEntry] })).toBeNull();
     }
+
+    // popups.completeToastMouse accepts ONLY { type, modifiers: 4 booleans } (never targets or coords)
+    const completeSpec = POPUPS_BRIDGE_ACTIONS.completeToastMouse;
+    expect(completeSpec.detachedAllowed).toBe(true);
+    const validMods = { shift: true, control: false, alt: false, meta: true };
+    expect(completeSpec.validate({ type: "mouseDown", modifiers: validMods })).toEqual({
+      type: "mouseDown",
+      modifiers: validMods,
+    });
+    for (const bad of [
+      { type: "mouseMove", modifiers: validMods },
+      { type: "mouseDown", modifiers: { ...validMods, shift: 1 } },
+      { type: "mouseDown", modifiers: null },
+    ]) {
+      expect(completeSpec.validate(bad)).toBeNull();
+    }
   });
 
   it("clamps CSS rectangles strictly to window content bounds without adding or subtracting chrome offsets", () => {
@@ -442,7 +458,7 @@ describe("pages bridge contract (bridge/pages.ts)", () => {
       surfaceId: "s-1",
     });
     expect(PAGES_BRIDGE_ACTIONS.closeWindow.validate({ connectionId: "bad:id", surfaceId: "s-1" })).toBeNull();
-    expect(POPUPS_BRIDGE_ACTIONS_BY_NAME.size).toBe(2);
+    expect(POPUPS_BRIDGE_ACTIONS_BY_NAME.size).toBe(3);
 
     for (const ev of Object.values(PAGES_BRIDGE_EVENTS)) {
       expect(ev.audience).toBe("main");

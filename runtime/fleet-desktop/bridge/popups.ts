@@ -66,6 +66,20 @@ export interface BridgePopupSetSlotsInput {
   readonly slots: readonly BridgePopupSlotRect[];
 }
 
+export type BridgePopupToastMouseType = "mouseDown" | "mouseUp" | "contextMenu";
+
+export interface BridgePopupMouseModifiers {
+  readonly shift: boolean;
+  readonly control: boolean;
+  readonly alt: boolean;
+  readonly meta: boolean;
+}
+
+export interface BridgePopupCompleteToastMouseInput {
+  readonly type: BridgePopupToastMouseType;
+  readonly modifiers: BridgePopupMouseModifiers;
+}
+
 export function isPopupLayerSlotId(value: unknown): value is PopupLayerSlotId {
   return typeof value === "string" && SLOT_ID_SET.has(value);
 }
@@ -256,6 +270,25 @@ function validatePopupSetSlotsArgs(raw: unknown): BridgePopupSetSlotsInput | nul
   return { slots };
 }
 
+function validateCompleteToastMouseArgs(raw: unknown): BridgePopupCompleteToastMouseInput | null {
+  if (!isPlainRecord(raw)) return null;
+  if (raw.type !== "mouseDown" && raw.type !== "mouseUp" && raw.type !== "contextMenu") return null;
+  if (!isPlainRecord(raw.modifiers)) return null;
+  const { shift, control, alt, meta } = raw.modifiers;
+  if (
+    typeof shift !== "boolean"
+    || typeof control !== "boolean"
+    || typeof alt !== "boolean"
+    || typeof meta !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    type: raw.type,
+    modifiers: { shift, control, alt, meta },
+  };
+}
+
 function definePopupsAction<TName extends string, TArgs, TResult>(
   spec: Omit<BridgeActionSpec<TName, TArgs, TResult>, "_result">,
 ): BridgeActionSpec<TName, TArgs, TResult> {
@@ -266,6 +299,7 @@ function definePopupsAction<TName extends string, TArgs, TResult>(
  * `popups` 도메인 고정 동작 목록.
  * - `popups.setState`: 계약 6.3 `hold()`/`show()` 계수(화면 팝업이 `PopupLayerSlot`으로 오를 때 사용)
  * - `popups.setSlots`: 데스크톱 React 크롬 및 뷰 풀의 단일 팝업 사각형 목록 통로
+ * - `popups.completeToastMouse`: 메인이 수신한 실제 토스트 `before-mouse-event`에 해당 DOM 이벤트의 modifier 4비트만 결합해 통과 전달을 마무리한다(대상·좌표 전달 금지).
  */
 export const POPUPS_BRIDGE_ACTIONS = {
   setState: definePopupsAction<"popups.setState", BridgePopupSetStateInput, { readonly ok: true }>({
@@ -279,6 +313,16 @@ export const POPUPS_BRIDGE_ACTIONS = {
     budget: { capacity: 120, refillPerSecond: 240 },
     detachedAllowed: true,
     validate: validatePopupSetSlotsArgs,
+  }),
+  completeToastMouse: definePopupsAction<
+    "popups.completeToastMouse",
+    BridgePopupCompleteToastMouseInput,
+    { readonly ok: true }
+  >({
+    name: "popups.completeToastMouse",
+    budget: { capacity: 120, refillPerSecond: 240 },
+    detachedAllowed: true,
+    validate: validateCompleteToastMouseArgs,
   }),
 } as const;
 

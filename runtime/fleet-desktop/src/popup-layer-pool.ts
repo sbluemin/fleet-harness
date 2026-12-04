@@ -15,9 +15,12 @@ import {
   buildPopupSlotUrl,
   clampCssRectToWindowBounds,
   parsePopupSlotUrl,
+  type BridgePopupCompleteToastMouseInput,
+  type BridgePopupMouseModifiers,
   type BridgePopupSetSlotsInput,
   type BridgePopupSetStateInput,
   type BridgePopupSlotRect,
+  type BridgePopupToastMouseType,
   type PopupLayerSlotId,
 } from "../bridge/index.js";
 import { DESKTOP_APP_ORIGIN, isAllowedDesktopDocumentUrl } from "./app-scheme.js";
@@ -198,6 +201,8 @@ export interface PopupLayerPool<TView = WebContentsView> {
   applySlots(input: BridgePopupSetSlotsInput): void;
   /** `popups.setState` 처리기 — 화면 팝업 `PopupLayerSlot.hold()` 시 `primary` 칸을 창 전체로 올린다. */
   applyState(input: BridgePopupSetStateInput): void;
+  /** `popups.completeToastMouse` 처리기 — 대기 중인 실제 토스트 `before-mouse-event`에 DOM modifier를 결합해 전달한다. */
+  completeToastMouse(input: BridgePopupCompleteToastMouseInput): void;
   /** 비밀번호 보기 격리 뷰(Option B)를 비가드 팝업 위, `guard` 아래에 얹거나 내린다. */
   setPasswordRevealView(view: TView | null): void;
   /** 주 창 확대 배율이 바뀔 때 풀의 모든 슬롯에 같은 배율을 동기화하고 좌표를 다시 적용한다. */
@@ -214,6 +219,22 @@ export interface PopupLayerPool<TView = WebContentsView> {
   dispose(): void;
 }
 
+interface PendingToastMouseEvent {
+  readonly type: BridgePopupToastMouseType;
+  readonly button?: "left" | "middle" | "right";
+  readonly clickCount?: number;
+  readonly winX: number;
+  readonly winY: number;
+  readonly globalX?: number;
+  readonly globalY?: number;
+  readonly movementX?: number;
+  readonly movementY?: number;
+  readonly createdAt: number;
+}
+
+const MAX_PENDING_TOAST_MOUSE = 16;
+const PENDING_TOAST_MOUSE_TTL_MS = 250;
+
 interface PooledSlotRecord<TView> {
   readonly slot: PopupLayerSlotId;
   readonly handle: PopupSlotViewLike<TView>;
@@ -223,6 +244,7 @@ interface PooledSlotRecord<TView> {
   hasHitRect: boolean;
   hitBoundsDip: Rectangle | null;
   clearForwardTarget: () => void;
+  completePendingMouse?: (input: BridgePopupCompleteToastMouseInput) => void;
 }
 
 type BeforeMouseEventPayload = Omit<MouseInputEvent, "button"> & {
@@ -245,20 +267,35 @@ function isValidMouseButton(value: unknown): value is "left" | "middle" | "right
   return value === "left" || value === "middle" || value === "right";
 }
 
+function toElectronMouseModifiers(
+  modifiers?: BridgePopupMouseModifiers,
+): NonNullable<MouseInputEvent["modifiers"]> | undefined {
+  if (!modifiers) return undefined;
+  const list: NonNullable<MouseInputEvent["modifiers"]> = [];
+  if (modifiers.shift) list.push("shift");
+  if (modifiers.control) list.push("control");
+  if (modifiers.alt) list.push("alt");
+  if (modifiers.meta) list.push("meta");
+  return list.length > 0 ? list : undefined;
+}
+
 function buildForwardedMouseEvent(
   mouse: BeforeMouseEventPayload,
   targetX: number,
   targetY: number,
+  modifiers?: BridgePopupMouseModifiers,
 ): MouseInputEvent | null {
   const button = isValidMouseButton(mouse.button) ? mouse.button : undefined;
   if ((mouse.type === "mouseDown" || mouse.type === "mouseUp") && !button) {
     return null;
   }
+  const modifierList = toElectronMouseModifiers(modifiers);
   const out: MouseInputEvent = {
     type: mouse.type,
     x: targetX,
     y: targetY,
     ...(button ? { button } : {}),
+    ...(modifierList ? { modifiers: modifierList } : {}),
   };
   if (typeof mouse.globalX === "number" && Number.isFinite(mouse.globalX)) out.globalX = Math.round(mouse.globalX);
   if (typeof mouse.globalY === "number" && Number.isFinite(mouse.globalY)) out.globalY = Math.round(mouse.globalY);
@@ -501,15 +538,78 @@ export function createPopupLayerPool<TView = WebContentsView>(
     });
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     let activeForwardTarget: PopupPointerPassThroughTarget | null = null;
+    const pendingToastMouse: PendingToastMouseEvent[] = [];
+    const pruneExpiredPending = (now: number): void => {
+      while (pendingToastMouse.length > 0 && now - pendingToastMouse[0]!.createdAt > PENDING_TOAST_MOUSE_TTL_MS) {
+        pendingToastMouse.shift();
+      }
+    };
     record.clearForwardTarget = () => {
       activeForwardTarget = null;
+      pendingToastMouse.length = 0;
     };
     if (slotId === "toast") {
+      contents.on("context-menu", (event: { preventDefault(): void }) => {
+        if (record.active && record.hasHitRect) event.preventDefault();
+      });
+      record.completePendingMouse = (input) => {
+        if (disposed || !record.active || !record.hasHitRect || record.boundsDip === null) {
+          record.clearForwardTarget();
+          return;
+        }
+        pruneExpiredPending(Date.now());
+        const idx = pendingToastMouse.findIndex((entry) => entry.type === input.type);
+        if (idx < 0) return;
+        const entry = pendingToastMouse.splice(idx, 1)[0]!;
+        const resolved = deps.resolvePointerTargetBelow?.(record.handle.view, { x: entry.winX, y: entry.winY }) ?? null;
+        const target =
+          entry.type === "mouseUp"
+            ? (activeForwardTarget !== null
+              && !activeForwardTarget.webContents.isDestroyed()
+              && resolved !== null
+              && resolved.webContents === activeForwardTarget.webContents
+              ? resolved
+              : null)
+            : resolved;
+        if (entry.type === "mouseUp") {
+          activeForwardTarget = null;
+        }
+        if (!target || target.webContents.isDestroyed() || target.webContents === (contents as unknown)) {
+          return;
+        }
+        const forwarded = buildForwardedMouseEvent(
+          {
+            type: entry.type,
+            ...(entry.button ? { button: entry.button } : {}),
+            ...(entry.clickCount !== undefined ? { clickCount: entry.clickCount } : {}),
+            ...(entry.globalX !== undefined ? { globalX: entry.globalX } : {}),
+            ...(entry.globalY !== undefined ? { globalY: entry.globalY } : {}),
+            ...(entry.movementX !== undefined ? { movementX: entry.movementX } : {}),
+            ...(entry.movementY !== undefined ? { movementY: entry.movementY } : {}),
+            x: 0,
+            y: 0,
+          },
+          Math.round(entry.winX - target.boundsDip.x),
+          Math.round(entry.winY - target.boundsDip.y),
+          input.modifiers,
+        );
+        if (!forwarded) return;
+        if (entry.type === "mouseDown") {
+          activeForwardTarget = target;
+          target.webContents.focus?.();
+        }
+        try {
+          target.webContents.sendInputEvent?.(forwarded);
+        } catch {
+          activeForwardTarget = null;
+        }
+      };
+
       contents.on(
         "before-mouse-event",
         (event: { preventDefault(): void }, mouse?: BeforeMouseEventPayload) => {
           if (disposed || !record.active || !record.hasHitRect || record.boundsDip === null) {
-            activeForwardTarget = null;
+            record.clearForwardTarget();
             return;
           }
           if (
@@ -525,61 +625,93 @@ export function createPopupLayerPool<TView = WebContentsView>(
           const winX = record.boundsDip.x + mouse.x;
           const winY = record.boundsDip.y + mouse.y;
           const inHitRect = isPointInsideRect(winX, winY, record.hitBoundsDip);
+          const hasPendingDown = pendingToastMouse.some((entry) => entry.type === "mouseDown");
           const finishingForwardedPress =
             mouse.type === "mouseUp"
-            && activeForwardTarget !== null
-            && !activeForwardTarget.webContents.isDestroyed();
+            && ((activeForwardTarget !== null && !activeForwardTarget.webContents.isDestroyed()) || hasPendingDown);
 
           if (inHitRect && !finishingForwardedPress) {
             return;
           }
 
-          // Preserve hover cleanup when leaving an interactive pill into the shadow margin on mouseMove.
-          if (!(mouse.type === "mouseMove" && record.hitBoundsDip !== null)) {
-            event.preventDefault();
-          }
-
           if (!FORWARDED_MOUSE_TYPES.has(mouse.type)) {
             if (mouse.type === "mouseLeave") activeForwardTarget = null;
+            event.preventDefault();
             return;
           }
 
           const resolved = deps.resolvePointerTargetBelow?.(record.handle.view, { x: winX, y: winY }) ?? null;
-          const target = finishingForwardedPress
-            ? (resolved && resolved.webContents === activeForwardTarget?.webContents ? resolved : null)
-            : resolved;
 
-          if (mouse.type === "mouseUp") {
-            activeForwardTarget = null;
-          }
-
-          if (!target || target.webContents.isDestroyed() || target.webContents === (contents as unknown)) {
-            if (finishingForwardedPress) activeForwardTarget = null;
+          if (mouse.type === "mouseMove") {
+            // Preserve hover cleanup when leaving an interactive pill into the shadow margin on mouseMove.
+            if (record.hitBoundsDip === null) event.preventDefault();
+            if (!resolved || resolved.webContents.isDestroyed() || resolved.webContents === (contents as unknown)) {
+              return;
+            }
+            const forwarded = buildForwardedMouseEvent(
+              mouse,
+              Math.round(winX - resolved.boundsDip.x),
+              Math.round(winY - resolved.boundsDip.y),
+            );
+            if (!forwarded) return;
+            try {
+              resolved.webContents.sendInputEvent?.(forwarded);
+            } catch {
+              /* ignore */
+            }
             return;
           }
 
-          const forwarded = buildForwardedMouseEvent(
-            mouse,
-            Math.round(winX - target.boundsDip.x),
-            Math.round(winY - target.boundsDip.y),
-          );
-          if (!forwarded) return;
+          // For mouseDown / mouseUp / contextMenu:
+          // Electron 43.1.0's `ToV8(WebMouseEvent)` omits `modifiers`, so queue the verified native event
+          // here and let Chromium dispatch it to `popup.html?slot=toast`'s catcher to supply only the
+          // exact per-event 4 modifier booleans via `popups.completeToastMouse`.
+          const button = isValidMouseButton(mouse.button) ? mouse.button : undefined;
+          const invalidButton = (mouse.type === "mouseDown" || mouse.type === "mouseUp") && !button;
+          const targetChanged =
+            mouse.type === "mouseUp"
+            && !hasPendingDown
+            && (activeForwardTarget === null
+              || activeForwardTarget.webContents.isDestroyed()
+              || resolved === null
+              || resolved.webContents !== activeForwardTarget.webContents);
 
-          if (mouse.type === "mouseDown") {
-            activeForwardTarget = target;
-            target.webContents.focus?.();
+          if (
+            invalidButton
+            || targetChanged
+            || !resolved
+            || resolved.webContents.isDestroyed()
+            || resolved.webContents === (contents as unknown)
+          ) {
+            if (mouse.type === "mouseUp") activeForwardTarget = null;
+            event.preventDefault();
+            return;
           }
 
-          try {
-            target.webContents.sendInputEvent?.(forwarded);
-          } catch {
-            activeForwardTarget = null;
+          const now = Date.now();
+          pruneExpiredPending(now);
+          if (pendingToastMouse.length >= MAX_PENDING_TOAST_MOUSE) {
+            pendingToastMouse.shift();
           }
+          pendingToastMouse.push({
+            type: mouse.type as BridgePopupToastMouseType,
+            ...(button ? { button } : {}),
+            ...(typeof mouse.clickCount === "number" && Number.isFinite(mouse.clickCount)
+              ? { clickCount: Math.trunc(mouse.clickCount) }
+              : {}),
+            winX,
+            winY,
+            ...(typeof mouse.globalX === "number" && Number.isFinite(mouse.globalX) ? { globalX: mouse.globalX } : {}),
+            ...(typeof mouse.globalY === "number" && Number.isFinite(mouse.globalY) ? { globalY: mouse.globalY } : {}),
+            ...(typeof mouse.movementX === "number" && Number.isFinite(mouse.movementX) ? { movementX: mouse.movementX } : {}),
+            ...(typeof mouse.movementY === "number" && Number.isFinite(mouse.movementY) ? { movementY: mouse.movementY } : {}),
+            createdAt: now,
+          });
         },
       );
     }
     contents.on("destroyed", () => {
-      activeForwardTarget = null;
+      record.clearForwardTarget();
       if (slots.get(slotId) === record) {
         slots.delete(slotId);
         reconcile();
@@ -733,6 +865,11 @@ export function createPopupLayerPool<TView = WebContentsView>(
       reconcile();
     },
 
+    completeToastMouse(input): void {
+      if (disposed) return;
+      slots.get("toast")?.completePendingMouse?.(input);
+    },
+
     setPasswordRevealView(view): void {
       if (disposed) return;
       if (passwordRevealView === view) return;
@@ -786,6 +923,7 @@ export interface PopupLayerPoolRegistry<TView = WebContentsView> {
   get(windowId: string): PopupLayerPool<TView> | null;
   applySlotsForWindow(windowId: string, input: BridgePopupSetSlotsInput): boolean;
   applyStateForWindow(windowId: string, input: BridgePopupSetStateInput): boolean;
+  completeToastMouseForWindow(windowId: string, input: BridgePopupCompleteToastMouseInput): boolean;
   disposeAll(): void;
 }
 
@@ -815,6 +953,12 @@ export function createPopupLayerPoolRegistry<TView = WebContentsView>(): PopupLa
       const pool = pools.get(windowId);
       if (!pool) return false;
       pool.applyState(input);
+      return true;
+    },
+    completeToastMouseForWindow(windowId, input) {
+      const pool = pools.get(windowId);
+      if (!pool) return false;
+      pool.completeToastMouse(input);
       return true;
     },
     disposeAll() {

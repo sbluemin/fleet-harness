@@ -484,6 +484,7 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
       handlers: {
         "popups.setSlots": () => ({ ok: true }),
         "popups.setState": () => ({ ok: true }),
+        "popups.completeToastMouse": () => ({ ok: true }),
       },
       allowedTopics: new Set(),
       getBootstrap: () => ({}),
@@ -687,46 +688,119 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
       return event;
     };
 
-    // 1) Non-action toast (`hitRect: null`): forwards translated DIPs to pageView; unknown buttons are never coerced to left.
+    const plainMods = { shift: false, control: false, alt: false, meta: false };
+    const emitAndComplete = (
+      view: FakeSlotView,
+      mouse: { type: "mouseDown" | "mouseUp" | "contextMenu"; button?: string; clickCount?: number; x: number; y: number },
+      modifiers = plainMods,
+    ) => {
+      const event = emitMouse(view, mouse);
+      fx.pool.completeToastMouse({ type: mouse.type, modifiers });
+      return event;
+    };
+
+    // 1) Non-action toast (`hitRect: null`): forwards translated DIPs with exact per-event modifiers (Cmd/Ctrl/Shift) to pageView;
+    //    cannot fabricate clicks without a pending native event, and never coerces unknown buttons to left.
     fx.pool.applySlots({
       slots: [{ slot: "toast", rect: toastRect, zIndex: 30, inputMode: "passive", hitRect: null }],
     });
-    expect(emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 201, y: 34 }).preventDefault).toHaveBeenCalledOnce();
-    expect(pageWebContents.focus).toHaveBeenCalledOnce();
-    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({ type: "mouseDown", button: "left", clickCount: 1, x: 273, y: 34 });
-    expect(emitMouse(toastView, { type: "mouseUp", button: "left", clickCount: 1, x: 201, y: 34 }).preventDefault).toHaveBeenCalledOnce();
-    expect(pageWebContents.sendInputEvent).toHaveBeenLastCalledWith({ type: "mouseUp", button: "left", clickCount: 1, x: 273, y: 34 });
-
-    pageWebContents.sendInputEvent.mockClear();
-    expect(emitMouse(toastView, { type: "mouseDown", button: "back", clickCount: 1, x: 201, y: 34 }).preventDefault).toHaveBeenCalledOnce();
+    // Fabricated completeToastMouse without prior native before-mouse-event is ignored.
+    fx.pool.completeToastMouse({ type: "mouseDown", modifiers: { ...plainMods, meta: true } });
     expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
 
-    // 2) Action toast (`hitRect` = pill): inside-pill stays native; +2px outside forwards; parking pageView mid-press drops mouseUp.
+    const downEvt = emitAndComplete(
+      toastView,
+      { type: "mouseDown", button: "left", clickCount: 1, x: 201, y: 34 },
+      { ...plainMods, meta: true },
+    );
+    expect(downEvt.preventDefault).not.toHaveBeenCalled();
+    expect(pageWebContents.focus).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 273,
+      y: 34,
+      modifiers: ["meta"],
+    });
+    const upEvt = emitAndComplete(
+      toastView,
+      { type: "mouseUp", button: "left", clickCount: 1, x: 201, y: 34 },
+      { ...plainMods, meta: true },
+    );
+    expect(upEvt.preventDefault).not.toHaveBeenCalled();
+    expect(pageWebContents.sendInputEvent).toHaveBeenLastCalledWith({
+      type: "mouseUp",
+      button: "left",
+      clickCount: 1,
+      x: 273,
+      y: 34,
+      modifiers: ["meta"],
+    });
+
+    pageWebContents.sendInputEvent.mockClear();
+    expect(emitAndComplete(toastView, { type: "mouseDown", button: "back", clickCount: 1, x: 201, y: 34 }).preventDefault).toHaveBeenCalledOnce();
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+
+    // 2) Action toast (`hitRect` = pill): inside-pill stays native; +2px outside forwards with Shift; parking pageView mid-press drops mouseUp.
     pageWebContents.focus.mockClear();
     pageWebContents.sendInputEvent.mockClear();
     fx.pool.applySlots({
       slots: [{ slot: "toast", rect: toastRect, zIndex: 30, inputMode: "passive", hitRect: pillRect }],
     });
-    expect(emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 18 }).preventDefault).not.toHaveBeenCalled();
+    expect(emitAndComplete(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 18 }).preventDefault).not.toHaveBeenCalled();
     expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
 
-    expect(emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 34 }).preventDefault).toHaveBeenCalledOnce();
+    expect(
+      emitAndComplete(
+        toastView,
+        { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 34 },
+        { ...plainMods, shift: true },
+      ).preventDefault,
+    ).not.toHaveBeenCalled();
     expect(pageWebContents.focus).toHaveBeenCalledOnce();
-    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({ type: "mouseDown", button: "left", clickCount: 1, x: 246, y: 34 });
+    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 246,
+      y: 34,
+      modifiers: ["shift"],
+    });
 
     pageWebContents.sendInputEvent.mockClear();
     fx.stack.parkBrowser(pageView);
-    emitMouse(toastView, { type: "mouseUp", button: "left", clickCount: 1, x: 174, y: 34 });
+    emitAndComplete(toastView, { type: "mouseUp", button: "left", clickCount: 1, x: 174, y: 34 });
     expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
     expect(fx.consoleWebContents.sendInputEvent).not.toHaveBeenCalled();
 
-    // 3) Zoom 1.25 scales both slot bounds and hitRect consistently.
+    // Closing/parking toast clears any queued pending native mouse event so late modifier reports cannot fire.
     fx.stack.presentBrowser(pageView);
+    emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 174, y: 34 });
+    fx.pool.applySlots({ slots: [{ slot: "toast", rect: null, zIndex: 30, inputMode: "passive" }] });
+    fx.pool.completeToastMouse({ type: "mouseDown", modifiers: { ...plainMods, control: true } });
+    expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
+
+    // 3) Zoom 1.25 scales both slot bounds and hitRect consistently.
+    fx.pool.applySlots({
+      slots: [{ slot: "toast", rect: toastRect, zIndex: 30, inputMode: "passive", hitRect: pillRect }],
+    });
     pageWebContents.sendInputEvent.mockClear();
     fx.opener.zoomFactor = 1.25;
     fx.pool.syncZoom(1.25);
-    expect(emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 92, y: 42 }).preventDefault).toHaveBeenCalledOnce();
-    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({ type: "mouseDown", button: "left", clickCount: 1, x: 346, y: 55 });
+    emitAndComplete(
+      toastView,
+      { type: "mouseDown", button: "left", clickCount: 1, x: 92, y: 42 },
+      { ...plainMods, control: true },
+    );
+    expect(pageWebContents.sendInputEvent).toHaveBeenCalledWith({
+      type: "mouseDown",
+      button: "left",
+      clickCount: 1,
+      x: 346,
+      y: 55,
+      modifiers: ["control"],
+    });
 
     // 4) Safety gates: guard blocks pass-through & ignores hitRect; primary modal catches pass-through; veil blocks all.
     fx.opener.zoomFactor = 1;
@@ -738,7 +812,7 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
         { slot: "guard", rect: pageBounds, zIndex: 50, inputMode: "passive", hitRect: null },
       ],
     });
-    emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 100, y: 34 });
+    emitAndComplete(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 100, y: 34 });
     expect(emitMouse(guardView, { type: "mouseDown", button: "left", clickCount: 1, x: 100, y: 100 }).preventDefault).not.toHaveBeenCalled();
     expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
 
@@ -748,14 +822,14 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
         { slot: "toast", rect: toastRect, zIndex: 30, inputMode: "passive", hitRect: null },
       ],
     });
-    emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 100, y: 34 });
+    emitAndComplete(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 100, y: 34 });
     expect(primarySendInput).toHaveBeenCalledOnce();
     expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
 
     primarySendInput.mockClear();
     const veilView = { id: "veilView" } as unknown as WebContentsView;
     fx.stack.presentVeil(veilView);
-    emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 100, y: 34 });
+    emitAndComplete(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 100, y: 34 });
     expect(primarySendInput).not.toHaveBeenCalled();
     expect(pageWebContents.sendInputEvent).not.toHaveBeenCalled();
     fx.stack.removeVeil(veilView);
@@ -767,7 +841,7 @@ describe("PopupLayerPool (window.open createWindow 4-slot pool)", () => {
     fx.stack.removeBrowser(pageView);
     fx.consoleWebContents.focus.mockClear();
     fx.consoleWebContents.sendInputEvent.mockClear();
-    expect(emitMouse(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 10, y: 40 }).preventDefault).toHaveBeenCalledOnce();
+    emitAndComplete(toastView, { type: "mouseDown", button: "left", clickCount: 1, x: 10, y: 40 });
     expect(fx.consoleWebContents.focus).toHaveBeenCalledOnce();
     expect(fx.consoleWebContents.sendInputEvent).toHaveBeenCalledWith({ type: "mouseDown", button: "left", clickCount: 1, x: 736, y: 92 });
 

@@ -780,6 +780,19 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     const closingActionSlot = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
     expect(closingActionSlot?.rect).toEqual(actionToastSlot?.rect);
     expect(closingActionSlot?.hitRect).toBeNull();
+
+    // 4) Toast pass-through catcher emits only per-event modifiers (never targets/coords) on mousedown/mouseup.
+    const catcher = fixtures.slotDocs.toast.querySelector<HTMLElement>("[data-toast-passthrough-catcher]");
+    expect(catcher).not.toBeNull();
+    const toastSlotWin = fixtures.slotWins.toast as unknown as { MouseEvent: typeof MouseEvent };
+    catcher!.dispatchEvent(new toastSlotWin.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true, shiftKey: true }));
+    expect(fake.calls.at(-1)).toMatchObject({
+      action: "popups.completeToastMouse",
+      args: {
+        type: "mouseDown",
+        modifiers: { shift: true, control: false, alt: false, meta: true },
+      },
+    });
   });
 
   it("places ControlGuard topmost in the guard slot (pageRect for agent, tight pill box for user)", () => {

@@ -710,6 +710,7 @@ export function createViewPoolPopupBackend(
     rootEl: HTMLElement | null;
     styleMirror: { readonly syncAdopted: () => void; readonly dispose: () => void } | null;
     rootMirror: { readonly dispose: () => void } | null;
+    disposeCatcher: (() => void) | null;
     pollTimer: ReturnType<typeof setTimeout> | null;
     offset: { x: number; y: number };
     usingFallback: boolean;
@@ -921,6 +922,52 @@ export function createViewPoolPopupBackend(
 
     state.styleMirror = mirrorScreenStylesToPopup(screenDoc, popupDoc);
     state.rootMirror = mirrorScreenRootToPopup(screenDoc, popupDoc);
+    if (state.slot === "toast" && popupDoc.body) {
+      // Transparent sibling behind `#fleet-popup-root` in `popup.html?slot=toast` (view-pool only).
+      // Interactive action toasts sit above it; shadow-margin / non-action clicks hit this catcher
+      // so the exact per-event OS modifiers reach main's pending `before-mouse-event` without
+      // transmitting targets or coordinates.
+      const catcher = popupDoc.createElement("div");
+      catcher.setAttribute("data-toast-passthrough-catcher", "true");
+      catcher.style.position = "fixed";
+      catcher.style.inset = "0";
+      catcher.style.zIndex = "0";
+      catcher.style.background = "transparent";
+      catcher.style.pointerEvents = "auto";
+      catcher.style.userSelect = "none";
+      const onPassThroughMouse = (event: MouseEvent): void => {
+        if (event.target !== catcher) return;
+        if ((event.type === "mousedown" || event.type === "mouseup") && (event.button < 0 || event.button > 2)) {
+          return;
+        }
+        event.preventDefault();
+        const type =
+          event.type === "mousedown"
+            ? "mouseDown"
+            : event.type === "mouseup"
+              ? "mouseUp"
+              : "contextMenu";
+        void bridge.popups.completeToastMouse?.({
+          type,
+          modifiers: {
+            shift: event.shiftKey,
+            control: event.ctrlKey,
+            alt: event.altKey,
+            meta: event.metaKey,
+          },
+        }).catch(() => undefined);
+      };
+      catcher.addEventListener("mousedown", onPassThroughMouse);
+      catcher.addEventListener("mouseup", onPassThroughMouse);
+      catcher.addEventListener("contextmenu", onPassThroughMouse);
+      popupDoc.body.insertBefore(catcher, rootEl);
+      state.disposeCatcher = () => {
+        catcher.removeEventListener("mousedown", onPassThroughMouse);
+        catcher.removeEventListener("mouseup", onPassThroughMouse);
+        catcher.removeEventListener("contextmenu", onPassThroughMouse);
+        catcher.remove();
+      };
+    }
     state.rootEl = rootEl;
     state.usingFallback = false;
     state.root.set(rootEl);
@@ -936,6 +983,7 @@ export function createViewPoolPopupBackend(
       rootEl: null,
       styleMirror: null,
       rootMirror: null,
+      disposeCatcher: null,
       pollTimer: null,
       offset: { x: 0, y: 0 },
       usingFallback: false,
@@ -1074,6 +1122,8 @@ export function createViewPoolPopupBackend(
         state.styleMirror = null;
         state.rootMirror?.dispose();
         state.rootMirror = null;
+        state.disposeCatcher?.();
+        state.disposeCatcher = null;
         state.rootEl = null;
         state.root.set(null);
         if (state.win) {
