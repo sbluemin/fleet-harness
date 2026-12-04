@@ -169,7 +169,7 @@ export function consoleSwitchBlocked(entry: ConsoleSectionEntry): boolean {
 
 /** 관리 카드가 열리는 콘솔. 원격 경로와 닿지 않는 콘솔은 빠진다 — 이 Desktop이 따로 관리하는 콘솔은 꺼져 있어도 남는다. 좁은 열인지는 부르는 쪽이 본다. */
 export function consoleSectionManageable(entry: ConsoleSectionEntry): boolean {
-  return entry.management !== undefined && entry.path !== "remote" && (entry.managed !== undefined || entry.status !== "unreachable");
+  return !entry.home && entry.management !== undefined && entry.path !== "remote" && (entry.managed !== undefined || entry.status !== "unreachable");
 }
 
 /**

@@ -1264,8 +1264,10 @@ function DiagnosticApp({
               type="button"
               className="diag-btn"
               data-testid="btn-managed-open-details"
+              disabled={!managedTargets.some((id) => id !== "home")}
               onClick={() => {
-                const target = managedTargets[0] ?? "home";
+                const target = managedTargets.find((id) => id !== "home");
+                if (!target) return;
                 slots.shell.managed?.openDetails?.(target);
                 recordResult("shell-managed-open-details", "ok", { target });
               }}

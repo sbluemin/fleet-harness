@@ -181,14 +181,16 @@
   color: var(--text-primary);
   font: inherit;
   text-align: left;
+}
+:where(button).conversation-dock-failure-bar {
   cursor: pointer;
   transition: background var(--duration-fast) ease, transform var(--duration-fast) var(--ease-spring);
 }
-.conversation-dock-failure-bar:hover {
+:where(button).conversation-dock-failure-bar:hover {
   background: var(--wash-selected);
   transform: translateY(-1px);
 }
-.conversation-dock-failure-bar:focus-visible {
+:where(button).conversation-dock-failure-bar:focus-visible {
   background: var(--wash-selected);
 }
 .conversation-dock-failure-icon {

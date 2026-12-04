@@ -11,5 +11,5 @@ branch: feat/sidebar-v2-navigation
 
 ### fleet-desktop
 #### Changed
-- Manage a remote or WSL console from the chip beside its commodores. Home rows show no machine chip. If the commodore list can't load, a machine bar just above the sidebar menu opens the same management.
-  ko: 원격·WSL 사령관 옆의 칩에서 그 머신을 관리할 수 있고, 이 컴퓨터의 사령관 행에는 칩이 표시되지 않습니다. 사령관 목록을 불러오지 못하면 사이드바 메뉴 바로 위의 머신 바에서 같은 관리 화면을 엽니다.
+- Manage a remote or WSL console from the chip beside its commodores. If the list fails to load, the machine bar still opens management for those consoles. This computer shows status only.
+  ko: 원격·WSL 콘솔은 사령관 옆의 칩이나 목록을 불러오지 못했을 때의 머신 바에서 관리할 수 있습니다. 이 컴퓨터에는 관리 칩이나 관리창이 없고, 목록을 불러오지 못하면 상태만 표시합니다.

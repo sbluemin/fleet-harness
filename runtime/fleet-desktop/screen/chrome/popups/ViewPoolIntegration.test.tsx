@@ -993,9 +993,12 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
       );
     });
 
+    act(() => controller.openDetails("home"));
+    expect(controller.getState().dialog).toBeNull();
+
     // 1) Wide Console (browser pane closed, 1100x760) -> renders inline in `.console-area-popup-root`, holdCount=0.
     act(() => {
-      controller.openDetails("home");
+      controller.openDetails("wsl-ubuntu");
     });
     expect(consolePopupRoot.querySelector('[data-testid="rtui-managed-details-scrim"]')?.getAttribute("data-placement")).toBe(
       "inline",
@@ -1010,7 +1013,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     // 2) Browser pane open -> `.console-area` narrows to 600x760 -> escalates to `primary` over the full 1100x760 window!
     currentConsoleRect = { x: 0, y: 0, width: 600, height: 760 };
     act(() => {
-      controller.openDetails("home");
+      controller.openDetails("wsl-ubuntu");
     });
     const scrim = fixtures.slotDocs.primary.querySelector<HTMLElement>('[data-testid="rtui-managed-details-scrim"]');
     expect(scrim).not.toBeNull();

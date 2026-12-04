@@ -546,7 +546,7 @@ function ServerActionsSheet({ store, isActive, isManaged, onClose }: {
               <span className="mobile-sheet-row-copy"><strong>{t(managedActionLabel[action])}</strong></span>
             </button>
           ))}
-          {managed.openDetails ? (
+          {store.kind !== "home" && managed.openDetails ? (
             <button type="button" className="mobile-sheet-row" onClick={() => { managed.openDetails?.(store.id); closeMobileSheets(); }}>
               <span className="mobile-sheet-row-copy"><strong>{t("screen.servers.managedDetails")}</strong></span>
             </button>

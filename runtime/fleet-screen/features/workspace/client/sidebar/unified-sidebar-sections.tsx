@@ -895,7 +895,7 @@ export function ScreenMachineCard({ anchor, opener, store, isActive, isHome, onC
               {t(managedActionLabel[action])}
             </button>
           ))}
-          {shellManaged.openDetails ? (
+          {!isHome && shellManaged.openDetails ? (
             <button type="button" className="side-console-cert" onClick={() => { onClose(); shellManaged.openDetails?.(store.id); }}>
               {t("chrome.consoles.manageThis")}
             </button>

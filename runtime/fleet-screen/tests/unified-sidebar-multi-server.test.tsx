@@ -19,6 +19,7 @@ import {
   type FakeServerConnection,
 } from "../core/client/src/runtime/fake-slots.js";
 import { resetRegisteredServerBootHooksForTest } from "../core/client/src/runtime/server-boot.js";
+import { refreshCommodoreList } from "../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../features/commodore/client/commodore-create-modal.js";
 import { closeSettingsModal, openSettingsModal } from "../features/settings/client/settings-door.js";
 
@@ -613,7 +614,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
   });
 
-  it("keeps commodore-list loading, failure, and empty recovery apart, opens managed machine details from the failure bar and row chips without switching, and keeps the app menu to Help and Settings", async () => {
+  it("keeps commodore-list loading, failure, and empty recovery apart, keeps the home failure bar informational and opens WSL details from its chip without switching, and keeps the app menu to Help and Settings", async () => {
     const existingLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -666,7 +667,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     ]);
 
     act(() => { activeHandle = mountScreen(root, bundle.slots); });
-    const failureBar = () => root.querySelector<HTMLButtonElement>(".conversation-dock-failure-bar");
+    const failureBar = () => root.querySelector<HTMLElement>(".conversation-dock-failure-bar");
     const failedNote = () => root.querySelector<HTMLElement>('[data-testid="side-bar-list-failed"]');
     const starter = () => root.querySelector('[data-testid="side-bar-starter"]');
     // In flight: the list has not answered, so neither the starter nor the failure surfaces show.
@@ -681,10 +682,13 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(".objective-records-side-bar-chips .conversation-dock-failure-bar")).toBeNull();
     expect(failedNote()).not.toBeNull();
     expect(starter()).toBeNull();
-    // The bar opens the current machine's management: the runtime details dialog for the managed home console.
+    // Home has no management entry, even when its roster fails.
+    expect(failureBar()!.matches("button, [role=button], [tabindex], [aria-haspopup]")).toBe(false);
+    expect(failureBar()!.textContent).not.toMatch(/manage/i);
+    expect(failureBar()!.querySelector(".conversation-dock-failure-next")).toBeNull();
     act(() => { failureBar()!.click(); });
     await flushUi(100);
-    expect(bundle.managed!.openDetailsCalls).toEqual(["home"]);
+    expect(bundle.managed!.openDetailsCalls).toEqual([]);
     expect(document.querySelector(".unified-machine-card")).toBeNull();
 
     // A stopped WSL without commodores gets no row, notice, or app-menu entry: the menu holds only Help and Settings.
@@ -727,7 +731,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       commodores: [{ id: HOME_COMMODORE_ID, name: "집 사령관", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
       initialUnifiedLayout: withWslRowLayout,
     });
+    let wslListStatus = 200;
     const runningWsl = makeFakeServer({
+      commodoreListStatus: () => wslListStatus,
       id: WSL_CONNECTION_ID,
       machineId: WSL_MACHINE_ID,
       kind: "remote",
@@ -749,7 +755,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     cardBundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
     setManagedStates(cardBundle.managed!, [
       ["home", { lifecycle: "running", actions: ["restart", "stop"] }],
-      [WSL_CONNECTION_ID, { lifecycle: "stopped", actions: ["start"] }],
+      [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
     ]);
     act(() => { activeHandle = mountScreen(root, cardBundle.slots); });
     await flushUi(600);
@@ -763,6 +769,17 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID]);
     expect(document.querySelector(".unified-machine-card")).toBeNull();
     expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe("home");
+
+    // After switching successfully, a failed roster refresh still offers the WSL dialog.
+    act(() => { root.querySelector<HTMLButtonElement>(`[data-commodore-id="${WSL_COMMODORE_ID}"] .side-bar-theater-activate`)!.click(); });
+    await flushUi(600);
+    expect(root.querySelector("[data-active-server-id]")?.getAttribute("data-active-server-id")).toBe(WSL_CONNECTION_ID);
+    wslListStatus = 503;
+    await act(async () => { await refreshCommodoreList(); });
+    const wslBar = root.querySelector<HTMLButtonElement>('button.conversation-dock-failure-bar[data-console-kind="wsl"]');
+    expect(wslBar?.getAttribute("aria-haspopup")).toBe("dialog");
+    act(() => { wslBar!.click(); });
+    expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID, WSL_CONNECTION_ID]);
   });
 
   it("keeps 1-server Desktop unified while leaving Browser, Mobile (home:null regardless of layout), and Old Desktop Shell unchanged", async () => {
