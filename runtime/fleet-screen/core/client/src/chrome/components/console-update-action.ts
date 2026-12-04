@@ -4,7 +4,8 @@ import type { Translate } from "@fleet-console/i18n";
 
 import { ApiError, checkConsoleUpdate } from "../../integration/api.js";
 import { setServerConsoleState, setState } from "../../integration/store.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
+import { useManagedServer } from "../../runtime/managed-server.js";
 import { getActiveServer } from "../../runtime/server-bucket.js";
 import { requestConsoleUpdate, useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
 import type { CoreMessageKey } from "../../i18n/index.js";
@@ -40,6 +41,20 @@ export async function refreshConsole(): Promise<boolean> {
   return status.updateAvailable;
 }
 
+
+/** 관리 WSL은 전역 설치가 아니다. 기존 관리 창에서 대상 버전과 중지를 확인한 뒤 Desktop이 설치한다. */
+export function useRequestConsoleUpdate() {
+  const server = useOptionalActiveServerStore();
+  const { isManaged } = useManagedServer(server);
+  const openDetails = useOptionalScreenSlots()?.shell.managed?.openDetails;
+  if (server?.kind === "remote" && isManaged && openDetails) {
+    return async () => {
+      openDetails(server.id);
+      return "opened-management" as const;
+    };
+  }
+  return requestConsoleUpdate;
+}
 
 export type VersionRefreshState = "idle" | "busy" | "current" | "failed";
 export const VERSION_REFRESH_RESULT_MS = 3000;
@@ -104,6 +119,7 @@ export function useConsoleUpdateAction(latestVersion: string | null, t: Translat
   const effectiveApplyState = trackedKey === activeServerKey ? applyState : "idle";
   const effectiveErrorCode = trackedKey === activeServerKey ? errorCode : null;
   const preparing = useUpdateProgress().preparing !== null;
+  const requestUpdate = useRequestConsoleUpdate();
   const copy = resolveUpdateApplyCopyFor(effectiveApplyState, effectiveErrorCode, latestVersion, t);
 
   const apply = async (): Promise<boolean> => {
@@ -112,7 +128,7 @@ export function useConsoleUpdateAction(latestVersion: string | null, t: Translat
     const acknowledgeHostRestart = effectiveApplyState === "armed";
     setErrorCode(null);
     try {
-      const result = await requestConsoleUpdate(latestVersion, acknowledgeHostRestart ? { acknowledgeHostRestart: true } : {});
+      const result = await requestUpdate(latestVersion, acknowledgeHostRestart ? { acknowledgeHostRestart: true } : {});
       if (activeServerKeyRef.current !== originKey) return false;
       if (result === "busy") return false;
       setApplyState("idle");

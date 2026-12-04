@@ -8,7 +8,8 @@ import { useDesktopHomeOrigin, type DesktopShellHome } from "../../integration/d
 import { useConsoleState } from "../../hooks/use-store.js";
 import { useT } from "../../i18n/index.js";
 import { openWhatsNew } from "../../integration/store.js";
-import { requestConsoleUpdate, useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
+import { useUpdateProgress } from "../../../../../features/updates/client/update-progress-store.js";
+import { useRequestConsoleUpdate } from "./console-update-action.js";
 
 /**
  * 새 버전이 나왔다는 말풍선. 앱 메뉴 버튼 위에 늘 서서, 메뉴를 열어 보지 않아도 바로 편다 —
@@ -180,6 +181,7 @@ export function UpdateNoticeBubble({ kind, shellUpdate, latestVersion, consoleFo
   }
   const effectiveConsoleState = trackedKey === activeServerKey ? consoleState : "idle";
   const preparing = useUpdateProgress().preparing !== null;
+  const requestConsoleUpdate = useRequestConsoleUpdate();
   const shell = kind === "shell";
   const stage = shellUpdate.stage;
 
