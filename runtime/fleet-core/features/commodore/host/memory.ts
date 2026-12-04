@@ -50,21 +50,6 @@ export type MemoryProvenance =
       readonly verifiedAt: number;
     };
 
-export type MemoryHostVerificationInput =
-  | {
-      readonly sourceType: "workspace_file";
-      /** 호스트가 소유한 작업 디렉터리(예: Theater root) — 상대 경로가 이 밖으로 벗어나면 거절한다. */
-      readonly root: string;
-      readonly relativePath: string;
-    }
-  | {
-      readonly sourceType: "objective_artifact" | "runtime_record";
-      /** 원시 절대 경로가 아닌 구조화된 상대/논리 좌표. */
-      readonly locator: string;
-      /** 호스트가 원본 비인적 자료에서 계산한 `sha256:<64hex>` 다이제스트. */
-      readonly digest: string;
-    };
-
 export type MemoryProtectionReason = "person_branch" | "person_origin" | "unknown_origin" | "person_attribution";
 
 export interface MemoryProtection {
@@ -134,18 +119,17 @@ export interface CommodoreMemory {
    */
   save(commodoreId: string, input: MemorySaveInput): MemoryEntry;
   /**
-   * 호스트가 검증한 비인적 자료(작업 폴더 내 실재 파일 또는 호스트 검증 비인적 레코드)를 출처로 저장한다.
-   * person 갈래·사람 발언 귀속 포함·검증 불가 자료는 거절한다.
-   */
-  saveHostVerified(commodoreId: string, input: MemorySaveInput, verification: MemoryHostVerificationInput): MemoryStoredRecord;
-  /**
-   * 사람의 명시적 출처 확인을 기록한다. person 갈래나 사람 발언 귀속 항목은 비보호(`non_human`)로 바꿀 수 없다.
+   * 사람의 명시적 출처 확인을 기록한다(`commodore/memory-confirm` 라우트 등 사람 경로 전용).
+   * person 갈래나 사람 발언 귀속 항목은 비보호(`non_human`)로 바꿀 수 없다.
    * 원문·created·updated·verified 시각은 바꾸지 않는다.
    */
   confirmProvenance(commodoreId: string, ref: string, input: { readonly actor: "person"; readonly classification: "non_human" | "person" }): MemoryStoredRecord;
   /** 새 사령관으로 선택한 기억을 복사한다. 이관은 재검증이 아니므로 원래 시각을 보존한다. */
   copy(commodoreId: string, entry: MemoryEntry): MemoryEntry;
-  /** 준 필드만 바꾸고 갱신·검증 시각을 지금으로(기존 일반 경로 호환). 필드가 없으면 검증 시각만 지금으로(다시 확인함). 출처는 낮추지 못한다. */
+  /**
+   * 준 필드만 바꾸고 갱신·검증 시각을 지금으로(기존 일반 경로 호환). 필드가 없으면 검증 시각만 지금으로(다시 확인함).
+   * 내용이 바뀐 경우 이전 비인적 증명(`host_verified`/`human_confirmed`)은 새 자유 본문에 이어지지 않게 `unknown`으로 되돌린다.
+   */
   update(commodoreId: string, ref: string, patch: MemoryPatch): { readonly entry: MemoryEntry; readonly change: "update" | "verify" };
   remove(commodoreId: string, ref: string): void;
   /** MEMORY.md 본문 — 항목이 없으면 빈 문자열. */
@@ -245,49 +229,6 @@ export function classifyMemoryProtection(
     return { protected: true, origin: "unknown", reason: "unknown_origin" };
   }
   return { protected: true, origin: "unknown", reason: "unknown_origin" };
-}
-
-/** 호스트 작업 폴더 안의 실제 정규 파일을 확인하고 다이제스트와 안전한 상대 좌표를 발급한다. */
-function verifyHostProvenance(input: MemoryHostVerificationInput, at: number): Extract<MemoryProvenance, { readonly kind: "host_verified" }> {
-  if (input.sourceType === "workspace_file") {
-    const normalizedRel = input.relativePath.replaceAll("\\", "/").replace(/^\.\//, "");
-    if (!isSafeMemoryLocator(normalizedRel)) throw new CommodoreStoreError("invalid_provenance");
-    const realRoot = (() => {
-      try {
-        const stat = fs.lstatSync(input.root);
-        if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
-        return fs.realpathSync(input.root);
-      } catch { return null; }
-    })();
-    if (!realRoot) throw new CommodoreStoreError("invalid_provenance");
-    const target = path.resolve(realRoot, normalizedRel);
-    let stat: fs.Stats;
-    try { stat = fs.lstatSync(target); } catch { throw new CommodoreStoreError("invalid_provenance"); }
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new CommodoreStoreError("invalid_provenance");
-    let realTarget: string;
-    try { realTarget = fs.realpathSync(target); } catch { throw new CommodoreStoreError("invalid_provenance"); }
-    const relative = path.relative(realRoot, realTarget);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) throw new CommodoreStoreError("invalid_provenance");
-    const bytes = fs.readFileSync(realTarget);
-    const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-    return {
-      kind: "host_verified",
-      sourceType: "workspace_file",
-      locator: relative.replaceAll("\\", "/"),
-      digest,
-      verifiedAt: at,
-    };
-  }
-  if (!isSafeMemoryLocator(input.locator) || !SHA256_DIGEST.test(input.digest)) {
-    throw new CommodoreStoreError("invalid_provenance");
-  }
-  return {
-    kind: "host_verified",
-    sourceType: input.sourceType,
-    locator: input.locator,
-    digest: input.digest,
-    verifiedAt: at,
-  };
 }
 
 /** ref 를 갈래·주제·slug 로 — 규칙 밖이면 `invalid_ref`. 디렉터리 이름은 NFC 로 맞춘다. */
@@ -401,13 +342,6 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
     inspect,
     inspectAll,
     save: (commodoreId, input) => save(commodoreId, input, undefined, "normal").entry,
-    saveHostVerified(commodoreId, input, verification) {
-      const { branch } = parseMemoryRef(refOf(input.branch, input.topic, input.slug));
-      if (branch === "person") throw new CommodoreStoreError("memory_protected");
-      if (hasPersonAttribution(input)) throw new CommodoreStoreError("memory_protected");
-      const provenance = verifyHostProvenance(verification, options.now());
-      return save(commodoreId, input, undefined, "normal", provenance);
-    },
     confirmProvenance(commodoreId, ref, input) {
       if (input.actor !== "person") throw new CommodoreStoreError("memory_protected");
       const currentRecord = inspect(commodoreId, ref);
@@ -444,8 +378,14 @@ export function createCommodoreMemory(options: CommodoreMemoryOptions): Commodor
         ...(changed ? { updated: at } : {}),
         verified: at,
       };
-      const meta: MemoryEntrySerializationMeta | undefined = currentRecord.provenance.kind !== "unknown"
-        ? { provenance: currentRecord.provenance }
+      // 일반 내용 수정으로 새 자유 본문이 들어오면 이전 비인적 증명(host_verified/human_confirmed)은 유지하지 않고 unknown(fail-closed)으로 되돌린다.
+      const nextProvenance: MemoryProvenance = current.branch === "person" || currentRecord.provenance.kind === "person"
+        ? { kind: "person" }
+        : changed
+          ? { kind: "unknown" }
+          : currentRecord.provenance;
+      const meta: MemoryEntrySerializationMeta | undefined = nextProvenance.kind !== "unknown"
+        ? { provenance: nextProvenance }
         : undefined;
       write(commodoreId, entry, meta);
       const change = changed ? "update" : "verify";

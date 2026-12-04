@@ -25,6 +25,7 @@ import { z } from "zod";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
+import { memoryRefSchema } from "./memory.js";
 import { effectiveCommodorePlugins, MAX_COMMODORE_PLUGINS } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { EffectiveCommodorePluginsView, GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { commodorePluginSetSchema, effectivePluginsQuerySchema, globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
@@ -530,6 +531,18 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       if (!hooks.consolidateMemory) throw new CommodoreStoreError("memory_consolidation_unavailable");
       return { commodoreId, ...hooks.consolidateMemory(commodoreId) };
     }, false) },
+    // 사람의 명시적 출처 확인 — person 갈래나 사람 발언 귀속 항목은 거절되며, 본문·시각은 바꾸지 않고 정리 대상 출처만 확정한다.
+    { name: "commodore/memory-confirm", method: "POST", summary: "Explicitly confirm a fleet-memory entry's provenance as non-human or person without editing its content or timestamps.", handler: json(commodoreRef.extend({ ref: memoryRefSchema, classification: z.enum(["non_human", "person"]), confirm: z.literal(true) }).strict(), ({ commodoreId, ref, classification }) => {
+      read(commodoreId);
+      const record = store.memory.confirmProvenance(commodoreId, ref, { actor: "person", classification });
+      return {
+        commodoreId,
+        ref: record.entry.ref,
+        origin: record.origin,
+        protected: record.protection.protected,
+        ...(record.protection.reason ? { protectionReason: record.protection.reason } : {}),
+      };
+    }) },
     { name: "commodore/transcript", method: "POST", summary: "Read a page of the Commodore log, newest last; pass the first entry's seq as before to read older entries.", handler: json(commodoreRef.extend({ limit: z.number().int().min(1).max(MAX_TRANSCRIPT_PAGE).optional(), before: z.number().int().nonnegative().optional() }).strict(), ({ commodoreId, limit, before }) => { read(commodoreId); return { commodoreId, ...store.transcriptRead(commodoreId, { limit, before }) }; }) },
   ];
 }
