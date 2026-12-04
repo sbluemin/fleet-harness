@@ -5,7 +5,7 @@ import type { ClientConversationCapability, ConversationSurfaceDescriptor } from
 
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { getT } from "./i18n/index.js";
-import { openObjectivePopup } from "./objectives-panel.js";
+import { openObjectivePopup } from "./objective-popup-state.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
 import { loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, finishedObjectivesFailed, finishedObjectivesLoaded, finishedObjectivesLoading, loadFinishedObjectives, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 

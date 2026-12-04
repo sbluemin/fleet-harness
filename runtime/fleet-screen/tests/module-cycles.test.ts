@@ -181,14 +181,6 @@ const ALLOWED_CYCLE_GROUPS: readonly AllowedCycleGroup[] = [
     ],
   },
   {
-    id: "scc-6-objectives-panel-and-fresh-conversation",
-    reason: "목표 패널(objectives-panel)과 새 대화 표면(fresh-conversation) 간 기존 2파일 UI 상호 참조",
-    edges: [
-      "features/objectives/client/fresh-conversation.tsx -> features/objectives/client/objectives-panel.tsx",
-      "features/objectives/client/objectives-panel.tsx -> features/objectives/client/fresh-conversation.tsx",
-    ],
-  },
-  {
     id: "scc-7-sidebar-row-rendering",
     reason: "사이드바 본체·통합 섹션·원격 행 렌더러 간 기존 3파일 순환",
     edges: [
