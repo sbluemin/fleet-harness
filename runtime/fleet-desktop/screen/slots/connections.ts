@@ -85,13 +85,24 @@ function sanitizeExternalAddResult(raw: BridgeExternalAddResult): SanitizedServe
 export function createConnectionSlot(
   bridge: DesktopBridgeClient,
   options: ConnectionSlotOptions = {},
-): { readonly slot: DesktopConnectionSlot; readonly dispose: () => void } {
+): { readonly slot: DesktopConnectionSlot; readonly setLocale: (locale: string) => void; readonly dispose: () => void } {
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
   const socketTransport = options.socketByteTransport ?? createBridgeSocketByteTransport(bridge);
 
   const byId = new Map<string, ManagedConnectionEntry>();
   let homeId: string | null = bridge.bootstrap.connections.homeId;
   const preferredId: string | null = bridge.bootstrap.connections.preferredId;
+  let locale = bridge.bootstrap.locale;
+  let homeRecord: BridgeConnectionRecord | undefined;
+  const displayLabel = (record: BridgeConnectionRecord): string => {
+    if (record.kind !== "home" || record.label !== "This computer") return record.label;
+    const ko = locale.toLowerCase().startsWith("ko");
+    switch (bridge.bootstrap.platform) {
+      case "win32": return ko ? "Windows 자체" : "Windows native";
+      case "darwin": return ko ? "macOS 로컬" : "macOS local";
+      default: return record.label;
+    }
+  };
 
   const reconnect =
     options.reconnectBaseMs !== undefined || options.reconnectMaxMs !== undefined
@@ -102,7 +113,7 @@ export function createConnectionSlot(
       : undefined;
 
   const createEntry = (record: BridgeConnectionRecord): ManagedConnectionEntry => {
-    const label = createSlotValue<string>(record.label);
+    const label = createSlotValue<string>(displayLabel(record));
     const detail = createSlotValue<string | null>(null);
     const mark = createSlotValue<null>(null);
 
@@ -141,6 +152,7 @@ export function createConnectionSlot(
     nextHomeId: string | null,
   ): readonly ServerConnection[] => {
     homeId = nextHomeId;
+    homeRecord = records.find(record => record.id === nextHomeId);
     const seen = new Set<string>();
     const nextList: ServerConnection[] = [];
     for (const record of records) {
@@ -151,7 +163,7 @@ export function createConnectionSlot(
         byId.set(record.id, entry);
       } else {
         // Shared `createConnection` owns status, contract, and access; runtime owns only display label.
-        entry.label.set(record.label);
+        entry.label.set(displayLabel(record));
       }
       nextList.push(entry.connection);
     }
@@ -287,6 +299,10 @@ export function createConnectionSlot(
 
   return {
     slot,
+    setLocale(next) {
+      locale = next;
+      if (homeRecord) byId.get(homeRecord.id)?.label.set(displayLabel(homeRecord));
+    },
     dispose() {
       unsubConnections();
       unsubExternalAdd();

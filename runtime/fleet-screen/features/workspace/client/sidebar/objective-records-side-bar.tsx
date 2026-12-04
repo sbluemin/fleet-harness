@@ -98,7 +98,7 @@ interface ObjectiveRecordsSideBarProps {
   readonly widthCap?: number;
   /** 맨 위 줄 오른쪽에 끼우는 단추들(대화 중심 화면의 검색·새로 만들기). */
   readonly topStripTrailing?: ReactNode;
-  /** 사이드바 맨 아래에 서는 셸의 기여(호스트 아바타·플러그인 요약 줄). */
+  /** 사이드바 맨 아래에 서는 셸의 기여(현재 콘솔과 앱 메뉴). */
   readonly bottomAccessory?: ReactNode;
   readonly objectiveRecords: readonly ObjectiveRecord[];
   /** 사령관 별칭 지정 — null 은 해제다. */
@@ -478,16 +478,15 @@ export function ObjectiveRecordsSideBar({
     };
   }, [scrollHoldOn]);
   // 서버별 사이드바 스크롤 기억(`core:scroll-memory`, 메모리 전용) — 서버 전환 뒤에도 보던 자리를 복원한다.
-  const activeServer = useOptionalActiveServerStore();
   const sidebarScrollBindingRef = useRef<string | null>(null);
   const pendingSidebarScrollRef = useRef<ScrollSnapshot | null>(null);
   const sidebarReady = commodoresLoaded && objectiveRecordsHydrated && rosterReady && !scrollHoldOn;
   useLayoutEffect(() => {
     const list = listRef.current;
-    const bindingId = activeServer ? `${activeServer.id}\0sidebar:wide` : null;
+    const bindingId = activeServerStore ? `${activeServerStore.id}\0sidebar:wide` : null;
     if (sidebarScrollBindingRef.current !== bindingId) {
       sidebarScrollBindingRef.current = bindingId;
-      const saved = activeServer ? getServerScrollMemory(activeServer).read("sidebar:wide") : null;
+      const saved = activeServerStore ? getServerScrollMemory(activeServerStore).read("sidebar:wide") : null;
       pendingSidebarScrollRef.current = saved;
       if (!saved && list && !scrollHoldOn) {
         list.scrollTop = 0;
@@ -500,11 +499,11 @@ export function ObjectiveRecordsSideBar({
     if (maxScroll >= pending.scrollTop || pending.scrollTop === 0) {
       pendingSidebarScrollRef.current = null;
     }
-  }, [activeServer, sidebarReady, scrollHoldOn, commodoreSections.length, tfSummaries.length, expandedCommanders]);
+  }, [activeServerStore, sidebarReady, scrollHoldOn, commodoreSections.length, tfSummaries.length, expandedCommanders]);
   useEffect(() => {
     const list = listRef.current;
-    if (!list || !activeServer || scrollHoldOn) return;
-    const memory = getServerScrollMemory(activeServer);
+    if (!list || !activeServerStore || scrollHoldOn) return;
+    const memory = getServerScrollMemory(activeServerStore);
     const cancelPending = () => { pendingSidebarScrollRef.current = null; };
     const onScroll = () => {
       if (pendingSidebarScrollRef.current !== null || list.clientHeight === 0) return;
@@ -522,7 +521,7 @@ export function ObjectiveRecordsSideBar({
       list.removeEventListener("pointerdown", cancelPending);
       list.removeEventListener("scroll", onScroll);
     };
-  }, [activeServer, scrollHoldOn]);
+  }, [activeServerStore, scrollHoldOn]);
   const faces = useMemo((): readonly SideBarFace[] => {
     const order = pendingOrder ?? sidebarOrder;
     const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
@@ -899,6 +898,14 @@ export function ObjectiveRecordsSideBar({
 
       <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
         <ApprovalSidebarEntry compact={compact} />
+        {registry.sidebarTopEntries.map((entry) => {
+          const Render = entry.render;
+          return (
+            <FeatureErrorBoundary key={entry.id} fallback={null}>
+              <Render compact={compact} />
+            </FeatureErrorBoundary>
+          );
+        })}
         {commandBoardEnabled ? (compact ? (
           <button
             type="button"
@@ -938,14 +945,6 @@ export function ObjectiveRecordsSideBar({
             {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
           </button>
         )) : null}
-        {registry.sidebarTopEntries.map((entry) => {
-          const Render = entry.render;
-          return (
-            <FeatureErrorBoundary key={entry.id} fallback={null}>
-              <Render compact={compact} />
-            </FeatureErrorBoundary>
-          );
-        })}
       </div>
 
       <div className="side-bar-wide">

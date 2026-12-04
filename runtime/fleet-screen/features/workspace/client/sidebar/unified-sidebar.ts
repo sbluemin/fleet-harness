@@ -182,7 +182,7 @@ function createScreenUnifiedController(
       const attention = getServerAttentionSnapshot(store);
 
       // 원격·관리 서버가 연결 해제·멈춤 상태이면 명부를 비워 행은 내리고(배치 멤버십은 유지)
-      // 아래 UnifiedMachineNotices로 안내를 띄운다(canary 042ee2884 stopped-meta.json 동작 일치).
+      // 콘솔 자체의 상태와 전환은 앱 메뉴에서 확인한다.
       let roster: UnifiedMachineSnapshot["roster"] = null;
       if (connStatus === "open") {
         if (attention.rosterStatus === "ok" && attention.roster !== null) {

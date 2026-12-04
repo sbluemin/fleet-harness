@@ -347,10 +347,9 @@ export function installCommodorePluginCatalog(events: ClientConsoleEventsCapabil
 }
 
 /** 등록부를 읽고, 받는 중인 마켓플레이스가 있는 동안에는 몇 초마다 다시 읽는다(카탈로그에는 사건 채널이 없다). */
-function useLiveCatalog(active: boolean, options?: { readonly pollSyncing?: boolean }): CatalogState {
+function useLiveCatalog(active: boolean): CatalogState {
   const state = usePluginCatalog();
-  const pollSyncing = options?.pollSyncing !== false;
-  const syncing = pollSyncing && (state.view?.marketplaces.some((marketplace) => marketplace.status === "syncing") ?? false);
+  const syncing = state.view?.marketplaces.some((marketplace) => marketplace.status === "syncing") ?? false;
   useEffect(() => {
     if (!active) return;
     liveCatalogDemand += 1;
@@ -478,7 +477,7 @@ function openExternalAuthUrl(url: string): boolean {
  * 마켓플레이스·플러그인 머리 타일 — 아이콘이 없으면(대부분이다) 무채색 이니셜, 플러그인이 낸 아이콘이 있으면 같은 자리·같은 모서리의
  * 그림이다. 그림을 읽지 못하면 이니셜로 돌아간다. 이름은 옆 글자가 말하므로 타일은 장식이다.
  */
-function PluginTile({ name, iconId, size }: { readonly name: string; readonly iconId?: string | undefined; readonly size: "row" | "card" | "market" | "phone" | "detail" | "summary" }) {
+function PluginTile({ name, iconId, size }: { readonly name: string; readonly iconId?: string | undefined; readonly size: "row" | "card" | "market" | "phone" | "detail" }) {
   const [broken, setBroken] = useState<string | null>(null);
   if (iconId && broken !== iconId) {
     return (
@@ -487,7 +486,7 @@ function PluginTile({ name, iconId, size }: { readonly name: string; readonly ic
       </span>
     );
   }
-  return <span className={`commodore-tile is-${size}`} aria-hidden="true">{size === "summary" ? Array.from(name.trim())[0]?.toLocaleUpperCase() || "?" : initialsOf(name)}</span>;
+  return <span className={`commodore-tile is-${size}`} aria-hidden="true">{initialsOf(name)}</span>;
 }
 
 const titleOf = (entry: PluginCatalogEntry | undefined, fallback: string): string => entry?.displayName ?? fallback;
@@ -514,7 +513,7 @@ function closeGlobalPalette(): void {
   }
 }
 
-/** 팔레트는 footer·사령관 설정의 수명과 독립적으로 한 번만 선다. */
+/** 팔레트는 탐색 행·사령관 설정의 수명과 독립적으로 한 번만 선다. */
 export function GlobalPluginsHost() {
   const t = getT(useConsoleLocale());
   const open = useGlobalPalette();
@@ -523,7 +522,7 @@ export function GlobalPluginsHost() {
   return open ? <PluginPalette t={t} phone={phone} onClose={closeGlobalPalette} /> : null;
 }
 
-/** 휴대폰 설정(프로필 시트)의 전역 플러그인 행 — 사이드바 알약이 없는 레이아웃의 진입점. 같은 팔레트를 연다. */
+/** 휴대폰 설정(프로필 시트)의 전역 플러그인 행 — 상단 탐색 행이 없는 레이아웃의 진입점. 같은 팔레트를 연다. */
 export function MobileGlobalPluginsRow() {
   const t = getT(useConsoleLocale());
   return <button type="button" className="mobile-group-row" onClick={(event) => openGlobalPalette(event.currentTarget)}>
@@ -535,27 +534,20 @@ export function MobileGlobalPluginsRow() {
 export function GlobalPluginsEntry() {
   const t = getT(useConsoleLocale());
   const global = useGlobalPlugins();
-  // 사이드바 알약은 요약 타일 이름·아이콘만 읽고 마켓플레이스 동기화 상태는 표시하지 않으므로 배경 2초 폴링을 열지 않는다.
-  const { view } = useLiveCatalog(true, { pollSyncing: false });
   const open = useGlobalPalette();
   const trigger = useRef<HTMLButtonElement>(null);
   const [tip, setTip] = useState<DOMRect | null>(null);
   const plugins = global.view?.plugins ?? [];
-  const shown = plugins.slice(0, plugins.length > 3 ? 2 : 3);
   const label = t("commodore.plugins.global.countAria", { n: plugins.length });
   const showTip = () => setTip(trigger.current?.closest(".is-compact") ? trigger.current.getBoundingClientRect() : null);
   return <>
-    <button ref={trigger} type="button" className="commodore-global-pill" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => { setTip(null); openGlobalPalette(event.currentTarget); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
-      <span className="commodore-global-pill-label">{t("commodore.plugins.global.title")}</span>
-      <span className="commodore-global-pill-tiles" aria-hidden="true">{shown.map((id) => {
-        const entry = view?.plugins.find((plugin) => plugin.id === id);
-        return <PluginTile key={id} name={titleOf(entry, splitPluginId(id).plugin)} iconId={entry?.icon ? id : undefined} size="summary" />;
-      })}{plugins.length > 3 ? <span className="commodore-tile is-summary is-more">+{plugins.length - 2}</span> : plugins.length === 0 ? <span className="commodore-global-plus">＋</span> : null}</span>
-      <svg className="commodore-global-pill-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
-      {plugins.length ? <span className="commodore-global-pill-count" aria-hidden="true">{plugins.length}</span> : null}
+    <button ref={trigger} type="button" className="commodore-plugins-nav" aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={(event) => { setTip(null); openGlobalPalette(event.currentTarget); }} onPointerEnter={showTip} onPointerLeave={() => setTip(null)} onFocus={showTip} onBlur={() => setTip(null)}>
+      <svg className="commodore-plugins-nav-glyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><path d="M14 11.2v5.6M11.2 14h5.6" strokeLinecap="round" /></svg>
+      <span className="commodore-plugins-nav-label">{t("commodore.plugins.global.title")}</span>
+      <span className="commodore-plugins-nav-count" aria-hidden="true">{plugins.length}</span>
     </button>
     <PopupPortal open={Boolean(tip && !open)} mode="passive">
-      {tip ? <span className="commodore-global-pill-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
+      {tip ? <span className="commodore-plugins-nav-tip" role="tooltip" style={{ left: tip.right + 10, top: tip.top + tip.height / 2 }}>{label}</span> : null}
     </PopupPortal>
   </>;
 }

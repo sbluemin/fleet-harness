@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import type { ConsoleLifecycleAction } from "@fleet-console/protocol/lifecycle/management";
 import type { ManagedServerState } from "../../../../slots/index.js";
 import { useOptionalScreenSlots, useOptionalSlotValue } from "./screen-context.js";
@@ -20,12 +21,13 @@ export function useManagedServer(store: ServerStore | null) {
   const targets = useOptionalSlotValue(managed?.targets ?? null, EMPTY_TARGETS);
   const states = useOptionalSlotValue(managed?.states ?? null, EMPTY_STATES);
   const status = useOptionalSlotValue(store?.connection.status ?? null, "open");
-  const isManaged = !!store && targets.includes(store.id);
+  const managesTarget = useCallback((id: string) => targets.includes(id), [targets]);
+  const isManaged = !!store && managesTarget(store.id);
   const state = isManaged ? states.get(store.id) : null;
   const lifecycle = state?.lifecycle;
   const label = lifecycle && lifecycle !== "running" ? LIFECYCLE_LABEL[lifecycle] : null;
   return {
-    isManaged, lifecycle, label,
+    isManaged, managesTarget, lifecycle, label,
     statusLabel: label ?? serverStatusMessageKey(status),
     actions: state?.actions ?? EMPTY_ACTIONS,
     canCreate: !isManaged || (!label && status === "open"),

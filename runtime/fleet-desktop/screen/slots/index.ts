@@ -44,6 +44,7 @@ export function createDesktopScreenSlots(
     },
     onSetLocale(locale) {
       runtimeUi.setLocale(locale);
+      connections.setLocale(locale);
       options.shell?.onSetLocale?.(locale);
     },
   });

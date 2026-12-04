@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { consoleSwitchButton } from "./console-menu.js";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -263,7 +264,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
 
       // Click Closed Beta switch button in M2 formal Wide sidebar section
-      const closedBetaBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-closed-b"]');
+      const closedBetaBtn = consoleSwitchButton(root, { id: "srv-closed-b" });
       expect(closedBetaBtn).not.toBeNull();
       act(() => { closedBetaBtn!.click(); });
 
@@ -410,7 +411,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(resolveAlphaOriginating).toBeTypeOf("function");
 
       // Switch Alpha -> Beta via M2 formal Wide sidebar BEFORE Alpha's boot snapshots and originating request resolve
-      const betaBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-late-b"]');
+      const betaBtn = consoleSwitchButton(root, { id: "srv-late-b" });
       expect(betaBtn).not.toBeNull();
       act(() => { betaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
@@ -1141,7 +1142,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       });
 
       try {
-        const switchBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-late-b"]');
+        const switchBtn = consoleSwitchButton(root, { id: "srv-late-b" });
         expect(switchBtn).not.toBeNull();
         await act(async () => {
           switchBtn!.click();

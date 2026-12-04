@@ -349,12 +349,12 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
         await Promise.resolve();
       });
 
-      const pill = mountNode!.querySelector<HTMLButtonElement>(".commodore-global-pill");
+      const pill = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
       expect(pill).not.toBeNull();
 
       // Focusing the compact pill opens its passive tooltip via show() without acquiring a modal hold().
       act(() => { pill!.focus(); });
-      const tooltip = hostContainer.querySelector<HTMLElement>(".commodore-global-pill-tip");
+      const tooltip = hostContainer.querySelector<HTMLElement>(".commodore-plugins-nav-tip");
       expect(tooltip).not.toBeNull();
       if (withProvider) {
         expect(popupHost!.contains(tooltip!)).toBe(true);
@@ -369,7 +369,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
         await Promise.resolve();
       });
 
-      expect(hostContainer.querySelector(".commodore-global-pill-tip")).toBeNull();
+      expect(hostContainer.querySelector(".commodore-plugins-nav-tip")).toBeNull();
       const palette = hostContainer.querySelector<HTMLElement>(".commodore-palette");
       expect(palette).not.toBeNull();
       if (withProvider) {

@@ -143,7 +143,7 @@ function mountPluginsAuthHost(options: {
 
 async function openPaletteAndClickSignIn(hostContainer: HTMLElement): Promise<void> {
   await flush();
-  const pill = mountNode!.querySelector<HTMLButtonElement>(".commodore-global-pill");
+  const pill = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
   expect(pill).not.toBeNull();
   await act(async () => {
     pill!.click();
