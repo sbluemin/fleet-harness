@@ -193,6 +193,9 @@ internal sealed class DispatchRecord
 {
     private readonly object gate = new();
     private Obj? confirmed;
+    private bool dispatching;
+    public void MarkDispatching() { lock (gate) dispatching = true; }
+    public bool Uncertain { get { lock (gate) return dispatching && confirmed == null; } }
     public void Confirmed(string via, IReadOnlyList<string> notes)
     {
         lock (gate)

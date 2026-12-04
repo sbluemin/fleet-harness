@@ -92,7 +92,7 @@ internal sealed partial class HelperService : IDisposable
                 var os = Environment.OSVersion.Version;
                 var version = $"{os.Major}.{os.Minor}" + (os.Build == 0 ? "" : "." + os.Build.ToString(CultureInfo.InvariantCulture));
                 return new Obj(("protocol", 1), ("helperVersion", 1), ("os", version), ("permissions", HelperPermissions.Json()),
-                    ("symbols", fault != Fault.Symbols), ("selfCheck", check), ("activationYields", false));
+                    ("symbols", fault != Fault.Symbols), ("selfCheck", check), ("activationYields", false), ("appConcurrency", true));
             }
             case "requestPermissions":
             {

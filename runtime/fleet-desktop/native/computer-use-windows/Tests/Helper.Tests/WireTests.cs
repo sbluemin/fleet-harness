@@ -94,6 +94,7 @@ public class PersistentWireTests
         Assert.True(hello["permissions"]!["accessibility"]!.GetValue<bool>());
         Assert.NotNull(hello["permissions"]!["screenRecording"]);
         Assert.False(hello["activationYields"]!.GetValue<bool>());
+        Assert.True(hello["appConcurrency"]!.GetValue<bool>());
         Assert.Matches(@"^10\.0\.\d+$", hello["os"]!.GetValue<string>());
         Assert.NotNull(hello["selfCheck"]!["ok"]);
         // Events come before the first reply.
@@ -158,7 +159,8 @@ public class PersistentWireTests
             Assert.True(w["processStartedAt"]!.GetValue<double>() > 1e9);
             Assert.Equal("launch", w["startedAtSource"]!.GetValue<string>());
             Assert.True(w["frame"]!["w"]!.GetValue<double>() > 0);
-            foreach (var key in new[] { "app", "bundleId", "bundlePath", "title", "engine" }) Assert.NotNull(w[key]);
+            foreach (var key in new[] { "app", "bundleId", "bundlePath", "appKey", "title", "engine" }) Assert.NotNull(w[key]);
+            Assert.Matches(@"^(aumid|exe):.+$", w["appKey"]!.GetValue<string>());
             foreach (var key in new[] { "front", "hidden", "minimized", "onCurrentSpace" }) _ = w[key]!.GetValue<bool>();
         }
     }
@@ -392,6 +394,10 @@ public class PlatformWireTests
         Assert.Equal("installed_target_required", Resolve("C:/definitely/missing/app.exe"));
         Assert.Equal("installed_target_required", Resolve("no such installed application 12345"));
         Assert.Equal("C:\\Windows\\System32\\notepad.exe", Resolve("C:/Windows/System32/notepad.exe"), ignoreCase: true);
+        var notepadBody = new JsonObject { ["version"] = 1, ["method"] = "resolveApp", ["params"] = new JsonObject { ["target"] = "C:/Windows/System32/notepad.exe" } }.ToJsonString();
+        var (notepadExit, notepadReply) = Run(Frame(notepadBody));
+        Assert.Equal(0, notepadExit);
+        Assert.Equal("exe:c:\\windows\\system32\\notepad.exe", notepadReply["result"]!["appKey"]!.GetValue<string>());
     }
 
     [Fact]

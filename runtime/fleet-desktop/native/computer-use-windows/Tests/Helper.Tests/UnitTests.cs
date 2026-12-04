@@ -327,3 +327,83 @@ public class FocusScopeTests
         }
     }
 }
+
+public class AppIdentityTests
+{
+    [Fact]
+    public void MatchesAumidAndExeAcrossProcessAndLaunchTarget()
+    {
+        var aumidProcess = AppIdentity.ForProcess("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", @"C:\Program Files\WindowsApps\Notepad\Notepad.exe");
+        var aumidLaunch = AppIdentity.ForLaunchTarget("microsoft.windowsnotepad_8wekyb3d8bbwe!APP");
+        Assert.Equal("aumid:microsoft.windowsnotepad_8wekyb3d8bbwe!app", aumidProcess);
+        Assert.Equal(aumidProcess, aumidLaunch);
+
+        var exeProcess = AppIdentity.ForProcess(null, @"\\?\C:\Tools\Editor\TestEditor.EXE");
+        var exeLaunch = AppIdentity.ForLaunchTarget("c:/tools/editor/testeditor.exe");
+        Assert.Equal("exe:c:\\tools\\editor\\testeditor.exe", exeProcess);
+        Assert.Equal(exeProcess, exeLaunch);
+
+        Assert.Null(AppIdentity.ForProcess(null, null));
+    }
+
+    [Fact]
+    public void ResolvesShortcutTargetsAndOmitsUncertainKeys()
+    {
+        var fromShortcut = AppIdentity.ForLaunchTarget(@"C:\Users\dev\Desktop\Editor.lnk", lnk =>
+            lnk.EndsWith("Editor.lnk", StringComparison.OrdinalIgnoreCase) ? @"C:\Tools\Editor\TestEditor.exe" : null);
+        Assert.Equal("exe:c:\\tools\\editor\\testeditor.exe", fromShortcut);
+
+        var fromChained = AppIdentity.ForLaunchTarget(@"C:\Links\A.lnk", lnk =>
+            lnk.EndsWith("A.lnk", StringComparison.OrdinalIgnoreCase) ? @"C:\Links\B.lnk" : @"C:\Tools\App.exe");
+        Assert.Equal("exe:c:\\tools\\app.exe", fromChained);
+
+        Assert.Null(AppIdentity.ForLaunchTarget(@"C:\Links\Broken.lnk", _ => null));
+        Assert.Null(AppIdentity.ForLaunchTarget(@"C:\Links\Script.lnk", _ => @"C:\Tools\run.cmd"));
+        Assert.Null(AppIdentity.ForLaunchTarget(@"C:\Links\Loop.lnk", lnk => lnk));
+    }
+}
+
+public class ForegroundRestoreDecisionTests
+{
+    [Fact]
+    public void SkipsThirdWindowAndRestoresOnlyWhenTargetHoldsForeground()
+    {
+        Assert.Equal(ForegroundRestoreDecision.NoForeground, ForegroundGuard.DecideRestore(0, 0, 100, false));
+        Assert.Equal(ForegroundRestoreDecision.AlreadyUser, ForegroundGuard.DecideRestore(101, 100, 100, false));
+        Assert.Equal(ForegroundRestoreDecision.RestoreUser, ForegroundGuard.DecideRestore(201, 200, 100, true));
+        Assert.Equal(ForegroundRestoreDecision.SkipThirdWindow, ForegroundGuard.DecideRestore(301, 300, 100, false));
+    }
+}
+
+public class HumanInputMonitorTests
+{
+    [Fact]
+    public void FiresOnceOnNewTickAfterBaselineIncludingWrapAround()
+    {
+        uint? tick = 1000u;
+        var count = 0;
+        using var monitor = new HumanInputMonitor(() => tick, () => count++);
+        Assert.False(monitor.PollOnce()); // captures baseline = 1000
+        Assert.False(monitor.PollOnce()); // unchanged
+        Assert.Equal(0, count);
+
+        tick = 1042u;
+        Assert.True(monitor.PollOnce());
+        Assert.Equal(1, count);
+        Assert.True(monitor.Triggered);
+
+        tick = 2000u;
+        Assert.False(monitor.PollOnce()); // strictly once
+        Assert.Equal(1, count);
+
+        uint? wrapTick = null;
+        var wrapCount = 0;
+        using var wrapMonitor = new HumanInputMonitor(() => wrapTick, () => wrapCount++);
+        Assert.False(wrapMonitor.PollOnce()); // unavailable tick does not trigger
+        wrapTick = uint.MaxValue;
+        Assert.False(wrapMonitor.PollOnce()); // first observed tick sets baseline
+        wrapTick = 0u;
+        Assert.True(wrapMonitor.PollOnce()); // wrap-around change triggers once
+        Assert.Equal(1, wrapCount);
+    }
+}

@@ -82,22 +82,38 @@ internal static class AppLauncher
         catch { return null; }
     }
 
+    private static Obj Resolved(string app)
+    {
+        var result = new Obj(("app", app));
+        if (AppIdentity.ForLaunchTarget(app, VerifiedShortcutTarget) is { } appKey) result["appKey"] = appKey;
+        return result;
+    }
+
+    private static string? VerifiedShortcutTarget(string lnk)
+    {
+        var raw = ShortcutTarget(lnk);
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var expanded = Environment.ExpandEnvironmentVariables(raw.Trim());
+        if (AppIdentity.IsAumid(expanded)) return expanded;
+        return CanonicalPath(expanded);
+    }
+
     public static Obj Resolve(string target)
     {
         if (!Clean(target)) return new Obj(("error", "exact_target_required"));
         if (IsAbsolutePath(target))
-            return CanonicalPath(target) is { } path ? new Obj(("app", path)) : new Obj(("error", "installed_target_required"));
+            return CanonicalPath(target) is { } path ? Resolved(path) : new Obj(("error", "installed_target_required"));
         var apps = InstalledApps.All();
         if (Aumid.IsMatch(target))
         {
             var match = apps.FirstOrDefault(a => string.Equals(a.Path, target, StringComparison.OrdinalIgnoreCase));
-            return match != null ? new Obj(("app", match.Path)) : new Obj(("error", "installed_target_required"));
+            return match != null ? Resolved(match.Path) : new Obj(("error", "installed_target_required"));
         }
         // A display name must identify exactly one installed application.
         var named = apps.Where(a => string.Equals(a.Name, target, StringComparison.CurrentCultureIgnoreCase)).GroupBy(a => a.Path, StringComparer.OrdinalIgnoreCase).ToList();
         if (named.Count == 0) return new Obj(("error", "installed_target_required"));
         if (named.Count > 1) return new Obj(("error", "unambiguous_target_required"));
-        return new Obj(("app", named[0].Key));
+        return Resolved(named[0].Key);
     }
 
     private static string? ShortcutTarget(string lnk)

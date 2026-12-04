@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Shell;
@@ -7,6 +8,83 @@ using static FleetComputerUse.Helper.Native;
 using RECT = FleetComputerUse.Helper.Native.RECT;
 
 namespace FleetComputerUse.Helper;
+
+/// <summary>
+/// Normalized app identity key shared across `windows` rows and `resolveApp` results so concurrent callers
+/// occupy by real app (AUMID for packaged/UWP apps, canonical `.exe` path for Win32/shortcuts) rather than PID.
+/// Returns null when the target app cannot be established cleanly, so callers treat conflicts conservatively.
+/// </summary>
+internal static class AppIdentity
+{
+    private static readonly Regex AumidPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*_[a-z0-9]{13}![A-Za-z0-9._-]+$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    public static bool IsAumid(string value) => AumidPattern.IsMatch(value);
+
+    public static string? ForAumid(string? aumid)
+    {
+        var trimmed = aumid?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : "aumid:" + trimmed.ToLowerInvariant();
+    }
+
+    public static string? NormalizeExePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var trimmed = path.Trim();
+        if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal) && trimmed.Length > 6 && trimmed[5] == ':')
+            trimmed = trimmed[4..];
+        if (trimmed.Length <= 3 || !char.IsLetter(trimmed[0]) || trimmed[1] != ':' || (trimmed[2] != '\\' && trimmed[2] != '/'))
+            return null;
+        if (!string.Equals(Path.GetExtension(trimmed), ".exe", StringComparison.OrdinalIgnoreCase))
+            return null;
+        try
+        {
+            var full = Path.GetFullPath(trimmed);
+            if (File.Exists(full))
+            {
+                var resolved = new FileInfo(full).ResolveLinkTarget(true)?.FullName;
+                if (!string.IsNullOrWhiteSpace(resolved)) full = resolved;
+            }
+            if (full.StartsWith(@"\\?\", StringComparison.Ordinal) && full.Length > 6 && full[5] == ':')
+                full = full[4..];
+            if (!string.Equals(Path.GetExtension(full), ".exe", StringComparison.OrdinalIgnoreCase))
+                return null;
+            return full.ToLowerInvariant();
+        }
+        catch { return null; }
+    }
+
+    public static string? ForExe(string? exePath) =>
+        NormalizeExePath(exePath) is { } normalized ? "exe:" + normalized : null;
+
+    public static string? ForProcess(string? aumid, string? exePath) =>
+        ForAumid(aumid) ?? ForExe(exePath);
+
+    public static string? ForLaunchTarget(string target, Func<string, string?>? resolveShortcut = null)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return null;
+        var trimmed = target.Trim();
+        if (IsAumid(trimmed)) return ForAumid(trimmed);
+        var ext = Path.GetExtension(trimmed);
+        if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase)) return ForExe(trimmed);
+        if (string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase) && resolveShortcut != null)
+        {
+            var current = trimmed;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var hop = 0; hop < 4 && seen.Add(current); hop++)
+            {
+                var next = resolveShortcut(current);
+                if (string.IsNullOrWhiteSpace(next)) return null;
+                var expanded = Environment.ExpandEnvironmentVariables(next.Trim());
+                if (IsAumid(expanded)) return ForAumid(expanded);
+                var nextExt = Path.GetExtension(expanded);
+                if (string.Equals(nextExt, ".exe", StringComparison.OrdinalIgnoreCase)) return ForExe(expanded);
+                if (!string.Equals(nextExt, ".lnk", StringComparison.OrdinalIgnoreCase)) return null;
+                current = expanded;
+            }
+        }
+        return null;
+    }
+}
 
 internal sealed record WindowKey(int Pid, uint Id, double Started);
 
@@ -18,6 +96,7 @@ internal sealed class WindowInfo
     public required string App { get; init; }
     public required string BundleId { get; init; }
     public required string BundlePath { get; init; }
+    public string? AppKey { get; init; }
     public required string Title { get; set; }
     public required Frame Frame { get; init; }
     public required string Engine { get; set; }
@@ -46,11 +125,12 @@ internal sealed class WindowInfo
         var o = SnapshotJson();
         o["app"] = App; o["bundleId"] = BundleId; o["bundlePath"] = BundlePath; o["front"] = Front; o["hidden"] = Hidden;
         o["minimized"] = Minimized; o["onCurrentSpace"] = OnCurrentSpace; o["engine"] = Engine; o["startedAtSource"] = StartedAtSource;
+        if (!string.IsNullOrEmpty(AppKey)) o["appKey"] = AppKey;
         return o;
     }
 }
 
-internal sealed record ProcessData(int Pid, double Started, string? ExePath, string App, string BundleId, string BundlePath, string Engine);
+internal sealed record ProcessData(int Pid, double Started, string? ExePath, string App, string BundleId, string BundlePath, string Engine, string? AppKey);
 
 internal sealed unsafe class WindowCatalog
 {
@@ -106,7 +186,7 @@ internal sealed unsafe class WindowCatalog
         var app = !string.IsNullOrWhiteSpace(description) ? description!.Trim() : name;
         if (aumid != null && InstalledApps.NameForAumid(aumid) is { } packaged) app = packaged;
         var bundle = aumid ?? (exe == null ? "" : Path.GetFileName(exe));
-        return new ProcessData(pid, started, exe, app, bundle, exe ?? "", "win32");
+        return new ProcessData(pid, started, exe, app, bundle, exe ?? "", "win32", AppIdentity.ForProcess(aumid, exe));
     }
 
     private (IVirtualDesktopManager? Manager, bool Ok) Desktops()
@@ -230,6 +310,7 @@ internal sealed unsafe class WindowCatalog
             App = app,
             BundleId = describe.BundleId,
             BundlePath = describe.BundlePath,
+            AppKey = describe.AppKey,
             Title = title,
             Frame = frame,
             Engine = EngineFor(hwnd, cls, describe),
