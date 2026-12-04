@@ -1,4 +1,3 @@
-import { ArchiveSettingsSection } from "../../../core/client/src/integration/archive-settings-section.js";
 import { FontMenu } from "./font-menu.js";
 import { fontCjkScripts } from "../../execution/client/terminal/shared/cjk-coverage.js";
 import { DEFAULT_FONTS, FONT_BUILT_INS, FONT_SIZE_RANGES, fontFamilyForAxis, type FontAxis, type FontAxisSettings, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
@@ -16,7 +15,7 @@ import { AVATAR_FUZZ_STEP, DEFAULT_AVATAR_FUZZ, MAX_AVATAR_FUZZ, MIN_AVATAR_FUZZ
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { setAvatarFuzzPreview } from "../../workspace/client/components/mongle-3d-renderer.js";
 import { useMobileSettingsHost } from "./mobile-host.js";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
 export { RemoteAccessSection } from "../../remote-access/client/settings-section.js";
 
@@ -64,6 +63,9 @@ interface PortModeOption {
   readonly id: GlobalSettingsState["consolePortMode"];
   readonly label: string;
 }
+
+// 보관함의 공급자 목록은 설정 등록부가 아니라 해당 탭을 열 때 불러온다.
+const ArchiveSettingsSection = lazy(() => import("../../../core/client/src/integration/archive-settings-section.js"));
 
 export type CoreSettingsSectionId = "appearance" | "language" | "shortcuts" | "connectivity" | "browser" | "advanced" | "experiments" | "archive";
 type PluginSettingsSectionId = `${string}:${string}`;
@@ -326,7 +328,7 @@ export function renderSettingsSection(sectionId: SettingsSectionId, state: Globa
   }
   switch (sectionId) {
     case "archive":
-      return <ArchiveSettingsSection />;
+      return <Suspense fallback={<p role="status">{t("archive.loading")}</p>}><ArchiveSettingsSection /></Suspense>;
     case "appearance":
       return (
         <>
