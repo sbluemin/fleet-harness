@@ -3033,9 +3033,9 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 0 var(--space-2);
-  margin-bottom: var(--space-3);
+  gap: 2px;
+  padding: 0 10px;
+  margin-bottom: 6px;
 }
 
 .side-bar-nav-wrap.is-compact {

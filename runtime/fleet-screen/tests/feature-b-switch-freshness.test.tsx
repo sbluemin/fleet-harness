@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { consoleSwitchButton } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -619,10 +620,8 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     const selectServer = async (id: string) => {
       if (layout === "wide") {
-        const btn = root.querySelector<HTMLButtonElement>(`[data-server-switch="${id}"]`)
-          ?? root.querySelector<HTMLButtonElement>(`li.side-bar-theater-section[data-server-id="${id}"] .side-bar-theater-activate`);
-        expect(btn, `Wide server switcher for "${id}" should be present`).not.toBeNull();
-        act(() => { btn!.click(); });
+        const btn = consoleSwitchButton(root, { id });
+        act(() => btn.click());
         await flushUi(500);
         return;
       }
@@ -765,9 +764,9 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-b" });
 
     // B's initial global plugins pill loads cleanly with 1 installed plugin.
-    const pillBefore = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    const pillBefore = root.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
     expect(pillBefore).not.toBeNull();
-    expect(pillBefore!.querySelector(".commodore-global-pill-count")?.textContent?.trim()).toBe("1");
+    expect(pillBefore!.querySelector(".commodore-plugins-nav-count")?.textContent?.trim()).toBe("1");
 
     // Switch to A, then install a 2nd global plugin on B while B is inactive.
     await selectServer("srv-a");
@@ -775,16 +774,16 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     // Switch back to B: global plugins pill MUST reload to 2.
     await selectServer("srv-b");
-    const pillAfter = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    const pillAfter = root.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
     expect(pillAfter).not.toBeNull();
-    expect(pillAfter!.querySelector(".commodore-global-pill-count")?.textContent?.trim()).toBe("2");
+    expect(pillAfter!.querySelector(".commodore-plugins-nav-count")?.textContent?.trim()).toBe("2");
   });
 
   it("commodore-plugins catalog and detail cache switch freshness (wide): refreshes catalog and plugin detail after switching A -> B", async () => {
     const { serverB, selectServer } = await mountPair("wide", { preferred: "srv-a" });
 
     // Open plugin palette on A so module-level catalog & detailCache hydrate with Server A's plugins.
-    const pillOnA = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    const pillOnA = root.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
     expect(pillOnA).not.toBeNull();
     act(() => { pillOnA!.click(); });
     await flushUi(300);
@@ -813,7 +812,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     };
 
     await selectServer("srv-b");
-    const pillOnB = root.querySelector<HTMLButtonElement>(".commodore-global-pill");
+    const pillOnB = root.querySelector<HTMLButtonElement>(".commodore-plugins-nav");
     expect(pillOnB).not.toBeNull();
     act(() => { pillOnB!.click(); });
     await flushUi(300);
@@ -969,12 +968,10 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
 
     // First visit A -> B with immediate palette open (before deferred rAF reconnect): must coalesce to 1 marketplaces/list.
     const beforeFirstVisit = serverB.connection.requests.length;
-    const switchBtn = root.querySelector<HTMLButtonElement>('[data-server-switch="srv-b"]')
-      ?? root.querySelector<HTMLButtonElement>('li.side-bar-theater-section[data-server-id="srv-b"] .side-bar-theater-activate');
-    expect(switchBtn).not.toBeNull();
+    const switchBtn = consoleSwitchButton(root, { id: "srv-b" });
     act(() => {
       switchBtn!.click();
-      root.querySelector<HTMLButtonElement>(".commodore-global-pill")?.click();
+      root.querySelector<HTMLButtonElement>(".commodore-plugins-nav")?.click();
     });
     await flushUi(400);
     const firstVisitReqs = serverB.connection.requests.slice(beforeFirstVisit);

@@ -13,34 +13,21 @@
 .commodore-plugins .is-replaced > :is(.commodore-tile, .commodore-plugins-name, .commodore-plugins-version, .commodore-palette-open, .commodore-palette-action),
 .commodore-plugins .is-replaced > .objectives-cm-gr-tx > :not(.commodore-plugins-meta),
 .commodore-plugins .is-replaced .commodore-plugins-meta > :not(.commodore-plugin-reach) { opacity: .55; }
-.commodore-plugins-replacement-tip, .commodore-global-pill-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; pointer-events: none; }
+.commodore-plugins-replacement-tip, .commodore-plugins-nav-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; pointer-events: none; }
 .commodore-plugins-replacement-tip { transform: translateY(-100%); }
 .commodore-plugins-replacement-tip[hidden] { display: none; }
-.commodore-global-pill-tip { transform: translateY(-50%); white-space: nowrap; }
+.commodore-plugins-nav-tip { transform: translateY(-50%); white-space: nowrap; }
 .commodore-global-lede { margin: 0; padding: 0 20px 12px; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
 .commodore-palette-title:has(.commodore-global-mark) { display: flex; align-items: center; gap: 8px; }
 .commodore-palette-title > .commodore-global-mark { width: 16px; height: 16px; }
 .commodore-global-installed > .commodore-palette-group-head { align-items: center; }
 .commodore-global-own-hint { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; }
 
-.commodore-global-pill { position: relative; display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 8px; min-width: 0; width: 100%; height: 32px; padding: 0 12px; border: 1px solid var(--hairline); border-radius: 16px; background: var(--surface-capsule); color: var(--text-primary); font: var(--weight-medium) var(--t-md)/1 var(--font-ui); cursor: pointer; transition: none; }
-/* 승인된 레퍼런스 알약의 중립 테두리 변화. 정체성·상태색은 쓰지 않으며 초점은 공용 wash를 따른다. */
-.commodore-global-pill:hover, .commodore-global-pill[aria-expanded="true"] { background: color-mix(in oklch, var(--text-primary) 5%, var(--surface-capsule)); border-color: color-mix(in oklch, var(--text-primary) 5%, var(--hairline)); }
-.commodore-global-pill:focus-visible { box-shadow: var(--focus-face); }
-/* 라이트에서는 알약이 회색 아바타 옆의 흰 면이고 테두리는 옅다. 토큰을 이 요소에서만 바꿔 호버·요약 타일 고리도 같은 면을 따른다. */
-:root[data-theme="light"] .commodore-global-pill { --surface-capsule: oklch(100% 0 0); --hairline: oklch(93.5% 0 0); }
-.commodore-global-pill-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.commodore-global-pill-tiles { display: inline-flex; flex: none; }
-.commodore-global-pill .commodore-tile.is-summary { width: 14px; height: 14px; border-radius: 4px; font-size: var(--t-2xs); box-shadow: 0 0 0 1.5px var(--surface-capsule); }
-.commodore-global-pill .commodore-tile.is-summary:not(.has-icon) { background: var(--surface-round-control); }
-.commodore-global-pill .commodore-tile + .commodore-tile { margin-left: -6px; }
-.commodore-global-pill .commodore-tile.is-more { background: var(--hairline-strong); color: var(--text-primary); }
-.commodore-global-pill:is(:hover, [aria-expanded="true"]) .commodore-tile + .commodore-tile { margin-left: -2px; }
-.commodore-global-pill:is(:hover, [aria-expanded="true"]) .commodore-tile:first-child { transform: rotate(-8deg); }
-.commodore-global-plus { color: var(--text-secondary); font-size: var(--t-sm); }
-.commodore-global-pill-glyph, .commodore-global-pill-count { display: none; }
-.objective-records-side-bar.is-compact .commodore-global-pill { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); }
-.objective-records-side-bar.is-compact .commodore-global-pill:is(:hover, [aria-expanded="true"]) { background: var(--wash-hover); }
-.objective-records-side-bar.is-compact .commodore-global-pill-label, .objective-records-side-bar.is-compact .commodore-global-pill-tiles { display: none; }
-.objective-records-side-bar.is-compact .commodore-global-pill-glyph { display: block; width: 20px; height: 20px; }
-.objective-records-side-bar.is-compact .commodore-global-pill-count { position: absolute; right: -3px; top: -3px; display: grid; place-items: center; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px; background: var(--surface-round-control); color: var(--text-primary); box-shadow: 0 0 0 1.5px var(--ink-deep); font-size: calc(var(--t-2xs) * .85); }
+.commodore-plugins-nav { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font: var(--weight-medium) var(--t-md)/1 var(--font-ui); text-align: left; cursor: pointer; }
+.commodore-plugins-nav:hover { background: var(--wash-hover); color: var(--text-primary); }
+.commodore-plugins-nav[aria-expanded="true"] { background: var(--surface-row-selected); color: var(--text-primary); font-weight: var(--weight-bold); }
+.commodore-plugins-nav:focus-visible { box-shadow: var(--focus-face); }
+.commodore-plugins-nav-glyph { flex: none; width: 15px; height: 15px; }
+.commodore-plugins-nav-count { margin-left: auto; padding: 0 5px; border-radius: var(--radius-pill); background: var(--wash-selected); color: var(--text-secondary); font-size: var(--t-2xs); line-height: 16px; font-variant-numeric: tabular-nums; }
+.side-bar-nav-wrap.is-compact .commodore-plugins-nav { width: 36px; height: 34px; padding: 0; justify-content: center; }
+.side-bar-nav-wrap.is-compact .commodore-plugins-nav-label, .side-bar-nav-wrap.is-compact .commodore-plugins-nav-count { display: none; }

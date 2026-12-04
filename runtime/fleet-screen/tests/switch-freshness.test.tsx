@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { consoleSwitchButton } from "./console-menu.js";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -122,10 +123,8 @@ describe("multi-server switch freshness single core path (real App)", () => {
   });
 
   function switchServerViaUi(serverId: string): void {
-    const button = root.querySelector<HTMLButtonElement>(`[data-server-switch="${serverId}"]`)
-      ?? root.querySelector<HTMLButtonElement>(`.screen-status-switch-btn[data-server-id="${serverId}"]`);
-    expect(button, `server switch button for ${serverId}`).not.toBeNull();
-    act(() => { button!.click(); });
+    const button = consoleSwitchButton(root, { id: serverId });
+    act(() => button.click());
   }
 
   function createStatefulServer(options: {

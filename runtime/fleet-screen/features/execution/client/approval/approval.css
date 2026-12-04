@@ -1,6 +1,6 @@
 .approval-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-/* ── 좌측 사이드바 승인 진입점 (안 A: 평상시 36px 중립 행 → 대기·긴급 시 상태 승격) ── */
+/* ── 좌측 사이드바 승인 진입점 (안 A: 평상시 중립 행 → 대기·긴급 시 상태 승격) ── */
 .approval-entry {
   --approval-pulse: var(--aurora);
   --approval-tempo: 1;
@@ -24,7 +24,7 @@
   flex-direction: column;
   justify-content: center;
   width: 100%;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-md);
@@ -76,7 +76,7 @@
 .approval-entry-icon {
   display: inline-grid;
   place-items: center;
-  width: 24px;
+  width: 15px;
   height: 24px;
   flex: none;
   color: var(--text-primary);
