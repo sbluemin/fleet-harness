@@ -582,6 +582,8 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
     requests: [],
   };
   let deferredRefresh: ((response: Response) => void) | null = null;
+  let refreshStartedResolve: (() => void) | null = null;
+  let refreshStarted: Promise<void> | null = null;
   let holdNextRefresh = false;
   let objectiveUseFetches = 0;
   fetchMock.mockImplementation(async (input: string) => {
@@ -590,7 +592,10 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
       objectiveUseFetches += 1;
       if (holdNextRefresh) {
         holdNextRefresh = false;
-        return new Promise<Response>((resolve) => { deferredRefresh = resolve; });
+        return new Promise<Response>((resolve) => {
+          deferredRefresh = resolve;
+          refreshStartedResolve?.();
+        });
       }
       return new Response(JSON.stringify(refreshedObjectiveUse), {
         status: 200,
@@ -681,9 +686,10 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
 
   // 3. A newer SSE frame arriving during a 404 refresh is not overwritten by the late GET response.
   holdNextRefresh = true;
+  refreshStarted = new Promise<void>((resolve) => { refreshStartedResolve = resolve; });
   const staleRefreshPromise = stopOp!("op-stale-2");
   await act(async () => {
-    await Promise.resolve();
+    await refreshStarted;
     emit("objective-use:state", {
       computer: ["obj-1"],
       computerActor: "member-1",
