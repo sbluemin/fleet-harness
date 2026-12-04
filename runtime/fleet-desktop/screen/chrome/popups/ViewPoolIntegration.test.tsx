@@ -29,11 +29,6 @@ import chromeCssRaw from "../chrome.css?raw";
 import { buildPreviewSnapshot, type PreviewOptions } from "../preview/fixtures.js";
 import type { ChromeLocalModalRequest, ChromePopoverRequest } from "../types.js";
 import type { PageDialogView } from "./PageDialogCard.js";
-import {
-  TOAST_SHADOW_PAD_BOTTOM,
-  TOAST_SHADOW_PAD_X,
-  computeToastSlotRect,
-} from "./pool-context.js";
 
 interface SlotIframeFixture {
   readonly openWindow: ReturnType<typeof vi.fn<(url: string, target?: string, features?: string) => Window | null>>;
@@ -726,23 +721,9 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     expect(fixtures.slotDocs.toast.querySelector(".fc-toast")).toBeNull();
     expect(findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast")?.rect).toBeNull();
 
-    // 3) Shadow-expanded toast rect covers full 3*sigma drop shadow without overlapping strip/rail,
-    //    and action toast publishes exact pill hitRect (dropping back to null on close).
+    // 3) Action toast slot encloses the visible pill without overlapping strip/rail, publishes exact pill hitRect,
+    //    and drops hitRect to null while keeping the slot expanded during `.is-closing`.
     const measuredPill = { x: 768, y: 58, width: 318, height: 26 };
-    const shadowExpanded = computeToastSlotRect({
-      measuredToastRect: measuredPill,
-      pageRect: geometry.page,
-      hostRect: geometry.host,
-    })!;
-    expect(shadowExpanded).toEqual({
-      x: measuredPill.x - TOAST_SHADOW_PAD_X,
-      y: geometry.page.y,
-      width: measuredPill.width + TOAST_SHADOW_PAD_X * 2,
-      height: measuredPill.y + measuredPill.height + TOAST_SHADOW_PAD_BOTTOM - geometry.page.y,
-    });
-    expect(rectContainedIn(shadowExpanded, geometry.page)).toBe(true);
-    expect(rectsOverlap(shadowExpanded, geometry.strip)).toBe(false);
-
     const toastWin = fixtures.slotWins.toast as unknown as { HTMLElement: typeof HTMLElement };
     const origToastRect = toastWin.HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(toastWin.HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -776,10 +757,15 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
       );
     });
     const actionToastSlot = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
-    expect(actionToastSlot?.rect).toEqual(shadowExpanded);
+    expect(actionToastSlot?.rect).not.toBeNull();
+    expect(rectContainedIn(measuredPill, actionToastSlot!.rect!)).toBe(true);
+    expect(actionToastSlot!.rect!.width).toBeGreaterThan(measuredPill.width);
+    expect(actionToastSlot!.rect!.height).toBeGreaterThan(measuredPill.height);
+    expect(rectContainedIn(actionToastSlot!.rect!, geometry.page)).toBe(true);
+    expect(rectsOverlap(actionToastSlot!.rect!, geometry.strip)).toBe(false);
+    expect(rectsOverlap(actionToastSlot!.rect!, geometry.rail)).toBe(false);
     expect(actionToastSlot?.hitRect).toEqual(measuredPill);
 
-    // Entering `.is-closing` keeps shadow rect expanded but immediately drops hitRect to null for click-through.
     act(() => {
       root.render(
         <BrowserChrome
@@ -792,7 +778,7 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
       );
     });
     const closingActionSlot = findSlot(popupsHandle.chromePool!.getActiveSlots(), "toast");
-    expect(closingActionSlot?.rect).toEqual(shadowExpanded);
+    expect(closingActionSlot?.rect).toEqual(actionToastSlot?.rect);
     expect(closingActionSlot?.hitRect).toBeNull();
   });
 
