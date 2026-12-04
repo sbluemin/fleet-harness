@@ -83,7 +83,8 @@ struct ConcurrencyContractTests {
     // 스레드 지연이 생겨 before와 idle 샘플이 벌어져도 과거 입력은 발동하지 않는다.
     var detector = HumanInputDetector()
     detector.arm(afterSample: 100.000)
-    #expect(!detector.observe(before: 100.050, idleSeconds: 0.255, after: 100.250))
+    let triggeredOnStall = detector.observe(before: 100.050, idleSeconds: 0.255, after: 100.250)
+    #expect(!triggeredOnStall)
 
     // 감시 시작 이후 실제 새 물리 입력이 들어오면 로컬 억제 + 콜백 1회만 발동한다.
     source.set(now: 100.250, lastEventAt: 100.200)

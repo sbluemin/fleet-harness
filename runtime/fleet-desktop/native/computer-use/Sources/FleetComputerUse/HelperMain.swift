@@ -174,11 +174,11 @@ enum HelperMain {
     let wire = Wire()
     let lifetime = InputLifetime()
     let exitGuard = ShutdownExit()
-    let humanInput = HumanInputMonitor {
+    let humanInput = HumanInputMonitor(onTriggered: {
       // 계약: 추가 payload 없이 단일 humanInput 이벤트만 송신하고 진행 중 입력을 즉시 취소한다.
       wire.emit(["event": "humanInput"])
       lifetime.cancelCurrent()
-    }
+    })
     let service = HelperService(humanInput: humanInput)
     let terminate: @Sendable () -> Void = {
       humanInput.stop()
