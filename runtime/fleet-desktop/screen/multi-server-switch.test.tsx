@@ -419,7 +419,7 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await act(async () => { await fake.bridge.shell.managedWslAdd({ distro: "Ubuntu" }); });
       await act(async () => { await flush(50); });
       const menu = appMenu(rootEl);
-      expect(menu.children).toHaveLength(3);
+      expect(menu.children).toHaveLength(2);
       expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
       expect(menu.textContent).not.toMatch(/Start|Restart/);
       expect(rootEl.querySelector(".unified-machine-notice")).toBeNull();

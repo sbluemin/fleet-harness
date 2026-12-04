@@ -323,13 +323,12 @@
   width: 263px;
 }
 
-/* 하단 메뉴의 세 항목 (보관함 · 도움말 · 설정) */
+/* 하단 메뉴의 두 항목 (도움말 · 설정) */
 .conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) {
   position: relative;
   display: block;
   width: 100%;
 }
-.conversation-dock-menu > :is(.conversation-dock-archive),
 .conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) > button {
   display: flex;
   align-items: center;
@@ -349,22 +348,14 @@
   min-height: var(--popover-row);
   font-weight: var(--weight-regular);
 }
-.conversation-dock-menu > :is(.conversation-dock-archive):hover,
 .conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) > button:hover {
   background: var(--wash-hover);
 }
-.conversation-dock-menu > :is(.conversation-dock-archive) > svg,
 .conversation-dock-menu > :is(.command-band-system-anchor, .conversation-dock-settings) > button > svg {
   width: var(--popover-icon);
   height: var(--popover-icon);
   flex: none;
   color: var(--text-secondary);
-}
-.conversation-dock-count {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: var(--t-sm);
-  font-variant-numeric: tabular-nums;
 }
 .conversation-dock-label {
   flex: 1;

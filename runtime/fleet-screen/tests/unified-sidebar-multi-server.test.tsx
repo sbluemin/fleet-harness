@@ -613,7 +613,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(`[data-sidebar-section="sec-meta"] [data-commodore-id="${REMOTE_COMMODORE_ID}"]`)).not.toBeNull();
   });
 
-  it("keeps commodore-list loading, failure, and empty recovery apart, opens managed machine details from the failure bar and row chips without switching, and keeps the app menu to its three items", async () => {
+  it("keeps commodore-list loading, failure, and empty recovery apart, opens managed machine details from the failure bar and row chips without switching, and keeps the app menu to Help and Settings", async () => {
     const existingLayout: UnifiedSidebarLayout = {
       v: 1,
       seeded: true,
@@ -687,10 +687,10 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(bundle.managed!.openDetailsCalls).toEqual(["home"]);
     expect(document.querySelector(".unified-machine-card")).toBeNull();
 
-    // A stopped WSL without commodores gets no row, notice, or app-menu entry: the menu holds only Archive, Help and Settings.
+    // A stopped WSL without commodores gets no row, notice, or app-menu entry: the menu holds only Help and Settings.
     expect(root.querySelector(".unified-machine-notice")).toBeNull();
     const menu = openConsoleMenu(root);
-    expect(menu.children).toHaveLength(3);
+    expect(menu.children).toHaveLength(2);
     expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(menu.textContent).not.toMatch(/Start|Restart|No commodores/);
     expect(bundle.managed!.runCalls).toEqual([]);

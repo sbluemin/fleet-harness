@@ -4,7 +4,8 @@ import type { ArchiveSectionDescriptor } from "../../../execution/shared/archive
 
 import { ArchiveGlyph } from "../components/archive-glyph.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
-import { openArchiveSheet, useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
+import { openConsoleArchive } from "../../../settings/client/settings-door.js";
+import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
 import { readCommodoreList } from "../../../commodore/client/commodore-list.js";
 
@@ -41,23 +42,12 @@ function useArchiveTotal(): { readonly total: number; readonly sections: readonl
   return { total: total + sections.reduce((sum, entry) => sum + entry.count, 0), sections };
 }
 
-/** 아바타 메뉴의 보관함 입구 — 공급자별 보관함을 포함한 전체 수를 배지 없이 오른쪽에 둔다. */
-export function ArchiveMenuItem({ onBeforeOpen }: { readonly onBeforeOpen: () => void }) {
-  const t = useT();
-  const { total } = useArchiveTotal();
-  return <button type="button" role="menuitem" className="conversation-dock-archive" aria-label={t("archive.entryAria", { count: total })} aria-haspopup="dialog" onClick={() => { onBeforeOpen(); openArchiveSheet(); }}>
-    <ArchiveGlyph />
-    <span className="conversation-dock-label">{t("archive.title")}</span>
-    <span className="conversation-dock-count" aria-hidden="true">{total}</span>
-  </button>;
-}
-
-/** 사이드바 「목표」 줄 끝의 보관함 입구 — 하단 메뉴의 보관함과 같은 시트를 연다. 수가 있을 때만 숫자를 붙인다. */
+/** 「목표」 행에서 설정의 보관함을 바로 연다. */
 export function ArchiveInlineButton() {
   const t = useT();
   const { total } = useArchiveTotal();
   const label = t("archive.entryAria", { count: total });
-  return <button type="button" className="side-bar-archive-inline" aria-label={label} title={t("archive.title")} aria-haspopup="dialog" onClick={() => openArchiveSheet()}>
+  return <button type="button" className="side-bar-archive-inline" aria-label={label} title={t("archive.title")} aria-haspopup="dialog" onClick={openConsoleArchive}>
     <ArchiveGlyph />
     {total > 0 ? <span className="side-bar-archive-inline-count" aria-hidden="true">{total}</span> : null}
   </button>;

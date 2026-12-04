@@ -1,5 +1,5 @@
 // 보관함의 클라이언트 상태(`core:archive`, 서버별 `ServerStore.retain` 분리) — 사이드바의 「보관함 N」,
-// 보관함 시트의 목록, 시트가 열려 있는지.
+// 설정에서 읽는 보관 목록.
 //
 // 보관된 Objective은 일반 Objective 목록에 없다(Core가 별도 저장소에 둔다). 그래서 이 모듈은 일반 스토어에
 // 보관 노드를 섞지 않고 서버마다 자기 스냅숏만 든다. 수와 revision은 SSE(objectiveRecord:archive-changed)가
@@ -26,7 +26,6 @@ interface ArchiveState {
   readonly snapshot: ObjectiveArchiveSnapshot | null;
   readonly loading: boolean;
   readonly error: boolean;
-  readonly sheetOpen: boolean;
 }
 
 interface ArchiveBucket {
@@ -34,6 +33,7 @@ interface ArchiveBucket {
   state: ArchiveState;
   inflight: Promise<void> | null;
   refetchAfterInflight: boolean;
+  viewers: number;
   installed: boolean;
   cleanup: (() => void) | null;
 }
@@ -44,7 +44,6 @@ const INITIAL_ARCHIVE_STATE: ArchiveState = {
   snapshot: null,
   loading: false,
   error: false,
-  sheetOpen: false,
 };
 
 const listeners = createListenerSet();
@@ -55,6 +54,7 @@ function createArchiveBucket(server: ServerStore | null): ArchiveBucket {
     state: INITIAL_ARCHIVE_STATE,
     inflight: null,
     refetchAfterInflight: false,
+    viewers: 0,
     installed: false,
     cleanup: null,
   };
@@ -144,15 +144,12 @@ export function refreshObjectiveArchive(targetStore?: ServerStore | null): Promi
   return refreshBucket(getBucket(targetStore));
 }
 
-export function openArchiveSheet(): void {
-  const bucket = getBucket();
-  if (!bucket.state.sheetOpen) setBucketState(bucket, { sheetOpen: true });
+/** 설정의 보관함이 보이는 동안 해당 서버의 묶음 변경도 즉시 다시 읽는다. */
+export function observeArchiveSection(server: ServerStore | null): () => void {
+  const bucket = getBucket(server);
+  bucket.viewers += 1;
   void refreshBucket(bucket);
-}
-
-export function closeArchiveSheet(): void {
-  const bucket = getBucket();
-  if (bucket.state.sheetOpen) setBucketState(bucket, { sheetOpen: false });
+  return () => { bucket.viewers -= 1; };
 }
 
 /** 명시적 열기는 그 Theater의 대화를 가운데에 세운다. 일반 focusObjective의 자동 Resume 제스처를 만들지 않는다. */
@@ -186,11 +183,11 @@ export function ensureServerObjectiveArchiveInstalled(store: ServerStore): void 
     if (!changed) return;
     if (changed.revision === bucket.state.revision && changed.total === bucket.state.total) return;
     setBucketState(bucket, { total: changed.total, revision: changed.revision });
-    if (bucket.state.sheetOpen || bucket.state.snapshot !== null) void refreshBucket(bucket);
+    if (bucket.viewers > 0 || bucket.state.snapshot !== null) void refreshBucket(bucket);
   };
   const offChanged = subscribeServerConsoleChannel(store, OBJECTIVE_ARCHIVE_CHANGED_EVENT, onChanged);
   const offCluster = subscribeServerConsoleChannel(store, OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
-    if (bucket.state.sheetOpen) void refreshBucket(bucket);
+    if (bucket.viewers > 0) void refreshBucket(bucket);
   });
   bucket.cleanup = () => {
     offChanged();
@@ -215,11 +212,11 @@ export function installObjectiveArchive(subscribeConsoleChannel: (channel: strin
     if (!changed) return;
     if (changed.revision === bucket.state.revision && changed.total === bucket.state.total) return;
     setBucketState(bucket, { total: changed.total, revision: changed.revision });
-    if (bucket.state.sheetOpen || bucket.state.snapshot !== null) void refreshBucket(bucket);
+    if (bucket.viewers > 0 || bucket.state.snapshot !== null) void refreshBucket(bucket);
   };
   const offChanged = subscribeConsoleChannel(OBJECTIVE_ARCHIVE_CHANGED_EVENT, onChanged);
   const offCluster = subscribeConsoleChannel(OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
-    if (bucket.state.sheetOpen) void refreshBucket(bucket);
+    if (bucket.viewers > 0) void refreshBucket(bucket);
   });
   void refreshBucket(bucket);
   return () => { offChanged(); offCluster(); };

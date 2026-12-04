@@ -1,3 +1,4 @@
+import { ArchiveGlyph } from "../../workspace/client/components/archive-glyph.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   getOwnerDocument,
@@ -261,6 +262,7 @@ const GLYPHS: Readonly<Record<string, ReactNode>> = {
   browser: (
     <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6" {...stroke} /><path d="M2.6 8h10.8M8 2.4c1.6 1.7 2.4 3.6 2.4 5.6s-.8 3.9-2.4 5.6c-1.6-1.7-2.4-3.6-2.4-5.6s.8-3.9 2.4-5.6" {...stroke} /></svg>
   ),
+  archive: <ArchiveGlyph />,
   experiments: (
     <svg viewBox="0 0 16 16"><path d="M6.2 2.2h3.6M6.8 2.2v4L3.2 12.4c-.5.8.1 1.6 1 1.6h7.6c.9 0 1.5-.8 1-1.6L9.2 6.2v-4M4.8 9.8h6.4" {...stroke} /></svg>
   ),

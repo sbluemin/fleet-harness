@@ -14,7 +14,7 @@ import { ReconnectButton } from "../chrome/components/reconnect-button.js";
 import { Toast, ToastHost } from "../chrome/components/toast.js";
 import { UpdateCurtain } from "../../../../features/updates/client/update-curtain.js";
 import { appendPendingUndo, archiveUndo, deletionUndo, latestPendingUndo, undoCountdownSeconds, type PendingUndo } from "../integration/deletion-undo.js";
-import { openArchiveSheet } from "../integration/objective-archive.js";
+import { openConsoleArchive } from "../../../../features/settings/client/settings-door.js";
 import { openCommandBoard, toggleCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { isCommandBoardEnabled } from "../../../../features/workspace/client/command-board/command-board-experiment.js";
 import type { ArchiveOutcome } from "../integration/objective-actions.js";
@@ -44,7 +44,6 @@ import { SettingsRouteAdapter } from "../../../../features/settings/client/setti
 import { syncSettingsSearchPlugins } from "../../../../features/settings/client/settings-pane.js";
 import { commodoreAliasEditor } from "../integration/commodore-identity.js";
 import { ObjectiveRecords } from "../../../../features/workspace/client/objective-records.js";
-import { ArchiveSheetHost } from "../integration/archive-sheet-host.js";
 import { CommodoreDeletionHost } from "../integration/commodore-deletion.js";
 import { CommodoreDeleteModal } from "../../../../features/commodore/client/commodore-delete-modal.js";
 import { CommodoreCreateModal } from "../../../../features/commodore/client/commodore-create-modal.js";
@@ -625,7 +624,7 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         actionLabel={activeUndo?.kind === "archive" ? t("chrome.toast.archiveUndo") : t("chrome.toast.undo")}
         onAction={undoLastClose}
         secondaryActionLabel={activeUndo?.kind === "archive" ? t("chrome.toast.openArchive") : undefined}
-        onSecondaryAction={activeUndo?.kind === "archive" ? openArchiveSheet : undefined}
+        onSecondaryAction={activeUndo?.kind === "archive" ? openConsoleArchive : undefined}
         progress={activeUndo ? (activeUndo.expiresAt - undoClock) / UNDO_WINDOW_MS : undefined}
       />
       )}
@@ -715,7 +714,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
               onUndoLastClose={undoLastClose}
             />
             {state.keyboardShortcutsOpen ? <KeyboardShortcutsDialog onClose={closeKeyboardShortcuts} /> : null}
-            <ArchiveSheetHost />
             <CommodoreCreateModal />
             <CommodoreDeleteModal />
             {/* 대화 중심 화면의 설정은 레일이 아니라 가운데 모달로 선다(settings-door.ts) — 배치가 바뀌면 열린 설정이 그릇을 갈아탄다. */}

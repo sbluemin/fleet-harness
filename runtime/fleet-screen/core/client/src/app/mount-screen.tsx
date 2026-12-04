@@ -45,7 +45,7 @@ import { FeatureRegistryProvider, loadFeatureRegistry, type FeatureRegistry } fr
 import { bindMobileAppearanceSlots, installMobileAppearance, useMobileAppearance } from "../integration/mobile-appearance-store.js";
 import { dismissPopupsForStopOverlay, installModalOpenMarker } from "../integration/modal-open-marker.js";
 import { ScreenPopupLayerProvider } from "../integration/screen-popup-layer.js";
-import { closeArchiveSheet, ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
+import { ensureServerObjectiveArchiveInstalled, notifyObjectiveArchiveActiveServerChanged } from "../integration/objective-archive.js";
 import { cancelPendingSwitchGlobalReconnect, ensureServerSseConnected, notifySseActiveServerChanged } from "../integration/objective-records-sse.js";
 import {
   closeFeatureCardsReplay,
@@ -615,7 +615,6 @@ function dismissAllForStopOverlay(): void {
   closeFleetAtAGlance();
   closeFeatureCardsReplay();
   setState({ onboardingOpen: false });
-  closeArchiveSheet();
   closeMobileSheets();
   closeMobileChoice();
   clearMobileSubScreens();

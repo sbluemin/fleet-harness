@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-import { navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
+import { getConsoleRouteBase, navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
+import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 
 /**
@@ -63,4 +64,14 @@ export function openSettingsSurface(section?: string): void {
     return;
   }
   openSettingsModal(section ?? null);
+}
+
+/** 데스크톱 폭 보관함의 모든 입구는 같은 설정 탭을 연다. */
+export function openConsoleArchive(): void {
+  if (!window.location.pathname.startsWith(`${getConsoleRouteBase()}/objectives`)) navigateConsoleRoute("/objectives");
+  if (getViewModeSnapshot().effective === "mobile") {
+    setMobileDestination({ kind: "archive" });
+    return;
+  }
+  openSettingsModal("archive");
 }

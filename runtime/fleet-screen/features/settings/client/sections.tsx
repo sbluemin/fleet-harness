@@ -1,3 +1,4 @@
+import { ArchiveSettingsSection } from "../../../core/client/src/integration/archive-settings-section.js";
 import { FontMenu } from "./font-menu.js";
 import { fontCjkScripts } from "../../execution/client/terminal/shared/cjk-coverage.js";
 import { DEFAULT_FONTS, FONT_BUILT_INS, FONT_SIZE_RANGES, fontFamilyForAxis, type FontAxis, type FontAxisSettings, type ConsoleFontSettings } from "@fleet-console/protocol/features/settings/shared/fonts";
@@ -64,7 +65,7 @@ interface PortModeOption {
   readonly label: string;
 }
 
-export type CoreSettingsSectionId = "appearance" | "language" | "shortcuts" | "connectivity" | "browser" | "advanced" | "experiments";
+export type CoreSettingsSectionId = "appearance" | "language" | "shortcuts" | "connectivity" | "browser" | "advanced" | "experiments" | "archive";
 type PluginSettingsSectionId = `${string}:${string}`;
 export type SettingsSectionId = CoreSettingsSectionId | PluginSettingsSectionId;
 
@@ -289,6 +290,7 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
         t("settings.core.experiments.keywords"),
       ],
     },
+    { id: "archive", group: "experiments", label: t("archive.title"), entries: [t("archive.search")] },
   ];
 }
 
@@ -323,6 +325,8 @@ export function renderSettingsSection(sectionId: SettingsSectionId, state: Globa
     ) : <p className="global-settings-help">{t("settings.pluginUnavailable")}</p>;
   }
   switch (sectionId) {
+    case "archive":
+      return <ArchiveSettingsSection />;
     case "appearance":
       return (
         <>
