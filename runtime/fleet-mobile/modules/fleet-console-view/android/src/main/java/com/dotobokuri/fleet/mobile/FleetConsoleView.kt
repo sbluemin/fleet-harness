@@ -52,6 +52,7 @@ import java.io.ByteArrayInputStream
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.WeakHashMap
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -66,7 +67,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * minimal 7-method / 9-event surface to the thin React Native shell.
  */
 @SuppressLint("SetJavaScriptEnabled")
-internal class FleetConsoleView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+internal class FleetConsoleView(context: Context, appContext: AppContext) : ExpoView(context, appContext), PrebootGatewayDelegate {
   /** Keeps the embedded WebView renderable before `ready` without flashing or taking touches under the splash. */
   private class ConsoleWebView(context: Context) : WebView(context) {
     private val normalAccessibility = importantForAccessibility
@@ -94,12 +95,18 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   }
 
   private val onFleetEvent by EventDispatcher()
-  private val targetStore = TargetStore(context)
-  private val deviceStorage = DeviceStorageStore(context)
-  private val cookies = FleetCookieStore()
-  private val cookieLedger = OriginCookieLedger(cookies)
-  private val connection = RemoteConnection(cookies, cookieLedger)
-  private val embeddedAssets: ConsoleAssets? = ConsoleAssets.tryLoad(context.assets)
+  private var claimedPrebootFuture: CompletableFuture<PrebootGatewaySession?>? = null
+  @Volatile private var targetStoreOrNull: TargetStore? = null
+  @Volatile private var deviceStorageOrNull: DeviceStorageStore? = null
+  @Volatile private var cookiesOrNull: FleetCookieStore? = null
+  @Volatile private var cookieLedgerOrNull: OriginCookieLedger? = null
+  @Volatile private var connectionOrNull: RemoteConnection? = null
+  @Volatile private var embeddedAssets: ConsoleAssets? = null
+  private val targetStore: TargetStore get() = targetStoreOrNull ?: ensureFallbackStores().let { targetStoreOrNull!! }
+  private val deviceStorage: DeviceStorageStore get() = deviceStorageOrNull ?: ensureFallbackStores().let { deviceStorageOrNull!! }
+  private val cookies: FleetCookieStore get() = cookiesOrNull ?: ensureFallbackStores().let { cookiesOrNull!! }
+  private val cookieLedger: OriginCookieLedger get() = cookieLedgerOrNull ?: ensureFallbackStores().let { cookieLedgerOrNull!! }
+  private val connection: RemoteConnection get() = connectionOrNull ?: ensureFallbackStores().let { connectionOrNull!! }
   private val worker = Executors.newSingleThreadExecutor { task ->
     Thread(task, "fleet-mobile-connection").apply { isDaemon = true }
   }
@@ -110,29 +117,16 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     removeOnCancelPolicy = true
   }
   private val main = Handler(Looper.getMainLooper())
-  private val storageScriptSync = StorageStartScriptSync(
-    store = deviceStorage,
-    schedule = { delayMs, task ->
-      val future = try {
-        storageWorker.schedule(task, delayMs, TimeUnit.MILLISECONDS)
-      } catch (_: Exception) {
-        null
-      }
-      { future?.cancel(false); Unit }
-    },
-    onScriptReady = { origin, storageScript ->
-      main.post {
-        val view = consoleWebView ?: return@post
-        val gateway = appGateway ?: return@post
-        if (!detached && gateway.origin == origin) {
-          installStartScripts(view, gateway, storageScript = storageScript)
-        }
-      }
-    },
-  )
+  @Volatile private var storageScriptSyncOrNull: StorageStartScriptSync? = null
+  private val storageScriptSync: StorageStartScriptSync
+    get() = storageScriptSyncOrNull ?: ensureFallbackStores().let { storageScriptSyncOrNull!! }
   private val linkReceiver: (String) -> Unit = ::receiveLink
 
   @Volatile private var appGateway: AppGateway? = null
+  @Volatile private var hostStartInFlight = false
+  private var hostStarted = false
+  private var hostRegistered = false
+  private var prebootAdopted = false
   private var consoleWebView: ConsoleWebView? = null
   private var readyRevealed = false
   private var readyFallback: Runnable? = null
@@ -169,18 +163,48 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       )
       insets
     }
-    if (embeddedAssets != null) {
-      startHost(embeddedAssets)
-    } else {
-      pendingLinks.onStartFailed()
-      emit("error", code = "remote_host_unavailable")
-    }
   }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     clearSystemBarScrim()
     ViewCompat.requestApplyInsets(this)
+    if (!hostStarted && !detached) {
+      hostStarted = true
+      hostRegistered = true
+      FleetMobileWarmup.onHostCreated()
+      startOrAdoptHost()
+    }
+  }
+
+  private fun startOrAdoptHost() {
+    val future = FleetMobileWarmup.claimPrebootFuture()
+    if (future != null) {
+      claimedPrebootFuture = future
+      if (future.isDone) {
+        val session = try {
+          future.getNow(null)
+        } catch (_: Throwable) {
+          null
+        }
+        if (session != null) {
+          bindPrebootStores(session)
+          adoptPrebootSession(session)
+          return
+        }
+      } else {
+        adoptInFlightPrebootOrStartHost(future)
+        return
+      }
+    }
+    ensureFallbackStores()
+    val assets = embeddedAssets ?: FleetMobileWarmup.takeOrLoadAssets(context.assets).also { embeddedAssets = it }
+    if (assets != null) {
+      startHost(assets)
+    } else {
+      pendingLinks.onStartFailed()
+      emit("error", code = "remote_host_unavailable")
+    }
   }
 
   /** Keep system bars transparent so shell chrome and opted-in pages paint cleanly; icon contrast stays separate. */
@@ -293,7 +317,8 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         }
         return@post
       }
-      val assets = embeddedAssets ?: ConsoleAssets.tryLoad(context.assets)
+      if (hostStartInFlight) return@post
+      val assets = embeddedAssets ?: FleetMobileWarmup.takeOrLoadAssets(context.assets).also { embeddedAssets = it }
       if (assets != null) {
         startHost(assets)
       } else {
@@ -397,6 +422,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onDetachedFromWindow() {
     detached = true
+    if (!prebootAdopted) {
+      claimedPrebootFuture?.thenAccept { session -> session?.disposeIfUnadopted() }
+    }
     val activeGateway = pendingLinks.onDetached()
     linkResultBuffer.onDetached()
     unregisterNetworkCallback()
@@ -410,20 +438,187 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     consoleWebView = null
     (activeGateway ?: appGateway)?.close()
     appGateway = null
-    storageScriptSync.close()
+    hostStartInFlight = false
+    storageScriptSyncOrNull?.close()
     storageWorker.shutdown()
     worker.shutdownNow()
+    if (hostRegistered) {
+      hostRegistered = false
+      FleetMobileWarmup.onHostDestroyed()
+    }
     super.onDetachedFromWindow()
+  }
+
+  private fun ensureFallbackStores() {
+    if (storageScriptSyncOrNull != null) return
+    synchronized(this) {
+      if (storageScriptSyncOrNull != null) return
+      val tStore = TargetStore(context)
+      val dStorage = DeviceStorageStore(context)
+      val cStore = FleetCookieStore()
+      val ledger = OriginCookieLedger(cStore)
+      val conn = RemoteConnection(cStore, ledger)
+      targetStoreOrNull = tStore
+      deviceStorageOrNull = dStorage
+      cookiesOrNull = cStore
+      cookieLedgerOrNull = ledger
+      connectionOrNull = conn
+      storageScriptSyncOrNull = newStorageScriptSync(dStorage)
+    }
+  }
+
+  private fun newStorageScriptSync(store: DeviceStorageStore): StorageStartScriptSync = StorageStartScriptSync(
+    store = store,
+    schedule = { delayMs, task ->
+      val future = try {
+        storageWorker.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+      } catch (_: Exception) {
+        null
+      }
+      { future?.cancel(false); Unit }
+    },
+    onScriptReady = { origin, storageScript ->
+      main.post {
+        val view = consoleWebView ?: return@post
+        val gateway = appGateway ?: return@post
+        if (!detached && gateway.origin == origin) {
+          installStartScripts(view, gateway, storageScript = storageScript)
+        }
+      }
+    },
+  )
+
+  private fun bindPrebootStores(session: PrebootGatewaySession) {
+    synchronized(this) {
+      targetStoreOrNull = session.targetStore
+      deviceStorageOrNull = session.deviceStorage
+      cookiesOrNull = session.cookies
+      cookieLedgerOrNull = session.cookieLedger
+      connectionOrNull = session.connection
+      embeddedAssets = session.assets
+      val previousSync = storageScriptSyncOrNull
+      storageScriptSyncOrNull = newStorageScriptSync(session.deviceStorage)
+      previousSync?.close()
+    }
+  }
+
+  private fun adoptInFlightPrebootOrStartHost(future: CompletableFuture<PrebootGatewaySession?>) {
+    hostStartInFlight = true
+    worker.execute {
+      if (detached) {
+        future.thenAccept { session -> session?.disposeIfUnadopted() }
+        hostStartInFlight = false
+        return@execute
+      }
+      val session = try {
+        future.get()
+      } catch (_: Throwable) {
+        null
+      }
+      if (detached) {
+        session?.disposeIfUnadopted()
+        hostStartInFlight = false
+        return@execute
+      }
+      if (session != null) {
+        bindPrebootStores(session)
+        main.post {
+          if (detached) {
+            session.disposeIfUnadopted()
+            hostStartInFlight = false
+          } else {
+            adoptPrebootSession(session)
+          }
+        }
+        return@execute
+      }
+      val assets = embeddedAssets ?: FleetMobileWarmup.takeOrLoadAssets(context.assets).also { embeddedAssets = it }
+      if (assets != null) {
+        startHostOnWorker(assets)
+      } else {
+        hostStartInFlight = false
+        pendingLinks.onStartFailed()
+        emit("error", code = "remote_host_unavailable")
+      }
+    }
+  }
+
+  private fun adoptPrebootSession(session: PrebootGatewaySession) {
+    if (detached) {
+      session.disposeIfUnadopted()
+      hostStartInFlight = false
+      return
+    }
+    val replay = session.attach(this)
+    if (replay == null) {
+      startHost(session.assets)
+      return
+    }
+    prebootAdopted = true
+    val gateway = session.gateway
+    val initialLinks = pendingLinks.activate(gateway) ?: run {
+      gateway.close()
+      hostStartInFlight = false
+      return
+    }
+    appGateway = gateway
+    hostStartInFlight = false
+    registerNetworkCallback()
+    mountWebView(gateway, initialStorageScript = session.initialStorageScript)
+    try {
+      storageWorker.execute {
+        if (!detached && appGateway === gateway) {
+          storageScriptSync.scriptForReload(gateway.origin)
+        }
+      }
+    } catch (_: Exception) {
+    }
+    for (reqId in replay.scanRequests) {
+      emitPayload(mapOf("type" to "scan-request", "request" to reqId))
+    }
+    for (reqId in replay.scanReadies) {
+      deliverCallReady(reqId)
+    }
+    if (initialLinks.isNotEmpty()) {
+      worker.execute {
+        for (initialLink in initialLinks) {
+          if (detached) break
+          handleLink(gateway, initialLink)
+        }
+      }
+    }
+  }
+
+  override fun onPrebootServersChanged() {
+    main.post(::publishServers)
+  }
+
+  override fun onPrebootScanRequested(requestId: String) {
+    emitPayload(mapOf("type" to "scan-request", "request" to requestId))
+  }
+
+  override fun onPrebootScanReady(requestId: String) {
+    main.post { deliverCallReady(requestId) }
   }
 
   // ---- Single-gateway host & WebView ----
 
   private fun startHost(assets: ConsoleAssets) {
-    worker.execute {
-      if (detached) return@execute
+    hostStartInFlight = true
+    worker.execute { startHostOnWorker(assets) }
+  }
+
+  private fun startHostOnWorker(assets: ConsoleAssets) {
+      if (detached) {
+        hostStartInFlight = false
+        return
+      }
       // Spec §6: finish legacy screen-memory migration BEFORE loading the embedded document.
       LegacyScreenMemoryMigrator.migrateIfNeeded(context, this, targetStore, deviceStorage)
-      if (detached) return@execute
+      if (detached) {
+        hostStartInFlight = false
+        return
+      }
       val gateway = AppGateway(
         assets = assets,
         targetStore = targetStore,
@@ -440,25 +635,29 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         gateway.start()
         gateway.installLocalCookie()
       } catch (_: Exception) {
+        hostStartInFlight = false
         pendingLinks.onStartFailed()
         gateway.close()
         emit("error", code = "remote_host_unavailable")
-        return@execute
+        return
       }
       if (detached) {
+        hostStartInFlight = false
         pendingLinks.onDetached()
         gateway.close()
-        return@execute
+        return
       }
       val initialLinks = pendingLinks.activate(gateway) ?: run {
+        hostStartInFlight = false
         gateway.close()
-        return@execute
+        return
       }
       appGateway = gateway
+      hostStartInFlight = false
       if (detached) {
         pendingLinks.onDetached()?.close()
         appGateway = null
-        return@execute
+        return
       }
       // Pre-serialize device storage off the main thread before mounting the initial WebView.
       storageScriptSync.scriptForReload(gateway.origin)
@@ -472,7 +671,6 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
         if (detached) break
         handleLink(gateway, initialLink)
       }
-    }
   }
 
   private fun handleLink(gateway: AppGateway, rawLink: String) {
@@ -488,7 +686,11 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     }
   }
 
-  private fun mountWebView(gateway: AppGateway, recovered: Boolean = false) {
+  private fun mountWebView(
+    gateway: AppGateway,
+    recovered: Boolean = false,
+    initialStorageScript: String? = null,
+  ) {
     if (detached) return
     readyRevealed = false
     linkResultBuffer.onDocumentReloading()
@@ -553,7 +755,11 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
       emit("error", code = "remote_host_readiness_unsupported")
       return
     }
-    installStartScripts(webView, gateway, storageScript = storageScriptSync.scriptForReload(gateway.origin))
+    installStartScripts(
+      webView,
+      gateway,
+      storageScript = initialStorageScript ?: storageScriptSync.scriptForReload(gateway.origin),
+    )
     webView.setDownloadListener { _, _, _, _, _ -> }
     webView.webChromeClient = object : WebChromeClient() {
       override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean = false
