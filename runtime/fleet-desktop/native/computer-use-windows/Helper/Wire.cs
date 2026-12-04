@@ -14,12 +14,13 @@ internal sealed class PersistentHost
     private const int LineLimit = 1_048_576;
     private const int QueueLimit = 128;
     private const int WatchdogMs = 15_000;
+    private const int EofGraceMs = 900;
 
     private readonly Stream output = Console.OpenStandardOutput();
     private readonly object outputLock = new();
     private readonly BlockingCollection<Request> queue = new(new ConcurrentQueue<Request>(), QueueLimit);
     private readonly CancellationTokenSource lifetime = new();
-    private HelperService? service;
+    private volatile HelperService? service;
 
     public static int Run()
     {
@@ -56,10 +57,10 @@ internal sealed class PersistentHost
         }
     }
 
-    private void Fail(long? id, HelperError error, bool isAction = false)
+    private void Fail(long? id, HelperError error, bool isAction = false, bool uncertainDispatch = false)
     {
         var detail = new Obj(("code", error.Code), ("message", error.Message));
-        if (isAction) detail["dispatch"] = error.Code == "timeout" ? "unknown" : "not_sent";
+        if (isAction) detail["dispatch"] = uncertainDispatch || error.Code == "timeout" ? "unknown" : "not_sent";
         if (error.Details != null) detail["details"] = error.Details;
         Emit(new Obj(("id", id), ("ok", false), ("error", detail)));
     }
@@ -116,8 +117,8 @@ internal sealed class PersistentHost
     private void OnEof()
     {
         lifetime.Cancel();
-        // A worker blocked in a native call must not keep a parentless helper alive.
-        new Thread(() => { Thread.Sleep(400); ProcessExit.Now(0); }) { IsBackground = true }.Start();
+        // Allow in-flight foreground/menu/key-state cleanup to complete, while ensuring a blocked native call cannot linger forever.
+        new Thread(() => { Thread.Sleep(EofGraceMs); ProcessExit.Now(0); }) { IsBackground = true }.Start();
         try { service?.HideCursor(false); } catch { }
     }
 
@@ -125,9 +126,10 @@ internal sealed class PersistentHost
 
     private void Work()
     {
-        service = new HelperService();
+        var svc = new HelperService();
+        service = svc;
         Obj check;
-        try { check = service.Initialize(lifetime.Token); }
+        try { check = svc.Initialize(lifetime.Token); }
         catch (OperationCanceledException) { ProcessExit.Now(0); return; }
         Emit(new Obj(("event", "ready"), ("protocol", 1)));
         Emit(new Obj(("event", "selfCheck"), ("selfCheck", check)));
@@ -145,26 +147,39 @@ internal sealed class PersistentHost
                 new Thread(() => { Thread.Sleep(400); ProcessExit.Now(1); }) { IsBackground = true }.Start();
                 if (record.TimeoutResult is { } sent) Emit(new Obj(("id", request.Id), ("ok", true), ("result", sent)));
                 else Fail(request.Id, record.TimeoutError, isAction);
-                service.HideCursor(false);
+                svc.HideCursor(false);
                 ProcessExit.Now(1);
             }, null, WatchdogMs, Timeout.Infinite);
             Obj? result = null;
             HelperError? failure = null;
-            try { result = service.Handle(request.Method, request.Params, record, cancel.Token); }
+            var uncertainDispatch = false;
+            try { result = svc.Handle(request.Method, request.Params, record, cancel.Token); }
             catch (HelperError error) { failure = error; }
-            catch (OperationCanceledException) { failure = new HelperError("internal"); }
-            catch (Exception) { failure = new HelperError("internal"); }
+            catch (OperationCanceledException)
+            {
+                if (record.TimeoutResult is { } sent) result = sent;
+                else
+                {
+                    failure = new HelperError("cancelled");
+                    uncertainDispatch = record.Uncertain;
+                }
+            }
+            catch (Exception)
+            {
+                failure = new HelperError("internal");
+                uncertainDispatch = record.Uncertain;
+            }
             watchdog.Change(Timeout.Infinite, Timeout.Infinite);
             // The watchdog answered and owns the exit(1); never race it with a clean exit.
             if (!deadline.Take()) { Thread.Sleep(Timeout.Infinite); return; }
-            if (failure != null) Fail(request.Id, failure, isAction);
+            if (failure != null) Fail(request.Id, failure, isAction, uncertainDispatch);
             else
             {
                 Emit(new Obj(("id", request.Id), ("ok", true), ("result", result)));
                 if (request.Method == "shutdown") ProcessExit.Now(0);
             }
         }
-        service.HideCursor(false);
+        svc.HideCursor(false);
         ProcessExit.Now(0);
     }
 

@@ -421,6 +421,11 @@ internal sealed partial class HelperService
         return point;
     }
 
+    private static bool SameApp(WindowInfo a, WindowInfo b) =>
+        a.AppKey != null && b.AppKey != null
+            ? string.Equals(a.AppKey, b.AppKey, StringComparison.Ordinal)
+            : a.Key.Pid == b.Key.Pid && a.InnerPid == b.InnerPid;
+
     private static bool ElementAlive(UiaNode node) =>
         UiaSession.Current<int>(node.El, UIA_PROPERTY_ID.UIA_ControlTypePropertyId) != 0;
 
@@ -436,7 +441,7 @@ internal sealed partial class HelperService
         if (!win.Onscreen && request.Name is ActionName.Type or ActionName.Key or ActionName.Drag) throw notVisible;
         var before = ReadPrepared(win, ct);
         var node = request.Ref == null ? null : Uia.Resolve(request.Ref, before, win);
-        var beforeWindows = Catalog.All(pid, visibleOnly: true);
+        var beforeWindows = Catalog.All(pid, visibleOnly: true).Where(w => SameApp(w, win)).ToList();
         var notes = new List<string>();
         var via = "message";
         CursorFeedback? pulse = null;
@@ -481,6 +486,7 @@ internal sealed partial class HelperService
                     Revalidate();
                     if (win.Onscreen && cursorPoint is { } mp) CursorTo(win, mp, ct);
                     Revalidate();
+                    record.MarkDispatching();
                     try { ForegroundGuard.Run(win, notes, ct, () => UiaActions.MenuPath(Uia.Automation, root, node.El, menu, ct)); }
                     catch (HelperError error) when (error.Code == "menu_item_not_found")
                     {
@@ -509,6 +515,7 @@ internal sealed partial class HelperService
                 Revalidate();
                 if (win.Onscreen && cursorPoint is { } cp) CursorTo(win, cp, ct);
                 Revalidate();
+                record.MarkDispatching();
                 if (message)
                 {
                     MessageInput.Click(target, (int)Math.Round(sx), (int)Math.Round(sy), kind, ct);
@@ -555,6 +562,7 @@ internal sealed partial class HelperService
                 Revalidate();
                 if (win.Onscreen && cursorPoint is { } cp) CursorTo(win, cp, ct);
                 Revalidate();
+                record.MarkDispatching();
                 if (message)
                 {
                     var notches = Math.Max(1, (int)Math.Round(request.Pages * 7));
@@ -602,9 +610,13 @@ internal sealed partial class HelperService
                 Revalidate();
                 Pulse(CursorFeedback.DragBegin);
                 var moving = Task.Run(() => CursorTo(win, (dx, dy), ct), ct);
+                record.MarkDispatching();
                 try { MessageInput.Drag(target, (int)Math.Round(sx), (int)Math.Round(sy), (int)Math.Round(dx), (int)Math.Round(dy), ct); }
-                finally { try { moving.Wait(1_000, CancellationToken.None); } catch { } }
-                Pulse(CursorFeedback.DragEnd);
+                finally
+                {
+                    try { moving.Wait(1_000, CancellationToken.None); } catch { }
+                    Pulse(CursorFeedback.DragEnd);
+                }
                 via = "message";
                 break;
             }
@@ -617,6 +629,7 @@ internal sealed partial class HelperService
                 Revalidate();
                 if (win.Onscreen && cursorPoint is { } cp) CursorTo(win, cp, ct);
                 Pulse(CursorFeedback.TypingOn);
+                record.MarkDispatching();
                 try { MessageInput.Chars(focus.Hwnd, request.Text!, ct); }
                 finally { Pulse(CursorFeedback.TypingOff); }
                 via = "message";
@@ -645,6 +658,7 @@ internal sealed partial class HelperService
                 Revalidate();
                 if (win.Onscreen && cursorPoint is { } cp) CursorTo(win, cp, ct);
                 if (editable?.Node != null) Pulse(CursorFeedback.TypingOn);
+                record.MarkDispatching();
                 try { via = MessageInput.Key(editable?.Hwnd ?? MessageInput.KeyWindow(win), stroke, ct); }
                 finally { if (editable?.Node != null) Pulse(CursorFeedback.TypingOff); }
                 break;
@@ -662,6 +676,7 @@ internal sealed partial class HelperService
                     cursorPoint = CenterOf(target, win);
                     Revalidate();
                     if (win.Onscreen && cursorPoint is { } c1) CursorTo(win, c1, ct);
+                    record.MarkDispatching();
                     ForegroundGuard.Run(win, notes, ct, () => UiaActions.SetNumber(target, number));
                 }
                 else
@@ -670,6 +685,7 @@ internal sealed partial class HelperService
                     cursorPoint = CenterOf(target, win);
                     Revalidate();
                     if (win.Onscreen && cursorPoint is { } c2) CursorTo(win, c2, ct);
+                    record.MarkDispatching();
                     ForegroundGuard.Run(win, notes, ct, () => UiaActions.SetText(target, text));
                 }
                 notes.Add("uia_value_set");
@@ -688,6 +704,7 @@ internal sealed partial class HelperService
                 Revalidate();
                 if (win.Onscreen && cursorPoint is { } c) CursorTo(win, c, ct);
                 var found = true;
+                record.MarkDispatching();
                 ForegroundGuard.Run(win, notes, ct, () => found = UiaActions.SelectText(target, text));
                 if (!found) throw new HelperError("text_not_found");
                 via = "uia";
@@ -700,6 +717,7 @@ internal sealed partial class HelperService
                 cursorPoint = CenterOf(node, win);
                 Revalidate();
                 if (win.Onscreen && cursorPoint is { } c) CursorTo(win, c, ct);
+                record.MarkDispatching();
                 ForegroundGuard.Run(win, notes, ct, () =>
                 {
                     switch (name)
@@ -763,7 +781,7 @@ internal sealed partial class HelperService
             while (true)
             {
                 Clock.Pause(Math.Min(80, Math.Max(1, maxObservation - Clock.MillisSince(start))), ct);
-                var currentWindows = Catalog.All(win.Key.Pid, visibleOnly: true);
+                var currentWindows = Catalog.All(win.Key.Pid, visibleOnly: true).Where(w => SameApp(w, win)).ToList();
                 var currentKeys = currentWindows.Select(w => w.Key).ToHashSet();
                 var windowsChanged = currentWindows.Where(w => !oldWindows.ContainsKey(w.Key)).Select(w => new Obj(("op", "+"), ("window", w.Json()))).ToList();
                 foreach (var gone in windows.Where(w => !currentKeys.Contains(w.Key)))
@@ -811,6 +829,11 @@ internal sealed partial class HelperService
                     return result;
                 }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // Input was already dispatched before cancellation; never report it as not_sent.
+            return result;
         }
         finally { Uia.Publish(reported, win.Key); }
     }

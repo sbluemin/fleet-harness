@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { marked } from "marked";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
-import { FleetHelperError, type FleetHelperClient, type Frame, type HelperElement, type HelperWindow, type SnapshotWindow } from "../runtime/fleet-helper.js";
-import type { ClipboardLease, ClipboardRestoration, ComputerUseCaptureFailure, ComputerUseHostState, ComputerUsePermissions, ComputerUsePlatform, ComputerUseResult, ComputerUseWindowIdentity, ComputerUseWindowState } from "../runtime/platform.js";
+import { FleetHelperError, normalizeAppKey, type FleetHelperClient, type Frame, type HelperElement, type HelperHello, type HelperWindow, type SnapshotWindow } from "../runtime/fleet-helper.js";
+import type { ClipboardLease, ClipboardRestoration, ComputerUseCaptureFailure, ComputerUseHostState, ComputerUsePermissions, ComputerUsePlatform, ComputerUseResult, ComputerUseWindowIdentity, ComputerUseWindowState, ResolvedApp } from "../runtime/platform.js";
 import { COMPUTER_USE_PERMISSIONS, type ComputerUseOs, type ComputerUsePermission, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { computerUseTools, computerUseToolsFor } from "./computer-use-tools.js";
 import { dragPoint, InvalidComputerUseParameters, isElementId, parseDeviceInput, type Action, type ActionArgs, type DeviceTool, type OpenArgs, type Point, type StateArgs, type VerifyArgs } from "./computer-use-input.js";
@@ -10,6 +12,10 @@ import { gateResult, nativeRole, offeredAction, renderAction, renderApps, render
 const IDLE_TIMEOUT_MS = 5 * 60_000;
 /** 같은 권한의 macOS 요청 창은 이 간격 안에서 한 번만 띄운다. 에이전트가 거듭 호출해도 창이 쌓이지 않게 한다. */
 const PERMISSION_REQUEST_INTERVAL_MS = 5 * 60_000;
+/** Desktop relay 상한(16) 중 `--platform`·`--paste-lease` 여유를 남긴 동시 활성 세션 상한. */
+export const MAX_CONCURRENT_OPERATORS = 8;
+const WINDOWS_AUMID = /^[A-Za-z0-9][A-Za-z0-9._-]*_[a-z0-9]{13}![A-Za-z0-9._-]+$/u;
+
 /** 이번 호출에서 Fleet이 요청 창을 띄웠는지("requested"), 간격 안이라 건너뛰었는지("recent"). 모르면 없음. */
 export type PermissionRequestOutcome = "requested" | "recent";
 const ACTION_NAMES = new Set<string>(computerUseTools[3].inputSchema.properties.action.enum);
@@ -20,7 +26,17 @@ interface View { id: string; frame: Frame; width: number; height: number }
 interface DeviceOutput { result: ComputerUseResult; code: string }
 export interface ComputerUseRecentCall { tool: DeviceTool; action?: Action; code: string }
 
+/** 현재 기기를 사용 중인 조작자 스냅숏. `id`는 세대별 불투명 중지 핸들이며 재사용되지 않는다. */
+export interface ActiveComputerUseOperator {
+  readonly id: string;
+  readonly owner: string;
+  readonly apps: readonly string[];
+}
+
 type DeliveryFailure = "timeout" | null;
+type SharedResource = "foreground" | "clipboard";
+const RESOURCE_ORDER: readonly SharedResource[] = ["foreground", "clipboard"];
+
 export interface ComputerUseStatus {
   readonly enabled: boolean;
   readonly supported: boolean;
@@ -51,6 +67,135 @@ export interface ComputerUseDiagnostic {
   imageBytes: number;
 }
 
+interface AppTarget {
+  readonly appKey: string;
+  readonly explicitAppKey: boolean;
+  readonly appLabel: string;
+  readonly normalizedPath?: string;
+}
+
+interface AppLease {
+  appKey: string;
+  explicitAppKey: boolean;
+  readonly owner: string;
+  appLabel: string;
+  normalizedPath?: string;
+}
+
+interface CallerSession {
+  readonly id: string;
+  readonly owner: string;
+  readonly lifetime: AbortController;
+  readonly windows: Map<string, KnownWindow>;
+  readonly liveWindows: Map<string, KnownWindow>;
+  readonly leasedAppKeys: Set<string>;
+  readonly actors: Set<string>;
+  client: FleetHelperClient | null;
+  unsubscribeClient: (() => void) | null;
+  established: boolean;
+  busy: boolean;
+  starting: boolean;
+  stopping: boolean;
+  stoppingPromise: Promise<void> | null;
+  activeTool: string | null;
+  startedAt: number | null;
+  stage: string | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  clipboardCleanup: Promise<ClipboardRestoration | undefined> | null;
+  captureTarget: (ComputerUseWindowIdentity & { owner: string }) | null;
+  captureUnavailable: ComputerUseCaptureFailure | null;
+}
+
+class AppBusyError extends Error {
+  constructor(
+    readonly appLabel: string,
+    readonly hint = "Another session is currently using this app. Work with a different app, wait until it finishes, or stop that session in Settings.",
+  ) { super("computer_use_app_busy"); }
+}
+
+class ConcurrencyUnsupportedError extends Error {
+  constructor() { super("computer_use_busy"); }
+}
+
+interface ResourceWaiter {
+  readonly signal: AbortSignal;
+  readonly onAbort: () => void;
+  readonly resolve: (release: () => void) => void;
+  readonly reject: (error: Error) => void;
+}
+
+/** 공유 OS 자원(전면·포커스·클립보드)을 짧은 구간만 FIFO 직렬화한다. 중단된 대기자는 즉시 폐기된다. */
+class ResourceLock {
+  private held = false;
+  private readonly queue: ResourceWaiter[] = [];
+
+  acquire(signal: AbortSignal): Promise<() => void> {
+    if (signal.aborted) return Promise.reject(new FleetHelperError("computer_use_stopped"));
+    if (!this.held) {
+      this.held = true;
+      return Promise.resolve(this.makeRelease());
+    }
+    return new Promise<() => void>((resolve, reject) => {
+      const waiter: ResourceWaiter = {
+        signal,
+        onAbort: () => {
+          const index = this.queue.indexOf(waiter);
+          if (index >= 0) this.queue.splice(index, 1);
+          reject(new FleetHelperError("computer_use_stopped"));
+        },
+        resolve,
+        reject,
+      };
+      this.queue.push(waiter);
+      signal.addEventListener("abort", waiter.onAbort, { once: true });
+    });
+  }
+
+  private makeRelease(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      while (this.queue.length > 0) {
+        const next = this.queue.shift()!;
+        next.signal.removeEventListener("abort", next.onAbort);
+        if (next.signal.aborted) {
+          next.reject(new FleetHelperError("computer_use_stopped"));
+          continue;
+        }
+        next.resolve(this.makeRelease());
+        return;
+      }
+      this.held = false;
+    };
+  }
+}
+
+class SharedResourceGate {
+  private readonly locks: Record<SharedResource, ResourceLock> = {
+    foreground: new ResourceLock(),
+    clipboard: new ResourceLock(),
+  };
+
+  async withResources<T>(resources: readonly SharedResource[], signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+    if (resources.length === 0) {
+      if (signal.aborted) throw new FleetHelperError("computer_use_stopped");
+      return run();
+    }
+    const ordered = RESOURCE_ORDER.filter((name) => resources.includes(name));
+    const releases: (() => void)[] = [];
+    try {
+      for (const resource of ordered) {
+        releases.push(await this.locks[resource].acquire(signal));
+      }
+      if (signal.aborted) throw new FleetHelperError("computer_use_stopped");
+      return await run();
+    } finally {
+      for (let i = releases.length - 1; i >= 0; i--) releases[i]!();
+    }
+  }
+}
+
 const identityOf = (w: SnapshotWindow) => `${w.pid}:${w.windowId}:${w.processStartedAt}`;
 const sameFrame = (a: Frame, b: Frame) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1;
 const address = (w: SnapshotWindow) => ({ pid: w.pid, windowId: w.windowId, processStartedAt: w.processStartedAt });
@@ -60,31 +205,84 @@ const unavailable = (reason?: string) => new FleetHelperError("window_unavailabl
 const withOk = (result: ComputerUseResult): DeviceOutput => ({ result, code: "ok" });
 const pointInView = (point: Point, view: View) => point.x >= 0 && point.y >= 0 && point.x < view.width && point.y < view.height;
 
+/** 콘솔 표시용 앱 이름만 남긴다. 파일 경로·제어 문자는 제거한다. */
+function sanitizeAppLabel(value: string | undefined, fallback = ""): string {
+  if (typeof value !== "string") return fallback;
+  let cleaned = value.replace(/[\u0000-\u001f\u007f]/gu, "").trim();
+  if (!cleaned) return fallback;
+  if (cleaned.includes("/") || cleaned.includes("\\") || /^[A-Za-z]:/u.test(cleaned)) {
+    cleaned = path.win32.basename(cleaned).replace(/\.(?:app|exe|lnk)$/iu, "").trim();
+  } else if (WINDOWS_AUMID.test(cleaned)) {
+    const pkg = cleaned.split("_")[0];
+    if (pkg) cleaned = pkg;
+  }
+  if (cleaned.length > 80) cleaned = cleaned.slice(0, 80).trim();
+  return cleaned || fallback;
+}
+
+function normalizePath(value: string, os: ComputerUseOs): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (os === "win32") return path.win32.normalize(trimmed).toLowerCase();
+  return path.posix.normalize(trimmed).replace(/\/+$/u, "").toLowerCase();
+}
+
+function appTargetForWindow(w: HelperWindow, os: ComputerUseOs): AppTarget {
+  const explicit = normalizeAppKey(w.appKey);
+  const appLabel = sanitizeAppLabel(w.app || w.bundleId || w.bundlePath, "App");
+  const normalizedPath = w.bundlePath ? normalizePath(w.bundlePath, os) : undefined;
+  if (explicit) {
+    return { appKey: explicit, explicitAppKey: true, appLabel, ...(normalizedPath ? { normalizedPath } : {}) };
+  }
+  const bundleId = w.bundleId.trim();
+  let appKey: string;
+  if (os === "win32") {
+    if (WINDOWS_AUMID.test(bundleId)) appKey = `win:aumid:${bundleId.toLowerCase()}`;
+    else if (normalizedPath) appKey = `win:exe:${normalizedPath}`;
+    else if (bundleId) appKey = `win:bin:${bundleId.toLowerCase()}`;
+    else appKey = `win:pid:${w.pid}:${Math.round(w.processStartedAt)}`;
+  } else {
+    if (bundleId) appKey = `mac:bundle:${bundleId.toLowerCase()}`;
+    else if (normalizedPath) appKey = `mac:path:${normalizedPath}`;
+    else appKey = `mac:pid:${w.pid}:${Math.round(w.processStartedAt)}`;
+  }
+  return { appKey, explicitAppKey: false, appLabel, ...(normalizedPath ? { normalizedPath } : {}) };
+}
+
+function appTargetForResolved(resolved: Extract<ResolvedApp, { readonly app: string }>, os: ComputerUseOs): AppTarget {
+  const explicit = normalizeAppKey(resolved.appKey);
+  const appLabel = sanitizeAppLabel(resolved.appLabel ?? resolved.app, "App");
+  const isAumid = os === "win32" && WINDOWS_AUMID.test(resolved.app.trim());
+  const normalizedPath = isAumid ? undefined : normalizePath(resolved.app, os);
+  if (explicit) {
+    return { appKey: explicit, explicitAppKey: true, appLabel, ...(normalizedPath ? { normalizedPath } : {}) };
+  }
+  const appKey = os === "win32"
+    ? (isAumid ? `win:aumid:${resolved.app.trim().toLowerCase()}` : `win:exe:${normalizedPath ?? resolved.app.trim().toLowerCase()}`)
+    : `mac:path:${normalizedPath ?? resolved.app.trim().toLowerCase()}`;
+  return { appKey, explicitAppKey: false, appLabel, ...(normalizedPath ? { normalizedPath } : {}) };
+}
+
 export class ComputerUseService {
-  private client: FleetHelperClient | null = null;
-  private owner: string | null = null;
-  private lifetime: AbortController | null = null;
-  private captureIsUnavailable = false;
-  private captureFailure: ComputerUseCaptureFailure | null = null;
-  private busy = false;
-  private state: ComputerUseStatus["state"] = "idle";
+  private readonly sessions = new Map<string, CallerSession>();
+  private readonly stoppingSessions = new Set<Promise<void>>();
+  private readonly appLeases = new Map<string, AppLease>();
+  private readonly shared = new SharedResourceGate();
+  private globalLifetime = new AbortController();
+  private permissionHelper: FleetHelperClient | null = null;
+  private permissionIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** `hello.appConcurrency === true` 협상 결과. 아직 hello 전이면 null. */
+  private concurrencySupport: boolean | null = null;
   private installation: ComputerUseStatus["installation"] = "unchecked";
   private cleanupStatus: ComputerUseStatus["cleanupStatus"] = "not_requested";
   private cleanupFailure: DeliveryFailure = null;
   private lastCall: ComputerUseStatus["lastCall"] = null;
-  private activeTool: string | null = null;
-  private startedAt: number | null = null;
-  private stage: string | null = null;
-  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private stopping: Promise<void> | null = null;
   /** `stop()`이 불릴 때마다 오른다. 요청 도중에 멈췄으면 그 요청의 헬퍼를 넘겨받지 않는다. */
   private stops = 0;
-  private clipboardCleanup: Promise<ClipboardRestoration | undefined> | null = null;
   private windowSequence = 0;
   private viewSequence = 0;
-  private readonly windows = new Map<string, KnownWindow>();
-  private readonly liveWindows = new Map<string, KnownWindow>();
-  private readonly apps = new Set<string>();
+  private lastCaptureOwner: string | null = null;
   private readonly views = new Map<string, Map<string, View>>();
   private selfCheckFailed = false;
   private failedSelfCheck(client: FleetHelperClient, hello = client.hello) {
@@ -107,17 +305,86 @@ export class ComputerUseService {
   private get os(): ComputerUseOs { return this.deps.platform.host().platform === "win32" ? "win32" : "darwin"; }
   /** 헬퍼를 띄우는 관리 Desktop의 연결. */
   host(): ComputerUseHostState { return this.deps.platform.host(); }
+  /** 현재 연결된 헬퍼가 앱 단위 동시 점유 계약을 지원하는지. hello 전이면 null. */
+  supportsConcurrency(): boolean | null { return this.concurrencySupport; }
+
+  private activeSessions(): CallerSession[] {
+    if (this.stopping) return [];
+    const active: CallerSession[] = [];
+    for (const session of this.sessions.values()) {
+      if (!session.stopping && session.established) active.push(session);
+    }
+    return active;
+  }
+
+  private nonStoppingSessionCount(): number {
+    let count = 0;
+    for (const session of this.sessions.values()) if (!session.stopping) count++;
+    return count;
+  }
+
+  private appsForSession(session: CallerSession): string[] {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const key of session.leasedAppKeys) {
+      const lease = this.appLeases.get(key);
+      if (!lease) continue;
+      const label = sanitizeAppLabel(lease.appLabel);
+      if (label && !seen.has(label)) { seen.add(label); names.push(label); }
+    }
+    return names;
+  }
+
+  activeOperators(): readonly ActiveComputerUseOperator[] {
+    return this.activeSessions().map((session) => ({
+      id: session.id,
+      owner: session.owner,
+      apps: this.appsForSession(session),
+    }));
+  }
+
+  async stopOperator(id: string): Promise<boolean> {
+    if (this.stopping) return false;
+    let target: CallerSession | undefined;
+    for (const session of this.sessions.values()) {
+      if (session.id === id && !session.stopping) { target = session; break; }
+    }
+    if (!target) return false;
+    await this.stopSession(target);
+    return true;
+  }
+
+  private computeState(): ComputerUseStatus["state"] {
+    if (this.stopping) return "stopping";
+    const active = this.activeSessions();
+    if (active.some((session) => session.starting)) return "starting";
+    if (active.some((session) => session.busy)) return "running";
+    if (active.some((session) => session.client?.live) || this.permissionHelper?.live) return "ready";
+    return "idle";
+  }
 
   status(): ComputerUseStatus {
     const supported = this.deps.platform.supported();
     const enabled = supported && this.deps.enabled();
     const failed = this.cleanupStatus === "failed";
+    const active = this.activeSessions();
+    const busy = active.find((session) => session.busy) ?? null;
+    const apps: string[] = [];
+    const seen = new Set<string>();
+    for (const session of active) {
+      for (const name of this.appsForSession(session)) {
+        if (!seen.has(name)) { seen.add(name); apps.push(name); }
+      }
+    }
     return {
       enabled, supported, installation: this.installation,
       warning: failed ? "computer_use_cleanup_unconfirmed" : null,
-      state: enabled ? this.state : "off", activeTool: this.activeTool,
-      elapsedMs: this.startedAt === null ? 0 : Math.max(0, Date.now() - this.startedAt), stage: this.stage,
-      apps: [...this.apps], cleanupStatus: this.cleanupStatus, threadReleaseStatus: "not_needed", cleanupFailure: this.cleanupFailure,
+      state: enabled ? this.computeState() : "off",
+      activeTool: busy?.activeTool ?? null,
+      elapsedMs: busy?.startedAt == null ? 0 : Math.max(0, Date.now() - busy.startedAt),
+      stage: busy?.stage ?? null,
+      apps,
+      cleanupStatus: this.cleanupStatus, threadReleaseStatus: "not_needed", cleanupFailure: this.cleanupFailure,
       captureStopped: "unverified", error: failed ? "computer_use_cleanup_failed" : this.lastCall?.error ?? null, lastCall: this.lastCall,
     };
   }
@@ -150,51 +417,299 @@ export class ComputerUseService {
     return this.deps.enabled() && this.activeOwner() !== null ? this.deps.platform.captureStill(target, signal) : null;
   }
 
-  activeOwner(): string | null { return this.state === "stopping" ? null : this.owner; }
-  captureUnavailableOwner(): string | null { return this.captureIsUnavailable ? this.activeOwner() : null; }
-  captureUnavailableReason(): ComputerUseCaptureFailure | null { return this.captureUnavailableOwner() === null ? null : this.captureFailure; }
-  release(owner: string): void { if (this.owner === owner) this.stopDetached(); }
-  releaseWhere(predicate: (owner: string) => boolean): void { if (this.owner !== null && predicate(this.owner)) this.stopDetached(); }
+  /** 하위 호환용 단일 소유자 조회. 다중 점유 상태는 `activeOperators()`가 말한다. */
+  activeOwner(): string | null { return this.activeSessions()[0]?.owner ?? null; }
+  captureUnavailableOwner(): string | null {
+    const active = this.activeSessions();
+    const preferred = this.lastCaptureOwner ? active.find((session) => session.owner === this.lastCaptureOwner && session.captureUnavailable !== null) : undefined;
+    return (preferred ?? active.find((session) => session.captureUnavailable !== null))?.owner ?? null;
+  }
+  captureUnavailableReason(): ComputerUseCaptureFailure | null {
+    const owner = this.captureUnavailableOwner();
+    return owner ? this.sessions.get(owner)?.captureUnavailable ?? null : null;
+  }
+  release(owner: string): void {
+    const session = this.sessions.get(owner);
+    if (session && !session.stopping) void this.stopSession(session).catch((error) => this.reportFailure("computer_use_stop_failed", error));
+  }
+  releaseWhere(predicate: (owner: string) => boolean): void {
+    for (const session of [...this.sessions.values()]) {
+      if (!session.stopping && predicate(session.owner)) {
+        void this.stopSession(session).catch((error) => this.reportFailure("computer_use_stop_failed", error));
+      }
+    }
+  }
   stopDetached(): void { void this.stop().catch((error) => this.reportFailure("computer_use_stop_failed", error)); }
   recentCalls(actor: string): readonly ComputerUseRecentCall[] { return [...(this.recent.get(actor) ?? [])]; }
-  waitForRelease(): Promise<void> { return this.stopping ?? Promise.resolve(); }
+  async waitForRelease(): Promise<void> {
+    const pending: Promise<void>[] = [...this.stoppingSessions];
+    if (this.stopping) pending.push(this.stopping);
+    if (pending.length) await Promise.all(pending);
+  }
   rememberSessionEnd(actor: string): void { this.remember(actor, { tool: "computer_session", code: "ok" }); }
   private remember(actor: string, call: ComputerUseRecentCall): void {
     this.recent.set(actor, [...this.recentCalls(actor).slice(-4), call]);
   }
-  helperInfo() { return this.client?.hello ?? null; }
+  helperInfo(): HelperHello | null {
+    for (const session of this.sessions.values()) if (session.client?.hello) return session.client.hello;
+    return this.permissionHelper?.hello ?? null;
+  }
   forgetViews(actor: string): void { this.views.delete(actor); }
   forgetRecent(actor: string): void { this.recent.delete(actor); }
+
+  private firstLiveClient(): FleetHelperClient | null {
+    for (const session of this.sessions.values()) if (!session.stopping && session.client?.live) return session.client;
+    return this.permissionHelper?.live ? this.permissionHelper : null;
+  }
+
+  private hasOtherEstablishedSession(owner: string): boolean {
+    for (const session of this.sessions.values()) {
+      if (session.owner !== owner && !session.stopping && session.established && session.client?.live) return true;
+    }
+    return false;
+  }
+
+  private notifyOperatorsChanged(): void {
+    try { this.deps.onActiveOwnerChange?.(this.activeOwner()); }
+    catch (error) { this.reportFailure("computer_use_owner_publish_failed", error); }
+  }
 
   private reportFailure(kind: string, error: unknown): void {
     try { this.deps.onFailure?.(kind, error); } catch { /* 진단 실패가 정리를 막지 않는다. */ }
   }
-  private publishCapture(window?: SnapshotWindow, failure?: ComputerUseCaptureFailure): void {
-    this.captureIsUnavailable = !window && failure !== undefined;
-    this.captureFailure = failure ?? null;
+
+  private currentCaptureTarget(): (ComputerUseWindowIdentity & { owner: string }) | null {
+    const active = this.activeSessions();
+    if (this.lastCaptureOwner) {
+      const preferred = active.find((session) => session.owner === this.lastCaptureOwner && session.captureTarget !== null);
+      if (preferred?.captureTarget) return preferred.captureTarget;
+    }
+    for (const session of active) if (session.captureTarget) return session.captureTarget;
+    return null;
+  }
+
+  private publishCapture(session?: CallerSession, window?: SnapshotWindow, failure?: ComputerUseCaptureFailure): void {
+    if (session) {
+      session.captureTarget = window && !session.stopping ? { ...address(window), title: window.title, owner: session.owner } : null;
+      session.captureUnavailable = !window && failure !== undefined ? failure : null;
+      if (session.captureTarget) this.lastCaptureOwner = session.owner;
+    } else {
+      this.lastCaptureOwner = null;
+    }
     try {
-      this.deps.onCaptureTarget?.(window && this.owner ? { ...address(window), title: window.title, owner: this.owner } : null);
+      this.deps.onCaptureTarget?.(session ? this.currentCaptureTarget() : null);
     } catch (error) { this.reportFailure("computer_use_capture_publish_failed", error); }
+  }
+
+  private clearPermissionIdleTimer(): void {
+    if (this.permissionIdleTimer) clearTimeout(this.permissionIdleTimer);
+    this.permissionIdleTimer = null;
+  }
+
+  private clearSessionIdleTimer(session: CallerSession): void {
+    if (session.idleTimer) clearTimeout(session.idleTimer);
+    session.idleTimer = null;
+  }
+
+  private resetSessionReferences(session: CallerSession): void {
+    session.windows.clear();
+    session.liveWindows.clear();
+    for (const actor of session.actors) this.views.delete(actor);
+  }
+
+  private releaseSessionAppLeases(session: CallerSession): boolean {
+    let changed = false;
+    for (const key of session.leasedAppKeys) {
+      if (this.appLeases.get(key)?.owner === session.owner) {
+        this.appLeases.delete(key);
+        changed = true;
+      }
+    }
+    session.leasedAppKeys.clear();
+    return changed;
+  }
+
+  private releaseAppLease(session: CallerSession, appKey: string): void {
+    if (this.appLeases.get(appKey)?.owner === session.owner) this.appLeases.delete(appKey);
+    if (session.leasedAppKeys.delete(appKey)) this.notifyOperatorsChanged();
+  }
+
+  private hasForeignLease(owner: string): boolean {
+    for (const lease of this.appLeases.values()) {
+      if (lease.owner !== owner) return true;
+    }
+    return false;
+  }
+
+  private findForeignUnidentifiedLease(owner: string): AppLease | undefined {
+    for (const lease of this.appLeases.values()) {
+      if (lease.owner !== owner && !lease.explicitAppKey) return lease;
+    }
+    return undefined;
+  }
+
+  private findMatchingLease(target: AppTarget): AppLease | undefined {
+    const exact = this.appLeases.get(target.appKey);
+    if (exact) return exact;
+    if (this.concurrencySupport !== true && target.normalizedPath) {
+      for (const lease of this.appLeases.values()) {
+        if (lease.normalizedPath === target.normalizedPath && (!lease.explicitAppKey || !target.explicitAppKey)) {
+          return lease;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private acquireAppLease(session: CallerSession, target: AppTarget): { readonly lease: AppLease; readonly acquired: boolean } {
+    // appConcurrency=true 헬퍼가 불확실한 대상(.lnk 등)에 appKey를 생략하면 경로·PID 추정으로 병렬 점유를 열지 않는다.
+    // 단독 점유가 아닌 경우 양방향(누락 대상 진입·누락 대상 보유 중 타 호출자 진입) 모두 fail closed 거절한다.
+    if (this.concurrencySupport === true) {
+      const foreignUnidentified = this.findForeignUnidentifiedLease(session.owner);
+      if (foreignUnidentified) {
+        throw new AppBusyError(
+          target.appLabel || foreignUnidentified.appLabel,
+          "Another session is using an app that cannot be uniquely identified for concurrent use. Wait until it finishes or stop it in Settings.",
+        );
+      }
+      if (!target.explicitAppKey && this.hasForeignLease(session.owner)) {
+        throw new AppBusyError(
+          target.appLabel,
+          "This target could not be uniquely identified for concurrent use while another session is active. Use a canonical app target or stop other sessions first.",
+        );
+      }
+    }
+    const existing = this.findMatchingLease(target);
+    if (existing) {
+      if (existing.owner !== session.owner) throw new AppBusyError(target.appLabel || existing.appLabel);
+      let changed = false;
+      if (this.concurrencySupport !== true && target.explicitAppKey && !existing.explicitAppKey && existing.appKey !== target.appKey) {
+        this.appLeases.delete(existing.appKey);
+        session.leasedAppKeys.delete(existing.appKey);
+        existing.appKey = target.appKey;
+        existing.explicitAppKey = true;
+        this.appLeases.set(existing.appKey, existing);
+        session.leasedAppKeys.add(existing.appKey);
+        changed = true;
+      }
+      if (!existing.normalizedPath && target.normalizedPath) existing.normalizedPath = target.normalizedPath;
+      if (target.appLabel && existing.appLabel !== target.appLabel) {
+        existing.appLabel = target.appLabel;
+        changed = true;
+      }
+      if (changed) this.notifyOperatorsChanged();
+      return { lease: existing, acquired: false };
+    }
+    const lease: AppLease = {
+      appKey: target.appKey,
+      explicitAppKey: target.explicitAppKey,
+      owner: session.owner,
+      appLabel: target.appLabel,
+      ...(target.normalizedPath ? { normalizedPath: target.normalizedPath } : {}),
+    };
+    this.appLeases.set(lease.appKey, lease);
+    session.leasedAppKeys.add(lease.appKey);
+    this.notifyOperatorsChanged();
+    return { lease, acquired: true };
+  }
+
+  private attachClientListeners(session: CallerSession, client: FleetHelperClient): void {
+    session.unsubscribeClient?.();
+    const offDisconnect = client.onDisconnect(() => {
+      if (this.sessions.get(session.owner) !== session || session.client !== client || session.stopping) return;
+      // 진행 중 호출이 있으면 원래 오류(timeout/internal)를 가리지 않고 그 호출의 finally에서 회수한다.
+      if (!session.busy) {
+        void this.stopSession(session).catch((error) => this.reportFailure("computer_use_stop_failed", error));
+      }
+    });
+    session.unsubscribeClient = offDisconnect;
+  }
+
+  private stopSession(session: CallerSession): Promise<void> {
+    if (session.stoppingPromise) return session.stoppingPromise;
+    session.stopping = true;
+    session.lifetime.abort();
+    this.clearSessionIdleTimer(session);
+    session.captureTarget = null;
+    session.captureUnavailable = null;
+    session.unsubscribeClient?.();
+    session.unsubscribeClient = null;
+    const client = session.client;
+    const clipboardCleanup = session.clipboardCleanup;
+    session.client = null;
+    this.resetSessionReferences(session);
+    if (!client?.live && !clipboardCleanup) {
+      this.releaseSessionAppLeases(session);
+      if (this.sessions.get(session.owner) === session) this.sessions.delete(session.owner);
+    }
+    this.publishCapture(session);
+    this.notifyOperatorsChanged();
+    const promise = Promise.resolve().then(async () => {
+      try {
+        const [helperStopped, restored] = await Promise.all([client?.stop() ?? true, clipboardCleanup]);
+        const clean = helperStopped && restored !== "failed";
+        if (this.sessions.size <= 1 && !this.stopping) {
+          this.cleanupStatus = !client && !clipboardCleanup ? "not_needed" : clean ? "notified" : "failed";
+          this.cleanupFailure = clean ? null : "timeout";
+        }
+        if (!clean) this.reportFailure("computer_use_stop_failed", new Error("timeout"));
+      } catch (error) {
+        if (!this.stopping) {
+          this.cleanupStatus = "failed";
+          this.cleanupFailure = "timeout";
+        }
+        this.reportFailure("computer_use_stop_failed", error);
+      } finally {
+        this.releaseSessionAppLeases(session);
+        if (this.sessions.get(session.owner) === session) this.sessions.delete(session.owner);
+        if (this.sessions.size === 0 && !this.permissionHelper) this.concurrencySupport = null;
+        this.publishCapture(session);
+        this.notifyOperatorsChanged();
+      }
+    }).finally(() => { this.stoppingSessions.delete(promise); });
+    session.stoppingPromise = promise;
+    this.stoppingSessions.add(promise);
+    return promise;
   }
 
   stop(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.stops++;
-    this.state = "stopping";
-    this.lifetime?.abort();
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = null;
+    this.clearPermissionIdleTimer();
+    const oldGlobal = this.globalLifetime;
+    this.globalLifetime = new AbortController();
+    oldGlobal.abort();
+    const sessions = [...this.sessions.values()];
+    const clients: FleetHelperClient[] = [];
+    const clipboardCleanups: Promise<ClipboardRestoration | undefined>[] = [];
+    if (this.permissionHelper) {
+      clients.push(this.permissionHelper);
+      this.permissionHelper = null;
+    }
+    for (const session of sessions) {
+      session.stopping = true;
+      session.lifetime.abort();
+      this.clearSessionIdleTimer(session);
+      session.unsubscribeClient?.();
+      session.unsubscribeClient = null;
+      if (session.client) { clients.push(session.client); session.client = null; }
+      if (session.clipboardCleanup) clipboardCleanups.push(session.clipboardCleanup);
+      this.resetSessionReferences(session);
+    }
+    this.sessions.clear();
+    this.appLeases.clear();
+    this.views.clear();
     this.publishCapture();
-    this.apps.clear();
-    this.resetReferences();
-    const client = this.client;
-    const clipboardCleanup = this.clipboardCleanup;
-    this.client = null;
+    const pendingStops = [...this.stoppingSessions];
     this.stopping = Promise.resolve().then(async () => {
       try {
-        const [helperStopped, restored] = await Promise.all([client?.stop() ?? true, clipboardCleanup]);
-        const clean = helperStopped && restored !== "failed";
-        this.cleanupStatus = !client && !clipboardCleanup ? "not_needed" : clean ? "notified" : "failed";
+        const [helperResults, clipboardResults] = await Promise.all([
+          Promise.all(clients.map((client) => client.stop())),
+          Promise.all(clipboardCleanups),
+          ...pendingStops,
+        ]);
+        const clean = helperResults.every(Boolean) && clipboardResults.every((value) => value !== "failed");
+        this.cleanupStatus = clients.length === 0 && clipboardCleanups.length === 0 ? "not_needed" : clean ? "notified" : "failed";
         this.cleanupFailure = clean ? null : "timeout";
         if (!clean) this.reportFailure("computer_use_stop_failed", new Error("timeout"));
       } catch (error) {
@@ -202,13 +717,11 @@ export class ComputerUseService {
         this.cleanupFailure = "timeout";
         this.reportFailure("computer_use_stop_failed", error);
       } finally {
-        this.owner = null;
-        this.lifetime = null;
-        this.state = "idle";
+        this.concurrencySupport = null;
         this.stopping = null;
       }
     });
-    this.deps.onActiveOwnerChange?.(null);
+    this.notifyOperatorsChanged();
     return this.stopping;
   }
 
@@ -239,7 +752,7 @@ export class ComputerUseService {
   }
 
   private async run(tool: DeviceTool, input: unknown, owner?: string, signal?: AbortSignal, caller?: Caller): Promise<DeviceOutput> {
-    const reject = (code: string, hint?: string) => ({ result: gateResult(code, hint), code });
+    const reject = (code: string, hint?: string, extra?: Record<string, unknown>) => ({ result: gateResult(code, hint, extra), code });
     if (!this.deps.platform.supported()) return reject("computer_use_platform_unsupported");
     if (!this.deps.enabled()) return reject("computer_use_disabled");
     if (!owner || signal?.aborted) return reject("computer_use_session_unavailable");
@@ -256,104 +769,242 @@ export class ComputerUseService {
       return { result: renderError(error, action, undefined, this.os), code: `not_sent:${error.code}` };
     }
     if (tool === "computer_session") {
-      if ((args as { op: string }).op === "status") return withOk(renderSessionStatus(true, this.client?.live ? this.client.hello : null, this.activeTool ?? "idle"));
-      if (this.owner && this.owner !== owner) return reject("computer_use_foreign_session");
-      await this.stop();
-      return withOk(renderSessionEnd(true));
+      const own = this.sessions.get(owner);
+      if ((args as { op: string }).op === "status") {
+        const client = own?.client?.live
+          ? own.client
+          : this.concurrencySupport === false
+            ? this.firstLiveClient()
+            : this.permissionHelper?.live
+              ? this.permissionHelper
+              : null;
+        return withOk(renderSessionStatus(true, client?.live ? client.hello : null, own?.activeTool ?? "idle"));
+      }
+      if (!own) {
+        if (this.concurrencySupport === false && this.activeSessions().length > 0) return reject("computer_use_foreign_session");
+        return withOk(renderSessionEnd(this.activeSessions().length === 0));
+      }
+      await this.stopSession(own);
+      return withOk(renderSessionEnd(this.activeSessions().length === 0));
     }
-    if (this.busy || this.stopping || (this.owner && this.owner !== owner)) return reject("computer_use_busy", "Another session owns Computer Use. Stop it in Settings before switching.");
-    this.busy = true;
-    this.activeTool = tool;
-    this.startedAt = Date.now();
-    this.stage = "installation";
+    if (this.stopping) return reject("computer_use_busy", "Computer Use is stopping. Retry shortly.");
+    const existing = this.sessions.get(owner);
+    if (existing?.busy || existing?.stopping) {
+      return reject("computer_use_busy", "A Computer Use call for your session is already running. Wait for it to finish.");
+    }
+    if (!existing) {
+      if (this.concurrencySupport === false && this.hasOtherEstablishedSession(owner)) {
+        return reject("computer_use_busy", "Another session owns Computer Use. Update Fleet Desktop for concurrent use of different apps, or stop it in Settings before switching.");
+      }
+      if (this.nonStoppingSessionCount() >= MAX_CONCURRENT_OPERATORS) {
+        return reject("computer_use_busy", "Maximum concurrent Computer Use sessions reached. Stop or finish an active session before starting another.");
+      }
+    }
+    const created = !existing;
+    const session: CallerSession = existing ?? {
+      id: randomUUID(),
+      owner,
+      lifetime: new AbortController(),
+      windows: new Map(),
+      liveWindows: new Map(),
+      leasedAppKeys: new Set(),
+      actors: new Set(),
+      client: null,
+      unsubscribeClient: null,
+      established: false,
+      busy: false,
+      starting: false,
+      stopping: false,
+      stoppingPromise: null,
+      activeTool: null,
+      startedAt: null,
+      stage: null,
+      idleTimer: null,
+      clipboardCleanup: null,
+      captureTarget: null,
+      captureUnavailable: null,
+    };
+    const actor = caller?.actor ?? owner;
+    session.actors.add(actor);
+    session.busy = true;
+    session.activeTool = tool;
+    session.startedAt = Date.now();
+    session.stage = "installation";
     this.cleanupStatus = "not_requested";
     this.cleanupFailure = null;
-    this.lifetime ??= new AbortController();
-    const lifetime = this.lifetime;
-    const onAbort = () => this.stopDetached();
+    this.clearSessionIdleTimer(session);
+    if (created) this.sessions.set(owner, session);
+    const callSignal = AbortSignal.any([
+      this.globalLifetime.signal,
+      session.lifetime.signal,
+      ...(signal ? [signal] : []),
+    ]);
+    const onAbort = () => {
+      if (!session.stopping) {
+        void this.stopSession(session).catch((error) => this.reportFailure("computer_use_stop_failed", error));
+      }
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    if (!this.owner) {
-      this.owner = owner;
-      this.deps.onActiveOwnerChange?.(owner);
-    }
     let output: DeviceOutput | undefined;
     let clipboard: ClipboardRestoration | undefined;
     let sent = false;
     let permissionRequest: PermissionRequestOutcome | undefined;
     try {
-      this.assertActive(lifetime);
-      const client = await this.startHelper(lifetime);
-      this.assertActive(lifetime);
+      this.assertActive(session, callSignal);
+      const client = await this.startHelper(session, callSignal);
+      this.assertActive(session, callSignal);
       permissionRequest = await this.requestMissingPermissions(client);
-      this.assertActive(lifetime);
-      this.state = "running";
-      this.stage = "helper_request";
-      const actor = caller?.actor ?? owner;
+      this.assertActive(session, callSignal);
+      session.stage = "helper_request";
       switch (tool) {
-        case "computer_apps": output = withOk(await this.list(client, (args as { query?: string }).query, lifetime)); break;
-        case "computer_open": output = await this.open(args as OpenArgs, lifetime); break;
-        case "computer_state": output = withOk(await this.observe(client, args as StateArgs, actor, lifetime, caller)); break;
+        case "computer_apps": output = withOk(await this.list(session, client, (args as { query?: string }).query, callSignal)); break;
+        case "computer_open": output = await this.open(session, args as OpenArgs, actor, callSignal); break;
+        case "computer_state": output = withOk(await this.observe(session, client, args as StateArgs, actor, callSignal, caller)); break;
         case "computer_action": {
           const action = args as ActionArgs;
-          const work = this.act(client, action, actor, lifetime, (value) => { clipboard = value; }, () => { sent = true; });
-          if (action.action === "paste") this.clipboardCleanup = work.then(() => clipboard, () => clipboard);
+          const work = this.act(session, client, action, actor, callSignal, (value) => { clipboard = value; }, () => { sent = true; });
+          if (action.action === "paste") session.clipboardCleanup = work.then(() => clipboard, () => clipboard);
           try { output = await work; }
-          finally { this.clipboardCleanup = null; }
+          finally { session.clipboardCleanup = null; }
           break;
         }
-        case "computer_verify": output = await this.verify(client, args as VerifyArgs, lifetime); break;
+        case "computer_verify": output = await this.verify(session, client, args as VerifyArgs, callSignal); break;
       }
-      this.assertActive(lifetime);
+      this.assertActive(session, callSignal);
       return output!;
     } catch (cause) {
-      if (lifetime.signal.aborted || signal?.aborted) return output = reject("computer_use_stopped");
+      if (cause instanceof AppBusyError) {
+        return output = reject(
+          "computer_use_app_busy",
+          cause.hint,
+          cause.appLabel ? { app: cause.appLabel } : undefined,
+        );
+      }
+      if (cause instanceof ConcurrencyUnsupportedError) {
+        return output = reject(
+          "computer_use_busy",
+          "Another session owns Computer Use. Update Fleet Desktop for concurrent use of different apps, or stop it in Settings before switching.",
+        );
+      }
+      if (callSignal.aborted || session.lifetime.signal.aborted || signal?.aborted) {
+        return output = reject("computer_use_stopped");
+      }
       let error = cause instanceof FleetHelperError ? cause : new FleetHelperError("internal", sent);
       if (error.code === "permission_required" && permissionRequest) error = new FleetHelperError(error.code, error.uncertain, { ...error.details, request: permissionRequest });
       if (tool === "computer_state" || tool === "computer_action" || tool === "computer_verify") {
-        if (error.code === "window_unavailable") this.publishCapture();
-        else if (error.code === "permission_required" && Array.isArray(error.details?.missing) && error.details.missing.includes("accessibility")) this.publishCapture(undefined, "accessibility_permission_required");
+        if (error.code === "window_unavailable") this.publishCapture(session);
+        else if (error.code === "permission_required" && Array.isArray(error.details?.missing) && error.details.missing.includes("accessibility")) this.publishCapture(session, undefined, "accessibility_permission_required");
       }
       const code = error.uncertain ? "dispatch_unknown" : tool === "computer_action" ? `not_sent:${error.code}` : error.code;
       return output = { result: renderError(error, tool === "computer_action" ? args as ActionArgs : undefined, clipboard, this.os), code };
     } finally {
       signal?.removeEventListener("abort", onAbort);
-      this.lastCall = { tool, outcome: output?.result.isError ? "error" : "returned", elapsedMs: Math.max(0, Date.now() - this.startedAt!), error: output?.result.isError ? output.code : null };
-      this.busy = false;
-      this.activeTool = null;
-      this.startedAt = null;
-      this.stage = null;
-      if (!lifetime.signal.aborted) {
-        this.state = this.client?.live ? "ready" : "idle";
-        this.idleTimer = setTimeout(() => this.stopDetached(), IDLE_TIMEOUT_MS);
-        this.idleTimer.unref();
+      const startedAt = session.startedAt ?? Date.now();
+      this.lastCall = { tool, outcome: output?.result.isError ? "error" : "returned", elapsedMs: Math.max(0, Date.now() - startedAt), error: output?.result.isError ? output.code : null };
+      session.busy = false;
+      session.starting = false;
+      session.activeTool = null;
+      session.startedAt = null;
+      session.stage = null;
+      if (!session.stopping && !callSignal.aborted) {
+        if (session.client?.live) {
+          session.idleTimer = setTimeout(() => {
+            void this.stopSession(session).catch((error) => this.reportFailure("computer_use_stop_failed", error));
+          }, IDLE_TIMEOUT_MS);
+          session.idleTimer.unref();
+        } else if (!session.established) {
+          // 헬퍼 시작 전에 실패했으면(예: helper_missing, 구 헬퍼 단일 소유 거절) 빈 세션을 즉시 비운다.
+          if (this.sessions.get(session.owner) === session) this.sessions.delete(session.owner);
+          this.releaseSessionAppLeases(session);
+        } else {
+          // 호출 도중 헬퍼가 비정상 종료했으면 점유를 즉시 회수한다.
+          void this.stopSession(session).catch((error) => this.reportFailure("computer_use_stop_failed", error));
+        }
       }
     }
   }
 
-  private assertActive(lifetime: AbortController) {
-    if (lifetime.signal.aborted || !this.deps.enabled()) throw new FleetHelperError("computer_use_stopped");
+  private assertActive(session: CallerSession, callSignal: AbortSignal): void {
+    if (callSignal.aborted || session.stopping || session.lifetime.signal.aborted || !this.deps.enabled()) {
+      throw new FleetHelperError("computer_use_stopped");
+    }
   }
 
-  private async startHelper(lifetime: AbortController) {
-    if (this.client?.live && !(await this.permissionsGrantedSince(this.client))) return this.client;
-    const old = this.client;
+  private assertOwnsApp(session: CallerSession, appKey: string, appLabel: string): void {
+    const lease = this.appLeases.get(appKey);
+    if (!lease || lease.owner !== session.owner) throw new AppBusyError(appLabel);
+  }
+
+  private async startHelper(session: CallerSession, callSignal: AbortSignal): Promise<FleetHelperClient> {
+    if (session.client?.live && !(await this.permissionsGrantedSince(session.client))) return session.client;
+    const old = session.client;
     if (old) {
+      session.unsubscribeClient?.();
+      session.unsubscribeClient = null;
+      session.client = null;
       await old.stop();
-      this.assertActive(lifetime);
-      this.resetReferences();
+      this.assertActive(session, callSignal);
+      this.resetSessionReferences(session);
     }
-    this.state = "starting";
-    if (await this.inspectInstallation() !== "available") throw new FleetHelperError("helper_missing");
-    this.assertActive(lifetime);
-    this.stage = "hello";
-    const client = this.client = this.deps.platform.createClient();
-    try {
-      const hello = await client.start();
-      if (this.client === client) this.selfCheckFailed = this.failedSelfCheck(client, hello);
-    }
-    catch (error) { await client.stop(); if (this.client === client) this.client = null; throw error; }
-    return client;
+    return this.shared.withResources(["foreground"], callSignal, async () => {
+      this.assertActive(session, callSignal);
+      if (this.concurrencySupport === false && this.hasOtherEstablishedSession(session.owner)) {
+        throw new ConcurrencyUnsupportedError();
+      }
+      // 설정 화면에서 화면 기록을 미뤄 둔 유휴 헬퍼가 있으면 첫 호출자가 이어 쓴다.
+      if (this.permissionHelper?.live) {
+        const adopted = this.permissionHelper;
+        this.permissionHelper = null;
+        this.clearPermissionIdleTimer();
+        if (!(await this.permissionsGrantedSince(adopted))) {
+          this.assertActive(session, callSignal);
+          const hello = adopted.hello;
+          const supports = hello?.appConcurrency === true;
+          this.concurrencySupport = supports;
+          if (!supports && this.hasOtherEstablishedSession(session.owner)) {
+            await adopted.stop();
+            throw new ConcurrencyUnsupportedError();
+          }
+          session.client = adopted;
+          const newlyEstablished = !session.established;
+          session.established = true;
+          this.attachClientListeners(session, adopted);
+          this.selfCheckFailed = this.failedSelfCheck(adopted, hello);
+          if (newlyEstablished) this.notifyOperatorsChanged();
+          return adopted;
+        }
+        await adopted.stop();
+        this.assertActive(session, callSignal);
+      }
+      session.starting = true;
+      if (await this.inspectInstallation() !== "available") throw new FleetHelperError("helper_missing");
+      this.assertActive(session, callSignal);
+      session.stage = "hello";
+      const client = this.deps.platform.createClient();
+      session.client = client;
+      try {
+        const hello = await client.start();
+        const supports = hello.appConcurrency === true;
+        if (this.concurrencySupport === null) this.concurrencySupport = supports;
+        else if (!supports) this.concurrencySupport = false;
+        if (session.client === client) this.selfCheckFailed = this.failedSelfCheck(client, hello);
+        this.assertActive(session, callSignal);
+        if (!supports && this.hasOtherEstablishedSession(session.owner)) {
+          throw new ConcurrencyUnsupportedError();
+        }
+        const newlyEstablished = !session.established;
+        session.established = true;
+        this.attachClientListeners(session, client);
+        if (newlyEstablished) this.notifyOperatorsChanged();
+        return client;
+      } catch (error) {
+        await client.stop();
+        if (session.client === client) session.client = null;
+        throw error;
+      } finally {
+        session.starting = false;
+      }
+    });
   }
 
   /**
@@ -399,8 +1050,8 @@ export class ComputerUseService {
 
   /**
    * 설정 화면의 "권한 요청". 간격 안에 이미 물었으면 macOS가 창을 다시 띄우지 않을 수 있으므로(한 번 거절된 요청은 다시 묻지 않는다)
-   * 그때는 해당 시스템 설정 화면을 연다. 헬퍼가 떠 있지 않으면 새로 띄워 요청한다. 화면 기록을 미뤘으면 그 헬퍼를 에이전트 헬퍼로
-   * 넘겨 감시가 살아 있게 하고, 아니면 바로 내린다.
+   * 그때는 해당 시스템 설정 화면을 연다. 헬퍼가 떠 있지 않으면 새로 띄워 요청한다. 화면 기록을 미뤘으면 그 헬퍼를 유휴 대기
+   * 헬퍼로 넘겨 감시가 살아 있게 하고, 아니면 바로 내린다.
    */
   async requestPermissions(): Promise<{ requested: ComputerUsePermission[] } | { opened: boolean } | null> {
     const { supported, helperAvailable, missingPermissions } = await this.readStatus();
@@ -408,7 +1059,7 @@ export class ComputerUseService {
     const now = Date.now();
     const due = this.duePermissions(missingPermissions, now);
     if (!due.length) return { opened: await this.deps.platform.openPrivacySettings(missingPermissions) };
-    const live = this.client?.live ? this.client : null;
+    const live = this.firstLiveClient();
     const client = live ?? this.deps.platform.createClient();
     const stops = this.stops;
     let requested: ComputerUsePermission[];
@@ -425,18 +1076,16 @@ export class ComputerUseService {
   }
 
   /**
-   * 화면 기록을 미룬 요청 헬퍼를 에이전트 헬퍼 자리에 둔다. 그 헬퍼의 감시가 손쉬운 사용이 켜지는 즉시 화면 기록을 묻는다(에이전트 첫
-   * 사용과 같다). 소유자 없이 유휴 타이머만 걸므로, 에이전트가 쓰지 않으면 감시 기한(5분)과 같은 때 `stop()`으로 내려간다. 그사이
-   * 에이전트가 시작하면 이 헬퍼를 이어 쓰고, 다시 누르면 새 헬퍼를 띄우지 않고 이 헬퍼로 묻는다. 에이전트 호출이 진행 중이거나
-   * 자리에 다른 헬퍼(내려가는 중 포함)가 있거나 정지 중이면 넘기지 않는다. 요청 도중 멈췄으면 호출자가 넘기지 않는다. 넘기지 않으면
-   * 호출자가 내리고, 예전처럼 다음 누름이 다시 묻는다.
+   * 화면 기록을 미룬 요청 헬퍼를 유휴 헬퍼 자리에 둔다. 그 헬퍼의 감시가 손쉬운 사용이 켜지는 즉시 화면 기록을 묻는다.
+   * 소유자 없이 유휴 타이머만 걸므로, 에이전트가 쓰지 않으면 감시 기한(5분)과 같은 때 `stop()`으로 내려간다. 그사이
+   * 에이전트가 시작하면 이 헬퍼를 이어 쓰고, 다시 누르면 새 헬퍼를 띄우지 않고 이 헬퍼로 묻는다.
    */
   private keepPermissionHelper(client: FleetHelperClient): boolean {
-    if (this.client || this.busy || this.stopping || !client.live) return false;
-    this.client = client;
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => this.stopDetached(), IDLE_TIMEOUT_MS);
-    this.idleTimer.unref();
+    if (this.permissionHelper || this.sessions.size > 0 || this.stopping || !client.live) return false;
+    this.permissionHelper = client;
+    this.clearPermissionIdleTimer();
+    this.permissionIdleTimer = setTimeout(() => this.stopDetached(), IDLE_TIMEOUT_MS);
+    this.permissionIdleTimer.unref();
     return true;
   }
 
@@ -447,39 +1096,33 @@ export class ComputerUseService {
     return now !== null && COMPUTER_USE_PERMISSIONS.some((permission) => !started[permission] && now[permission]);
   }
 
-  private resetReferences() {
-    this.windows.clear();
-    this.liveWindows.clear();
-    this.views.clear();
-  }
-
-  private registerWindow(w: HelperWindow): KnownWindow {
+  private registerWindow(session: CallerSession, w: HelperWindow): KnownWindow {
     const identity = identityOf(w);
-    let known = this.liveWindows.get(identity);
+    let known = session.liveWindows.get(identity);
     if (!known) {
       known = { id: `w${++this.windowSequence}`, identity, issued: new Map(), closed: false };
-      this.liveWindows.set(identity, known);
-      this.windows.set(known.id, known);
+      session.liveWindows.set(identity, known);
+      session.windows.set(known.id, known);
     }
     return known;
   }
-  private closeWindow(known: KnownWindow) {
-    this.liveWindows.delete(known.identity);
+  private closeWindow(session: CallerSession, known: KnownWindow) {
+    session.liveWindows.delete(known.identity);
     known.closed = true;
     known.issued.clear();
-    for (const views of this.views.values()) views.delete(known.id);
+    for (const actor of session.actors) this.views.get(actor)?.delete(known.id);
   }
-  private async windowsNow(client: FleetHelperClient, lifetime: AbortController) {
+  private async windowsNow(session: CallerSession, client: FleetHelperClient, callSignal: AbortSignal) {
     const rows = (await client.request("windows", {})).windows.filter((w) => Number.isFinite(w.processStartedAt) && w.processStartedAt > 0);
-    this.assertActive(lifetime);
+    this.assertActive(session, callSignal);
     const live = new Set(rows.map(identityOf));
-    for (const known of this.liveWindows.values()) if (!live.has(known.identity)) this.closeWindow(known);
+    for (const known of session.liveWindows.values()) if (!live.has(known.identity)) this.closeWindow(session, known);
     return rows;
   }
-  private async resolveWindow(client: FleetHelperClient, id: string, lifetime: AbortController, viewOnly = false) {
-    const known = this.windows.get(id);
+  private async resolveWindow(session: CallerSession, client: FleetHelperClient, id: string, callSignal: AbortSignal, viewOnly = false) {
+    const known = session.windows.get(id);
     if (!known || known.closed) throw unavailable(known?.closed ? "closed" : undefined);
-    const windows = await this.windowsNow(client, lifetime);
+    const windows = await this.windowsNow(session, client, callSignal);
     const window = windows.find((w) => identityOf(w) === known.identity);
     if (!window) throw unavailable("closed");
     const reason = availableReason(window, viewOnly);
@@ -487,16 +1130,16 @@ export class ComputerUseService {
     return { known, window };
   }
 
-  private async list(client: FleetHelperClient, query: string | undefined, lifetime: AbortController) {
-    if (!query) return renderApps((await this.windowsNow(client, lifetime)).map((w) => windowLine(this.registerWindow(w).id, w, this.os)), undefined);
+  private async list(session: CallerSession, client: FleetHelperClient, query: string | undefined, callSignal: AbortSignal) {
+    if (!query) return renderApps((await this.windowsNow(session, client, callSignal)).map((w) => windowLine(this.registerWindow(session, w).id, w, this.os)), undefined);
     const result = await client.request("windows", { query });
-    this.assertActive(lifetime);
-    return renderApps(result.windows.filter((w) => w.processStartedAt > 0).map((w) => windowLine(this.registerWindow(w).id, w, this.os)), result.installed);
+    this.assertActive(session, callSignal);
+    return renderApps(result.windows.filter((w) => w.processStartedAt > 0).map((w) => windowLine(this.registerWindow(session, w).id, w, this.os)), result.installed);
   }
 
-  private async open(args: OpenArgs, lifetime: AbortController) {
-    const resolved = await this.deps.platform.resolveApp(args.app, lifetime.signal);
-    this.assertActive(lifetime);
+  private async open(session: CallerSession, args: OpenArgs, actor: string, callSignal: AbortSignal) {
+    const resolved = await this.deps.platform.resolveApp(args.app, callSignal);
+    this.assertActive(session, callSignal);
     if ("error" in resolved) throw new InvalidComputerUseParameters((this.os === "win32" ? {
       exact_target_required: "Use an absolute .exe or .lnk path, an exact AppUserModelID, or an exact Start menu app name.",
       unambiguous_target_required: "That name did not match exactly one Start menu app; use the absolute .exe or .lnk path.",
@@ -506,12 +1149,24 @@ export class ComputerUseService {
       unambiguous_target_required: "Bundle ID did not match exactly one installation; use the exact .app path.",
       installed_target_required: "Use an existing .app bundle path.",
     })[resolved.error]);
+    const target = appTargetForResolved(resolved, this.os);
+    const { lease, acquired } = this.acquireAppLease(session, target);
     const { app } = resolved;
-    this.views.clear();
-    this.publishCapture();
-    const opened = await this.deps.platform.openApp(app, lifetime.signal, args.activate === true);
-    const result = renderOpen(opened.requestDispatched, Boolean(opened.error), app);
-    return { result, code: result.isError ? opened.requestDispatched ? "dispatch_unknown" : "not_sent:open_failed" : "ok" };
+    this.views.delete(actor);
+    this.publishCapture(session);
+    try {
+      const opened = await this.shared.withResources(["foreground"], callSignal, async () => {
+        this.assertActive(session, callSignal);
+        this.assertOwnsApp(session, lease.appKey, lease.appLabel);
+        return this.deps.platform.openApp(app, callSignal, args.activate === true);
+      });
+      if (!opened.requestDispatched && acquired) this.releaseAppLease(session, lease.appKey);
+      const result = renderOpen(opened.requestDispatched, Boolean(opened.error), app);
+      return { result, code: result.isError ? opened.requestDispatched ? "dispatch_unknown" : "not_sent:open_failed" : "ok" };
+    } catch (error) {
+      if (acquired) this.releaseAppLease(session, lease.appKey);
+      throw error;
+    }
   }
 
   private rememberElements(known: KnownWindow, elements: HelperElement[]): void {
@@ -527,123 +1182,175 @@ export class ComputerUseService {
     return element;
   }
 
-  private async observe(client: FleetHelperClient, args: StateArgs, actor: string, lifetime: AbortController, caller?: Caller) {
-    const { known, window } = await this.resolveWindow(client, args.window, lifetime, args.image === true);
-    if (args.expand) this.issuedElement(known, args.expand);
-    const { elements, image, omitted, window: observed, viewOnly, imageNote } = await client.request("snapshot", {
-      ...address(window), find: args.find, expand: args.expand, limit: args.limit ?? 200, valueLimit: 80, image: args.image ?? false,
-    });
-    this.assertActive(lifetime);
-    if (identityOf(observed) !== known.identity) { this.closeWindow(known); throw unavailable("closed"); }
-    // 필터에 보이지 않는다고 요소가 사라진 것은 아니다. 현재 동일성은 헬퍼가 확인한다.
-    if (!args.expand) this.rememberElements(known, elements);
-    this.apps.add(window.app);
-    if (client.hello?.permissions.accessibility === false) this.publishCapture(undefined, "accessibility_permission_required");
-    else this.publishCapture(window.startedAtSource === "kernel" ? undefined : observed);
-    let view: string | undefined;
-    if (args.image && image && caller?.canDeliver?.() !== false && image.width > 0 && image.height > 0 && ["image/png", "image/jpeg"].includes(image.mime) && image.data) {
-      view = `v${++this.viewSequence}`;
-      const views = this.views.get(actor) ?? new Map();
-      views.set(args.window, { id: view, frame: { ...observed.frame }, width: image.width, height: image.height });
-      this.views.set(actor, views);
+  private async observe(session: CallerSession, client: FleetHelperClient, args: StateArgs, actor: string, callSignal: AbortSignal, caller?: Caller) {
+    const { known, window } = await this.resolveWindow(session, client, args.window, callSignal, args.image === true);
+    const { lease, acquired } = this.acquireAppLease(session, appTargetForWindow(window, this.os));
+    try {
+      if (args.expand) this.issuedElement(known, args.expand);
+      const { elements, image, omitted, window: observed, viewOnly, imageNote } = await client.request("snapshot", {
+        ...address(window), find: args.find, expand: args.expand, limit: args.limit ?? 200, valueLimit: 80, image: args.image ?? false,
+      });
+      this.assertActive(session, callSignal);
+      if (identityOf(observed) !== known.identity) { this.closeWindow(session, known); throw unavailable("closed"); }
+      // 필터에 보이지 않는다고 요소가 사라진 것은 아니다. 현재 동일성은 헬퍼가 확인한다.
+      if (!args.expand) this.rememberElements(known, elements);
+      if (client.hello?.permissions.accessibility === false) this.publishCapture(session, undefined, "accessibility_permission_required");
+      else this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : observed);
+      let view: string | undefined;
+      if (args.image && image && caller?.canDeliver?.() !== false && image.width > 0 && image.height > 0 && ["image/png", "image/jpeg"].includes(image.mime) && image.data) {
+        view = `v${++this.viewSequence}`;
+        const views = this.views.get(actor) ?? new Map();
+        views.set(args.window, { id: view, frame: { ...observed.frame }, width: image.width, height: image.height });
+        this.views.set(actor, views);
+      }
+      const result = renderState(args.window, observed, elements, omitted, args.expand, view, viewOnly === true, this.os, imageNote);
+      return view && image ? { ...result, content: [...result.content, { type: "image", data: image.data, mimeType: image.mime }] } : result;
+    } catch (error) {
+      if (acquired) this.releaseAppLease(session, lease.appKey);
+      throw error;
     }
-    const result = renderState(args.window, observed, elements, omitted, args.expand, view, viewOnly === true, this.os, imageNote);
-    return view && image ? { ...result, content: [...result.content, { type: "image", data: image.data, mimeType: image.mime }] } : result;
   }
 
-  private async act(client: FleetHelperClient, args: ActionArgs, actor: string, lifetime: AbortController, onClipboard: (value: ClipboardRestoration) => void, didSend: () => void): Promise<DeviceOutput> {
-    try { await client.ensureInputAllowed(); }
-    finally { this.selfCheckFailed = this.failedSelfCheck(client); }
+  private resourcesForAction(args: ActionArgs): readonly SharedResource[] {
+    if (args.action === "paste") return ["foreground", "clipboard"];
+    // Windows는 동적 B-route(ForegroundGuard)·키상태(AttachThreadInput)가 액션 실행 중에 갈릴 수 있어 액션을 보수적으로 직렬화한다.
+    // 순수 읽기(windows/snapshot/verify)는 락 없이 병렬 실행된다.
+    if (this.os === "win32") return ["foreground"];
+    if (args.foreground === true || args.action === "type" || args.action === "key" || args.action === "drag") return ["foreground"];
+    return [];
+  }
+
+  private async ensureInputAllowed(client: FleetHelperClient, callSignal: AbortSignal): Promise<void> {
+    const check = client.hello?.selfCheck;
+    const needsRecheck = Boolean(client.hello && check && !check.ok && check.retryable === true);
+    try {
+      if (needsRecheck) {
+        await this.shared.withResources(["foreground"], callSignal, () => client.ensureInputAllowed());
+      } else {
+        await client.ensureInputAllowed();
+      }
+    } finally {
+      this.selfCheckFailed = this.failedSelfCheck(client);
+    }
+  }
+
+  private async act(session: CallerSession, client: FleetHelperClient, args: ActionArgs, actor: string, callSignal: AbortSignal, onClipboard: (value: ClipboardRestoration) => void, didSend: () => void): Promise<DeviceOutput> {
+    await this.ensureInputAllowed(client, callSignal);
     // foreground 대체 경로는 macOS 헬퍼만 가진다. Windows는 메시지 경로와 UIA+전경 복원(결정 b753a115)으로 대신한다.
     if (args.foreground && this.os === "win32") throw new InvalidComputerUseParameters("foreground is not supported on Windows; controls without a background path already borrow focus briefly and restore it.");
-    this.assertActive(lifetime);
-    const { window, known } = await this.resolveWindow(client, args.window, lifetime);
-    const element = args.target ? this.issuedElement(known, args.target) : undefined;
-    const end = dragPoint(args.to);
-    const point = args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
-    const view = point || end ? this.views.get(actor)?.get(args.window) : undefined;
-    if (point || end) {
-      if (!view || args.view !== view.id || !sameFrame(view.frame, window.frame)) {
-        if (view && !sameFrame(view.frame, window.frame)) this.views.get(actor)?.delete(args.window);
-        throw new FleetHelperError("coordinates_need_image");
-      }
-      if ((point && !pointInView(point, view)) || (end && !pointInView(end, view))) throw new InvalidComputerUseParameters("Coordinates must be inside the image.");
-    }
-    if (args.to && !end) this.issuedElement(known, args.to);
-    if (args.action === "drag" && ["chromium", "electron", "catalyst"].includes(window.engine)) throw new FleetHelperError("drag_unsupported", false, { settableSlider: element?.role === "AXSlider" && element.settable === true });
-    const name = args.action === "ax_action" ? element?.actions?.find((raw) => offeredAction(raw) === args.name) : undefined;
-    if (args.action === "ax_action" && !name) throw new FleetHelperError("invalid_name");
-    this.assertActive(lifetime);
-    this.publishCapture(window.startedAtSource === "kernel" ? undefined : window);
-    const target = { ...address(window), ref: args.target };
+    this.assertActive(session, callSignal);
+    const { window, known } = await this.resolveWindow(session, client, args.window, callSignal);
+    const { lease, acquired } = this.acquireAppLease(session, appTargetForWindow(window, this.os));
     let clipboard: ClipboardRestoration | undefined;
-    let lease: ClipboardLease | undefined;
-    let params: object;
-    if (args.action === "paste") {
-      // paste는 cmd+v 키라 화면에 없는 창에는 닿지 않는다. 포커스와 클립보드를 건드리기 전에 거절한다.
-      if (window.hidden || window.minimized) throw new FleetHelperError("needs_visible_window", false, { reason: window.hidden ? "hidden" : "minimized" });
-      const focus = await client.request("focus", target);
-      if (!focus.editable) throw new FleetHelperError("no_editable_focus");
-      this.assertActive(lifetime);
-      try {
-        const text = args.text!;
-        const html = args.format === "md" ? await marked.parse(text, { async: false }) : args.format === "html" ? text : undefined;
-        lease = await this.deps.platform.preparePaste({ text, ...(html === undefined ? {} : { html }) }, lifetime.signal);
-      }
-      catch { throw new FleetHelperError("clipboard_prepare_failed"); }
-      // 일반 텍스트 붙여넣기만 헬퍼가 같은 문자열이 늘었는지로 검증한다. md·html은 필드 값이 원문과 달라 관측 결과를 그대로 쓴다.
-      const plain = args.format === undefined || args.format === "text";
-      params = { ...target, ref: args.target ?? focus.focusedRef, action: "key", key: "cmd+v", requireEditableFocus: true, ...(plain ? { text: args.text } : {}) };
-    } else {
-      params = { ...target, action: args.action, expectedFrame: view?.frame, name, ...point, text: args.text, key: args.key, direction: args.direction, pages: args.pages, foreground: args.foreground, menu: args.menu, to: end ?? (args.to ? { ref: args.to } : undefined) };
-    }
-    let reply;
     try {
-      this.assertActive(lifetime);
-      reply = await client.request("act", params);
-      if (!reply.sent || !reply.via || !["ax", "event", "event+focus", "foreground", "message", "message+keystate", "uia"].includes(reply.via)) throw new FleetHelperError("timeout", true);
-      didSend();
-    } finally {
-      if (lease) {
-        try { clipboard = await lease.finish(); } catch { clipboard = "failed"; }
-        onClipboard(clipboard);
+      const element = args.target ? this.issuedElement(known, args.target) : undefined;
+      const end = dragPoint(args.to);
+      const point = args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
+      const view = point || end ? this.views.get(actor)?.get(args.window) : undefined;
+      if (point || end) {
+        if (!view || args.view !== view.id || !sameFrame(view.frame, window.frame)) {
+          if (view && !sameFrame(view.frame, window.frame)) this.views.get(actor)?.delete(args.window);
+          throw new FleetHelperError("coordinates_need_image");
+        }
+        if ((point && !pointInView(point, view)) || (end && !pointInView(end, view))) throw new InvalidComputerUseParameters("Coordinates must be inside the image.");
       }
-    }
-    this.assertActive(lifetime);
-    const changes: string[] = [];
-    for (const change of reply.windowsChanged ?? []) {
-      if (change.op === "+" && change.window.processStartedAt > 0 && change.window.onCurrentSpace && change.window.title.trim()) {
-        changes.push(`+ ${windowLine(this.registerWindow(change.window).id, change.window, this.os)}`);
+      if (args.to && !end) this.issuedElement(known, args.to);
+      if (args.action === "drag" && ["chromium", "electron", "catalyst"].includes(window.engine)) throw new FleetHelperError("drag_unsupported", false, { settableSlider: element?.role === "AXSlider" && element.settable === true });
+      const name = args.action === "ax_action" ? element?.actions?.find((raw) => offeredAction(raw) === args.name) : undefined;
+      if (args.action === "ax_action" && !name) throw new FleetHelperError("invalid_name");
+      if (args.action === "paste" && (window.hidden || window.minimized)) {
+        // paste는 cmd+v 키라 화면에 없는 창에는 닿지 않는다. 포커스와 클립보드를 건드리기 전에 거절한다.
+        throw new FleetHelperError("needs_visible_window", false, { reason: window.hidden ? "hidden" : "minimized" });
       }
-      if (change.op === "-") {
-        const closed = this.liveWindows.get(identityOf(change.window));
-        if (closed) {
-          this.closeWindow(closed);
-          changes.push(`- ${windowLine(closed.id, change.window, this.os)}`);
-          if (closed === known) this.publishCapture();
+      this.assertActive(session, callSignal);
+      this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window);
+      const target = { ...address(window), ref: args.target };
+      const needed = this.resourcesForAction(args);
+      const reply = await this.shared.withResources(needed, callSignal, async () => {
+        this.assertActive(session, callSignal);
+        this.assertOwnsApp(session, lease.appKey, lease.appLabel);
+        let leaseHandle: ClipboardLease | undefined;
+        let params: object;
+        if (args.action === "paste") {
+          const focus = await client.request("focus", target);
+          if (!focus.editable) throw new FleetHelperError("no_editable_focus");
+          this.assertActive(session, callSignal);
+          try {
+            const text = args.text!;
+            const html = args.format === "md" ? await marked.parse(text, { async: false }) : args.format === "html" ? text : undefined;
+            leaseHandle = await this.deps.platform.preparePaste({ text, ...(html === undefined ? {} : { html }) }, callSignal);
+          } catch {
+            throw new FleetHelperError("clipboard_prepare_failed");
+          }
+          // 일반 텍스트 붙여넣기만 헬퍼가 같은 문자열이 늘었는지로 검증한다. md·html은 필드 값이 원문과 달라 관측 결과를 그대로 쓴다.
+          const plain = args.format === undefined || args.format === "text";
+          params = { ...target, ref: args.target ?? focus.focusedRef, action: "key", key: "cmd+v", requireEditableFocus: true, ...(plain ? { text: args.text } : {}) };
+        } else {
+          params = { ...target, action: args.action, expectedFrame: view?.frame, name, ...point, text: args.text, key: args.key, direction: args.direction, pages: args.pages, foreground: args.foreground, menu: args.menu, to: end ?? (args.to ? { ref: args.to } : undefined) };
+        }
+        try {
+          this.assertActive(session, callSignal);
+          const result = await client.request("act", params);
+          if (!result.sent || !result.via || !["ax", "event", "event+focus", "foreground", "message", "message+keystate", "uia"].includes(result.via)) throw new FleetHelperError("timeout", true);
+          didSend();
+          return result;
+        } finally {
+          if (leaseHandle) {
+            try { clipboard = await leaseHandle.finish(); } catch { clipboard = "failed"; }
+            onClipboard(clipboard);
+          }
+        }
+      });
+      this.assertActive(session, callSignal);
+      const changes: string[] = [];
+      for (const change of reply.windowsChanged ?? []) {
+        if (change.op === "+" && change.window.processStartedAt > 0 && change.window.onCurrentSpace && change.window.title.trim()) {
+          changes.push(`+ ${windowLine(this.registerWindow(session, change.window).id, change.window, this.os)}`);
+        }
+        if (change.op === "-") {
+          const closed = session.liveWindows.get(identityOf(change.window));
+          if (closed) {
+            this.closeWindow(session, closed);
+            changes.push(`- ${windowLine(closed.id, change.window, this.os)}`);
+            if (closed === known) this.publishCapture(session);
+          }
         }
       }
+      // 헬퍼가 보조 창 변경만 보고 관측을 끝냈다면, 변화 없음으로 단정할 수 없다.
+      const onlyWindowNoise = reply.observation === "changes" && reply.windowsChanged?.length && !changes.length && !reply.changes.length && !reply.changesMore;
+      const { result, code, exposed } = renderAction(args, onlyWindowNoise ? { ...reply, observation: "unobservable" } : reply, changes, clipboard, this.os);
+      this.rememberElements(known, exposed);
+      return { result, code };
+    } catch (error) {
+      if (acquired && !callSignal.aborted && error instanceof FleetHelperError && !error.uncertain) {
+        this.releaseAppLease(session, lease.appKey);
+      }
+      throw error;
     }
-    // 헬퍼가 보조 창 변경만 보고 관측을 끝냈다면, 변화 없음으로 단정할 수 없다.
-    const onlyWindowNoise = reply.observation === "changes" && reply.windowsChanged?.length && !changes.length && !reply.changes.length && !reply.changesMore;
-    const { result, code, exposed } = renderAction(args, onlyWindowNoise ? { ...reply, observation: "unobservable" } : reply, changes, clipboard, this.os);
-    this.rememberElements(known, exposed);
-    return { result, code };
   }
 
-  private async verify(client: FleetHelperClient, args: VerifyArgs, lifetime: AbortController): Promise<DeviceOutput> {
+  private async verify(session: CallerSession, client: FleetHelperClient, args: VerifyArgs, callSignal: AbortSignal): Promise<DeviceOutput> {
     const unknown = (reason: string, index = 0) => ({ result: renderVerify({ status: "unknown", reason, index, waitedMs: 0 }, args.expect), code: "unknown" });
     try {
-      const { window, known } = await this.resolveWindow(client, args.window, lifetime);
-      const stale = args.expect.findIndex((condition) => condition.target && !known.issued.has(condition.target));
-      if (stale >= 0) return unknown("stale_element", stale);
-      this.publishCapture(window.startedAtSource === "kernel" ? undefined : window);
-      const expect = args.expect.map(({ target, role, ...rest }) => ({ ...rest, ref: target, role: role ? nativeRole(role) : undefined }));
-      const reply = await client.request("verify", { ...address(window), expect, timeoutMs: args.timeoutMs ?? 0 });
-      this.assertActive(lifetime);
-      return { result: renderVerify(reply, args.expect), code: reply.status };
+      const { window, known } = await this.resolveWindow(session, client, args.window, callSignal);
+      const { lease, acquired } = this.acquireAppLease(session, appTargetForWindow(window, this.os));
+      try {
+        const stale = args.expect.findIndex((condition) => condition.target && !known.issued.has(condition.target));
+        if (stale >= 0) {
+          if (acquired) this.releaseAppLease(session, lease.appKey);
+          return unknown("stale_element", stale);
+        }
+        this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window);
+        const expect = args.expect.map(({ target, role, ...rest }) => ({ ...rest, ref: target, role: role ? nativeRole(role) : undefined }));
+        const reply = await client.request("verify", { ...address(window), expect, timeoutMs: args.timeoutMs ?? 0 });
+        this.assertActive(session, callSignal);
+        return { result: renderVerify(reply, args.expect), code: reply.status };
+      } catch (error) {
+        if (acquired) this.releaseAppLease(session, lease.appKey);
+        throw error;
+      }
     } catch (error) {
-      if (error instanceof FleetHelperError && error.code === "window_unavailable") { this.publishCapture(); return unknown("window_unavailable"); }
+      if (error instanceof FleetHelperError && error.code === "window_unavailable") { this.publishCapture(session); return unknown("window_unavailable"); }
       throw error;
     }
   }

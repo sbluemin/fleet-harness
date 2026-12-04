@@ -78,6 +78,7 @@ import { createBrowserMcpHost, SESSION_BROWSER_OWNER_PREFIX } from "../../../fea
 import { createBrowserRouter } from "../../../features/browser/host/routes.js";
 import { createBrowserScreenshotStore } from "../../../features/browser/host/screenshot-store.js";
 import { BrowserService, GLOBAL_BROWSER_OWNER_ID, type BrowserAvailability } from "../../../features/browser/host/service.js";
+import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { ComputerUseService } from "../../../features/computer-use/host/computer-use.js";
 import { createComputerUseMcpHost } from "../../../features/computer-use/host/mcp.js";
 import { createFeedbackStore } from "../../../features/feedback/store.js";
@@ -455,6 +456,7 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: "/api/v1/computer-use", summary: "Read local Computer Use status.", category: "Settings", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/permission-request", summary: "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently.", category: "Settings", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/stop", summary: "Stop Computer Use and revoke session access.", category: "Settings", gate: "origin-strict", transport: "http" },
+  { method: "POST", path: COMPUTER_USE_STOP_OPERATOR_PATH, summary: "Stop one current Computer Use operator.", category: "Settings", gate: "origin-strict", transport: "http" },
   { method: "GET", path: "/api/v1/desktop/computer-capture", summary: "Read the window Computer Use is capturing.", category: "Desktop", gate: "loopback", transport: "http" },
   { method: "POST", path: DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, summary: "Capture a still of the current offscreen Computer Use window for the local Desktop.", category: "Desktop", gate: "loopback", transport: "http" },
   { method: "POST", path: DESKTOP_REMOTE_PREVIEW_FRAME_PATH, summary: "Replace the single in-memory still of the Computer Use window while a full remote device is watching. Only the local Desktop window may upload.", category: "Desktop", gate: "loopback", transport: "http" },
@@ -1625,7 +1627,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       writeObjectiveSse(subscriber, ":connected\n\n");
       // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청은 이벤트로 다시 오지 않는다 — 지금 스냅샷을 실어 보낸다.
       // 재연결도 이 자리를 지나므로 끊긴 사이의 변경은 여기서 한 번에 맞춰진다.
-      writeObjectiveSse(subscriber, encodeSseData(OBJECTIVE_USE_STATE_EVENT, objectiveRecordUseSnapshot()));
+      writeObjectiveSse(subscriber, encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot() : objectiveRecordUseSnapshot()));
       writeObjectiveSse(subscriber, encodeSseData(APPROVAL_CHANNEL, approvals.snapshot()));
       // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 화면의 한 번뿐인 물음과 게시가 어느 순서로
       // 오든 창은 돌아갈 곳을 안다. 빈 답은 보내지 않는다: "아직 모른다"를 "집이 없다"로 굳히지 않기 위해서다.
@@ -1724,7 +1726,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   });
   routeRegistry.register("/api/v1/objective-use", async ({ req, res }) => {
     if (req.method !== "GET") { writeJson(res, 405, { error: "method_not_allowed" }); return true; }
-    writeJson(res, 200, objectiveRecordUseSnapshot());
+    writeJson(res, 200, isLoopbackListener(req) ? localObjectiveUseSnapshot() : objectiveRecordUseSnapshot());
     return true;
   });
   /**
@@ -1773,7 +1775,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     isWriteAdmitted, isExactConsoleOrigin, writeJson, readJsonBody, readUrl, withSecurityHeaders,
   }));
-  routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, writeJson }));
+  routeRegistry.register("/api/v1/computer-use", createComputerUseRouter({ computerUse, isLoopbackListener, isExactConsoleOrigin, readJsonBody, writeJson }));
   routeRegistry.register("/api/v1/desktop/computer-use", createComputerUseDesktopRouter({ relay: computerUseRelay, isLoopbackListener, managerGate, readJsonBody, writeJson, writeNoContent, withSecurityHeaders, encodeSseData }));
   routeRegistry.register("/api/v1/desktop", async (context) => {
     if (await desktopBrowserRouter(context)) return true;
@@ -2466,8 +2468,19 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    */
   const OBJECTIVE_USE_STATE_EVENT = "objective-use:state";
   let objectiveRecordUseBroadcastQueued = false;
-  let lastObjectiveUseSnapshot: string | null = null;
+  const lastObjectiveUseSnapshot = new Map<AccessAudience, string>();
 
+  // 상세 목록에는 현재 점유를 끝낼 수 있는 핸들과 앱 표시명이 있다. 원격에는 기존 요약만 보낸다.
+  function localComputerOperators(): ComputerUseOperator[] {
+    if (!computerUse.status().enabled) return [];
+    return computerUse.activeOperators().flatMap(({ id, owner, apps }) => {
+      const objectiveId = computerUseMcp.objectiveIdForOwner(owner);
+      const commodoreId = objectiveId ? null : computerUseMcp.commodoreIdForOwner(owner);
+      const actor = computerUseMcp.actorForOwner(owner) ?? objectiveId ?? commodoreId;
+      if (!actor || (!objectiveId && !commodoreId)) return [];
+      return [{ id, objectiveId, commodoreId, actor, apps }];
+    });
+  }
   function objectiveRecordUseSnapshot() {
     const using = listObjectiveUse();
     const live = new Set(objectiveRecords.list().flatMap((objectiveRecord) => [objectiveRecord.id, ...(objectiveRecord.sessions ?? []).map((child) => child.id)]));
@@ -2482,6 +2495,16 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     };
   }
 
+  function localObjectiveUseSnapshot(summary = objectiveRecordUseSnapshot()) {
+    const computerOperators = localComputerOperators();
+    const ids = (values: (string | null)[]) => [...new Set(values.filter((v): v is string => v !== null))];
+    return { ...summary, computerOperators,
+      computer: ids(computerOperators.map((op) => op.objectiveId)),
+      computerActor: computerOperators.length === 1 ? computerOperators[0]!.actor : null,
+      computerCommodores: ids(computerOperators.map((op) => op.commodoreId)),
+    };
+  }
+
   /** 한 틱에 몰린 원천 변화(턴 종료 → settle·revoke·objectiveRecord:changed 등)를 스냅샷 한 번으로 합친다. */
   function scheduleObjectiveUseBroadcast(): void {
     if (objectiveRecordUseBroadcastQueued) return;
@@ -2493,15 +2516,16 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function broadcastObjectiveUse(): void {
-    if (objectiveRecordSseSubscribers.size === 0) { lastObjectiveUseSnapshot = null; return; }
-    const snapshot = objectiveRecordUseSnapshot();
-    const encoded = JSON.stringify(snapshot);
-    // 바뀌지 않은 사실은 내보내지 않는다 — broadcastObjectiveChanged 처럼 광범위하게 걸린 원천에서도
-    // 실제로 objective-use 스냅샷이 달라진 경우에만 프레임이 나간다.
-    if (encoded === lastObjectiveUseSnapshot) return;
-    lastObjectiveUseSnapshot = encoded;
-    const data = encodeSseData(OBJECTIVE_USE_STATE_EVENT, snapshot);
-    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+    if (objectiveRecordSseSubscribers.size === 0) { lastObjectiveUseSnapshot.clear(); return; }
+    const summary = objectiveRecordUseSnapshot();
+    for (const audience of ["local", "remote"] as const) {
+      const subscribers = [...objectiveRecordSseSubscribers].filter((s) => s.audience === audience);
+      if (!subscribers.length) { lastObjectiveUseSnapshot.delete(audience); continue; }
+      const data = encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot(summary) : summary);
+      if (data === lastObjectiveUseSnapshot.get(audience)) continue;
+      lastObjectiveUseSnapshot.set(audience, data);
+      for (const subscriber of subscribers) writeObjectiveSse(subscriber, data);
+    }
   }
 
   function writeObjectiveSse(subscriber: ObjectiveSseSubscriber, data: string): void {

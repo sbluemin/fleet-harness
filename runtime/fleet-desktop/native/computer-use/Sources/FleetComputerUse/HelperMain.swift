@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import Dispatch
 
 private struct Request {
   let id: Int
@@ -9,6 +10,8 @@ private struct Request {
 
 private final class Wire: @unchecked Sendable {
   private let outputLock = NSLock()
+  private let streamLock = NSLock()
+  private var continuation: AsyncStream<Request>.Continuation?
 
   func emit(_ row: Object) {
     guard var data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
@@ -33,8 +36,22 @@ private final class Wire: @unchecked Sendable {
     emit(["id": id as Any? ?? NSNull(), "ok": false, "error": detail])
   }
 
-  func requests(onEOF: @escaping @Sendable () -> Void) -> AsyncStream<Request> {
+  func closeStream() {
+    streamLock.lock()
+    let active = continuation
+    continuation = nil
+    streamLock.unlock()
+    active?.finish()
+  }
+
+  func requests(
+    onShutdown: @escaping @Sendable () -> Void,
+    onEOF: @escaping @Sendable () -> Void
+  ) -> AsyncStream<Request> {
     AsyncStream(bufferingPolicy: .bufferingOldest(128)) { stream in
+      self.streamLock.lock()
+      self.continuation = stream
+      self.streamLock.unlock()
       DispatchQueue.global(qos: .userInitiated).async {
         let limit = 1_048_576
         var line = Data()
@@ -49,7 +66,7 @@ private final class Wire: @unchecked Sendable {
               if oversize {
                 self.fail(id: nil, HelperError("invalid_params", "JSON line too long"))
               } else if !line.isEmpty {
-                self.accept(line, stream: stream)
+                self.accept(line, stream: stream, onShutdown: onShutdown)
               }
               line.removeAll(keepingCapacity: true)
               oversize = false
@@ -57,14 +74,14 @@ private final class Wire: @unchecked Sendable {
             else { oversize = true }
           }
         }
-        if !oversize && !line.isEmpty { self.accept(line, stream: stream) }
-        stream.finish()
+        if !oversize && !line.isEmpty { self.accept(line, stream: stream, onShutdown: onShutdown) }
+        self.closeStream()
         onEOF()
       }
     }
   }
 
-  private func accept(_ line: Data, stream: AsyncStream<Request>.Continuation) {
+  private func accept(_ line: Data, stream: AsyncStream<Request>.Continuation, onShutdown: @Sendable () -> Void) {
     guard let row = (try? JSONSerialization.jsonObject(with: line)) as? Object else {
       fail(id: nil, HelperError("invalid_params", "expected JSON request object")); return
     }
@@ -72,6 +89,7 @@ private final class Wire: @unchecked Sendable {
     guard let id, id >= 0, let method = row["method"] as? String, let params = row["params"] as? Object else {
       fail(id: id == -1 ? nil : id, HelperError("invalid_params", "id, method and params required")); return
     }
+    if method == "shutdown" { onShutdown() }
     if case .dropped = stream.yield(Request(id: id, method: method, params: params)) {
       fail(id: id, HelperError("internal", "request_queue_full"))
     }
@@ -98,12 +116,22 @@ private final class InputLifetime: @unchecked Sendable {
   private var current: Task<Object, Error>?
   private var closed = false
 
+  var isClosed: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return closed
+  }
+
   func install(_ task: Task<Object, Error>) {
     lock.lock(); defer { lock.unlock() }
     if closed { task.cancel() } else { current = task }
   }
 
   func clear() { lock.lock(); current = nil; lock.unlock() }
+
+  func cancelCurrent() {
+    lock.lock(); defer { lock.unlock() }
+    current?.cancel()
+  }
 
   func close() {
     lock.lock(); defer { lock.unlock() }
@@ -123,23 +151,54 @@ private final class RequestDeadline: @unchecked Sendable {
   }
 }
 
+private final class ShutdownExit: @unchecked Sendable {
+  private let lock = NSLock()
+  private var armed = false
+
+  func schedule(afterMs ms: Int, code: Int32 = 0) {
+    lock.lock()
+    guard !armed else { lock.unlock(); return }
+    armed = true
+    lock.unlock()
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(ms)) { _exit(code) }
+  }
+}
+
 enum HelperMain {
+  /// 취소·종료 시 진행 중이던 전면 복원(Foreground.restore 최대 800ms)과 커서 정리를 기다리는 상한(ms).
+  private static let cleanupGraceMs = 1_200
+
   @MainActor static func run(arguments: [String]) {
     signal(SIGPIPE, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
     let wire = Wire()
-    let service = HelperService()
     let lifetime = InputLifetime()
-    let requests = wire.requests {
+    let exitGuard = ShutdownExit()
+    let service = HelperService()
+    let terminate: @Sendable () -> Void = {
       lifetime.close()
-      // MainActor가 네이티브 호출에 막힌 경우에도 부모 없이 입력 도우미가 남지 않는다.
-      DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(400)) { _exit(0) }
+      wire.closeStream()
+      // MainActor가 네이티브 호출에 막힌 경우에도 부모 없이 입력 도우미가 남지 않으면서,
+      // 전면 복원과 커서 숨김이 끝날 정리 유예를 보장한다.
+      exitGuard.schedule(afterMs: cleanupGraceMs, code: 0)
       Task { @MainActor in service.hideCursor(animated: false) }
     }
+    let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+    termSource.setEventHandler { terminate() }
+    termSource.resume()
+    let requests = wire.requests(
+      onShutdown: {
+        lifetime.cancelCurrent()
+      },
+      onEOF: terminate
+    )
     Task { @MainActor in
+      defer { termSource.cancel() }
       let check = await service.initialize()
       wire.emit(["event": "ready", "protocol": 1])
       wire.emit(["event": "selfCheck", "selfCheck": check])
       for await request in requests {
+        if lifetime.isClosed { break }
         let deadline = RequestDeadline()
         let record = DispatchRecord()
         let task = Task { @MainActor in
@@ -164,9 +223,20 @@ enum HelperMain {
         switch result {
         case .success(let data):
           wire.emit(["id": request.id, "ok": true, "result": data])
-          if request.method == "shutdown" { _exit(0) }
-        case .failure(let failure): wire.fail(id: request.id, failure as? HelperError ?? HelperError("internal"), isAction: request.method == "act")
+          if request.method == "shutdown" {
+            service.hideCursor(animated: false)
+            _exit(0)
+          }
+        case .failure(let failure):
+          if failure is CancellationError, let sent = record.timeoutResult {
+            wire.emit(["id": request.id, "ok": true, "result": sent])
+          } else if let helperError = failure as? HelperError {
+            wire.fail(id: request.id, helperError, isAction: request.method == "act")
+          } else {
+            wire.fail(id: request.id, HelperError("internal"), isAction: request.method == "act")
+          }
         }
+        if lifetime.isClosed { break }
       }
       service.hideCursor(animated: false)
       _exit(0)

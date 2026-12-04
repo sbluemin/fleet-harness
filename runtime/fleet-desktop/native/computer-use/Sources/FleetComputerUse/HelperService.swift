@@ -322,8 +322,8 @@ private struct Expectation {
       try validateKeys(p, allowed: [])
       let os = ProcessInfo.processInfo.operatingSystemVersion
       let version = "\(os.majorVersion).\(os.minorVersion)" + (os.patchVersion == 0 ? "" : ".\(os.patchVersion)")
-      var hello: Object = ["protocol": 1, "helperVersion": 1, "os": version, "permissions": HelperPermissions().json, "symbols": symbols.json, "selfCheck": check,
-                           "activationYields": activation.yields]
+      var hello: Object = ["protocol": 1, "helperVersion": 1, "appConcurrency": true, "os": version, "permissions": HelperPermissions().json,
+                           "symbols": symbols.json, "selfCheck": check, "activationYields": activation.yields]
       if let permissionHolder { hello["permissionHolder"] = permissionHolder }
       if permissionHolderHostsConsole { hello["permissionHolderHostsSession"] = true }
       return hello
@@ -906,6 +906,7 @@ private struct Expectation {
         await self.cursor?.move(to: win.screen(target), above: win.key.id)
       } }
       var clicked = false
+      var posted = false
       do {
         if let windowPrimer {
           try await windowPrimer.send(to: win, using: symbols, revalidate: revalidate)
@@ -913,7 +914,7 @@ private struct Expectation {
           guard try await settleReportedKeyWindow(win, root: before.root) else { throw HelperError("no_editable_focus", "key_window_unconfirmed") }
         }
         if let primer {
-          try await primer.click.send(to: win, using: symbols, revalidate: revalidate)
+          try await primer.click.send(to: win, using: symbols, revalidate: revalidate, onPosted: { clicked = true })
           clicked = true
           notes.append("key_window_click")
           record.confirmed(via: via, notes: notes)
@@ -925,12 +926,14 @@ private struct Expectation {
             throw HelperError("timeout", "selection_restore_unconfirmed")
           }
         }
-        try await sequence.send(to: win, using: symbols, revalidate: revalidate)
+        try await sequence.send(to: win, using: symbols, revalidate: revalidate, onPosted: { posted = true })
       } catch {
         dragging?.cancel()
         hideCursor(animated: false)
-        // 클릭은 이미 페이지에 갔으므로 "보내지 않음"으로 바꾸지 않는다.
+        _ = await activation.unwatch()
+        // 클릭이나 실제 이벤트가 이미 페이지에 갔으므로 "보내지 않음"으로 바꾸지 않는다.
         if clicked, (error as? HelperError)?.code != "timeout" { throw HelperError("timeout", "key_window_click_sent") }
+        if posted, (error as? HelperError)?.code != "timeout" { throw HelperError("timeout", "event_delivery_interrupted") }
         // 프라이머 전송 중의 HelperError(재검증 실패)는 실제 클릭 이벤트 전에만 난다(EventSequence.send).
         // 그 밖의 오류(취소 등)는 클릭이 반쯤 나간 뒤일 수 있으므로 전송 불명으로 올린다.
         if primer != nil, !(error is HelperError) { throw HelperError("timeout", "key_window_click_unknown") }

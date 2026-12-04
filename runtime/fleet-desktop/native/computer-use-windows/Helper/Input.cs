@@ -127,18 +127,36 @@ internal static class MessageInput
         if (kind == ClickKind.RightClick)
         {
             Post(target, WM_RBUTTONDOWN, (nint)MK_RBUTTON, l);
-            Clock.Pause(40, ct);
-            Post(target, WM_RBUTTONUP, 0, l);
+            var rightReleased = false;
+            try
+            {
+                Clock.Pause(40, ct);
+                Post(target, WM_RBUTTONUP, 0, l);
+                rightReleased = true;
+            }
+            finally { if (!rightReleased) PostMessage(target, WM_RBUTTONUP, 0, l); }
             return;
         }
         Post(target, WM_LBUTTONDOWN, (nint)MK_LBUTTON, l);
-        Clock.Pause(40, ct);
-        Post(target, WM_LBUTTONUP, 0, l);
+        var leftReleased = false;
+        try
+        {
+            Clock.Pause(40, ct);
+            Post(target, WM_LBUTTONUP, 0, l);
+            leftReleased = true;
+        }
+        finally { if (!leftReleased) PostMessage(target, WM_LBUTTONUP, 0, l); }
         if (kind != ClickKind.DoubleClick) return;
         Clock.Pause(30, ct);
         Post(target, WM_LBUTTONDBLCLK, (nint)MK_LBUTTON, l);
-        Clock.Pause(30, ct);
-        Post(target, WM_LBUTTONUP, 0, l);
+        var dblReleased = false;
+        try
+        {
+            Clock.Pause(30, ct);
+            Post(target, WM_LBUTTONUP, 0, l);
+            dblReleased = true;
+        }
+        finally { if (!dblReleased) PostMessage(target, WM_LBUTTONUP, 0, l); }
     }
 
     public static void Wheel(nint target, int sx, int sy, int notches, bool horizontal, CancellationToken ct)
@@ -159,18 +177,27 @@ internal static class MessageInput
     public static void Drag(nint target, int sx, int sy, int ex, int ey, CancellationToken ct)
     {
         var start = ClientPoint(target, sx, sy);
+        var last = start;
         Post(target, WM_MOUSEMOVE, 0, start);
         Post(target, WM_LBUTTONDOWN, (nint)MK_LBUTTON, start);
-        Clock.Pause(40, ct);
-        const int steps = 8;
-        for (var i = 1; i <= steps; i++)
+        var released = false;
+        try
         {
-            var x = sx + (ex - sx) * i / steps;
-            var y = sy + (ey - sy) * i / steps;
-            Post(target, WM_MOUSEMOVE, (nint)MK_LBUTTON, ClientPoint(target, x, y));
-            Clock.Pause(16, ct);
+            Clock.Pause(40, ct);
+            const int steps = 8;
+            for (var i = 1; i <= steps; i++)
+            {
+                var x = sx + (ex - sx) * i / steps;
+                var y = sy + (ey - sy) * i / steps;
+                last = ClientPoint(target, x, y);
+                Post(target, WM_MOUSEMOVE, (nint)MK_LBUTTON, last);
+                Clock.Pause(16, ct);
+            }
+            last = ClientPoint(target, ex, ey);
+            Post(target, WM_LBUTTONUP, 0, last);
+            released = true;
         }
-        Post(target, WM_LBUTTONUP, 0, ClientPoint(target, ex, ey));
+        finally { if (!released) PostMessage(target, WM_LBUTTONUP, 0, last); }
     }
 
     /// <summary>The window that currently has keyboard focus inside the target (its own thread's focus, not the user's).</summary>
@@ -374,11 +401,21 @@ internal sealed class EarlyRestore
 
     public void OnForegroundChanged(nint hwnd, long tick)
     {
-        if (!isTarget(hwnd) || Interlocked.Exchange(ref fired, 1) == 1) return;
+        if (hwnd == 0) return;
+        if (!isTarget(hwnd))
+        {
+            // A third window (neither target nor the original user window) became foreground: stand down so we never pull focus back.
+            if (GetAncestor(hwnd, GA_ROOT) != userRoot) Interlocked.Exchange(ref fired, 1);
+            return;
+        }
+        if (Interlocked.Exchange(ref fired, 1) == 1) return;
         TakenTick = tick;
         if (!IsWindow(userForeground)) return;
+        var current = GetForegroundWindow();
+        var currentRoot = current == 0 ? 0 : GetAncestor(current, GA_ROOT);
+        if (ForegroundGuard.DecideRestore(current, currentRoot, userRoot, isTarget(current)) != ForegroundRestoreDecision.RestoreUser) return;
         var me = GetCurrentThreadId();
-        var thread = Owner(hwnd).Thread;
+        var thread = Owner(current).Thread;
         var attached = thread != 0 && thread != me && AttachThreadInput(me, thread, true);
         try { SetForegroundWindow(userForeground); }
         finally { if (attached) AttachThreadInput(me, thread, false); }
@@ -387,11 +424,28 @@ internal sealed class EarlyRestore
     }
 }
 
+internal enum ForegroundRestoreDecision { AlreadyUser, RestoreUser, SkipThirdWindow, NoForeground }
+
 internal static class ForegroundGuard
 {
+    internal static ForegroundRestoreDecision DecideRestore(nint currentForeground, nint currentRoot, nint userRoot, bool currentOwnedByTarget)
+    {
+        if (currentForeground == 0) return ForegroundRestoreDecision.NoForeground;
+        if (currentRoot == userRoot) return ForegroundRestoreDecision.AlreadyUser;
+        if (!currentOwnedByTarget) return ForegroundRestoreDecision.SkipThirdWindow;
+        return ForegroundRestoreDecision.RestoreUser;
+    }
+
     private static bool OwnedByTarget(nint hwnd, WindowInfo win)
     {
         if (hwnd == 0) return false;
+        if (win.Class == "ApplicationFrameWindow")
+        {
+            var root = GetAncestor(hwnd, GA_ROOT);
+            if (root == win.Hwnd) return true;
+            var innerPid = Owner(hwnd).Pid;
+            return win.InnerPid != win.Key.Pid && innerPid == win.InnerPid;
+        }
         var pid = Owner(hwnd).Pid;
         return pid == win.Key.Pid || pid == win.InnerPid;
     }
@@ -442,11 +496,19 @@ internal static class ForegroundGuard
                 // Give a late re-activation one chance to show up before declaring the foreground settled.
                 var late = Stopwatch.StartNew();
                 while (late.ElapsedMilliseconds < 40 && GetAncestor(GetForegroundWindow(), GA_ROOT) == userRoot) Thread.Yield();
-                if (GetAncestor(GetForegroundWindow(), GA_ROOT) == userRoot)
+                var settled = GetForegroundWindow();
+                var settledRoot = settled == 0 ? 0 : GetAncestor(settled, GA_ROOT);
+                var decision = DecideRestore(settled, settledRoot, userRoot, OwnedByTarget(settled, win));
+                if (decision == ForegroundRestoreDecision.AlreadyUser)
                 {
                     var heldEarly = Math.Max(1, (int)Math.Ceiling(ForegroundEvents.Milliseconds(early.TakenTick, early.RestoredTick)));
                     UiaSession.Trace($"fg timing: early restore held={ForegroundEvents.Milliseconds(early.TakenTick, early.RestoredTick):F1}ms call={ForegroundEvents.Milliseconds(since, returned):F1}ms");
                     notes.Add($"foreground_borrowed:{heldEarly}ms restored");
+                    return;
+                }
+                if (decision == ForegroundRestoreDecision.SkipThirdWindow)
+                {
+                    notes.Add("foreground_restore_skipped:third_window");
                     return;
                 }
             }
@@ -456,7 +518,13 @@ internal static class ForegroundGuard
         var wait = Stopwatch.StartNew();
         while (taken == null && wait.ElapsedMilliseconds < 220)
         {
-            if (OwnedByTarget(GetForegroundWindow(), win)) { taken = Stopwatch.GetTimestamp(); break; }
+            var current = GetForegroundWindow();
+            if (OwnedByTarget(current, win)) { taken = Stopwatch.GetTimestamp(); break; }
+            if (current != 0 && GetAncestor(current, GA_ROOT) != userRoot)
+            {
+                notes.Add("foreground_restore_skipped:third_window");
+                return;
+            }
             Thread.Yield();
             taken = ForegroundEvents.FirstSince(since, h => OwnedByTarget(h, win));
         }
@@ -465,26 +533,41 @@ internal static class ForegroundGuard
             notes.Add("foreground_unchanged");
             return;
         }
-        var restored = false;
-        if (IsWindow(userForeground))
+        var active = GetForegroundWindow();
+        var activeRoot = active == 0 ? 0 : GetAncestor(active, GA_ROOT);
+        var restoreDecision = DecideRestore(active, activeRoot, userRoot, OwnedByTarget(active, win));
+        if (restoreDecision == ForegroundRestoreDecision.SkipThirdWindow)
         {
-            var now = GetForegroundWindow();
-            if (now != 0 && GetAncestor(now, GA_ROOT) == userRoot) restored = true;
-            else
+            notes.Add("foreground_restore_skipped:third_window");
+            return;
+        }
+        if (restoreDecision == ForegroundRestoreDecision.NoForeground)
+        {
+            notes.Add("foreground_restore_skipped:no_foreground");
+            return;
+        }
+        var restored = restoreDecision == ForegroundRestoreDecision.AlreadyUser;
+        if (!restored && IsWindow(userForeground))
+        {
+            var me = GetCurrentThreadId();
+            var foregroundThread = active == 0 ? 0u : Owner(active).Thread;
+            var attached = foregroundThread != 0 && foregroundThread != me && AttachThreadInput(me, foregroundThread, true);
+            try { SetForegroundWindow(userForeground); }
+            finally { if (attached) AttachThreadInput(me, foregroundThread, false); }
+            // The switch can complete a few milliseconds after the call returns; wait for it, but never ask twice.
+            var confirm = Stopwatch.StartNew();
+            while (!restored && confirm.ElapsedMilliseconds < 250)
             {
-                var me = GetCurrentThreadId();
-                var foregroundThread = now == 0 ? 0u : Owner(now).Thread;
-                var attached = foregroundThread != 0 && foregroundThread != me && AttachThreadInput(me, foregroundThread, true);
-                try { SetForegroundWindow(userForeground); }
-                finally { if (attached) AttachThreadInput(me, foregroundThread, false); }
-                // The switch can complete a few milliseconds after the call returns; wait for it, but never ask twice.
-                var confirm = Stopwatch.StartNew();
-                while (!restored && confirm.ElapsedMilliseconds < 250)
+                var after = GetForegroundWindow();
+                var afterRoot = after == 0 ? 0 : GetAncestor(after, GA_ROOT);
+                var afterDecision = DecideRestore(after, afterRoot, userRoot, OwnedByTarget(after, win));
+                if (afterDecision == ForegroundRestoreDecision.AlreadyUser) { restored = true; break; }
+                if (afterDecision == ForegroundRestoreDecision.SkipThirdWindow)
                 {
-                    var after = GetForegroundWindow();
-                    restored = after == userForeground || (after != 0 && GetAncestor(after, GA_ROOT) == userRoot);
-                    if (!restored) Thread.Yield();
+                    notes.Add("foreground_restore_skipped:third_window");
+                    return;
                 }
+                Thread.Yield();
             }
         }
         var end = Stopwatch.GetTimestamp();

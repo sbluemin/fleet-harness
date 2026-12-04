@@ -14,17 +14,23 @@ import type { ManagedConsoleControls } from "../slots/index.js";
 
 /** 콘솔 SSE 채널을 손으로 흘린다 — 서버가 어느 화면에 무엇을 보내는지는 서버 테스트가 고정한다. */
 const channels = new Map<string, Set<(payload: unknown) => void>>();
-vi.mock("../core/client/src/integration/objective-records-sse.js", () => ({
-  subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => {
-    const set = channels.get(channel) ?? new Set();
-    set.add(listener);
-    channels.set(channel, set);
-    return () => { set.delete(listener); };
-  },
-}));
+vi.mock("../core/client/src/integration/objective-records-sse.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../core/client/src/integration/objective-records-sse.js")>();
+  return {
+    ...actual,
+    subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => {
+      const set = channels.get(channel) ?? new Set();
+      set.add(listener);
+      channels.set(channel, set);
+      return () => { set.delete(listener); };
+    },
+    subscribeConsoleReconnect: () => () => undefined,
+  };
+});
 const emit = (channel: string, payload: unknown) => { for (const listener of channels.get(channel) ?? []) listener(payload); };
 
-const { ComputerScreenShare, ComputerScreenShareProvider } = await import("../features/computer-use/client/computer-screen-share.js");
+const { ComputerScreenShare, ComputerScreenShareProvider, useObjectivesToolUse, useStopComputerUseOperator } = await import("../features/computer-use/client/computer-screen-share.js");
+const { COMPUTER_USE_STOP_OPERATOR_PATH } = await import("@fleet-console/protocol/features/computer-use/shared/status");
 const { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } = await import("@fleet-console/protocol/features/computer-use/shared/remote-preview");
 
 const target = { id: "target-1", ownerKind: "commodore", objectiveId: null, commodoreId: "commodore-1", actor: "commodore-1" };
@@ -564,5 +570,249 @@ it("mounts and aborts initial remote preview state on timeout or unmount when Ab
     AbortSignal.prototype.removeEventListener = origRemove;
     if (anyDesc) Object.defineProperty(AbortSignal, "any", anyDesc);
     if (timeoutDesc) Object.defineProperty(AbortSignal, "timeout", timeoutDesc);
+  }
+});
+
+it("maps concurrent operators per row without scalar cross-attribution, stops individually via stop-operator, and only refreshes on 404", async () => {
+  let stopResponseStatus = 200;
+  let refreshedObjectiveUse: unknown = {
+    computer: ["obj-2"],
+    computerActor: "member-2",
+    computerCommodores: [],
+    computerOperators: [
+      { id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] },
+    ],
+    browser: [],
+    browserCommodores: [],
+    requests: [],
+  };
+  let deferredRefresh: ((response: Response) => void) | null = null;
+  let refreshStartedResolve: (() => void) | null = null;
+  let refreshStarted: Promise<void> | null = null;
+  let holdNextRefresh = false;
+  let objectiveUseFetches = 0;
+  fetchMock.mockImplementation(async (input: string) => {
+    const path = String(input);
+    if (path === "/api/v1/objective-use") {
+      objectiveUseFetches += 1;
+      if (holdNextRefresh) {
+        holdNextRefresh = false;
+        return new Promise<Response>((resolve) => {
+          deferredRefresh = resolve;
+          refreshStartedResolve?.();
+        });
+      }
+      return new Response(JSON.stringify(refreshedObjectiveUse), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (path === COMPUTER_USE_STOP_OPERATOR_PATH) {
+      return new Response(JSON.stringify(stopResponseStatus === 404 ? { error: "not_found" } : { ok: true }), {
+        status: stopResponseStatus,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+
+  let row1Use: ReturnType<typeof useObjectivesToolUse> = null;
+  let row2Use: ReturnType<typeof useObjectivesToolUse> = null;
+  let stopOp: ((id: string) => Promise<void>) | null = null;
+  function Probe() {
+    row1Use = useObjectivesToolUse(["obj-1", "member-1"]);
+    row2Use = useObjectivesToolUse(["obj-2", "member-2"]);
+    stopOp = useStopComputerUseOperator();
+    return createElement("div", {
+      "data-row1": row1Use?.operators?.map((op) => `${op.actor}:${op.apps.join(",")}`).join("|") ?? "",
+      "data-row2": row2Use?.operators?.map((op) => `${op.actor}:${op.apps.join(",")}`).join("|") ?? "",
+    });
+  }
+
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => {
+    root.render(createElement(ComputerScreenShareProvider, { children: createElement(Probe) }));
+  });
+  await flush(0);
+
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: ["obj-1", "obj-2"],
+      computerActor: "member-1",
+      computerCommodores: [],
+      computerOperators: [
+        { id: "op-1", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["<TextEdit>"] },
+        { id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] },
+      ],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+
+  expect(row1Use).toEqual({
+    tool: "computer",
+    actor: "member-1",
+    operators: [{ id: "op-1", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["<TextEdit>"] }],
+  });
+  expect(row2Use).toEqual({
+    tool: "computer",
+    actor: "member-2",
+    operators: [{ id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] }],
+  });
+
+  // 1. Individual stop uses dedicated stop-operator endpoint with JSON { id } and never hits legacy /stop.
+  const beforeFetches = objectiveUseFetches;
+  await act(async () => { await stopOp!("op-1"); });
+  const stopCall = fetchMock.mock.calls.find(([path]) => path === COMPUTER_USE_STOP_OPERATOR_PATH);
+  expect(stopCall).toBeDefined();
+  expect(stopCall?.[1]).toMatchObject({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "op-1" }),
+  });
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/computer-use/stop")).toBe(false);
+  expect(objectiveUseFetches).toBe(beforeFetches);
+
+  // 2. Stale 404 only re-fetches /api/v1/objective-use and never falls back to global /stop.
+  stopResponseStatus = 404;
+  await act(async () => { await stopOp!("op-stale"); });
+  expect(objectiveUseFetches).toBe(beforeFetches + 1);
+  expect(fetchMock.mock.calls.some(([path]) => path === "/api/v1/computer-use/stop")).toBe(false);
+  expect(row1Use).toBeNull();
+  expect(row2Use).toEqual({
+    tool: "computer",
+    actor: "member-2",
+    operators: [{ id: "op-2", objectiveId: "obj-2", commodoreId: null, actor: "member-2", apps: ["Calculator"] }],
+  });
+
+  // 3. A newer SSE frame arriving during a 404 refresh is not overwritten by the late GET response.
+  holdNextRefresh = true;
+  refreshStarted = new Promise<void>((resolve) => { refreshStartedResolve = resolve; });
+  const staleRefreshPromise = stopOp!("op-stale-2");
+  await act(async () => {
+    await refreshStarted;
+    emit("objective-use:state", {
+      computer: ["obj-1"],
+      computerActor: "member-1",
+      computerCommodores: [],
+      computerOperators: [
+        { id: "op-3", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["Notes"] },
+      ],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+  await act(async () => {
+    deferredRefresh!(new Response(JSON.stringify(refreshedObjectiveUse), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    await staleRefreshPromise;
+  });
+  expect(row1Use).toEqual({
+    tool: "computer",
+    actor: "member-1",
+    operators: [{ id: "op-3", objectiveId: "obj-1", commodoreId: null, actor: "member-1", apps: ["Notes"] }],
+  });
+  expect(row2Use).toBeNull();
+});
+
+it("places sidebar stop button after hover-revealed rowGlyphs and stops only the clicked operator without focusing the row", async () => {
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+  const { SideBarClusterRow } = await import("../features/workspace/client/sidebar/side-bar-cluster-row.js");
+  fetchMock.mockImplementation(async (input: string) => {
+    const path = String(input);
+    if (path === "/api/v1/objective-use") {
+      return new Response(JSON.stringify({ computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], requests: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (path === COMPUTER_USE_STOP_OPERATOR_PATH) {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  });
+
+  const onFocus = vi.fn();
+  const item = {
+    layout: {
+      cluster: {
+        id: "cluster-1",
+        root: "obj-1",
+        commodoreId: "comm-1",
+        title: "Caller A",
+        members: [],
+        row: { fold: ["obj-1"] },
+      },
+      members: [],
+    },
+    row: { fold: ["obj-1"] },
+    anchor: null,
+    fold: [],
+  } as unknown as Parameters<typeof SideBarClusterRow>[0]["item"];
+
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  mounted.push(() => { act(() => root.unmount()); node.remove(); });
+  await act(async () => {
+    root.render(createElement(
+      ComputerScreenShareProvider,
+      {
+        children: createElement(
+          "ol",
+          null,
+          createElement(SideBarClusterRow, {
+            item,
+            selected: false,
+            onFocus,
+            rowGlyphs: createElement("span", { className: "commander-row-glyphs" }, "glyphs"),
+          }),
+        ),
+      },
+    ));
+  });
+  await flush(0);
+
+  await act(async () => {
+    emit("objective-use:state", {
+      computer: ["obj-1"],
+      computerActor: "obj-1",
+      computerCommodores: [],
+      computerOperators: [{ id: "op-row-1", objectiveId: "obj-1", commodoreId: null, actor: "obj-1", apps: ["Notepad"] }],
+      browser: [],
+      browserCommodores: [],
+      requests: [],
+    });
+  });
+
+  const aside = node.querySelector(".side-bar-cluster-row-aside")!;
+  const glyphs = aside.querySelector(".commander-row-glyphs")!;
+  const stopButton = aside.querySelector<HTMLButtonElement>('button.computer-use-stop-button[data-computer-stop-id="op-row-1"]')!;
+  expect(glyphs).not.toBeNull();
+  expect(stopButton).not.toBeNull();
+  // Hover/focus-within reveals .commander-row-glyphs (display:none -> inline-flex); stopButton must come AFTER it so it stays anchored on the right edge.
+  expect(Boolean(glyphs.compareDocumentPosition(stopButton) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(stopButton.closest(".side-bar-cluster-row-main")).toBeNull();
+
+  await act(async () => {
+    stopButton.click();
+  });
+  expect(onFocus).not.toHaveBeenCalled();
+  const stopCall = fetchMock.mock.calls.find(([path]) => path === COMPUTER_USE_STOP_OPERATOR_PATH);
+  expect(stopCall?.[1]).toMatchObject({
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "op-row-1" }),
+  });
+  } finally {
+    canvas.mockRestore();
   }
 });

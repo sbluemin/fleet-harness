@@ -26,4 +26,14 @@ struct ForegroundTests {
     #expect(Foreground.asciiKeys("한") == nil)
     #expect(Foreground.asciiKeys("é") == nil)
   }
+
+  @Test func restoresPreviousOnlyWhileTargetIsFrontmostAndPreviousWindowRemainsOnscreen() {
+    #expect(Foreground.shouldRestore(switched: true, targetPid: 200, frontmostPid: 200, previousPid: 100, previousTerminated: false, previousHasOnscreenWindow: true))
+    // 제3 앱(300)이 앞으로 왔으면 직전 앱(100)으로 되돌리지 않는다.
+    #expect(!Foreground.shouldRestore(switched: true, targetPid: 200, frontmostPid: 300, previousPid: 100, previousTerminated: false, previousHasOnscreenWindow: true))
+    // 직전 앱의 창이 현재 화면에서 사라졌거나 종료됐으면 복원하지 않는다.
+    #expect(!Foreground.shouldRestore(switched: true, targetPid: 200, frontmostPid: 200, previousPid: 100, previousTerminated: false, previousHasOnscreenWindow: false))
+    #expect(!Foreground.shouldRestore(switched: true, targetPid: 200, frontmostPid: 200, previousPid: 100, previousTerminated: true, previousHasOnscreenWindow: true))
+    #expect(!Foreground.shouldRestore(switched: false, targetPid: 200, frontmostPid: 200, previousPid: 100, previousTerminated: false, previousHasOnscreenWindow: true))
+  }
 }

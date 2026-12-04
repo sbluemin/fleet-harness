@@ -108,8 +108,8 @@ function errorHint(error: FleetHelperError, os: ComputerUseOs = "darwin"): strin
 export function textResult(text: string, isError = false) {
   return { content: [{ type: "text" as const, text }], isError };
 }
-export function gateResult(error: string, hintText?: string) {
-  return textResult(JSON.stringify({ error, ...(hintText ? { hint: hintText } : {}) }), true);
+export function gateResult(error: string, hintText?: string, extra?: Record<string, unknown>) {
+  return textResult(JSON.stringify({ error, ...(extra ?? {}), ...(hintText ? { hint: hintText } : {}) }), true);
 }
 /** UI Automation이 실제로 전경을 빌린 때만(foreground_borrowed 주석) 한 번씩 알린다. via uia만으로는 추정하지 않는다. */
 function borrowedNotes(notes: unknown): string[] {

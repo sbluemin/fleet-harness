@@ -6,6 +6,7 @@ import { subscribeConsoleChannel } from "../../../core/client/src/integration/ob
 import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../../core/client/src/runtime/screen-context.js";
 import { getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
+import { COMPUTER_USE_STOP_OPERATOR_PATH, type ComputerUseOperator } from "@fleet-console/protocol/features/computer-use/shared/status";
 import {
   DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH,
   DESKTOP_REMOTE_PREVIEW_FRAME_PATH,
@@ -141,30 +142,94 @@ export interface ObjectiveUseRequest {
   readonly requestedBy: readonly string[];
   readonly expiresAt: number;
 }
+export type { ComputerUseOperator };
 type ObjectiveUseActivity = {
   computer: string[];
   /** 컴퓨터를 지금 조작하는 참가자 — 공유 컨텍스트에서는 기기의 주인(computer, 루트)과 다르다. */
   computerActor: string | null;
   /** 자기 세션으로 컴퓨터를 쓰는 사령관들 — 그 사령관의 Objective 가 쓰는 것은 `computer` 가 말한다. */
   computerCommodores: string[];
+  /** 로컬 전용 — 원격 응답에는 필드 자체가 없다. */
+  computerOperators: readonly ComputerUseOperator[];
   browser: string[];
   /** 자기 세션으로 플릿 브라우저를 쓰는 사령관들 — 그 사령관의 Objective 가 쓰는 것은 `browser` 가 말한다. */
   browserCommodores: string[];
   requests: ObjectiveUseRequest[];
 };
-const EMPTY_ACTIVITY: ObjectiveUseActivity = { computer: [], computerActor: null, computerCommodores: [], browser: [], browserCommodores: [], requests: [] };
+const EMPTY_ACTIVITY: ObjectiveUseActivity = { computer: [], computerActor: null, computerCommodores: [], computerOperators: [], browser: [], browserCommodores: [], requests: [] };
 const ObjectiveUseContext = createContext<ObjectiveUseActivity>(EMPTY_ACTIVITY);
+const StopComputerOperatorContext = createContext<(id: string) => Promise<void>>(async () => undefined);
+export function useStopComputerUseOperator(): (id: string) => Promise<void> {
+  return useContext(StopComputerOperatorContext);
+}
+/** 공용 개별 중지 인라인 버튼 — 기존 조작자 칩·행에만 얹어 쓴다. */
+export function ComputerUseStopButton({ operatorId, target, prefix, className }: {
+  readonly operatorId: string;
+  readonly target: string;
+  readonly prefix?: string;
+  readonly className?: string;
+}) {
+  const t = useT();
+  const stopOperator = useStopComputerUseOperator();
+  const [stopping, setStopping] = useState(false);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
+  const stopText = t("settings.computerUse.stopOperator");
+  const stopAria = t("settings.computerUse.stopOperatorAria", { target });
+  return (
+    <button
+      type="button"
+      className={className ? `computer-use-stop-button ${className}` : "computer-use-stop-button"}
+      data-computer-stop-id={operatorId}
+      disabled={stopping}
+      aria-label={stopAria}
+      title={stopAria}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (stopping) return;
+        setStopping(true);
+        void stopOperator(operatorId).finally(() => {
+          if (aliveRef.current) setStopping(false);
+        });
+      }}
+      onKeyDown={(event) => { if (event.code === "Space") event.stopPropagation(); }}
+    >
+      {prefix ? `${prefix} · ${stopText}` : stopText}
+    </button>
+  );
+}
+function matchObjectiveOperators(operators: readonly ComputerUseOperator[], objectiveIds: readonly string[]): readonly ComputerUseOperator[] {
+  if (operators.length === 0 || objectiveIds.length === 0) return [];
+  const ids = new Set(objectiveIds);
+  return operators.filter((operator) => (operator.objectiveId !== null && ids.has(operator.objectiveId)) || ids.has(operator.actor));
+}
+function matchCommodoreOperators(operators: readonly ComputerUseOperator[], commodoreId: string | null): readonly ComputerUseOperator[] {
+  if (commodoreId === null || operators.length === 0) return [];
+  return operators.filter((operator) => operator.commodoreId === commodoreId);
+}
+export function useObjectiveComputerOperators(objectiveIds: readonly string[]): readonly ComputerUseOperator[] {
+  const activity = useContext(ObjectiveUseContext);
+  return matchObjectiveOperators(activity.computerOperators, objectiveIds);
+}
+export function useCommodoreComputerOperators(commodoreId: string | null): readonly ComputerUseOperator[] {
+  const activity = useContext(ObjectiveUseContext);
+  return matchCommodoreOperators(activity.computerOperators, commodoreId);
+}
 export function useObjectiveUse(objectiveId: string) {
   const activity = useContext(ObjectiveUseContext);
   return {
-    computer: activity.computer.includes(objectiveId),
+    computer: activity.computer.includes(objectiveId) || activity.computerOperators.some((op) => op.objectiveId === objectiveId || op.actor === objectiveId),
     browser: activity.browser.includes(objectiveId),
   };
 }
 /** 그 사령관 자신의 세션이 지금 사람의 컴퓨터를 조작하는가 — 사이드바의 사령관 줄이 읽는다. */
 export function useCommodoreComputerUse(commodoreId: string | null): boolean {
   const activity = useContext(ObjectiveUseContext);
-  return commodoreId !== null && activity.computerCommodores.includes(commodoreId);
+  return commodoreId !== null && (activity.computerCommodores.includes(commodoreId) || activity.computerOperators.some((op) => op.commodoreId === commodoreId));
 }
 /** 그 사령관 자신의 세션이 지금 플릿 브라우저를 쓰는가 — 사이드바의 사령관 줄과 사령관 대화의 지구본이 읽는다. */
 export function useCommodoreBrowserUse(commodoreId: string | null): boolean {
@@ -176,12 +241,19 @@ export type ObjectiveUseTool = "computer" | "browser";
  * 여러 Objective(지휘관 목록 줄의 뿌리와 구성원) 가운데 지금 도구를 쓰는 하나. 한 줄에 여럿이면 컴퓨터 → 브라우저 순으로 하나만 말한다.
  * `actor` 는 쓰는 참가자 — 컴퓨터는 조작자(공유 컨텍스트면 루트와 다르다), 나머지는 걸린 id 다.
  */
-export function useObjectivesToolUse(objectiveIds: readonly string[]): { readonly tool: ObjectiveUseTool; readonly actor: string | null } | null {
+export function useObjectivesToolUse(objectiveIds: readonly string[]): { readonly tool: ObjectiveUseTool; readonly actor: string | null; readonly operators?: readonly ComputerUseOperator[] } | null {
   const activity = useContext(ObjectiveUseContext);
+  const matchedOperators = matchObjectiveOperators(activity.computerOperators, objectiveIds);
+  if (matchedOperators.length > 0) {
+    return { tool: "computer", actor: matchedOperators[0]!.actor, operators: matchedOperators };
+  }
   const first = (ids: readonly string[]) => objectiveIds.find((id) => ids.includes(id)) ?? null;
-  if (activity.computer.length > 0) {
-    const actor = activity.computerActor !== null && objectiveIds.includes(activity.computerActor) ? activity.computerActor : first(activity.computer);
-    if (actor !== null) return { tool: "computer", actor };
+  const computerOwner = first(activity.computer);
+  if (computerOwner !== null) {
+    const actor = activity.computer.length === 1 && activity.computerActor !== null && objectiveIds.includes(activity.computerActor)
+      ? activity.computerActor
+      : computerOwner;
+    return { tool: "computer", actor };
   }
   const browser = first(activity.browser);
   return browser !== null ? { tool: "browser", actor: browser } : null;
@@ -195,7 +267,10 @@ export function useObjectiveUseRequests(objectiveId: string, childSessionIds: re
 /** 이 Objective(공유 컨텍스트면 루트)의 컴퓨터를 지금 조작하는 참가자. 쓰지 않으면 null. */
 export function useComputerActor(objectiveId: string): string | null {
   const activity = useContext(ObjectiveUseContext);
-  return activity.computer.includes(objectiveId) ? activity.computerActor ?? objectiveId : null;
+  const matched = activity.computerOperators.find((op) => op.objectiveId === objectiveId || op.actor === objectiveId);
+  if (matched) return matched.actor;
+  if (!activity.computer.includes(objectiveId)) return null;
+  return activity.computer.length === 1 ? activity.computerActor ?? objectiveId : objectiveId;
 }
 /** 이 Console 이 답을 기다리는 허용 요청 전부 — Map 우하단 더미가 Objective 을 가리지 않고 모은다. */
 export function useAllObjectiveUseRequests(): readonly ObjectiveUseRequest[] {
@@ -214,13 +289,27 @@ function readRequests(value: unknown): ObjectiveUseRequest[] {
   });
 }
 
+function readOperators(value: unknown): ComputerUseOperator[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): ComputerUseOperator[] => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as Record<string, unknown>;
+    if (typeof record.id !== "string" || record.id.length === 0 || typeof record.actor !== "string" || record.actor.length === 0) return [];
+    const objectiveId = typeof record.objectiveId === "string" && record.objectiveId.length > 0 ? record.objectiveId : null;
+    const commodoreId = typeof record.commodoreId === "string" && record.commodoreId.length > 0 ? record.commodoreId : null;
+    const apps = Array.isArray(record.apps) ? record.apps.filter((app): app is string => typeof app === "string" && app.length > 0) : [];
+    return [{ id: record.id, objectiveId, commodoreId, actor: record.actor, apps }];
+  });
+}
+
 /** objective-use 스냅샷(SSE 프레임과 /api/v1/objective-use 응답이 같은 모양)을 읽는다. */
 function readActivity(value: unknown): ObjectiveUseActivity {
   if (!value || typeof value !== "object") return EMPTY_ACTIVITY;
   const record = value as Record<string, unknown>;
   const ids = (v: unknown) => Array.isArray(v) ? v.filter((id): id is string => typeof id === "string") : [];
   const requests = readRequests(record.requests);
-  return { computer: ids(record.computer), computerActor: typeof record.computerActor === "string" ? record.computerActor : null, computerCommodores: ids(record.computerCommodores), browser: ids(record.browser), browserCommodores: ids(record.browserCommodores), requests };
+  const computerOperators = readOperators(record.computerOperators);
+  return { computer: ids(record.computer), computerActor: typeof record.computerActor === "string" ? record.computerActor : null, computerCommodores: ids(record.computerCommodores), computerOperators, browser: ids(record.browser), browserCommodores: ids(record.browserCommodores), requests };
 }
 
 /**
@@ -328,13 +417,17 @@ export function ComputerScreenShareProvider({
   const [remoteCapture, setRemoteCapture] = useState<Capture | null>(null);
   const [remoteViewers, setRemoteViewers] = useState(0);
   const [activity, setActivity] = useState<ObjectiveUseActivity>(EMPTY_ACTIVITY);
+  const refreshActivityRef = useRef<() => Promise<void>>(async () => undefined);
   useEffect(() => {
     setActivity(EMPTY_ACTIVITY);
     setObjectiveUseRequestIds([]);
-    if (!serverCanFetch) return undefined;
+    if (!serverCanFetch) {
+      refreshActivityRef.current = async () => undefined;
+      return undefined;
+    }
     let disposed = false;
-    // 스트림이 먼저 말을 걸었는가. mount 1회 조회가 늦게 돌아와 낡은 값을 되돌리지 않게 한다.
-    let streamed = false;
+    // SSE 프레임이 도착할 때마다 세대를 올린다. mount 1회 조회·404 재조회가 그 사이 도착한 최신 SSE 상태를 덮지 않게 한다.
+    let streamGeneration = 0;
     const apply = (value: unknown) => {
       if (disposed) return;
       const next = readActivity(value);
@@ -342,24 +435,44 @@ export function ComputerScreenShareProvider({
       setObjectiveUseRequestIds(next.requests.map((request) => request.objectiveId));
     };
     const unsubscribe = subscribeConsoleChannel("objective-use:state", (payload) => {
-      streamed = true;
+      streamGeneration += 1;
       apply(payload);
     });
     // 최초 mount·서버 전환 직후는 connectObjectiveRecordsSse 가 연 스트림의 핸드셰이크 스냅샷보다 늦게 붙을 수 있다 — 1회 조회로 그 틈을 메운다.
     // 이후 변화는 스트림이, 재연결은 서버가 다시 보내는 핸드셰이크 스냅샷이 채운다.
     const originServer = activeServer;
     const initial = new AbortController();
-    const initialRequest = createRequestSignal(3000, initial.signal);
-    void requestServer("/api/v1/objective-use", { signal: initialRequest.signal }, originServer)
-      .then(async (response) => {
+    const fetchActivity = async () => {
+      const generationBefore = streamGeneration;
+      const req = createRequestSignal(3000, initial.signal);
+      try {
+        const response = await requestServer("/api/v1/objective-use", { signal: req.signal }, originServer);
         if (!response.ok) throw new Error("objectiveRecord_use_unavailable");
         const body = await response.json();
-        if (!streamed) apply(body);
-      })
-      .catch(() => undefined)
-      .finally(initialRequest.dispose);
-    return () => { disposed = true; initial.abort(); unsubscribe(); setActivity(EMPTY_ACTIVITY); setObjectiveUseRequestIds([]); };
+        if (streamGeneration === generationBefore) apply(body);
+      } catch { /* 재조회 실패는 다음 스트림 프레임에 맡긴다. */ }
+      finally { req.dispose(); }
+    };
+    refreshActivityRef.current = fetchActivity;
+    void fetchActivity();
+    return () => { disposed = true; refreshActivityRef.current = async () => undefined; initial.abort(); unsubscribe(); setActivity(EMPTY_ACTIVITY); setObjectiveUseRequestIds([]); };
   }, [activeServer, resolvedConnectionId, serverCanFetch]);
+  const stopComputerOperator = useCallback(async (id: string) => {
+    if (!id || !serverCanFetch) return;
+    const originServer = activeServer;
+    const req = createRequestSignal(5000);
+    try {
+      const response = await requestServer(COMPUTER_USE_STOP_OPERATOR_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+        signal: req.signal,
+      }, originServer);
+      // stale(404)이면 전체 중지로 폴백하지 않고 현재 점유 상태만 재조회한다.
+      if (response.status === 404) await refreshActivityRef.current();
+    } catch { /* 네트워크 오류 시 화면을 깨지 않는다. */ }
+    finally { req.dispose(); }
+  }, [activeServer, serverCanFetch]);
   useEffect(() => {
     if (!serverCanFetch || !localCaptureEnabled || resolvedManaged === null || resolvedConnectionId === null) return;
     const originServer = activeServer;
@@ -660,7 +773,7 @@ export function ComputerScreenShareProvider({
   const visibleCapture = stillId !== null && capture
     ? { ...capture, localStillUrl: visibleStill && localStill?.id === stillId ? localStill.url : null }
     : capture ?? remoteCapture;
-  return <ObjectiveUseContext.Provider value={activity}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCapture}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></ObjectiveUseContext.Provider>;
+  return <ObjectiveUseContext.Provider value={activity}><StopComputerOperatorContext.Provider value={stopComputerOperator}><RemoteViewersContext.Provider value={remoteViewers}><PermissionRequesterContext.Provider value={requestPermission}><VisibleStillCardContext.Provider value={reportStillCardVisibility}><CaptureContext.Provider value={visibleCapture}>{children}</CaptureContext.Provider></VisibleStillCardContext.Provider></PermissionRequesterContext.Provider></RemoteViewersContext.Provider></StopComputerOperatorContext.Provider></ObjectiveUseContext.Provider>;
 }
 
 /** 이 Objective(공유 컨텍스트면 루트)의 화면을 지금 공유하는 중인가 — 영상 수명은 Desktop 셸만 가진다. */
@@ -690,6 +803,13 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
   const video = useRef<HTMLVideoElement | null>(null);
   const own = capture && targetOwnedBy(capture.target, { ...(objectiveId !== undefined ? { objectiveId } : {}), ...(commodoreId !== undefined ? { commodoreId } : {}) }) ? capture : null;
   const actorId = useComputerActor(objectiveId ?? "") ?? own?.target.actor ?? null;
+  const objectiveOperators = useObjectiveComputerOperators(objectiveId !== undefined ? [objectiveId] : []);
+  const commodoreOperators = useCommodoreComputerOperators(commodoreId ?? null);
+  const operators = commodoreId !== undefined ? commodoreOperators : objectiveOperators;
+  // 단일 창 미리보기 칩에는 이 창의 조작자가 명확할 때만 표시한다(다른 조작자 혼입 금지).
+  const targetActor = own?.target.actor ?? null;
+  const targetMatched = targetActor ? operators.filter((op) => op.actor === targetActor) : [];
+  const visibleOperators = targetMatched.length > 0 ? targetMatched : operators.length === 1 ? operators : [];
   const card = useRef<HTMLElement | null>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState({ width: 256, height: 144 });
@@ -796,8 +916,9 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
   }, [own?.stream]);
   if (!own) return null;
   // 칩은 영상 위에는 겹쳐도 되지만 문구(실패·권한 안내) 위에는 겹치면 안 된다 — 영상이 없을 때는 CSS 가 칩을 본문 위 한 줄로 내린다.
-  const chip = actor && actorId ? actor(actorId) : null;
-  return <aside ref={card} className={`computer-screen-share${className ? ` ${className}` : ""}${chip ? " has-actor" : ""}${media ? " is-streaming" : ""}${remote ? " is-remote" : ""}${dragging ? " is-dragging" : ""}${maximized && media ? " is-maximized" : ""}`} aria-label={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
+  const chip = visibleOperators.length === 0 && actor && actorId ? actor(actorId) : null;
+  const hasActorChips = visibleOperators.length > 0 || Boolean(chip);
+  return <aside ref={card} className={`computer-screen-share${className ? ` ${className}` : ""}${hasActorChips ? " has-actor" : ""}${media ? " is-streaming" : ""}${remote ? " is-remote" : ""}${dragging ? " is-dragging" : ""}${maximized && media ? " is-maximized" : ""}`} aria-label={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
     // 최대화는 폰 배치의 떠 있는 상단 막대 아래에서 멈춘다(데스크톱은 막대 몫이 없어 틀 전체).
     style={maximized && media ? { inset: "var(--m-chrome-top, 0px) 0 0 0", width: "100%", height: "calc(100% - var(--m-chrome-top, 0px))", maxWidth: "100%", maxHeight: "calc(100% - var(--m-chrome-top, 0px))" } : { width: media ? size.width : 256, height: media ? size.height : undefined, ...(position ? { left: position.x, top: position.y, right: "auto", bottom: "auto" } : {}) }}
     onPointerDown={(event) => {
@@ -846,7 +967,22 @@ export function ComputerScreenShare({ objectiveId, commodoreId, actor, className
     }}
     onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
     onClick={(event) => event.stopPropagation()}>
-    {chip ? <span className="computer-screen-share-actor">{chip}</span> : null}
+    {visibleOperators.length > 0 ? (
+      <span className="computer-screen-share-actor">
+        {visibleOperators.map((operator) => {
+          const appsText = operator.apps.join(", ");
+          const targetLabel = appsText || t("settings.computerUse.title");
+          const actorNode = actor ? actor(operator.actor) : null;
+          return (
+            <span key={operator.id} className="computer-screen-share-actor-row" data-computer-operator-id={operator.id}>
+              {actorNode ?? <span className="computer-screen-share-apps">{targetLabel}</span>}
+              {actorNode && appsText ? <span className="computer-screen-share-apps">{appsText}</span> : null}
+              <ComputerUseStopButton operatorId={operator.id} target={targetLabel} className="computer-screen-share-stop" />
+            </span>
+          );
+        })}
+      </span>
+    ) : chip ? <span className="computer-screen-share-actor">{chip}</span> : null}
     {(own.stream || own.localStillUrl) && remoteViewers > 0 ? <span className="computer-screen-share-remote" data-remote-viewers={remoteViewers}>{t("settings.computerUse.shareRemote")}</span> : null}
     {remoteLive || stillId !== null ? (minimizedStill
       // 최소화된 창은 정지 화면을 만들 수 없다(Windows DWM). 빈 자리 대신 사유와 되돌리는 방법을 말한다.

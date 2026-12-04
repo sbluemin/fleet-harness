@@ -74,6 +74,8 @@ struct WindowInfo {
   /// 창의 스페이스가 활성 스페이스 중 하나인가. 화면에 없는 최소화·숨김 창도 참이다. onCurrentSpace(화면에 있는 창만 참)와 달리
   /// 목록 표시에는 쓰지 않고, 앞으로 올리지 않고 다룰 창을 가르는 데만 쓴다.
   var inActiveSpace = true
+  /// `resolveApp`과 동일한 규칙으로 정규화한 앱 식별 키.
+  var appKey = ""
 
   /// 사람 화면에 보이는 창. 화면 좌표가 그대로 맞고 새 창 감지(전후 비교)의 기준이 된다.
   var visible: Bool { onscreen && onCurrentSpace && !hidden && !minimized && frame.width > 0 && frame.height > 0 }
@@ -87,9 +89,10 @@ struct WindowInfo {
      "title": title, "frame": frameJSON(frame)]
   }
   func json() -> Object {
-    snapshotJSON().merging(["app": app, "bundleId": bundleId, "bundlePath": bundlePath, "front": front,
-                            "hidden": hidden, "minimized": minimized, "onCurrentSpace": onCurrentSpace, "engine": engine.rawValue,
-                            "startedAtSource": startedAtSource]) { old, _ in old }
+    let resolvedKey = appKey.isEmpty ? AppIdentity.key(bundlePath: bundlePath, pid: key.pid, started: key.launched) : appKey
+    return snapshotJSON().merging(["app": app, "bundleId": bundleId, "bundlePath": bundlePath, "appKey": resolvedKey,
+                                   "front": front, "hidden": hidden, "minimized": minimized, "onCurrentSpace": onCurrentSpace,
+                                   "engine": engine.rawValue, "startedAtSource": startedAtSource]) { old, _ in old }
   }
 }
 
@@ -100,6 +103,7 @@ struct WindowInfo {
     let started: Date?
     let source: String
     let engine: Engine
+    let appKey: String
   }
   private var processes: [pid_t: ProcessInfo] = [:]
   private var knownWindows: [CGWindowID: WindowInfo] = [:]
@@ -113,8 +117,10 @@ struct WindowInfo {
     if let cached = processes[pid], stamp != nil, stamp == cached.kernelDate { return cached }
     guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
     let launch = app.launchDate
-    let record = ProcessInfo(app: app, kernelDate: stamp, started: launch ?? stamp,
-                             source: launch == nil ? "kernel" : "launchDate", engine: detectEngine(app))
+    let started = launch ?? stamp
+    let record = ProcessInfo(app: app, kernelDate: stamp, started: started,
+                             source: launch == nil ? "kernel" : "launchDate", engine: detectEngine(app),
+                             appKey: AppIdentity.key(bundlePath: app.bundleURL?.path, pid: pid, started: started))
     processes[pid] = record
     return record
   }
@@ -169,7 +175,7 @@ struct WindowInfo {
                       title: info[kCGWindowName as String] as? String ?? "", frame: frame, front: front == pid,
                       hidden: app.isHidden, minimized: false, onCurrentSpace: inSpace,
                       engine: engine == .appkit && webWindows.contains(key) ? .webkit : engine, startedAtSource: process.source,
-                      onscreen: onscreen, inActiveSpace: spaces ?? onscreen)
+                      onscreen: onscreen, inActiveSpace: spaces ?? onscreen, appKey: process.appKey)
     knownWindows[id] = window
     return window
   }

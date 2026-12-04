@@ -8,7 +8,7 @@ import type { ConsoleMcpTool } from "../../execution/shared/tools.js";
 import { z } from "zod";
 import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ComputerUseService } from "./computer-use.js";
-import type { ComputerUseHostState } from "../runtime/platform.js";
+import type { ComputerUseHostState, ComputerUseResult } from "../runtime/platform.js";
 import { gateResult, renderSessionEnd, textResult } from "./computer-use-render.js";
 import { computerUseFeedbackTool } from "./computer-use-tools.js";
 import type { createFeedbackStore, FeedbackFields } from "../../feedback/store.js";
@@ -258,6 +258,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
   // 진행 중인 도구 호출을 호출자 Objective별로 기억한다 — 허용을 거둘 때 아직 기기를 잡기 전
   // (대상 풀이 중)인 호출까지 끊어야 한다. 소유자 라벨은 잡은 뒤에만 서므로 그것만으로는 모자란다.
   const inFlight = new Map<string, Set<AbortController>>();
+  const participantInFlight = new Map<string, Set<AbortController>>();
   const objectiveRecordOwners = new Map<string, string>();
   // 사령관 세션의 기기 소유자 → 사령관. Objective 소유자(objectiveRecordOwners)와 겹치지 않는다.
   const commodoreOwners = new Map<string, string>();
@@ -343,7 +344,35 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       };
       const groupHook = { leave: leaveGroup, revoke: releaseGroup };
       groupHooks.add(groupHook);
-      const cancelled = () => ({ content: [{ type: "text", text: JSON.stringify({ error: "computer_use_call_cancelled", hint: "Your turn ended or was stopped, so this call was cancelled for you. The shared Computer Use session stays with the other participants. An action already sent to the app may still complete; read the window again before acting." }) }], isError: true });
+      const cancelled = (): ComputerUseResult => ({ content: [{ type: "text", text: JSON.stringify({ error: "computer_use_call_cancelled", hint: "Your turn ended or was stopped, so this call was cancelled for you. The shared Computer Use session stays with the other participants. An action already sent to the app may still complete; read the window again before acting." }) }], isError: true });
+      type SharedStep =
+        | { readonly kind: "result"; readonly value: ComputerUseResult }
+        | { readonly kind: "branch"; readonly next: Promise<ComputerUseResult> };
+      const runConcurrentParticipant = async (spec: ReturnType<ComputerUseService["specs"]>[number], args: unknown, context: Parameters<ReturnType<ComputerUseService["specs"]>[number]["execute"]>[1], scope: ComputerUseScope) => {
+        const participantLabel = owner(`p:${scope.contextId}:${scope.participantId}`);
+        const actor = owner(scope.participantId);
+        owners.add(participantLabel);
+        actors.add(actor);
+        objectiveRecordOwners.set(participantLabel, scope.contextId);
+        ownerActors.set(participantLabel, scope.participantId);
+        const call = new AbortController();
+        const groupCalls = inFlight.get(scope.contextId) ?? new Set<AbortController>();
+        groupCalls.add(call);
+        inFlight.set(scope.contextId, groupCalls);
+        const participantKey = `${scope.contextId}:${scope.participantId}`;
+        const ownCalls = participantInFlight.get(participantKey) ?? new Set<AbortController>();
+        ownCalls.add(call);
+        participantInFlight.set(participantKey, ownCalls);
+        const signals = [call.signal, controller.signal, ...(context.signal ? [context.signal] : [])];
+        try {
+          return await deps.service.execute(spec.id, args, participantLabel, AbortSignal.any(signals), { actor });
+        } finally {
+          groupCalls.delete(call);
+          if (groupCalls.size === 0) inFlight.delete(scope.contextId);
+          ownCalls.delete(call);
+          if (ownCalls.size === 0) participantInFlight.delete(participantKey);
+        }
+      };
       const runShared = async (spec: ReturnType<ComputerUseService["specs"]>[number], args: unknown, context: Parameters<ReturnType<ComputerUseService["specs"]>[number]["execute"]>[1], scope: ComputerUseScope) => {
         let group = groups.get(scope.contextId);
         if (!group) {
@@ -358,9 +387,10 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         if (spec.id === "computer_session" && sessionEndSchema.safeParse(args).success) {
           // 부른 참가자의 참여만 끝낸다 — 기기는 마지막 참가자가 빠질 때 놓는다.
           leaveGroup(scope.contextId, scope.participantId);
-          const deviceReleased = !groups.has(scope.contextId);
-          if (deviceReleased) await deps.service.waitForRelease();
+          const groupReleased = !groups.has(scope.contextId);
+          if (groupReleased) await deps.service.waitForRelease();
           deps.service.rememberSessionEnd(actor);
+          const deviceReleased = groupReleased && deps.service.activeOperators().length === 0;
           return renderSessionEnd(deviceReleased);
         }
         shared.participants.add(scope.participantId);
@@ -368,19 +398,31 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         const call = new AbortController();
         shared.calls.set(call, scope.participantId);
         const mine = AbortSignal.any([call.signal, controller.signal, ...(context.signal ? [context.signal] : [])]);
-        const run = shared.tail.then(() => {
-          if (mine.aborted || shared.lifetime.signal.aborted) return cancelled();
+        const run: Promise<SharedStep> = shared.tail.then(async (): Promise<SharedStep> => {
+          if (mine.aborted || shared.lifetime.signal.aborted) return { kind: "result", value: cancelled() };
+          if (deps.service.supportsConcurrency() === true && ownerActors.get(shared.label) && ownerActors.get(shared.label) !== scope.participantId) {
+            shared.calls.delete(call);
+            if (![...shared.calls.values()].includes(scope.participantId)) shared.participants.delete(scope.participantId);
+            const next = runConcurrentParticipant(spec, args, context, scope);
+            // 마지막 대기 호출까지 모두 분기해 그룹이 비면 남겨진 공유 소유자·헬퍼를 즉시 회수한다.
+            if (groups.get(scope.contextId) === shared && shared.participants.size === 0 && shared.calls.size === 0) {
+              releaseGroup(scope.contextId);
+            }
+            return { kind: "branch", next };
+          }
           if (ownerActors.get(shared.label) !== scope.participantId) { ownerActors.set(shared.label, scope.participantId); deps.onActorChange?.(); }
-          return deps.service.execute(spec.id, args, shared.label, AbortSignal.any([shared.lifetime.signal, controller.signal]), { actor, canDeliver: () => !mine.aborted });
+          const value = await deps.service.execute(spec.id, args, shared.label, AbortSignal.any([shared.lifetime.signal, controller.signal]), { actor, canDeliver: () => !mine.aborted });
+          return { kind: "result", value };
         });
         shared.tail = run.then(() => undefined, () => undefined);
         try {
-          return await new Promise<Awaited<typeof run>>((resolve, reject) => {
-            const onAbort = () => resolve(cancelled());
+          const settled = await new Promise<SharedStep>((resolve, reject) => {
+            const onAbort = () => resolve({ kind: "result", value: cancelled() });
             if (mine.aborted) { onAbort(); return; }
             mine.addEventListener("abort", onAbort, { once: true });
-            run.then((value) => { mine.removeEventListener("abort", onAbort); resolve(mine.aborted ? cancelled() : value); }, (error) => { mine.removeEventListener("abort", onAbort); reject(error); });
+            run.then((value) => { mine.removeEventListener("abort", onAbort); resolve(mine.aborted ? { kind: "result", value: cancelled() } : value); }, (error) => { mine.removeEventListener("abort", onAbort); reject(error); });
           });
+          return settled.kind === "branch" ? await settled.next : settled.value;
         } finally { shared.calls.delete(call); }
       };
       const sessionEndSchema = z.strictObject({ op: z.literal("end") });
@@ -396,7 +438,13 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
           if (denied) return denied;
           if (controller.signal.aborted) return { content: [{ type: "text", text: "Computer Use session unavailable" }], isError: true };
           const scope = scopeOf(deps, objectiveIdFromSessionLabel(context.sessionLabel));
-          if (scope.shared) return runShared(spec, args, context, scope);
+          if (scope.shared) {
+            const existingGroup = groups.get(scope.contextId);
+            if (deps.service.supportsConcurrency() === true && (!existingGroup || !existingGroup.participants.has(scope.participantId))) {
+              return runConcurrentParticipant(spec, args, context, scope);
+            }
+            return runShared(spec, args, context, scope);
+          }
           const sessionLabel = owner(context.sessionLabel);
           owners.add(sessionLabel);
           actors.add(sessionLabel);
@@ -431,8 +479,16 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         const id = owner(label);
         // 터미널(PTY) 루트의 라벨은 루트 id 그대로라 공유 묶음의 소유자 라벨과 같아진다 — 그 기기는 묶음이 마지막 참가자와 함께 놓는다.
         if (![...groups.values()].some((group) => group.label === id)) { deps.service.release(id); owners.delete(id); objectiveRecordOwners.delete(id); ownerActors.delete(id); }
-        // 공유 묶음의 참가자라면 그 참가자만 묶음에서 뺀다 — 같은 기기를 쓰는 다른 참가자의 호출은 그대로 간다.
+        // 공유 묶음의 참가자라면 그 참가자만 묶음 또는 동시 참가자 세션에서 뺀다 — 다른 참가자의 호출은 그대로 간다.
         const scope = scopeOf(deps, objectiveIdFromSessionLabel(label));
+        const participantLabel = owner(`p:${scope.contextId}:${scope.participantId}`);
+        if (owners.has(participantLabel)) {
+          deps.service.release(participantLabel);
+          owners.delete(participantLabel);
+          objectiveRecordOwners.delete(participantLabel);
+          ownerActors.delete(participantLabel);
+          deps.service.forgetViews(owner(scope.participantId));
+        }
         leaveGroup(scope.contextId, scope.participantId);
       };
       const cleanup = () => {
@@ -555,17 +611,29 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       const contextId = scopeOf(deps, objectiveId).contextId;
       for (const call of inFlight.get(contextId) ?? []) call.abort();
       for (const hook of groupHooks) hook.revoke(contextId);
-      deps.service.releaseWhere((label) => label.endsWith(`:${contextId}`) || label.endsWith(`:chat:${contextId}`));
+      deps.service.releaseWhere((label) =>
+        objectiveRecordOwners.get(label) === contextId
+        || label.endsWith(`:${contextId}`)
+        || label.endsWith(`:chat:${contextId}`));
     },
     /**
      * 한 참가자의 턴이 끝났다. 공유 묶음이면 그 참가자의 호출만 끊고 묶음에서 빼며, 기기는 마지막 참가자가 빠질 때 놓는다.
-     * 공유 묶음이 아니면 예전처럼 그 Objective 의 허용을 거둘 때와 같다(진행 중 호출을 끊고 기기를 놓는다).
+     * 동시 점유 모드에서는 그 참가자의 전용 세션만 놓아 같은 목표의 다른 참가자를 방해하지 않는다.
      */
     endParticipant(objectiveId: string): void {
       const scope = scopeOf(deps, objectiveId);
-      if (scope.shared) { for (const hook of groupHooks) hook.leave(scope.contextId, scope.participantId); return; }
+      if (scope.shared) {
+        for (const hook of groupHooks) hook.leave(scope.contextId, scope.participantId);
+        const participantKey = `${scope.contextId}:${scope.participantId}`;
+        for (const call of participantInFlight.get(participantKey) ?? []) call.abort();
+        deps.service.releaseWhere((label) => label.endsWith(`:p:${scope.contextId}:${scope.participantId}`));
+        return;
+      }
       for (const call of inFlight.get(objectiveId) ?? []) call.abort();
-      deps.service.releaseWhere((label) => label.endsWith(`:${objectiveId}`) || label.endsWith(`:chat:${objectiveId}`));
+      deps.service.releaseWhere((label) =>
+        objectiveRecordOwners.get(label) === objectiveId
+        || label.endsWith(`:${objectiveId}`)
+        || label.endsWith(`:chat:${objectiveId}`));
     },
     async dispose(): Promise<void> {
       disposed = true;

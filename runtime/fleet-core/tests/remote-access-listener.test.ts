@@ -181,7 +181,7 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
     expect((await remoteRequest(fixture, "POST", "/api/v1/approvals/answer", answer, full, headers)).status).toBe(200);
     const success = { content: [{ type: "text", text: "No matching apps or windows." }] };
     await expect(initial).resolves.toMatchObject(success);
-    for (const [method, route] of [["GET", "/api/v1/computer-use"], ["POST", "/api/v1/computer-use/stop"], ["POST", "/api/v1/computer-use/privacy-settings"], ["GET", "/api/v1/desktop/computer-capture"]] as const) {
+    for (const [method, route] of [["GET", "/api/v1/computer-use"], ["POST", "/api/v1/computer-use/stop"], ["POST", "/api/v1/computer-use/stop-operator"], ["POST", "/api/v1/computer-use/privacy-settings"], ["GET", "/api/v1/desktop/computer-capture"]] as const) {
       expect((await remoteRequest(fixture, method, route, undefined, full, headers)).status).toBe(404);
     }
     expect((await remoteRequest(fixture, "PUT", "/api/v1/settings/global", JSON.stringify({ experiments: { ...experiments, computerUse: false } }), full, headers)).status).toBe(403);
@@ -212,6 +212,15 @@ describe.skipIf(REMOTE_HOST === null)("remote access listener", () => {
       await expect(call("computer_state", { window: "w1" })).resolves.not.toMatchObject({ isError: true });
       const initialCapture = await desktopEvents.waitFor("computer-capture:state", (data) => data.target?.offscreen === false);
       const id = initialCapture.target.id;
+      const localUse = await (await fetch(`${origin}/api/v1/objective-use`)).json();
+      expect(localUse).toMatchObject({ computerOperators: [expect.objectContaining({ objectiveId: objectiveRecord.id, id: expect.any(String) })] });
+      const remoteUse = await remoteRequest(fixture, "GET", "/api/v1/objective-use", undefined, viewer, headers);
+      expect(remoteUse.status).toBe(200);
+      expect(JSON.parse(remoteUse.body)).not.toHaveProperty("computerOperators");
+      expect(await viewerEvents.waitFor("objective-use:state", () => true)).not.toHaveProperty("computerOperators");
+      expect((await local("computer-use/stop-operator", "POST", {})).status).toBe(400);
+      expect((await local("computer-use/stop-operator", "POST", { id: "stale" })).status).toBe(404);
+      expect(await (await fetch(`${origin}/api/v1/objective-use`)).json()).toEqual(localUse);
       const initialRemote = await viewerEvents.waitFor(REMOTE_PREVIEW_STATE_EVENT, (data) => data.target?.id === id);
       expect(initialRemote).toMatchObject({ sending: true, target: { id } });
 

@@ -327,3 +327,147 @@ public class FocusScopeTests
         }
     }
 }
+
+public class AppIdentityTests
+{
+    [Fact]
+    public void MatchesAumidAndExeAcrossProcessAndLaunchTarget()
+    {
+        var aumidProcess = AppIdentity.ForProcess("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", @"C:\Program Files\WindowsApps\Notepad\Notepad.exe");
+        var aumidLaunch = AppIdentity.ForLaunchTarget("microsoft.windowsnotepad_8wekyb3d8bbwe!APP");
+        Assert.Equal("aumid:microsoft.windowsnotepad_8wekyb3d8bbwe!app", aumidProcess);
+        Assert.Equal(aumidProcess, aumidLaunch);
+
+        var exeProcess = AppIdentity.ForProcess(null, @"\\?\C:\Tools\Editor\TestEditor.EXE");
+        var exeLaunch = AppIdentity.ForLaunchTarget("c:/tools/editor/testeditor.exe");
+        Assert.Equal("exe:c:\\tools\\editor\\testeditor.exe", exeProcess);
+        Assert.Equal(exeProcess, exeLaunch);
+
+        Assert.Null(AppIdentity.ForProcess(null, null));
+    }
+
+    [Fact]
+    public void ResolvesShortcutTargetsAndOmitsUncertainKeys()
+    {
+        var fromShortcut = AppIdentity.ForLaunchTarget(@"C:\Users\dev\Desktop\Editor.lnk", lnk =>
+            lnk.EndsWith("Editor.lnk", StringComparison.OrdinalIgnoreCase) ? @"C:\Tools\Editor\TestEditor.exe" : null);
+        Assert.Equal("exe:c:\\tools\\editor\\testeditor.exe", fromShortcut);
+
+        var fromChained = AppIdentity.ForLaunchTarget(@"C:\Links\A.lnk", lnk =>
+            lnk.EndsWith("A.lnk", StringComparison.OrdinalIgnoreCase) ? @"C:\Links\B.lnk" : @"C:\Tools\App.exe");
+        Assert.Equal("exe:c:\\tools\\app.exe", fromChained);
+
+        Assert.Null(AppIdentity.ForLaunchTarget(@"C:\Links\Broken.lnk", _ => null));
+        Assert.Null(AppIdentity.ForLaunchTarget(@"C:\Links\Script.lnk", _ => @"C:\Tools\run.cmd"));
+        Assert.Null(AppIdentity.ForLaunchTarget(@"C:\Links\Loop.lnk", lnk => lnk));
+    }
+
+    [Fact]
+    public void UnifiesPackagedAppProcessAndExecutableLaunchKeys()
+    {
+        // Real Windows manifest metadata recorded in shared/windows-calculator-metadata.txt (static package manifest, not a live app).
+        const string familyName = "Microsoft.WindowsCalculator_8wekyb3d8bbwe";
+        const string aumid = familyName + "!App";
+        const string packageDirName = "Microsoft.WindowsCalculator_11.2607.0.0_arm64__8wekyb3d8bbwe";
+        const string executable = "CalculatorApp.exe";
+        const string manifest = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+              <Identity Name="Microsoft.WindowsCalculator" Version="11.2607.0.0" ProcessorArchitecture="arm64" />
+              <Applications>
+                <Application Id="App" Executable="CalculatorApp.exe" />
+              </Applications>
+            </Package>
+            """;
+
+        var tempRoot = Path.Combine(Path.GetTempPath(), "fleet-cu-pkg-" + Guid.NewGuid().ToString("N"));
+        var pkgDir = Path.Combine(tempRoot, packageDirName);
+        var exePath = Path.Combine(pkgDir, executable);
+        var plainDir = Path.Combine(tempRoot, "PlainWin32");
+        var plainExe = Path.Combine(plainDir, executable);
+        Directory.CreateDirectory(pkgDir);
+        Directory.CreateDirectory(plainDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(pkgDir, "AppxManifest.xml"), manifest, Encoding.UTF8);
+            File.WriteAllBytes(exePath, []);
+            File.WriteAllText(Path.Combine(plainDir, "AppxManifest.xml"), manifest, Encoding.UTF8);
+            File.WriteAllBytes(plainExe, []);
+
+            PackageRegistrationLookup Registered(string fullName) =>
+                string.Equals(fullName, packageDirName, StringComparison.OrdinalIgnoreCase)
+                    ? new PackageRegistrationLookup(PackageLookupStatus.Found, new RegisteredPackage(familyName, pkgDir))
+                    : new PackageRegistrationLookup(PackageLookupStatus.NotFound);
+            PackageRegistrationLookup Unregistered(string _) => new(PackageLookupStatus.NotFound);
+            PackageRegistrationLookup OtherRoot(string _) =>
+                new(PackageLookupStatus.Found, new RegisteredPackage(familyName, @"C:\Program Files\WindowsApps\" + packageDirName));
+            PackageRegistrationLookup LookupError(string _) => new(PackageLookupStatus.Error);
+
+            var processKey = AppIdentity.ForProcess(aumid, exePath);
+            var aumidLaunchKey = AppIdentity.ForLaunchTarget(aumid, lookupRegisteredPackage: Registered);
+            var exeLaunchKey = AppIdentity.ForLaunchTarget(exePath, lookupRegisteredPackage: Registered);
+            var shortcutLaunchKey = AppIdentity.ForLaunchTarget(Path.Combine(tempRoot, "Calculator.lnk"), _ => exePath, Registered);
+
+            var comparison = string.Join(Environment.NewLine,
+                $"aumid={aumid}",
+                $"exePath={exePath}",
+                $"processKey={processKey ?? "<null>"}",
+                $"aumidLaunchKey={aumidLaunchKey ?? "<null>"}",
+                $"exeLaunchKey={exeLaunchKey ?? "<null>"}",
+                $"shortcutLaunchKey={shortcutLaunchKey ?? "<null>"}");
+
+            Assert.Equal("aumid:microsoft.windowscalculator_8wekyb3d8bbwe!app", processKey);
+            Assert.True(
+                aumidLaunchKey == processKey
+                && exeLaunchKey == processKey
+                && shortcutLaunchKey == processKey,
+                "Packaged app process/launch appKey mismatch:" + Environment.NewLine + comparison);
+
+            // An unregistered directory (or one whose registered OS root differs) must NOT spoof a packaged AUMID.
+            Assert.Equal(AppIdentity.ForExe(exePath), AppIdentity.ForLaunchTarget(exePath, lookupRegisteredPackage: Unregistered));
+            Assert.Equal(AppIdentity.ForExe(exePath), AppIdentity.ForLaunchTarget(exePath, lookupRegisteredPackage: OtherRoot));
+            Assert.Equal(AppIdentity.ForExe(exePath), AppIdentity.ForLaunchTarget(exePath));
+
+            // A plain Win32 app with a neighboring AppxManifest.xml is never treated as a packaged app and does not trigger lookup.
+            var plainLookups = 0;
+            Assert.Equal(AppIdentity.ForExe(plainExe), AppIdentity.ForLaunchTarget(plainExe, lookupRegisteredPackage: _ => { plainLookups++; return new(PackageLookupStatus.Error); }));
+            Assert.Equal(0, plainLookups);
+
+            // Lookup failure or ambiguous/undeclared manifest entries inside a registered package fail closed (null).
+            Assert.Null(AppIdentity.ForLaunchTarget(exePath, lookupRegisteredPackage: LookupError));
+
+            var helperExe = Path.Combine(pkgDir, "Helper.exe");
+            File.WriteAllBytes(helperExe, []);
+            Assert.Null(AppIdentity.ForLaunchTarget(helperExe, lookupRegisteredPackage: Registered));
+
+            const string ambiguousManifest = """
+                <?xml version="1.0" encoding="utf-8"?>
+                <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+                  <Identity Name="Microsoft.WindowsCalculator" Version="11.2607.0.0" ProcessorArchitecture="arm64" />
+                  <Applications>
+                    <Application Id="App" Executable="CalculatorApp.exe" />
+                    <Application Id="App2" Executable="CalculatorApp.exe" />
+                  </Applications>
+                </Package>
+                """;
+            File.WriteAllText(Path.Combine(pkgDir, "AppxManifest.xml"), ambiguousManifest, Encoding.UTF8);
+            Assert.Null(AppIdentity.ForLaunchTarget(exePath, lookupRegisteredPackage: Registered));
+        }
+        finally
+        {
+            try { Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+}
+
+public class ForegroundRestoreDecisionTests
+{
+    [Fact]
+    public void SkipsThirdWindowAndRestoresOnlyWhenTargetHoldsForeground()
+    {
+        Assert.Equal(ForegroundRestoreDecision.NoForeground, ForegroundGuard.DecideRestore(0, 0, 100, false));
+        Assert.Equal(ForegroundRestoreDecision.AlreadyUser, ForegroundGuard.DecideRestore(101, 100, 100, false));
+        Assert.Equal(ForegroundRestoreDecision.RestoreUser, ForegroundGuard.DecideRestore(201, 200, 100, true));
+        Assert.Equal(ForegroundRestoreDecision.SkipThirdWindow, ForegroundGuard.DecideRestore(301, 300, 100, false));
+    }
+}
