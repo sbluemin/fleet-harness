@@ -9,7 +9,7 @@
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
-import { MAX_MEMORY_INDEX_PROMPT } from "./memory.js";
+import { QUIET_MEMORY_NOTE, renderWakeMemoryNote, type WakeMemoryIndexItem } from "./memory-wake-index.js";
 
 export const COMMODORE_PROMPT_VERSION = 48;
 
@@ -104,14 +104,14 @@ export function aliasNote(alias: string | null | undefined): string {
     : "Current alias: none. You have no alias for this turn.";
 }
 
-/** 깨움마다 싣는 fleet-memory 인덱스 — 저장소가 만든 MEMORY.md 그대로, 길면 앞부분만. 항목 본문은 memory view 로 읽는다. */
-export function memoryNote(index: string, options: { readonly omit?: boolean } = {}): string {
+/** 깨움마다 싣는 fleet-memory 인덱스 — 4,096 UTF-8바이트 상한 안에서 제목+키 → 키 → 갈래 요약으로 행 단위 축약한다. 항목 본문은 memory view 로 읽는다. */
+export function memoryNote(
+  index: string | readonly WakeMemoryIndexItem[],
+  options: { readonly omit?: boolean; readonly maxBytes?: number } = {},
+): string {
   // TaskForce 로만 깬 턴은 목차를 싣지 않는다 — 필요하면 도구로 읽는다.
-  if (options.omit) return "Your fleet-memory index is omitted this turn; read it with memory list or conversation search if needed.";
-  const text = index.trim();
-  if (!text) return "Your fleet-memory is empty.";
-  const cut = text.length > MAX_MEMORY_INDEX_PROMPT ? `${text.slice(0, MAX_MEMORY_INDEX_PROMPT)}\n… (index truncated; memory list shows every entry)` : text;
-  return `Your fleet-memory index (read an entry with memory view):\n${cut}`;
+  if (options.omit) return QUIET_MEMORY_NOTE;
+  return renderWakeMemoryNote(index, options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {}).text;
 }
 
 /** 교대·재시작으로 새로 연 세션의 첫 턴 머리 — 최근 행위 요약만. */

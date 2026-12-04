@@ -7,6 +7,7 @@ import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/sh
 import { createCommodoreImages } from "./images.js";
 import { hasPendingLegacyIntel, preservePendingLegacyIntel } from "./intel-migration.js";
 import { createCommodoreMemory, writeFileAtomic, type CommodoreMemory } from "./memory.js";
+import { createCommodoreMemoryConsolidation, type CommodoreMemoryConsolidation } from "./memory-consolidation-store.js";
 export { writeFileAtomic } from "./memory.js";
 
 import { commodoreTheatersSchema } from "./entities.js";
@@ -85,6 +86,8 @@ export interface CommodoreStore {
   readonly images: ReturnType<typeof createCommodoreImages>;
   /** fleet-memory — 쓰기는 사령관 도구만, 화면은 읽기만 한다. 바뀌면 `memory` 사건이 나간다. */
   readonly memory: CommodoreMemory;
+  /** fleet-memory 정리 저장소 — 후보 선별·더티/재시도 상태·가역 보관·CAS·복구·로컬 기록의 단일 소유자. */
+  readonly memoryConsolidation: CommodoreMemoryConsolidation;
   transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput): CommodoreTranscriptEntry;
   transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number }): CommodoreTranscriptPage;
   /** Clear 경계 뒤 미처리 사령관 연락 — 한 번 읽어 복원하며 화면 페이지 상한을 적용하지 않는다. */
@@ -245,12 +248,30 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     return parsed.data;
   };
 
+  let trackNormalMemoryChange: ((commodoreId: string, change: "save" | "update" | "delete", ref: string) => void) | undefined;
   const memory = createCommodoreMemory({
     dirFor,
     now,
     writeFile: writeFileAtomic,
-    onChange: (commodoreId, change, ref) => broadcast({ op: "memory", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), change, ref }),
+    onChange: (commodoreId, change, ref, meta) => {
+      if ((meta?.source ?? "normal") === "normal" && change !== "verify") {
+        trackNormalMemoryChange?.(commodoreId, change, ref);
+      }
+      broadcast({ op: "memory", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), change, ref });
+    },
   });
+  const memoryConsolidation = createCommodoreMemoryConsolidation({
+    dirFor,
+    memory,
+    now,
+    writeFile: writeFileAtomic,
+    emitMemoryChange: (commodoreId, change, ref) =>
+      broadcast({ op: "memory", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), change, ref }),
+  });
+  trackNormalMemoryChange = (commodoreId, change, ref) => {
+    try { memoryConsolidation.recordNormalChange(commodoreId, change, ref); }
+    catch (error) { console.warn(`[objectives] commodore memory change tracking failed: ${error instanceof Error ? error.message : String(error)}`); }
+  };
 
   return {
     forget(commodoreId) { states.delete(commodoreId); pendingLegacyIntel.delete(commodoreId); lastSeq.delete(commodoreId); lastMessages.delete(commodoreId); lastResponses.delete(commodoreId); },
@@ -385,6 +406,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     },
     images,
     memory,
+    memoryConsolidation,
     transcriptAppend: (commodoreId, input) => append(commodoreId, input),
     transcriptLast(commodoreId, from) {
       const cache = from === "commodore" ? lastResponses : lastMessages;
