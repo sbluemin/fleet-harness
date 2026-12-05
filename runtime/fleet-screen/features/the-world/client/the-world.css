@@ -10355,7 +10355,14 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-fast-travel-popover {
+  display: flex;
+  flex-direction: column;
   width: min(378px, calc(100 * var(--console-vw) - 24px));
+  max-height: calc(100dvh - 76px);
+}
+
+.the-world-root.is-chat-active .the-world-fast-travel-popover {
+  max-height: calc(100dvh - 436px);
 }
 
 .the-world-fast-travel-count {
@@ -10426,17 +10433,25 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-fast-travel-scroll-wrap {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .the-world-fast-travel-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px;
-  max-height: min(52vh, 340px);
+  gap: 3px;
+  padding: 6px 8px;
+  max-height: min(46vh, 344px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: oklch(54% 0.018 258 / 60%) transparent;
+}
+
+.the-world-root.is-chat-active .the-world-fast-travel-list {
+  max-height: none;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .the-world-fast-travel-scroll-wrap.is-scrollable-bottom .the-world-fast-travel-list {
@@ -10735,7 +10750,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 7px 9px;
+  padding: 6px 9px;
   border-radius: var(--radius-md);
   background: oklch(18% 0.02 258 / 84%);
   border: 1px solid oklch(100% 0 0 / 12%);
@@ -14556,14 +14571,14 @@ html[data-window-drag="true"] .the-world-root :is(
   background: color-mix(in oklch, var(--mongle-amber) 32%, oklch(99% 0.006 95 / 92%));
 }
 
-/* G 빠른 이동: 광장 핵심 랜드마크·활동 2열 섹션 */
+/* G 빠른 이동: 광장 핵심 랜드마크·활동 컴팩트 칩 줄 */
 .the-world-fast-travel-landmarks {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 6px 2px 8px;
+  gap: 4px;
+  padding: 4px 2px 6px;
   border-bottom: 1px solid oklch(100% 0 0 / 8%);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .the-world-fast-travel-section-label {
@@ -14576,34 +14591,39 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-fast-travel-landmark-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .the-world-fast-travel-landmark-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 8px;
-  border-radius: var(--radius-xs);
+  gap: 5px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
   border: 1px solid oklch(100% 0 0 / 10%);
   background: oklch(18% 0.02 258 / 76%);
   color: oklch(93% 0.008 255);
   font-family: var(--font-ui);
-  font-size: var(--t-xs);
+  font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft), box-shadow var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-fast-travel-landmark-btn:hover,
 .the-world-fast-travel-landmark-btn.is-kbd-active {
   background: oklch(25% 0.024 258 / 92%);
-  border-color: color-mix(in oklch, var(--mongle-amber) 54%, oklch(100% 0 0 / 16%));
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, oklch(100% 0 0 / 18%));
   color: oklch(99% 0.004 85);
+}
+
+.the-world-fast-travel-landmark-btn.is-kbd-active {
+  box-shadow: 0 0 0 1.5px color-mix(in oklch, var(--mongle-amber) 82%, transparent);
 }
 
 .the-world-fast-travel-landmark-btn.is-attention {

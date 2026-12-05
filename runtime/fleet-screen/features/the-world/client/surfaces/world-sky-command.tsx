@@ -350,7 +350,6 @@ export const WorldSkyCommand = memo(function WorldSkyCommand({
                     onClearOperationFlag();
                   } else {
                     setOperationFlag(null);
-                    onStatusBanner(t("theWorld.opFlag.clearedToast"));
                   }
                   onCloseQuickMenu();
                 }}

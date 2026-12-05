@@ -30,6 +30,7 @@ import {
   resolveCommodoreStatusFromActor,
 } from "../../shared/commodore-status-projection.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { blurStrandedHudControl } from "./use-world-shortcuts.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
 
 const STATE_LABEL_KEY: Record<WorldActorSpec["state"], TheWorldMessageKey> = {
@@ -92,7 +93,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   districts,
   onSwitchActor,
   onJumpToDistrict,
-  onStatusBanner,
+  onStatusBanner: _onStatusBanner,
 }: WorldPanelModalProps) {
   const t = getWorldT(deps.commodore.language());
   const store = useWorldStore();
@@ -100,6 +101,15 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const [subObjectiveTab, setSubObjectiveTab] = useState<"goal" | "crew">("goal");
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
+
+  const handleCloseDrawer = () => {
+    const worldRoot = drawerRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+    closeActorInteraction();
+    blurStrandedHudControl(worldRoot);
+    window.requestAnimationFrame(() => {
+      blurStrandedHudControl(worldRoot);
+    });
+  };
 
   usePopupDismiss({
     open: true,
@@ -118,7 +128,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           return;
         }
       }
-      closeActorInteraction();
+      handleCloseDrawer();
     },
   });
 
@@ -279,11 +289,9 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                 if (isCompanion) {
                   removeCompanionActorId(actor.id);
                   playDistrictSelect();
-                  onStatusBanner?.(t("theWorld.companion.leftToast", { name: actor.name }));
                 } else {
                   addCompanionActorId(actor.id);
                   playCompanionCall();
-                  onStatusBanner?.(t("theWorld.companion.joinedToast", { name: actor.name }));
                 }
               }}
             >
@@ -306,7 +314,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             type="button"
             className="the-world-btn is-icon-only"
             aria-label={t("theWorld.panel.closeAria")}
-            onClick={closeActorInteraction}
+            onClick={handleCloseDrawer}
           >
             <WorldIcon name="close" size={14} />
           </button>
@@ -405,7 +413,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           deps.renderActorConversation({
             actor,
             onOpenObjective: handleOpenObjectiveFromChat,
-            onClose: closeActorInteraction,
+            onClose: handleCloseDrawer,
           })
         ) : isCommodore && actor.commodoreId ? (
           inspectedObjectiveId ? (

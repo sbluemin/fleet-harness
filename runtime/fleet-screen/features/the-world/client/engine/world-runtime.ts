@@ -65,7 +65,7 @@ import {
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import { applyActorConversingOverride, computeActorLift } from "./actor-presentation-policy.js";
-import { brookProfile } from "./brook-geometry.js";
+import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
@@ -223,6 +223,8 @@ export interface WorldFrameOverlayPositions {
   readonly playerWorldX: number;
   readonly playerWorldZ: number;
   readonly playerYaw: number;
+  readonly nearActorDist: number;
+  readonly brookEdgeDist: number;
   readonly villages: readonly WorldFrameVillagePosition[];
   readonly villageCount: number;
   readonly hoveredDistrict: WorldFramePointPosition;
@@ -1112,6 +1114,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerWorldX: number;
     playerWorldZ: number;
     playerYaw: number;
+    nearActorDist: number;
+    brookEdgeDist: number;
     villages: WorldFrameVillagePosition[];
     villageCount: number;
     hoveredDistrict: WorldFramePointPosition;
@@ -1127,6 +1131,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerWorldX: 0,
     playerWorldZ: 0,
     playerYaw: 0,
+    nearActorDist: Number.POSITIVE_INFINITY,
+    brookEdgeDist: Number.POSITIVE_INFINITY,
     villages: villagePosPool,
     villageCount: 0,
     hoveredDistrict: { x: 0, y: 0, visible: false },
@@ -1919,6 +1925,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       companionFlightCtxScratch,
     );
     const nearId = (playerCtrl.player.flying || playerCtrl.player.diving) ? null : nearIdRaw;
+    const nearMotion = nearId ? director.motions.get(nearId) : undefined;
+    framePositions.nearActorDist = nearMotion
+      ? Math.hypot(nearMotion.x - playerCtrl.player.x, nearMotion.z - playerCtrl.player.z)
+      : Number.POSITIVE_INFINITY;
+    framePositions.brookEdgeDist = distanceToBrookEdge(playerCtrl.player.x, playerCtrl.player.z);
     config.onNearActorChanged(nearId);
 
     // 리빙 워크플로우 3D 비주얼 FX (긴급 비콘 기둥 · 별빛 전령 구슬 · 마을 목표 진행 크리스탈 · 하늘 별빛 링 · 합동 아치 · 정문 결재 비콘)

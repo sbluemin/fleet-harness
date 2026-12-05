@@ -233,8 +233,7 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
   const handleGroupPose = useCallback(() => {
     playEmoteSparkle("cheer");
     onGroupPose();
-    onStatusBanner(t("theWorld.photo.poseToast"));
-  }, [onGroupPose, onStatusBanner, t]);
+  }, [onGroupPose]);
 
   const handleCapture = useCallback(() => {
     triggerShutterFlash();

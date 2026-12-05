@@ -28,6 +28,7 @@ import {
   type WorldFrameOverlayPositions,
   type WorldRuntimeHandle,
 } from "../engine/world-runtime.js";
+import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "../engine/meadow-scene.js";
 import {
   playCompanionCall,
   playDistrictHover,
@@ -131,7 +132,14 @@ import {
   type WorldOperationFlagDeployInput,
   type WorldStampId,
 } from "../world-store.js";
-import { CAMPFIRE_F_PRIORITY_RADIUS, useWorldShortcuts } from "./use-world-shortcuts.js";
+import {
+  blurStrandedHudControl,
+  CAMPFIRE_F_PRIORITY_RADIUS,
+  isHiddenBehindTheWorld,
+  resolveActiveInteractTarget,
+  useWorldShortcuts,
+  type WorldLandmarkInteractTarget,
+} from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldChatLog, WorldSpeechSync } from "./world-chat-log.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
@@ -155,7 +163,7 @@ import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
 import { WorldEmoteWheel, type WorldAdmiralEmoteKind } from "./world-emote-wheel.js";
 import { WorldGazette } from "./world-gazette.js";
-import { WorldFlightRingGuide, WorldHud } from "./world-hud.js";
+import { WorldFlightRingGuide, WorldHud, type WorldWarpOptions } from "./world-hud.js";
 import { WorldIcon } from "./world-icons.js";
 import {
   WorldLabelsOverlay,
@@ -490,6 +498,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   nearPondRef.current = nearPond;
   const nearFishingWaterRef = useRef(nearFishingWater);
   nearFishingWaterRef.current = nearFishingWater;
+  const nearActorIdRef = useRef<string | null>(store.nearActorId);
+  nearActorIdRef.current = store.nearActorId;
+  const preferredInteractRef = useRef<{
+    readonly target: WorldLandmarkInteractTarget;
+    readonly originX: number;
+    readonly originZ: number;
+  } | null>(null);
+  const [resolvedInteractTarget, setResolvedInteractTarget] = useState<WorldActiveInteractTarget>(null);
+  const resolvedInteractTargetRef = useRef<WorldActiveInteractTarget>(null);
+  const activeInteractTargetRef = useRef<WorldActiveInteractTarget>(null);
+  const lastProximityDistRef = useRef({
+    nearActorDist: Number.POSITIVE_INFINITY,
+    brookEdgeDist: Number.POSITIVE_INFINITY,
+  });
   const fishCatchTimerRef = useRef<number | null>(null);
   const ringComboTimerRef = useRef<number | null>(null);
   const villageDragCleanupRef = useRef<(() => void) | null>(null);
@@ -522,6 +544,58 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   actorsRef.current = snapshot.actors;
   const urgentCursorRef = useRef(-1);
 
+  const syncResolvedInteractTarget = useCallback((
+    px: number,
+    pz: number,
+    nearActorDist: number,
+    brookEdgeDist: number,
+  ) => {
+    const pref = preferredInteractRef.current;
+    if (pref && Number.isFinite(px) && Number.isFinite(pz)) {
+      if (Math.hypot(px - pref.originX, pz - pref.originZ) > 2.2) {
+        preferredInteractRef.current = null;
+      }
+    }
+    const validPos = Number.isFinite(px) && Number.isFinite(pz);
+    const next = resolveActiveInteractTarget({
+      nearMailbox: nearMailboxRef.current,
+      nearParadeBell: nearParadeBellRef.current,
+      nearCampfire: nearCampfireRef.current,
+      nearPond: nearPondRef.current,
+      nearActor: Boolean(nearActorIdRef.current),
+      nearFishingWater: nearFishingWaterRef.current,
+      mailboxDist: validPos ? Math.hypot(px - MAILBOX_POS.x, pz - MAILBOX_POS.z) : Number.POSITIVE_INFINITY,
+      paradeBellDist: validPos ? Math.hypot(px - PARADE_BELL_POS.x, pz - PARADE_BELL_POS.z) : Number.POSITIVE_INFINITY,
+      campfireDist: validPos
+        ? Math.hypot(px - WORLD_CAMPFIRE_BENCH_POS.x, pz - WORLD_CAMPFIRE_BENCH_POS.z)
+        : Number.POSITIVE_INFINITY,
+      pondEdgeDist: validPos
+        ? Math.max(0, Math.hypot(px - STARLIGHT_POND_POS.x, pz - STARLIGHT_POND_POS.z) - 1.82)
+        : Number.POSITIVE_INFINITY,
+      actorDist: nearActorDist,
+      brookEdgeDist,
+      preferredTarget: preferredInteractRef.current?.target ?? null,
+    });
+    if (next !== resolvedInteractTargetRef.current) {
+      resolvedInteractTargetRef.current = next;
+      setResolvedInteractTarget(next);
+    }
+  }, []);
+
+  useEffect(() => {
+    const pose = lastPlayerPoseRef.current;
+    const dists = lastProximityDistRef.current;
+    syncResolvedInteractTarget(pose.x, pose.z, dists.nearActorDist, dists.brookEdgeDist);
+  }, [
+    nearCampfire,
+    nearFishingWater,
+    nearMailbox,
+    nearParadeBell,
+    nearPond,
+    store.nearActorId,
+    syncResolvedInteractTarget,
+  ]);
+
   const handleFramePositions = useCallback((positions: WorldFrameOverlayPositions) => {
     labelsOverlayRef.current?.applyFramePositions(positions);
     minimapRef.current?.updatePlayer(positions.playerWorldX, positions.playerWorldZ, positions.playerYaw);
@@ -529,6 +603,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const px = positions.playerWorldX;
     const pz = positions.playerWorldZ;
     const pyaw = positions.playerYaw;
+    lastProximityDistRef.current.nearActorDist = positions.nearActorDist;
+    lastProximityDistRef.current.brookEdgeDist = positions.brookEdgeDist;
 
     // 모닥불 `E` 키 우선 반경 엣지 트리거 갱신 (상태 전환 시에만 리렌더, 평시 0Hz)
     const distCampfire = Math.hypot(px - WORLD_CAMPFIRE_BENCH_POS.x, pz - WORLD_CAMPFIRE_BENCH_POS.z);
@@ -537,6 +613,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearCampfireRef.current = nextNearCampfire;
       setNearCampfire(nextNearCampfire);
     }
+    syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist);
 
     const prev = lastPlayerPoseRef.current;
     if (
@@ -821,21 +898,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setPondViewOpen(false);
   }, []);
 
-  const handleWarpTo = useCallback((x: number, z: number, _label: string) => {
+  const handleWarpTo = useCallback((x: number, z: number, _label: string, options?: WorldWarpOptions) => {
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
     setControlsGuideOpen(false);
     closeAllWorldModals();
+    preferredInteractRef.current = options?.interactTarget
+      ? { target: options.interactTarget, originX: x, originZ: z }
+      : null;
     const wasFlying = getWorldStoreSnapshot().overviewMode;
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
-    requestWorldTeleport(x, z);
+    requestWorldTeleport(x, z, options);
   }, [dismissFishCatch]);
 
   const handleWarpToDistrict = useCallback((district: WorldDistrictSpec, _village: WorldVillageSpec) => {
+    preferredInteractRef.current = null;
     closeQuickJump();
     dismissFishCatch();
     setPondViewOpen(false);
@@ -1386,8 +1467,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!store.skyLanternNonce || store.skyLanternNonce === lastSkyLanternNonceRef.current) return;
     lastSkyLanternNonceRef.current = store.skyLanternNonce;
     runtimeRef.current?.launchSkyLanternFestival();
-    pushToast(getWorldT(deps.commodore.language())("theWorld.lanternFestival.toast"));
-  }, [deps, pushToast, store.skyLanternNonce]);
+  }, [store.skyLanternNonce]);
 
   // 제독 퀵 감정표현 (`1` / `2` / `3`) 트리거 동기화
   const lastPlayerEmoteNonceRef = useRef(0);
@@ -1396,14 +1476,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!cmd || cmd.nonce === lastPlayerEmoteNonceRef.current) return;
     lastPlayerEmoteNonceRef.current = cmd.nonce;
     runtimeRef.current?.playPlayerEmote(cmd.emote);
-    const tNow = getWorldT(deps.commodore.language());
-    const toastKey: TheWorldMessageKey = cmd.emote === "wave"
-      ? "theWorld.emote.waveToast"
-      : cmd.emote === "cheer"
-        ? "theWorld.emote.cheerToast"
-        : "theWorld.emote.jumpToast";
-    pushToast(tNow(toastKey));
-  }, [deps, pushToast, store.playerEmoteCommand]);
+  }, [store.playerEmoteCommand]);
 
   // 제독 구역 메모 핀 3D 동기화 (씬 리빌드 0)
   useEffect(() => {
@@ -1475,7 +1548,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!req || req.nonce === lastTeleportNonceRef.current) return;
     lastTeleportNonceRef.current = req.nonce;
     playWarp();
-    runtimeRef.current?.teleport(req.x, req.z);
+    const opts = req.exactLanding || req.lookAtX !== undefined || req.lookAtZ !== undefined
+      ? {
+          ...(req.lookAtX !== undefined ? { lookAtX: req.lookAtX } : {}),
+          ...(req.lookAtZ !== undefined ? { lookAtZ: req.lookAtZ } : {}),
+          ...(req.exactLanding !== undefined ? { exactLanding: req.exactLanding } : {}),
+        }
+      : undefined;
+    runtimeRef.current?.teleport(req.x, req.z, opts);
   }, [store.teleportRequest]);
 
   const focusedDistrictIdRef = useRef<string | null>(null);
@@ -1547,9 +1627,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       };
     }
 
-    const targets = Array.from(
+    const stageEl = rootEl?.closest(".conversation-stage") ?? null;
+    const stageSiblings = stageEl
+      ? Array.from(stageEl.children).filter(
+          (child): child is HTMLElement =>
+            child instanceof HTMLElement
+            && (!rootEl || !child.contains(rootEl))
+            && !child.classList.contains("standalone-cli-layer"),
+        )
+      : [];
+    const shellTargets = Array.from(
       shell.querySelectorAll<HTMLElement>(":scope > .console-route-content, :scope > .console-shell-bars"),
     ).filter((el) => !rootEl || !el.contains(rootEl));
+    const targets = [...new Set([...shellTargets, ...stageSiblings])];
 
     const saved = targets.map((el) => ({
       el,
@@ -1567,7 +1657,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       active.blur();
     }
 
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (isHiddenBehindTheWorld(target, rootRef.current)) {
+        target.blur();
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+
     return () => {
+      document.removeEventListener("focusin", onFocusIn, true);
       delete docEl.dataset.theWorldOpen;
       for (const item of saved) {
         item.el.inert = item.inert;
@@ -2034,17 +2134,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     openActorPanel(actorId, "chat", null);
   }, []);
 
+  useEffect(() => {
+    if (store.interactionMode === "closed") {
+      blurStrandedHudControl(rootRef.current);
+    }
+  }, [store.interactionMode]);
+
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
   useWorldShortcuts({
     rootRef,
     controlsGuideOpenRef,
     fastTravelOpenRef,
     pondViewOpenRef,
-    nearMailboxRef,
-    nearParadeBellRef,
-    nearCampfireRef,
-    nearPondRef,
-    nearFishingWaterRef,
+    activeInteractTargetRef,
     onToggleControlsGuide: handleToggleControlsGuide,
     onCloseControlsGuide: handleCloseControlsGuide,
     onToggleFastTravel: handleToggleFastTravel,
@@ -2584,8 +2686,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleClearOperationFlag = useCallback(() => {
     if (!getWorldStoreSnapshot().operationFlag) return;
     setOperationFlag(null);
-    pushToast(getWorldT(deps.commodore.language())("theWorld.opFlag.clearedToast"));
-  }, [deps, pushToast]);
+  }, []);
 
   const handleJumpToOperationFlag = useCallback((flag: WorldOperationFlag) => {
     closeQuickJump();
@@ -2778,33 +2879,20 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   });
 
   const handleEndCompanionWalk = useCallback(() => {
-    const count = companionActors.length;
-    const firstName = companionActors[0]?.name ?? "";
     setCompanionRosterOpen(false);
     clearCompanionActorIds();
     playDistrictSelect();
-    if (count === 1 && firstName) {
-      const tNow = getWorldT(deps.commodore.language());
-      pushToast(tNow("theWorld.companion.leftToast", { name: firstName }));
-    } else if (count >= 2) {
-      const tNow = getWorldT(deps.commodore.language());
-      pushToast(tNow("theWorld.companion.leftAllToast", { count }));
-    }
-  }, [companionActors, deps, pushToast]);
+  }, []);
 
   const handleRemoveSingleCompanion = useCallback((actor: WorldActorSpec) => {
     removeCompanionActorId(actor.id);
     playDistrictSelect();
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(tNow("theWorld.companion.leftToast", { name: actor.name }));
-  }, [deps, pushToast]);
+  }, []);
 
   const handleJoinSingleCompanion = useCallback((actor: WorldActorSpec) => {
     addCompanionActorId(actor.id);
     playCompanionCall();
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(tNow("theWorld.companion.joinedToast", { name: actor.name }));
-  }, [deps, pushToast]);
+  }, []);
 
   const handleRecruitAllCompanions = useCallback(() => {
     if (idleAvailableCommodores.length === 0) return;
@@ -2812,9 +2900,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       addCompanionActorId(actor.id);
     }
     playCompanionCall();
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(tNow("theWorld.companion.recruitedAllToast", { count: idleAvailableCommodores.length }));
-  }, [deps, idleAvailableCommodores, pushToast]);
+  }, [idleAvailableCommodores]);
 
   const selectedActor = useMemo(
     () => (store.selectedActorId ? snapshot.actors.find((a) => a.id === store.selectedActorId) ?? null : null),
@@ -2911,8 +2997,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     playFlagPlant();
     const prefill = tNow("theWorld.quickDispatch.prefillOrder", { district: district.label });
     requestChatMention(`commodore:${district.commodoreId}`, prefill);
-    pushToast(tNow("theWorld.district.flagPlantedToast", { name: district.label }));
-  }, [deps, pushToast]);
+  }, [deps]);
 
   const handleSwitchPanelActor = useCallback((nextActor: WorldActorSpec, nextMode: WorldActorPanelMode) => {
     openActorPanel(nextActor.id, nextMode, null);
@@ -2924,15 +3009,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleSelectVillageBiome = useCallback((commodoreId: string, biome: WorldVillageBiome) => {
     setVillageBiome(commodoreId, biome);
-    const village = villagesRef.current.find((v) => v.commodoreId === commodoreId);
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(
-      tNow("theWorld.biome.changedToast", {
-        name: village?.label ?? "",
-        biome: tNow(BIOME_LABEL_KEYS[biome]),
-      }),
-    );
-  }, [deps, pushToast]);
+  }, []);
 
   const handleInspectFromQuickMenu = useCallback((districtId: string) => {
     playDistrictSelect();
@@ -3121,9 +3198,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const next = !getWorldStoreSnapshot().cinemaMode;
     playOverviewToggle(next);
     toggleCinemaMode();
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(tNow(next ? "theWorld.cinema.enteredToast" : "theWorld.cinema.exitedToast"));
-  }, [deps, pushToast]);
+  }, []);
 
   const handleExecuteSlashCommand = useCallback((command: string, rawArg: string): boolean => {
     const tNow = getWorldT(deps.commodore.language());
@@ -3189,7 +3264,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           setFocusTimerOpen(true);
           focusStartNonceRef.current += 1;
           setFocusTimerStartRequest({ minutes, nonce: focusStartNonceRef.current });
-          pushToast(tNow("theWorld.chat.slashFocusStartedToast", { minutes }));
         } else {
           setFocusTimerOpen(!getWorldStoreSnapshot().focusTimerOpen);
         }
@@ -3216,15 +3290,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length] ?? "clear";
         }
         setWeatherMode(next);
-        const weatherKey =
-          next === "clear"
-            ? "theWorld.weather.clear"
-            : next === "sakura"
-              ? "theWorld.weather.sakura"
-              : next === "rain"
-                ? "theWorld.weather.rain"
-                : "theWorld.weather.snow";
-        pushToast(tNow("theWorld.chat.slashWeatherChangedToast", { weather: tNow(weatherKey) }));
         return true;
       }
       case "time": {
@@ -3241,17 +3306,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           next = TIME_ORDER[(idx + 1) % TIME_ORDER.length] ?? "realtime";
         }
         setWorldTimeMode(next);
-        const timeKey =
-          next === "realtime"
-            ? "theWorld.hud.timeRealtime"
-            : next === "day"
-              ? "theWorld.hud.timeDay"
-              : next === "sunset"
-                ? "theWorld.hud.timeSunset"
-                : next === "night"
-                  ? "theWorld.hud.timeNight"
-                  : "theWorld.hud.timeCycle";
-        pushToast(tNow("theWorld.chat.slashTimeChangedToast", { time: tNow(timeKey) }));
         return true;
       }
       case "console": {
@@ -3277,11 +3331,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   ]);
 
   const handleToggleBgm = useCallback(() => {
-    const next = !getWorldStoreSnapshot().bgmEnabled;
     toggleBgm();
-    const tNow = getWorldT(deps.commodore.language());
-    pushToast(tNow(next ? "theWorld.hud.bgmOnToast" : "theWorld.hud.bgmOffToast"));
-  }, [deps, pushToast]);
+  }, []);
 
   const handleGiftHat = useCallback((
     commodoreId: string,
@@ -3691,31 +3742,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     ) {
       return null;
     }
-    if (nearMailbox) return "mailbox";
-    if (nearParadeBell) return "paradeBell";
-    if (nearCampfire) return "campfire";
-    if (nearPond) return "pond";
-    if (store.nearActorId) return "actor";
-    if (nearFishingWater) return "fishing";
-    return null;
+    return resolvedInteractTarget;
   }, [
     anyModalOpen,
-    nearCampfire,
-    nearFishingWater,
-    nearMailbox,
-    nearParadeBell,
-    nearPond,
     pondViewOpen,
+    resolvedInteractTarget,
     store.chatActive,
     store.cinemaMode,
     store.fishingPhase,
     store.interactionMode,
     store.lifecycle,
-    store.nearActorId,
     store.overviewMode,
     store.photoMode,
     store.sittingAtCampfire,
   ]);
+  activeInteractTargetRef.current = activeInteractTarget;
 
   const showDockInteractPrompt =
     activeInteractTarget === "mailbox"
@@ -3832,7 +3873,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   return (
     <div
       ref={rootRef}
-      className={`the-world-root${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${panelMode !== null ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
+      className={`the-world-root${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${store.chatActive ? " is-chat-active" : ""}${panelMode !== null ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
       data-sky-phase={hudSkyPhase}
       data-flying={store.overviewMode ? "true" : undefined}
       data-quality={store.graphicsQuality}

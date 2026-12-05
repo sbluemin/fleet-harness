@@ -187,7 +187,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   operationFlag: operationFlagProp,
   onDeployOperationFlag,
   onClearOperationFlag,
-  onStatusBanner,
+  onStatusBanner: _onStatusBanner,
 }: WorldDistrictInspectorProps) {
   const t = getWorldT(locale);
   const worldStore = useWorldStore();
@@ -405,12 +405,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             )}
             onClick={() => {
               playDistrictSelect();
-              const pinned = togglePinnedDestination(districtPinKey);
-              onStatusBanner?.(
-                t(pinned ? "theWorld.fastTravel.pinnedToast" : "theWorld.fastTravel.unpinnedToast", {
-                  name: village ? `${village.label} · ${district.label}` : district.label,
-                }),
-              );
+              togglePinnedDestination(districtPinKey);
             }}
           >
             <WorldIcon name="pin" size={14} tone={isDistrictPinned ? "amber" : "inherit"} />

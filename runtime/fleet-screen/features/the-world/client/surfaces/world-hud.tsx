@@ -75,6 +75,7 @@ import {
   type WorldAmbiancePreset,
 } from "../world-ambiance-presets.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
 const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
 
@@ -166,6 +167,13 @@ const WEATHER_MODES: readonly {
   { id: "snow", key: "theWorld.weather.snow", icon: "snow", tone: "teal" },
 ];
 
+export interface WorldWarpOptions {
+  readonly lookAtX?: number | undefined;
+  readonly lookAtZ?: number | undefined;
+  readonly exactLanding?: boolean | undefined;
+  readonly interactTarget?: WorldLandmarkInteractTarget | undefined;
+}
+
 interface PlazaLandmarkSpec {
   readonly id: "standup" | "mailbox" | "campfire" | "pond" | "fishing" | "roundtable";
   readonly labelKey: TheWorldMessageKey;
@@ -174,6 +182,9 @@ interface PlazaLandmarkSpec {
   readonly tone: WorldIconTone;
   readonly warpX: number;
   readonly warpZ: number;
+  readonly lookAtX: number;
+  readonly lookAtZ: number;
+  readonly interactTarget?: WorldLandmarkInteractTarget | undefined;
   readonly keywords: string;
 }
 
@@ -186,6 +197,9 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     tone: "amber",
     warpX: PARADE_BELL_POS.x,
     warpZ: PARADE_BELL_POS.z + 1.5,
+    lookAtX: PARADE_BELL_POS.x,
+    lookAtZ: PARADE_BELL_POS.z,
+    interactTarget: "paradeBell",
     keywords: "아침 점호 소집 종 standup bell parade rally",
   },
   {
@@ -195,7 +209,10 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     icon: "mail",
     tone: "teal",
     warpX: MAILBOX_POS.x,
-    warpZ: MAILBOX_POS.z + 1.2,
+    warpZ: MAILBOX_POS.z + 1.45,
+    lookAtX: MAILBOX_POS.x,
+    lookAtZ: MAILBOX_POS.z,
+    interactTarget: "mailbox",
     keywords: "함대 우체통 편지 보고 소식 mailbox mail report",
   },
   {
@@ -205,7 +222,10 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     icon: "fire",
     tone: "amber",
     warpX: WORLD_CAMPFIRE_BENCH_POS.x,
-    warpZ: WORLD_CAMPFIRE_BENCH_POS.z,
+    warpZ: WORLD_CAMPFIRE_BENCH_POS.z + 1.15,
+    lookAtX: WORLD_CAMPFIRE_BENCH_POS.faceX,
+    lookAtZ: WORLD_CAMPFIRE_BENCH_POS.faceZ,
+    interactTarget: "campfire",
     keywords: "모닥불 불멍 휴식 벤치 campfire fire bench",
   },
   {
@@ -214,8 +234,11 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     subKey: "theWorld.fastTravel.landmarkPondSub",
     icon: "sparkle",
     tone: "cerulean",
-    warpX: STARLIGHT_POND_POS.x - 1.9,
-    warpZ: STARLIGHT_POND_POS.z,
+    warpX: STARLIGHT_POND_POS.x + 0.1,
+    warpZ: STARLIGHT_POND_POS.z + 2.55,
+    lookAtX: STARLIGHT_POND_POS.x,
+    lookAtZ: STARLIGHT_POND_POS.z,
+    interactTarget: "pond",
     keywords: "별빛 연못 물고기 방생 pond starlight fish",
   },
   {
@@ -226,6 +249,9 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     tone: "teal",
     warpX: 0,
     warpZ: 7.8,
+    lookAtX: 0,
+    lookAtZ: 10.54,
+    interactTarget: "fishing",
     keywords: "시냇가 낚시터 낚시 강가 fishing brook stream",
   },
   {
@@ -234,8 +260,10 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     subKey: "theWorld.fastTravel.landmarkRoundtableSub",
     icon: "crew",
     tone: "indigo",
-    warpX: WORLD_ROUNDTABLE_POS.x + 1.4,
-    warpZ: WORLD_ROUNDTABLE_POS.z + 1.4,
+    warpX: WORLD_ROUNDTABLE_POS.x + 1.8,
+    warpZ: WORLD_ROUNDTABLE_POS.z + 2.6,
+    lookAtX: WORLD_ROUNDTABLE_POS.x,
+    lookAtZ: WORLD_ROUNDTABLE_POS.z,
     keywords: "합동 작전 원탁 태스크포스 회의 roundtable taskforce",
   },
 ];
@@ -313,7 +341,7 @@ export interface WorldHudProps {
   readonly onOpenMailbox?: (() => void) | undefined;
   readonly onRingParadeBell?: (() => void) | undefined;
   readonly villages?: readonly WorldVillageSpec[] | undefined;
-  readonly onWarpTo?: ((x: number, z: number, label: string) => void) | undefined;
+  readonly onWarpTo?: ((x: number, z: number, label: string, options?: WorldWarpOptions) => void) | undefined;
   readonly onWarpToDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onWarpAndChat?: ((village: WorldVillageSpec, district?: WorldDistrictSpec) => void) | undefined;
   readonly onFocusWorkingActor?: ((actorId: string) => void) | undefined;
@@ -800,15 +828,21 @@ export const WorldHud = memo(function WorldHud({
     return () => window.cancelAnimationFrame(id);
   }, [expandedVillageIds, filteredVillages, isFastTravelOpen, updateListScrollHint]);
 
-  const handleWarpDestination = (x: number, z: number, label: string, _toastText?: string) => {
+  const handleWarpDestination = (
+    x: number,
+    z: number,
+    label: string,
+    _toastText?: string,
+    options?: WorldWarpOptions,
+  ) => {
     if (!guardDrawerDraftBeforeSwitch()) return;
     closeAllPopovers();
     playWarp();
     if (onWarpTo) {
-      onWarpTo(x, z, label);
+      onWarpTo(x, z, label, options);
     } else {
       closeAllWorldModals();
-      requestWorldTeleport(x, z);
+      requestWorldTeleport(x, z, options);
     }
   };
 
@@ -839,7 +873,12 @@ export const WorldHud = memo(function WorldHud({
       onRingParadeBell();
       return;
     }
-    handleWarpDestination(landmark.warpX, landmark.warpZ, t(landmark.labelKey));
+    handleWarpDestination(landmark.warpX, landmark.warpZ, t(landmark.labelKey), undefined, {
+      lookAtX: landmark.lookAtX,
+      lookAtZ: landmark.lookAtZ,
+      exactLanding: true,
+      ...(landmark.interactTarget ? { interactTarget: landmark.interactTarget } : {}),
+    });
   };
 
   const handleWarpAndChat = (village: WorldVillageSpec, district?: WorldDistrictSpec) => {
@@ -867,14 +906,9 @@ export const WorldHud = memo(function WorldHud({
     });
   };
 
-  const handleTogglePin = (key: string, label: string) => {
+  const handleTogglePin = (key: string, _label: string) => {
     playDistrictSelect();
-    const pinned = togglePinnedDestination(key);
-    onStatusBanner(
-      t(pinned ? "theWorld.fastTravel.pinnedToast" : "theWorld.fastTravel.unpinnedToast", {
-        name: label,
-      }),
-    );
+    togglePinnedDestination(key);
   };
 
   const handleConfirmResetProgress = () => {
@@ -1369,6 +1403,7 @@ export const WorldHud = memo(function WorldHud({
                             role="menuitem"
                             data-ft-idx={lmIdx}
                             data-ft-landmark={landmark.id}
+                            aria-current={lmSelected ? "true" : undefined}
                             className={`the-world-fast-travel-landmark-btn${lmSelected ? " is-kbd-active" : ""}${showStandupBadge ? " is-attention" : ""}`}
                             title={t(landmark.subKey)}
                             onMouseEnter={() => {
@@ -1376,7 +1411,7 @@ export const WorldHud = memo(function WorldHud({
                             }}
                             onClick={() => handleSelectLandmark(landmark)}
                           >
-                            <WorldIcon name={landmark.icon} size={13} tone={landmark.tone} />
+                            <WorldIcon name={landmark.icon} size={12} tone={landmark.tone} />
                             <span className="the-world-fast-travel-landmark-name">{t(landmark.labelKey)}</span>
                             {showStandupBadge ? (
                               <span className="the-world-hud-badge">{effectiveUrgentCount}</span>
@@ -2118,15 +2153,7 @@ export const WorldHud = memo(function WorldHud({
                     aria-label={t("theWorld.graphics.aria")}
                     onClick={() => {
                       playDistrictHover();
-                      const next = cycleGraphicsQuality();
-                      const modeLabel = t(
-                        next === "high"
-                          ? "theWorld.graphics.high"
-                          : next === "eco"
-                            ? "theWorld.graphics.eco"
-                            : "theWorld.graphics.auto",
-                      );
-                      onStatusBanner(t("theWorld.graphics.toast", { mode: modeLabel }));
+                      cycleGraphicsQuality();
                     }}
                   >
                     <WorldIcon

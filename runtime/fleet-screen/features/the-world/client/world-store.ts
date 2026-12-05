@@ -889,7 +889,14 @@ export interface WorldStoreSnapshot {
   readonly choreography: WorldChoreographyCommand | null;
   readonly emoteCommand: { readonly nonce: number; readonly actorId: string; readonly emote: WorldActorEmote } | null;
   readonly approachRequest: { readonly nonce: number; readonly actorId: string } | null;
-  readonly teleportRequest: { readonly nonce: number; readonly x: number; readonly z: number } | null;
+  readonly teleportRequest: {
+    readonly nonce: number;
+    readonly x: number;
+    readonly z: number;
+    readonly lookAtX?: number | undefined;
+    readonly lookAtZ?: number | undefined;
+    readonly exactLanding?: boolean | undefined;
+  } | null;
   readonly localSpeeches: Readonly<Record<string, { readonly text: string; readonly nonce: number }>>;
 }
 
@@ -2869,12 +2876,27 @@ export function requestApproachActor(actorId: string): void {
   emit();
 }
 
-export function requestWorldTeleport(x: number, z: number): void {
+export function requestWorldTeleport(
+  x: number,
+  z: number,
+  options?: {
+    readonly lookAtX?: number | undefined;
+    readonly lookAtZ?: number | undefined;
+    readonly exactLanding?: boolean | undefined;
+  },
+): void {
   storeRef.state = {
     ...storeRef.state,
     overviewMode: false,
     sittingAtCampfire: false,
-    teleportRequest: { nonce: nextNonce(), x, z },
+    teleportRequest: {
+      nonce: nextNonce(),
+      x,
+      z,
+      ...(options?.lookAtX !== undefined ? { lookAtX: options.lookAtX } : {}),
+      ...(options?.lookAtZ !== undefined ? { lookAtZ: options.lookAtZ } : {}),
+      ...(options?.exactLanding !== undefined ? { exactLanding: options.exactLanding } : {}),
+    },
   };
   emit();
 }

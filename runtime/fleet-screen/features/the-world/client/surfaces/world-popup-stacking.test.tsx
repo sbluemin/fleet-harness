@@ -663,17 +663,14 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       function WheelAndShortcutHarness() {
         const rootRef = useRef<HTMLDivElement | null>(null);
         const falseRef = useRef(false);
+        const nullTargetRef = useRef<null>(null);
         const [externalOpen, setExternalOpen] = useState(true);
         useWorldShortcuts({
           rootRef,
           controlsGuideOpenRef: falseRef,
           fastTravelOpenRef: falseRef,
           pondViewOpenRef: falseRef,
-          nearMailboxRef: falseRef,
-          nearParadeBellRef: falseRef,
-          nearCampfireRef: falseRef,
-          nearPondRef: falseRef,
-          nearFishingWaterRef: falseRef,
+          activeInteractTargetRef: nullTargetRef,
           onToggleControlsGuide: vi.fn(),
           onCloseControlsGuide: vi.fn(),
           onToggleFastTravel: vi.fn(),
@@ -806,17 +803,14 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         const store = useWorldStore();
         const rootRef = useRef<HTMLDivElement | null>(null);
         const falseRef = useRef(false);
+        const nullTargetRef = useRef<null>(null);
         const [externalOpen, setExternalOpen] = useState(false);
         useWorldShortcuts({
           rootRef,
           controlsGuideOpenRef: falseRef,
           fastTravelOpenRef: falseRef,
           pondViewOpenRef: falseRef,
-          nearMailboxRef: falseRef,
-          nearParadeBellRef: falseRef,
-          nearCampfireRef: falseRef,
-          nearPondRef: falseRef,
-          nearFishingWaterRef: falseRef,
+          activeInteractTargetRef: nullTargetRef,
           onToggleControlsGuide: vi.fn(),
           onCloseControlsGuide: vi.fn(),
           onToggleFastTravel: vi.fn(),
@@ -1128,6 +1122,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       function HudPopoversHarness() {
         const rootRef = useRef<HTMLDivElement | null>(null);
         const falseRef = useRef(false);
+        const nullTargetRef = useRef<null>(null);
         const [fastTravelOpen, setFastTravelOpen] = useState(true);
         const [externalOpen, setExternalOpen] = useState(false);
         useWorldShortcuts({
@@ -1135,11 +1130,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
           controlsGuideOpenRef: falseRef,
           fastTravelOpenRef: falseRef,
           pondViewOpenRef: falseRef,
-          nearMailboxRef: falseRef,
-          nearParadeBellRef: falseRef,
-          nearCampfireRef: falseRef,
-          nearPondRef: falseRef,
-          nearFishingWaterRef: falseRef,
+          activeInteractTargetRef: nullTargetRef,
           onToggleControlsGuide: vi.fn(),
           onCloseControlsGuide: vi.fn(),
           onToggleFastTravel: () => setFastTravelOpen((prev) => !prev),
