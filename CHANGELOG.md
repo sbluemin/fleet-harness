@@ -5,6 +5,42 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.327.0] - 2026-12-05
+
+### fleet-console
+
+#### Added
+- Commodores can find memories across all branches and consolidate them while idle or on request. The person's words stay protected, and archived entries can be restored.
+- Agents can use different apps at the same time on macOS and Windows. The operator indicator shows who is using each app and lets you stop one agent without stopping the others.
+- Add Morning Standup, Living Village status auras, and in-world Roundtable meeting mode for TaskForces in The World.
+
+#### Changed
+- Switch between Commodore chat and its network from the desktop conversation's right rail without losing sight of context, objectives, or routines.
+- Browse plugins in the main workspace instead of a popup, switch between global and Commodore-specific settings, and return from a plugin's details without losing your place in the list.
+- When a Commodore creates another Commodore, the required handoff arrives as the first message in the new conversation.
+- The Intel tab is gone. On startup, Fleet moves existing intel into each Commodore's memory.
+- Open plugins from the top of the sidebar, alongside approvals and The World.
+- Find the archive in Settings or open it from the Objectives row. The sidebar menu keeps only Help and Settings.
+- Refresh The World with an adaptive time-of-day glass HUD, plaza landmark fast-travel, subtle character hover outlines, and refined Admiral appearance.
+- When creating a Commodore, you can choose supported models for it and its Commanders without enabling them for automatic routing.
+- Commodores now use your own Claude or Antigravity settings, including Claude's commit and PR attribution preferences. Fleet keeps the Claude conversation record; Antigravity also keeps its native history. Fleet-managed plugins stay outside your plugin library.
+
+#### Fixed
+- The World chat now shows visual cards in agent replies instead of their source code.
+
+### fleet-desktop
+
+#### Added
+- On macOS and Windows, enable The World and its Desktop Companion option in experimental settings, then start the companion from The World in the sidebar. Drag a commodore to a spot on your desktop or click to chat; reopening Fleet returns you to the main window.
+
+#### Changed
+- Manage a remote or WSL console from the chip beside its commodores. If the list fails to load, the machine bar still opens management for those consoles. This computer shows status only.
+
+### fleet-mobile
+
+#### Changed
+- The Android app shows the home screen sooner, even when your Consoles are offline.
+
 ## [1.326.2] - 2026-12-04
 
 ### fleet-console
