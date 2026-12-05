@@ -147,35 +147,6 @@
 .side-bar-commander-list .side-bar-cluster-row:hover .commander-row-glyphs,
 .commander-tab--card .side-bar-cluster-row:focus-within .commander-row-glyphs,
 .side-bar-commander-list .side-bar-cluster-row:focus-within .commander-row-glyphs { display: inline-flex; }
-/* 좌측 컴팩트 행의 보조 단추는 행 끝에 붙인다. 제목·임무 링의 폭을 쓰지 않고,
-   스크롤 목록 밖으로 포인터를 옮기는 동안에도 같은 행의 호버가 이어진다. */
-@supports (anchor-scope: --commander-row) {
-  .side-bar-commander-list .side-bar-cluster-row--compact-objective {
-    anchor-name: --commander-row;
-    anchor-scope: --commander-row;
-  }
-  /* 공통 눌림 축소가 fixed 도구의 기준 상자를 바꾸면 포인터를 뗄 때 다른 곳이 눌린다. */
-  .side-bar-commander-list .side-bar-cluster-row--compact-objective:active {
-    transform: none !important;
-  }
-  .side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs {
-    position: fixed;
-    position-anchor: --commander-row;
-    left: anchor(right);
-    top: anchor(center);
-    translate: 0 -50%;
-    position-visibility: anchors-visible;
-    padding: 3px;
-    border-radius: var(--radius-xs);
-    background: var(--surface-panel);
-    box-shadow: var(--popover-surface-shadow);
-  }
-  /* 폭 조절 손잡이를 건너는 4px에서도 도구의 호버를 잃지 않는다.
-     포인터가 행·도구를 벗어나면 손잡이는 원래 층에서 바로 잡힌다. */
-  .objective-records-side-bar:has(.side-bar-commander-list .side-bar-cluster-row--compact-objective:hover) .objective-records-side-bar-resize-handle {
-    z-index: -1;
-  }
-}
 .commander-row-glyph { position: relative; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-tertiary); cursor: pointer; }
 .commander-row-glyph svg { width: 14px; height: 14px; }
 .commander-row-glyph:hover { background: var(--wash-hover); color: var(--text-primary); }
@@ -330,6 +301,44 @@
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-fraction {
   color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
   transition: color var(--duration-slow) var(--ease-soft);
+}
+/* 좌측 행만 목록의 오른쪽 안여백까지 쓴다. 기본에는 늘어난 20px를 그대로 남겨
+   제목과 링의 자리를 보존하고, 가리킬 때만 그 여백에서 세 단추를 펼친다. */
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--compact-objective:has(.commander-row-glyphs) {
+  margin-inline-end: -10px;
+  padding-inline-end: 0;
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside {
+  reading-flow: flex-visual;
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective :is(.side-bar-cluster-row-progress, .side-bar-cluster-row-progress-static) {
+  order: -1;
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs {
+  --action-width: 22px;
+  --action-gap: 2px;
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: var(--action-gap);
+  inline-size: 14px; /* 앞의 aside 간격 6px와 합쳐 20px */
+  overflow: clip;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: inline-size var(--duration-base) var(--ease-soft), opacity var(--duration-base) var(--ease-soft), visibility 0s var(--duration-base);
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyph {
+  flex: 0 0 var(--action-width);
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .commander-row-glyphs {
+  inline-size: calc(3 * var(--action-width) + 2 * var(--action-gap));
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs { transition: none; }
 }
 .side-bar-cluster-row-ring {
   display: inline-grid;
