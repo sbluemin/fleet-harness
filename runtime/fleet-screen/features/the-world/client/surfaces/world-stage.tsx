@@ -1846,13 +1846,89 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.lifecycle]);
 
   const handleOpenUrgentActor = useCallback((actorId: string) => {
-    if (getWorldStoreSnapshot().cinemaMode) {
-      setCinemaMode(false);
+    clearPendingDiveArrival();
+    const snap = getWorldStoreSnapshot();
+    if (snap.cinemaMode) setCinemaMode(false);
+    if (snap.overviewMode) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
     }
+    if (snap.sittingAtCampfire) setSittingAtCampfire(false);
+    if (snap.selectedDistrictId !== null) selectDistrict(null);
+    if (snap.standupOpen) closeStandup();
+
+    const targetActor = actorsRef.current.find((a) => a.id === actorId) ?? null;
+    if (targetActor) {
+      if (targetActor.role === "commodore" && targetActor.commodoreId) {
+        deps.ensureCommodoreTranscript(targetActor.commodoreId);
+      } else {
+        const timelineId = targetActor.rootObjectiveId ?? targetActor.objectiveId ?? null;
+        if (timelineId) deps.ensureObjectiveTimeline(timelineId);
+      }
+    }
+
+    const triggerUrgentArrival = () => {
+      const liveActor = actorsRef.current.find((a) => a.id === actorId) ?? targetActor;
+      if (!liveActor) return;
+      const liveRt = runtimeRef.current;
+      if (!liveRt) return;
+      const tNow = getWorldT(deps.commodore.language());
+      liveRt.playEmote(liveActor.id, liveActor.role === "commodore" ? "greet" : "cheer");
+      const greeting = liveActor.role !== "commodore"
+        ? tNow("theWorld.sidebarFocus.greetingObjective")
+        : liveActor.state === "error"
+          ? tNow("theWorld.sidebarFocus.greetingError")
+          : liveActor.needsAttention
+            ? tNow("theWorld.sidebarFocus.greetingAttention")
+            : liveActor.state === "running"
+              ? tNow("theWorld.sidebarFocus.greetingWorking")
+              : tNow("theWorld.sidebarFocus.greetingIdle");
+      liveRt.pushSpeech(liveActor.id, greeting);
+    };
+
+    const openUrgentDrawer = () => {
+      const liveActor = actorsRef.current.find((a) => a.id === actorId) ?? targetActor;
+      const targetObjectiveId =
+        liveActor && liveActor.role !== "commodore"
+          ? (liveActor.rootObjectiveId ?? liveActor.objectiveId ?? null)
+          : null;
+      if (targetObjectiveId) {
+        openActorPanel(liveActor?.id ?? actorId, "goals", targetObjectiveId);
+      } else {
+        openActorDialogue(liveActor?.id ?? actorId);
+      }
+    };
+
+    const rt = runtimeRef.current;
+    if (rt) {
+      const startedDive = rt.approachActor(actorId, { animate: true });
+      if (startedDive) {
+        closeActorInteraction();
+        playWarp();
+        const token = diveArrivalTokenRef.current + 1;
+        diveArrivalTokenRef.current = token;
+        pendingDiveArrivalRef.current = {
+          token,
+          onImpact: () => {
+            playMongleChirp();
+            triggerUrgentArrival();
+          },
+          onOpenDrawer: () => {
+            openUrgentDrawer();
+          },
+        };
+        return;
+      }
+      playMongleChirp();
+      triggerUrgentArrival();
+      openUrgentDrawer();
+      return;
+    }
+
     playMongleChirp();
     requestApproachActor(actorId);
-    openActorDialogue(actorId);
-  }, []);
+    openUrgentDrawer();
+  }, [clearPendingDiveArrival, deps]);
 
   const handleFocusWorkingActor = useCallback((actorId: string) => {
     const snap = getWorldStoreSnapshot();
@@ -2521,6 +2597,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!req || store.lifecycle !== "open") return;
     clearSidebarFocusRequest();
     clearPendingDiveArrival();
+    selectDistrict(null);
+    closeStandup();
+    closeQuickJump();
+    closeDistrictContextMenu();
+    closeSkyQuickMenu();
     closeQuestBoard();
     closeWarRoom();
     setStampBookOpen(false);
@@ -2579,11 +2660,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
     };
     const openArrivalDrawer = () => {
-      if (!targetActor) return;
+      const liveActor = req.kind === "objective" && req.objectiveId
+        ? (actorsRef.current.find((a) => a.objectiveId === req.objectiveId || a.rootObjectiveId === req.objectiveId)
+          ?? actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === req.commodoreId)
+          ?? targetActor)
+        : (actorsRef.current.find((a) => a.role === "commodore" && a.commodoreId === req.commodoreId)
+          ?? targetActor);
+      if (!liveActor) return;
       if (req.kind === "objective" && req.objectiveId) {
-        openActorPanel(targetActor.id, "goals", req.objectiveId);
+        openActorPanel(liveActor.id, "goals", req.objectiveId);
       } else {
-        openActorDialogue(targetActor.id);
+        openActorDialogue(liveActor.id);
       }
     };
 

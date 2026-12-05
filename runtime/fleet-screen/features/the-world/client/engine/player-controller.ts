@@ -312,6 +312,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   ];
   const FOCUS_YAW_OFFSETS_CUSTOMIZER = [0, 0.62, -0.62, 1.25, -1.25, 1.95, -1.95, Math.PI] as const;
   const FOCUS_YAW_OFFSETS_DISTRICT = [0, -0.44, 0.44, -0.92, 0.92, -1.48, 1.48, Math.PI] as const;
+  const FOCUS_YAW_OFFSETS_APPROACH = [0, 0.52, -0.52, 1.05, -1.05, 1.62, -1.62, 2.25, -2.25, Math.PI] as const;
+  const APPROACH_SPOT_OFFSETS = [0, 0.52, -0.52, 1.05, -1.05, 1.57, -1.57, 2.09, -2.09, 2.62, -2.62, Math.PI] as const;
+  let cachedCameraOccluders: readonly CameraOccluder[] = [];
   let autoWarpCam: {
     yaw: number;
     pitch: number;
@@ -395,8 +398,19 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     elapsed: number;
     faceYaw: number;
     targetCamYaw: number;
+    clearCheckTarget?: { readonly x: number; readonly y: number; readonly z: number } | undefined;
+    clearChecked?: boolean | undefined;
   }
   let diveState: MeteorDiveState | null = null;
+  let pendingApproachClear: {
+    readonly endX: number;
+    readonly endY: number;
+    readonly endZ: number;
+    readonly focusX: number;
+    readonly focusY: number;
+    readonly focusZ: number;
+    readonly preferredYaw: number;
+  } | null = null;
   let pendingTakeoffCue = false;
   let pendingChargeCue = false;
   let pendingAscendCue = false;
@@ -645,6 +659,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     endGy: number,
     faceYaw: number,
     targetCamYaw = normalizeAngle(faceYaw + Math.PI),
+    clearCheckTarget?: { readonly x: number; readonly y: number; readonly z: number },
   ): void {
     const startX = player.x;
     const startY = player.y;
@@ -663,6 +678,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     sittingAtCampfire = false;
     pendingLandDive = false;
     autoLandingCamYaw = null;
+    pendingApproachClear = null;
     skyBoostBurstTimer = 0;
     player.takeoffPhase = "none";
     player.takeoffProgress = 0;
@@ -692,6 +708,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       elapsed: 0,
       faceYaw,
       targetCamYaw,
+      ...(clearCheckTarget ? { clearCheckTarget, clearChecked: false } : {}),
     };
     pendingDiveCue = true;
   }
@@ -842,6 +859,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         jumpedFromGround = false;
         player.yaw = landing.faceYaw;
         autoLandingCamYaw = warpCamYaw;
+        pendingApproachClear = null;
         snapSpringArmOnNextFrame = true;
         if (snapCam) {
           cameraTarget.set(landing.x, Math.max(-0.05, landing.endGy) + 1.12, landing.z);
@@ -865,11 +883,59 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const dx = player.x - targetX;
       const dz = player.z - targetZ;
       const d = Math.hypot(dx, dz);
-      const dirX = d > 0.25 ? dx / d : 0;
-      const dirZ = d > 0.25 ? dz / d : 1;
-      const desiredX = targetX + dirX * 2.15;
-      const desiredZ = targetZ + dirZ * 2.15;
-      const safe = resolveMovement(targetX, targetZ, desiredX, desiredZ, 0.52);
+      const baseAngle = d > 0.25 ? Math.atan2(dx, dz) : 0;
+      const computeSpotBuildingMargin = (sx: number, sz: number, angle: number): number => {
+        if (cachedCameraOccluders.length === 0) return 99;
+        const sinA = Math.sin(angle);
+        const cosA = Math.cos(angle);
+        const leftSin = Math.sin(angle - 0.30);
+        const leftCos = Math.cos(angle - 0.30);
+        const rightSin = Math.sin(angle + 0.22);
+        const rightCos = Math.cos(angle + 0.22);
+        let minMargin = 99;
+        for (let i = 0; i < cachedCameraOccluders.length; i += 1) {
+          const occ = cachedCameraOccluders[i]!;
+          if (occ.kind === "foliage" || occ.height < 2.0) continue;
+          const spotMargin = Math.hypot(sx - occ.x, sz - occ.z) - occ.radius;
+          if (spotMargin < minMargin) minMargin = spotMargin;
+          const b1Margin = Math.hypot(sx + sinA * 3.2 - occ.x, sz + cosA * 3.2 - occ.z) - occ.radius;
+          if (b1Margin < minMargin) minMargin = b1Margin;
+          const b2Margin = Math.hypot(sx + sinA * 6.2 - occ.x, sz + cosA * 6.2 - occ.z) - occ.radius;
+          if (b2Margin < minMargin) minMargin = b2Margin;
+          const l1Margin = Math.hypot(sx + leftSin * 4.2 - occ.x, sz + leftCos * 4.2 - occ.z) - occ.radius;
+          if (l1Margin < minMargin) minMargin = l1Margin;
+          const r1Margin = Math.hypot(sx + rightSin * 4.2 - occ.x, sz + rightCos * 4.2 - occ.z) - occ.radius;
+          if (r1Margin < minMargin) minMargin = r1Margin;
+        }
+        return minMargin;
+      };
+      let safe = resolveMovement(
+        targetX,
+        targetZ,
+        targetX + Math.sin(baseAngle) * 2.15,
+        targetZ + Math.cos(baseAngle) * 2.15,
+        0.52,
+      );
+      let bestSpotScore = -Infinity;
+      for (let i = 0; i < APPROACH_SPOT_OFFSETS.length; i += 1) {
+        const candAngle = baseAngle + APPROACH_SPOT_OFFSETS[i]!;
+        const candDesiredX = targetX + Math.sin(candAngle) * 2.15;
+        const candDesiredZ = targetZ + Math.cos(candAngle) * 2.15;
+        const cand = resolveMovement(targetX, targetZ, candDesiredX, candDesiredZ, 0.52);
+        const pushback = Math.hypot(cand.x - candDesiredX, cand.z - candDesiredZ);
+        const actorDist = Math.hypot(cand.x - targetX, cand.z - targetZ);
+        const blocked = pushback > 0.35 || actorDist < 1.55;
+        const wallMargin = computeSpotBuildingMargin(cand.x, cand.z, candAngle);
+        if (!blocked && wallMargin >= 2.15) {
+          safe = cand;
+          break;
+        }
+        const score = (blocked ? -10 : 0) + Math.min(wallMargin, 3.0) - Math.abs(APPROACH_SPOT_OFFSETS[i]!) * 0.08;
+        if (score > bestSpotScore) {
+          bestSpotScore = score;
+          safe = cand;
+        }
+      }
       const endGy = Math.max(0.05, getGroundHeight(safe.x, safe.z));
       const faceYaw = Math.atan2(targetX - safe.x, targetZ - safe.z);
       const reduceMotion = options?.reducedMotion === true || mediaReducedMotion;
@@ -878,6 +944,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         && !reduceMotion
         && (overviewMode || player.flying || player.diving || player.flightAlt > 1.5 || d > 3.5);
 
+      const preferredCamYaw = normalizeAngle(faceYaw + Math.PI);
+      const focusTargetY = Math.max(0.05, getGroundHeight(targetX, targetZ)) + 1.12;
       if (shouldDive) {
         autoWarpCam = null;
         panelCamSnapshot = null;
@@ -887,7 +955,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         prevFocusFraming = "none";
         prevFocusActorX = Number.NaN;
         prevFocusActorZ = Number.NaN;
-        beginMeteorDiveTo(safe.x, safe.z, endGy, faceYaw, normalizeAngle(faceYaw + Math.PI));
+        beginMeteorDiveTo(safe.x, safe.z, endGy, faceYaw, preferredCamYaw, {
+          x: targetX,
+          y: focusTargetY,
+          z: targetZ,
+        });
         orbitAnchor.set(
           Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, targetX)),
           Math.max(0.5, getGroundHeight(targetX, targetZ)) + 0.9,
@@ -902,6 +974,15 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       diveState = null;
       pendingLandDive = false;
       autoLandingCamYaw = null;
+      pendingApproachClear = {
+        endX: safe.x,
+        endY: endGy,
+        endZ: safe.z,
+        focusX: targetX,
+        focusY: focusTargetY,
+        focusZ: targetZ,
+        preferredYaw: preferredCamYaw,
+      };
       autoWarpCam = null;
       panelCamRestore = null;
       autoDialogueYaw = null;
@@ -956,6 +1037,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       pondFocus = null;
       pendingLandDive = false;
       autoLandingCamYaw = null;
+      pendingApproachClear = null;
       autoWarpCam = null;
       autoDialogueYaw = null;
       customizerFaceTargetYaw = null;
@@ -1142,6 +1224,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       customizerFaceTargetYaw = null;
       focusManualOrbitTimer = 3.5;
       autoLandingCamYaw = null;
+      pendingApproachClear = null;
       autoWarpCam = null;
       panelCamRestore = null;
       if (panelCamSnapshot !== null && (prevFocusFraming === "drawer" || prevFocusFraming === "customizer")) {
@@ -1832,8 +1915,125 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         return bestYaw;
       };
 
+      if (opts.getCameraOccluders) {
+        cachedCameraOccluders = opts.getCameraOccluders();
+      }
+      // 카메라 시야(특히 좌측 1/3 전경)에 가까운 건물 벽·지붕이 크게 걸리지 않도록 정적 건물 실린더 프러스텀 여백을 계산한다.
+      const measureBuildingFrustumClearance = (
+        candYaw: number,
+        desiredD: number,
+        desiredP: number,
+        tx: number,
+        tz: number,
+      ): number => {
+        if (!opts.getCameraOccluders) return desiredD;
+        const occluders = opts.getCameraOccluders();
+        if (occluders.length === 0) return desiredD;
+        const horizD = Math.cos(desiredP) * desiredD;
+        const sinY = Math.sin(candYaw);
+        const cosY = Math.cos(candYaw);
+        const camX = tx + sinY * horizD;
+        const camZ = tz + cosY * horizD;
+        const fwdX = -sinY;
+        const fwdZ = -cosY;
+        const rightX = cosY;
+        const rightZ = -sinY;
+        let best = desiredD;
+        for (let i = 0; i < occluders.length; i += 1) {
+          const occ = occluders[i]!;
+          if (occ.kind === "foliage" || occ.height < 2.0) continue;
+          const vx = occ.x - camX;
+          const vz = occ.z - camZ;
+          const depth = vx * fwdX + vz * fwdZ;
+          if (depth < -occ.radius - 0.6 || depth > horizD + 1.4) continue;
+          const lat = vx * rightX + vz * rightZ;
+          const halfW = Math.max(1.0, Math.max(0, depth) * 0.52);
+          if (lat + occ.radius > -halfW - 0.65 && lat - occ.radius < halfW * 0.45) {
+            const effectiveDist = Math.max(1.0, depth - occ.radius - 0.5);
+            if (effectiveDist < best) best = effectiveDist;
+          }
+        }
+        return best;
+      };
+
       // 우측 드로어 2샷 프레이밍 전용 시야 검증: 우측 오프셋(latShift) 적용 후의 실제 카메라 좌표에서
-      // 타깃 중심뿐만 아니라 좌측에 서는 대상 사령관(focusActorPos)까지의 직선 시선이 건물 지붕·수목에 가리지 않는지 측정한다.
+      // 타깃 중심뿐만 아니라 좌측에 서는 대상 사령관(focusActorPos)과 좌측 프러스텀 건물·지붕 처마 차폐까지 측정한다.
+      const resolveApproachClearYaw = (
+        preferredYaw: number,
+        endX: number,
+        endY: number,
+        endZ: number,
+        focusX: number,
+        focusY: number,
+        focusZ: number,
+      ): number => {
+        const checkDist = Math.max(camDist, 9.0);
+        const checkPitch = 0.28;
+        const clearThreshold = checkDist * 0.90;
+        const midX = (endX + focusX) * 0.5;
+        const midZ = (endZ + focusZ) * 0.5;
+        const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.12;
+        const landingY = Math.max(-0.05, endY) + 1.12;
+        let bestYaw = preferredYaw;
+        let bestClear = -1;
+        for (let i = 0; i < FOCUS_YAW_OFFSETS_APPROACH.length; i += 1) {
+          const candYaw = normalizeAngle(preferredYaw + FOCUS_YAW_OFFSETS_APPROACH[i]!);
+          const centerClear = measureYawClearance(candYaw, checkPitch, midX, midY, midZ, checkDist, undefined, true);
+          const leftMidClear = measureYawClearance(normalizeAngle(candYaw - 0.22), checkPitch, midX, midY, midZ, checkDist, undefined, true);
+          const leftEdgeClear = measureYawClearance(normalizeAngle(candYaw - 0.38), checkPitch, midX, midY, midZ, checkDist, undefined, true);
+          const rightMidClear = measureYawClearance(normalizeAngle(candYaw + 0.18), checkPitch, midX, midY, midZ, checkDist, undefined, true);
+          const playerClear = measureYawClearance(candYaw, checkPitch, endX, landingY, endZ, checkDist, undefined, true);
+          const focusClear = measureYawClearance(candYaw, checkPitch, focusX, focusY, focusZ, checkDist, undefined, true);
+          const buildingFrustumClear = measureBuildingFrustumClearance(candYaw, checkDist, checkPitch, midX, midZ);
+          const clear = Math.min(
+            centerClear,
+            leftMidClear,
+            leftEdgeClear,
+            rightMidClear,
+            playerClear,
+            focusClear,
+            buildingFrustumClear,
+          );
+          if (clear >= clearThreshold) return candYaw;
+          if (clear > bestClear) {
+            bestClear = clear;
+            bestYaw = candYaw;
+          }
+        }
+        return bestYaw;
+      };
+
+      if (diveState && diveState.clearCheckTarget && !diveState.clearChecked) {
+        diveState.clearChecked = true;
+        diveState.targetCamYaw = resolveApproachClearYaw(
+          diveState.targetCamYaw,
+          diveState.endX,
+          diveState.endY,
+          diveState.endZ,
+          diveState.clearCheckTarget.x,
+          diveState.clearCheckTarget.y,
+          diveState.clearCheckTarget.z,
+        );
+      }
+      if (pendingApproachClear) {
+        const clearedYaw = resolveApproachClearYaw(
+          pendingApproachClear.preferredYaw,
+          pendingApproachClear.endX,
+          pendingApproachClear.endY,
+          pendingApproachClear.endZ,
+          pendingApproachClear.focusX,
+          pendingApproachClear.focusY,
+          pendingApproachClear.focusZ,
+        );
+        pendingApproachClear = null;
+        if (reduceMotion) {
+          camYaw = clearedYaw;
+          autoLandingCamYaw = null;
+        } else {
+          autoLandingCamYaw = Math.abs(normalizeAngle(clearedYaw - camYaw)) > 0.02 ? clearedYaw : null;
+        }
+      }
+
       const measureDrawerActorClearance = (
         candYaw: number,
         desiredD: number,
@@ -1849,6 +2049,23 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const shiftedTx = midX + Math.cos(candYaw) * latShift;
         const shiftedTz = midZ - Math.sin(candYaw) * latShift;
         const targetClear = measureYawClearance(candYaw, desiredP, shiftedTx, midY, shiftedTz, desiredD, undefined, true);
+        const leftFrustumClear = measureYawClearance(
+          normalizeAngle(candYaw - 0.24),
+          desiredP,
+          shiftedTx,
+          midY,
+          shiftedTz,
+          desiredD,
+          undefined,
+          true,
+        );
+        const buildingFrustumClear = measureBuildingFrustumClearance(
+          candYaw,
+          desiredD,
+          desiredP,
+          shiftedTx,
+          shiftedTz,
+        );
         const cp = Math.cos(desiredP);
         const camX = shiftedTx + Math.sin(candYaw) * cp * desiredD;
         const camY = midY + Math.sin(desiredP) * desiredD;
@@ -1857,12 +2074,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const ady = camY - focusY;
         const adz = camZ - focusZ;
         const aDist = Math.hypot(adx, ady, adz);
-        if (aDist <= 0.4) return targetClear;
+        if (aDist <= 0.4) return Math.min(targetClear, leftFrustumClear, buildingFrustumClear);
         const aYaw = Math.atan2(adx, adz);
         const aPitch = Math.asin(Math.max(-0.98, Math.min(0.98, ady / aDist)));
         const actorClear = measureYawClearance(aYaw, aPitch, focusX, focusY, focusZ, aDist, undefined, true);
         const normalizedActorClear = (actorClear / aDist) * desiredD;
-        return Math.min(targetClear, normalizedActorClear);
+        return Math.min(targetClear, leftFrustumClear, buildingFrustumClear, normalizedActorClear);
       };
 
       const resolveDrawerTwoShotView = (
