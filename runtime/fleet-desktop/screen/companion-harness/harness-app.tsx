@@ -406,29 +406,12 @@ export function HarnessApp() {
     setInjectedStates((prev) => ({ ...prev, [targetCommodoreId]: kind }));
   };
 
-  const handleGiftChange = (event: ChangeEvent<HTMLSelectElement>): void => {
+  const setTargetGift = (value: string): void => {
     const bridge = bridgeRef.current;
-    if (!targetCommodoreId || !bridge) return;
-    const rawValue = event.target.value;
-    const prev = bridge.getSnapshot().commodoreGifts;
-    if (rawValue === "") {
-      if (!(targetCommodoreId in prev)) return;
-      const next: Record<string, WorldAdmiralHat> = { ...prev };
-      delete next[targetCommodoreId];
-      bridge.emitCommodoreGiftsChanged(next);
-      return;
-    }
-    if (!isWorldAdmiralHat(rawValue) || prev[targetCommodoreId] === rawValue) return;
-    bridge.emitCommodoreGiftsChanged({ ...prev, [targetCommodoreId]: rawValue });
-  };
-
-  const handleResetCharacterGift = (): void => {
-    const bridge = bridgeRef.current;
-    if (!targetCommodoreId || !bridge) return;
-    const prev = bridge.getSnapshot().commodoreGifts;
-    if (!(targetCommodoreId in prev)) return;
-    const next: Record<string, WorldAdmiralHat> = { ...prev };
-    delete next[targetCommodoreId];
+    if (!bridge || !targetCommodoreId || (value !== "" && !isWorldAdmiralHat(value))) return;
+    const next = { ...bridge.getSnapshot().commodoreGifts };
+    if (value === "") delete next[targetCommodoreId];
+    else next[targetCommodoreId] = value;
     bridge.emitCommodoreGiftsChanged(next);
   };
 
@@ -773,7 +756,7 @@ export function HarnessApp() {
               data-testid="harness-gift-select"
               value={activeTargetGift ?? ""}
               disabled={!targetCommodoreId}
-              onChange={handleGiftChange}
+              onChange={(event) => setTargetGift(event.target.value)}
             >
               <option value="">{isKo ? "기본 외형" : "Default"}</option>
               {WORLD_ADMIRAL_HATS.map((hat) => (
@@ -789,7 +772,7 @@ export function HarnessApp() {
               className="companion-harness-btn"
               data-testid="harness-gift-reset"
               disabled={!targetCommodoreId || activeTargetGift === undefined}
-              onClick={handleResetCharacterGift}
+              onClick={() => setTargetGift("")}
             >
               {isKo ? "이 캐릭터 선물 초기화" : "Reset Character Gift"}
             </button>

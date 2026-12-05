@@ -131,7 +131,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     chatOpen: false,
     selectedCommodoreId: null,
     overlayVisible: true,
-    commodoreGifts: {},
+    commodoreGifts,
   };
 
   const emitChatTargetChanged = (payload: CompanionChatTargetChangedPayload): void => {
