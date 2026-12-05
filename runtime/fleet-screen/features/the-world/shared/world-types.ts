@@ -262,14 +262,48 @@ export const WORLD_ROUNDTABLE_POS = {
   x: -7.8,
   z: -5.4,
   radius: 2.4,
+  frameYaw: 0.35,
+  stoolCount: 6,
+  stoolRadius: 1.34,
+  outerRing1Radius: 2.68,
+  outerRing2Radius: 3.72,
 } as const;
+
+export type WorldRoundtableDrawerTab = "discussion" | "details" | "actions";
 
 export interface WorldTaskforceSummary {
   readonly id: string;
   readonly name: string;
+  readonly topic?: string | undefined;
   readonly memberCommodoreIds: readonly string[];
   readonly judgingCount: number;
   readonly previewText: string | null;
+}
+
+export interface WorldTaskforceLedgerEvent {
+  readonly seq: number;
+  readonly at: number;
+  readonly speakerKind: "person" | "commodore" | "system";
+  readonly commodoreId?: string | undefined;
+  readonly systemCode?: string | undefined;
+  readonly text: string;
+  readonly mentions: readonly string[];
+  readonly actionCount: number;
+}
+
+export interface WorldTaskforceLiveSnapshot {
+  readonly id: string;
+  readonly name: string;
+  readonly topic: string;
+  readonly memberCommodoreIds: readonly string[];
+  readonly judgingCommodoreIds: readonly string[];
+  readonly chainPaused: boolean;
+  readonly chainCount: number;
+  readonly loaded: boolean;
+  readonly error: boolean;
+  readonly removed: boolean;
+  readonly latestEntry: WorldTaskforceLedgerEvent | null;
+  readonly recentEntries: readonly WorldTaskforceLedgerEvent[];
 }
 
 export interface WorldCommandBoardSummary {
@@ -310,7 +344,7 @@ export interface WorldQuestMissionSummary {
   readonly commodoreActorId: string | null;
   readonly commodoreName: string;
   readonly commodoreTone: IdentityTone;
-  readonly status: "review" | "active" | "completed";
+  readonly status: "review" | "active" | "dormant" | "completed";
   readonly progressDone: number;
   readonly progressTotal: number;
   readonly personWaiting: boolean;
@@ -324,6 +358,7 @@ export interface WorldQuestBoardData {
   readonly pendingApprovals: readonly WorldQuestApprovalSummary[];
   readonly reviewMissions: readonly WorldQuestMissionSummary[];
   readonly activeMissions: readonly WorldQuestMissionSummary[];
+  readonly dormantMissions?: readonly WorldQuestMissionSummary[] | undefined;
   readonly completedMissions: readonly WorldQuestMissionSummary[];
   readonly totalUrgentCount: number;
 }
@@ -346,6 +381,7 @@ export interface WorldActorSpec extends WorldActorAppearance {
   readonly rootObjectiveId?: string | undefined;
   readonly missions?: readonly WorldMissionItem[] | undefined;
   readonly modelLabel?: string | undefined;
+  readonly modelTitle?: string | undefined;
   readonly theaterLabels?: readonly string[] | undefined;
   readonly askCount?: number | undefined;
   readonly summaryLines: readonly string[];

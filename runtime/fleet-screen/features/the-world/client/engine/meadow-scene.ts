@@ -36,6 +36,7 @@ import {
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
   type WorldDistrictSpec,
+  type WorldGraphicsQuality,
   type WorldVillageBiome,
   type WorldVillageSpec,
   type WorldWeatherMode,
@@ -226,6 +227,10 @@ export interface MeadowSceneHandle {
   setDispatchFlags(flags: readonly { readonly x: number; readonly z: number; readonly tone: IdentityTone }[]): void;
   /** 날씨 모드를 시냇물 빗방울 파문과 나비 생태계 가시성에 반영한다. */
   setWeather(mode: WorldWeatherMode): void;
+  /** 그래픽 품질(`auto` / `high` / `eco`)에 맞춰 연기·바이옴 입자·생태계 부하를 조절한다. */
+  setGraphicsQuality(quality: WorldGraphicsQuality): void;
+  /** 현재 프레임에 활성화된 굴뚝 연기 인스턴스 수를 반환한다(성능 진단용). */
+  getActiveSmokeCount(): number;
   /** 제독 메모가 저장된 Theater 구역 상단에 황금 메모 핀을 씬 리빌드 없이 동기화한다. */
   setDistrictNotePins(pins: readonly { readonly x: number; readonly z: number }[]): void;
   /** 좌표가 동/서 아치 목교 데크 위인지 판별한다 (발소리 SFX 구분용). */
@@ -259,7 +264,14 @@ export interface MeadowSceneHandle {
   /** 씬 콜라이더·시냇물·목교에서 자동 베이크된 0-GC 2D 네비게이션 그리드(A* 길찾기용). */
   getNavGrid(): WorldNavGrid;
   resolveMovement(curX: number, curZ: number, nextX: number, nextZ: number, actorRadius?: number): { x: number; z: number };
-  update(dt: number, elapsed: number, nightFactor: number, sunDir: Vector3, cameraQuat?: Quaternion): void;
+  update(
+    dt: number,
+    elapsed: number,
+    nightFactor: number,
+    sunDir: Vector3,
+    cameraQuat?: Quaternion,
+    getActorPosition?: (actorId: string) => { readonly x: number; readonly z: number } | null,
+  ): void;
   dispose(): void;
 }
 
@@ -309,6 +321,8 @@ interface AnimatedStatusBeacon {
   readonly colorHex: number;
   readonly pulseSpeed: number;
   readonly phase: number;
+  readonly commodoreId?: string | undefined;
+  readonly villageRadius?: number | undefined;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -3808,9 +3822,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       });
       for (let i = 0; i < 8; i += 1) {
         const a = (i / 8) * Math.PI * 2;
-        const rx = Math.cos(a) * 1.06;
-        const rz = Math.sin(a) * 1.06;
-        b.addBox(matTimber, [rx, 3.32, rz], [0.07, 2.38, 0.07], [0, -a, -1.04], { castShadow: true });
+        const rx = Math.cos(a) * 1.15;
+        const rz = Math.sin(a) * 1.15;
+        b.addBox(matTimber, [rx, 3.30, rz], [0.07, 2.38, 0.07], [0, -a, 1.063], { castShadow: true });
       }
       b.addCylinder(matBrass, [0, 3.98, 0], [0.28, 0.14, 0.28], undefined, { tapered: true });
       b.addSphere(matBrass, [0, 4.16, 0], [0.18, 0.18, 0.18]);
@@ -4869,6 +4883,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             b.addSphere(matBrass, [px, py + 1.06, pz], [0.16, 0.16, 0.16]);
           }
           addCameraOccluder(px, pz, 0.46, 1.45, 0, "wall");
+          colliders.push({ x: px, z: pz, r: 0.28 });
         }
       } else {
         b.addBox(matWood, [px, py + 0.36, pz], [0.13, 0.76, 0.13], [0, tangYaw, 0]);
@@ -4890,6 +4905,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             b.addBox(matMarble, [mx, my + 0.63, mz], [0.28, 0.08, segLen + 0.10], [0, segYaw, 0]);
           }
           addCameraOccluder(mx, mz, 0.42, 1.15, 0, "wall");
+          colliders.push({ x: mx, z: mz, r: 0.24 });
         } else {
           b.addBox(matWoodLight, [mx, my + 0.52, mz], [0.07, 0.08, segLen + 0.06], [0, segYaw, 0]);
           b.addBox(matWoodLight, [mx, my + 0.28, mz], [0.07, 0.08, segLen + 0.06], [0, segYaw, 0]);
@@ -5000,11 +5016,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 마을 정문 양쪽 문주·상인방 카메라 가림 방지 및 입구 잔디/꽃 정리
+    // 마을 정문 양쪽 문주·상인방 카메라 가림 방지, A* 기둥 우회 콜라이더 및 입구 잔디/꽃 정리
     addGrassClearZone(gx, gz, 2.85);
     addGrassClearBox(gx, gz, 2.85, 1.65, gateFaceYaw);
+    // village-gate-stone.glb 석조 기둥 중심은 ±1.54m(외곽 ±1.98m) — 중앙 1.38m 통로를 보존하면서 기둥 관통을 차단
+    const gatePillarHalfOffset = hasCustomGate && isStoneWall ? 1.68 : gateHalfW;
+    const gatePillarColliderR = isStoneWall ? 0.43 : 0.34;
     for (const side of [-1, 1]) {
+      const pillarX = gx + perpX * gatePillarHalfOffset * side;
+      const pillarZ = gz + perpZ * gatePillarHalfOffset * side;
       addCameraOccluder(gx + perpX * gateHalfW * side, gz + perpZ * gateHalfW * side, 0.72, isStoneWall ? 4.0 : 3.4, 0, "gate");
+      colliders.push({ x: pillarX, z: pillarZ, r: gatePillarColliderR });
     }
     if (isStoneWall) {
       addCameraOccluder(gx, gz, 1.70, 4.0, 2.25, "gate");
@@ -5046,16 +5068,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       addContactShadow(b, signX, signZ, 0.56, 0.56);
       addGrassClearZone(signX, signZ, 1.18);
+      colliders.push({ x: signX, z: signZ, r: 0.34 });
     }
 
     // 입구 가로등 1기 (성채·가을 단풍·설원 테마이면 입구 바깥 양쪽 따뜻한 랜턴 연출 — 성문-석벽 틈 및 푯말 비간섭 오프셋 확보)
     const lampX = gx - perpX * (gateHalfW + 1.15) + gateCos * 0.88;
     const lampZ = gz - perpZ * (gateHalfW + 1.15) + gateSin * 0.88;
     addHangingStreetlamp(b, lampX, lampZ, gateFaceYaw + Math.PI * 0.5, true);
+    colliders.push({ x: lampX, z: lampZ, r: 0.32 });
     if (isCitadelBiome || isAutumnBiome || isSnowTheme) {
       const rightLampX = gx + perpX * (gateHalfW + 1.65) + gateCos * 1.15;
       const rightLampZ = gz + perpZ * (gateHalfW + 1.65) + gateSin * 1.15;
       addHangingStreetlamp(b, rightLampX, rightLampZ, gateFaceYaw - Math.PI * 0.5, isAutumnBiome || isSnowTheme);
+      colliders.push({ x: rightLampX, z: rightLampZ, r: 0.32 });
     }
 
     // 3a. 마을 내부 코블스톤 디딤돌 패스 (정문 ↔ 마을 중앙 광장 ↔ 각 구역 입구, 추가 draw call 0)
@@ -5712,10 +5737,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   /** 지형 정점 좌표/컬러 갱신, InstancedMesh 구조물/마을/구역 배칭, 풀잎·들꽃 인스탄싱 */
   function rebuildWorld(zones: readonly WorldZoneSpec[], villages: readonly WorldVillageSpec[]): void {
     disposeDynamicSignResources();
-    disposeObjectTree(dynamicWorldGroup);
     while (dynamicWorldGroup.children.length > 0) {
-      dynamicWorldGroup.remove(dynamicWorldGroup.children[0]!);
+      const child = dynamicWorldGroup.children[0]!;
+      dynamicWorldGroup.remove(child);
+      if (child !== districtHitGroup) {
+        disposeObjectTree(child);
+      }
     }
+    // 리빌드마다 새 에포크 컨테이너를 부여해 이전 티어/스냅샷의 비동기 GLB(예: village-gate-wood)가 겹쳐 마운트되지 않게 차단
+    const worldEpochGroup = new Group();
+    worldEpochGroup.name = "meadow-world-epoch";
+    dynamicWorldGroup.add(worldEpochGroup);
     districtHitGroup.clear();
     dynamicWorldGroup.add(districtHitGroup);
     streetlampAnchors.length = 0;
@@ -6010,24 +6042,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     // 2b. 끊김 없는 연속 곡선 오솔길 리본 메쉬 (단일 병합 BufferGeometry, 1 draw call)
     const roadRibbonMesh = buildRoadRibbonMesh(roadSegments);
     if (roadRibbonMesh) {
-      dynamicWorldGroup.add(roadRibbonMesh);
+      worldEpochGroup.add(roadRibbonMesh);
     }
 
     // 3. InstancedBucketBuilder로 모든 정적 건물·마을·구역·자연물 배칭
     const bucketBuilder = createInstancedBucketBuilder();
 
-    buildGrandGuildHall(bucketBuilder, dynamicWorldGroup);
-    buildPlazaCommons(bucketBuilder, dynamicWorldGroup);
-    buildOuterHilltopLandmarks(bucketBuilder, dynamicWorldGroup);
+    buildGrandGuildHall(bucketBuilder, worldEpochGroup);
+    buildPlazaCommons(bucketBuilder, worldEpochGroup);
+    buildOuterHilltopLandmarks(bucketBuilder, worldEpochGroup);
     buildBrookBridgesAndFlora(bucketBuilder);
-    buildFishingSpotMarkers(bucketBuilder, dynamicWorldGroup);
+    buildFishingSpotMarkers(bucketBuilder, worldEpochGroup);
 
     for (const v of villages) {
-      buildVillage(bucketBuilder, dynamicWorldGroup, v);
+      buildVillage(bucketBuilder, worldEpochGroup, v);
     }
     for (const zSpec of zones) {
       if (zSpec.kind === "village" || zSpec.kind === "plaza") continue;
-      buildZoneStructures(bucketBuilder, dynamicWorldGroup, zSpec);
+      buildZoneStructures(bucketBuilder, worldEpochGroup, zSpec);
     }
 
     // 4. 광장 및 초원 외곽 풍경림 · 울타리 · 길가 가로등 · 갈림길 이정표 · 초원 쉼터 배치
@@ -6123,7 +6155,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (villages.some((v) => Math.hypot(sx - v.x, sz - v.z) < v.radius + 2.4)) continue;
       const rd = minRoadDistance(sx, sz);
       if (rd.dist < rd.halfWidth + 0.65) continue;
-      addWoodenSignpost(bucketBuilder, dynamicWorldGroup, sx, sz, syaw, false);
+      addWoodenSignpost(bucketBuilder, worldEpochGroup, sx, sz, syaw, false);
     }
 
     // 나무·덤불 겹침 방지 트래커 + 들꽃 군락 앵커 풀
@@ -6155,7 +6187,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           && villages.some((v) => v.biome === "autumn" && Math.hypot(tx - v.x, tz - v.z) < v.radius + 6.5)
           ? "autumn"
           : kind;
-      addTree(bucketBuilder, dynamicWorldGroup, tx, tz, sc, resolvedKind, true);
+      addTree(bucketBuilder, worldEpochGroup, tx, tz, sc, resolvedKind, true);
       placedTrees.push({ x: tx, z: tz });
       return true;
     };
@@ -6192,7 +6224,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             if (inst.bladePivot) customBladePivots.push(inst.bladePivot);
           },
         });
-        dynamicWorldGroup.add(hillMill);
+        worldEpochGroup.add(hillMill);
       } else {
         bucketBuilder.withFrame(wx, wgy, wz, wyaw, 0.92, () => {
           bucketBuilder.addCylinder(matStone, [0, 0.47, 0], [2.65, 0.95, 2.65], undefined, { tapered: true, castShadow: true, receiveShadow: true });
@@ -6251,7 +6283,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           wellGrp.position.set(gx, gy, gz);
           wellGrp.rotation.y = faceYaw;
           assetRegistry.mountSlot({ slot: "well", container: wellGrp, targetHeight: 2.35, mountFallback: () => {} });
-          dynamicWorldGroup.add(wellGrp);
+          worldEpochGroup.add(wellGrp);
         } else {
           bucketBuilder.withFrame(gx, gy, gz, faceYaw, 0.92, () => {
             bucketBuilder.addCylinder(matStoneDark, [0, 0.09, 0], [1.80, 0.18, 1.80], undefined, { tapered: true, receiveShadow: true });
@@ -6339,7 +6371,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const overlapsVillage = villages.some((v) => Math.hypot(tx - v.x, tz - v.z) < v.radius + 2.6);
       const rd = minRoadDistance(tx, tz);
       if (overlapsZone || overlapsVillage || isInVillageEntranceSightCorridor(tx, tz) || rd.dist < rd.halfWidth + 1.55) continue;
-      addTree(bucketBuilder, dynamicWorldGroup, tx, tz, sc, kind);
+      addTree(bucketBuilder, worldEpochGroup, tx, tz, sc, kind);
       placedTrees.push({ x: tx, z: tz });
     }
 
@@ -6468,7 +6500,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    dynamicWorldGroup.add(bucketBuilder.build("meadow-instanced-world"));
+    worldEpochGroup.add(bucketBuilder.build("meadow-instanced-world"));
 
     // 4b. Blender `.glb` 인스탠싱 배치(나무·관목·목교·구역 건물 Tier 1~5) — 슬롯별 서브메시 InstancedMesh 1회 생성
     // 수면/지면 밀착 소형 소품(이미 접촉 그림자 보유)은 동적 그림자 패스 투사를 생략해 그림자 패스 드로우콜을 절감한다.
@@ -6489,7 +6521,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     for (const [slot, transforms] of instancedSlotQueues) {
       assetRegistry.mountInstancedSlot({
         slot,
-        container: dynamicWorldGroup,
+        container: worldEpochGroup,
         transforms,
         targetHeight: INSTANCED_SLOT_TARGET_HEIGHTS[slot],
         preserveOrigin: PRESERVE_ORIGIN_SLOTS.has(slot),
@@ -6527,7 +6559,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         proxyInst.instanceMatrix.needsUpdate = true;
         proxyInst.computeBoundingBox();
         proxyInst.computeBoundingSphere();
-        dynamicWorldGroup.add(proxyInst);
+        worldEpochGroup.add(proxyInst);
         cameraOccluderObjects.push(proxyInst);
       }
     }
@@ -6734,6 +6766,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       ringRadius: number,
       colorHex: number,
       pulseSpeed: number,
+      commodoreId?: string,
+      villageRadius?: number,
     ) => {
       if (nextBeacons.length >= MAX_STATUS_BEACONS) return;
       nextBeacons.push({
@@ -6745,6 +6779,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         colorHex,
         pulseSpeed,
         phase: x * 0.19 + z * 0.23,
+        commodoreId,
+        villageRadius,
       });
     };
 
@@ -6785,12 +6821,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       if (v.hasError) {
         nextEmitters.push({ x: v.x, y: gy + 2.8, z: v.z, kind: "alert" });
-        pushBeacon(v.x, gy + 3.05, gy, v.z, 2.35, 0xf43f5e, 5.2);
+        pushBeacon(v.x, gy + 3.05, gy, v.z, 2.35, 0xf43f5e, 5.2, v.commodoreId, v.radius);
       } else if (v.needsAttention || v.openAsksCount > 0) {
-        nextEmitters.push({ x: v.x, y: gy + 2.6, z: v.z, kind: "ask" });
-        pushBeacon(v.x, gy + 2.95, gy, v.z, 2.25, 0xfbbf24, 3.6);
+        // 승인 대기 마을 중앙은 V1 호박빛 등불 후광 + 반딧불 입자(living-workflow-fx.ts)가 전담하므로 중복 링·비콘·빈땅 파티클을 생략한다.
       } else if (v.workStep) {
-        pushBeacon(v.x, gy + 2.75, gy, v.z, 2.15, 0x38bdf8, 2.8);
+        pushBeacon(v.x, gy + 2.75, gy, v.z, 2.15, 0x38bdf8, 2.8, v.commodoreId, v.radius);
       }
 
       let emittedOnDistrict = false;
@@ -6880,6 +6915,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const terrainDayTint = new Color(0xffffff);
   const terrainNightTint = new Color(0x6d8ab8);
 
+  let currentGraphicsQuality: WorldGraphicsQuality = "auto";
   const navGrid = createWorldNavGrid();
 
   scene.add(root);
@@ -7098,6 +7134,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       mailboxHasUnread = hasUnread;
       mailboxUnreadGroup.visible = hasUnread;
     },
+    setGraphicsQuality(quality) {
+      currentGraphicsQuality = quality;
+    },
+    getActiveSmokeCount() {
+      return smokeInstanced.count + activeSmokeInst.count;
+    },
     syncPondFish(speciesIds) {
       const limit = Math.min(speciesIds.length, MAX_POND_FISH);
       activePondCount = limit;
@@ -7135,7 +7177,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       return navGrid;
     },
     resolveMovement,
-    update(dt, elapsed, nightFactor, sunDir, cameraQuat) {
+    update(dt, elapsed, nightFactor, sunDir, cameraQuat, getActorPosition) {
       windTimeUniform.value = elapsed;
       meadowNightUniform.value = nightFactor;
       const targetRain = currentWeather === "rain" ? 1 : 0;
@@ -7324,6 +7366,25 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (animatedStatusBeacons.length > 0) {
         for (let i = 0; i < animatedStatusBeacons.length; i += 1) {
           const bc = animatedStatusBeacons[i]!;
+          let hiddenByAbsence = false;
+          if (bc.commodoreId && bc.villageRadius !== undefined && getActorPosition) {
+            const live = getActorPosition(`commodore:${bc.commodoreId}`);
+            if (live) {
+              const courtyardMax = Math.max(3.5, bc.villageRadius - 2.2);
+              if (Math.hypot(live.x - bc.x, live.z - bc.z) > courtyardMax) {
+                hiddenByAbsence = true;
+              }
+            }
+          }
+          if (hiddenByAbsence) {
+            animPos.set(bc.x, bc.groundY - 50, bc.z);
+            animQuat.identity();
+            animScale.set(0, 0, 0);
+            animMat.compose(animPos, animQuat, animScale);
+            statusBeaconInst.setMatrixAt(i, animMat);
+            statusRingInst.setMatrixAt(i, animMat);
+            continue;
+          }
           const wave = Math.sin(elapsed * bc.pulseSpeed + bc.phase);
           const bob = wave * 0.16;
           const bScale = 0.42 + (wave * 0.5 + 0.5) * 0.16;
@@ -7420,12 +7481,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
 
       // 활성 작업 구역 지붕 굴뚝 연기 입자 (부드러운 몽글 빌보드, 단일 InstancedMesh 1 draw call, 비활성 시 0)
+      const isEcoQuality = currentGraphicsQuality === "eco";
       if (activeChimneySmokes.length > 0) {
+        const puffsPerRoof = isEcoQuality ? 1 : SMOKE_PUFFS_PER_ROOF;
         let smokeIdx = 0;
         for (let i = 0; i < activeChimneySmokes.length; i += 1) {
           const cs = activeChimneySmokes[i]!;
-          for (let p = 0; p < SMOKE_PUFFS_PER_ROOF; p += 1) {
-            const life = ((elapsed * 0.28 + cs.phase * 0.37 + p / SMOKE_PUFFS_PER_ROOF) % 1 + 1) % 1;
+          for (let p = 0; p < puffsPerRoof; p += 1) {
+            const life = ((elapsed * 0.28 + cs.phase * 0.37 + p / puffsPerRoof) % 1 + 1) % 1;
             const driftX = life * 0.68 + Math.sin(elapsed * 1.45 + cs.phase + p * 1.7) * 0.12;
             const driftZ = -life * 0.28 + Math.cos(elapsed * 1.15 + cs.phase + p) * 0.10;
             const sy = cs.y + life * 2.45;
@@ -7445,12 +7508,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             smokeIdx += 1;
           }
         }
+        activeSmokeInst.count = smokeIdx;
+        activeSmokeInst.visible = smokeIdx > 0;
         activeSmokeInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 살아있는 생태계 1: 파스텔 나비 16마리 (비/눈/야간 자동 숨김)
+      // 살아있는 생태계 1: 파스텔 나비 16마리 (비/눈/야간/eco 자동 숨김)
       const butterfliesVisible =
-        currentWeather !== "rain" && currentWeather !== "snow" && nightFactor <= 0.45 && butterflyLayers.length > 0;
+        !isEcoQuality && currentWeather !== "rain" && currentWeather !== "snow" && nightFactor <= 0.45 && butterflyLayers.length > 0;
       ecosystemButterflyGroup.visible = butterfliesVisible;
       if (butterfliesVisible) {
         for (let i = 0; i < butterflySeeds.length; i += 1) {
@@ -7639,7 +7704,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         d.wakeMesh.scale.set(wakeSc, 1, wakeSc);
       }
 
-      // 살아있는 생태계 4: 하늘 지브리 하얀 철새 떼 8마리 (유기적 리사주/S곡선 선회 + 날갯짓, 0-GC)
+      // 살아있는 생태계 4: 하늘 지브리 하얀 철새 떼 8마리 (eco 모드에서는 숨김)
+      skyBirdsGroup.visible = !isEcoQuality;
+      if (!isEcoQuality) {
       for (let i = 0; i < skyBirds.length; i += 1) {
         const b = skyBirds[i]!;
         const bt = elapsed - b.timeLag;
@@ -7664,10 +7731,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.wingL.rotation.z = -flapAng;
         b.wingR.rotation.z = flapAng;
       }
+      }
 
       // 살아있는 생태계 5: 바이옴별 국지 낙화·단풍·눈송이·민들레 단일 InstancedMesh (1 draw call, 0-GC)
-      if (activeBiomeParticleCount > 0) {
-        for (let i = 0; i < activeBiomeParticleCount; i += 1) {
+      const effectiveBiomeCount = isEcoQuality
+        ? Math.ceil(activeBiomeParticleCount * 0.35)
+        : activeBiomeParticleCount;
+      biomeParticleInst.count = effectiveBiomeCount;
+      biomeParticleInst.visible = effectiveBiomeCount > 0;
+      if (effectiveBiomeCount > 0) {
+        for (let i = 0; i < effectiveBiomeCount; i += 1) {
           const p = biomeParticleSlots[i]!;
           const rawLife = (elapsed * p.fallSpeed + p.phase) % 1;
           const life = rawLife < 0 ? rawLife + 1 : rawLife;
@@ -7700,8 +7773,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
 
       // 굴뚝 연기 뭉게 피어오름 (중앙 길드 회관 + 마을 굴뚝 부드러운 빌보드 1 draw call InstancedMesh)
-      const puffCount = Math.min(smokePuffs.length, MAX_SMOKE_PUFFS);
+      const rawPuffCount = Math.min(smokePuffs.length, MAX_SMOKE_PUFFS);
+      const puffCount = isEcoQuality ? Math.ceil(rawPuffCount * 0.35) : rawPuffCount;
       smokeInstanced.count = puffCount;
+      smokeInstanced.visible = puffCount > 0;
       if (puffCount > 0) {
         const cozyNightBoost = 1 + nightFactor * 0.24;
         for (let i = 0; i < puffCount; i += 1) {

@@ -104,6 +104,13 @@ export interface PondCameraTarget {
   readonly z: number;
 }
 
+export interface CustomizerCameraTarget {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+}
+
 export interface PlayerAndCameraController {
   readonly player: PlayerState;
   readonly cameraTarget: Vector3;
@@ -119,6 +126,7 @@ export interface PlayerAndCameraController {
     readonly inputLocked: boolean;
     readonly focusActorPos: { readonly x: number; readonly z: number } | null;
     readonly focusFraming?: CameraFocusFraming | undefined;
+    readonly customizerTarget?: CustomizerCameraTarget | null | undefined;
     readonly cinemaTarget?: CinemaCameraTarget | null | undefined;
     readonly companionCount?: number | undefined;
     readonly camera: PerspectiveCamera;
@@ -185,6 +193,10 @@ export interface PlayerAndCameraController {
   /** 광장 「별빛 연못 구경하기」 감성 클로즈업 카메라 모드 (`null` 전달 시 원래 지상 카메라로 부드럽게 복귀). */
   setPondFraming(target: PondCameraTarget | null): void;
   isPondFraming(): boolean;
+  /** 내 제독 커스터마이저에서 망토("back", 150도) / 모자·톤("front", 정면) 자동 회전. */
+  setCustomizerTurnView(view: "front" | "back"): void;
+  /** 포토 모드 수동 FOV 오버라이드 (`null` 전달 시 기본 동적 FOV로 복원). */
+  setPhotoFov(fov: number | null): void;
   onPointerRotate(dx: number, dy: number): void;
   onWheelZoom(deltaY: number): void;
   dispose(): void;
@@ -251,10 +263,26 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let prevLifecycle: WorldLifecycleState = "closed";
   let lastInputLocked = false;
   let prevFocusFraming: CameraFocusFraming = "none";
+  let prevFocusActorX = Number.NaN;
+  let prevFocusActorZ = Number.NaN;
   let lastCinemaCutNonce = -1;
   let autoDialogueYaw: number | null = null;
   let customizerFaceTargetYaw: number | null = null;
+  let prevCustomizerTargetId: string | null = null;
+  let photoFovOverride: number | null = null;
   let focusManualOrbitTimer = 0;
+  let panelCamSnapshot: {
+    readonly yaw: number;
+    readonly pitch: number;
+    readonly dist: number;
+    manualAdjusted: boolean;
+  } | null = null;
+  let panelCamRestore: {
+    readonly yaw: number;
+    readonly pitch: number;
+    readonly dist: number;
+    timer: number;
+  } | null = null;
   const FOCUS_YAW_OFFSETS_DIALOGUE = [0, -1.84, 0.55, -0.55, 1.15, -1.15, 2.35, -2.35, Math.PI] as const;
   const FOCUS_YAW_OFFSETS_CUSTOMIZER = [0, 0.62, -0.62, 1.25, -1.25, 1.95, -1.95, Math.PI] as const;
   const FOCUS_YAW_OFFSETS_DISTRICT = [0, -0.44, 0.44, -0.92, 0.92, -1.48, 1.48, Math.PI] as const;
@@ -264,6 +292,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     dist: number;
     timer: number;
     clearChecked: boolean;
+    gateYaw: number | null;
   } | null = null;
   let sittingAtCampfire = false;
   let jumpedFromGround = false;
@@ -696,6 +725,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     },
     startMeteorDive(targetX, targetZ, getGroundHeight, resolveMovement, options) {
       autoWarpCam = null;
+      panelCamSnapshot = null;
+      panelCamRestore = null;
       pondFocus = null;
       const landing = resolveLandingTarget(targetX, targetZ, "dive", getGroundHeight, resolveMovement, options);
       beginMeteorDiveTo(landing.x, landing.z, landing.endGy, landing.faceYaw, landing.targetCamYaw);
@@ -707,15 +738,23 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     },
     teleportTo(x, z, getGroundHeight, resolveMovement, options) {
       pondFocus = null;
+      panelCamSnapshot = null;
+      panelCamRestore = null;
       const landing = resolveLandingTarget(x, z, "teleport", getGroundHeight, resolveMovement, options);
       const dist = Math.hypot(landing.x - player.x, landing.z - player.z);
-      // 빠른 이동 도착 카메라: 마을 규모(Tier 4~5 대성채 포함)에 맞춰 성채 첨탑·전경이 잘리지 않는 후방 3/4 시점으로 자동 정렬
-      const warpCamYaw = normalizeAngle(landing.targetCamYaw + 0.22);
+      // 빠른 이동 도착 카메라: 마을 규모(Tier 4~5 대성채 포함)에 맞춰 성채 첨탑·전경이 잘리지 않고
+      // 나무 정문/석문 지붕·기둥이 카메라와 캐릭터 사이를 가리지 않는 개방된 3/4 구도로 정렬
+      let warpCamYaw = normalizeAngle(landing.targetCamYaw + 0.22);
       let warpDist = Math.max(targetCamDist, 10.8);
       let warpPitch = 0.36;
+      let warpGateYaw: number | null = null;
       for (let vi = 0; vi < villageHints.length; vi += 1) {
         const vh = villageHints[vi]!;
         if (Math.hypot(landing.x - vh.x, landing.z - vh.z) <= vh.radius + 7.5) {
+          warpGateYaw = Math.atan2(Math.cos(vh.gateAngle), Math.sin(vh.gateAngle));
+          if (Math.abs(normalizeAngle(warpCamYaw - warpGateYaw)) < 0.72) {
+            warpCamYaw = normalizeAngle(warpGateYaw + 0.84);
+          }
           const tier = vh.overallTier ?? 1;
           if (tier >= 4 || vh.radius >= 9.5) {
             warpDist = Math.max(targetCamDist, 14.8);
@@ -733,6 +772,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         dist: warpDist,
         timer: 1.65,
         clearChecked: false,
+        gateYaw: warpGateYaw,
       };
       if (overviewMode || player.flying || player.flightAlt > 1.5 || dist > 3.5) {
         beginMeteorDiveTo(landing.x, landing.z, landing.endGy, landing.faceYaw, warpCamYaw);
@@ -778,6 +818,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       pendingLandDive = false;
       autoLandingCamYaw = null;
       autoWarpCam = null;
+      panelCamRestore = null;
+      autoDialogueYaw = null;
+      prevFocusFraming = "none";
+      prevFocusActorX = Number.NaN;
+      prevFocusActorZ = Number.NaN;
       snapSpringArmOnNextFrame = true;
       skyBoostBurstTimer = 0;
       player.flying = false;
@@ -836,6 +881,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       autoWarpCam = null;
       autoDialogueYaw = null;
       customizerFaceTargetYaw = null;
+      panelCamSnapshot = null;
+      panelCamRestore = null;
       player.flying = false;
       player.diving = false;
       player.boosting = false;
@@ -888,6 +935,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         pendingLandDive = false;
         autoLandingCamYaw = null;
         autoWarpCam = null;
+        panelCamSnapshot = null;
+        panelCamRestore = null;
         skyBoostBurstTimer = 0;
         chaseManualOrbitTimer = 0;
         chaseDist = 11.4;
@@ -950,6 +999,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         pendingLandDive = false;
         autoLandingCamYaw = null;
         autoWarpCam = null;
+        panelCamSnapshot = null;
+        panelCamRestore = null;
         skyBoostBurstTimer = 0;
         player.flying = false;
         player.diving = false;
@@ -985,6 +1036,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       sittingAtCampfire = false;
       autoWarpCam = null;
       autoLandingCamYaw = null;
+      panelCamSnapshot = null;
+      panelCamRestore = null;
       pondFocus = {
         x: target.x,
         z: target.z,
@@ -996,12 +1049,26 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     isPondFraming() {
       return pondFocus !== null;
     },
+    setCustomizerTurnView(view) {
+      if (prevFocusFraming !== "customizer" || prevCustomizerTargetId !== null) return;
+      const baseCamYaw = autoDialogueYaw ?? camYaw;
+      const offset = view === "back" ? (150 * Math.PI) / 180 : 0;
+      customizerFaceTargetYaw = normalizeAngle(baseCamYaw - 0.14 + offset);
+      focusManualOrbitTimer = 0;
+    },
+    setPhotoFov(fov) {
+      photoFovOverride = fov === null || !Number.isFinite(fov) ? null : Math.max(24, Math.min(75, fov));
+    },
     onPointerRotate(dx, dy) {
       autoDialogueYaw = null;
       customizerFaceTargetYaw = null;
       focusManualOrbitTimer = 3.5;
       autoLandingCamYaw = null;
       autoWarpCam = null;
+      panelCamRestore = null;
+      if (panelCamSnapshot !== null && (prevFocusFraming === "drawer" || prevFocusFraming === "customizer")) {
+        panelCamSnapshot.manualAdjusted = true;
+      }
       camYaw -= dx * 0.0062;
       if (overviewMode) {
         chaseManualOrbitTimer = 2.4;
@@ -1013,11 +1080,15 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         districtFocus.autoYaw = null;
         districtFocus.pitch = Math.max(0.22, Math.min(1.16, districtFocus.pitch + dy * 0.0048));
       } else {
-        camPitch = Math.max(0.12, Math.min(1.16, camPitch + dy * 0.0048));
+        camPitch = Math.max(-0.18, Math.min(1.16, camPitch + dy * 0.0048));
       }
     },
     onWheelZoom(deltaY) {
       autoWarpCam = null;
+      panelCamRestore = null;
+      if (panelCamSnapshot !== null && (prevFocusFraming === "drawer" || prevFocusFraming === "customizer")) {
+        panelCamSnapshot.manualAdjusted = true;
+      }
       const clamped = Math.max(-180, Math.min(180, deltaY));
       if (overviewMode) {
         chaseDist = Math.max(7.5, Math.min(24.0, chaseDist * Math.exp(clamped * 0.0012)));
@@ -1253,10 +1324,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         }
 
         if (ix !== 0 || iz !== 0) {
-          // WASD/방향키 이동 시작 시 구역 포커스·히어로 착지 포즈·자동 착지/워프 카메라 정렬 해제 (비행 중 WASD는 슈퍼맨 자유 비행!)
+          // WASD/방향키 이동 시작 시 구역 포커스·히어로 착지 포즈·자동 착지/워프/패널복원 카메라 정렬 해제 (비행 중 WASD는 슈퍼맨 자유 비행!)
           districtFocus = null;
           autoLandingCamYaw = null;
           autoWarpCam = null;
+          panelCamRestore = null;
           player.heroLandTimer = 0;
         }
 
@@ -1693,16 +1765,73 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         lastCinemaCutNonce = -1;
       }
 
-      // 우측 사령관 드로어 진입 시 대화 축 우측 3/4 구도로 빼서 제독과 사령관이 좌측 열린 초원에 나란히 보이도록 정렬(우물·기둥 차폐 자동 회피), 드레스업 진입 시 제독 정면 클로즈업
+      // 우측 사령관 드로어 진입·전환 시 대화 축 우측 3/4 구도로 빼서 제독과 사령관이 좌측 열린 초원에 나란히 보이도록 정렬(우물·기둥 차폐 자동 회피), 드레스업 진입 시 제독 정면 클로즈업
+      const focusActorJumped =
+        drawerFraming
+        && opts.focusActorPos !== null
+        && Number.isFinite(prevFocusActorX)
+        && Number.isFinite(prevFocusActorZ)
+        && Math.hypot(opts.focusActorPos.x - prevFocusActorX, opts.focusActorPos.z - prevFocusActorZ) > 2.5;
       if (focusFraming !== prevFocusFraming) {
-        if (drawerFraming && opts.focusActorPos && focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0) {
-          const npcToPlayerYaw = Math.atan2(player.x - opts.focusActorPos.x, player.z - opts.focusActorPos.z);
-          const dDist = 8.6;
-          const midX = player.x + (opts.focusActorPos.x - player.x) * 0.62;
-          const midZ = player.z + (opts.focusActorPos.z - player.z) * 0.62;
-          const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 0.92;
+        if (prevFocusFraming === "none" && (focusFraming === "drawer" || focusFraming === "customizer")) {
+          const snapSource = panelCamRestore ?? { yaw: camYaw, pitch: camPitch, dist: targetCamDist };
+          panelCamSnapshot = {
+            yaw: snapSource.yaw,
+            pitch: snapSource.pitch,
+            dist: snapSource.dist,
+            manualAdjusted: false,
+          };
+          panelCamRestore = null;
+        } else if (focusFraming === "cinema") {
+          panelCamSnapshot = null;
+          panelCamRestore = null;
+        } else if (
+          focusFraming === "none"
+          && (prevFocusFraming === "drawer" || prevFocusFraming === "customizer")
+        ) {
+          const snap = panelCamSnapshot;
+          panelCamSnapshot = null;
+          if (
+            snap
+            && !snap.manualAdjusted
+            && !overviewMode
+            && !pondFraming
+            && !districtFocus
+            && !sittingAtCampfire
+            && !player.diving
+            && autoWarpCam === null
+          ) {
+            if (reduceMotion) {
+              camYaw = snap.yaw;
+              camPitch = snap.pitch;
+              targetCamDist = snap.dist;
+              camDist = snap.dist;
+              snapSpringArmOnNextFrame = true;
+              panelCamRestore = null;
+            } else {
+              panelCamRestore = {
+                yaw: snap.yaw,
+                pitch: snap.pitch,
+                dist: snap.dist,
+                timer: 1.25,
+              };
+            }
+          }
+        }
+      }
+      if (focusFraming !== prevFocusFraming || focusActorJumped) {
+        if (drawerFraming && opts.focusActorPos) {
+          const dDist = 9.4;
+          const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
+          const baseYaw = isNear
+            ? Math.atan2(player.x - opts.focusActorPos.x, player.z - opts.focusActorPos.z) + 0.92
+            : camYaw;
+          const blendT = isNear ? 0.62 : 1.0;
+          const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
+          const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
+          const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
           autoDialogueYaw = pickClearFocusYaw(
-            npcToPlayerYaw + 0.92,
+            baseYaw,
             FOCUS_YAW_OFFSETS_DIALOGUE,
             midX,
             midY,
@@ -1712,6 +1841,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           );
           focusManualOrbitTimer = 0;
           autoWarpCam = null;
+          if (focusActorJumped) {
+            snapSpringArmOnNextFrame = true;
+          }
         } else if (customizerFraming) {
           const resolvedYaw = pickClearFocusYaw(
             player.yaw + 0.14,
@@ -1731,6 +1863,49 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           customizerFaceTargetYaw = null;
         }
         prevFocusFraming = focusFraming;
+      }
+      const currentCustomizerTargetId = customizerFraming ? (opts.customizerTarget?.id ?? null) : null;
+      if (customizerFraming && currentCustomizerTargetId !== prevCustomizerTargetId) {
+        if (opts.customizerTarget) {
+          const subjectGy = Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z));
+          const resolvedYaw = pickClearFocusYaw(
+            opts.customizerTarget.yaw + 0.14,
+            FOCUS_YAW_OFFSETS_CUSTOMIZER,
+            opts.customizerTarget.x,
+            subjectGy + 0.85,
+            opts.customizerTarget.z,
+            3.85,
+            0.24,
+          );
+          autoDialogueYaw = resolvedYaw;
+          customizerFaceTargetYaw = null;
+          focusManualOrbitTimer = 0;
+          autoWarpCam = null;
+        } else {
+          const resolvedYaw = pickClearFocusYaw(
+            player.yaw + 0.14,
+            FOCUS_YAW_OFFSETS_CUSTOMIZER,
+            player.x,
+            player.y + 0.85,
+            player.z,
+            3.85,
+            0.24,
+          );
+          autoDialogueYaw = resolvedYaw;
+          customizerFaceTargetYaw = normalizeAngle(resolvedYaw - 0.14);
+          focusManualOrbitTimer = 0;
+          autoWarpCam = null;
+        }
+        prevCustomizerTargetId = currentCustomizerTargetId;
+      } else if (!customizerFraming) {
+        prevCustomizerTargetId = null;
+      }
+      if (drawerFraming && opts.focusActorPos) {
+        prevFocusActorX = opts.focusActorPos.x;
+        prevFocusActorZ = opts.focusActorPos.z;
+      } else {
+        prevFocusActorX = Number.NaN;
+        prevFocusActorZ = Number.NaN;
       }
       if (customizerFraming && customizerFaceTargetYaw !== null && focusManualOrbitTimer <= 0) {
         const faceDiff = normalizeAngle(customizerFaceTargetYaw - player.yaw);
@@ -1807,32 +1982,52 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         if (!player.diving && !autoWarpCam.clearChecked) {
           autoWarpCam.clearChecked = true;
           const landTargetY = player.y + 1.05;
-          const warpCandidates: ReadonlyArray<readonly [number, number]> = [
-            [0, 0],
-            [-0.22, 0],
-            [0.36, 0.04],
-            [-0.58, 0.04],
-            [0, 0.14],
-            [-0.22, 0.14],
-            [0.72, 0.06],
-            [-0.94, 0.06],
-          ];
+          const gateYaw = autoWarpCam.gateYaw;
+          const warpCandidates: ReadonlyArray<readonly [number, number]> =
+            gateYaw !== null
+              ? [
+                  [0, 0],
+                  [-1.68, 0],
+                  [0.34, 0.04],
+                  [-2.02, 0.04],
+                  [0.72, 0.06],
+                  [-2.40, 0.06],
+                  [0, 0.14],
+                  [-1.68, 0.14],
+                  [1.38, 0.06],
+                  [-1.38, 0.06],
+                  [Math.PI, 0.06],
+                ]
+              : [
+                  [0, 0],
+                  [-0.22, 0],
+                  [0.36, 0.04],
+                  [-0.58, 0.04],
+                  [0, 0.14],
+                  [-0.22, 0.14],
+                  [0.72, 0.06],
+                  [-0.94, 0.06],
+                  [1.45, 0.08],
+                  [-1.45, 0.08],
+                ];
           const clearGoal = autoWarpCam.dist * 0.88;
           let bestYaw = autoWarpCam.yaw;
           let bestPitch = autoWarpCam.pitch;
-          let bestClear = -1;
+          let bestScore = -1;
           for (let ci = 0; ci < warpCandidates.length; ci += 1) {
             const [dYaw, dPitch] = warpCandidates[ci]!;
             const candYaw = normalizeAngle(autoWarpCam.yaw + dYaw);
             const candPitch = Math.min(0.72, autoWarpCam.pitch + dPitch);
+            const inGateCone = gateYaw !== null && Math.abs(normalizeAngle(candYaw - gateYaw)) < 0.65;
             const clear = measureYawClearance(candYaw, candPitch, player.x, landTargetY, player.z, autoWarpCam.dist);
-            if (clear >= clearGoal) {
+            if (!inGateCone && clear >= clearGoal) {
               bestYaw = candYaw;
               bestPitch = candPitch;
               break;
             }
-            if (clear > bestClear) {
-              bestClear = clear;
+            const score = inGateCone ? clear * 0.45 : clear;
+            if (score > bestScore) {
+              bestScore = score;
               bestYaw = candYaw;
               bestPitch = candPitch;
             }
@@ -1869,6 +2064,30 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           autoLandingCamYaw = null;
         } else {
           camYaw += landDiff * (1 - Math.exp(-opts.dt * 8.5));
+        }
+      } else if (panelCamRestore && !overviewMode && !player.diving && !cinemaFraming && !pondFraming && !districtFocus && !drawerFraming && !customizerFraming && !sittingAtCampfire) {
+        panelCamRestore.timer -= opts.dt;
+        const yawDiff = normalizeAngle(panelCamRestore.yaw - camYaw);
+        const pitchDiff = panelCamRestore.pitch - camPitch;
+        const distDiff = panelCamRestore.dist - targetCamDist;
+        if (
+          reduceMotion
+          || panelCamRestore.timer <= 0
+          || (Math.abs(yawDiff) < 0.012 && Math.abs(pitchDiff) < 0.01 && Math.abs(distDiff) < 0.08)
+        ) {
+          camYaw = panelCamRestore.yaw;
+          camPitch = panelCamRestore.pitch;
+          targetCamDist = panelCamRestore.dist;
+          if (reduceMotion) {
+            camDist = panelCamRestore.dist;
+            snapSpringArmOnNextFrame = true;
+          }
+          panelCamRestore = null;
+        } else {
+          const restoreLerp = 1 - Math.exp(-opts.dt * 7.2);
+          camYaw += yawDiff * restoreLerp;
+          camPitch += pitchDiff * restoreLerp;
+          targetCamDist += distDiff * restoreLerp;
         }
       } else if (pondFraming && pondFocus && pondFocus.manualOrbitTimer <= 0 && !reduceMotion) {
         // 별빛 연못 구경하기 모드: 수면과 방생 어류를 감상하는 느긋한 시네마틱 오빗 (드래그 시 잠시 멈춤)
@@ -1914,11 +2133,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         && !drawerFraming;
       const campfireWithCompanions = sittingAtCampfire && !opts.inputLocked && (opts.companionCount ?? 0) > 0;
       if (customizerFraming) {
-        // 실시간 3D 제독 드레스업: 타깃을 카메라 우측 벡터(+cos(camYaw)*0.82, -sin(camYaw)*0.82)로 밀고
-        // 시야 높이와 거리를 미세 보정해 좌측 우물·소품이 제독 팔에 파고들지 않게 깔끔한 클로즈업 유지
-        desiredTargetX = player.x + Math.cos(camYaw) * 0.82;
-        desiredTargetY = player.y + 0.80;
-        desiredTargetZ = player.z - Math.sin(camYaw) * 0.82;
+        // 실시간 3D 제독 드레스업 / 사령관 선물 클로즈업: 타깃을 카메라 우측 벡터(+cos(camYaw)*0.82, -sin(camYaw)*0.82)로 밀고
+        // 시야 높이와 거리를 미세 보정해 좌측 우물·소품이 파고들지 않게 깔끔한 클로즈업 유지
+        const subjectX = opts.customizerTarget ? opts.customizerTarget.x : player.x;
+        const subjectY = opts.customizerTarget
+          ? Math.max(-0.05, opts.getGroundHeight(opts.customizerTarget.x, opts.customizerTarget.z))
+          : player.y;
+        const subjectZ = opts.customizerTarget ? opts.customizerTarget.z : player.z;
+        desiredTargetX = subjectX + Math.cos(camYaw) * 0.82;
+        desiredTargetY = subjectY + 0.80;
+        desiredTargetZ = subjectZ - Math.sin(camYaw) * 0.82;
       } else if (takeoffCharging) {
         // 1단계 이륙 충전(`0~0.52s`): 제독 정면 클로즈업으로 귀여운 화이팅 자세를 1:1 중심 고정 포착
         desiredTargetX = player.x;
@@ -1964,7 +2188,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const baseZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
         const baseGy = Math.max(-0.05, opts.getGroundHeight(baseX, baseZ));
         desiredTargetX = baseX + Math.cos(camYaw) * 1.85;
-        desiredTargetY = baseGy + 0.92;
+        desiredTargetY = baseGy + 1.05;
         desiredTargetZ = baseZ - Math.sin(camYaw) * 1.85;
       } else if (sittingAtCampfire && !opts.inputLocked) {
         desiredTargetX = (CAMPFIRE_BENCH_X + CAMPFIRE_FIRE_X) * 0.5;
@@ -2017,7 +2241,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                       : districtFraming && districtFocus
                         ? districtFocus.dist
                         : drawerFraming
-                          ? 8.6
+                          ? 9.4
                           : sittingAtCampfire && !opts.inputLocked
                               ? (campfireWithCompanions ? 4.9 + Math.min(3.3, (opts.companionCount ?? 0) * 0.44) : 4.45)
                               : opts.cameraMode === "orbit"
@@ -2071,8 +2295,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                     : player.sprinting && player.walking
                       ? 49
                       : 44;
-      // (#10) 저모션 모드에서는 급격한 FOV 변화폭을 25% 수준으로 부드럽게 완화
-      const desiredFov = reduceMotion ? 44 + (rawDesiredFov - 44) * 0.25 : rawDesiredFov;
+      // (#10) 저모션 모드에서는 급격한 FOV 변화폭을 25% 수준으로 부드럽게 완화 (포토 모드 수동 FOV는 즉시 반영)
+      const desiredFov = photoFovOverride !== null
+        ? photoFovOverride
+        : reduceMotion ? 44 + (rawDesiredFov - 44) * 0.25 : rawDesiredFov;
       const fovLerp = 1 - Math.exp(-opts.dt * (reduceMotion ? 4.5 : 7.5));
       smoothedFov += (desiredFov - smoothedFov) * fovLerp;
 
@@ -2122,9 +2348,14 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         && !overviewMode
         && !pondFraming
         && !player.diving
-        && opts.cameraMode === "follow"
+        && (opts.cameraMode === "follow" || opts.cameraMode === "orbit")
         && (hasCylinderOccluders || hasMeshOccluders);
       if (useSpringArm) {
+        const isOrbitOverview =
+          opts.cameraMode === "orbit"
+          && !drawerFraming
+          && !customizerFraming
+          && !districtFraming;
         const armOriginX = districtFraming && districtFocus ? districtFocus.x : cameraTarget.x;
         const armOriginY = districtFraming && districtFocus ? districtFocus.y : cameraTarget.y;
         const armOriginZ = districtFraming && districtFocus ? districtFocus.z : cameraTarget.z;
@@ -2255,7 +2486,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 if (probeLen <= 0.3) continue;
                 occRayDir.multiplyScalar(1 / probeLen);
 
-                occRaycaster.near = 0.25;
+                occRaycaster.near = isOrbitOverview ? 0.65 : 0.25;
                 occRaycaster.far = Math.min(probeLen, minAllowedDist + 0.45);
                 occRaycaster.set(occRayOrigin, occRayDir);
                 occHits.length = 0;
@@ -2307,7 +2538,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           );
           if (Math.abs(normalizeAngle(fallbackYaw - effYaw)) > 0.12) {
             autoDialogueYaw = fallbackYaw;
-            if (customizerFraming) {
+            if (customizerFraming && !opts.customizerTarget) {
               customizerFaceTargetYaw = normalizeAngle(fallbackYaw - 0.14);
             }
           }
@@ -2339,10 +2570,14 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const cxPos = lookX + Math.sin(effYaw) * Math.cos(effPitch) * finalDist;
       const czPos = lookZ + Math.cos(effYaw) * Math.cos(effPitch) * finalDist;
       const groundUnderCam = opts.getGroundHeight(cxPos, czPos);
-      const cyPos = Math.max(groundUnderCam + 0.85, lookY + Math.sin(effPitch) * finalDist + barrelCamJitterY);
+      const rawCyPos = lookY + Math.sin(effPitch) * finalDist + barrelCamJitterY;
+      const cyPos = Math.max(groundUnderCam + 0.85, rawCyPos);
+      // 음수 피치로 하늘을 올려다볼 때 지면 충돌 가드(groundUnderCam + 0.85)를 유지한 채 시선만 상향 보정
+      const pitchDip = effPitch < 0 ? -Math.sin(effPitch) * finalDist : 0;
+      const skyLookLift = Math.min(pitchDip, Math.max(0, cyPos - rawCyPos));
 
       opts.camera.position.set(cxPos, cyPos, czPos);
-      opts.camera.lookAt(lookX, lookY, lookZ);
+      opts.camera.lookAt(lookX, lookY + skyLookLift, lookZ);
     },
     dispose() {
       window.removeEventListener("keydown", onKeyDown);

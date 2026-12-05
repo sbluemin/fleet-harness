@@ -743,7 +743,7 @@ export function ObjectiveRecordsSideBar({
         editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
         showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
         dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
-        accessory={frame.accessory} onOpenInbox={() => { closeStageView(); if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(taskforce.id); }} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
+        accessory={frame.accessory} onOpenInbox={() => { closeStageView(); if (registry.theWorld.isActive()) { registry.theWorld.openTaskforce(taskforce.id); return; } openTaskforce(taskforce.id); }} onContextMenu={frame.onMenu} menuTarget={frame.menuTarget} onPointerDragStart={frame.onPointerDragStart}
         avatarOverride={<span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><TaskforceStack members={taskforce.members} judging={taskforce.judging} /></span>} />;
       const theater = standingTheaterFor(row);
       return <TheaterSectionHeader theater={theater} active={!stageOverlayOpen && theater.id === owningCommodoreId} selectedOverride={!stageOverlayOpen && theater.id === owningCommodoreId}
@@ -942,7 +942,7 @@ export function ObjectiveRecordsSideBar({
                 dropAfter={theaterDropAfter}
                 menuTarget={activeContextMenu?.theaterId === face.id}
                 clampAlias={clampAlias}
-                onOpen={() => { closeStageView(); if (registry.theWorld.isActive()) registry.theWorld.close(); openTaskforce(face.id); }}
+                onOpen={() => { closeStageView(); if (registry.theWorld.isActive()) { registry.theWorld.openTaskforce(face.id); return; } openTaskforce(face.id); }}
                 onMenu={(anchor, returnFocus, atCursor, focusFirst) => openTheaterMenu(face.id, anchor, returnFocus, atCursor, focusFirst)}
                 onPointerDragStart={beginTheaterPointerDrag}
               />

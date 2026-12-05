@@ -31,8 +31,11 @@ import {
   getWorldStoreSnapshot,
   openActorPanel,
   openActorRadialMenu,
+  openWarRoom,
+  closeWarRoom,
   setFocusTimerOpen,
   setOverviewMode,
+  setQuickJumpOpen,
   setToolsMenuOpen,
   useWorldStore,
 } from "../world-store.js";
@@ -411,17 +414,10 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       }
 
       act(() => { root!.render(wrap(<MailboxHarness />)); });
-      const askInput = mountNode!.querySelector<HTMLInputElement>(".the-world-mailbox-modal input")!;
-      expect(askInput).not.toBeNull();
-      act(() => { askInput.focus(); });
-      expect(document.activeElement).toBe(askInput);
+      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
+      expect(mountNode!.querySelector(".the-world-mailbox-card.is-urgent")).toBeNull();
 
-      // 1st Escape inside mailbox input blurs the input without closing the modal.
-      pressKey(askInput, "Escape");
-      expect(document.activeElement).not.toBe(askInput);
-      expect(onMailboxClose).toHaveBeenCalledTimes(0);
-
-      // 2nd Escape closes mailbox.
+      // Single Escape closes news-focused mailbox cleanly.
       pressKey(document, "Escape");
       expect(onMailboxClose).toHaveBeenCalledTimes(1);
 
@@ -802,6 +798,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
     it(`registers WorldPanelModal and WorldPondCard for 1-layer Escape LIFO, camera Escape order, and dismissAllLayers (${mode})`, () => {
       const { wrap, getController } = setupHost(withProvider);
       const deps = createStubDeps();
+      const onHudStatusBanner = vi.fn();
 
       // 1. WorldPanelModal: single Escape closes, input Escape blurs first, stacked external/HUD layers close top-down,
       //    overview camera stays open until drawer closes, and dismissAllLayers closes even when input is focused.
@@ -845,7 +842,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
               toastMessage={null}
               hideBottom
               onCreateCommodore={vi.fn()}
-              onStatusBanner={vi.fn()}
+              onStatusBanner={onHudStatusBanner}
             />
             {store.interactionMode === "chat" ? (
               <WorldPanelModal
@@ -902,8 +899,30 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pressKey(document, "Escape");
       expect(mountNode!.querySelector(".the-world-tools-popover")).toBeNull();
       expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+
+      // Fast Travel opens on top of drawer without closing it, and unsaved drawer draft blocks surface-switching HUD actions.
+      const draftInput = mountNode!.querySelector<HTMLInputElement>(".stub-drawer-input")!;
+      setInputValue(draftInput, "Draft order");
+      const fastTravelBtn = mountNode!.querySelector<HTMLButtonElement>(".the-world-zone-badge")!;
+      act(() => { fastTravelBtn.click(); });
+      expect(mountNode!.querySelector(".the-world-fast-travel-popover")).not.toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
       pressKey(document, "Escape");
-      expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-fast-travel-popover")).toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+
+      const overviewBtn = mountNode!.querySelector<HTMLButtonElement>('button[data-hud-entry="flight"]')!;
+      onHudStatusBanner.mockClear();
+      act(() => { overviewBtn.click(); });
+      expect(getWorldStoreSnapshot().overviewMode).toBe(false);
+      expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
+      expect(onHudStatusBanner).toHaveBeenCalledTimes(1);
+
+      setInputValue(draftInput, "");
+      act(() => { overviewBtn.click(); });
+      expect(getWorldStoreSnapshot().overviewMode).toBe(true);
+      expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+      act(() => { setOverviewMode(false); });
 
       // Escape precedence against underlying TheWorld shortcut state: while focusTimerOpen + WorldPanelModal
       // are both open, 1st Escape closes ONLY WorldPanelModal, 2nd Escape closes focusTimerOpen (canary parity).
@@ -965,11 +984,19 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
       act(() => { root!.render(wrap(<PondHarness />)); });
       expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
+      expect(mountNode!.querySelector(".the-world-pond-banner")).toBeNull();
       pointerDown(mountNode!.querySelector(".world-meadow-canvas")!);
       expect(mountNode!.querySelector(".the-world-pond-card")).not.toBeNull();
       pressKey(document, "Escape");
       expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
       expect(onPondClose).toHaveBeenCalledTimes(1);
+
+      // Clicking the pond card leave button closes pond view.
+      act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
+      const leaveBtn = mountNode!.querySelectorAll<HTMLButtonElement>(".the-world-pond-card-actions button")[1]!;
+      act(() => { leaveBtn.click(); });
+      expect(mountNode!.querySelector(".the-world-pond-card")).toBeNull();
+      expect(onPondClose).toHaveBeenCalledTimes(2);
 
       // Reopen + external modal stacked -> 2x Escape closes top-down.
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".open-pond")!.click(); });
@@ -1093,8 +1120,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
 
       act(() => { mountNode!.querySelector<HTMLButtonElement>(".reopen")!.click(); });
-      const mailInput = mountNode!.querySelector<HTMLInputElement>(".the-world-mailbox-modal input")!;
-      act(() => { mailInput.focus(); });
+      expect(mountNode!.querySelector(".the-world-mailbox-modal")).not.toBeNull();
       act(() => { getController()!.dismissAllLayers(); });
       expect(mountNode!.querySelector(".the-world-mailbox-modal")).toBeNull();
 
@@ -1172,6 +1198,25 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
         pressKey(document, "Escape");
         expect(getWorldStoreSnapshot().overviewMode).toBe(false);
+
+        // Starlight flight Escape lands even when focusTimerOpen is docked, and open modals block HUD popovers (#7).
+        act(() => {
+          setFocusTimerOpen(true);
+          setOverviewMode(true);
+        });
+        pressKey(document, "Escape");
+        expect(getWorldStoreSnapshot().overviewMode).toBe(false);
+        expect(getWorldStoreSnapshot().focusTimerOpen).toBe(true);
+        act(() => { setFocusTimerOpen(false); });
+
+        act(() => { openWarRoom(); });
+        act(() => {
+          setQuickJumpOpen(true);
+          setToolsMenuOpen(true);
+        });
+        expect(getWorldStoreSnapshot().quickJumpOpen).toBe(false);
+        expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(false);
+        act(() => { closeWarRoom(); });
       } finally {
         vi.useRealTimers();
       }

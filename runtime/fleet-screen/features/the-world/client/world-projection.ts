@@ -14,8 +14,12 @@ import {
   type WorldTheaterStatus,
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import {
+  formatCommodoreModelLabel,
+  formatCommodoreStatusLabel,
+  resolveCommodoreStatus,
+} from "../shared/commodore-status-projection.js";
+import {
   projectWorldCommodoreActor,
-  projectWorldCommodoreState,
   resolveWorldActorAppearance,
   type WorldCommodoreGifts,
 } from "../shared/world-actor-identity.js";
@@ -461,7 +465,7 @@ export function buildWorldSnapshot(
     const view = snap.view;
     const run = view?.run ?? row.run;
     const openAsksCount = snap.asks.length;
-    const projectedState = projectWorldCommodoreState(run, openAsksCount);
+    const status = resolveCommodoreStatus({ run, openAsksCount });
     const sharedCommodore = projectWorldCommodoreActor({
       commodore: row,
       run,
@@ -470,14 +474,14 @@ export function buildWorldSnapshot(
       locale: localeStr,
       commodoreGifts,
     });
-    const isRunning = run.phase === "turn";
-    const isError = projectedState.hasError;
+    const isError = status.isError;
     const hasAsk = sharedCommodore.needsAttention;
     const commodoreName = sharedCommodore.name;
     const rawModel = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? null;
     const rawEffort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? null;
-    const effortChip = rawEffort === "medium" ? "MED" : rawEffort ? rawEffort.toUpperCase() : null;
-    const modelLabel = rawModel ? `${rawModel}${effortChip ? ` · ${effortChip}` : ""}` : undefined;
+    const formattedModel = formatCommodoreModelLabel(rawModel, rawEffort);
+    const modelLabel = formattedModel?.displayLabel;
+    const modelTitle = formattedModel?.rawTitle;
     const theaterLabels = row.theaters.map((th) => th.label);
 
     const stateRoutines = view?.state.routines;
@@ -655,11 +659,10 @@ export function buildWorldSnapshot(
     const npcZ = roundCoord(village.z + Math.sin(gateAngle) * npcOffset);
 
     const roleCommodore = t("theWorld.role.commodore");
-    const statusText = isRunning
-      ? t("theWorld.bridge.phaseTurn")
-      : hasAsk
-        ? `${t("theWorld.state.decision")} (${snap.asks.length})`
-        : t("theWorld.bridge.phaseIdle");
+    const statusLabel = formatCommodoreStatusLabel(status, locale);
+    const statusText = status.kind === "decision" && snap.asks.length > 0
+      ? `${statusLabel} (${snap.asks.length})`
+      : statusLabel;
 
     actors.push({
       ...sharedCommodore,
@@ -669,6 +672,7 @@ export function buildWorldSnapshot(
       homeZ: npcZ,
       initialSpeech: idx === 0 ? `[greet] ${t("theWorld.projection.welcomeSpeech")}` : undefined,
       modelLabel,
+      modelTitle,
       theaterLabels,
       summaryLines: [
         `${t("theWorld.bridge.statPhase")}: ${statusText}`,

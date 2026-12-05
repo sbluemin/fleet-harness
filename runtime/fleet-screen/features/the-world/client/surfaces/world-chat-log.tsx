@@ -2,6 +2,7 @@ import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
+  Fragment,
   forwardRef,
   memo,
   useCallback,
@@ -34,7 +35,8 @@ import {
 } from "../world-store.js";
 import { playSend, playWakeChime } from "../engine/world-audio.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
-import type { WorldMailboxItem } from "./world-mailbox.js";
+import { WorldInlineMarkdown } from "./world-inline-markdown.js";
+import { isExplicitMailboxReport, type WorldMailboxItem } from "./world-mailbox.js";
 
 type ChatFilterKey =
   | "commodoreSpeech"
@@ -260,7 +262,9 @@ function formatClock(at: number): string {
 
 const MAX_COMPACT_CACHE = 512;
 const compactLineCache = new Map<string, string>();
-function compactLine(text: string, maxLen = 220): string {
+
+/** 마크다운 링크 `[라벨](https://...)` 중간을 자르지 않도록 보존하며 요약을 압축한다. */
+function compactReportSummary(text: string, maxLen = 240): string {
   const key = `${maxLen}:${text}`;
   const cached = compactLineCache.get(key);
   if (cached !== undefined) return cached;
@@ -270,7 +274,24 @@ function compactLine(text: string, maxLen = 220): string {
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-  const result = cleaned.length <= maxLen ? cleaned : `${cleaned.slice(0, maxLen - 1)}…`;
+  let result: string;
+  if (cleaned.length <= maxLen) {
+    result = cleaned;
+  } else {
+    let cut = maxLen - 1;
+    const linkRe = /\[[^\]\r\n]+\]\([^()\r\n]+(?:\([^()\r\n]*\)[^()\r\n]*)*\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = linkRe.exec(cleaned)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (start < cut && end > cut) {
+        cut = end <= maxLen + 120 ? end : start;
+        break;
+      }
+    }
+    const sliced = cleaned.slice(0, cut).trimEnd();
+    result = sliced.length < cleaned.length ? `${sliced}…` : sliced;
+  }
   if (compactLineCache.size >= MAX_COMPACT_CACHE) {
     const oldestKey = compactLineCache.keys().next().value;
     if (oldestKey !== undefined) compactLineCache.delete(oldestKey);
@@ -341,6 +362,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
         && entry.kind === "speech"
         && entry.actorRole === "commodore"
         && entry.text.trim().length > 0
+        && isExplicitMailboxReport(entry.text)
       ) {
         const prevReport = latestReportByActor.get(entry.actorId);
         if (!prevReport || entry.at >= prevReport.at) {
@@ -383,7 +405,7 @@ export const WorldSpeechSync = memo(function WorldSpeechSync({
       }
       const reports: WorldMailboxItem[] = [];
       for (const entry of latestReportByActor.values()) {
-        const summary = compactLine(previewWords(entry, t), 180);
+        const summary = compactReportSummary(previewWords(entry, t), 240);
         if (!summary) continue;
         const actor = actorById.get(entry.actorId);
         reports.push({
@@ -466,7 +488,7 @@ const ChatLogLine = memo(function ChatLogLine({
   const canExpand = Boolean(clampLines && onToggleExpand);
   const clampClass = clampLines ? (expanded ? " is-expanded-line" : " is-clamped") : "";
   const useMarkdown = !ambient || expanded;
-  const formatBody = (raw: string, limit: number) => (expanded ? raw : compactLine(raw, limit));
+  const formatBody = (raw: string, limit: number) => (expanded ? raw : compactReportSummary(raw, limit));
   const handleLineClick = canExpand
     ? (e: ReactMouseEvent<HTMLDivElement>) => {
       if ((e.target as HTMLElement).closest('button, a, input, select, summary, [data-action="copy-code"], .diagram-block')) return;
@@ -519,7 +541,11 @@ const ChatLogLine = memo(function ChatLogLine({
           >
             {entry.actorName}
           </button>
-          {bodyText ? <span className="the-world-chat-notice-text">{bodyText}</span> : null}
+          {bodyText ? (
+            <span className="the-world-chat-notice-text">
+              <WorldInlineMarkdown text={bodyText} />
+            </span>
+          ) : null}
           {entry.streaming ? <span className="the-world-chat-cursor">⋯</span> : null}
           {timeNode}
         </span>
@@ -548,7 +574,9 @@ const ChatLogLine = memo(function ChatLogLine({
               {useMarkdown ? (
                 renderChatMarkdown(entry, locale)
               ) : (
-                <span className="the-world-chat-bubble-body">{formatBody(entry.text, 240)}</span>
+                <span className="the-world-chat-bubble-body">
+                  <WorldInlineMarkdown text={formatBody(entry.text, 240)} />
+                </span>
               )}
             </div>
           </div>
@@ -646,7 +674,9 @@ const ChatLogLine = memo(function ChatLogLine({
               {useMarkdown ? (
                 renderChatMarkdown(entry, locale)
               ) : (
-                <span className="the-world-chat-bubble-body">{formatBody(entry.text, 200)}</span>
+                <span className="the-world-chat-bubble-body">
+                  <WorldInlineMarkdown text={formatBody(entry.text, 200)} />
+                </span>
               )}
             </div>
           ) : (
@@ -672,7 +702,9 @@ const ChatLogLine = memo(function ChatLogLine({
               {useMarkdown ? (
                 renderChatMarkdown(entry, locale)
               ) : (
-                <span className="the-world-chat-bubble-body">{formatBody(previewWords(entry, t), ambient ? 160 : 260)}</span>
+                <span className="the-world-chat-bubble-body">
+                  <WorldInlineMarkdown text={formatBody(previewWords(entry, t), ambient ? 160 : 260)} />
+                </span>
               )}
               {entry.streaming ? <span className="the-world-chat-cursor">▌</span> : null}
             </div>
@@ -759,13 +791,45 @@ function findTrailingMentionToken(text: string): { readonly start: number; reado
   return { start: atIndex, query: match[1] ?? "" };
 }
 
-function matchesActorQuery(actor: WorldActorSpec, query: string): boolean {
+function extractCommanderObjectiveTitle(
+  actor: WorldActorSpec,
+  t: Translate<TheWorldMessageKey>,
+): string | null {
+  if (actor.role !== "commander") return null;
+  const raw = actor.subtitle.trim();
+  if (!raw) return null;
+  const roleLabel = t(ROLE_LABEL_KEY.commander);
+  const rolePrefix = `${roleLabel} · `;
+  if (raw.startsWith(rolePrefix)) {
+    const title = raw.slice(rolePrefix.length).trim();
+    return title.length > 0 ? title : null;
+  }
+  const sepIdx = raw.indexOf("·");
+  if (sepIdx >= 0) {
+    const title = raw.slice(sepIdx + 1).trim();
+    return title.length > 0 ? title : null;
+  }
+  return raw !== roleLabel ? raw : null;
+}
+
+function matchesActorQuery(
+  actor: WorldActorSpec,
+  query: string,
+  t: Translate<TheWorldMessageKey>,
+): boolean {
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) return true;
   const compactQuery = trimmed.replace(/\s+/g, "");
   const lowerName = actor.name.toLowerCase();
   const compactName = lowerName.replace(/\s+/g, "");
-  return lowerName.includes(trimmed) || compactName.includes(compactQuery);
+  if (lowerName.includes(trimmed) || compactName.includes(compactQuery)) {
+    return true;
+  }
+  const objectiveTitle = extractCommanderObjectiveTitle(actor, t);
+  if (!objectiveTitle) return false;
+  const combined = `${actor.name} ${objectiveTitle}`.toLowerCase();
+  const compactCombined = combined.replace(/\s+/g, "");
+  return combined.includes(trimmed) || compactCombined.includes(compactQuery);
 }
 
 /** 직접 타이핑한 `@전체 안녕` / `@all hi` / `@보리 안녕` 문장에서 멘션 대상과 본문을 분리한다. */
@@ -1014,6 +1078,12 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const mentionCandidates = useMemo<readonly MentionCandidate[]>(() => {
     if (!mentionOpen || !trailingToken) return [];
     const list: MentionCandidate[] = [];
+    for (const actor of actors) {
+      if (mentionIds.includes(actor.id)) continue;
+      if (broadcastMentionActive && actor.role === "commodore" && actor.commodoreId) continue;
+      if (!matchesActorQuery(actor, trailingToken.query, t)) continue;
+      list.push({ kind: "actor", id: actor.id, actor });
+    }
     if (
       commodoreActors.length >= 2
       && !mentionIds.includes(MENTION_ALL_ID)
@@ -1021,18 +1091,16 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     ) {
       list.push({ kind: "broadcast", id: MENTION_ALL_ID, count: commodoreActors.length });
     }
-    for (const actor of actors) {
-      if (mentionIds.includes(actor.id)) continue;
-      if (broadcastMentionActive && actor.role === "commodore" && actor.commodoreId) continue;
-      if (!matchesActorQuery(actor, trailingToken.query)) continue;
-      list.push({ kind: "actor", id: actor.id, actor });
-    }
     return list;
-  }, [actors, broadcastMentionActive, commodoreActors.length, mentionIds, mentionOpen, trailingToken]);
+  }, [actors, broadcastMentionActive, commodoreActors.length, mentionIds, mentionOpen, t, trailingToken]);
 
   useEffect(() => {
     setMentionIndex(0);
   }, [trailingToken?.query, mentionCandidates.length]);
+
+  const activeMentionIndex = mentionCandidates.length > 0
+    ? Math.min(mentionIndex, mentionCandidates.length - 1)
+    : 0;
 
   const commitMentionCandidate = (candidate: MentionCandidate) => {
     if (candidate.kind === "broadcast") {
@@ -1268,40 +1336,50 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
           <div className="the-world-crest" aria-hidden="true" />
           <div className="the-world-chat-mention-list">
             {mentionCandidates.map((candidate, idx) => {
-              const active = idx === mentionIndex;
+              const active = idx === activeMentionIndex;
               if (candidate.kind === "broadcast") {
                 return (
-                  <button
-                    key={candidate.id}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
-                    onMouseEnter={() => setMentionIndex(idx)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      commitMentionCandidate(candidate);
-                    }}
-                  >
-                    <span className="the-world-chat-mention-all-badge" aria-hidden="true">
-                      <WorldIcon name="rally" size={12} tone="amber" />
-                    </span>
-                    <span className="the-world-chat-mention-name">
-                      {t("theWorld.chat.mentionAllLabel")}
-                    </span>
-                    <span className="the-world-chat-mention-role">
-                      {t("theWorld.chat.mentionAllRole", { count: candidate.count })}
-                    </span>
-                  </button>
+                  <Fragment key={candidate.id}>
+                    {idx > 0 ? (
+                      <div className="the-world-chat-mention-divider" role="separator" />
+                    ) : null}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={`the-world-chat-mention-item is-broadcast${active ? " is-active" : ""}`}
+                      onMouseEnter={() => setMentionIndex(idx)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        commitMentionCandidate(candidate);
+                      }}
+                    >
+                      <span className="the-world-chat-mention-all-badge" aria-hidden="true">
+                        <WorldIcon name="rally" size={12} tone="amber" />
+                      </span>
+                      <span className="the-world-chat-mention-name">
+                        {t("theWorld.chat.mentionAllLabel")}
+                      </span>
+                      <span className="the-world-chat-mention-caution-badge">
+                        {t("theWorld.chat.mentionAllCautionBadge")}
+                      </span>
+                      <span className="the-world-chat-mention-role is-broadcast">
+                        {t("theWorld.chat.mentionAllRole", { count: candidate.count })}
+                      </span>
+                    </button>
+                  </Fragment>
                 );
               }
               const { actor } = candidate;
+              const objectiveTitle = extractCommanderObjectiveTitle(actor, t);
+              const displayLabel = objectiveTitle ? `${actor.name} · ${objectiveTitle}` : actor.name;
               return (
                 <button
                   key={actor.id}
                   type="button"
                   role="option"
                   aria-selected={active}
+                  title={displayLabel}
                   className={`the-world-chat-mention-item${active ? " is-active" : ""}`}
                   onMouseEnter={() => setMentionIndex(idx)}
                   onMouseDown={(e) => {
@@ -1319,7 +1397,12 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                     label={actor.name}
                     decorative
                   />
-                  <span className="the-world-chat-mention-name">{actor.name}</span>
+                  <span className="the-world-chat-mention-name">
+                    {actor.name}
+                    {objectiveTitle ? (
+                      <span className="the-world-chat-mention-context"> · {objectiveTitle}</span>
+                    ) : null}
+                  </span>
                   <span className="the-world-chat-mention-role">{t(ROLE_LABEL_KEY[actor.role])}</span>
                 </button>
               );
@@ -1363,11 +1446,14 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
           @
         </button>
 
-        <div className="the-world-chat-field">
+        <div className={`the-world-chat-field${broadcastMentionActive ? " is-broadcast" : ""}`}>
           {broadcastMentionActive ? (
             <span className="the-world-chat-mention-chip is-broadcast">
               <WorldIcon name="rally" size={11} tone="amber" />
               <span>@{t("theWorld.chat.mentionAllChip", { count: commodoreActors.length })}</span>
+              <span className="the-world-chat-mention-chip-caution">
+                {t("theWorld.chat.mentionAllCautionBadge")}
+              </span>
               <button
                 type="button"
                 tabIndex={chatActive ? 0 : -1}
@@ -1379,20 +1465,29 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
               </button>
             </span>
           ) : null}
-          {mentionedActors.map((actor) => (
-            <span key={actor.id} className="the-world-chat-mention-chip" data-tone={actor.tone}>
-              <span>@{actor.name}</span>
-              <button
-                type="button"
-                tabIndex={chatActive ? 0 : -1}
-                className="the-world-chat-mention-chip-x"
-                aria-label={t("theWorld.chat.mentionRemoveAria", { name: actor.name })}
-                onClick={() => setMentionIds((prev) => prev.filter((id) => id !== actor.id))}
+          {mentionedActors.map((actor) => {
+            const objectiveTitle = extractCommanderObjectiveTitle(actor, t);
+            const chipLabel = objectiveTitle ? `${actor.name} · ${objectiveTitle}` : actor.name;
+            return (
+              <span
+                key={actor.id}
+                className="the-world-chat-mention-chip"
+                data-tone={actor.tone}
+                title={chipLabel}
               >
-                <WorldIcon name="close" size={10} />
-              </button>
-            </span>
-          ))}
+                <span className="the-world-chat-mention-chip-label">@{chipLabel}</span>
+                <button
+                  type="button"
+                  tabIndex={chatActive ? 0 : -1}
+                  className="the-world-chat-mention-chip-x"
+                  aria-label={t("theWorld.chat.mentionRemoveAria", { name: actor.name })}
+                  onClick={() => setMentionIds((prev) => prev.filter((id) => id !== actor.id))}
+                >
+                  <WorldIcon name="close" size={10} />
+                </button>
+              </span>
+            );
+          })}
 
           <input
             ref={inputRef}
@@ -1457,7 +1552,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                 }
                 if ((e.key === "Tab" || e.key === "Enter") && !composing) {
                   e.preventDefault();
-                  const chosen = mentionCandidates[mentionIndex];
+                  const chosen = mentionCandidates[activeMentionIndex];
                   if (chosen) commitMentionCandidate(chosen);
                   return;
                 }
@@ -1523,11 +1618,16 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
         <button
           type="button"
           tabIndex={chatActive ? 0 : -1}
-          className="the-world-chat-send"
+          className={`the-world-chat-send${broadcastMentionActive ? " is-broadcast" : ""}`}
           disabled={sending || draft.trim().length === 0}
+          title={
+            broadcastMentionActive
+              ? t("theWorld.chat.sendBroadcastTitle", { count: commodoreActors.length })
+              : undefined
+          }
           onClick={() => void handleSend()}
         >
-          {t("theWorld.chat.sendBtn")}
+          {broadcastMentionActive ? t("theWorld.chat.sendBroadcastBtn") : t("theWorld.chat.sendBtn")}
         </button>
       </div>
     </div>

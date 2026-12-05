@@ -2,6 +2,21 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import {
+  formatCommodoreStatusLabel,
+  resolveCommodoreStatusFromActor,
+} from "../../shared/commodore-status-projection.js";
+import {
+  computeVillageActivityRank,
+  rankVillagesByActivity,
+  type WorldRankedVillageEntry,
+} from "../../shared/world-activity-rank.js";
+import {
+  buildGazetteArticles,
+  buildGazetteMarkdownBrief,
+  type WorldGazetteArticleKind,
+} from "../../shared/world-gazette-articles.js";
+import { aggregateWorldTheaters } from "../../shared/world-theater-aggregation.js";
 import type {
   WorldActorSpec,
   WorldQuestBoardData,
@@ -18,6 +33,7 @@ import {
   useWorldStore,
 } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { WorldInlineMarkdown } from "./world-inline-markdown.js";
 import type { WorldMailboxItem } from "./world-mailbox.js";
 
 export interface WorldGazetteProps {
@@ -35,6 +51,16 @@ export interface WorldGazetteProps {
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
   readonly onClose: () => void;
 }
+
+const ARTICLE_ICON_META: Readonly<Record<WorldGazetteArticleKind, { readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
+  ask: { icon: "bell", tone: "amber" },
+  completed: { icon: "trophy", tone: "amber" },
+  review: { icon: "inspect", tone: "cerulean" },
+  report: { icon: "chat", tone: "teal" },
+  active: { icon: "questMap", tone: "cerulean" },
+  mvp: { icon: "crown", tone: "amber" },
+  activity: { icon: "sparkle", tone: "teal" },
+};
 
 const WEATHER_META: Readonly<Record<WorldWeatherMode, { readonly key: TheWorldMessageKey; readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
   clear: { key: "theWorld.weather.clear", icon: "sun", tone: "amber" },
@@ -90,9 +116,12 @@ function resolveDigestLine(
   actor: WorldActorSpec,
   village: WorldVillageSpec | undefined,
   t: ReturnType<typeof getWorldT>,
+  locale: ConsoleLocale | undefined,
 ): string {
-  if (actor.needsAttention) return t("theWorld.gazette.digestAttentionLine");
-  if (actor.state === "running") return t("theWorld.gazette.digestWorkingLine");
+  const status = resolveCommodoreStatusFromActor(actor);
+  if (status.kind !== "idle") {
+    return formatCommodoreStatusLabel(status, locale);
+  }
   if (village) {
     if (village.districts.length > 0) {
       const shown = village.districts.slice(0, 2).map((d) => d.label).join(", ");
@@ -111,17 +140,14 @@ function resolveDigestLine(
     const cleaned = stripSpeechTag(actor.initialSpeech);
     if (cleaned) return cleaned;
   }
-  return t("theWorld.gazette.digestIdleLine");
+  return formatCommodoreStatusLabel(status, locale);
 }
 
 function resolveBriefStatusText(
   actor: WorldActorSpec,
-  t: ReturnType<typeof getWorldT>,
+  locale: ConsoleLocale | undefined,
 ): string {
-  if (actor.state === "error") return t("theWorld.fastTravel.statusError");
-  if (actor.needsAttention) return t("theWorld.fastTravel.statusAttention");
-  if (actor.state === "running") return t("theWorld.fastTravel.statusWorking");
-  return t("theWorld.fastTravel.statusIdle");
+  return formatCommodoreStatusLabel(resolveCommodoreStatusFromActor(actor), locale);
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -202,37 +228,51 @@ export const WorldGazette = memo(function WorldGazette({
 
   const dateLabel = useMemo(() => formatGazetteDate(locale), [locale]);
 
+  const rankedVillages = useMemo(
+    () => rankVillagesByActivity(snapshot.villages, questData),
+    [questData, snapshot.villages],
+  );
+
+  const rankedByCommodore = useMemo(() => {
+    const map = new Map<string, WorldRankedVillageEntry>();
+    for (const entry of rankedVillages) {
+      map.set(entry.village.commodoreId, entry);
+    }
+    return map;
+  }, [rankedVillages]);
+
   const metrics = useMemo(() => {
     const villages = snapshot.villages;
-    const totalEntries = villages.reduce((sum, v) => sum + v.totalEntries, 0);
+    const theaterSummary = aggregateWorldTheaters(villages);
+    const totalEntries = theaterSummary.uniqueTotalEntries;
     const villageCompleted = villages.reduce((sum, v) => sum + v.completedObjectiveCount, 0);
     const completedOps = Math.max(questData?.completedMissions.length ?? 0, villageCompleted);
-    let mvp: WorldVillageSpec | null = null;
-    for (const v of villages) {
-      if (!mvp) {
-        mvp = v;
-        continue;
-      }
-      if (
-        v.overallTier > mvp.overallTier
-        || (v.overallTier === mvp.overallTier && v.totalEntries > mvp.totalEntries)
-        || (v.overallTier === mvp.overallTier && v.totalEntries === mvp.totalEntries && v.completedObjectiveCount > mvp.completedObjectiveCount)
-      ) {
-        mvp = v;
-      }
-    }
+    const mvpEntry = rankedVillages[0] ?? null;
     return {
       completedOps,
       villageCount: villages.length,
       totalEntries,
-      mvp,
+      uniqueDistrictCount: theaterSummary.uniqueDistrictCount,
+      assignedDistrictCount: theaterSummary.assignedDistrictCount,
+      hasSharedTheaters: theaterSummary.hasSharedTheaters,
+      mvpEntry,
     };
-  }, [questData?.completedMissions.length, snapshot.villages]);
+  }, [questData?.completedMissions.length, rankedVillages, snapshot.villages]);
 
-  const commodores = useMemo(
-    () => snapshot.actors.filter((actor) => actor.role === "commodore"),
-    [snapshot.actors],
-  );
+  const commodores = useMemo(() => {
+    const list = snapshot.actors.filter((actor) => actor.role === "commodore");
+    return [...list].sort((a, b) => {
+      const aRank = a.commodoreId ? rankedByCommodore.get(a.commodoreId)?.activityRank : undefined;
+      const bRank = b.commodoreId ? rankedByCommodore.get(b.commodoreId)?.activityRank : undefined;
+      const aLevel = aRank?.level ?? 0;
+      const bLevel = bRank?.level ?? 0;
+      if (bLevel !== aLevel) return bLevel - aLevel;
+      const aScore = aRank?.score ?? 0;
+      const bScore = bRank?.score ?? 0;
+      if (bScore !== aScore) return bScore - aScore;
+      return (bRank?.territoryTier ?? 0) - (aRank?.territoryTier ?? 0);
+    });
+  }, [rankedByCommodore, snapshot.actors]);
 
   const villageByCommodore = useMemo(() => {
     const map = new Map<string, WorldVillageSpec>();
@@ -242,17 +282,35 @@ export const WorldGazette = memo(function WorldGazette({
     return map;
   }, [snapshot.villages]);
 
-  const completedReports = useMemo(
-    () => (questData?.completedMissions ?? []).slice(0, 6),
-    [questData?.completedMissions],
-  );
+  const highlightStats = useMemo(() => {
+    const stampsCount = store.unlockedStamps.length;
+    const caughtSpecies = Object.values(store.caughtFishCounts).filter((n) => n > 0).length;
+    const totalCatches = Object.values(store.caughtFishCounts).reduce((sum, n) => sum + n, 0);
+    return { stampsCount, caughtSpecies, totalCatches };
+  }, [store.caughtFishCounts, store.unlockedStamps.length]);
 
-  const liveDispatches = useMemo(
-    () => (reportItems ?? []).slice(0, 6),
-    [reportItems],
+  const articles = useMemo(
+    () =>
+      buildGazetteArticles({
+        snapshot,
+        questData,
+        reportItems,
+        focusTodaySessions: effectiveFocusSessions,
+        unlockedStampsCount: highlightStats.stampsCount,
+        totalStampsCount: 8,
+        caughtFishCounts: store.caughtFishCounts,
+        t,
+      }),
+    [
+      effectiveFocusSessions,
+      highlightStats.stampsCount,
+      questData,
+      reportItems,
+      snapshot,
+      store.caughtFishCounts,
+      t,
+    ],
   );
-
-  const totalDispatchCount = completedReports.length + liveDispatches.length;
 
   const updateDigestScrollHint = useCallback(() => {
     const el = digestListRef.current;
@@ -272,53 +330,35 @@ export const WorldGazette = memo(function WorldGazette({
     return () => window.cancelAnimationFrame(id);
   }, [commodores.length, open, updateDigestScrollHint]);
 
-  const highlightStats = useMemo(() => {
-    const stampsCount = store.unlockedStamps.length;
-    const caughtSpecies = Object.values(store.caughtFishCounts).filter((n) => n > 0).length;
-    const totalCatches = Object.values(store.caughtFishCounts).reduce((sum, n) => sum + n, 0);
-    return { stampsCount, caughtSpecies, totalCatches };
-  }, [store.caughtFishCounts, store.unlockedStamps.length]);
-
   const handleCopyDailyBrief = useCallback(() => {
     playDistrictSelect();
     const activeGoalsCount = snapshot.villages.reduce((sum, v) => sum + v.activeObjectiveCount, 0);
     const pendingAsksCount = questData?.asks.length
       ?? snapshot.villages.reduce((sum, v) => sum + v.openAsksCount, 0);
-    const lines: string[] = [
-      `# ${t("theWorld.gazette.briefHeading")} (${dateLabel})`,
-      t("theWorld.gazette.briefSummaryLine", {
-        villages: metrics.villageCount,
-        completed: metrics.completedOps,
-        active: activeGoalsCount,
-        asks: pendingAsksCount,
-        entries: metrics.totalEntries.toLocaleString(),
-      }),
-    ];
-    if (effectiveFocusSessions > 0) {
-      lines.push(t("theWorld.gazette.briefFocusLine", { count: effectiveFocusSessions }));
-    }
-    if (commodores.length > 0) {
-      lines.push("", `## ${t("theWorld.gazette.briefCommodoresHeading")}`);
-      for (const actor of commodores) {
+    const markdown = buildGazetteMarkdownBrief({
+      dateLabel,
+      villageCount: metrics.villageCount,
+      completedOps: metrics.completedOps,
+      activeGoalsCount,
+      pendingAsksCount,
+      totalEntries: metrics.totalEntries,
+      focusTodaySessions: effectiveFocusSessions,
+      topRanked: metrics.mvpEntry,
+      articles,
+      commodoreRows: commodores.map((actor) => {
         const village = actor.commodoreId ? villageByCommodore.get(actor.commodoreId) : undefined;
-        const digest = resolveDigestLine(actor, village, t);
-        const status = resolveBriefStatusText(actor, t);
-        lines.push(`- ${actor.name} (${status}) — ${digest}`);
-      }
-    }
-    if (liveDispatches.length > 0) {
-      lines.push("", `## ${t("theWorld.gazette.briefDispatchesHeading")}`);
-      for (const item of liveDispatches.slice(0, 5)) {
-        lines.push(`- [${item.commodoreName}] ${item.summary}`);
-      }
-    }
-    if (completedReports.length > 0) {
-      lines.push("", `## ${t("theWorld.gazette.briefCompletedHeading")}`);
-      for (const mission of completedReports) {
-        lines.push(`- [${mission.commodoreName}] ${mission.title}`);
-      }
-    }
-    void copyTextToClipboard(lines.join("\n")).then((ok) => {
+        const rank = village ? (rankedByCommodore.get(village.commodoreId)?.activityRank ?? computeVillageActivityRank(village, questData)) : undefined;
+        return {
+          actor,
+          status: resolveBriefStatusText(actor, locale),
+          digest: resolveDigestLine(actor, village, t, locale),
+          activityLevel: rank?.level,
+          territoryTier: village?.overallTier,
+        };
+      }),
+      t,
+    });
+    void copyTextToClipboard(markdown).then((ok) => {
       if (ok) {
         setCopiedBrief(true);
         if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -331,7 +371,7 @@ export const WorldGazette = memo(function WorldGazette({
         onStatusBanner?.(t("theWorld.gazette.copyBriefFailedToast"));
       }
     });
-  }, [commodores, completedReports, dateLabel, effectiveFocusSessions, liveDispatches, metrics, onStatusBanner, questData?.asks.length, snapshot.villages, t, villageByCommodore]);
+  }, [articles, commodores, dateLabel, effectiveFocusSessions, locale, metrics, onStatusBanner, questData, rankedByCommodore, snapshot.villages, t, villageByCommodore]);
 
   if (!open) return null;
 
@@ -434,24 +474,33 @@ export const WorldGazette = memo(function WorldGazette({
                 <span>{t("theWorld.gazette.kpiEntries")}</span>
               </span>
               <strong className="the-world-gazette-kpi-value">{metrics.totalEntries.toLocaleString()}</strong>
+              {metrics.hasSharedTheaters ? (
+                <span className="the-world-gazette-kpi-hint">
+                  {t("theWorld.gazette.kpiEntriesSharedHint", {
+                    unique: metrics.uniqueDistrictCount,
+                    assigned: metrics.assignedDistrictCount,
+                  })}
+                </span>
+              ) : null}
             </div>
 
-            {metrics.mvp ? (
+            {metrics.mvpEntry ? (
               <button
                 type="button"
                 className="the-world-gazette-kpi is-mvp"
-                data-tone={metrics.mvp.tone}
-                aria-label={t("theWorld.gazette.mvpWarpAria", { name: metrics.mvp.label })}
+                data-tone={metrics.mvpEntry.village.tone}
+                aria-label={t("theWorld.gazette.mvpWarpAria", { name: metrics.mvpEntry.village.label })}
                 onMouseEnter={() => playDistrictHover()}
-                onClick={() => handleWarpVillage(metrics.mvp!)}
+                onClick={() => handleWarpVillage(metrics.mvpEntry!.village)}
               >
                 <span className="the-world-gazette-kpi-label">
                   <WorldIcon name="crown" size={12} tone="amber" />
                   <span>{t("theWorld.gazette.kpiMvp")}</span>
                 </span>
                 <strong className="the-world-gazette-kpi-mvp-name">
-                  <span>{metrics.mvp.label}</span>
-                  <span className="the-world-gazette-tier-chip">T{metrics.mvp.overallTier}</span>
+                  <span>{metrics.mvpEntry.village.label}</span>
+                  <span className="the-world-gazette-tier-chip">Lv.{metrics.mvpEntry.activityRank.level}</span>
+                  <span className="the-world-gazette-tier-chip is-territory">T{metrics.mvpEntry.village.overallTier}</span>
                 </strong>
                 <span className="the-world-gazette-kpi-hint">
                   <WorldIcon name="compass" size={11} tone="amber" />
@@ -491,10 +540,16 @@ export const WorldGazette = memo(function WorldGazette({
                     <span>{t("theWorld.gazette.highlightFocus", { count: effectiveFocusSessions })}</span>
                   </span>
                 ) : null}
-                {metrics.mvp ? (
+                {metrics.mvpEntry ? (
                   <span className="the-world-gazette-highlight-chip is-mvp">
                     <WorldIcon name="crown" size={11} tone="amber" />
-                    <span>{t("theWorld.gazette.highlightMvp", { name: metrics.mvp.label, tier: metrics.mvp.overallTier })}</span>
+                    <span>
+                      {t("theWorld.gazette.highlightMvp", {
+                        name: metrics.mvpEntry.village.label,
+                        level: metrics.mvpEntry.activityRank.level,
+                        tier: metrics.mvpEntry.village.overallTier,
+                      })}
+                    </span>
                   </span>
                 ) : null}
               </div>
@@ -532,74 +587,91 @@ export const WorldGazette = memo(function WorldGazette({
               <div className="the-world-gazette-section-head">
                 <WorldIcon name="confetti" size={13} tone="amber" />
                 <h3 className="the-world-qb-section-title">{t("theWorld.gazette.dispatchesHeading")}</h3>
-                <span className="the-world-district-objectives-count">{totalDispatchCount}</span>
+                <span className="the-world-district-objectives-count">{articles.length}</span>
               </div>
 
-              {totalDispatchCount === 0 ? (
+              {articles.length === 0 ? (
                 <div className="the-world-gazette-empty">
                   <WorldIcon name="sparkle" size={15} tone="amber" />
                   <span>{t("theWorld.gazette.dispatchesEmpty")}</span>
                 </div>
               ) : (
                 <div className="the-world-gazette-list">
-                  {completedReports.map((mission) => (
-                    <button
-                      key={`completed:${mission.id}`}
-                      type="button"
-                      className="the-world-gazette-row"
-                      data-tone={mission.commodoreTone}
-                      disabled={!mission.commodoreActorId}
-                      onMouseEnter={() => playDistrictHover()}
-                      onClick={() => {
-                        if (mission.commodoreActorId) {
-                          handleTalkActor(mission.commodoreActorId);
-                        }
-                      }}
-                    >
-                      <span className="the-world-gazette-tone-dot" data-tone={mission.commodoreTone} aria-hidden="true" />
-                      <div className="the-world-gazette-row-copy">
-                        <div className="the-world-gazette-row-top">
-                          <span className="the-world-gazette-row-title">{mission.title}</span>
-                          <span className="the-world-gazette-kind-pill is-completed">
-                            {t("theWorld.gazette.completedBadge")}
-                          </span>
-                        </div>
-                        <span className="the-world-gazette-row-meta">{mission.commodoreName}</span>
-                      </div>
-                      <WorldIcon name="trophy" size={13} tone="amber" />
-                    </button>
-                  ))}
-                  {liveDispatches.map((item) => {
-                    const targetActorId = item.actorId ?? (item.commodoreId ? `commodore:${item.commodoreId}` : undefined);
+                  {articles.map((article) => {
+                    const iconMeta = ARTICLE_ICON_META[article.kind];
+                    const canNavigate = Boolean(article.actorId || article.village);
+                    const handleActivate = () => {
+                      if (article.kind === "mvp" && article.village) {
+                        handleWarpVillage(article.village);
+                      } else if (article.actorId) {
+                        handleTalkActor(article.actorId);
+                      } else if (article.village) {
+                        handleWarpVillage(article.village);
+                      }
+                    };
                     return (
-                      <button
-                        key={`dispatch:${item.key}`}
-                        type="button"
-                        className="the-world-gazette-row is-dispatch-row"
-                        data-tone={item.commodoreTone}
-                        disabled={!targetActorId}
-                        onMouseEnter={() => playDistrictHover()}
-                        onClick={() => {
-                          if (targetActorId) {
-                            handleTalkActor(targetActorId);
+                      <div
+                        key={article.id}
+                        className={`the-world-gazette-row is-article-${article.kind}${canNavigate ? "" : " is-digest-row"}`}
+                        data-tone={article.tone}
+                        role={canNavigate ? "button" : undefined}
+                        tabIndex={canNavigate ? 0 : undefined}
+                        onMouseEnter={() => {
+                          if (canNavigate) playDistrictHover();
+                        }}
+                        onClick={(e) => {
+                          if ((e.target as HTMLElement).closest("a")) return;
+                          if (canNavigate) handleActivate();
+                        }}
+                        onKeyDown={(e) => {
+                          if (!canNavigate || e.target !== e.currentTarget) return;
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleActivate();
                           }
                         }}
                       >
-                        <span className="the-world-gazette-tone-dot" data-tone={item.commodoreTone} aria-hidden="true" />
+                        <span className="the-world-gazette-tone-dot" data-tone={article.tone} aria-hidden="true" />
                         <div className="the-world-gazette-row-copy">
                           <div className="the-world-gazette-row-top">
-                            <span className="the-world-gazette-row-title">{item.commodoreName}</span>
-                            <span className="the-world-gazette-kind-pill is-report">
-                              {t("theWorld.gazette.reportBadge")}
+                            <span className="the-world-gazette-row-title">{article.headline}</span>
+                            <span className={`the-world-gazette-kind-pill is-${article.kind}`}>
+                              {article.badge}
                             </span>
-                            <span className="the-world-gazette-dispatch-time">
-                              {formatGazetteRelativeTime(item.at, t)}
-                            </span>
+                            {article.at ? (
+                              <span className="the-world-gazette-dispatch-time">
+                                {formatGazetteRelativeTime(article.at, t)}
+                              </span>
+                            ) : null}
                           </div>
-                          <span className="the-world-gazette-dispatch-summary">{item.summary}</span>
+                          {article.summary ? (
+                            <span className="the-world-gazette-dispatch-summary">
+                              <WorldInlineMarkdown text={article.summary} />
+                            </span>
+                          ) : null}
+                          {article.meta ? (
+                            <span className="the-world-gazette-row-meta">{article.meta}</span>
+                          ) : null}
+                          {article.links.length > 0 ? (
+                            <div className="the-world-gazette-article-links">
+                              {article.links.map((link) => (
+                                <a
+                                  key={link.url}
+                                  href={link.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="the-world-gazette-link-chip"
+                                  aria-label={t("theWorld.gazette.openLinkAria", { label: link.label })}
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <span>{link.label}</span>
+                                </a>
+                              ))}
+                            </div>
+                          ) : null}
                         </div>
-                        <WorldIcon name="chat" size={13} tone="cerulean" />
-                      </button>
+                        <WorldIcon name={iconMeta.icon} size={13} tone={iconMeta.tone} />
+                      </div>
                     );
                   })}
                 </div>
@@ -627,10 +699,14 @@ export const WorldGazette = memo(function WorldGazette({
                   >
                     {commodores.map((actor) => {
                       const village = actor.commodoreId ? villageByCommodore.get(actor.commodoreId) : undefined;
-                      const digestLine = resolveDigestLine(actor, village, t);
-                      const statusClass = actor.needsAttention
+                      const resolvedStatus = resolveCommodoreStatusFromActor(actor);
+                      const rank = village
+                        ? (rankedByCommodore.get(village.commodoreId)?.activityRank ?? computeVillageActivityRank(village, questData))
+                        : undefined;
+                      const digestLine = resolveDigestLine(actor, village, t, locale);
+                      const statusClass = resolvedStatus.kind === "decision"
                         ? " is-attention"
-                        : actor.state === "running"
+                        : resolvedStatus.kind === "running" || resolvedStatus.kind === "queued"
                           ? " is-working"
                           : "";
                       return (
@@ -643,16 +719,17 @@ export const WorldGazette = memo(function WorldGazette({
                           <div className="the-world-gazette-row-copy">
                             <div className="the-world-gazette-row-top">
                               <span className="the-world-gazette-row-title">{actor.name}</span>
-                              {village ? (
+                              {village && rank ? (
                                 <span className="the-world-gazette-row-chips">
-                                  {village.activeObjectiveCount > 0 ? (
-                                    <span className="the-world-gazette-mini-chip">
-                                      {t("theWorld.gazette.activeCount", { count: village.activeObjectiveCount })}
-                                    </span>
-                                  ) : null}
-                                  {village.completedObjectiveCount > 0 ? (
+                                  <span className="the-world-gazette-mini-chip is-activity">
+                                    {t("theWorld.activityRank.badge", { level: rank.level })}
+                                  </span>
+                                  <span className="the-world-gazette-mini-chip">
+                                    {t("theWorld.territory.badge", { tier: village.overallTier })}
+                                  </span>
+                                  {rank.completedCount > 0 ? (
                                     <span className="the-world-gazette-mini-chip is-done">
-                                      {t("theWorld.gazette.doneCount", { count: village.completedObjectiveCount })}
+                                      {t("theWorld.gazette.doneCount", { count: rank.completedCount })}
                                     </span>
                                   ) : null}
                                 </span>

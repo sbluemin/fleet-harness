@@ -18,6 +18,7 @@ import {
   requestPlayerEmote,
   setCinemaMode,
   setEmoteWheelOpen,
+  setOverviewMode,
   setSittingAtCampfire,
   toggleCinemaMode,
   toggleEmoteWheel,
@@ -214,6 +215,7 @@ export function useWorldShortcuts({
       ) {
         if (
           snap.interactionMode === "closed"
+          && snap.activeRoundtableTaskforceId === null
           && snap.selectedDistrictId === null
           && !anyModalOpen
           && !hasOpenHudPopover(snap)
@@ -261,7 +263,7 @@ export function useWorldShortcuts({
           setCinemaMode(false);
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode) {
           event.preventDefault();
           playOverviewToggle(true);
           toggleCinemaMode();
@@ -329,7 +331,7 @@ export function useWorldShortcuts({
           onCloseFastTravel();
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           if (snap.fishingPhase !== "idle") {
             onCancelFishing();
@@ -353,7 +355,7 @@ export function useWorldShortcuts({
           onCloseControlsGuide();
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           onToggleControlsGuide();
           return;
@@ -374,7 +376,7 @@ export function useWorldShortcuts({
           setEmoteWheelOpen(false);
           return;
         }
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode && !snap.overviewMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode && !snap.overviewMode) {
           event.preventDefault();
           playDistrictSelect();
           toggleEmoteWheel();
@@ -390,7 +392,7 @@ export function useWorldShortcuts({
         && !event.altKey
         && !event.shiftKey
       ) {
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.cinemaMode) {
           event.preventDefault();
           playPhotoShutter();
           togglePhotoMode();
@@ -458,7 +460,7 @@ export function useWorldShortcuts({
         && !event.altKey
         && !event.shiftKey
       ) {
-        if (snap.interactionMode === "closed" && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
           event.preventDefault();
           if (pondViewOpenRef.current) {
             onClosePondView();
@@ -481,6 +483,7 @@ export function useWorldShortcuts({
       ) {
         if (
           snap.interactionMode === "closed"
+          && snap.activeRoundtableTaskforceId === null
           && snap.selectedDistrictId === null
           && !hasOpenHudPopover(snap)
           && !anyModalOpen
@@ -497,7 +500,7 @@ export function useWorldShortcuts({
         }
       }
 
-      // E: 통합 상호작용 키 (연못 구경 종료 → 낚시 중 차단/입질 릴 감기 → 방사형 닫기 → 불멍 기상 → 우체통 → 소집 종 → 모닥불 착석 → 별빛 연못 구경 → 시냇가 낚시 → 사령관 대화)
+      // E: 통합 상호작용 키 (연못 구경 종료 → 낚시 중 차단/입질 릴 감기 → 방사형 닫기 → 불멍 기상 → 우체통 → 소집 종 → 모닥불 착석 → 별빛 연못 구경 → 사령관 대화 → 시냇가 낚시)
       // 주의: 비행 중(`snap.overviewMode === true`)에는 `player-controller.ts`가 `KeyE`(상승)/`KeyQ`(하강)를 소유하므로 지상 상호작용 완전 차단.
       if (
         event.code === "KeyE"
@@ -528,7 +531,7 @@ export function useWorldShortcuts({
           closeActorInteraction();
           return;
         }
-        if (snap.interactionMode === "closed" && !snap.chatActive) {
+        if (snap.interactionMode === "closed" && snap.activeRoundtableTaskforceId === null && !snap.chatActive) {
           if (snap.sittingAtCampfire) {
             event.preventDefault();
             setSittingAtCampfire(false);
@@ -555,15 +558,15 @@ export function useWorldShortcuts({
             onTogglePondView();
             return;
           }
-          if (nearFishingWaterRef.current) {
-            event.preventDefault();
-            onStartFishing();
-            return;
-          }
           if (snap.nearActorId) {
             event.preventDefault();
             playMongleChirp();
             openActorRadialMenu(snap.nearActorId);
+            return;
+          }
+          if (nearFishingWaterRef.current) {
+            event.preventDefault();
+            onStartFishing();
             return;
           }
         }
@@ -619,6 +622,7 @@ export function useWorldShortcuts({
           && !snap.districtContextMenu
           && !snap.mailboxOpen
           && !snap.roundtableOpen
+          && snap.activeRoundtableTaskforceId === null
           && !snap.gazetteOpen
           && !snap.stampBookOpen
           && !snap.warRoomOpen
@@ -627,10 +631,13 @@ export function useWorldShortcuts({
           && !snap.chatActive
           && snap.interactionMode === "closed"
           && snap.selectedDistrictId === null
-          && !snap.focusTimerOpen
+          && !snap.standupOpen
           && snap.overviewMode;
         if (willExitOverview) {
           playOverviewToggle(false);
+          setOverviewMode(false);
+          blurStrandedHudControl(rootRef.current);
+          return;
         }
         // 통합 Esc 스택 최상위 1겹만 해제 — 유휴 상태에서 더 월드 전체를 절대 닫지 않는다.
         dismissTopOverlayLayer();

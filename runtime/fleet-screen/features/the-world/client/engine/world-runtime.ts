@@ -67,6 +67,8 @@ import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import { applyActorConversingOverride, computeActorLift } from "./actor-presentation-policy.js";
 import { brookProfile } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
+import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
+import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
   createFishingController,
@@ -100,6 +102,15 @@ import {
   type LandingTargetOptions,
 } from "./player-controller.js";
 import { createSkyAndLighting } from "./sky-and-lighting.js";
+import {
+  clearWorldPerfStats,
+  createVillageAuraController,
+  publishWorldPerfStats,
+} from "./village-aura-controller.js";
+import {
+  getVillageSkyPinPriority,
+  resolveVillageAuraState,
+} from "../village-aura-state.js";
 import {
   playBarrelRoll,
   playEmoteSparkle,
@@ -295,8 +306,9 @@ export interface WorldRuntimeHandle {
     trail?: WorldAdmiralTrail,
   ): void;
   setCommodoreGifts(gifts: Readonly<Record<string, WorldAdmiralHat>>): void;
-  setCustomizerMode(open: boolean): void;
-  triggerCustomizerPreviewBounce(): void;
+  setCustomizerMode(open: boolean, focusActorId?: string | null): void;
+  triggerCustomizerPreviewBounce(view?: "front" | "back"): void;
+  setPhotoFov(fov: number | null): void;
   setCampfireSit(sitting: boolean): void;
   setCompanionActors(actorIds: readonly string[]): void;
   triggerWelcomeBriefing(speech: string): void;
@@ -308,6 +320,25 @@ export interface WorldRuntimeHandle {
   syncPondFish(speciesIds: readonly string[]): void;
   setOperationFlag(flag: OperationFlagFxInput | null, targetCommodoreId?: string | null): void;
   triggerVillageFirework(villageId?: string): void;
+  triggerStandupCelebration(actorId: string, options?: { readonly grand?: boolean }): void;
+  syncStandupParticipants(
+    participants: readonly StandupActorPresentationState[],
+    active: boolean,
+  ): void;
+  rallyForStandup(viewerX?: number, viewerZ?: number): void;
+  focusStandupActor(actor: StandupActorPresentationState): void;
+  syncRoundtableParticipants(
+    participants: readonly RoundtableActorPresentationState[],
+    active: boolean,
+  ): void;
+  rallyForRoundtable(participants: readonly RoundtableActorPresentationState[]): void;
+  focusRoundtablePavilion(): void;
+  releaseRoundtableFocus(): void;
+  triggerRoundtableSpeak(actorId: string, mentionedActorIds: readonly string[]): void;
+  triggerRoundtableDirectiveReaction(
+    participantActorIds: readonly string[],
+    mentionedActorIds: readonly string[],
+  ): void;
   triggerPhotoGroupPose(): void;
   triggerAdmiralEmote(emote: "cheer" | "wave" | "clap" | "twirl" | "stardust" | "sit"): void;
   captureSnapshotDataUrl(): string | null;
@@ -320,6 +351,8 @@ export interface WorldRuntimeHandle {
   cancelFishing(): void;
   playPlayerEmote(emote: WorldPlayerEmote): void;
   setDistrictHighlight(hovered: WorldDistrictSpec | null, selected: WorldDistrictSpec | null): void;
+  setHoveredActor(actorId: string | null): void;
+  setPlayerHovered(hovered: boolean): void;
   setDispatchFlags(flags: readonly { readonly x: number; readonly z: number; readonly tone: IdentityTone }[]): void;
   setDistrictNotePins(pins: readonly { readonly x: number; readonly z: number }[]): void;
   triggerLevelUpCelebration(x: number, z: number, tone?: IdentityTone): void;
@@ -377,7 +410,8 @@ function projectPointInto(
 }
 
 const MAX_VISIBLE_VILLAGE_SIGNS = 6;
-const MAX_OVERVIEW_VILLAGE_SIGNS = 16;
+const MAX_OVERVIEW_VILLAGE_SIGNS = 5;
+const MAX_VILLAGE_SIGN_SLOTS = Math.max(MAX_VISIBLE_VILLAGE_SIGNS, MAX_OVERVIEW_VILLAGE_SIGNS);
 const MAX_VILLAGE_SIGN_DIST = 86;
 const MAX_OVERVIEW_SIGN_DIST = 260;
 const MAX_ACTOR_LABEL_DIST = 58;
@@ -653,6 +687,20 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
+  const liveActorPosScratch = { x: 0, z: 0 };
+  const getLiveActorPosition = (actorId: string): { readonly x: number; readonly z: number } | null => {
+    const m = director.motions.get(actorId);
+    if (!m) return null;
+    liveActorPosScratch.x = m.x;
+    liveActorPosScratch.z = m.z;
+    return liveActorPosScratch;
+  };
+  const livingWorkflowCtx = {
+    nightFactor: 0,
+    flightAltitude: 0,
+    getActorPosition: getLiveActorPosition,
+  };
+  const villageAura = createVillageAuraController(scene, meadow.getGroundHeight);
   const fishing = createFishingController(scene);
 
   // 플레이어 + 모든 액터 발밑 배치 Soft AO 접촉 그림자 (단일 InstancedMesh 1 draw call, 점프 높이 반응)
@@ -892,6 +940,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let overlayInputLocked = false;
   let selectedActorId: string | null = null;
   let prevSelectedActorId: string | null = null;
+  let hoveredActorId: string | null = null;
+  let playerHovered = false;
 
   let cssWidth = 800;
   let cssHeight = 600;
@@ -967,6 +1017,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     needsAttention: false,
     isSelected: false,
     isNearPlayer: false,
+    isHovered: false,
     elapsed: 0,
     fuzz: 0,
     sunDir: skyLighting.sunDir,
@@ -985,6 +1036,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     flightRoll: 0,
     flightPitch: 0,
     nightGlow: 0,
+    sceneNight: 0,
     rainUmbrella: 0,
   };
   const commanderPosPool: Vector3[] = Array.from({ length: 16 }, () => new Vector3());
@@ -1040,8 +1092,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const actorHasSpeechFlags = new Uint8Array(64);
   const actorPriorityFlags = new Uint8Array(64);
   const villagePosPool: WorldFrameVillagePosition[] = [];
-  const topVillageIdx = new Int32Array(MAX_OVERVIEW_VILLAGE_SIGNS);
-  const topVillageDist = new Float64Array(MAX_OVERVIEW_VILLAGE_SIGNS);
+  const topVillageIdx = new Int32Array(MAX_VILLAGE_SIGN_SLOTS);
+  const topVillagePrio = new Int32Array(MAX_VILLAGE_SIGN_SLOTS);
+  const topVillageDist = new Float64Array(MAX_VILLAGE_SIGN_SLOTS);
   const companionAnglerPool: { id: string; x: number; y: number; z: number; yaw: number }[] = [
     { id: "", x: 0, y: 0.28, z: 0, yaw: 0 },
     { id: "", x: 0, y: 0.28, z: 0, yaw: 0 },
@@ -1108,8 +1161,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prevNearFishingWater = false;
   let pondViewOpen = false;
   let districtFocusActive = false;
+  let roundtableFocusActive = false;
+  let roundtableFocusBlend = 0;
+  const roundtableCamPosScratch = new Vector3();
+  const roundtableCamTargetScratch = new Vector3();
   const syncPlayerVisibility = (): void => {
-    playerRig.group.visible = !pondViewOpen && !districtFocusActive;
+    playerRig.group.visible =
+      !pondViewOpen && !districtFocusActive && !(customizerOpen && customizerFocusActorId !== null);
   };
   let lastDiveFromSky = false;
   let lastNotifiedFishingPhase: WorldFishingPhase = "idle";
@@ -1146,6 +1204,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let playerEmoteKind: "wave" | "cheer" | "spin" | "clap" | "twirl" | null = null;
   let rainUmbrellaLevel = 0;
   let customizerOpen = false;
+  let customizerFocusActorId: string | null = null;
+  const customizerTargetScratch = { id: "", x: 0, z: 0, yaw: 0 };
   let cinemaMode = false;
   let cinemaPaused = false;
   let cinemaTimer = 0;
@@ -1590,6 +1650,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       focusActorPosScratch.x = focusedMotion.x;
       focusActorPosScratch.z = focusedMotion.z;
     }
+    const customizerFocusMotion =
+      customizerOpen && customizerFocusActorId
+        ? director.motions.get(customizerFocusActorId) ?? null
+        : null;
+    if (customizerFocusMotion) {
+      customizerTargetScratch.id = customizerFocusMotion.spec.id;
+      customizerTargetScratch.x = customizerFocusMotion.x;
+      customizerTargetScratch.z = customizerFocusMotion.z;
+      customizerTargetScratch.yaw = customizerFocusMotion.yaw;
+    }
 
     playerCtrl.update({
       dt,
@@ -1599,6 +1669,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       inputLocked: interacting || customizerOpen || cinemaActiveNow || isFishingActive || pondViewOpen || overlayInputLocked,
       focusActorPos: focusedMotion ? focusActorPosScratch : null,
       focusFraming,
+      customizerTarget: customizerFocusMotion ? customizerTargetScratch : null,
       cinemaTarget: activeCinemaTarget,
       companionCount: director.getCompanionActorIds().length,
       camera,
@@ -1617,6 +1688,54 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       onBarrelRoll: resolveBarrelRoll,
       onMeteorImpact: resolveMeteorImpact,
     });
+
+    // 합동 작전 원탁 회의 카메라 프레이밍: 우측 드로어(~480px)에 가리지 않도록 타깃을 우측 보정해 정자를 좌측 55~60% 시야 중앙에 배치
+    const reduceMotionNow = config.isReducedMotion();
+    if (roundtableFocusActive) {
+      roundtableFocusBlend = reduceMotionNow
+        ? 1
+        : roundtableFocusBlend + (1 - roundtableFocusBlend) * (1 - Math.exp(-dt * 6.5));
+      if (roundtableFocusBlend > 0.995) roundtableFocusBlend = 1;
+    } else if (roundtableFocusBlend > 0) {
+      roundtableFocusBlend = reduceMotionNow
+        ? 0
+        : roundtableFocusBlend * Math.exp(-dt * 7.0);
+      if (roundtableFocusBlend < 0.004) roundtableFocusBlend = 0;
+    }
+    if (
+      roundtableFocusBlend > 0
+      && !customizerOpen
+      && !cinemaActiveNow
+      && !pondViewOpen
+      && !playerCtrl.isOverviewMode()
+    ) {
+      // 북쪽 열린 초원에서의 3/4 부감 프레이밍(yaw=2.71, pitch=0.34, dist=10.0):
+      // 우측 드로어(~560px) 왼쪽 영역 중앙에 파빌리온·참여 사령관 전원과 말풍선이 대칭으로 들어오고,
+      // 남쪽 소나무(-8.6,1.5)·우물(-3.8,-1.4)·기둥·크리스털 가림 없이 3명 얼굴이 모두 보이게 배치한다.
+      const rtCamYaw = 2.71;
+      const rtCamPitch = 0.34;
+      const rtCamDist = 10.0;
+      const rtGy = Math.max(-0.05, meadow.getGroundHeight(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z));
+      const drawerFraction = Math.min(0.48, 560 / Math.max(640, cssWidth));
+      const halfWidthAtTarget = rtCamDist * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
+      const rightShift = halfWidthAtTarget * drawerFraction * 0.96;
+      const rightX = Math.cos(rtCamYaw);
+      const rightZ = -Math.sin(rtCamYaw);
+      roundtableCamTargetScratch.set(
+        WORLD_ROUNDTABLE_POS.x + rightX * rightShift,
+        rtGy + 1.42,
+        WORLD_ROUNDTABLE_POS.z + rightZ * rightShift,
+      );
+      const cosPitch = Math.cos(rtCamPitch);
+      roundtableCamPosScratch.set(
+        roundtableCamTargetScratch.x + Math.sin(rtCamYaw) * cosPitch * rtCamDist,
+        roundtableCamTargetScratch.y + Math.sin(rtCamPitch) * rtCamDist,
+        roundtableCamTargetScratch.z + Math.cos(rtCamYaw) * cosPitch * rtCamDist,
+      );
+      camera.position.lerp(roundtableCamPosScratch, roundtableFocusBlend);
+      playerCtrl.cameraTarget.lerp(roundtableCamTargetScratch, roundtableFocusBlend);
+      camera.lookAt(playerCtrl.cameraTarget);
+    }
 
     if (playerEmoteHop > 0) {
       playerEmoteHop = Math.max(0, playerEmoteHop - dt * 1.9);
@@ -1941,7 +2060,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         config.onSkyRingPass?.(ringHit.comboCount, ringHit.boostTrigger);
       }
     }
-    livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors);
 
     // 거리 기반 공간 자연음 (시냇물·모닥불·숲, 0.12s 스로틀, 0-GC)
     spatialAmbienceAccum += dt;
@@ -1997,7 +2115,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       updateBgmEnvironment(skyLighting.nightFactor, currentWeather);
     }
     scene.environmentIntensity = 0.42 * (1 - skyLighting.nightFactor * 0.65);
-    meadow.update(dt, elapsed, skyLighting.nightFactor, skyLighting.sunDir, camera.quaternion);
+    livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
+    livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
+    livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors, livingWorkflowCtx);
+    meadow.update(dt, elapsed, skyLighting.nightFactor, skyLighting.sunDir, camera.quaternion, getLiveActorPosition);
+    villageAura.update(dt, elapsed, skyLighting.nightFactor, camera.quaternion, currentVillages, currentActors);
 
     const useBloom =
       currentGraphicsQuality !== "eco"
@@ -2316,6 +2438,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.needsAttention = false;
     poseScratch.isSelected = false;
     poseScratch.isNearPlayer = false;
+    poseScratch.isHovered = playerHovered && currentLifecycle === "open" && currentInteractionMode === "closed";
     poseScratch.elapsed = elapsed;
     poseScratch.fuzz = fuzz;
     poseScratch.sunDir = skyLighting.sunDir;
@@ -2334,6 +2457,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.flightRoll = p.flightRoll;
     poseScratch.flightPitch = p.flightPitch;
     poseScratch.nightGlow = nightFactor;
+    poseScratch.sceneNight = nightFactor;
     poseScratch.rainUmbrella = 0;
     playerRig.updatePose(poseScratch);
 
@@ -2345,8 +2469,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     let structSig = isOpen ? "1" : "0";
     let idx = 0;
 
-    // 0번 AO Blob: 플레이어 제독 접촉 그림자 (고도 2.2m 이상 비행 시 숨기고 지면 별빛 스포트라이트로 대체)
-    if (pTotalLift < 2.2) {
+    // 0번 AO Blob: 플레이어 제독 접촉 그림자 (숨김 상태이거나 고도 2.2m 이상 비행 시 생략)
+    if (playerRig.group.visible && pTotalLift < 2.2) {
       const pAoScale = 0.92 * Math.max(0.45, Math.min(1.06, 1 - pTotalLift * 0.28 + p.landSquash * 0.14));
       const pAoAlpha = Math.max(0.06, Math.min(0.44, 0.36 * (1 - pTotalLift * 0.42)));
       aoPos.set(p.x, pGround + 0.022, p.z);
@@ -2358,8 +2482,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
 
     const hidePhotobomb = focusFraming === "customizer";
-    const camToPlayerDx = p.x - camera.position.x;
-    const camToPlayerDz = p.z - camera.position.z;
+    const photobombSubjectX = customizerFocusMotion ? customizerFocusMotion.x : p.x;
+    const photobombSubjectZ = customizerFocusMotion ? customizerFocusMotion.z : p.z;
+    const camToPlayerDx = photobombSubjectX - camera.position.x;
+    const camToPlayerDz = photobombSubjectZ - camera.position.z;
     const camToPlayerLenSq = camToPlayerDx * camToPlayerDx + camToPlayerDz * camToPlayerDz;
 
     for (const m of director.motions.values()) {
@@ -2367,8 +2493,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const entry = actorRigs.get(m.spec.id);
       if (!entry) continue;
 
-      if (hidePhotobomb) {
-        const dToPlayer = Math.hypot(m.x - p.x, m.z - p.z);
+      if (hidePhotobomb && m.spec.id !== customizerFocusActorId) {
+        const dToPlayer = Math.hypot(m.x - photobombSubjectX, m.z - photobombSubjectZ);
         let inSightCorridor = false;
         if (dToPlayer > 4.2 && camToPlayerLenSq > 0.01) {
           const tSeg = Math.max(
@@ -2394,7 +2520,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         phaseOffset: idx,
         celebrating: director.celebratingTimer > 0,
       });
-      const totalLift = m.flightAlt + lift.totalLift;
+      const totalLift = m.flightAlt + m.seatYOffset + lift.totalLift;
 
       let sp = actorPoseSprings.get(m.spec.id);
       if (!sp) {
@@ -2478,6 +2604,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       poseScratch.needsAttention = m.spec.needsAttention;
       poseScratch.isSelected = isSelected;
       poseScratch.isNearPlayer = isNearPlayer;
+      poseScratch.isHovered = hoveredActorId === m.spec.id && currentLifecycle === "open" && currentInteractionMode === "closed";
       poseScratch.elapsed = elapsed;
       poseScratch.fuzz = fuzz;
       poseScratch.sunDir = skyLighting.sunDir;
@@ -2496,6 +2623,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       poseScratch.flightRoll = m.flightRoll;
       poseScratch.flightPitch = m.flightPitch;
       poseScratch.nightGlow = nightFactor;
+      poseScratch.sceneNight = nightFactor;
       poseScratch.rainUmbrella = actorRainUmbrella;
       entry.rig.updatePose(poseScratch);
 
@@ -2701,6 +2829,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const signLimit = inOverview ? MAX_OVERVIEW_VILLAGE_SIGNS : MAX_VISIBLE_VILLAGE_SIGNS;
       const signMaxDist = inOverview ? MAX_OVERVIEW_SIGN_DIST : MAX_VILLAGE_SIGN_DIST;
       topVillageIdx.fill(-1);
+      topVillagePrio.fill(99);
       topVillageDist.fill(signMaxDist);
 
       for (let i = 0; i < vLen; i += 1) {
@@ -2714,10 +2843,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         slot.commodoreId = v.commodoreId;
         slot.visible = false;
 
-        // 하늘 조망에서는 마을 중심 상단, 일반 시점에서는 마을 입구 게이트 상단에 푯말 배치
+        // 하늘 비행(`overviewMode`)에서는 마을 상공 7.2m에 항공 핀, 지상에서는 마을 입구 게이트 상단에 푯말 배치
         const signX = inOverview ? v.x : v.x + Math.cos(v.gateAngle) * (v.radius * 0.84);
         const signZ = inOverview ? v.z : v.z + Math.sin(v.gateAngle) * (v.radius * 0.84);
-        const signY = meadow.getGroundHeight(signX, signZ) + (inOverview ? 4.4 : 3.45);
+        const signY = meadow.getGroundHeight(signX, signZ) + (inOverview ? 7.2 : 3.45);
         tempPos.set(signX, signY, signZ);
 
         if (
@@ -2730,14 +2859,26 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           slot.y = projTop.y;
           slot.distance = projTop.w;
           const d = projTop.w;
+          const prio = inOverview ? getVillageSkyPinPriority(resolveVillageAuraState(v, currentActors)) : 0;
           const lastSlot = signLimit - 1;
-          if (d < topVillageDist[lastSlot]!) {
+          const betterThanLast =
+            prio < topVillagePrio[lastSlot]!
+            || (prio === topVillagePrio[lastSlot]! && d < topVillageDist[lastSlot]!);
+          if (betterThanLast) {
             let pos = lastSlot;
-            while (pos > 0 && d < topVillageDist[pos - 1]!) {
+            while (
+              pos > 0
+              && (
+                prio < topVillagePrio[pos - 1]!
+                || (prio === topVillagePrio[pos - 1]! && d < topVillageDist[pos - 1]!)
+              )
+            ) {
+              topVillagePrio[pos] = topVillagePrio[pos - 1]!;
               topVillageDist[pos] = topVillageDist[pos - 1]!;
               topVillageIdx[pos] = topVillageIdx[pos - 1]!;
               pos -= 1;
             }
+            topVillagePrio[pos] = prio;
             topVillageDist[pos] = d;
             topVillageIdx[pos] = i;
           }
@@ -2943,6 +3084,21 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     lastRenderStats.textures = renderer.info.memory.textures;
     lastRenderStats.programs = renderer.info.programs?.length ?? 0;
     lastRenderStats.bloomEnabled = useBloom;
+
+    const auraPerf = villageAura.getPerfStats();
+    publishWorldPerfStats({
+      graphicsQuality: currentGraphicsQuality,
+      drawCalls: lastRenderStats.calls,
+      triangles: lastRenderStats.triangles,
+      geometries: lastRenderStats.geometries,
+      textures: lastRenderStats.textures,
+      bloomEnabled: useBloom,
+      activeSmokeCount: meadow.getActiveSmokeCount() + auraPerf.activeSmokeCount,
+      activeAuraVillages: auraPerf.activeAuraVillages,
+      activeLanternCount: auraPerf.activeLanternCount,
+      activeWindowCount: auraPerf.activeWindowCount,
+      overviewMode: inOverview,
+    });
 
     config.onFramePositions(framePositions);
   };
@@ -3226,6 +3382,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     setGraphicsQuality(quality) {
       if (currentGraphicsQuality === quality) return;
       currentGraphicsQuality = quality;
+      meadow.setGraphicsQuality(quality);
+      livingWorkflowFx.setGraphicsQuality(quality);
+      villageAura.setGraphicsQuality(quality);
       const shadowsOn = quality !== "eco";
       if (renderer.shadowMap.enabled !== shadowsOn) {
         renderer.shadowMap.enabled = shadowsOn;
@@ -3324,10 +3483,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
       }
     },
-    setCustomizerMode(open) {
+    setCustomizerMode(open, focusActorId = null) {
       customizerOpen = open;
+      customizerFocusActorId = open ? focusActorId : null;
+      syncPlayerVisibility();
     },
-    triggerCustomizerPreviewBounce() {
+    triggerCustomizerPreviewBounce(view) {
+      if (view) playerCtrl.setCustomizerTurnView(view);
       // 색상·모자·망토·궤적 변경 시 0.95초간 기분 좋은 cheer 바운스 + happy 표정 + 볼터치 + 모자 2차 스프링 튕김 + 테마 스파클 연출
       playerEmoteKind = "cheer";
       playerEmoteTimer = 0.95;
@@ -3354,6 +3516,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     setCampfireSit(sitting) {
       if (sitting) cancelFishingInternal();
       playerCtrl.setCampfireSit(sitting);
+    },
+    setPhotoFov(fov) {
+      playerCtrl.setPhotoFov(fov);
     },
     setCompanionActors(actorIds) {
       director.setCompanionActors(actorIds);
@@ -3448,6 +3613,66 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       livingWorkflowFx.triggerVillageFirework(fxX, fxZ, accentHex);
       director.celebrateObjectiveDone(fxX, fxZ, accentHex);
       playFireworkBurst();
+    },
+    triggerStandupCelebration(actorId, options) {
+      const targetMotion = director.motions.get(actorId);
+      const fxX = targetMotion?.x ?? 0;
+      const fxZ = targetMotion?.z ?? -1.5;
+      const accentHex = targetMotion ? resolveToneHex(targetMotion.spec.tone) : 0xfde047;
+      const gy = meadow.getGroundHeight(fxX, fxZ);
+      livingWorkflowFx.triggerVillageFirework(fxX, fxZ, accentHex);
+      director.spawnBurst(fxX, gy + 1.5, fxZ, accentHex, options?.grand ? 28 : 18);
+      director.celebrateStandupItem(actorId, options?.grand === true);
+      playEmoteSparkle();
+      playFireworkBurst();
+      if (options?.grand) {
+        director.celebrateObjectiveDone(0, -1.5, 0xfde047);
+        playLevelUpFanfare();
+      }
+    },
+    syncStandupParticipants(participants, active) {
+      director.syncStandupParticipants(participants, active);
+    },
+    rallyForStandup(viewerX, viewerZ) {
+      director.rallyForStandup(viewerX, viewerZ);
+    },
+    focusStandupActor(actor) {
+      director.focusStandupActor(actor);
+    },
+    syncRoundtableParticipants(participants, active) {
+      director.syncRoundtableParticipants(participants, active);
+    },
+    rallyForRoundtable(participants) {
+      director.rallyForRoundtable(participants);
+    },
+    focusRoundtablePavilion() {
+      if (playerCtrl.isOverviewMode()) {
+        playerCtrl.setOverviewMode(false);
+      }
+      if (playerCtrl.isSittingAtCampfire()) {
+        playerCtrl.setCampfireSit(false);
+      }
+      cancelFishingInternal();
+      // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(우측 드로어 뒤쪽 영역)으로 제독 배치
+      const viewerX = WORLD_ROUNDTABLE_POS.x - 4.2;
+      const viewerZ = WORLD_ROUNDTABLE_POS.z - 2.6;
+      playerCtrl.teleportTo(viewerX, viewerZ, meadow.getGroundHeight, meadow.resolveMovement, {
+        lookAtX: WORLD_ROUNDTABLE_POS.x,
+        lookAtZ: WORLD_ROUNDTABLE_POS.z,
+        exactLanding: true,
+      });
+      prevPlayerX = playerCtrl.player.x;
+      prevPlayerZ = playerCtrl.player.z;
+      roundtableFocusActive = true;
+    },
+    releaseRoundtableFocus() {
+      roundtableFocusActive = false;
+    },
+    triggerRoundtableSpeak(actorId, mentionedActorIds) {
+      director.triggerRoundtableSpeak(actorId, mentionedActorIds);
+    },
+    triggerRoundtableDirectiveReaction(participantActorIds, mentionedActorIds) {
+      director.triggerRoundtableDirectiveReaction(participantActorIds, mentionedActorIds);
     },
     ringParadeBell(rallySpeech) {
       meadow.ringParadeBell();
@@ -3626,6 +3851,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       meadow.setHoveredDistrict(hovered?.theaterId ?? hovered?.id ?? null);
       meadow.setDistrictHighlight(hovered, selected);
     },
+    setHoveredActor(actorId) {
+      hoveredActorId = actorId;
+    },
+    setPlayerHovered(hovered) {
+      playerHovered = hovered;
+    },
     setDispatchFlags(flags) {
       meadow.setDispatchFlags(flags);
     },
@@ -3788,14 +4019,17 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const rect = config.canvas.getBoundingClientRect();
       const mx = clientX - rect.left;
       const my = clientY - rect.top;
+      let bestId: string | null = null;
+      let bestDist = Infinity;
       for (let i = 0; i < framePositions.actorCount; i += 1) {
         const lbl = actorPosPool[i]!;
         if (!lbl.visible) continue;
-        if (Math.hypot(mx - lbl.hitX, my - lbl.hitY) <= lbl.hitRadius) {
-          return lbl.actorId;
+        if (Math.hypot(mx - lbl.hitX, my - lbl.hitY) <= lbl.hitRadius && lbl.distance < bestDist) {
+          bestDist = lbl.distance;
+          bestId = lbl.actorId;
         }
       }
-      return null;
+      return bestId;
     },
     pickDistrictAt(clientX, clientY) {
       if (currentVillages.length === 0) return null;
@@ -4114,6 +4348,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       fishing.dispose();
       livingWorkflowFx.setLandingPreview(null);
       livingWorkflowFx.dispose();
+      villageAura.dispose();
+      clearWorldPerfStats();
       director.dispose();
       playerCtrl.setCameraOccluders([]);
       playerCtrl.setVillageHints([]);

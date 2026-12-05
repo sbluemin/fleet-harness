@@ -15,7 +15,7 @@ import { getWorldT } from "../i18n/index.js";
 import { exitTheWorld } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
 
-type QuestBoardTab = "urgent" | "active" | "completed" | "chronicle";
+type QuestBoardTab = "urgent" | "active" | "completed";
 
 export interface WorldQuestBoardModalProps {
   readonly data: WorldQuestBoardData;
@@ -30,6 +30,8 @@ export interface WorldQuestBoardModalProps {
   readonly onWarpToDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onOpenWarRoom?: (() => void) | undefined;
   readonly onOpenMailbox?: (() => void) | undefined;
+  readonly onOpenGazette?: (() => void) | undefined;
+  readonly onOpenAttention?: (() => void) | undefined;
 }
 
 /**
@@ -54,23 +56,29 @@ function useFallbackCommandBoardCounts() {
 export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   data,
   actors,
-  villages = [],
   deps,
   onClose,
   onVisitCommodore,
   onOpenDialogue,
   onInspectObjective,
-  onWarpToVillage,
-  onWarpToDistrict,
   onOpenWarRoom,
   onOpenMailbox,
+  onOpenGazette,
+  onOpenAttention,
 }: WorldQuestBoardModalProps) {
   const t = getWorldT(deps.commodore.language());
   const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
   const cmdBoardCounts = readCmdCounts();
-  const [tab, setTab] = useState<QuestBoardTab>(() =>
-    data.totalUrgentCount > 0 ? "urgent" : data.activeMissions.length > 0 ? "active" : "urgent",
+  const dormantMissions = useMemo(
+    () => data.dormantMissions ?? data.activeMissions.filter((m) => m.status === "dormant"),
+    [data.activeMissions, data.dormantMissions],
   );
+  const runningMissions = useMemo(
+    () => (data.dormantMissions ? data.activeMissions : data.activeMissions.filter((m) => m.status !== "dormant")),
+    [data.activeMissions, data.dormantMissions],
+  );
+  const totalOpenOpsCount = runningMissions.length + dormantMissions.length;
+  const [tab, setTab] = useState<QuestBoardTab>("active");
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
@@ -99,16 +107,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     },
   });
 
-  const actorByCommodoreId = useMemo(() => {
-    const map = new Map<string, WorldActorSpec>();
-    for (const actor of actors) {
-      if (actor.role === "commodore" && actor.commodoreId) {
-        map.set(actor.commodoreId, actor);
-      }
-    }
-    return map;
-  }, [actors]);
-
   // 질문이 있는 사령관 목록(중복 제거) — 인라인 `renderCommodoreAsks` 렌더링용
   const askCommodores = (() => {
     const seen = new Set<string>();
@@ -135,85 +133,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     return list;
   })();
 
-  // (#6) 초원 함대 신문(Fleet Chronicle) 실시간 마을 기사 생성
-  const chronicleStories = (() => {
-    const items: {
-      readonly id: string;
-      readonly village: WorldVillageSpec;
-      readonly district?: WorldDistrictSpec | undefined;
-      readonly actor: WorldActorSpec | null;
-      readonly kind: "ask" | "active" | "done" | "tier";
-      readonly icon: WorldIconName;
-      readonly tone: WorldIconTone;
-      readonly headline: string;
-      readonly badge: string;
-    }[] = [];
-    for (const v of villages) {
-      const actor = actorByCommodoreId.get(v.commodoreId) ?? null;
-      if (v.openAsksCount > 0) {
-        items.push({
-          id: `ask:${v.id}`,
-          village: v,
-          actor,
-          kind: "ask",
-          icon: "bell",
-          tone: "amber",
-          headline: t("theWorld.questBoard.chronicleAsk", { village: v.label, count: v.openAsksCount }),
-          badge: `Tier ${v.overallTier}`,
-        });
-      }
-      const activeD = v.districts.find((d) => Boolean(d.activeWorkStep));
-      if (activeD) {
-        items.push({
-          id: `active:${activeD.id}`,
-          village: v,
-          district: activeD,
-          actor,
-          kind: "active",
-          icon: "sparkle",
-          tone: "cerulean",
-          headline: t("theWorld.questBoard.chronicleActive", { village: v.label, district: activeD.label }),
-          badge: `T${activeD.tier}`,
-        });
-      }
-      if (v.completedObjectiveCount > 0) {
-        items.push({
-          id: `done:${v.id}`,
-          village: v,
-          actor,
-          kind: "done",
-          icon: "trophy",
-          tone: "moss",
-          headline: t("theWorld.questBoard.chronicleDone", { village: v.label, count: v.completedObjectiveCount }),
-          badge: `Tier ${v.overallTier}`,
-        });
-      }
-      const topD = v.districts.reduce<(typeof v.districts)[number] | null>(
-        (best, cur) => (!best || cur.totalEntries > best.totalEntries ? cur : best),
-        null,
-      );
-      if (topD && topD.tier >= 2) {
-        items.push({
-          id: `tier:${topD.id}`,
-          village: v,
-          district: topD,
-          actor,
-          kind: "tier",
-          icon: "gazette",
-          tone: "amber",
-          headline: t("theWorld.questBoard.chronicleTier", {
-            village: v.label,
-            tier: topD.tier,
-            district: topD.label,
-            entries: topD.totalEntries.toLocaleString(),
-          }),
-          badge: `T${topD.tier}`,
-        });
-      }
-    }
-    return items.slice(0, 10);
-  })();
-
   const tabs: readonly {
     readonly id: QuestBoardTab;
     readonly label: string;
@@ -223,19 +142,11 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     readonly urgent?: boolean;
   }[] = [
     {
-      id: "urgent",
-      label: t("theWorld.questBoard.tabUrgent"),
-      icon: "bell",
-      tone: "amber",
-      count: data.totalUrgentCount,
-      urgent: data.totalUrgentCount > 0,
-    },
-    {
       id: "active",
       label: t("theWorld.questBoard.tabActive"),
       icon: "questMap",
       tone: "cerulean",
-      count: data.activeMissions.length,
+      count: totalOpenOpsCount,
     },
     {
       id: "completed",
@@ -245,18 +156,24 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       count: data.completedMissions.length,
     },
     {
-      id: "chronicle",
-      label: t("theWorld.questBoard.tabChronicle"),
-      icon: "gazette",
+      id: "urgent",
+      label: t("theWorld.questBoard.tabUrgent"),
+      icon: "bell",
       tone: "amber",
-      count: chronicleStories.length,
+      count: data.totalUrgentCount,
+      urgent: data.totalUrgentCount > 0,
     },
   ];
 
-  const renderMissionCard = (mission: WorldQuestMissionSummary, kind: "review" | "active" | "completed") => {
+  const renderMissionCard = (mission: WorldQuestMissionSummary, kind: "review" | "active" | "dormant" | "completed") => {
     const pct = mission.progressTotal > 0
       ? Math.round((mission.progressDone / mission.progressTotal) * 100)
       : kind === "completed" ? 100 : 0;
+    const statusBadge = kind === "active"
+      ? t("theWorld.questBoard.statusRunning")
+      : kind === "dormant"
+        ? t("theWorld.questBoard.statusDormant")
+        : null;
     return (
       <article
         key={mission.id}
@@ -267,6 +184,11 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
           <div className="the-world-qb-card-title-row">
             <span className="the-world-tone-dot" data-tone={mission.commodoreTone} />
             <span className="the-world-qb-card-title">{mission.title}</span>
+            {statusBadge ? (
+              <span className={`the-world-qb-status-badge is-${kind}`}>
+                {statusBadge}
+              </span>
+            ) : null}
           </div>
           <div className="the-world-qb-card-meta">
             <span>{mission.commodoreName}</span>
@@ -353,11 +275,44 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                   </span>
                 ) : null}
               </div>
-              <div className="the-world-dialogue-sub">{t("theWorld.questBoard.subtitle")}</div>
+              <div className="the-world-dialogue-sub">{t("theWorld.questBoard.subtitleOps")}</div>
             </div>
           </div>
 
           <div className="the-world-dialogue-controls">
+            {data.totalUrgentCount > 0 && onOpenAttention ? (
+              <button
+                type="button"
+                className="the-world-btn is-attention"
+                aria-label={t("theWorld.hud.attentionDirectAria", { count: data.totalUrgentCount })}
+                onMouseEnter={() => playDistrictHover()}
+                onClick={() => {
+                  playDistrictSelect();
+                  onClose();
+                  onOpenAttention();
+                }}
+              >
+                <WorldIcon name="bell" size={13} tone="amber" />
+                <span>{t("theWorld.questBoard.openStandupBtn")}</span>
+                <span className="the-world-hud-badge">{data.totalUrgentCount}</span>
+              </button>
+            ) : null}
+            {onOpenGazette ? (
+              <button
+                type="button"
+                className="the-world-btn"
+                aria-label={t("theWorld.questBoard.openGazetteAria")}
+                onMouseEnter={() => playDistrictHover()}
+                onClick={() => {
+                  playDistrictSelect();
+                  onClose();
+                  onOpenGazette();
+                }}
+              >
+                <WorldIcon name="gazette" size={13} tone="amber" />
+                <span>{t("theWorld.questBoard.openGazetteBtn")}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="the-world-chat-icon-btn"
@@ -417,19 +372,20 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               <div className="the-world-qb-empty">
                 <WorldIcon name="trophy" size={24} tone="moss" />
                 <span>{t("theWorld.questBoard.urgentEmpty")}</span>
-                {(chronicleStories.length > 0 || onOpenWarRoom || onOpenMailbox) ? (
+                {(onOpenGazette || onOpenWarRoom || onOpenMailbox) ? (
                   <div className="the-world-empty-actions">
-                    {chronicleStories.length > 0 ? (
+                    {onOpenGazette ? (
                       <button
                         type="button"
                         className="the-world-btn is-active"
                         onClick={() => {
-                          playDistrictHover();
-                          setTab("chronicle");
+                          playDistrictSelect();
+                          onClose();
+                          onOpenGazette();
                         }}
                       >
                         <WorldIcon name="gazette" size={13} tone="amber" />
-                        <span>{t("theWorld.questBoard.emptyActionChronicle", { count: chronicleStories.length })}</span>
+                        <span>{t("theWorld.questBoard.openGazetteBtn")}</span>
                       </button>
                     ) : null}
                     {onOpenWarRoom ? (
@@ -559,11 +515,11 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               </>
             )
           ) : tab === "active" ? (
-            data.activeMissions.length === 0 ? (
+            totalOpenOpsCount === 0 ? (
               <div className="the-world-qb-empty">
                 <WorldIcon name="questMap" size={24} tone="cerulean" />
                 <span>{t("theWorld.questBoard.activeEmpty")}</span>
-                {(chronicleStories.length > 0 || onOpenWarRoom) ? (
+                {(onOpenGazette || onOpenWarRoom) ? (
                   <div className="the-world-empty-actions">
                     {onOpenWarRoom ? (
                       <button
@@ -579,132 +535,59 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                         <span>{t("theWorld.questBoard.emptyActionWarRoom")}</span>
                       </button>
                     ) : null}
-                    {chronicleStories.length > 0 ? (
+                    {onOpenGazette ? (
                       <button
                         type="button"
                         className="the-world-btn"
                         onClick={() => {
-                          playDistrictHover();
-                          setTab("chronicle");
+                          playDistrictSelect();
+                          onClose();
+                          onOpenGazette();
                         }}
                       >
                         <WorldIcon name="gazette" size={13} tone="amber" />
-                        <span>{t("theWorld.questBoard.emptyActionChronicle", { count: chronicleStories.length })}</span>
+                        <span>{t("theWorld.questBoard.openGazetteBtn")}</span>
                       </button>
                     ) : null}
                   </div>
                 ) : null}
               </div>
             ) : (
-              <div className="the-world-qb-stack">
-                {data.activeMissions.map((m) => renderMissionCard(m, "active"))}
-              </div>
+              <>
+                {runningMissions.length > 0 ? (
+                  <div className="the-world-qb-section">
+                    <h3 className="the-world-qb-section-title">
+                      <WorldIcon name="sparkle" size={13} tone="cerulean" />
+                      <span>{t("theWorld.questBoard.runningHeading")}</span>
+                      <span className="the-world-qb-section-count">{runningMissions.length}</span>
+                    </h3>
+                    <div className="the-world-qb-stack">
+                      {runningMissions.map((m) => renderMissionCard(m, "active"))}
+                    </div>
+                  </div>
+                ) : null}
+                {dormantMissions.length > 0 ? (
+                  <div className="the-world-qb-section">
+                    <h3 className="the-world-qb-section-title">
+                      <WorldIcon name="questMap" size={13} tone="moss" />
+                      <span>{t("theWorld.questBoard.dormantHeading")}</span>
+                      <span className="the-world-qb-section-count">{dormantMissions.length}</span>
+                    </h3>
+                    <div className="the-world-qb-stack">
+                      {dormantMissions.map((m) => renderMissionCard(m, "dormant"))}
+                    </div>
+                  </div>
+                ) : null}
+              </>
             )
-          ) : tab === "completed" ? (
-            data.completedMissions.length === 0 ? (
-              <div className="the-world-qb-empty">
-                <WorldIcon name="trophy" size={24} tone="amber" />
-                <span>{t("theWorld.questBoard.completedEmpty")}</span>
-              </div>
-            ) : (
-              <div className="the-world-qb-stack">
-                {data.completedMissions.map((m) => renderMissionCard(m, "completed"))}
-              </div>
-            )
-          ) : chronicleStories.length === 0 ? (
+          ) : data.completedMissions.length === 0 ? (
             <div className="the-world-qb-empty">
-              <WorldIcon name="gazette" size={24} tone="amber" />
-              <span>{t("theWorld.questBoard.chronicleEmpty")}</span>
+              <WorldIcon name="trophy" size={24} tone="amber" />
+              <span>{t("theWorld.questBoard.completedEmpty")}</span>
             </div>
           ) : (
             <div className="the-world-qb-stack">
-              {chronicleStories.map((story) => {
-                const targetActorId = story.actor?.id ?? `commodore:${story.village.commodoreId}`;
-                const canInspectDistrict = Boolean(story.district && onWarpToDistrict);
-                return (
-                  <article
-                    key={story.id}
-                    className={`the-world-qb-card is-${story.kind === "done" ? "completed" : "active"}`}
-                    data-tone={story.village.tone}
-                  >
-                    <div className="the-world-qb-card-main">
-                      <div className="the-world-qb-card-title-row">
-                        <WorldIcon name={story.icon} size={13} tone={story.tone} />
-                        <span className="the-world-qb-card-title">{story.headline}</span>
-                      </div>
-                      <div className="the-world-qb-card-meta">
-                        {story.actor ? (
-                          <MongleAvatar
-                            base={story.actor.baseId}
-                            tone={story.actor.tone}
-                            role={story.actor.role}
-                            state={story.actor.state}
-                            activity={story.actor.activity}
-                            size={18}
-                            label={story.village.label}
-                            decorative
-                          />
-                        ) : (
-                          <span className="the-world-tone-dot" data-tone={story.village.tone} />
-                        )}
-                        <span>{story.village.label}</span>
-                        <span className="the-world-qb-progress-pill">{story.badge}</span>
-                      </div>
-                    </div>
-                    <div className="the-world-qb-card-actions">
-                      <button
-                        type="button"
-                        className="the-world-btn"
-                        aria-label={t("theWorld.questBoard.chronicleChatAria", { village: story.village.label })}
-                        onClick={() => {
-                          playDistrictSelect();
-                          onClose();
-                          onOpenDialogue(targetActorId);
-                        }}
-                      >
-                        <WorldIcon name="chat" size={12} tone="amber" />
-                        <span>{t("theWorld.questBoard.openDialogue")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="the-world-btn is-active"
-                        aria-label={
-                          canInspectDistrict && story.district
-                            ? t("theWorld.questBoard.chronicleInspectAria", {
-                                district: story.district.label,
-                                village: story.village.label,
-                              })
-                            : t("theWorld.questBoard.chronicleWarpAria", { village: story.village.label })
-                        }
-                        onClick={() => {
-                          playDistrictSelect();
-                          onClose();
-                          if (canInspectDistrict && story.district && onWarpToDistrict) {
-                            onWarpToDistrict(story.district, story.village);
-                          } else if (onWarpToVillage) {
-                            onWarpToVillage(story.village);
-                          } else {
-                            onVisitCommodore(targetActorId);
-                          }
-                        }}
-                      >
-                        <WorldIcon
-                          name={canInspectDistrict ? "inspect" : "approach"}
-                          size={13}
-                          tone={canInspectDistrict ? "amber" : "cerulean"}
-                        />
-                        <span>
-                          {t(
-                            canInspectDistrict
-                              ? "theWorld.questBoard.chronicleInspectDistrict"
-                              : "theWorld.questBoard.chronicleWarp",
-                          )}
-                        </span>
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+              {data.completedMissions.map((m) => renderMissionCard(m, "completed"))}
             </div>
           )}
         </div>

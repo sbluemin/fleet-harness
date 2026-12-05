@@ -11,11 +11,11 @@ export interface WorldDistrictQuickMenuProps {
   readonly district: WorldDistrictSpec;
   readonly clientX: number;
   readonly clientY: number;
-  readonly hasDispatchFlag?: boolean | undefined;
+  readonly hasOperationFlag?: boolean | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly onClose: () => void;
   readonly onPlantFlagAndOrder: (district: WorldDistrictSpec) => void;
-  readonly onClearFlag?: ((districtId: string) => void) | undefined;
+  readonly onClearFlag?: (() => void) | undefined;
   readonly onInspectDistrict: (districtId: string) => void;
   readonly onOpenDialogue: (commodoreActorId: string) => void;
   readonly onOpenGoals: (commodoreActorId: string) => void;
@@ -51,7 +51,7 @@ export const WorldDistrictQuickMenu = memo(function WorldDistrictQuickMenu({
   district,
   clientX,
   clientY,
-  hasDispatchFlag = false,
+  hasOperationFlag = false,
   locale,
   onClose,
   onPlantFlagAndOrder,
@@ -109,13 +109,13 @@ export const WorldDistrictQuickMenu = memo(function WorldDistrictQuickMenu({
           <span>{t("theWorld.quickDispatch.plantFlagOrder")}</span>
         </button>
 
-        {hasDispatchFlag && onClearFlag ? (
+        {hasOperationFlag && onClearFlag ? (
           <button
             type="button"
             role="menuitem"
             className="the-world-quick-menu-item"
             onClick={() => {
-              onClearFlag(district.id);
+              onClearFlag();
               onClose();
             }}
           >

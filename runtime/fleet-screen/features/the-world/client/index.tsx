@@ -13,6 +13,7 @@ import {
   getWorldStoreSnapshot,
   requestSidebarFocusCommodore,
   requestSidebarFocusObjective,
+  requestSidebarOpenTaskforce,
   subscribeWorldStore,
   useWorldActive,
   useWorldServerKey,
@@ -147,6 +148,7 @@ export interface TheWorldClient {
   readonly close: () => void;
   readonly focusCommodore: (commodoreId: string) => void;
   readonly focusObjective: (commodoreId: string, objectiveId: string) => void;
+  readonly openTaskforce: (taskforceId: string) => void;
   readonly toggleShortcut: () => boolean;
 }
 
@@ -247,6 +249,11 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     requestSidebarFocusObjective(commodoreId, objectiveId);
   }
 
+  function openTaskforce(taskforceId: string): void {
+    if (!isActive()) return;
+    requestSidebarOpenTaskforce(taskforceId);
+  }
+
   function toggleShortcut(): boolean {
     if (!deps.isEnabled()) return false;
     const current = getWorldStoreSnapshot().lifecycle;
@@ -272,6 +279,7 @@ export function createTheWorldClient(deps: TheWorldBootstrapDeps): TheWorldClien
     close,
     focusCommodore,
     focusObjective,
+    openTaskforce,
     toggleShortcut,
   };
 }

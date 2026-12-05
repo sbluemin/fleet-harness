@@ -15,6 +15,7 @@ import {
   MeshStandardMaterial,
   Object3D,
   Quaternion,
+  Scene,
   Texture,
   Vector3,
 } from "three";
@@ -222,6 +223,15 @@ function isWindowGlowMaterial(mat: Material | null | undefined): mat is MeshStan
 function isBladePivotName(name: string): boolean {
   const lower = name.toLowerCase();
   return lower === "bladepivot" || lower === "blade_pivot" || lower === "windmill_blades" || lower === "blades";
+}
+
+function isContainerAttached(obj: Object3D): boolean {
+  let cur: Object3D | null = obj;
+  while (cur) {
+    if (cur instanceof Scene) return true;
+    cur = cur.parent;
+  }
+  return false;
 }
 
 function disposeFullTemplate(obj: Object3D): void {
@@ -1186,9 +1196,9 @@ export function createWorldAssetRegistry(
       if (!SLOT_URL_MAP.has(slot)) return;
 
       void loadTemplate(slot).then((template) => {
-        if (disposed || !template || !container.parent) return;
+        if (disposed || !template || !isContainerAttached(container)) return;
         enqueueProgressiveMount(slot, () => {
-          if (disposed || !container.parent) return;
+          if (disposed || !isContainerAttached(container)) return;
           container.remove(fallbackGroup);
           disposeNonSharedTree(fallbackGroup);
           const instance = prepareClonedInstance(template, {
@@ -1218,9 +1228,9 @@ export function createWorldAssetRegistry(
       if (!SLOT_URL_MAP.has(opts.slot)) return;
 
       void loadTemplate(opts.slot).then((template) => {
-        if (disposed || !template || !opts.container.parent) return;
+        if (disposed || !template || !isContainerAttached(opts.container)) return;
         enqueueProgressiveMount(opts.slot, () => {
-          if (disposed || !opts.container.parent) return;
+          if (disposed || !isContainerAttached(opts.container)) return;
           if (fallbackGroup) {
             opts.container.remove(fallbackGroup);
             disposeNonSharedTree(fallbackGroup);

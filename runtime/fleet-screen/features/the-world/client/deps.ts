@@ -14,6 +14,7 @@ import type {
   WorldDistrictSpec,
   WorldMissionItem,
   WorldQuestBoardData,
+  WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
   WorldTheaterMetrics,
 } from "../shared/world-types.js";
@@ -76,9 +77,23 @@ export interface TheWorldBridgeDeps {
   readonly openCreateCommodore: () => void;
   readonly openApprovals: () => void;
   readonly useWorldTaskforces?: (() => readonly WorldTaskforceSummary[]) | undefined;
+  readonly useWorldTaskforceLive?: ((taskforceId: string | null) => WorldTaskforceLiveSnapshot | null) | undefined;
+  readonly renderTaskforceConversation?: ((props: {
+    readonly taskforceId: string;
+    readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
+  }) => ReactNode) | undefined;
+  readonly renderTaskforceDetails?: ((props: {
+    readonly taskforceId: string;
+    readonly tab: "overview" | "actions";
+    readonly onOpenCommodore: (commodoreId: string) => void;
+    readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
+  }) => ReactNode) | undefined;
+  readonly deleteTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
   readonly openTaskforceInConsole?: ((taskforceId: string) => void) | undefined;
-  readonly openCreateTaskforce?: (() => void) | undefined;
+  readonly openCreateTaskforce?: ((options?: { readonly onCreated?: (taskforceId: string) => void }) => void) | undefined;
+  readonly openTaskforceSettings?: (() => void) | undefined;
   readonly isTaskforceEnabled?: (() => boolean) | undefined;
+  readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;
   readonly renderActorConversation: (props: {

@@ -21,6 +21,7 @@ import {
   type WorldCommodoreGifts,
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { resolveCommodoreStatus } from "./commodore-status-projection.js";
 
 export {
   areWorldCommodoreGiftsEqual,
@@ -139,24 +140,14 @@ export function projectWorldCommodoreState(
   openAsksCount: number,
 ): WorldCommodoreStateProjection {
   const askCount = Number.isFinite(openAsksCount) && openAsksCount > 0 ? Math.floor(openAsksCount) : 0;
-  const isRunning = run.phase === "turn";
-  const hasError = run.phase === "error";
-  const needsAttention = askCount > 0;
-  const state: MongleState = needsAttention
-    ? "decision"
-    : isRunning
-      ? "running"
-      : hasError
-        ? "error"
-        : "idle";
-  const workStep: MongleActivity | null = isRunning ? (run.step ?? "delegate") : null;
+  const status = resolveCommodoreStatus({ run, openAsksCount: askCount });
   return {
-    state,
-    activity: workStep,
-    workStep,
-    needsAttention,
-    askCount,
-    hasError,
+    state: status.mongleState,
+    activity: status.activity,
+    workStep: status.step,
+    needsAttention: status.needsAttention,
+    askCount: status.openAsksCount,
+    hasError: status.isError,
   };
 }
 

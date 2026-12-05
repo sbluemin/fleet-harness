@@ -945,8 +945,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let rainbowAge = 0;
   let rainbowDuration = 0;
 
-  // 밤하늘 북쪽~동서 넓은 방위각 상공(y = 38..130m, 반경 218..234m) 물결치는 GLSL3 오로라 커튼 (지상 산책 중에도 상단 1/3 장관 연출)
-  const auroraGeo = new CylinderGeometry(218, 234, 92, 84, 6, true, Math.PI * 0.28, Math.PI * 1.44);
+  // 밤하늘 북쪽~동서 넓은 방위각 상공(y = 20..116m, 반경 216..234m) 물결치는 GLSL3 오로라 커튼 (기본 야간 시야 상단 은은한 인지 + 최저 피치 상향 시 전경 연출)
+  const auroraGeo = new CylinderGeometry(216, 234, 96, 84, 6, true, Math.PI * 0.28, Math.PI * 1.44);
   const auroraMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -962,7 +962,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: AURORA_FRAGMENT,
   });
   const auroraMesh = new Mesh(auroraGeo, auroraMat);
-  auroraMesh.position.set(0, 84, 0);
+  auroraMesh.position.set(0, 68, 0);
   auroraMesh.frustumCulled = false;
   auroraMesh.renderOrder = 1;
   auroraMesh.visible = false;

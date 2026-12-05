@@ -8,11 +8,13 @@ import {
   Euler,
   GLSL3,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  NormalBlending,
   OctahedronGeometry,
   PlaneGeometry,
   Quaternion,
@@ -24,7 +26,7 @@ import {
 } from "three";
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
-import type { WorldActorSpec, WorldVillageSpec } from "../../shared/world-types.js";
+import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 
 /**
@@ -87,6 +89,20 @@ export interface LandingPreviewInput {
   readonly scale?: number | undefined;
 }
 
+export interface LivingWorkflowActorLivePos {
+  readonly x: number;
+  readonly z: number;
+}
+
+export interface LivingWorkflowUpdateContext {
+  /** 야간 비율 (`0` 낮 ~ `1` 밤). */
+  readonly nightFactor: number;
+  /** 플레이어 비행 고도(m, 지상 `0`, 순항 약 `18`). 원거리 항공 비콘 고도 비례 페이드에 사용. */
+  readonly flightAltitude: number;
+  /** 실시간 액터 좌표 조회 (사령관 부재 시 빈 땅 잔류 방지 및 현재 위치 추종). */
+  readonly getActorPosition?: ((actorId: string) => LivingWorkflowActorLivePos | null) | undefined;
+}
+
 export interface LivingWorkflowFx {
   /** 두 지점 사이로 포물선(2차 베지어) 별빛 전령 구슬을 발사한다. */
   spawnCourier(from: LivingWorkflowPoint, to: LivingWorkflowPoint, colorHex?: number): void;
@@ -108,17 +124,22 @@ export interface LivingWorkflowFx {
   setLandingPreview(position: LandingPreviewInput | null): void;
   /** 두 마을 사이를 잇는 빛나는 포물선 합동 작전 별빛 아치를 6.5초간 연출한다. */
   spawnJointMissionArch(fromX: number, fromZ: number, toX: number, toZ: number, colorHex?: number): void;
+  /** 그래픽 품질(`auto` / `high` / `eco`)에 맞춰 공방 불꽃·파티클 밀도를 조절한다. */
+  setGraphicsQuality(quality: WorldGraphicsQuality): void;
   /** 매 프레임 리빙 워크플로우 FX를 갱신한다 (비활성 FX는 visible=false로 Draw Call 0 유지). */
   update(
     dt: number,
     elapsed: number,
     villages: readonly WorldVillageSpec[],
     actors: readonly WorldActorSpec[],
+    context?: LivingWorkflowUpdateContext,
   ): void;
   dispose(): void;
 }
 
 const MAX_PILLARS = 12;
+const FIREFLIES_PER_VILLAGE = 14;
+const MAX_ATTENTION_FIREFLIES = MAX_PILLARS * FIREFLIES_PER_VILLAGE;
 const MAX_COURIERS = 24;
 const MAX_TRAIL_BEADS = 160;
 const MAX_CRYSTALS = 16;
@@ -128,9 +149,9 @@ const SKY_RING_TOTAL_RUNES = SKY_RING_COUNT * SKY_RING_RUNES_PER_RING;
 const SKY_RING_COOLDOWN_SEC = 6.0;
 const SKY_RING_COMBO_WINDOW_SEC = 12.0;
 const MAX_JOINT_ARCHES = 4;
-const ARCH_SEGMENTS = 28;
+const ARCH_SEGMENTS = 36;
 const MAX_ARCH_INSTANCES = MAX_JOINT_ARCHES * ARCH_SEGMENTS;
-const JOINT_ARCH_DURATION_SEC = 6.5;
+const JOINT_ARCH_DURATION_SEC = 8.0;
 const MAX_MAILBOX_CRESTS = 16;
 const MAX_WORKING_VILLAGES = 12;
 const WORK_SPARKS_PER_VILLAGE = 5;
@@ -142,7 +163,54 @@ const FW_ASCENT_SEC = 0.78;
 const FW_BURST_SEC = 2.15;
 const OP_TRAJ_COUNT = 22;
 
-const AURORA_PILLAR_VERTEX = /* glsl */ `
+const LANTERN_HALO_GROUND_VERTEX = /* glsl */ `
+out vec2 vUv;
+
+void main() {
+  vUv = uv;
+  #ifdef USE_INSTANCING
+    vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  #endif
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const LANTERN_HALO_GROUND_FRAGMENT = /* glsl */ `
+uniform float uTime;
+uniform float uNight;
+in vec2 vUv;
+out vec4 fragColor;
+
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float breath = 0.90 + 0.10 * sin(uTime * 2.0);
+  // 중앙의 따뜻한 호박빛 등불 풀 + 가장자리 부드러운 감쇠
+  float softPool = exp(-r * r * 3.1) * (1.0 - smoothstep(0.68, 1.0, r));
+  // 낮에도 승인 대기 위치를 은은하게 식별할 수 있는 얇은 호박금 테두리 링
+  float ringR = 0.64 + 0.03 * sin(uTime * 1.6);
+  float warmRing = (1.0 - smoothstep(0.0, 0.11, abs(r - ringR))) * 0.62;
+  float outerMist = (1.0 - smoothstep(0.45, 1.0, r)) * 0.22;
+
+  vec3 amberDeep = vec3(0.88, 0.50, 0.10);
+  vec3 amberWarm = vec3(0.96, 0.72, 0.24);
+  vec3 honeyCore = vec3(0.98, 0.84, 0.44);
+  vec3 col = mix(amberDeep, amberWarm, smoothstep(0.92, 0.28, r));
+  col = mix(col, honeyCore, clamp(softPool * 0.52 + warmRing * 0.30, 0.0, 0.75));
+
+  float alpha = clamp((softPool * 0.56 + warmRing * 0.52 + outerMist) * breath * mix(0.44, 0.56, uNight), 0.0, 0.58);
+  if (alpha < 0.008) discard;
+
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const LANTERN_MIST_VERTEX = /* glsl */ `
 out vec2 vUv;
 out vec3 vNormalView;
 out vec3 vViewDir;
@@ -162,9 +230,9 @@ void main() {
 }
 `;
 
-const AURORA_PILLAR_FRAGMENT = /* glsl */ `
+const LANTERN_MIST_FRAGMENT = /* glsl */ `
 uniform float uTime;
-uniform float uCoreBoost;
+uniform float uNight;
 in vec2 vUv;
 in vec3 vNormalView;
 in vec3 vViewDir;
@@ -172,28 +240,100 @@ out vec4 fragColor;
 
 void main() {
   float h = clamp(vUv.y, 0.0, 1.0);
-  // 하단 부드러운 접지 진입 + 상단 22m까지 은은하게 소멸
-  float verticalFade = smoothstep(0.0, 0.07, h) * pow(1.0 - h, 1.48);
-
-  // 부드럽게 솟아오르는 황금 오로라 물결 리본
+  // 지면에서 부드럽게 피어올라 1.9m 이내에서 완전히 사라지는 낮은 등불 온기
+  float verticalFade = smoothstep(0.0, 0.16, h) * pow(1.0 - h, 2.25);
   float angle = vUv.x * 6.2831853;
-  float ribbon1 = 0.55 + 0.45 * sin(angle * 3.0 + h * 7.5 - uTime * 2.4);
-  float ribbon2 = 0.60 + 0.40 * sin(angle * 5.0 - h * 11.0 - uTime * 3.6);
-  float shimmer = mix(ribbon1, ribbon1 * ribbon2, 0.45);
-
-  // 실린더 가장자리 부드러운 프레넬 페이드 (각진 경계 제거)
+  float drift = 0.74 + 0.26 * sin(angle * 3.0 - h * 4.5 - uTime * 1.45);
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float edgeSoft = pow(clamp(ndv, 0.0, 1.0), mix(1.25, 0.72, uCoreBoost));
+  float edgeSoft = pow(clamp(ndv, 0.0, 1.0), 1.55);
 
-  vec3 goldLow = vec3(1.0, 0.76, 0.24);
-  vec3 goldHigh = vec3(1.0, 0.96, 0.76);
-  vec3 col = mix(goldLow, goldHigh, clamp(h * 0.65 + uCoreBoost * 0.35 + shimmer * 0.2, 0.0, 1.0));
+  vec3 amberLow = vec3(0.92, 0.58, 0.16);
+  vec3 amberHigh = vec3(0.98, 0.80, 0.38);
+  vec3 col = mix(amberLow, amberHigh, clamp(h * 0.55 + drift * 0.2, 0.0, 1.0));
 
-  float pulse = 0.86 + 0.14 * sin(uTime * 3.1 + h * 4.0);
-  float alpha = verticalFade * edgeSoft * (0.28 + 0.34 * shimmer) * pulse * mix(0.68, 1.05, uCoreBoost);
+  float alpha = verticalFade * edgeSoft * drift * mix(0.16, 0.26, uNight);
+  if (alpha < 0.006) discard;
+
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.30));
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const AERIAL_BEACON_FRAGMENT = /* glsl */ `
+uniform float uTime;
+uniform float uNight;
+uniform float uAltitudeFade;
+in vec2 vUv;
+in vec3 vNormalView;
+in vec3 vViewDir;
+out vec4 fragColor;
+
+void main() {
+  if (uAltitudeFade <= 0.004) discard;
+  float h = clamp(vUv.y, 0.0, 1.0);
+  float verticalFade = smoothstep(0.0, 0.16, h) * pow(1.0 - h, 1.72);
+  float angle = vUv.x * 6.2831853;
+  float ribbon = 0.62 + 0.38 * sin(angle * 3.0 + h * 6.0 - uTime * 1.8);
+  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+  float edgeSoft = pow(clamp(ndv, 0.0, 1.0), 1.35);
+
+  vec3 goldLow = vec3(0.95, 0.68, 0.20);
+  vec3 goldHigh = vec3(1.0, 0.88, 0.52);
+  vec3 col = mix(goldLow, goldHigh, clamp(h * 0.55 + ribbon * 0.22, 0.0, 1.0));
+
+  float alpha = verticalFade * edgeSoft * ribbon * mix(0.32, 0.44, uNight) * uAltitudeFade;
   if (alpha < 0.005) discard;
 
-  fragColor = vec4(col * (1.05 + uCoreBoost * 0.45), clamp(alpha, 0.0, 0.92));
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.46));
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const STARLIGHT_CURVE_VERTEX = /* glsl */ `
+attribute float aSegFade;
+out vec3 vNormalView;
+out vec3 vViewDir;
+out vec3 vInstColor;
+out float vSegFade;
+
+void main() {
+  vSegFade = aSegFade;
+  #ifdef USE_INSTANCING
+    mat4 mv = modelViewMatrix * instanceMatrix;
+    vec4 mvPos = mv * vec4(position, 1.0);
+    vNormalView = normalize(mat3(mv) * normal);
+  #else
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vNormalView = normalize(normalMatrix * normal);
+  #endif
+  #ifdef USE_INSTANCING_COLOR
+    vInstColor = instanceColor;
+  #else
+    vInstColor = vec3(0.98, 0.86, 0.56);
+  #endif
+  vViewDir = normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const STARLIGHT_CURVE_FRAGMENT = /* glsl */ `
+uniform float uNight;
+in vec3 vNormalView;
+in vec3 vViewDir;
+in vec3 vInstColor;
+in float vSegFade;
+out vec4 fragColor;
+
+void main() {
+  if (vSegFade <= 0.004) discard;
+  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 1.05);
+  vec3 starIvory = vec3(0.98, 0.92, 0.72);
+  vec3 col = mix(vInstColor, starIvory, 0.48 + coreSoft * 0.24);
+  col = min(col, vec3(0.94, 0.88, 0.70));
+  float alpha = coreSoft * clamp(vSegFade, 0.0, 1.0) * mix(0.46, 0.64, uNight);
+  if (alpha < 0.006) discard;
+  fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -591,55 +731,98 @@ export function createLivingWorkflowFx(
   root.name = "the-world-living-workflow-fx";
   scene.add(root);
 
-  // 1. 긴급 황금 오로라 비콘 기둥 (외곽 오로라 + 내부 코어 빔, 2 InstancedMesh 풀 — 건물 지붕 가림 최소화를 위해 슬림화)
-  const outerPillarGeo = new CylinderGeometry(0.56, 0.88, 17.5, 20, 1, true);
-  outerPillarGeo.translate(0, 8.75, 0);
-  const innerPillarGeo = new CylinderGeometry(0.20, 0.36, 17.5, 14, 1, true);
-  innerPillarGeo.translate(0, 8.75, 0);
-
-  const outerPillarMat = new ShaderMaterial({
+  // 1. 승인 대기 은은한 호박빛 등불 후광(지면 풀 + 1.9m 저고도 온기) · 상승 반딧불 입자 · 고도 비례 원거리 항공 비콘
+  let currentGraphicsQuality: WorldGraphicsQuality = "auto";
+  const lanternHaloGeo = new PlaneGeometry(3.7, 3.7);
+  lanternHaloGeo.rotateX(-Math.PI * 0.5);
+  const lanternHaloMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     uniforms: {
       uTime: { value: 0 },
-      uCoreBoost: { value: 0.0 },
+      uNight: { value: 0 },
     },
-    vertexShader: AURORA_PILLAR_VERTEX,
-    fragmentShader: AURORA_PILLAR_FRAGMENT,
+    vertexShader: LANTERN_HALO_GROUND_VERTEX,
+    fragmentShader: LANTERN_HALO_GROUND_FRAGMENT,
   });
+  const lanternHaloInst = new InstancedMesh(lanternHaloGeo, lanternHaloMat, MAX_PILLARS);
+  lanternHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  lanternHaloInst.frustumCulled = false;
+  lanternHaloInst.count = 0;
+  lanternHaloInst.visible = false;
+  lanternHaloInst.renderOrder = 5;
+  root.add(lanternHaloInst);
 
-  const innerPillarMat = new ShaderMaterial({
+  const lanternMistGeo = new CylinderGeometry(0.74, 1.32, 1.92, 22, 1, true);
+  lanternMistGeo.translate(0, 0.96, 0);
+  const lanternMistMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     uniforms: {
       uTime: { value: 0 },
-      uCoreBoost: { value: 1.0 },
+      uNight: { value: 0 },
     },
-    vertexShader: AURORA_PILLAR_VERTEX,
-    fragmentShader: AURORA_PILLAR_FRAGMENT,
+    vertexShader: LANTERN_MIST_VERTEX,
+    fragmentShader: LANTERN_MIST_FRAGMENT,
   });
+  const lanternMistInst = new InstancedMesh(lanternMistGeo, lanternMistMat, MAX_PILLARS);
+  lanternMistInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  lanternMistInst.frustumCulled = false;
+  lanternMistInst.count = 0;
+  lanternMistInst.visible = false;
+  lanternMistInst.renderOrder = 6;
+  root.add(lanternMistInst);
 
-  const outerPillarInst = new InstancedMesh(outerPillarGeo, outerPillarMat, MAX_PILLARS);
-  outerPillarInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  outerPillarInst.frustumCulled = false;
-  outerPillarInst.count = 0;
-  outerPillarInst.visible = false;
-  outerPillarInst.renderOrder = 6;
-  root.add(outerPillarInst);
+  const attentionFireflyGeo = new SphereGeometry(0.072, 7, 6);
+  const attentionFireflyMat = new MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.88,
+    blending: NormalBlending,
+    depthWrite: false,
+  });
+  const attentionFireflyInst = new InstancedMesh(
+    attentionFireflyGeo,
+    attentionFireflyMat,
+    MAX_ATTENTION_FIREFLIES,
+  );
+  attentionFireflyInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  attentionFireflyInst.frustumCulled = false;
+  attentionFireflyInst.count = 0;
+  attentionFireflyInst.visible = false;
+  attentionFireflyInst.renderOrder = 7;
+  root.add(attentionFireflyInst);
 
-  const innerPillarInst = new InstancedMesh(innerPillarGeo, innerPillarMat, MAX_PILLARS);
-  innerPillarInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  innerPillarInst.frustumCulled = false;
-  innerPillarInst.count = 0;
-  innerPillarInst.visible = false;
-  innerPillarInst.renderOrder = 7;
-  root.add(innerPillarInst);
+  // 원거리 식별용 3D 항공 비콘 (지상에서는 완전 비활성, 비행 고도에 비례해 서서히 드러남)
+  const aerialBeaconGeo = new CylinderGeometry(0.24, 0.64, 24.0, 18, 1, true);
+  aerialBeaconGeo.translate(0, 12.0, 0);
+  const aerialBeaconMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: NormalBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uNight: { value: 0 },
+      uAltitudeFade: { value: 0 },
+    },
+    vertexShader: LANTERN_MIST_VERTEX,
+    fragmentShader: AERIAL_BEACON_FRAGMENT,
+  });
+  const aerialBeaconInst = new InstancedMesh(aerialBeaconGeo, aerialBeaconMat, MAX_PILLARS);
+  aerialBeaconInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  aerialBeaconInst.frustumCulled = false;
+  aerialBeaconInst.count = 0;
+  aerialBeaconInst.visible = false;
+  aerialBeaconInst.renderOrder = 6;
+  root.add(aerialBeaconInst);
 
   // 2. 별빛 전령 구슬 (본체 + 별꼬리 비즈, 2 InstancedMesh 풀)
   const orbGeo = new SphereGeometry(0.22, 10, 8);
@@ -769,21 +952,30 @@ export function createLivingWorkflowFx(
   skyRingRuneInst.renderOrder = 10;
   root.add(skyRingRuneInst);
 
-  // 5. 합동 작전 별빛 아치 광선 (2차 베지어 세그먼트 1 InstancedMesh 풀, 0 할당)
-  const archSegGeo = new CylinderGeometry(0.16, 0.16, 1.0, 8, 1, true);
-  const archSegMat = new MeshBasicMaterial({
-    color: 0xffffff,
+  // 5. 합동 작전 원탁 별빛 곡선 (하늘로 부드럽게 휘며 양 끝이 사라지는 가는 별빛 가닥, 0 할당)
+  const archSegGeo = new CylinderGeometry(0.042, 0.042, 1.0, 8, 1, true);
+  const archSegFadeArray = new Float32Array(MAX_ARCH_INSTANCES);
+  const archSegFadeAttr = new InstancedBufferAttribute(archSegFadeArray, 1);
+  archSegFadeAttr.setUsage(DynamicDrawUsage);
+  archSegGeo.setAttribute("aSegFade", archSegFadeAttr);
+  const archSegMat = new ShaderMaterial({
+    glslVersion: GLSL3,
     transparent: true,
-    opacity: 0.84,
-    blending: AdditiveBlending,
     depthWrite: false,
+    side: DoubleSide,
+    blending: NormalBlending,
+    uniforms: {
+      uNight: { value: 0 },
+    },
+    vertexShader: STARLIGHT_CURVE_VERTEX,
+    fragmentShader: STARLIGHT_CURVE_FRAGMENT,
   });
   const archSegInst = new InstancedMesh(archSegGeo, archSegMat, MAX_ARCH_INSTANCES);
   archSegInst.instanceMatrix.setUsage(DynamicDrawUsage);
   archSegInst.frustumCulled = false;
   archSegInst.count = 0;
   archSegInst.visible = false;
-  archSegInst.renderOrder = 9;
+  archSegInst.renderOrder = 8;
   root.add(archSegInst);
 
   // 6. 마을 정문 결재/검토 황금 우편함 봉투·왕관 크레스트 비콘 (2 InstancedMesh 풀)
@@ -791,8 +983,8 @@ export function createLivingWorkflowFx(
   const mailboxBodyMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.90,
-    blending: AdditiveBlending,
+    opacity: 0.76,
+    blending: NormalBlending,
     depthWrite: false,
   });
   const mailboxBodyInst = new InstancedMesh(mailboxBodyGeo, mailboxBodyMat, MAX_MAILBOX_CRESTS);
@@ -807,8 +999,8 @@ export function createLivingWorkflowFx(
   const mailboxSealMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.95,
-    blending: AdditiveBlending,
+    opacity: 0.84,
+    blending: NormalBlending,
     depthWrite: false,
   });
   const mailboxSealInst = new InstancedMesh(mailboxSealGeo, mailboxSealMat, MAX_MAILBOX_CRESTS);
@@ -1007,7 +1199,7 @@ export function createLivingWorkflowFx(
       uOpacity: { value: 0 },
       uAccentColor: { value: new Color(0xfde047) },
     },
-    vertexShader: AURORA_PILLAR_VERTEX,
+    vertexShader: LANTERN_MIST_VERTEX,
     fragmentShader: LANDING_PREVIEW_BEAM_FRAGMENT,
   });
   const landingBeamMesh = new Mesh(landingBeamGeo, landingBeamMat);
@@ -1397,9 +1589,9 @@ export function createLivingWorkflowFx(
       slot = oldest;
     }
 
-    const sy = getGroundHeight(fromX, fromZ) + 2.4;
-    const ty = getGroundHeight(toX, toZ) + 2.4;
-    const apexLift = Math.max(10.0, Math.min(24.0, dist * 0.32));
+    const sy = getGroundHeight(fromX, fromZ) + 4.35;
+    const ty = getGroundHeight(toX, toZ) + 4.35;
+    const apexLift = Math.max(13.5, Math.min(26.0, dist * 0.42));
 
     slot.active = true;
     slot.sx = fromX;
@@ -1416,8 +1608,8 @@ export function createLivingWorkflowFx(
     slot.colorHex = colorHex;
     slot.sparkleAccum = 0;
 
-    for (let k = 0; k < 5; k += 1) {
-      pushTrailBead(fromX, sy + k * 0.22, fromZ, colorHex, 1.25);
+    for (let k = 0; k < 3; k += 1) {
+      pushTrailBead(fromX, sy + k * 0.22, fromZ, colorHex, 0.58);
     }
   }
 
@@ -1513,54 +1705,136 @@ export function createLivingWorkflowFx(
     elapsed: number,
     villages: readonly WorldVillageSpec[],
     actors: readonly WorldActorSpec[],
+    context?: LivingWorkflowUpdateContext,
   ): void {
     const safeDt = Math.min(0.05, Math.max(0, dt));
+    const nightFactor = Math.max(0, Math.min(1, context?.nightFactor ?? 0));
+    const flightAltitude = Math.max(0, context?.flightAltitude ?? 0);
+    const getActorPos = context?.getActorPosition;
 
-    // 1) 긴급 별빛 비콘 기둥 갱신
-    outerPillarMat.uniforms["uTime"]!.value = elapsed;
-    innerPillarMat.uniforms["uTime"]!.value = elapsed;
+    // 비행 고도 비례 항공 비콘 페이드 (지상 0..5m 완전 억제 → 순항 고도 16.5m+에서 은은하게 드러남)
+    const altT = Math.max(0, Math.min(1, (flightAltitude - 5.0) / 11.5));
+    const aerialFade = altT * altT * (3 - 2 * altT);
 
-    let pillarCount = 0;
+    // 1) 승인 대기 은은한 호박빛 등불 후광 + 상승 반딧불 입자 (사령관 부재 시 빈 땅 잔류 방지) & 고도 비례 항공 비콘
+    lanternHaloMat.uniforms["uTime"]!.value = elapsed;
+    lanternHaloMat.uniforms["uNight"]!.value = nightFactor;
+    lanternMistMat.uniforms["uTime"]!.value = elapsed;
+    lanternMistMat.uniforms["uNight"]!.value = nightFactor;
+    aerialBeaconMat.uniforms["uTime"]!.value = elapsed;
+    aerialBeaconMat.uniforms["uNight"]!.value = nightFactor;
+    aerialBeaconMat.uniforms["uAltitudeFade"]!.value = aerialFade;
+    archSegMat.uniforms["uNight"]!.value = nightFactor;
+
+    let groundHaloCount = 0;
+    let fireflyCount = 0;
+    let aerialCount = 0;
+    const firefliesPerSpot = currentGraphicsQuality === "eco" ? 6 : FIREFLIES_PER_VILLAGE;
     coveredCommodores.clear();
-    for (let i = 0; i < villages.length && pillarCount < MAX_PILLARS; i += 1) {
+
+    const pushGroundAttentionFx = (ax: number, az: number, phaseSeed: number, scaleMul: number) => {
+      if (groundHaloCount >= MAX_PILLARS) return;
+      const gy = getGroundHeight(ax, az);
+      const breath = 1.0 + Math.sin(elapsed * 2.1 + phaseSeed) * 0.055;
+      tmpPos.set(ax, gy + 0.08, az);
+      tmpQuat.identity();
+      tmpScale.set(breath * scaleMul, 1.0, breath * scaleMul);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      lanternHaloInst.setMatrixAt(groundHaloCount, tmpMat);
+
+      tmpPos.set(ax, gy + 0.05, az);
+      tmpScale.set(breath * scaleMul, 1.0, breath * scaleMul);
+      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+      lanternMistInst.setMatrixAt(groundHaloCount, tmpMat);
+      groundHaloCount += 1;
+
+      for (let f = 0; f < firefliesPerSpot && fireflyCount < MAX_ATTENTION_FIREFLIES; f += 1) {
+        const speed = 0.16 + (f % 3) * 0.042;
+        const life = ((elapsed * speed + f / firefliesPerSpot + phaseSeed * 0.19) % 1 + 1) % 1;
+        const ang = phaseSeed * 1.7 + f * 2.39996 + elapsed * (0.28 + (f % 2) * 0.12);
+        const radius = (0.58 + (f % 4) * 0.28 + Math.sin(life * Math.PI * 2 + f) * 0.14) * scaleMul;
+        const fx = ax + Math.cos(ang) * radius;
+        const fz = az + Math.sin(ang) * radius;
+        const fy = gy + 0.28 + life * 2.85 + Math.sin(elapsed * 1.9 + f * 1.3) * 0.10;
+        const twinkle = 0.70 + 0.30 * Math.sin(elapsed * 3.8 + f * 2.1 + phaseSeed);
+        const env = Math.sin(life * Math.PI);
+        const fScale = Math.max(0.008, env * twinkle * (0.78 + nightFactor * 0.28));
+
+        tmpPos.set(fx, fy, fz);
+        tmpQuat.identity();
+        tmpScale.setScalar(fScale);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        attentionFireflyInst.setMatrixAt(fireflyCount, tmpMat);
+
+        tmpColor.setHex(f % 3 === 0 ? 0xf59e0b : f % 3 === 1 ? 0xfbbf24 : 0xfde68a);
+        tmpColor.multiplyScalar(0.86 + nightFactor * 0.12);
+        attentionFireflyInst.setColorAt(fireflyCount, tmpColor);
+        fireflyCount += 1;
+      }
+    };
+
+    for (let i = 0; i < villages.length; i += 1) {
       const v = villages[i]!;
       if (!v.needsAttention && v.openAsksCount <= 0) continue;
       coveredCommodores.add(v.commodoreId);
-      const gy = getGroundHeight(v.x, v.z);
-      const breath = 1.0 + Math.sin(elapsed * 2.6 + i) * 0.08;
-      tmpPos.set(v.x, gy + 0.05, v.z);
-      tmpQuat.identity();
-      tmpScale.set(breath, 1.0, breath);
-      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-      outerPillarInst.setMatrixAt(pillarCount, tmpMat);
-      innerPillarInst.setMatrixAt(pillarCount, tmpMat);
-      pillarCount += 1;
+
+      // 원거리 항공 비콘은 비행 고도 비례로 마을 상공에 분리 표시
+      if (aerialFade > 0.005 && aerialCount < MAX_PILLARS) {
+        const vgy = getGroundHeight(v.x, v.z);
+        const breath = 1.0 + Math.sin(elapsed * 1.9 + i) * 0.06;
+        tmpPos.set(v.x, vgy + 2.6, v.z);
+        tmpQuat.identity();
+        tmpScale.set(breath, 1.0, breath);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        aerialBeaconInst.setMatrixAt(aerialCount, tmpMat);
+        aerialCount += 1;
+      }
+
+      // 지상 등불 후광·반딧불은 사령관이 마을 영역 안에 있을 때 실시간 위치에 표시하고, 자리를 비운 빈 땅에는 남기지 않음
+      const livePos = getActorPos?.(`commodore:${v.commodoreId}`) ?? null;
+      if (livePos) {
+        const villagePresenceRadius = v.radius + 0.5;
+        const distFromCenter = Math.hypot(livePos.x - v.x, livePos.z - v.z);
+        if (distFromCenter <= villagePresenceRadius) {
+          pushGroundAttentionFx(livePos.x, livePos.z, i, 1.0);
+        }
+      } else {
+        pushGroundAttentionFx(v.x, v.z, i, 1.0);
+      }
     }
 
-    // 마을이 아직 없거나 비어 있는 긴급 사령관도 직접 커버
-    for (let i = 0; i < actors.length && pillarCount < MAX_PILLARS; i += 1) {
+    // 마을이 아직 없거나 비어 있는 긴급 사령관도 실시간 좌표 기준으로 커버
+    for (let i = 0; i < actors.length && groundHaloCount < MAX_PILLARS; i += 1) {
       const a = actors[i]!;
       if (!a.needsAttention) continue;
       if (a.commodoreId && coveredCommodores.has(a.commodoreId)) continue;
       if (a.commodoreId) coveredCommodores.add(a.commodoreId);
-      const gy = getGroundHeight(a.homeX, a.homeZ);
-      const breath = 1.0 + Math.sin(elapsed * 2.6 + i) * 0.08;
-      tmpPos.set(a.homeX, gy + 0.05, a.homeZ);
-      tmpQuat.identity();
-      tmpScale.set(breath * 0.88, 1.0, breath * 0.88);
-      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-      outerPillarInst.setMatrixAt(pillarCount, tmpMat);
-      innerPillarInst.setMatrixAt(pillarCount, tmpMat);
-      pillarCount += 1;
+      const livePos = getActorPos?.(a.id) ?? null;
+      const ax = livePos ? livePos.x : a.homeX;
+      const az = livePos ? livePos.z : a.homeZ;
+      pushGroundAttentionFx(ax, az, i + 7.3, 0.88);
     }
 
-    outerPillarInst.count = pillarCount;
-    outerPillarInst.visible = pillarCount > 0;
-    innerPillarInst.count = pillarCount;
-    innerPillarInst.visible = pillarCount > 0;
-    if (pillarCount > 0) {
-      outerPillarInst.instanceMatrix.needsUpdate = true;
-      innerPillarInst.instanceMatrix.needsUpdate = true;
+    lanternHaloInst.count = groundHaloCount;
+    lanternHaloInst.visible = groundHaloCount > 0;
+    lanternMistInst.count = groundHaloCount;
+    lanternMistInst.visible = groundHaloCount > 0;
+    if (groundHaloCount > 0) {
+      lanternHaloInst.instanceMatrix.needsUpdate = true;
+      lanternMistInst.instanceMatrix.needsUpdate = true;
+    }
+
+    attentionFireflyInst.count = fireflyCount;
+    attentionFireflyInst.visible = fireflyCount > 0;
+    if (fireflyCount > 0) {
+      attentionFireflyInst.instanceMatrix.needsUpdate = true;
+      if (attentionFireflyInst.instanceColor) attentionFireflyInst.instanceColor.needsUpdate = true;
+    }
+
+    aerialBeaconInst.count = aerialCount;
+    aerialBeaconInst.visible = aerialCount > 0 && aerialFade > 0.005;
+    if (aerialCount > 0) {
+      aerialBeaconInst.instanceMatrix.needsUpdate = true;
     }
 
     // 2) 실시간 활동 변화 감지 → 자동 별빛 전령 구슬 발사 + 완료 플래시
@@ -1863,7 +2137,7 @@ export function createLivingWorkflowFx(
       skyRingRuneInst.visible = false;
     }
 
-    // 5) 합동 작전 별빛 아치 광선 갱신 (6.5초 fade-in/out + 별빛 트레일)
+    // 5) 합동 작전 원탁 별빛 곡선 갱신 (하늘로 부드럽게 휘며 양 끝이 자연스럽게 소멸)
     let archSegCount = 0;
     for (let ai = 0; ai < MAX_JOINT_ARCHES; ai += 1) {
       const arch = jointArches[ai]!;
@@ -1874,21 +2148,22 @@ export function createLivingWorkflowFx(
         continue;
       }
 
-      const growT = Math.min(1, arch.age / 0.55);
-      const fadeOut = arch.age > arch.duration - 1.0
-        ? Math.max(0, (arch.duration - arch.age) / 1.0)
+      const growT = Math.min(1, arch.age / 0.95);
+      const fadeIn = Math.min(1, arch.age / 0.75);
+      const fadeOut = arch.age > arch.duration - 1.8
+        ? Math.max(0, (arch.duration - arch.age) / 1.8)
         : 1.0;
-      const visScale = growT * fadeOut;
+      const lifeFade = fadeIn * fadeOut;
 
       arch.sparkleAccum += safeDt;
-      if (arch.sparkleAccum >= 0.14 && fadeOut > 0.25) {
+      if (arch.sparkleAccum >= 0.24 && fadeOut > 0.25) {
         arch.sparkleAccum = 0;
-        const su = (arch.age * 0.58) % 1;
+        const su = 0.14 + ((arch.age * 0.38) % 0.72);
         const sInv = 1 - su;
         const bx = sInv * sInv * arch.sx + 2 * sInv * su * arch.cx + su * su * arch.tx;
         const by = sInv * sInv * arch.sy + 2 * sInv * su * arch.cy + su * su * arch.ty;
         const bz = sInv * sInv * arch.sz + 2 * sInv * su * arch.cz + su * su * arch.tz;
-        pushTrailBead(bx, by, bz, arch.colorHex, 1.15);
+        pushTrailBead(bx, by, bz, arch.colorHex, 0.48);
       }
 
       const visibleSteps = Math.max(1, Math.floor(ARCH_SEGMENTS * growT));
@@ -1916,17 +2191,21 @@ export function createLivingWorkflowFx(
         tmpQuat.setFromUnitVectors(tmpUp, tmpDir);
 
         const uMid = (u0 + u1) * 0.5;
-        const taper = 0.55 + Math.sin(uMid * Math.PI) * 0.75;
-        const pulseWave = 0.85 + Math.sin(uMid * 14.0 - elapsed * 7.5) * 0.25;
-        const radScale = taper * pulseWave * visScale;
-        tmpScale.set(radScale, segLen * 1.06, radScale);
+        const arcSin = Math.sin(uMid * Math.PI);
+        // 양 끝(원탁/마을 진입부)이 얇아지며 자연스럽게 사라지는 별빛 곡선 프로파일
+        const endFade = Math.pow(Math.max(0, arcSin), 1.65);
+        const taper = 0.24 + arcSin * 0.76;
+        const shimmer = 0.74 + Math.sin(uMid * 10.0 - elapsed * 2.8) * 0.26;
+        const radScale = taper * (0.85 + lifeFade * 0.15);
+        tmpScale.set(radScale, segLen * 1.04, radScale);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         archSegInst.setMatrixAt(archSegCount, tmpMat);
 
         tmpColor.setHex(arch.colorHex);
-        tmpColorB.setHex(0xfffbeb);
-        tmpColor.lerp(tmpColorB, Math.max(0, Math.sin(uMid * 12.0 - elapsed * 6.5) * 0.45)).multiplyScalar(1.25 * fadeOut);
+        tmpColorB.setHex(0xfff3c4);
+        tmpColor.lerp(tmpColorB, 0.42 + Math.max(0, Math.sin(uMid * 9.0 - elapsed * 2.6)) * 0.22);
         archSegInst.setColorAt(archSegCount, tmpColor);
+        archSegFadeArray[archSegCount] = endFade * shimmer * lifeFade;
         archSegCount += 1;
       }
     }
@@ -1935,6 +2214,7 @@ export function createLivingWorkflowFx(
     archSegInst.visible = archSegCount > 0;
     if (archSegCount > 0) {
       archSegInst.instanceMatrix.needsUpdate = true;
+      archSegFadeAttr.needsUpdate = true;
       if (archSegInst.instanceColor) archSegInst.instanceColor.needsUpdate = true;
     }
 
@@ -1958,26 +2238,27 @@ export function createLivingWorkflowFx(
       const gateSin = Math.sin(v.gateAngle);
       const gx = v.x + gateCos * (v.radius + 1.15);
       const gz = v.z + gateSin * (v.radius + 1.15);
-      const gy = getGroundHeight(gx, gz) + 4.15 + Math.sin(elapsed * 2.8 + i * 1.1) * 0.28;
-      const spin = elapsed * 1.65 + i * 0.7;
-      const pulse = 1.0 + Math.sin(elapsed * 4.2 + i) * 0.08;
+      // 석조 성문 높이(3.90m)와 겹치지 않도록 지붕 상단 위로 충분한 여유 고도(4.85m) 확보
+      const gy = getGroundHeight(gx, gz) + 4.85 + Math.sin(elapsed * 2.4 + i * 1.1) * 0.14;
+      const spin = elapsed * 1.35 + i * 0.7;
+      const pulse = 0.68 + Math.sin(elapsed * 3.4 + i) * 0.04;
 
       tmpPos.set(gx, gy, gz);
-      tmpEuler.set(0.12 * Math.sin(elapsed * 2.4 + i), spin, 0.08 * Math.cos(elapsed * 2.1 + i));
+      tmpEuler.set(0.10 * Math.sin(elapsed * 2.2 + i), spin, 0.06 * Math.cos(elapsed * 1.9 + i));
       tmpQuat.setFromEuler(tmpEuler);
       tmpScale.setScalar(pulse);
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
       mailboxBodyInst.setMatrixAt(mailboxCount, tmpMat);
-      tmpColor.setHex(0xfde047).multiplyScalar(1.22);
+      tmpColor.setHex(0xf59e0b).multiplyScalar(0.92);
       mailboxBodyInst.setColorAt(mailboxCount, tmpColor);
 
-      tmpPos.set(gx, gy + 0.56, gz);
-      tmpEuler.set(0, -spin * 1.6, Math.PI * 0.25);
+      tmpPos.set(gx, gy + 0.42, gz);
+      tmpEuler.set(0, -spin * 1.4, Math.PI * 0.25);
       tmpQuat.setFromEuler(tmpEuler);
-      tmpScale.setScalar(pulse * 1.05);
+      tmpScale.setScalar(pulse * 1.02);
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
       mailboxSealInst.setMatrixAt(mailboxCount, tmpMat);
-      tmpColor.setHex(0xfffbeb).multiplyScalar(1.42);
+      tmpColor.setHex(0xfde68a).multiplyScalar(0.96);
       mailboxSealInst.setColorAt(mailboxCount, tmpColor);
 
       mailboxCount += 1;
@@ -2013,8 +2294,9 @@ export function createLivingWorkflowFx(
         tmpColor.setHex(wv.accentHex).multiplyScalar(0.92);
         workHoloRingInst.setColorAt(i, tmpColor);
 
-        for (let s = 0; s < WORK_SPARKS_PER_VILLAGE && sparkWrite < MAX_WORK_SPARKS; s += 1) {
-          const life = ((elapsed * 0.44 + s / WORK_SPARKS_PER_VILLAGE + i * 0.17) % 1 + 1) % 1;
+        const sparksPerVillage = currentGraphicsQuality === "eco" ? 2 : WORK_SPARKS_PER_VILLAGE;
+        for (let s = 0; s < sparksPerVillage && sparkWrite < MAX_WORK_SPARKS; s += 1) {
+          const life = ((elapsed * 0.44 + s / sparksPerVillage + i * 0.17) % 1 + 1) % 1;
           const orbR = 0.65 + Math.sin(life * Math.PI) * Math.min(1.9, wv.radius * 0.34);
           const orbA = life * Math.PI * 2.6 + s * 1.25 + i * 0.9;
           const sx = wv.x + Math.cos(orbA) * orbR;
@@ -2226,8 +2508,10 @@ export function createLivingWorkflowFx(
     prevCompletedByVillage.clear();
     villageFlashTimer.clear();
     coveredCommodores.clear();
-    outerPillarInst.dispose();
-    innerPillarInst.dispose();
+    lanternHaloInst.dispose();
+    lanternMistInst.dispose();
+    attentionFireflyInst.dispose();
+    aerialBeaconInst.dispose();
     orbInst.dispose();
     trailInst.dispose();
     crystalOuterInst.dispose();
@@ -2243,10 +2527,14 @@ export function createLivingWorkflowFx(
     fwRocketInst.dispose();
     fwSparkInst.dispose();
     opTrajInst.dispose();
-    outerPillarGeo.dispose();
-    innerPillarGeo.dispose();
-    outerPillarMat.dispose();
-    innerPillarMat.dispose();
+    lanternHaloGeo.dispose();
+    lanternHaloMat.dispose();
+    lanternMistGeo.dispose();
+    lanternMistMat.dispose();
+    attentionFireflyGeo.dispose();
+    attentionFireflyMat.dispose();
+    aerialBeaconGeo.dispose();
+    aerialBeaconMat.dispose();
     orbGeo.dispose();
     orbMat.dispose();
     trailGeo.dispose();
@@ -2303,6 +2591,9 @@ export function createLivingWorkflowFx(
     setOperationFlag,
     setLandingPreview,
     spawnJointMissionArch,
+    setGraphicsQuality(quality) {
+      currentGraphicsQuality = quality;
+    },
     update,
     dispose,
   };

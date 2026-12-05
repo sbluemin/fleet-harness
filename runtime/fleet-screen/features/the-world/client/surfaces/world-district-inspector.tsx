@@ -16,9 +16,7 @@ import type {
 import { playDistrictHover, playDistrictSelect, playFlagPlant } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import {
-  clearDispatchFlag,
   cycleDistrictStyleVariant,
-  placeDispatchFlag,
   setDistrictNote,
   setOperationFlag,
   setVillageBiome,
@@ -48,7 +46,6 @@ export interface WorldDistrictInspectorProps {
   readonly linkedObjectives: readonly WorldDistrictLinkedObjective[];
   readonly locale: ConsoleLocale | undefined;
   readonly refreshing?: boolean | undefined;
-  readonly hasDispatchFlag?: boolean | undefined;
   readonly districtNote?: string | undefined;
   readonly onClose: () => void;
   readonly onRefreshMetrics: () => void;
@@ -58,8 +55,6 @@ export interface WorldDistrictInspectorProps {
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onFocusCommodore: (actorId: string) => void;
   readonly onOpenObjective: (commodoreActorId: string, objectiveId: string) => void;
-  readonly onPlantDispatchFlag?: ((district: WorldDistrictSpec) => void) | undefined;
-  readonly onClearDispatchFlag?: ((districtId: string) => void) | undefined;
   readonly onSelectVillageBiome?: ((commodoreId: string, biome: WorldVillageBiome) => void) | undefined;
   readonly onChangeNote?: ((districtId: string, note: string) => void) | undefined;
   readonly operationFlag?: WorldOperationFlag | null | undefined;
@@ -179,7 +174,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   linkedObjectives,
   locale,
   refreshing = false,
-  hasDispatchFlag = false,
   districtNote = "",
   onClose,
   onRefreshMetrics,
@@ -188,8 +182,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   onSelectDistrict,
   onFocusCommodore,
   onOpenObjective,
-  onPlantDispatchFlag,
-  onClearDispatchFlag,
   onSelectVillageBiome,
   onChangeNote,
   operationFlag: operationFlagProp,
@@ -324,7 +316,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
     }
   };
 
-  const hasFlagHere = isOpFlagHere || hasDispatchFlag;
+  const hasFlagHere = isOpFlagHere;
 
   const handleDeployUnifiedFlag = (rawDirective: string) => {
     const directive = rawDirective.trim();
@@ -348,8 +340,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
         createdAt: Date.now(),
       });
     }
-    if (onPlantDispatchFlag) onPlantDispatchFlag(district);
-    else placeDispatchFlag(district.id, directive || district.label);
     setOpFlagDirective("");
     setOpFlagFormOpen(false);
   };
@@ -358,10 +348,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
     if (isOpFlagHere) {
       if (onClearOperationFlag) onClearOperationFlag();
       else setOperationFlag(null);
-    }
-    if (hasDispatchFlag) {
-      if (onClearDispatchFlag) onClearDispatchFlag(district.id);
-      else clearDispatchFlag(district.id);
     }
   };
 
@@ -643,18 +629,36 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
             </div>
           ) : (
             <div className="the-world-district-objectives-list">
-              {linkedObjectives.map((obj) => (
-                <button
-                  key={obj.id}
-                  type="button"
-                  className="the-world-district-objective-chip"
-                  aria-label={t("theWorld.district.objectiveAria", { title: obj.title })}
-                  onClick={() => onOpenObjective(commodoreActorId, obj.id)}
-                >
-                  <WorldIcon name="questMap" size={12} tone="moss" />
-                  <span className="the-world-district-objective-title">{obj.title}</span>
-                </button>
-              ))}
+              {linkedObjectives.map((obj) => {
+                const statusLabel = obj.status === "fresh"
+                  ? t("theWorld.district.objectiveStatusFresh")
+                  : obj.status === "review"
+                    ? t("theWorld.district.objectiveStatusReview")
+                    : obj.status === "done"
+                      ? t("theWorld.district.objectiveStatusDone")
+                      : obj.status === "active"
+                        ? t("theWorld.district.objectiveStatusActive")
+                        : obj.status;
+                return (
+                  <button
+                    key={obj.id}
+                    type="button"
+                    className="the-world-district-objective-chip"
+                    aria-label={t("theWorld.district.objectiveAria", { title: obj.title })}
+                    onClick={() => onOpenObjective(commodoreActorId, obj.id)}
+                  >
+                    <WorldIcon name="questMap" size={12} tone="moss" />
+                    <span className="the-world-district-objective-title">{obj.title}</span>
+                    {statusLabel ? (
+                      <span
+                        className={`the-world-district-objective-status${obj.status ? ` is-${obj.status}` : ""}`}
+                      >
+                        {statusLabel}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

@@ -100,6 +100,7 @@ export interface CompanionSceneRendererAdapter {
   ): {
     readonly info: CompanionRendererInfoSnapshot;
     readonly projections: ReadonlyMap<string, CompanionActorProjection>;
+    readonly hasActiveTransition?: boolean | undefined;
   };
   dispose(): void;
 }
@@ -185,7 +186,7 @@ function createThreeCompanionRendererAdapter(
     canvas,
     alpha: true,
     antialias: true,
-    premultipliedAlpha: false,
+    premultipliedAlpha: true,
     powerPreference: "low-power",
     preserveDrawingBuffer: false,
   });
@@ -319,6 +320,7 @@ function createThreeCompanionRendererAdapter(
       }
 
       const projections = new Map<string, CompanionActorProjection>();
+      let hasActiveTransition = false;
 
       for (let i = 0; i < poses.length; i += 1) {
         const pose = poses[i]!;
@@ -341,7 +343,9 @@ function createThreeCompanionRendererAdapter(
           carrying: false,
           needsAttention: pose.spec.needsAttention,
           isSelected: pose.isSelected,
-          isNearPlayer: (pose.isHovered || pose.dragging) && !pose.isSelected,
+          isNearPlayer: false,
+          isHovered: pose.isHovered || pose.dragging,
+          sceneNight: context.theme === "dark" ? 0.85 : 0,
           elapsed: context.elapsedSec,
           fuzz: context.fuzz,
           sunDir,
@@ -354,6 +358,9 @@ function createThreeCompanionRendererAdapter(
           moveSpeed: pose.moveSpeed,
           jumpVel: pose.jumpVel,
         });
+        if (entry.rig.isHoverTransitioning()) {
+          hasActiveTransition = true;
+        }
 
         const centerY = worldPos.wy + scaledLiftY + 0.62 * actorScale;
         centerScratch.set(worldPos.wx, centerY, worldPos.wz).project(camera);
@@ -379,6 +386,7 @@ function createThreeCompanionRendererAdapter(
           programs: renderer.info.programs?.length ?? 0,
         },
         projections,
+        hasActiveTransition,
       };
     },
 
