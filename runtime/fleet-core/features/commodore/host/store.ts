@@ -52,6 +52,11 @@ export interface CommodoreTranscriptPage {
   readonly clearedThrough: number;
 }
 
+export interface CommodoreStoreEventMeta {
+  /** false 면 브라우저 방송은 유지하되 사령관 깨움만 건너뛴다. */
+  readonly wake?: boolean;
+}
+
 export interface CommodoreStore {
   forget(commodoreId: string): void;
   /** Theater 를 모르거나 폴더를 읽을 수 없으면 null. 없는 파일은 빈 상태다. */
@@ -64,8 +69,8 @@ export interface CommodoreStore {
   routineRemove(commodoreId: string, routineId: string, actor: "person" | "commodore"): CommodoreState;
   routinesRun(commodoreId: string, routineIds: readonly string[]): CommodoreState;
   routineNoticesRead(commodoreId: string, noticeIds: readonly string[]): void;
-  /** 본문이 그대로면 rev 도 그대로다 — 같은 설명을 다시 저장해 사령관을 깨우지 않는다. */
-  setDescription(commodoreId: string, text: string): CommodoreState;
+  /** 본문이 그대로면 rev 도 그대로다 — 같은 설명을 다시 저장해 사령관을 깨우지 않는다. `wake: false` 는 저장·방송하되 사령관 깨움만 건너뛴다. */
+  setDescription(commodoreId: string, text: string, options?: { readonly wake?: boolean }): CommodoreState;
   setCoordinates(commodoreId: string, coordinates: CommodoreCoordinates | null): CommodoreState;
   setAutoMemoryEnabled(commodoreId: string, enabled: boolean): CommodoreState;
   /** 사령관이 만드는 목표의 지휘관 모델·강도·속도 — null 은 「라우팅」이다. */
@@ -111,7 +116,7 @@ export interface CommodoreStore {
   /** 저장된 상태를 읽을 수 있는 사령관 — 재시작 복원이 읽는다. 폴더를 읽을 수 없는 Theater 는 빠진다. */
   availableCommodores(): readonly string[];
   /** 서버 안 구독 — 감독자가 설명 변경을 깨움 이유로 받는다. 브라우저 방송(`emit`)과 별개다. */
-  subscribe(listener: (event: CommodoreEvent) => void): () => void;
+  subscribe(listener: (event: CommodoreEvent, meta?: CommodoreStoreEventMeta) => void): () => void;
 }
 
 export interface AskQuestionInput {
@@ -154,7 +159,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   const lastSeq = new Map<string, number>();
   const lastMessages = new Map<string, CommodoreLastMessage | null>();
   const lastResponses = new Map<string, CommodoreLastMessage | null>();
-  const listeners = new Set<(event: CommodoreEvent) => void>();
+  const listeners = new Set<(event: CommodoreEvent, meta?: CommodoreStoreEventMeta) => void>();
 
   const dirFor = (commodoreId: string): string => {
     const dir = options.dirOf(commodoreId);
@@ -194,15 +199,15 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     return loaded.state;
   };
 
-  const broadcast = (event: CommodoreEvent) => {
+  const broadcast = (event: CommodoreEvent, meta?: CommodoreStoreEventMeta) => {
     options.emit(event);
     for (const listener of listeners) {
-      try { listener(event); } catch (error) { console.warn(`[objectives] commodore listener failed: ${error instanceof Error ? error.message : String(error)}`); }
+      try { listener(event, meta); } catch (error) { console.warn(`[objectives] commodore listener failed: ${error instanceof Error ? error.message : String(error)}`); }
     }
   };
 
   /** 상태 한 건을 검증해 쓰고, 성공한 뒤에만 캐시를 갈고 방송한다. */
-  const commit = (commodoreId: string, next: CommodoreState, change: CommodoreStateChange, nextTheaters?: readonly { readonly path: string }[]): CommodoreState => {
+  const commit = (commodoreId: string, next: CommodoreState, change: CommodoreStateChange, nextTheaters?: readonly { readonly path: string }[], meta?: CommodoreStoreEventMeta): CommodoreState => {
     const parsed = commodoreStateSchema.safeParse(next);
     if (!parsed.success) throw new CommodoreStoreError("invalid_request");
     const file = stateFile(commodoreId);
@@ -218,7 +223,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     writeFileAtomic(file, JSON.stringify(payload));
     if (nextTheaters) options.replaceTheatersInIndex?.(commodoreId, theaters);
     states.set(commodoreId, parsed.data);
-    broadcast({ op: "state", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), state: parsed.data, change });
+    broadcast({ op: "state", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), state: parsed.data, change }, meta);
     return parsed.data;
   };
 
@@ -342,11 +347,17 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const ids = new Set(noticeIds);
       commit(commodoreId, { ...current, routineNotices: (current.routineNotices ?? []).filter((n) => !ids.has(n.id)) }, "routines");
     },
-    setDescription(commodoreId, text) {
+    setDescription(commodoreId, text, options) {
       if (text.length > MAX_DESCRIPTION) throw new CommodoreStoreError("invalid_request");
       const current = load(commodoreId);
       if (current.description.text === text) return current;
-      return commit(commodoreId, { ...current, description: { text, rev: current.description.rev + 1, updatedAt: now() } }, "description");
+      return commit(
+        commodoreId,
+        { ...current, description: { text, rev: current.description.rev + 1, updatedAt: now() } },
+        "description",
+        undefined,
+        options?.wake === false ? { wake: false } : undefined,
+      );
     },
     setCoordinates(commodoreId, coordinates) {
       const current = load(commodoreId);

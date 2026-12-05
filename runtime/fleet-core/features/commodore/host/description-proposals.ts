@@ -1,17 +1,22 @@
 import { ApprovalError, type ApprovalCore, type ApprovalDecision, type ApprovalEndReason, type ApprovalRequestView, type ApprovalStatus } from "@fleet-console/approval";
 
 import { DESCRIPTION_PROPOSAL_TYPE, type DescriptionProposalPayload } from "../shared/contracts/proposals.js";
-import { MAX_DESCRIPTION } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_DESCRIPTION, type CommodoreDescription } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreStore } from "./store.js";
 
 /**
- * 설명 변경 제안. 대상 사령관마다 열린 제안은 하나고, 새 제안이 이전 것을 밀어낸다(withdrawn, replaced).
- * 사람이 승인하면 그 순간의 설명을 제안 문안으로 덮어쓴다. 그 사이 사람이 고쳤어도 같다.
+ * 설명 변경 제안. 호출자와 대상이 같으면 승인 없이 즉시 저장하되 대상 사령관을 깨우지 않고 대기 중인 타인의 제안도 밀어내지 않는다.
+ * 다른 사령관이 대상이면 대상마다 열린 제안은 하나고, 새 제안이 이전 것을 밀어낸다(withdrawn, replaced).
+ * 사람이 승인하면 그 순간의 설명을 제안 문안으로 덮어쓴다. 그 사이 설명이 바뀌었어도 같다.
  * 제안자는 자기 제안만 거둘 수 있다. 승인하면 `store.setDescription` 으로 rev 가 오르고, 대상 사령관은 description changed 로 깨어난다.
  */
 
+export type DescriptionProposalResult =
+  | { readonly kind: "applied"; readonly targetId: string; readonly description: CommodoreDescription }
+  | { readonly kind: "pending"; readonly request: ApprovalRequestView };
+
 export interface CommodoreDescriptionProposals {
-  propose(targetId: string, text: string): ApprovalRequestView;
+  propose(targetId: string, text: string): DescriptionProposalResult;
   /** 이 사령관이 지금 열어 둔 제안. 끝난 제안은 남지 않는다. */
   list(): readonly ApprovalRequestView[];
   /** 자기가 연 제안만 거둔다. 없거나 이미 끝나면 `unknown_proposal`, 남의 제안은 `not_proposer`. */
@@ -70,14 +75,19 @@ export function bindDescriptionProposals(deps: {
     if (payload) deps.onSettled?.(payload.proposerId, record.status, record.reason);
   });
 
-  const propose = (proposerId: string, targetId: string, text: string): ApprovalRequestView => {
+  const propose = (proposerId: string, targetId: string, text: string): DescriptionProposalResult => {
     if (!deps.known(proposerId) || !deps.known(targetId)) throw new Error("unknown_commodore");
     if (text.length > MAX_DESCRIPTION) throw new Error("invalid_request");
     const state = deps.store.read(targetId);
     if (!state) throw new Error("unknown_commodore");
     if (state.description.text === text) throw new Error("unchanged");
+    if (proposerId === targetId) {
+      const updated = deps.store.setDescription(targetId, text, { wake: false });
+      return { kind: "applied", targetId, description: updated.description };
+    }
     const replaced = displace(targetId, proposerId);
-    return deps.core.propose(DESCRIPTION_PROPOSAL_TYPE, { proposerId, targetId, text, ...(replaced ? { replaced: true } : {}) } satisfies DescriptionProposalPayload);
+    const request = deps.core.propose(DESCRIPTION_PROPOSAL_TYPE, { proposerId, targetId, text, ...(replaced ? { replaced: true } : {}) } satisfies DescriptionProposalPayload);
+    return { kind: "pending", request };
   };
 
   const withdraw = (commodoreId: string, id: string): ApprovalRequestView => {
