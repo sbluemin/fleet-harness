@@ -15,6 +15,7 @@ import type {
   WorldDistrictSpec,
   WorldMissionItem,
   WorldQuestBoardData,
+  WorldRoutineTranscriptSignal,
   WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
   WorldTheaterMetrics,
@@ -132,6 +133,12 @@ export interface TheWorldBridgeDeps {
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;
   readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;
+  /** 기존 Console 루틴 일시정지/재개 직접 HTTP API(`POST /api/v1/commodore/routine-toggle`). */
+  readonly toggleCommodoreRoutine?: ((commodoreId: string, routineId: string, enabled: boolean) => Promise<void>) | undefined;
+  /** 기존 Console 루틴 삭제 직접 HTTP API(`POST /api/v1/commodore/routine-remove`). */
+  readonly removeCommodoreRoutine?: ((commodoreId: string, routineId: string) => Promise<void>) | undefined;
+  /** 이미 로드된 사령관 기록에서 루틴 깨움/결과 신호를 비파괴로 읽는다(네트워크 요청 없음). */
+  readonly getCommodoreRoutineSignal?: ((commodoreId: string) => WorldRoutineTranscriptSignal | null) | undefined;
   readonly renderActorConversation: (props: {
     readonly actor: WorldActorSpec;
     readonly onOpenObjective: (objectiveId: string) => void;

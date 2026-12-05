@@ -33,6 +33,12 @@ import {
   MAX_WORLD_PLACE_RADIUS,
   PLAZA_ZONE_RADIUS,
 } from "./world-projection.js";
+import {
+  buildCreateRoutineMessage,
+  buildEditRoutineMessage,
+  buildRunRoutineNowMessage,
+  projectCommodoreRoutines,
+} from "../shared/world-routine-commands.js";
 
 function makeSummary(overrides: Partial<ConsoleCommodoreSummary> & { readonly commodoreId: string }): ConsoleCommodoreSummary {
   return {
@@ -723,5 +729,143 @@ describe("world 176m multi-ring village placement invariants", () => {
 
       expect(minPairClearance).toBeGreaterThanOrEqual(6.0);
     }
+  });
+});
+
+describe("fleet routine projection and structured command directives", () => {
+  it("projects running, paused, scheduled-today, and attention routine states for the board and village windmill", () => {
+    const now = Date.UTC(2026, 11, 6, 1, 0, 0);
+    const runningProj = projectCommodoreRoutines({
+      commodoreId: "cmd-tori",
+      commodoreActorId: "commodore:cmd-tori",
+      commodoreName: "토리",
+      commodoreTone: "cerulean",
+      villageId: "village:cmd-tori",
+      routines: [
+        {
+          id: "r_morning",
+          name: "아침 브리핑",
+          task: "전 구역 현황을 요약해 줘.",
+          schedule: { kind: "daily", time: "09:00", days: [1, 2, 3, 4, 5] },
+          enabled: true,
+          createdAt: now - 86_400_000,
+          updatedAt: now - 3_600_000,
+          lastRunAt: now - 30_000,
+        },
+        {
+          id: "r_paused",
+          name: "주간 감사",
+          task: "보안 경계를 점검해 줘.",
+          schedule: { kind: "every", minutes: 120 },
+          enabled: false,
+          pausedBy: "person",
+          createdAt: now - 86_400_000,
+          updatedAt: now - 1_800_000,
+        },
+      ],
+      run: {
+        phase: "turn",
+        step: "run",
+        routineTimeZone: "Asia/Seoul",
+        routineNextRuns: { r_morning: now + 3_600_000 },
+      },
+      signal: {
+        lastRoutineWakeAt: now - 25_000,
+        activeRoutineTurn: true,
+        lastRoutineOutcome: null,
+        lastRoutineResultAt: null,
+      },
+      nowMs: now,
+    });
+
+    expect(runningProj.enabledCount).toBe(1);
+    expect(runningProj.totalCount).toBe(2);
+    expect(runningProj.villageRunning).toBe(true);
+    expect(runningProj.villageNeedsAttention).toBe(false);
+    expect(runningProj.items[0]?.runtimeState).toBe("running");
+    expect(runningProj.items[0]?.isScheduledToday).toBe(true);
+    expect(runningProj.items[1]?.runtimeState).toBe("paused");
+
+    const errorProj = projectCommodoreRoutines({
+      commodoreId: "cmd-bori",
+      commodoreActorId: "commodore:cmd-bori",
+      commodoreName: "보리",
+      commodoreTone: "amber",
+      villageId: "village:cmd-bori",
+      routines: [
+        {
+          id: "r_check",
+          name: "결제 점검",
+          task: "하버 커머스 재고 잠금을 확인해 줘.",
+          schedule: { kind: "every", minutes: 60 },
+          enabled: true,
+          createdAt: now - 86_400_000,
+          updatedAt: now - 600_000,
+          lastRunAt: now - 120_000,
+        },
+      ],
+      run: {
+        phase: "retrying",
+        reason: "rate_limited",
+        routineTimeZone: "Asia/Seoul",
+        routineNextRuns: { r_check: now + 3_600_000 },
+      },
+      signal: {
+        lastRoutineWakeAt: now - 120_000,
+        activeRoutineTurn: false,
+        lastRoutineOutcome: "error",
+        lastRoutineResultAt: now - 60_000,
+        lastRoutineError: "rate_limited",
+      },
+      nowMs: now,
+    });
+
+    expect(errorProj.villageRunning).toBe(false);
+    expect(errorProj.villageNeedsAttention).toBe(true);
+    expect(errorProj.items[0]?.runtimeState).toBe("attention");
+    expect(errorProj.items[0]?.lastOutcome).toBe("error");
+    expect(errorProj.items[0]?.lastError).toBe("rate_limited");
+  });
+
+  it("formats structured create, edit, and run-now routine directives cleanly", () => {
+    const createMsg = buildCreateRoutineMessage(
+      {
+        commodoreId: "cmd-tori",
+        commodoreName: "토리",
+        districtLabel: "starlight-atlas",
+        theaterId: "th-atlas",
+        name: "아침 브리핑",
+        task: "미결 이슈를 요약해 줘.",
+        schedule: { kind: "daily", time: "09:00", days: [1, 2, 3, 4, 5] },
+      },
+      "ko",
+      "Asia/Seoul",
+    );
+    expect(createMsg).toContain("아침 브리핑");
+    expect(createMsg).toContain("starlight-atlas");
+    expect(createMsg).toContain('action: "add"');
+
+    const editMsg = buildEditRoutineMessage(
+      {
+        routineId: "r_123",
+        currentName: "아침 브리핑",
+        name: "오전 점검",
+        task: "우선순위 높은 목표만 요약해 줘.",
+        schedule: { kind: "every", minutes: 120 },
+      },
+      "ko",
+      "Asia/Seoul",
+    );
+    expect(editMsg).toContain("r_123");
+    expect(editMsg).toContain('action: "update"');
+    expect(editMsg).toContain("오전 점검");
+
+    const runMsg = buildRunRoutineNowMessage(
+      { routineId: "r_123", name: "오전 점검", task: "우선순위 높은 목표만 요약해 줘." },
+      "ko",
+    );
+    expect(runMsg).toContain("r_123");
+    expect(runMsg).toContain("오전 점검");
+    expect(runMsg).toContain("즉시 실행");
   });
 });

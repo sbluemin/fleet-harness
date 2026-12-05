@@ -10,8 +10,10 @@ import {
   type WorldUniqueTheaterEntry,
 } from "../../shared/world-theater-aggregation.js";
 import {
+  computeVillageWindmillPos,
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_ROUNDTABLE_POS,
+  WORLD_WINDMILL_INTERACT_RADIUS,
   type WorldActorPanelMode,
   type WorldActorSpec,
   type WorldAdmiralHat,
@@ -185,6 +187,7 @@ import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
 import { WorldPanelModal } from "./world-panel-modal.js";
 import { WorldPhotoStudio } from "./world-photo-studio.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
+import { WorldRoutineBoardModal } from "./world-routine-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
 import type { WorldFishId, WorldFishRarity } from "../engine/fishing-controller.js";
 import {
@@ -487,6 +490,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [nearMailbox, setNearMailbox] = useState(false);
   const [nearParadeBell, setNearParadeBell] = useState(false);
   const [nearRoundtable, setNearRoundtable] = useState(false);
+  const [nearWindmillVillageId, setNearWindmillVillageId] = useState<string | null>(null);
+  const [routineBoardOpen, setRoutineBoardOpen] = useState(false);
+  const [routineBoardCommodoreId, setRoutineBoardCommodoreId] = useState<string | null>(null);
   const [nearCampfire, setNearCampfire] = useState(false);
   const [nearPond, setNearPond] = useState(false);
   const [nearFishingWater, setNearFishingWater] = useState(false);
@@ -520,6 +526,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   nearParadeBellRef.current = nearParadeBell;
   const nearRoundtableRef = useRef(nearRoundtable);
   nearRoundtableRef.current = nearRoundtable;
+  const nearWindmillVillageIdRef = useRef<string | null>(nearWindmillVillageId);
+  nearWindmillVillageIdRef.current = nearWindmillVillageId;
+  const nearWindmillDistRef = useRef<number>(Number.POSITIVE_INFINITY);
+  const routineBoardOpenRef = useRef(routineBoardOpen);
+  routineBoardOpenRef.current = routineBoardOpen;
   const nearCampfireRef = useRef(nearCampfire);
   nearCampfireRef.current = nearCampfire;
   const nearPondRef = useRef(nearPond);
@@ -589,6 +600,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       nearMailbox: nearMailboxRef.current,
       nearParadeBell: nearParadeBellRef.current,
       nearRoundtable: nearRoundtableRef.current,
+      nearWindmill: Boolean(nearWindmillVillageIdRef.current),
       nearCampfire: nearCampfireRef.current,
       nearPond: nearPondRef.current,
       nearActor: Boolean(nearActorIdRef.current),
@@ -598,6 +610,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       roundtableDist: validPos
         ? Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z)
         : Number.POSITIVE_INFINITY,
+      windmillDist: nearWindmillDistRef.current,
       campfireDist: validPos
         ? Math.hypot(px - WORLD_CAMPFIRE_BENCH_POS.x, pz - WORLD_CAMPFIRE_BENCH_POS.z)
         : Number.POSITIVE_INFINITY,
@@ -625,6 +638,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     nearParadeBell,
     nearPond,
     nearRoundtable,
+    nearWindmillVillageId,
     store.nearActorId,
     syncResolvedInteractTarget,
   ]);
@@ -651,6 +665,24 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (nextNearRoundtable !== nearRoundtableRef.current) {
       nearRoundtableRef.current = nextNearRoundtable;
       setNearRoundtable(nextNearRoundtable);
+    }
+    let bestWindmillId: string | null = null;
+    let bestWindmillDist = Number.POSITIVE_INFINITY;
+    const curVillages = villagesRef.current;
+    for (let i = 0; i < curVillages.length; i += 1) {
+      const v = curVillages[i]!;
+      if ((v.routineTotalCount ?? v.routineCount) <= 0) continue;
+      const wp = computeVillageWindmillPos(v);
+      const d = Math.hypot(px - wp.x, pz - wp.z);
+      if (d <= WORLD_WINDMILL_INTERACT_RADIUS && d < bestWindmillDist) {
+        bestWindmillDist = d;
+        bestWindmillId = v.id;
+      }
+    }
+    nearWindmillDistRef.current = bestWindmillDist;
+    if (bestWindmillId !== nearWindmillVillageIdRef.current) {
+      nearWindmillVillageIdRef.current = bestWindmillId;
+      setNearWindmillVillageId(bestWindmillId);
     }
     syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist);
 
@@ -772,6 +804,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleCloseRoundtable = useCallback(() => {
     closeRoundtable();
+  }, []);
+
+  const handleOpenWindmillRoutineBoard = useCallback((village?: WorldVillageSpec | null) => {
+    const target = village
+      ?? (nearWindmillVillageIdRef.current
+        ? villagesRef.current.find((v) => v.id === nearWindmillVillageIdRef.current) ?? null
+        : null);
+    playDistrictSelect();
+    setRoutineBoardCommodoreId(target?.commodoreId ?? null);
+    setRoutineBoardOpen(true);
+  }, []);
+
+  const handleCloseRoutineBoard = useCallback(() => {
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
   }, []);
 
   const handleOpenTaskforceFromRoundtable = useCallback((taskforceId: string) => {
@@ -949,6 +996,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (options?.interactTarget === "roundtable") {
       nearRoundtableRef.current = true;
       setNearRoundtable(true);
+      syncResolvedInteractTarget(x, z, lastProximityDistRef.current.nearActorDist, lastProximityDistRef.current.brookEdgeDist);
+    } else if (options?.interactTarget === "windmill") {
       syncResolvedInteractTarget(x, z, lastProximityDistRef.current.nearActorDist, lastProximityDistRef.current.brookEdgeDist);
     }
     const wasFlying = getWorldStoreSnapshot().overviewMode;
@@ -1420,6 +1469,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.stampBookOpen
     || controlsGuideOpen
     || store.roundtableOpen
+    || routineBoardOpen
     || store.activeRoundtableTaskforceId !== null
     || store.chatActive
     || store.quickJumpOpen
@@ -2519,6 +2569,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     onOpenMailbox: handleOpenMailbox,
     onRingParadeBell: handleRingParadeBell,
     onOpenRoundtable: handleOpenRoundtable,
+    onOpenWindmill: handleOpenWindmillRoutineBoard,
     onStartFishing: handleStartFishing,
     onReelFishing: handleReelFishing,
     onCancelFishing: handleCancelFishing,
@@ -2550,6 +2601,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || snap.gazetteOpen
       || snap.stampBookOpen
       || snap.roundtableOpen
+      || routineBoardOpenRef.current
       || controlsGuideOpenRef.current
       || pondViewOpenRef.current
       || snap.photoMode
@@ -2746,6 +2798,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || snap.gazetteOpen
       || snap.stampBookOpen
       || snap.roundtableOpen
+      || routineBoardOpenRef.current
       || snap.cinemaMode
       || snap.photoMode
       || snap.emoteWheelOpen
@@ -2881,6 +2934,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       || snap.stampBookOpen
       || snap.mailboxOpen
       || snap.roundtableOpen
+      || routineBoardOpenRef.current
       || snap.cinemaMode
       || pondViewOpenRef.current
     ) {
@@ -2982,6 +3036,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return;
     }
 
+    const hitWindmill = runtimeRef.current?.pickWindmillAt(e.clientX, e.clientY) ?? null;
+    if (hitWindmill) {
+      handleOpenWindmillRoutineBoard(hitWindmill);
+      return;
+    }
+
     const hitDistrict = runtimeRef.current?.pickDistrictAt(e.clientX, e.clientY) ?? null;
     if (hitDistrict) {
       playDistrictSelect();
@@ -2998,7 +3058,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       closeActorInteraction();
       return;
     }
-  }, [deps, handleOpenMailbox, handleOpenRoundtable, handleReelFishing, handleTogglePondView, pushToast]);
+  }, [deps, handleOpenMailbox, handleOpenRoundtable, handleOpenWindmillRoutineBoard, handleReelFishing, handleTogglePondView, pushToast]);
 
   // 모달 & HUD & 미니맵 콜백 (React.memo 안정성 유지)
   const handleCloseQuestBoard = useCallback(() => {
@@ -3737,6 +3797,27 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleWarpToVillage(village);
   }, [handleWarpToVillage]);
 
+  const handleVisitWindmill = useCallback((village: WorldVillageSpec) => {
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
+    closeWarRoom();
+    closeQuestBoard();
+    const wp = computeVillageWindmillPos(village);
+    const gateCos = Math.cos(village.gateAngle);
+    const gateSin = Math.sin(village.gateAngle);
+    const landX = wp.x + gateCos * 2.55;
+    const landZ = wp.z + gateSin * 2.55;
+    nearWindmillVillageIdRef.current = village.id;
+    nearWindmillDistRef.current = 2.55;
+    setNearWindmillVillageId(village.id);
+    handleWarpTo(landX, landZ, village.label, {
+      lookAtX: wp.x,
+      lookAtZ: wp.z,
+      exactLanding: true,
+      interactTarget: "windmill",
+    });
+  }, [handleWarpTo]);
+
   const handleChatVillageFromWarRoom = useCallback((village: WorldVillageSpec) => {
     closeWarRoom();
     handleWarpAndChat(village);
@@ -4116,7 +4197,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.gazetteOpen
     || store.stampBookOpen
     || controlsGuideOpen
-    || store.roundtableOpen;
+    || store.roundtableOpen
+    || routineBoardOpen;
 
   // 모달이 열리면 잔류 일반 상태 토스트를 즉시 정리해 하단 중앙 점프를 방지한다.
   useEffect(() => {
@@ -4335,6 +4417,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         || store.gazetteOpen
         || store.stampBookOpen
         || store.roundtableOpen
+        || routineBoardOpen
         || store.overviewMode
         || store.photoMode
         || store.cinemaMode
@@ -4352,6 +4435,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     store.photoMode,
     store.questBoardOpen,
     store.roundtableOpen,
+    routineBoardOpen,
     store.stampBookOpen,
     store.warRoomOpen,
   ]);
@@ -4398,9 +4482,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     activeInteractTarget === "mailbox"
     || activeInteractTarget === "paradeBell"
     || activeInteractTarget === "roundtable"
+    || activeInteractTarget === "windmill"
     || activeInteractTarget === "campfire"
     || activeInteractTarget === "pond"
     || activeInteractTarget === "fishing";
+
+  const nearWindmillVillage = nearWindmillVillageId
+    ? snapshot.villages.find((v) => v.id === nearWindmillVillageId) ?? null
+    : null;
 
   useEffect(() => {
     if (
@@ -5012,6 +5101,25 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   <WorldIcon name="crew" size={12} tone="cerulean" />
                   <span className="the-world-field-review-chip-label">{t("theWorld.roundtable.prompt")}</span>
                 </button>
+              ) : activeInteractTarget === "windmill" && nearWindmillVillage ? (
+                <button
+                  type="button"
+                  className={`the-world-field-review-chip${nearWindmillVillage.routineNeedsAttention || nearWindmillVillage.routineRunning ? " is-ask" : " is-review"}`}
+                  data-interact-prompt="windmill"
+                  data-windmill-village-id={nearWindmillVillage.id}
+                  aria-label={t("theWorld.windmill.promptAria", { name: nearWindmillVillage.label })}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => handleOpenWindmillRoutineBoard(nearWindmillVillage)}
+                >
+                  <WorldIcon name="windmill" size={12} tone="amber" />
+                  <span className="the-world-field-review-chip-label">
+                    {nearWindmillVillage.routineRunning
+                      ? t("theWorld.windmill.promptRunning", { name: nearWindmillVillage.label })
+                      : nearWindmillVillage.routineNeedsAttention
+                        ? t("theWorld.windmill.promptAttention", { name: nearWindmillVillage.label })
+                        : t("theWorld.windmill.prompt", { name: nearWindmillVillage.label })}
+                  </span>
+                </button>
               ) : activeInteractTarget === "campfire" ? (
                 <button
                   type="button"
@@ -5553,12 +5661,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               data={questBoardData}
               actors={snapshot.actors}
               villages={snapshot.villages}
+              snapshot={snapshot}
               deps={deps}
               onClose={handleCloseQuestBoard}
               onVisitCommodore={handleVisitQuestCommodore}
               onOpenDialogue={handleOpenDistrictDialogue}
               onInspectObjective={handleOpenDistrictObjective}
               onWarpToVillage={handleWarpFromGazette}
+              onWarpToWindmill={handleVisitWindmill}
               onWarpToDistrict={handleWarpToDistrict}
               onOpenWarRoom={handleOpenWarRoom}
               onOpenMailbox={handleOpenMailbox}
@@ -5570,16 +5680,29 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           {store.warRoomOpen ? (
             <WorldWarRoom
               snapshot={snapshot}
+              deps={deps}
               questData={questBoardData}
               locale={locale}
               sharedTheaterArcId={store.sharedTheaterArcId}
               onClose={handleCloseWarRoom}
               onRallyAll={handleRallyAll}
               onVisitVillage={handleVisitVillageFromWarRoom}
+              onVisitWindmill={handleVisitWindmill}
               onVisitDistrict={handleWarpToDistrict}
               onToggleSharedArc={handleToggleSharedArc}
               onChatVillage={handleChatVillageFromWarRoom}
               onBroadcastAll={handleBroadcastAll}
+            />
+          ) : null}
+          {routineBoardOpen ? (
+            <WorldRoutineBoardModal
+              snapshot={snapshot}
+              deps={deps}
+              locale={locale}
+              initialCommodoreId={routineBoardCommodoreId}
+              onClose={handleCloseRoutineBoard}
+              onVisitVillage={handleVisitWindmill}
+              onOpenDialogue={handleOpenDistrictDialogue}
             />
           ) : null}
           {store.stampBookOpen ? (

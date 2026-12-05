@@ -24,17 +24,21 @@ import type {
 } from "../../shared/world-types.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
+import type { TheWorldClientDeps } from "../deps.js";
 import { usePinnedDestinations } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
+import { WorldRoutineHubContent } from "./world-routine-board.js";
 
 export interface WorldWarRoomProps {
   readonly snapshot: WorldSnapshot;
+  readonly deps?: TheWorldClientDeps | undefined;
   readonly questData?: WorldQuestBoardData | undefined;
   readonly locale: ConsoleLocale | undefined;
   readonly sharedTheaterArcId?: string | null | undefined;
   readonly onClose: () => void;
   readonly onRallyAll: () => void;
   readonly onVisitVillage: (village: WorldVillageSpec) => void;
+  readonly onVisitWindmill?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onVisitDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onToggleSharedArc?: ((theaterId: string) => void) | undefined;
   readonly onChatVillage?: ((village: WorldVillageSpec) => void) | undefined;
@@ -45,6 +49,7 @@ export interface WorldWarRoomProps {
 }
 
 type WarRoomSortMode = "tier" | "activity";
+type WarRoomTopTab = "overview" | "routines";
 type WarRoomViewMode = "villages" | "districts";
 type WarRoomDistrictScope = "all" | "shared";
 
@@ -99,12 +104,14 @@ function computeVillageStatusPriority(
  */
 export const WorldWarRoom = memo(function WorldWarRoom({
   snapshot,
+  deps,
   questData,
   locale,
   sharedTheaterArcId = null,
   onClose,
   onRallyAll,
   onVisitVillage,
+  onVisitWindmill,
   onVisitDistrict,
   onToggleSharedArc,
   onChatVillage,
@@ -113,6 +120,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   const t = getWorldT(locale);
   const pinnedDestinations = usePinnedDestinations();
   const pinnedSet = useMemo(() => new Set(pinnedDestinations), [pinnedDestinations]);
+  const [topTab, setTopTab] = useState<WarRoomTopTab>("overview");
   const [viewMode, setViewMode] = useState<WarRoomViewMode>("villages");
   const [districtScope, setDistrictScope] = useState<WarRoomDistrictScope>("all");
   const [sortMode, setSortMode] = useState<WarRoomSortMode>("activity");
@@ -364,7 +372,69 @@ export const WorldWarRoom = memo(function WorldWarRoom({
           </button>
         </header>
 
+        {deps ? (
+          <div className="the-world-panel-tabs" role="tablist" aria-label={t("theWorld.warRoom.topTabsAria")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={topTab === "overview"}
+              data-testid="world-war-room-tab-overview"
+              className={`the-world-panel-tab${topTab === "overview" ? " is-active" : ""}`}
+              onClick={() => {
+                playDistrictHover();
+                setTopTab("overview");
+              }}
+            >
+              <WorldIcon name="warRoom" size={14} tone={topTab === "overview" ? "inherit" : "amber"} />
+              <span>{t("theWorld.warRoom.topTabOverview")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={topTab === "routines"}
+              data-testid="world-war-room-tab-routines"
+              className={`the-world-panel-tab${topTab === "routines" ? " is-active" : ""}`}
+              onClick={() => {
+                playDistrictHover();
+                setTopTab("routines");
+              }}
+            >
+              <WorldIcon name="windmill" size={14} tone={topTab === "routines" ? "inherit" : "amber"} />
+              <span>{t("theWorld.warRoom.topTabRoutines")}</span>
+              <span
+                className={`the-world-qb-tab-count${(snapshot.routines ?? []).some((r) => r.needsAttention) ? " is-urgent" : ""}`}
+              >
+                {(snapshot.routines ?? []).length}
+              </span>
+            </button>
+          </div>
+        ) : null}
+
         <div className="the-world-panel-body the-world-wr-body">
+          {topTab === "routines" && deps ? (
+            <WorldRoutineHubContent
+              snapshot={snapshot}
+              deps={deps}
+              locale={locale}
+              onVisitVillage={(village) => {
+                onClose();
+                (onVisitWindmill ?? onVisitVillage)(village);
+              }}
+              onOpenDialogue={
+                onChatVillage
+                  ? (actorId) => {
+                      const cid = actorId.replace(/^commodore:/, "");
+                      const v = snapshot.villages.find((item) => item.commodoreId === cid);
+                      if (v) {
+                        onClose();
+                        onChatVillage(v);
+                      }
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <>
           {/* 상단 KPI 4종 요약 */}
           <div className="the-world-wr-kpis">
             <div className="the-world-wr-kpi">
@@ -1122,6 +1192,8 @@ export const WorldWarRoom = memo(function WorldWarRoom({
               </button>
             </form>
           </section>
+            </>
+          )}
         </div>
       </section>
     </div>

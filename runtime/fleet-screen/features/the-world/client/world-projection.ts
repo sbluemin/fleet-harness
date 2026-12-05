@@ -32,6 +32,7 @@ import type {
   WorldActorSpec,
   WorldDistrictSpec,
   WorldMissionItem,
+  WorldRoutineItem,
   WorldSnapshot,
   WorldVillageBiome,
   WorldVillageEmblem,
@@ -40,6 +41,7 @@ import type {
   WorldWorkTicker,
   WorldZoneSpec,
 } from "../shared/world-types.js";
+import { projectCommodoreRoutines } from "../shared/world-routine-commands.js";
 import type { TheWorldClientDeps } from "./deps.js";
 import { BROOK_SPAN_HALF_X, brookProfile, distanceToBrookEdge } from "./engine/brook-geometry.js";
 import { getWorldT } from "./i18n/index.js";
@@ -572,6 +574,8 @@ export function buildWorldSnapshot(
   const villages: WorldVillageSpec[] = [];
   const villageByCommodoreId = new Map<string, WorldVillageSpec>();
   const actors: WorldActorSpec[] = [];
+  const projectedRoutines: WorldRoutineItem[] = [];
+  const nowMs = Date.now();
 
   // 1. 사령관별 마을(Village) + Theater 구역(District) + 사령관 NPC 투영
   commodores.forEach((row, idx) => {
@@ -646,16 +650,32 @@ export function buildWorldSnapshot(
     const modelTitle = formattedModel?.rawTitle;
     const theaterLabels = row.theaters.map((th) => th.label);
 
-    const stateRoutines = view?.state.routines;
-    const routineCount = stateRoutines
-      ? stateRoutines.filter((r) => r.enabled).length
+    const stateRoutines = view?.state.routines ?? [];
+    const routineSignal = deps.getCommodoreRoutineSignal?.(row.commodoreId) ?? null;
+    const villageId = `village:${row.commodoreId}`;
+    const routineProj = projectCommodoreRoutines({
+      commodoreId: row.commodoreId,
+      commodoreActorId: sharedCommodore.id,
+      commodoreName,
+      commodoreTone: sharedCommodore.tone,
+      villageId,
+      routines: stateRoutines,
+      run,
+      signal: routineSignal,
+      nowMs,
+    });
+    const routineCount = stateRoutines.length > 0
+      ? routineProj.enabledCount
       : Object.keys(run.routineNextRuns ?? {}).length;
+    const routineTotalCount = stateRoutines.length > 0 ? routineProj.totalCount : routineCount;
+    for (const item of routineProj.items) {
+      projectedRoutines.push(item);
+    }
 
     const estRadius = estimateVillageRadius(row.theaters.length);
     const anchor = resolveVillageAnchor(idx, estRadius, villages);
     const gateAngle = Math.atan2(PLAZA_Z - anchor.z, PLAZA_X - anchor.x);
     const { villageRadius, placements } = computeVillageLayout(row.theaters.length, anchor.x, anchor.z, gateAngle);
-    const villageId = `village:${row.commodoreId}`;
 
     const villageNeedsAttention = hasAsk || anyClusterNeedsAttention;
     const villageWorkStep: string | null = sharedCommodore.workStep ?? objectiveLiveStep ?? (hasRunningObjective ? "delegate" : null);
@@ -817,6 +837,9 @@ export function buildWorldSnapshot(
       totalDirs,
       totalEntries,
       routineCount,
+      routineTotalCount,
+      routineRunning: routineProj.villageRunning,
+      routineNeedsAttention: routineProj.villageNeedsAttention,
       completedObjectiveCount,
       activeObjectiveCount,
       workStep: villageWorkStep,
@@ -1137,6 +1160,7 @@ export function buildWorldSnapshot(
     zones,
     villages,
     actors,
+    routines: projectedRoutines,
     activeCount,
     totalPopulation: actors.length,
     attentionCount,
@@ -1173,13 +1197,22 @@ export function useWorldSnapshot(deps: TheWorldClientDeps): WorldSnapshot {
       const run = view?.run ?? row.run;
       const phase = run.phase ?? "";
       const step = run.step ?? "";
+      const reason = run.reason ?? "";
       const liveTool = phase === "turn" ? (latestLiveToolName(snap.live) ?? "") : "";
-      const routines = view?.state.routines
-        ? view.state.routines.filter((r) => r.enabled).length
-        : Object.keys(run.routineNextRuns ?? {}).length;
+      const stateRoutines = view?.state.routines;
+      const nextRuns = run.routineNextRuns ?? {};
+      const routinesKey = stateRoutines
+        ? stateRoutines
+            .map((r) => `${r.id}:${r.enabled ? 1 : 0}:${r.updatedAt}:${r.lastRunAt ?? 0}:${nextRuns[r.id] ?? 0}`)
+            .join(",")
+        : String(Object.keys(nextRuns).length);
+      const rSig = deps.getCommodoreRoutineSignal?.(id);
+      const rSigKey = rSig
+        ? `${rSig.activeRoutineTurn ? 1 : 0}:${rSig.lastRoutineOutcome ?? ""}:${rSig.lastRoutineWakeAt ?? 0}:${rSig.lastRoutineResultAt ?? 0}`
+        : "";
       const model = view?.run.session?.model ?? view?.state.model ?? view?.defaults.model ?? "";
       const effort = view?.run.session?.effort ?? view?.state.effort ?? view?.defaults.effort ?? "";
-      key += `${id}:${phase}:${step}:${liveTool}:${snap.asks.length}:${routines}:${model}:${effort}|`;
+      key += `${id}:${phase}:${step}:${reason}:${liveTool}:${snap.asks.length}:${routinesKey}:${rSigKey}:${model}:${effort}|`;
     }
     return key;
   }, [deps]);

@@ -39,6 +39,7 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import {
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
+  computeVillageWindmillPos,
   type WorldDistrictSpec,
   type WorldGraphicsQuality,
   type WorldVillageBiome,
@@ -317,11 +318,31 @@ interface AnimatedCrystal {
 
 interface AnimatedRoutineWindmill {
   readonly villageId: string;
+  readonly baseX: number;
+  readonly baseY: number;
+  readonly baseZ: number;
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly lanternX: number;
+  readonly lanternY: number;
+  readonly lanternZ: number;
+  readonly markerX: number;
+  readonly markerY: number;
+  readonly markerZ: number;
   readonly faceYaw: number;
   readonly phase: number;
+  angle: number;
+  currentSpeed: number;
+  runningGlow: number;
+  attentionFade: number;
+}
+
+interface VillageRoutineLiveState {
+  readonly routineCount: number;
+  readonly routineTotalCount: number;
+  readonly routineRunning: boolean;
+  readonly routineNeedsAttention: boolean;
 }
 
 interface AnimatedStatusBeacon {
@@ -1427,7 +1448,39 @@ export function createMeadowScene(
   routineRotorInst.instanceMatrix.setUsage(DynamicDrawUsage);
   routineRotorInst.frustumCulled = false;
   routineRotorInst.count = 0;
-  root.add(routineRotorInst);
+
+  // 루틴 실행 중 은은한 등불 오라(풍차 창·등불 글로우 + 지면 링) 및 확인 필요 알림 표식 (InstancedMesh 저비용, 낮/밤 공용 가독)
+  const matRoutineLanternGlow = ownMat(new MeshBasicMaterial({
+    color: 0xffc857,
+    transparent: true,
+    opacity: 0.54,
+    depthWrite: false,
+  }));
+  const matRoutineGroundAura = ownMat(new MeshBasicMaterial({
+    color: 0xf5b841,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  }));
+  const matRoutineAttention = ownMat(new MeshBasicMaterial({
+    color: 0xf59438,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  }));
+  const routineLanternGlowInst = new InstancedMesh(unitGeos.sphere, matRoutineLanternGlow, MAX_ROUTINE_WINDMILLS);
+  routineLanternGlowInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  routineLanternGlowInst.frustumCulled = false;
+  routineLanternGlowInst.count = 0;
+  const routineGroundAuraInst = new InstancedMesh(unitGeos.torusXZ, matRoutineGroundAura, MAX_ROUTINE_WINDMILLS);
+  routineGroundAuraInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  routineGroundAuraInst.frustumCulled = false;
+  routineGroundAuraInst.count = 0;
+  const routineAttentionInst = new InstancedMesh(unitGeos.octahedron, matRoutineAttention, MAX_ROUTINE_WINDMILLS);
+  routineAttentionInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  routineAttentionInst.frustumCulled = false;
+  routineAttentionInst.count = 0;
+  root.add(routineRotorInst, routineLanternGlowInst, routineGroundAuraInst, routineAttentionInst);
 
   // 경보·확인 필요 상태의 은은한 별빛 반딧불 표식 + 지면 오라 링 (평상시 작업 구역의 불투명 하늘색 다이아몬드 제거)
   const matStatusBeacon = ownMat(new MeshBasicMaterial({
@@ -6142,12 +6195,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       laySteppingPath(v.x, v.z, district.x, district.z, 1.35, Math.max(1.55, district.radius * 0.66));
     }
 
-    // 3b. 루틴 풍차 (routineCount > 0): 마을 입구 좌측 외곽에 미니 목조 풍차탑 + 회전 날개
-    if (v.routineCount > 0) {
-      const millAng = v.gateAngle - 0.58;
-      const millDist = v.radius + 1.55;
-      const mx = v.x + Math.cos(millAng) * millDist;
-      const mz = v.z + Math.sin(millAng) * millDist;
+    // 3b. 루틴 풍차 ((routineTotalCount ?? routineCount) > 0): 마을 입구 좌측 외곽에 미니 목조 풍차탑 + 회전 날개
+    const routineTotal = v.routineTotalCount ?? v.routineCount;
+    if (routineTotal > 0) {
+      const { x: mx, z: mz } = computeVillageWindmillPos(v);
       const my = getTerrainBaseHeight(mx, mz);
       if (my >= 0.05) {
         const millYaw = gateFaceYaw;
@@ -6166,15 +6217,37 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         addCameraOccluder(mx, mz, 1.0, 3.4, 0, "building");
         colliders.push({ x: mx, z: mz, r: 0.95 });
         if (animatedRoutineWindmills.length < MAX_ROUTINE_WINDMILLS) {
-          const axleX = mx + Math.sin(millYaw) * 0.82;
-          const axleZ = mz + Math.cos(millYaw) * 0.82;
+          const sinYaw = Math.sin(millYaw);
+          const cosYaw = Math.cos(millYaw);
+          const axleX = mx + sinYaw * 0.82;
+          const axleZ = mz + cosYaw * 0.82;
+          const initialPhase = mx * 0.21 + mz * 0.17;
+          const initialSpeed = v.routineRunning
+            ? 2.85
+            : v.routineCount > 0
+              ? 1.05
+              : 0.08;
           animatedRoutineWindmills.push({
             villageId: v.id,
+            baseX: mx,
+            baseY: my,
+            baseZ: mz,
             x: axleX,
             y: my + 2.18,
             z: axleZ,
+            lanternX: mx + sinYaw * 0.72,
+            lanternY: my + 1.38,
+            lanternZ: mz + cosYaw * 0.72,
+            // 마을 담장·가로등 반대편(전방 우측 개방 공간)에 작고 단정한 알림 표식 배치
+            markerX: mx - cosYaw * 0.98 + sinYaw * 0.36,
+            markerY: my + 2.86,
+            markerZ: mz + sinYaw * 0.98 + cosYaw * 0.36,
             faceYaw: millYaw,
-            phase: mx * 0.21 + mz * 0.17,
+            phase: initialPhase,
+            angle: initialPhase,
+            currentSpeed: initialSpeed,
+            runningGlow: v.routineRunning ? 1 : 0,
+            attentionFade: v.routineNeedsAttention ? 1 : 0,
           });
         }
       }
@@ -6448,7 +6521,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (isSakuraBiome || isAutumnBiome || isSnowTheme) {
       // 측면 프레이밍 나무는 입구 카메라 시야 회랑 밖(gateAngle ± 1.12 rad, radius + 2.65m)에 배치해 착지 직후 시야 가림·울타리 간섭 동시 차단
       for (const side of [-1, 1]) {
-        if (side < 0 && v.routineCount > 0) continue;
+        if (side < 0 && (v.routineTotalCount ?? v.routineCount) > 0) continue;
         const eAng = v.gateAngle + side * 1.12;
         const tx = v.x + Math.cos(eAng) * (v.radius + 2.65);
         const tz = v.z + Math.sin(eAng) * (v.radius + 2.65);
@@ -8328,6 +8401,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (crystalInst.instanceColor) crystalInst.instanceColor.needsUpdate = true;
 
     routineRotorInst.count = animatedRoutineWindmills.length;
+    if (animatedRoutineWindmills.length === 0) {
+      routineLanternGlowInst.count = 0;
+      routineGroundAuraInst.count = 0;
+      routineAttentionInst.count = 0;
+    }
 
     // 하이라이트 링 높이 재동기화
     syncHoverVisualTarget(lastHoveredDistrict, lastSelectedDistrict);
@@ -8521,12 +8599,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
    * 실시간 작업·질문·경보 상태를 전체 지형/건물 리빌드 없이 경량 비콘/에미터 버퍼에만 반영한다.
    */
   const statusColorScratch = new Color();
+  const villageRoutineStates = new Map<string, VillageRoutineLiveState>();
   function syncLiveVillageStates(villages: readonly WorldVillageSpec[]): void {
     const nextEmitters: LiveWorkshopEmitter[] = [];
     const nextBeacons: AnimatedStatusBeacon[] = [];
     const nextHoloTables: typeof activeHoloTables = [];
     const nextChimneySmokes: typeof activeChimneySmokes = [];
     workingVillageIds.clear();
+    villageRoutineStates.clear();
 
     const pushBeacon = (
       x: number,
@@ -8592,6 +8672,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (isVillageWorking) {
         workingVillageIds.add(v.id);
       }
+      villageRoutineStates.set(v.id, {
+        routineCount: v.routineCount,
+        routineTotalCount: v.routineTotalCount ?? v.routineCount,
+        routineRunning: Boolean(v.routineRunning),
+        routineNeedsAttention: Boolean(v.routineNeedsAttention),
+      });
 
       if (v.hasError) {
         nextEmitters.push({ x: v.x, y: gy + 2.8, z: v.z, kind: "alert" });
@@ -8827,7 +8913,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const villageSig = villages
         .map(
           (v) =>
-            `${v.id}:${v.label}:${v.x}:${v.z}:${v.radius}:${v.tone}:${v.biome}:${v.landmark ?? "default"}:${v.emblem ?? "star"}:${v.overallTier}:${v.routineCount > 0 ? 1 : 0}:${Math.min(5, v.completedObjectiveCount)}[`
+            `${v.id}:${v.label}:${v.x}:${v.z}:${v.radius}:${v.tone}:${v.biome}:${v.landmark ?? "default"}:${v.emblem ?? "star"}:${v.overallTier}:${(v.routineTotalCount ?? v.routineCount) > 0 ? 1 : 0}:${Math.min(5, v.completedObjectiveCount)}[`
             + v.districts.map((d) => `${d.id}:${d.tier}:${d.styleVariant ?? 0}:${d.x}:${d.z}:${d.radius}`).join(",")
             + "]",
         )
@@ -9272,21 +9358,87 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         crystalRingInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 루틴 미니 풍차 날개 회전 (InstancedMesh 1 draw call, 작업 중이면 가속)
+      // 루틴 미니 풍차 날개 회전 + 실행 중 등불 오라 + 확인 필요 알림 표식 (InstancedMesh 저비용)
       if (animatedRoutineWindmills.length > 0) {
-        animScale.set(1, 1, 1);
+        const speedLerp = Math.min(1, dt * 4.2);
+        const fadeLerp = Math.min(1, dt * 5.0);
+        let glowCount = 0;
+        let attentionCount = 0;
         for (let i = 0; i < animatedRoutineWindmills.length; i += 1) {
           const wm = animatedRoutineWindmills[i]!;
-          const speed = workingVillageIds.has(wm.villageId) ? 2.4 : 1.15;
+          const rState = villageRoutineStates.get(wm.villageId);
+          const routineCount = rState?.routineCount ?? 0;
+          const routineTotal = rState?.routineTotalCount ?? 0;
+          const isRunning = rState?.routineRunning ?? false;
+          const needsAttention = rState?.routineNeedsAttention ?? false;
+
+          const targetSpeed = isRunning
+            ? 2.85
+            : routineCount > 0
+              ? 1.05
+              : routineTotal > 0
+                ? 0.08
+                : 0;
+          wm.currentSpeed += (targetSpeed - wm.currentSpeed) * speedLerp;
+          wm.angle -= wm.currentSpeed * dt;
+
           animPos.set(wm.x, wm.y, wm.z);
           animEuler.set(0, wm.faceYaw, 0);
           animQuat.setFromEuler(animEuler);
-          animSpinQuat.setFromAxisAngle(zAxisVec, -elapsed * speed + wm.phase);
+          animSpinQuat.setFromAxisAngle(zAxisVec, wm.angle);
           animQuat.multiply(animSpinQuat);
+          animScale.set(1, 1, 1);
           animMat.compose(animPos, animQuat, animScale);
           routineRotorInst.setMatrixAt(i, animMat);
+
+          // 실행 중 은은한 등불 오라 + 지면 링
+          const targetGlow = isRunning ? 1 : 0;
+          wm.runningGlow += (targetGlow - wm.runningGlow) * fadeLerp;
+          if (wm.runningGlow < 0.01 && !isRunning) wm.runningGlow = 0;
+          if (wm.runningGlow > 0.01) {
+            const breathe = 0.93 + Math.sin(elapsed * 2.1 + wm.phase) * 0.07;
+            const gScale = wm.runningGlow * breathe;
+            animPos.set(wm.lanternX, wm.lanternY, wm.lanternZ);
+            animQuat.identity();
+            animScale.set(0.48 * gScale, 0.54 * gScale, 0.48 * gScale);
+            animMat.compose(animPos, animQuat, animScale);
+            routineLanternGlowInst.setMatrixAt(glowCount, animMat);
+
+            const ringPulse = 1.38 + Math.sin(elapsed * 1.85 + wm.phase) * 0.08;
+            animPos.set(wm.baseX, wm.baseY + 0.08, wm.baseZ);
+            animScale.set(ringPulse * wm.runningGlow, 0.75 * wm.runningGlow, ringPulse * wm.runningGlow);
+            animMat.compose(animPos, animQuat, animScale);
+            routineGroundAuraInst.setMatrixAt(glowCount, animMat);
+            glowCount += 1;
+          }
+
+          // 확인 필요 시 풍차 상단 측면의 작고 단정한 호박빛 알림 표식
+          const targetAttn = needsAttention ? 1 : 0;
+          wm.attentionFade += (targetAttn - wm.attentionFade) * fadeLerp;
+          if (wm.attentionFade < 0.01 && !needsAttention) wm.attentionFade = 0;
+          if (wm.attentionFade > 0.01) {
+            const bob = Math.sin(elapsed * 2.2 + wm.phase) * 0.08;
+            const mScale = wm.attentionFade * (0.94 + Math.sin(elapsed * 2.6 + wm.phase) * 0.06);
+            animPos.set(wm.markerX, wm.markerY + bob, wm.markerZ);
+            animEuler.set(0, elapsed * 0.9 + wm.phase, 0);
+            animQuat.setFromEuler(animEuler);
+            animScale.set(0.21 * mScale, 0.28 * mScale, 0.21 * mScale);
+            animMat.compose(animPos, animQuat, animScale);
+            routineAttentionInst.setMatrixAt(attentionCount, animMat);
+            attentionCount += 1;
+          }
         }
         routineRotorInst.instanceMatrix.needsUpdate = true;
+        routineLanternGlowInst.count = glowCount;
+        routineGroundAuraInst.count = glowCount;
+        if (glowCount > 0) {
+          routineLanternGlowInst.instanceMatrix.needsUpdate = true;
+          routineGroundAuraInst.instanceMatrix.needsUpdate = true;
+        }
+        routineAttentionInst.count = attentionCount;
+        if (attentionCount > 0) {
+          routineAttentionInst.instanceMatrix.needsUpdate = true;
+        }
       }
 
       // 실시간 작업·질문·경보 상태 비콘 & 지면 펄스 링 (InstancedMesh 2 draw calls)
@@ -9935,6 +10087,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       crystalRingInst.dispose();
       routineRotorInst.dispose();
       routineRotorGeo.dispose();
+      routineLanternGlowInst.dispose();
+      routineGroundAuraInst.dispose();
+      routineAttentionInst.dispose();
       statusBeaconInst.dispose();
       statusRingInst.dispose();
       dispatchPoleInst.dispose();

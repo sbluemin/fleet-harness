@@ -7,6 +7,7 @@ import type {
   WorldDistrictSpec,
   WorldQuestBoardData,
   WorldQuestMissionSummary,
+  WorldSnapshot,
   WorldVillageSpec,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -14,19 +15,22 @@ import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js"
 import { getWorldT } from "../i18n/index.js";
 import { exitTheWorld } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { WorldRoutineHubContent } from "./world-routine-board.js";
 
-type QuestBoardTab = "urgent" | "active" | "completed";
+type QuestBoardTab = "urgent" | "active" | "completed" | "routines";
 
 export interface WorldQuestBoardModalProps {
   readonly data: WorldQuestBoardData;
   readonly actors: readonly WorldActorSpec[];
   readonly villages?: readonly WorldVillageSpec[] | undefined;
+  readonly snapshot?: WorldSnapshot | undefined;
   readonly deps: TheWorldClientDeps;
   readonly onClose: () => void;
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
+  readonly onWarpToWindmill?: ((village: WorldVillageSpec) => void) | undefined;
   readonly onWarpToDistrict?: ((district: WorldDistrictSpec, village: WorldVillageSpec) => void) | undefined;
   readonly onOpenWarRoom?: (() => void) | undefined;
   readonly onOpenMailbox?: (() => void) | undefined;
@@ -57,11 +61,14 @@ function useFallbackCommandBoardCounts() {
 export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   data,
   actors,
+  snapshot,
   deps,
   onClose,
   onVisitCommodore,
   onOpenDialogue,
   onInspectObjective,
+  onWarpToVillage,
+  onWarpToWindmill,
   onOpenWarRoom,
   onOpenMailbox,
   onOpenGazette,
@@ -165,6 +172,18 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       count: data.totalUrgentCount,
       urgent: data.totalUrgentCount > 0,
     },
+    ...(snapshot
+      ? [
+          {
+            id: "routines" as const,
+            label: t("theWorld.questBoard.tabRoutines"),
+            icon: "windmill" as const,
+            tone: "amber" as const,
+            count: (snapshot.routines ?? []).length,
+            urgent: (snapshot.routines ?? []).some((r) => r.needsAttention),
+          },
+        ]
+      : []),
   ];
 
   const renderMissionCard = (mission: WorldQuestMissionSummary, kind: "review" | "active" | "dormant" | "completed") => {
@@ -355,6 +374,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                data-testid={`world-quest-tab-${item.id}`}
                 className={`the-world-panel-tab${active ? " is-active" : ""}`}
                 onClick={() => setTab(item.id)}
               >
@@ -585,6 +605,24 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 ) : null}
               </>
             )
+          ) : tab === "routines" && snapshot ? (
+            <WorldRoutineHubContent
+              snapshot={snapshot}
+              deps={deps}
+              locale={deps.commodore.language()}
+              onVisitVillage={
+                (onWarpToWindmill ?? onWarpToVillage)
+                  ? (village) => {
+                      onClose();
+                      (onWarpToWindmill ?? onWarpToVillage)?.(village);
+                    }
+                  : undefined
+              }
+              onOpenDialogue={(actorId) => {
+                onClose();
+                onOpenDialogue(actorId);
+              }}
+            />
           ) : data.completedMissions.length === 0 ? (
             <div className="the-world-qb-empty">
               <WorldIcon name="trophy" size={24} tone="amber" />

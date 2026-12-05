@@ -26,11 +26,13 @@ import {
   loadTranscript,
   openAsks,
   readCommodore,
+  removeCommodoreRoutine,
   renameCommodore,
   retryCommodore,
   skipCommodoreFailed,
   stopCommodore,
   subscribeCommodore,
+  toggleCommodoreRoutine,
   transcriptNeeded,
   useCommodore,
 } from "../../../../features/commodore/client/commodore-state.js";
@@ -98,6 +100,8 @@ import type {
   WorldQuestAskSummary,
   WorldQuestBoardData,
   WorldQuestMissionSummary,
+  WorldRoutineOutcome,
+  WorldRoutineTranscriptSignal,
   WorldTaskforceLedgerEvent,
   WorldTaskforceLiveSnapshot,
   WorldTaskforceSummary,
@@ -2665,6 +2669,64 @@ export function openCommandBoardInConsole(commodoreId?: string): void {
 
 export function closeCommandBoardInConsole(): void {
   closeCommandBoard();
+}
+
+export function toggleCommodoreRoutineInWorld(
+  commodoreId: string,
+  routineId: string,
+  enabled: boolean,
+): Promise<void> {
+  return toggleCommodoreRoutine(commodoreId, routineId, enabled);
+}
+
+export function removeCommodoreRoutineInWorld(
+  commodoreId: string,
+  routineId: string,
+): Promise<void> {
+  return removeCommodoreRoutine(commodoreId, routineId);
+}
+
+/**
+ * 이미 메모리에 로드된 사령관 기록에서 `wake:routine` / `result` 신호만 비파괴로 읽는다.
+ * 네트워크 요청을 발생시키지 않으며, 기록이 아직 없거나 루틴 깨움 이력이 없으면 `null`을 돌려준다.
+ */
+export function getCommodoreRoutineSignal(commodoreId: string): WorldRoutineTranscriptSignal | null {
+  const entries = readCommodore(commodoreId).entries;
+  if (!entries || entries.length === 0) return null;
+  let inRoutineTurn = false;
+  let lastRoutineWakeAt: number | null = null;
+  let lastRoutineOutcome: WorldRoutineOutcome = null;
+  let lastRoutineResultAt: number | null = null;
+  let lastRoutineError: string | undefined;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.kind === "wake") {
+      const hasRoutine = entry.reasons.some((r) => r === "routine" || r.startsWith("routine:"));
+      if (hasRoutine) {
+        inRoutineTurn = true;
+        lastRoutineWakeAt = entry.at;
+      } else {
+        inRoutineTurn = false;
+      }
+    } else if (entry.kind === "result") {
+      if (inRoutineTurn) {
+        lastRoutineOutcome = entry.outcome;
+        lastRoutineResultAt = entry.at;
+        lastRoutineError = entry.error;
+        inRoutineTurn = false;
+      }
+    }
+  }
+
+  if (lastRoutineWakeAt === null) return null;
+  return {
+    lastRoutineWakeAt,
+    activeRoutineTurn: inRoutineTurn,
+    lastRoutineOutcome,
+    lastRoutineResultAt,
+    ...(lastRoutineError ? { lastRoutineError } : {}),
+  };
 }
 
 /**

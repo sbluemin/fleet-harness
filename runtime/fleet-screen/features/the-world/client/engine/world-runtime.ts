@@ -46,6 +46,7 @@ import {
   WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
+  computeVillageWindmillPos,
   type WorldActorEmote,
   type WorldActorSpec,
   type WorldAdmiralCape,
@@ -391,6 +392,7 @@ export interface WorldRuntimeHandle {
   pickGuildHallAt(clientX: number, clientY: number): boolean;
   pickRoundtableAt(clientX: number, clientY: number): boolean;
   pickCampfireBenchAt(clientX: number, clientY: number): boolean;
+  pickWindmillAt(clientX: number, clientY: number): WorldVillageSpec | null;
   getActorScreenAnchor(actorId: string): WorldScreenLabel | null;
   getRenderStats(): WorldRenderStats;
   dispose(): void;
@@ -4775,6 +4777,39 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const wx = origin.x + direction.x * t;
       const wz = origin.z + direction.z * t;
       return Math.hypot(wx - WORLD_ROUNDTABLE_POS.x, wz - WORLD_ROUNDTABLE_POS.z) <= WORLD_ROUNDTABLE_POS.radius;
+    },
+    pickWindmillAt(clientX, clientY) {
+      if (currentVillages.length === 0) return null;
+      const rect = config.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const mx = clientX - rect.left;
+      const my = clientY - rect.top;
+
+      pickNdc.set((mx / rect.width) * 2 - 1, -(my / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pickNdc, camera);
+      const { origin, direction } = raycaster.ray;
+      if (Math.abs(direction.y) < 1e-4) return null;
+
+      let bestVillage: WorldVillageSpec | null = null;
+      let bestDist = 1.85;
+      for (let i = 0; i < currentVillages.length; i += 1) {
+        const v = currentVillages[i]!;
+        if ((v.routineTotalCount ?? v.routineCount) <= 0) continue;
+        const pos = computeVillageWindmillPos(v);
+        const groundY = meadow.getGroundHeight(pos.x, pos.z);
+        if (groundY < 0.05) continue;
+        const wmY = groundY + 1.55;
+        const t = (wmY - origin.y) / direction.y;
+        if (t <= 0 || t > 220) continue;
+        const wx = origin.x + direction.x * t;
+        const wz = origin.z + direction.z * t;
+        const dist = Math.hypot(wx - pos.x, wz - pos.z);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          bestVillage = v;
+        }
+      }
+      return bestVillage;
     },
     pickCampfireBenchAt(clientX, clientY) {
       const rect = config.canvas.getBoundingClientRect();

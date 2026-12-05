@@ -251,6 +251,7 @@ export type WorldActiveInteractTarget =
   | "mailbox"
   | "paradeBell"
   | "roundtable"
+  | "windmill"
   | "actor"
   | "campfire"
   | "pond"
