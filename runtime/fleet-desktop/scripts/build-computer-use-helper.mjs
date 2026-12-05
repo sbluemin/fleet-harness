@@ -40,11 +40,6 @@ await codesignWithFallback("Fleet Computer Use helper", await resolveDevCodesign
   execFileSync("/usr/bin/codesign", ["--force", "--sign", identity, "--timestamp=none", app], { stdio: "inherit", env: signingEnv() });
 }, (message) => process.stdout.write(`${message}\n`), { advice: false });
 
-const WINDOWS_HELPER_TARGETS = [
-  { runtimeIdentifier: "win-x64", directoryName: "fleet-computer-use" },
-  { runtimeIdentifier: "win-arm64", directoryName: "fleet-computer-use-arm64" },
-];
-
 /** Windows 헬퍼: x64·arm64 self-contained single-file .NET 실행 파일 + 각 폴더의 플랫폼 ABI marker. 사용자 설치에 .NET이 필요 없다. */
 function buildWindowsHelper() {
   const project = fileURLToPath(new URL("../native/computer-use-windows/Helper/FleetComputerUse.Helper.csproj", import.meta.url));
@@ -58,7 +53,10 @@ function buildWindowsHelper() {
     return skip("The .NET SDK (10.x) is required to build the Windows Computer Use helper, but `dotnet` was not found on PATH. Install it from https://dotnet.microsoft.com/download/dotnet/10.0");
   }
   if (!existsSync(project)) return skip(`Windows Computer Use helper project is missing: ${project}`);
-  for (const target of WINDOWS_HELPER_TARGETS) {
+  for (const target of [
+    { runtimeIdentifier: "win-x64", directoryName: "fleet-computer-use" },
+    { runtimeIdentifier: "win-arm64", directoryName: "fleet-computer-use-arm64" },
+  ]) {
     const output = fileURLToPath(new URL(`../dist/helpers/${target.directoryName}`, import.meta.url));
     rmSync(output, { recursive: true, force: true });
     mkdirSync(output, { recursive: true });
