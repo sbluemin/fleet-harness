@@ -1,5 +1,49 @@
+// @vitest-environment jsdom
+import { act } from "react";
 import { Scene, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
+
+const webglResizeCalls: Array<{ readonly width: number; readonly height: number; readonly dpr: number; readonly updateStyle: boolean | undefined }> = [];
+
+vi.mock("three", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("three")>();
+  class StubWebGLRenderer {
+    private readonly canvas: HTMLCanvasElement;
+    private pixelRatio = 1;
+    toneMapping = 0;
+    toneMappingExposure = 1;
+    outputColorSpace = "";
+    shadowMap = { enabled: false };
+    info = {
+      autoReset: true,
+      reset() {},
+      render: { calls: 0, triangles: 0 },
+      memory: { geometries: 0, textures: 0 },
+      programs: [] as unknown[],
+    };
+    constructor(params?: { canvas?: HTMLCanvasElement }) {
+      this.canvas = params?.canvas ?? document.createElement("canvas");
+    }
+    setClearColor() {}
+    setPixelRatio(dpr: number) {
+      this.pixelRatio = dpr;
+    }
+    getPixelRatio() {
+      return this.pixelRatio;
+    }
+    setSize(width: number, height: number, updateStyle?: boolean) {
+      this.canvas.width = Math.floor(width * this.pixelRatio);
+      this.canvas.height = Math.floor(height * this.pixelRatio);
+      webglResizeCalls.push({ width, height, dpr: this.pixelRatio, updateStyle });
+    }
+    render() {}
+    dispose() {}
+  }
+  return {
+    ...actual,
+    WebGLRenderer: StubWebGLRenderer,
+  };
+});
 
 import {
   AVATARS_API_PATH,
@@ -25,9 +69,11 @@ import {
   createCompanionCommodoreSource,
   createCompanionRoamSimulation,
   getCompanionT,
+  mountCompanionOverlay,
   pickCompanionHitTarget,
   resolveCompanionActorScale,
   resolveCompanionActorSizePx,
+  type Companion3dRuntimeHandle,
   type CompanionActorPoseState,
   type CompanionActorProjection,
   type CompanionActorSelection,
@@ -1247,5 +1293,237 @@ describe("desktop companion 3D actors", () => {
     expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
 
     runtime.dispose();
+  });
+
+  it("keeps hover, click, chat anchor, drag, contextmenu, and resize in OS DIP across non-default overlay zoom levels (120% and 83.3%)", async () => {
+    const workArea: CompanionWorkArea = { x: 0, y: 30, width: 2560, height: 1284, scaleFactor: 2 };
+    const passthroughLog: boolean[] = [];
+    const selections: CompanionActorSelection[] = [];
+    let runtimeHandle: Companion3dRuntimeHandle | null = null;
+    const rafQueue: FrameRequestCallback[] = [];
+    let rafNow = 0;
+
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const origInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+    const origDpr = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+    let activeZoom = 1.2; // +1 zoom level (120%)
+    const applyZoomViewport = (zoom: number): void => {
+      activeZoom = zoom;
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: Math.round(workArea.width / zoom) });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: Math.round(workArea.height / zoom) });
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: workArea.scaleFactor * zoom });
+    };
+
+    const flushFrame = (dtMs = 16): void => {
+      rafNow += dtMs;
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const cb of batch) cb(rafNow);
+    };
+
+    const dispatchPointer = (
+      target: EventTarget,
+      type: "pointermove" | "pointerdown" | "pointerup",
+      clientX: number,
+      clientY: number,
+      pointerId = 1,
+    ): MouseEvent => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY });
+      Object.defineProperty(event, "pointerId", { value: pointerId });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+      return event;
+    };
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    webglResizeCalls.length = 0;
+
+    try {
+      applyZoomViewport(1.2);
+      window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      }) as typeof window.requestAnimationFrame;
+      window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame;
+
+      const transport: CompanionHostTransport = {
+        async request() {
+          return new Response(JSON.stringify({ commodores: [], order: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        },
+      };
+
+      let mounted!: ReturnType<typeof mountCompanionOverlay>;
+      await act(async () => {
+        mounted = mountCompanionOverlay(
+          container,
+          {
+            homeConnectionId: null,
+            workArea,
+            visible: true,
+            theme: "dark",
+            locale: "ko",
+            selectedCommodoreId: null,
+          },
+          {
+            transport,
+            initialRoamDelayMs: 60_000,
+            onRuntimeReady(rt) {
+              runtimeHandle = rt;
+            },
+            callbacks: {
+              onPointerPassthroughChange(passthrough) {
+                passthroughLog.push(passthrough);
+              },
+              onSelectCommodore(selection) {
+                selections.push(selection);
+              },
+            },
+          },
+        );
+      });
+
+      const canvas = container.querySelector<HTMLCanvasElement>("canvas.companion-overlay-canvas");
+      expect(canvas).not.toBeNull();
+      expect(runtimeHandle).not.toBeNull();
+
+      // Canvas CSS box shrinks/expands inversely with Chromium page zoom while filling 100% of the overlay DIP window.
+      vi.spyOn(canvas!, "getBoundingClientRect").mockImplementation(() => {
+        const width = workArea.width / activeZoom;
+        const height = workArea.height / activeZoom;
+        return {
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          right: width,
+          bottom: height,
+          width,
+          height,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+      runtimeHandle!.syncActors([makeActorSpec({ commodoreId: "cmd-zoom", name: "줌 확인" })]);
+      flushFrame(16);
+      const initialActor = runtimeHandle!.getPerfStats().actors[0]!;
+      expect(canvas!.width).toBe(5120);
+      expect(canvas!.height).toBe(2568);
+
+      // 1) +1 zoom (120%): external DIP pointer enters hover (passthrough=false), then DOM pointermove
+      //    at the SAME physical point expressed in zoomed CSS (~hit/1.2) must NOT flip passthrough false -> true.
+      passthroughLog.length = 0;
+      act(() => {
+        mounted.syncExternalPointer({ x: initialActor.hitX, y: initialActor.hitY });
+      });
+      expect(runtimeHandle!.getPerfStats().hoveredCommodoreId).toBe("cmd-zoom");
+      expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(false);
+
+      const css120X = initialActor.hitX / 1.2;
+      const css120Y = initialActor.hitY / 1.2;
+      dispatchPointer(window, "pointermove", css120X, css120Y, 1);
+      expect(runtimeHandle!.getPerfStats().hoveredCommodoreId).toBe("cmd-zoom");
+      expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(false);
+      expect(passthroughLog).toEqual([false]);
+
+      // Left-click (pointerdown + pointerup) at 120% CSS coordinates selects the commodore with an OS DIP anchor.
+      dispatchPointer(canvas!, "pointerdown", css120X, css120Y, 1);
+      dispatchPointer(window, "pointerup", css120X, css120Y, 1);
+      expect(selections).toHaveLength(1);
+      expect(selections[0]?.commodoreId).toBe("cmd-zoom");
+      expect(Math.abs(selections[0]!.anchor.x - initialActor.hitX)).toBeLessThanOrEqual(2);
+      expect(Math.abs(selections[0]!.anchor.y - initialActor.hitY)).toBeLessThanOrEqual(2);
+
+      // Moving to empty space in 120% CSS restores click-through.
+      dispatchPointer(window, "pointermove", 24 / 1.2, 24 / 1.2, 1);
+      expect(runtimeHandle!.getPerfStats().hoveredCommodoreId).toBeNull();
+      expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(true);
+
+      // 2) Drag equivalence at 120% zoom: dragging by (+120, -60) OS DIP moves the actor by (+120, -60) DIP without opening chat.
+      runtimeHandle!.setSelectedCommodore(null);
+      const beforeDrag = runtimeHandle!.getPerfStats().actors[0]!;
+      const dragDeltaX = 120;
+      const dragDeltaY = -60;
+      dispatchPointer(canvas!, "pointerdown", beforeDrag.hitX / 1.2, beforeDrag.hitY / 1.2, 2);
+      dispatchPointer(window, "pointermove", (beforeDrag.hitX + dragDeltaX) / 1.2, (beforeDrag.hitY + dragDeltaY) / 1.2, 2);
+      flushFrame(16);
+      expect(runtimeHandle!.getPerfStats().draggingCommodoreId).toBe("cmd-zoom");
+      expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(false);
+      dispatchPointer(window, "pointerup", (beforeDrag.hitX + dragDeltaX) / 1.2, (beforeDrag.hitY + dragDeltaY) / 1.2, 2);
+      flushFrame(16);
+      const afterDrag = runtimeHandle!.getPerfStats().actors[0]!;
+      expect(selections).toHaveLength(1);
+      expect(Math.abs((afterDrag.x - beforeDrag.x) - dragDeltaX)).toBeLessThanOrEqual(4);
+      expect(Math.abs((afterDrag.y - beforeDrag.y) - dragDeltaY)).toBeLessThanOrEqual(4);
+
+      // Right-click (contextmenu) at 120% CSS hits the actor and starts step-aside instead of missing.
+      const contextEvent = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+        clientX: afterDrag.hitX / 1.2,
+        clientY: afterDrag.hitY / 1.2,
+      });
+      canvas!.dispatchEvent(contextEvent);
+      expect(contextEvent.defaultPrevented).toBe(true);
+      flushFrame(16);
+      expect(runtimeHandle!.getPerfStats().actors[0]!.moving).toBe(true);
+      runtimeHandle!.stopRoamNow();
+      flushFrame(16);
+
+      // 3) -1 zoom (83.3%) + window resize must NOT overwrite OS DIP workArea / canvas pixel buffer with CSS innerWidth/innerHeight.
+      const resizeCountBefore = webglResizeCalls.length;
+      applyZoomViewport(1 / 1.2);
+      window.dispatchEvent(new Event("resize"));
+      flushFrame(16);
+      expect(webglResizeCalls.length).toBe(resizeCountBefore);
+      expect(canvas!.width).toBe(5120);
+      expect(canvas!.height).toBe(2568);
+
+      const actorAtMinusOne = runtimeHandle!.getPerfStats().actors[0]!;
+      act(() => {
+        mounted.syncExternalPointer({ x: actorAtMinusOne.hitX, y: actorAtMinusOne.hitY });
+      });
+      expect(runtimeHandle!.getPerfStats().hoveredCommodoreId).toBe("cmd-zoom");
+      expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(false);
+
+      const css83X = actorAtMinusOne.hitX * 1.2;
+      const css83Y = actorAtMinusOne.hitY * 1.2;
+      dispatchPointer(window, "pointermove", css83X, css83Y, 3);
+      expect(runtimeHandle!.getPerfStats().hoveredCommodoreId).toBe("cmd-zoom");
+      expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(false);
+
+      dispatchPointer(canvas!, "pointerdown", css83X, css83Y, 3);
+      dispatchPointer(window, "pointerup", css83X, css83Y, 3);
+      expect(selections).toHaveLength(2);
+      expect(selections[1]?.commodoreId).toBe("cmd-zoom");
+      expect(Math.abs(selections[1]!.anchor.x - actorAtMinusOne.hitX)).toBeLessThanOrEqual(2);
+      expect(Math.abs(selections[1]!.anchor.y - actorAtMinusOne.hitY)).toBeLessThanOrEqual(2);
+
+      // Empty space at -1 zoom restores click-through.
+      dispatchPointer(window, "pointermove", 24 * 1.2, 24 * 1.2, 3);
+      expect(runtimeHandle!.getPerfStats().hoveredCommodoreId).toBeNull();
+      expect(runtimeHandle!.getPerfStats().pointerPassthrough).toBe(true);
+
+      await act(async () => {
+        mounted.unmount();
+      });
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      if (origInnerWidth) Object.defineProperty(window, "innerWidth", origInnerWidth);
+      if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
+      if (origDpr) Object.defineProperty(window, "devicePixelRatio", origDpr);
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      container.remove();
+    }
   });
 });
