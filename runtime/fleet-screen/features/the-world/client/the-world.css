@@ -4937,7 +4937,7 @@ html[data-window-drag="true"] .the-world-root :is(
   background: var(--world-sky-pin-bg, oklch(16% 0.026 254 / 78%));
   backdrop-filter: blur(12px) saturate(130%);
   -webkit-backdrop-filter: blur(12px) saturate(130%);
-  border: 1px solid var(--world-sky-pin-border, oklch(86% 0.030 230 / 28%));
+  border: 1px solid var(--world-sky-pin-border, oklch(86% 0.028 230 / 28%));
   border-top: 2px solid var(--world-sky-pin-accent, color-mix(in oklch, var(--mongle-amber) 56%, oklch(90% 0.02 220 / 40%)));
   color: var(--world-sky-pin-ink, oklch(97% 0.008 90));
   font-family: var(--font-ui);
@@ -4969,7 +4969,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-sky-pin:hover {
   background: var(--world-sky-pin-bg-hover, oklch(21% 0.028 254 / 88%));
-  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-sky-pin-border, oklch(86% 0.030 230 / 28%)));
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-sky-pin-border, oklch(86% 0.028 230 / 28%)));
   transform: translateY(-2px);
 }
 
@@ -16184,16 +16184,16 @@ html[data-window-drag="true"] .the-world-root :is(
   /* 낮 별빛 비행 하늘 핀('장소 표식') 전용 라이트-스톤 톤·고대비 티어·가시 스템 */
   --world-sky-pin-bg: oklch(97.5% 0.012 92 / 86%);
   --world-sky-pin-bg-hover: oklch(99% 0.008 92 / 94%);
-  --world-sky-pin-border: oklch(30% 0.030 238 / 28%);
-  --world-sky-pin-accent: oklch(44% 0.095 162 / 78%);
+  --world-sky-pin-border: oklch(30% 0.028 238 / 28%);
+  --world-sky-pin-accent: color-mix(in oklch, color-mix(in oklch, var(--positive) 52%, oklch(12% 0.028 162)) 78%, transparent);
   --world-sky-pin-ink: oklch(20% 0.026 248);
-  --world-sky-pin-icon-ink: oklch(36% 0.078 164);
+  --world-sky-pin-icon-ink: color-mix(in oklch, var(--positive) 42%, oklch(12% 0.026 164));
   --world-sky-pin-dot-idle: oklch(46% 0.024 242 / 72%);
   --world-sky-pin-tier-bg: oklch(26% 0.028 242 / 12%);
   --world-sky-pin-tier-border: oklch(28% 0.026 242 / 18%);
-  --world-sky-pin-tier-ink: oklch(22% 0.032 246);
-  --world-sky-pin-stem-bg: linear-gradient(to bottom, oklch(26% 0.030 246 / 76%), oklch(26% 0.030 246 / 0%));
-  --world-sky-pin-stem-head: oklch(28% 0.032 246 / 84%);
+  --world-sky-pin-tier-ink: oklch(22% 0.028 246);
+  --world-sky-pin-stem-bg: linear-gradient(to bottom, oklch(26% 0.028 246 / 76%), oklch(26% 0.028 246 / 0%));
+  --world-sky-pin-stem-head: oklch(28% 0.028 246 / 84%);
   --world-sky-pin-stem-shadow: 0 0 3px oklch(99% 0.006 96 / 80%);
   --world-sky-pin-shadow: 0 5px 14px oklch(22% 0.024 220 / 20%);
   --world-sky-pin-highlight: oklch(100% 0 0 / 82%);
@@ -16274,15 +16274,19 @@ html[data-window-drag="true"] .the-world-root :is(
   --world-sky-pin-bg: color-mix(in oklch, var(--mongle-amber) 15%, oklch(20% 0.026 32 / 84%));
   --world-sky-pin-bg-hover: color-mix(in oklch, var(--mongle-amber) 22%, oklch(24% 0.028 34 / 92%));
   --world-sky-pin-border: color-mix(in oklch, var(--mongle-amber) 36%, oklch(92% 0.024 68 / 28%));
-  --world-sky-pin-accent: color-mix(in oklch, var(--mongle-amber) 76%, oklch(94% 0.04 72));
+  --world-sky-pin-accent: color-mix(in oklch, var(--mongle-amber) 82%, oklch(96% 0.026 74));
   --world-sky-pin-ink: oklch(98% 0.012 82);
-  --world-sky-pin-icon-ink: oklch(88% 0.095 76);
-  --world-sky-pin-dot-idle: oklch(84% 0.03 72 / 74%);
+  --world-sky-pin-icon-ink: color-mix(in oklch, var(--mongle-amber) 82%, oklch(98% 0.028 80));
+  --world-sky-pin-dot-idle: oklch(84% 0.028 72 / 74%);
   --world-sky-pin-tier-bg: oklch(96% 0.022 76 / 16%);
   --world-sky-pin-tier-border: oklch(96% 0.022 76 / 22%);
   --world-sky-pin-tier-ink: oklch(97% 0.020 80);
-  --world-sky-pin-stem-bg: linear-gradient(to bottom, oklch(94% 0.055 74 / 82%), oklch(94% 0.055 74 / 0%));
-  --world-sky-pin-stem-head: oklch(94% 0.055 74 / 90%);
+  --world-sky-pin-stem-bg: linear-gradient(
+    to bottom,
+    color-mix(in oklch, color-mix(in oklch, var(--mongle-amber) 56%, oklch(98% 0.024 76)) 82%, transparent),
+    color-mix(in oklch, color-mix(in oklch, var(--mongle-amber) 56%, oklch(98% 0.024 76)) 0%, transparent)
+  );
+  --world-sky-pin-stem-head: color-mix(in oklch, color-mix(in oklch, var(--mongle-amber) 56%, oklch(98% 0.024 76)) 90%, transparent);
   --world-sky-pin-stem-shadow: 0 0 3px oklch(14% 0.024 28 / 58%);
   --world-sky-pin-shadow: 0 5px 16px oklch(12% 0.024 25 / 38%);
   --world-sky-pin-highlight: oklch(96% 0.022 72 / 24%);
@@ -20494,8 +20498,8 @@ html[data-window-drag="true"] .the-world-root :is(
   background: var(--world-read-chip);
   border: 1px solid var(--world-read-border);
   font-family: var(--font-code);
-  font-size: 10px;
-  font-weight: var(--weight-semibold);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink);
 }
 
@@ -20655,7 +20659,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border: 1px solid var(--world-read-border);
   background: var(--world-read-card);
   color: var(--world-hud-ink);
-  font-size: 13px;
+  font-size: var(--t-md);
   line-height: 1;
   flex-shrink: 0;
   cursor: pointer;
@@ -20676,7 +20680,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-district-switch-counter {
   font-family: var(--font-code);
   font-size: var(--t-2xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-muted);
   padding: 0 4px;
   white-space: nowrap;
@@ -20743,7 +20747,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 6px;
   font-size: var(--t-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
 }
 
@@ -20778,7 +20782,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-root .the-world-ops-proposal-kind {
   font-size: var(--t-2xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-ink-amber);
 }
 
@@ -20858,7 +20862,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-ops-section-title {
   margin: 0;
   font-size: var(--t-xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
 }
 
@@ -20905,7 +20909,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-root .the-world-ops-stat-chip strong {
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-hud-ink-strong);
   font-variant-numeric: tabular-nums;
 }
@@ -20948,7 +20952,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   justify-content: center;
   font-size: var(--t-2xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-chip);
   color: var(--world-hud-ink);
@@ -21095,7 +21099,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-district-objective-cta {
   flex: 0 0 auto;
   font-size: var(--t-2xs);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--world-ink-amber);
 }
 
@@ -21132,7 +21136,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   font-size: var(--t-2xs);
-  font-family: var(--font-mono);
+  font-family: var(--font-code);
   background: var(--world-read-chip);
   border: 1px solid var(--world-read-border-subtle);
   color: var(--world-hud-ink-muted);
@@ -21179,7 +21183,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklch, var(--mongle-cerulean) 52%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-read-card));
   color: var(--world-hud-ink-strong);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
 }
 
 .the-world-root .the-world-district-order-textarea {
@@ -21227,5 +21231,5 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
   background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card));
   color: var(--world-hud-ink-strong);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
 }
