@@ -8,8 +8,10 @@ import {
 } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import {
   mountCompanionOverlay,
+  type Companion3dRuntimeHandle,
   type CompanionHostTransport,
   type CompanionOverlayMountHandle,
+  type CompanionRoamConfig,
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
@@ -156,6 +158,10 @@ export interface CompanionOverlayDocumentHandle {
 
 export interface MountCompanionOverlayDocumentOptions {
   readonly transport?: CompanionHostTransport | undefined;
+  readonly initialRoamDelayMs?: number | undefined;
+  readonly roamConfig?: CompanionRoamConfig | undefined;
+  readonly lockWorkAreaToProps?: boolean | undefined;
+  readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
 export function mountCompanionOverlayDocument(
@@ -191,6 +197,10 @@ export function mountCompanionOverlayDocument(
     },
     {
       transport,
+      initialRoamDelayMs: options.initialRoamDelayMs,
+      roamConfig: options.roamConfig,
+      lockWorkAreaToProps: options.lockWorkAreaToProps,
+      onRuntimeReady: options.onRuntimeReady,
       callbacks: {
         onPointerPassthroughChange(passthrough) {
           void bridge.companion.setPointerPassthrough({ passthrough }).catch(() => {});
