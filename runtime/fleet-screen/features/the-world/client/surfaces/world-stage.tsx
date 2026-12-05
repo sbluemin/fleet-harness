@@ -102,7 +102,9 @@ import {
   selectDistrict,
   setAdmiralStyle,
   setCinemaMode,
+  setCinemaPickerOpen,
   setCinemaSpotlight,
+  toggleCinemaActiveOnly,
   setCommodoreGift,
   setDistrictNote,
   setEmoteWheelOpen,
@@ -1326,6 +1328,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtime.setCommodoreGifts(initial.commodoreGifts);
     runtime.setCinemaMode(initial.cinemaMode);
     runtime.setCinemaPaused(initial.cinemaPaused);
+    runtime.setCinemaActiveOnly(initial.cinemaActiveOnly);
     runtime.setGraphicsQuality(initial.graphicsQuality);
     runtime.setCompanionActors(initial.companionActorIds);
     runtime.setAuroraEnabled(initial.auroraEnabled);
@@ -1584,6 +1587,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     runtimeRef.current?.setCinemaPaused(store.cinemaPaused);
   }, [store.cinemaPaused]);
+
+  useEffect(() => {
+    runtimeRef.current?.setCinemaActiveOnly(store.cinemaActiveOnly);
+  }, [store.cinemaActiveOnly]);
 
   useEffect(() => {
     runtimeRef.current?.setCampfireSit(store.sittingAtCampfire);
@@ -2535,6 +2542,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleToggleCinemaPaused = useCallback(() => {
     playDistrictHover();
     toggleCinemaPaused();
+  }, []);
+
+  const handleToggleCinemaActiveOnly = useCallback(() => {
+    playDistrictHover();
+    toggleCinemaActiveOnly();
+  }, []);
+
+  const handleSelectCinemaSpotlight = useCallback((key: string) => {
+    playDistrictSelect();
+    runtimeRef.current?.selectCinemaSpotlight(key);
+    setCinemaPickerOpen(false);
   }, []);
 
   const handleChatCinemaSpotlight = useCallback((actorId: string) => {
@@ -5284,7 +5302,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ) : null}
           <WorldFocusTimer
             visible={store.sittingAtCampfire || store.cinemaMode || store.focusTimerOpen}
-            suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial"}
+            suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial" || store.cinemaPickerOpen}
             cinemaMode={store.cinemaMode && !store.sittingAtCampfire}
             sittingAtCampfire={store.sittingAtCampfire}
             belowOnboardingHint={onboardingHintVisible}
@@ -5470,6 +5488,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onToggleCinemaMode={handleToggleCinemaMode}
             onStepCinemaSpotlight={handleStepCinemaSpotlight}
             onToggleCinemaPaused={handleToggleCinemaPaused}
+            onToggleCinemaActiveOnly={handleToggleCinemaActiveOnly}
+            onSelectCinemaSpotlight={handleSelectCinemaSpotlight}
             onChatCinemaSpotlight={handleChatCinemaSpotlight}
             onToggleBgm={handleToggleBgm}
             onOpenAdmiralCustomizer={handleOpenAdmiralCustomizer}

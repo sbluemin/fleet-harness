@@ -106,6 +106,7 @@ import {
   createPlayerAndCameraController,
   type CameraFocusFraming,
   type CameraOccluder,
+  type CinemaAvatarOccluder,
   type CinemaCameraTarget,
   type LandingTargetOptions,
 } from "./player-controller.js";
@@ -244,12 +245,25 @@ export interface WorldFrameOverlayPositions {
   readonly ringGuide: WorldFrameRingGuide;
 }
 
+export type WorldCinemaStopStatus = "attention" | "working" | "idle" | "landmark";
+
+export interface WorldCinemaStopSummary {
+  readonly key: string;
+  readonly label: string;
+  readonly actorId: string | null;
+  readonly commodoreId: string | null;
+  readonly status: WorldCinemaStopStatus;
+}
+
 export interface WorldCinemaSpotlightInfo {
   readonly label: string;
   readonly actorId: string | null;
   readonly commodoreId: string | null;
   readonly index: number;
   readonly total: number;
+  readonly activeOnly: boolean;
+  readonly activeCount: number;
+  readonly stops: readonly WorldCinemaStopSummary[];
 }
 
 export interface WorldRuntimeConfig {
@@ -306,6 +320,8 @@ export interface WorldRuntimeHandle {
   setCinemaMode(enabled: boolean): void;
   setCinemaPaused(paused: boolean): void;
   stepCinemaSpotlight(delta: number): void;
+  setCinemaActiveOnly(activeOnly: boolean): void;
+  selectCinemaSpotlight(indexOrKey: number | string): void;
   setGraphicsQuality(quality: WorldGraphicsQuality): void;
   setWeather(mode: WorldWeatherMode): void;
   triggerRainbow(durationSec?: number): void;
@@ -1510,10 +1526,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const customizerTargetScratch = { id: "", x: 0, z: 0, yaw: 0 };
   let cinemaMode = false;
   let cinemaPaused = false;
+  let cinemaActiveOnly = false;
   let cinemaTimer = 0;
   let cinemaStopIndex = 0;
   let cinemaCutNonce = 0;
   let lastCinemaSig = "";
+  let cinemaStopsDirty = true;
+  let cinemaStopsRefreshTimer = 0;
+  let cinemaOccRefreshTimer = 0;
+  let lastCinemaYawCutNonce = -1;
+  let cachedCinemaStops: readonly ResolvedCinemaStop[] = [];
+  let cachedCinemaActiveCount = 0;
+  let cachedCinemaStopSummaries: readonly WorldCinemaStopSummary[] = [];
+  const cinemaAvatarOccPool: CinemaAvatarOccluder[] = [];
   let currentAdmiralTrail: WorldAdmiralTrail = "stardust";
   let currentCommodoreGifts: Record<string, WorldAdmiralHat> = {};
   let snapshotPrimed = false;
@@ -1528,7 +1553,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     dist: number;
     pitch: number;
     preferredYaw?: number;
+    frontYaw?: number;
     cutNonce?: number;
+    isLandmark?: boolean;
+    avatarOccluders?: readonly CinemaAvatarOccluder[];
+    avatarOccluderCount?: number;
   } = {
     x: 0,
     y: 1.0,
@@ -1536,7 +1565,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     dist: 11.8,
     pitch: 0.47,
     preferredYaw: 0.36,
+    frontYaw: undefined,
     cutNonce: 0,
+    isLandmark: false,
+    avatarOccluders: cinemaAvatarOccPool,
+    avatarOccluderCount: 0,
   };
   let playerEmoteTimer = 0;
   let playerEmotePhase = 0;
@@ -1595,74 +1628,243 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     rig.setHat(spec.hat);
   };
 
-  const resolveCinemaSpotlight = (index: number): {
-    readonly target: CinemaCameraTarget;
-    readonly info: WorldCinemaSpotlightInfo;
+  const CINEMA_OPEN_FRONT_OFFSETS = [0, 0.26, -0.26, 0.52, -0.52, 0.78, -0.78, 1.02, -1.02] as const;
+  const CINEMA_OPEN_SIDE_OFFSETS = [1.35, -1.35, 1.75, -1.75, 2.25, -2.25, Math.PI] as const;
+
+  const computeCinemaOpenYaw = (
+    targetX: number,
+    targetZ: number,
+    targetActorId: string | null,
+    actorYaw: number,
+    fallbackYaw: number,
+    _outsideVillage: boolean,
+  ): number => {
+    const p = playerCtrl.player;
+    const pDx = p.x - targetX;
+    const pDz = p.z - targetZ;
+    const frontRef = Number.isFinite(actorYaw) ? actorYaw : fallbackYaw;
+
+    const evalYawBlockPenalty = (candYaw: number): number => {
+      const sinY = Math.sin(candYaw);
+      const cosY = Math.cos(candYaw);
+      let penalty = 0;
+
+      // 제독 실제 시야 차폐 평가(반경 1.35m 이내 직접 가로막음만 감점)
+      const pAlong = pDx * sinY + pDz * cosY;
+      if (pAlong > 0.15 && pAlong < 11.5) {
+        const pPerp = Math.abs(pDx * cosY - pDz * sinY);
+        if (pPerp < 1.35) {
+          const factor = 1 - pPerp / 1.35;
+          penalty += 4.2 * factor * factor;
+        }
+      }
+
+      // 주변 사령관·지휘관 실제 시야 차폐 평가
+      for (const other of director.motions.values()) {
+        if (other.spec.id === targetActorId) continue;
+        const dx = other.x - targetX;
+        const dz = other.z - targetZ;
+        const along = dx * sinY + dz * cosY;
+        if (along <= 0.15 || along >= 11.5) continue;
+        const perp = Math.abs(dx * cosY - dz * sinY);
+        if (perp < 1.35) {
+          const factor = 1 - perp / 1.35;
+          penalty += 4.0 * factor * factor;
+        }
+      }
+      return penalty;
+    };
+
+    // 1단계: 대상 정면 ±60°(±1.02 rad) 안에서 가리지 않는 각도를 최우선 선택
+    let bestFrontYaw = frontRef;
+    let bestFrontPenalty = Number.POSITIVE_INFINITY;
+    let bestFrontScore = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < CINEMA_OPEN_FRONT_OFFSETS.length; i += 1) {
+      const offset = CINEMA_OPEN_FRONT_OFFSETS[i]!;
+      const candYaw = frontRef + offset;
+      const penalty = evalYawBlockPenalty(candYaw);
+      const score = penalty + Math.abs(offset) * 0.08;
+      if (penalty < bestFrontPenalty || (penalty === bestFrontPenalty && score < bestFrontScore)) {
+        bestFrontPenalty = penalty;
+        bestFrontScore = score;
+        bestFrontYaw = candYaw;
+      }
+    }
+    if (bestFrontPenalty < 0.35) {
+      return bestFrontYaw;
+    }
+
+    // 2단계: 정면 ±60°가 모두 가려졌을 때만 측면·후면 각도로 폴백
+    let bestYaw = bestFrontYaw;
+    let bestScore = bestFrontScore;
+    for (let i = 0; i < CINEMA_OPEN_SIDE_OFFSETS.length; i += 1) {
+      const offset = CINEMA_OPEN_SIDE_OFFSETS[i]!;
+      const candYaw = frontRef + offset;
+      const penalty = evalYawBlockPenalty(candYaw);
+      const score = penalty + Math.abs(offset) * 0.08;
+      if (score < bestScore) {
+        bestScore = score;
+        bestYaw = candYaw;
+      }
+    }
+    return bestYaw;
+  };
+
+  const populateCinemaAvatarOccluders = (
+    targetX: number,
+    targetZ: number,
+    targetDist: number,
+    excludeActorId: string | null,
+  ): number => {
+    const maxR = targetDist + 2.5;
+    const maxR2 = maxR * maxR;
+    let count = 0;
+
+    const pushOcc = (x: number, y: number, z: number, radius: number, height: number): void => {
+      let slot = cinemaAvatarOccPool[count];
+      if (!slot) {
+        slot = { x, y, z, radius, height };
+        cinemaAvatarOccPool.push(slot);
+      } else {
+        slot.x = x;
+        slot.y = y;
+        slot.z = z;
+        slot.radius = radius;
+        slot.height = height;
+      }
+      count += 1;
+    };
+
+    const p = playerCtrl.player;
+    const pDx = p.x - targetX;
+    const pDz = p.z - targetZ;
+    if (pDx * pDx + pDz * pDz <= maxR2) {
+      pushOcc(p.x, p.y, p.z, 0.72, 1.72);
+    }
+
+    for (const m of director.motions.values()) {
+      if (m.spec.id === excludeActorId) continue;
+      const dx = m.x - targetX;
+      const dz = m.z - targetZ;
+      if (dx * dx + dz * dz > maxR2) continue;
+      const gy = meadow.getGroundHeight(m.x, m.z);
+      pushOcc(m.x, gy + m.flightAlt, m.z, 0.72, m.spec.role === "commodore" ? 1.68 : 1.50);
+    }
+    return count;
+  };
+
+  const CINEMA_TIER_LABEL_KO: Record<string, string> = {
+    meadow: "초원",
+    camp: "캠프",
+    hamlet: "마을",
+    town: "타운",
+    city: "도시",
+    metropolis: "성채",
+  };
+
+  interface ResolvedCinemaStop {
+    readonly key: string;
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+    readonly dist: number;
+    readonly pitch: number;
+    readonly preferredYaw: number;
+    readonly outsideVillage: boolean;
+    readonly actorYaw: number;
+    readonly label: string;
+    readonly actorId: string | null;
+    readonly commodoreId: string | null;
+    readonly status: WorldCinemaStopStatus;
+  }
+
+  const buildCinemaStops = (): {
+    readonly stops: readonly ResolvedCinemaStop[];
+    readonly activeCount: number;
   } => {
     // 순회 후보: (1) 확인 필요·작업 중 사령관 → (2) 중앙 길드 광장 & 모닥불 → (3) 시냇물 목교 → (4) 모든 사령관 마을(발전도/활성 우선)
-    const stops: {
-      x: number;
-      y: number;
-      z: number;
-      dist: number;
-      pitch: number;
-      preferredYaw: number;
-      label: string;
-      actorId: string | null;
-      commodoreId: string | null;
-    }[] = [];
+    const activeStops: ResolvedCinemaStop[] = [];
     const spotlightedCommodores = new Set<string>();
     for (const m of director.motions.values()) {
       if (m.spec.role !== "commodore") continue;
       const village = currentVillages.find((v) => v.commodoreId === m.spec.commodoreId);
-      const working = m.spec.needsAttention
+      const needsAttn = Boolean(m.spec.needsAttention || (village && (village.needsAttention || village.openAsksCount > 0)));
+      const working = needsAttn
         || m.spec.state === "running"
         || m.spec.activity !== null
         || (village?.workStep ?? null) !== null;
       if (working) {
         const gy = meadow.getGroundHeight(m.x, m.z);
         if (m.spec.commodoreId) spotlightedCommodores.add(m.spec.commodoreId);
-        stops.push({
+        const outsideVillage = !village
+          || Math.hypot(m.x - village.x, m.z - village.z) > Math.max(village.radius * 0.92, 5.5);
+        const fallbackYaw = village ? village.gateAngle : 0.42;
+        activeStops.push({
+          key: m.spec.id,
           x: m.x,
           y: gy + 1.05,
           z: m.z,
           dist: 10.2,
           pitch: 0.44,
-          preferredYaw: village ? village.gateAngle : 0.42,
+          preferredYaw: fallbackYaw,
+          outsideVillage,
+          actorYaw: m.yaw,
           label: m.spec.name,
           actorId: m.spec.id,
           commodoreId: m.spec.commodoreId ?? null,
+          status: needsAttn ? "attention" : "working",
         });
       }
     }
+    // 확인 필요 사령관을 작업 중 사령관보다 앞에 배치
+    activeStops.sort((a, b) => {
+      const aAttn = a.status === "attention" ? 1 : 0;
+      const bAttn = b.status === "attention" ? 1 : 0;
+      return bAttn - aAttn;
+    });
+
+    const activeCount = activeStops.length;
+    if (cinemaActiveOnly && activeCount > 0) {
+      return { stops: activeStops, activeCount };
+    }
+
+    const stops: ResolvedCinemaStop[] = [...activeStops];
     const en = isEnglishDoc();
     // 중앙 모닥불 · 길드 광장 (남동쪽 개방 시야 크레인 앵글 — 원탁 파빌리온/길드 회관 차폐 회피)
     const plazaX = 1.4;
     const plazaZ = -0.6;
     const cfGy = meadow.getGroundHeight(plazaX, plazaZ);
     stops.push({
+      key: "landmark:plaza",
       x: plazaX,
       y: cfGy + 1.05,
       z: plazaZ,
       dist: 11.8,
       pitch: 0.47,
       preferredYaw: 0.36,
+      outsideVillage: false,
+      actorYaw: 0.36,
       label: en ? "Central Guild Plaza" : "중앙 길드 광장",
       actorId: null,
       commodoreId: null,
+      status: "landmark",
     });
     // 동쪽 시냇물 아치 목교
     const brGy = meadow.getGroundHeight(STREAM_BRIDGE_SPOTLIGHT.x, STREAM_BRIDGE_SPOTLIGHT.z);
     stops.push({
+      key: "landmark:bridge",
       x: STREAM_BRIDGE_SPOTLIGHT.x,
       y: brGy + 1.05,
       z: STREAM_BRIDGE_SPOTLIGHT.z,
       dist: 11.2,
       pitch: 0.44,
       preferredYaw: -0.52,
+      outsideVillage: false,
+      actorYaw: -0.52,
       label: en ? "Stream Bridge" : "시냇물 목교",
       actorId: null,
       commodoreId: null,
+      status: "landmark",
     });
     // 사령관 마을 전체(긴급·활성·발전도 순)
     const sortedVillages = [...currentVillages]
@@ -1686,42 +1888,128 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           break;
         }
       }
+      const resolvedActorId = actorId ?? `commodore:${v.commodoreId}`;
+      const isAttn = v.needsAttention || v.openAsksCount > 0;
+      const tierLabel = en ? v.overallTierCode : (CINEMA_TIER_LABEL_KO[v.overallTierCode] ?? v.overallTierCode);
       stops.push({
+        key: resolvedActorId,
         x: v.x,
         y: vGy + 1.35,
         z: v.z,
         dist: Math.max(12.8, Math.min(16.0, v.radius * 1.42)),
         pitch: 0.48,
         preferredYaw: v.gateAngle,
-        label: `${v.label} · ${v.overallTierCode}`,
-        actorId: actorId ?? `commodore:${v.commodoreId}`,
+        outsideVillage: false,
+        actorYaw: v.gateAngle,
+        label: `${v.label} · ${tierLabel}`,
+        actorId: resolvedActorId,
         commodoreId: v.commodoreId,
+        status: isAttn ? "attention" : "idle",
       });
     }
+    return { stops, activeCount };
+  };
+
+  const resolveCinemaSpotlight = (
+    index: number,
+    forceRebuild = true,
+    refreshOccluders = true,
+  ): {
+    readonly target: CinemaCameraTarget;
+    readonly info: WorldCinemaSpotlightInfo | null;
+    readonly chosenKey: string;
+  } => {
+    const needRebuild = forceRebuild || cinemaStopsDirty || cachedCinemaStops.length === 0;
+    if (needRebuild) {
+      const built = buildCinemaStops();
+      cachedCinemaStops = built.stops;
+      cachedCinemaActiveCount = built.activeCount;
+      cachedCinemaStopSummaries = built.stops.map((s) => ({
+        key: s.key,
+        label: s.label,
+        actorId: s.actorId,
+        commodoreId: s.commodoreId,
+        status: s.status,
+      }));
+      cinemaStopsDirty = false;
+      cinemaStopsRefreshTimer = 0;
+    }
+    const stops = cachedCinemaStops;
     const total = stops.length;
     const normalizedIdx = ((index % total) + total) % total;
     const chosen = stops[normalizedIdx]!;
-    cinemaTargetScratch.x = chosen.x;
-    cinemaTargetScratch.y = chosen.y;
-    cinemaTargetScratch.z = chosen.z;
+
+    // 0-GC 추적: 일반 프레임에서는 선택된 1명의 최신 좌표·정면 방향만 갱신한다.
+    let tx = chosen.x;
+    let ty = chosen.y;
+    let tz = chosen.z;
+    let liveYaw = chosen.actorYaw;
+    let hasActorFront = false;
+    if (chosen.actorId && chosen.status !== "landmark") {
+      const tracked = director.motions.get(chosen.actorId);
+      if (tracked) {
+        liveYaw = tracked.yaw;
+        hasActorFront = true;
+        if (chosen.status === "attention" || chosen.status === "working") {
+          tx = tracked.x;
+          tz = tracked.z;
+          ty = meadow.getGroundHeight(tx, tz) + 1.05;
+        }
+      }
+    }
+
+    const cutChanged = cinemaCutNonce !== lastCinemaYawCutNonce;
+    if (cutChanged) {
+      lastCinemaYawCutNonce = cinemaCutNonce;
+      cinemaTargetScratch.preferredYaw =
+        chosen.status === "attention" || chosen.status === "working"
+          ? computeCinemaOpenYaw(tx, tz, chosen.actorId, liveYaw, chosen.preferredYaw, chosen.outsideVillage)
+          : chosen.preferredYaw;
+    }
+
+    if (cutChanged || refreshOccluders) {
+      cinemaTargetScratch.avatarOccluderCount = populateCinemaAvatarOccluders(tx, tz, chosen.dist, chosen.actorId);
+      cinemaOccRefreshTimer = 0;
+    }
+
+    cinemaTargetScratch.x = tx;
+    cinemaTargetScratch.y = ty;
+    cinemaTargetScratch.z = tz;
     cinemaTargetScratch.dist = chosen.dist;
     cinemaTargetScratch.pitch = chosen.pitch;
-    cinemaTargetScratch.preferredYaw = chosen.preferredYaw;
+    cinemaTargetScratch.frontYaw =
+      hasActorFront && (chosen.status === "attention" || chosen.status === "working")
+        ? liveYaw
+        : undefined;
     cinemaTargetScratch.cutNonce = cinemaCutNonce;
+    cinemaTargetScratch.isLandmark = chosen.status === "landmark";
+    cinemaTargetScratch.avatarOccluders = cinemaAvatarOccPool;
+
     return {
       target: cinemaTargetScratch,
-      info: {
-        label: chosen.label,
-        actorId: chosen.actorId,
-        commodoreId: chosen.commodoreId,
-        index: normalizedIdx,
-        total,
-      },
+      chosenKey: chosen.key,
+      info: needRebuild || cutChanged
+        ? {
+            label: chosen.label,
+            actorId: chosen.actorId,
+            commodoreId: chosen.commodoreId,
+            index: normalizedIdx,
+            total,
+            activeOnly: cinemaActiveOnly,
+            activeCount: cachedCinemaActiveCount,
+            stops: cachedCinemaStopSummaries,
+          }
+        : null,
     };
   };
 
   const emitCinemaSpotlightIfChanged = (info: WorldCinemaSpotlightInfo): void => {
-    const sig = `${info.index}/${info.total}|${info.label}|${info.actorId ?? ""}`;
+    let stopsSig = "";
+    for (let i = 0; i < info.stops.length; i += 1) {
+      const s = info.stops[i]!;
+      stopsSig += `${s.key}:${s.status}:${s.label};`;
+    }
+    const sig = `${info.index}/${info.total}|${info.activeOnly ? 1 : 0}|${info.activeCount}|${info.label}|${info.actorId ?? ""}|${stopsSig}`;
     if (sig === lastCinemaSig) return;
     lastCinemaSig = sig;
     config.onCinemaSpotlight?.(info);
@@ -1902,17 +2190,25 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const cinemaActiveNow = cinemaMode && !interacting && !customizerOpen && currentLifecycle === "open";
     let activeCinemaTarget: CinemaCameraTarget | null = null;
     if (cinemaActiveNow) {
+      let cutTriggered = false;
       if (!cinemaPaused) {
         cinemaTimer += dt;
         if (cinemaTimer >= CINEMA_CYCLE_SEC) {
           cinemaTimer -= CINEMA_CYCLE_SEC;
           cinemaStopIndex += 1;
           cinemaCutNonce += 1;
+          cutTriggered = true;
         }
       }
-      const spot = resolveCinemaSpotlight(cinemaStopIndex);
+      cinemaStopsRefreshTimer += dt;
+      cinemaOccRefreshTimer += dt;
+      const shouldRebuildStops = cutTriggered || cinemaStopsDirty || cinemaStopsRefreshTimer >= 0.75;
+      const shouldRefreshOcc = cutTriggered || cinemaOccRefreshTimer >= 0.38;
+      const spot = resolveCinemaSpotlight(cinemaStopIndex, shouldRebuildStops, shouldRefreshOcc);
       activeCinemaTarget = spot.target;
-      emitCinemaSpotlightIfChanged(spot.info);
+      if (spot.info) {
+        emitCinemaSpotlightIfChanged(spot.info);
+      }
     }
 
     const focusFraming: CameraFocusFraming =
@@ -3705,6 +4001,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   return {
     applySnapshot(snapshot) {
       currentVillages = snapshot.villages;
+      cinemaStopsDirty = true;
       currentActors = snapshot.actors;
       const zonesRebuilt = meadow.syncZones(snapshot.zones, snapshot.villages);
       if (zonesRebuilt) markShadowDirty(4);
@@ -3897,13 +4194,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         playerCtrl.setOverviewMode(false);
         playerCtrl.clearDistrictFocus();
         cinemaPaused = false;
+        cinemaActiveOnly = false;
         cinemaStopIndex = 0;
         cinemaCutNonce += 1;
+        cinemaStopsDirty = true;
         lastCinemaSig = "";
-        const spot = resolveCinemaSpotlight(0);
-        emitCinemaSpotlightIfChanged(spot.info);
+        const spot = resolveCinemaSpotlight(0, true, true);
+        if (spot.info) emitCinemaSpotlightIfChanged(spot.info);
       } else {
         cinemaPaused = false;
+        cinemaActiveOnly = false;
+        cinemaStopsDirty = true;
+        lastCinemaYawCutNonce = -1;
         lastCinemaSig = "";
         config.onCinemaSpotlight?.(null);
       }
@@ -3919,8 +4221,45 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       cinemaTimer = 0;
       cinemaStopIndex += delta;
       cinemaCutNonce += 1;
-      const spot = resolveCinemaSpotlight(cinemaStopIndex);
-      emitCinemaSpotlightIfChanged(spot.info);
+      cinemaStopsDirty = true;
+      const spot = resolveCinemaSpotlight(cinemaStopIndex, true, true);
+      if (spot.info) emitCinemaSpotlightIfChanged(spot.info);
+    },
+    setCinemaActiveOnly(activeOnly) {
+      if (cinemaActiveOnly === activeOnly) return;
+      const prevKey = cinemaMode ? resolveCinemaSpotlight(cinemaStopIndex, false, false).chosenKey : null;
+      cinemaActiveOnly = activeOnly;
+      cinemaStopsDirty = true;
+      if (!cinemaMode) return;
+      const { stops } = buildCinemaStops();
+      const preservedIdx = prevKey !== null ? stops.findIndex((s) => s.key === prevKey) : -1;
+      if (preservedIdx >= 0) {
+        cinemaStopIndex = preservedIdx;
+      } else {
+        cinemaStopIndex = 0;
+        cinemaTimer = 0;
+        cinemaCutNonce += 1;
+      }
+      const spot = resolveCinemaSpotlight(cinemaStopIndex, true, true);
+      if (spot.info) emitCinemaSpotlightIfChanged(spot.info);
+    },
+    selectCinemaSpotlight(indexOrKey) {
+      if (!cinemaMode) return;
+      const { stops } = buildCinemaStops();
+      if (stops.length === 0) return;
+      let nextIdx = -1;
+      if (typeof indexOrKey === "number") {
+        nextIdx = ((indexOrKey % stops.length) + stops.length) % stops.length;
+      } else {
+        nextIdx = stops.findIndex((s) => s.key === indexOrKey);
+      }
+      if (nextIdx < 0) return;
+      cinemaStopIndex = nextIdx;
+      cinemaTimer = 0;
+      cinemaCutNonce += 1;
+      cinemaStopsDirty = true;
+      const spot = resolveCinemaSpotlight(cinemaStopIndex, true, true);
+      if (spot.info) emitCinemaSpotlightIfChanged(spot.info);
     },
     setWeather(mode) {
       currentWeather = mode;

@@ -376,9 +376,10 @@ export function useWorldShortcuts({
         }
       }
 
-      // 시네마 관전 중: ← / → 스포트라이트 전환, Space 자동 순회 일시정지/재개
+      // 시네마 관전 중: ← / → 스포트라이트 전환, Space 자동 순회 일시정지/재개 (빠른 선택 팝오버가 열려 있으면 충돌 방지)
       if (
         snap.cinemaMode
+        && !snap.cinemaPickerOpen
         && !anyModalOpen
         && !snap.chatActive
         && !snap.photoMode
@@ -728,7 +729,9 @@ export function useWorldShortcuts({
           return;
         }
         if (snap.cinemaMode) {
-          playOverviewToggle(false);
+          if (!snap.cinemaPickerOpen) {
+            playOverviewToggle(false);
+          }
           dismissTopOverlayLayer();
           blurStrandedHudControl(rootRef.current);
           return;

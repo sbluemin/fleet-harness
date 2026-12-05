@@ -50,6 +50,7 @@ import {
   requestWorldTeleport,
   resetWorldProgressData,
   selectDistrict,
+  setCinemaPickerOpen,
   setDebugPopoverOpen,
   setQuickJumpOpen,
   setToolsMenuOpen,
@@ -59,7 +60,9 @@ import {
   setWorldTimeMode,
   toggleAuroraEnabled,
   toggleBgm,
+  toggleCinemaActiveOnly,
   toggleCinemaMode,
+  toggleCinemaPickerOpen,
   toggleEmoteWheel,
   toggleFocusTimer,
   toggleGazette,
@@ -347,6 +350,8 @@ export interface WorldHudProps {
   readonly onToggleCinemaMode?: (() => void) | undefined;
   readonly onStepCinemaSpotlight?: ((delta: -1 | 1) => void) | undefined;
   readonly onToggleCinemaPaused?: (() => void) | undefined;
+  readonly onToggleCinemaActiveOnly?: (() => void) | undefined;
+  readonly onSelectCinemaSpotlight?: ((key: string) => void) | undefined;
   readonly onChatCinemaSpotlight?: ((actorId: string) => void) | undefined;
   readonly onToggleBgm?: (() => void) | undefined;
   readonly unreadMailCount?: number | undefined;
@@ -411,6 +416,8 @@ export const WorldHud = memo(function WorldHud({
   onToggleCinemaMode,
   onStepCinemaSpotlight,
   onToggleCinemaPaused,
+  onToggleCinemaActiveOnly,
+  onSelectCinemaSpotlight,
   onChatCinemaSpotlight,
   onToggleBgm,
   unreadMailCount = 0,
@@ -445,6 +452,19 @@ export const WorldHud = memo(function WorldHud({
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(readOnboardingHintDismissed);
   const zoneAnchorRef = useRef<HTMLDivElement | null>(null);
   const hudTopRef = useRef<HTMLDivElement | null>(null);
+  const cinemaPillRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!store.cinemaPickerOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (cinemaPillRef.current && event.target instanceof Node && cinemaPillRef.current.contains(event.target)) {
+        return;
+      }
+      setCinemaPickerOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [store.cinemaPickerOpen]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const fastTravelListRef = useRef<HTMLDivElement | null>(null);
   const workingCycleIdxRef = useRef(0);
@@ -2881,16 +2901,78 @@ export const WorldHud = memo(function WorldHud({
       {store.cinemaMode ? (() => {
         const spotlightLabel = store.cinemaSpotlight || t("theWorld.cinema.defaultSpotlight");
         const canStep = store.cinemaSpotlightTotal > 1 && Boolean(onStepCinemaSpotlight);
+        const canPick = store.cinemaStops.length > 0 && Boolean(onSelectCinemaSpotlight);
+        const activeFilterDisabled = store.cinemaActiveCount === 0 && !store.cinemaActiveOnly;
+        const activeFilterAria = activeFilterDisabled
+          ? t("theWorld.cinema.activeOnlyEmptyAria")
+          : t("theWorld.cinema.activeOnlyAria");
         const pauseAria = store.cinemaPaused
           ? t("theWorld.cinema.resumeAria")
           : t("theWorld.cinema.pauseAria");
+        const statusLabelFor = (status: "attention" | "working" | "idle" | "landmark"): string => {
+          switch (status) {
+            case "attention":
+              return t("theWorld.cinema.statusAttention");
+            case "working":
+              return t("theWorld.cinema.statusWorking");
+            case "landmark":
+              return t("theWorld.cinema.statusLandmark");
+            default:
+              return t("theWorld.cinema.statusIdle");
+          }
+        };
         return (
           <div
+            ref={cinemaPillRef}
             className="the-world-cinema-pill"
             role="region"
             aria-label={t("theWorld.cinema.badge")}
             onPointerDown={(e) => e.stopPropagation()}
           >
+            {store.cinemaPickerOpen && canPick ? (
+              <div
+                className="the-world-cinema-picker"
+                role="listbox"
+                aria-label={t("theWorld.cinema.pickerAria")}
+                onPointerDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+              >
+                <div className="the-world-cinema-picker-head">
+                  <span className="the-world-cinema-picker-title">{t("theWorld.cinema.pickerTitle")}</span>
+                  <span className="the-world-cinema-picker-meta">
+                    {store.cinemaSpotlightIndex + 1}/{store.cinemaStops.length}
+                  </span>
+                </div>
+                <div className="the-world-cinema-picker-list">
+                  {store.cinemaStops.map((stop, idx) => {
+                    const isCurrent = idx === store.cinemaSpotlightIndex;
+                    return (
+                      <button
+                        key={stop.key}
+                        type="button"
+                        role="option"
+                        aria-selected={isCurrent}
+                        className={`the-world-cinema-picker-item${isCurrent ? " is-current" : ""}`}
+                        onClick={(e) => {
+                          blurIfPointerClick(e);
+                          onSelectCinemaSpotlight?.(stop.key);
+                        }}
+                      >
+                        <span
+                          className={`the-world-cinema-picker-dot is-${stop.status}`}
+                          aria-hidden="true"
+                        />
+                        <span className="the-world-cinema-picker-name">{stop.label}</span>
+                        <span className={`the-world-cinema-picker-status is-${stop.status}`}>
+                          {statusLabelFor(stop.status)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <span className="the-world-cinema-badge">
               <span
                 className={`the-world-cinema-dot${store.cinemaPaused ? " is-paused" : ""}`}
@@ -2907,7 +2989,10 @@ export const WorldHud = memo(function WorldHud({
                   className="the-world-cinema-icon-btn"
                   aria-label={t("theWorld.cinema.prevAria")}
                   title={t("theWorld.cinema.prevAria")}
-                  onClick={() => onStepCinemaSpotlight?.(-1)}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    onStepCinemaSpotlight?.(-1);
+                  }}
                 >
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                     <path d="M7.5 2.5L4 6l3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -2915,16 +3000,51 @@ export const WorldHud = memo(function WorldHud({
                 </button>
               ) : null}
 
-              <div className="the-world-cinema-spotlight-wrap">
-                <span className="the-world-cinema-spotlight" aria-live="polite">
-                  {spotlightLabel}
-                </span>
-                {store.cinemaSpotlightTotal > 1 ? (
-                  <span className="the-world-cinema-count">
-                    {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
+              {canPick ? (
+                <button
+                  type="button"
+                  className={`the-world-cinema-spotlight-btn${store.cinemaPickerOpen ? " is-open" : ""}`}
+                  aria-label={t("theWorld.cinema.pickerAria")}
+                  aria-haspopup="listbox"
+                  aria-expanded={store.cinemaPickerOpen}
+                  title={t("theWorld.cinema.pickerAria")}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    playDistrictHover();
+                    toggleCinemaPickerOpen();
+                  }}
+                >
+                  <span className="the-world-cinema-spotlight" aria-live="polite">
+                    {spotlightLabel}
                   </span>
-                ) : null}
-              </div>
+                  {store.cinemaSpotlightTotal > 1 ? (
+                    <span className="the-world-cinema-count">
+                      {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
+                    </span>
+                  ) : null}
+                  <svg
+                    className={`the-world-cinema-chevron${store.cinemaPickerOpen ? " is-open" : ""}`}
+                    width="10"
+                    height="10"
+                    viewBox="0 0 10 10"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path d="M2.2 6.2L5 3.4l2.8 2.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              ) : (
+                <div className="the-world-cinema-spotlight-wrap">
+                  <span className="the-world-cinema-spotlight" aria-live="polite">
+                    {spotlightLabel}
+                  </span>
+                  {store.cinemaSpotlightTotal > 1 ? (
+                    <span className="the-world-cinema-count">
+                      {store.cinemaSpotlightIndex + 1}/{store.cinemaSpotlightTotal}
+                    </span>
+                  ) : null}
+                </div>
+              )}
 
               {canStep ? (
                 <button
@@ -2932,13 +3052,36 @@ export const WorldHud = memo(function WorldHud({
                   className="the-world-cinema-icon-btn"
                   aria-label={t("theWorld.cinema.nextAria")}
                   title={t("theWorld.cinema.nextAria")}
-                  onClick={() => onStepCinemaSpotlight?.(1)}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    onStepCinemaSpotlight?.(1);
+                  }}
                 >
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                     <path d="M4.5 2.5L8 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </button>
               ) : null}
+
+              <button
+                type="button"
+                className={`the-world-cinema-filter-btn${store.cinemaActiveOnly ? " is-active" : ""}`}
+                aria-label={activeFilterAria}
+                aria-pressed={store.cinemaActiveOnly}
+                title={activeFilterAria}
+                disabled={activeFilterDisabled}
+                onClick={(e) => {
+                  blurIfPointerClick(e);
+                  if (onToggleCinemaActiveOnly) onToggleCinemaActiveOnly();
+                  else toggleCinemaActiveOnly();
+                }}
+              >
+                <span className="the-world-cinema-filter-dot" aria-hidden="true" />
+                <span>{t("theWorld.cinema.activeOnly")}</span>
+                {store.cinemaActiveCount > 0 ? (
+                  <span className="the-world-cinema-filter-count">{store.cinemaActiveCount}</span>
+                ) : null}
+              </button>
 
               {onToggleCinemaPaused ? (
                 <button
@@ -2947,7 +3090,10 @@ export const WorldHud = memo(function WorldHud({
                   aria-label={pauseAria}
                   aria-pressed={store.cinemaPaused}
                   title={pauseAria}
-                  onClick={onToggleCinemaPaused}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    onToggleCinemaPaused();
+                  }}
                 >
                   {store.cinemaPaused ? (
                     <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">

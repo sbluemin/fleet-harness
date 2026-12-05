@@ -54,14 +54,17 @@ const AURA_TO_STATUS_KIND: Readonly<Record<VillageAuraWorkState, CommodoreStatus
 
 const POS_DEADZONE_PX = 0.5;
 const LOD_EPSILON = 0.02;
-const COLLIDE_X_THRESHOLD_PX = 122;
-const COLLIDE_Y_THRESHOLD_PX = 28;
-const INTERACT_EXTRA_HEIGHT_PX = 26;
-const WORK_TICKER_EXTRA_HEIGHT_PX = 24;
-const WORK_TICKER_BOX_WIDTH_PX = 188;
-const SPEECH_EXTRA_HEIGHT_PX = 62;
-const SPEECH_BOX_WIDTH_PX = 256;
-const SPEECH_AVOID_MAX_SHIFT_PX = 96;
+const COLLIDE_X_THRESHOLD_PX = 128;
+const COLLIDE_Y_THRESHOLD_PX = 30;
+const INTERACT_EXTRA_HEIGHT_PX = 28;
+const ATTENTION_EXTRA_HEIGHT_PX = 28;
+const WORK_TICKER_EXTRA_HEIGHT_PX = 26;
+const WORK_TICKER_BOX_WIDTH_PX = 192;
+const SPEECH_EXTRA_HEIGHT_PX = 66;
+const SPEECH_LONG_EXTRA_HEIGHT_PX = 86;
+const SPEECH_LONG_CHAR_THRESHOLD = 22;
+const SPEECH_BOX_WIDTH_PX = 264;
+const SPEECH_AVOID_MAX_SHIFT_PX = 124;
 const VILLAGE_BOX_WIDTH_PX = 192;
 const VILLAGE_SIGN_BOX_HEIGHT_PX = 30;
 const VILLAGE_GROUND_MAX_SHIFT_PX = 64;
@@ -73,7 +76,7 @@ const SKY_PIN_RING3_WORLD_R_M = 62;
 const SKY_PIN_COMPACT_DISTANCE_M = 48;
 const LANDMARK_BOX_WIDTH_PX = 148;
 const LANDMARK_WIDE_BOX_WIDTH_PX = 176;
-const COLLIDE_MAX_SHIFT_PX = 36;
+const COLLIDE_MAX_SHIFT_PX = 76;
 const COLLIDE_FAR_DISTANCE_M = 18;
 const COLLIDE_FADED_OPACITY = 0.24;
 const SPEECH_HIDE_DISTANCE_M = 32;
@@ -149,6 +152,8 @@ interface DeclutterSlot {
   baseY: number;
   boxWidth: number;
   boxHeight: number;
+  compactBoxWidth: number;
+  compactBoxHeight: number;
   maxShift: number;
   priority: number;
   distance: number;
@@ -481,11 +486,16 @@ export const WorldLabelsOverlay = memo(
     });
     const declutterPoolRef = useRef<DeclutterSlot[]>([]);
     const lastActorDistanceRef = useRef<Map<string, number>>(new Map());
+    const selectedActorIdsRef = useRef<Set<string>>(new Set());
     const priorityActorIdsRef = useRef<Set<string>>(new Set());
-    const tallBadgeActorIdsRef = useRef<Set<string>>(new Set());
+    const nearBadgeActorIdsRef = useRef<Set<string>>(new Set());
+    const attentionBadgeActorIdsRef = useRef<Set<string>>(new Set());
     const tickerActorIdsRef = useRef<Set<string>>(new Set());
     const speechActorIdsRef = useRef<Set<string>>(new Set());
+    const longSpeechActorIdsRef = useRef<Set<string>>(new Set());
     const actorRoleMapRef = useRef<Map<string, WorldActorLabelMeta["role"]>>(new Map());
+    const cinemaModeRef = useRef(cinemaMode);
+    cinemaModeRef.current = cinemaMode;
 
     // 60Hz 프레임 루프에서 DOM 쿼리·레이아웃 재계산을 피하기 위해 ResizeObserver로 스테이지 크기를 캐시한다.
     useEffect(() => {
@@ -507,19 +517,28 @@ export const WorldLabelsOverlay = memo(
     }, []);
 
     // Keep priority, role & active-speech actor lookups fresh for 0-GC frame decluttering without adding hook deps.
+    selectedActorIdsRef.current.clear();
     priorityActorIdsRef.current.clear();
-    tallBadgeActorIdsRef.current.clear();
+    nearBadgeActorIdsRef.current.clear();
+    attentionBadgeActorIdsRef.current.clear();
     tickerActorIdsRef.current.clear();
     speechActorIdsRef.current.clear();
+    longSpeechActorIdsRef.current.clear();
     actorRoleMapRef.current.clear();
     for (let i = 0; i < labelMetas.length; i += 1) {
       const m = labelMetas[i]!;
       actorRoleMapRef.current.set(m.actorId, m.role);
+      if (m.isSelected) {
+        selectedActorIdsRef.current.add(m.actorId);
+      }
       if (m.isSelected || m.isNearPlayer || m.needsAttention) {
         priorityActorIdsRef.current.add(m.actorId);
       }
-      if (m.isNearPlayer || m.needsAttention) {
-        tallBadgeActorIdsRef.current.add(m.actorId);
+      if (m.isNearPlayer) {
+        nearBadgeActorIdsRef.current.add(m.actorId);
+      }
+      if (m.needsAttention) {
+        attentionBadgeActorIdsRef.current.add(m.actorId);
       }
       if (
         m.state === "running"
@@ -533,6 +552,9 @@ export const WorldLabelsOverlay = memo(
       }
       if (m.speech && m.speech.length > 0) {
         speechActorIdsRef.current.add(m.actorId);
+        if (m.speech.length > SPEECH_LONG_CHAR_THRESHOLD) {
+          longSpeechActorIdsRef.current.add(m.actorId);
+        }
       }
     }
 
@@ -753,10 +775,13 @@ export const WorldLabelsOverlay = memo(
       applyFramePositions(positions: WorldFrameOverlayPositions) {
         const pool = declutterPoolRef.current;
         const distMap = lastActorDistanceRef.current;
+        const selectedActors = selectedActorIdsRef.current;
         const priorityActors = priorityActorIdsRef.current;
-        const tallBadgeActors = tallBadgeActorIdsRef.current;
+        const nearBadgeActors = nearBadgeActorIdsRef.current;
+        const attentionBadgeActors = attentionBadgeActorIdsRef.current;
         const tickerActors = tickerActorIdsRef.current;
         const speechActors = speechActorIdsRef.current;
+        const longSpeechActors = longSpeechActorIdsRef.current;
         const vw = viewportSizeRef.current.width;
         const vh = viewportSizeRef.current.height;
         let slotCount = 0;
@@ -792,6 +817,8 @@ export const WorldLabelsOverlay = memo(
           scale: number,
           speechOffsetY: number,
           hasSpeech = false,
+          compactBoxWidth = boxWidth,
+          compactBoxHeight = boxHeight,
         ) => {
           let slot = pool[slotCount];
           if (!slot) {
@@ -803,6 +830,8 @@ export const WorldLabelsOverlay = memo(
               baseY: y,
               boxWidth,
               boxHeight,
+              compactBoxWidth,
+              compactBoxHeight,
               maxShift,
               priority,
               distance,
@@ -822,6 +851,8 @@ export const WorldLabelsOverlay = memo(
             slot.baseY = y;
             slot.boxWidth = boxWidth;
             slot.boxHeight = boxHeight;
+            slot.compactBoxWidth = compactBoxWidth;
+            slot.compactBoxHeight = compactBoxHeight;
             slot.maxShift = maxShift;
             slot.priority = priority;
             slot.distance = distance;
@@ -924,26 +955,35 @@ export const WorldLabelsOverlay = memo(
             actorScale = Math.max(actorScale, 0.88);
           }
           const role = actorRoleMapRef.current.get(p.actorId);
-          // 우선순위: 상호작용/선택/주의(0) > 말풍선·활성 작업 티커(1) > 사령관 네임태그(2) > 지휘관·구성원 네임태그(3) > 마을 표지·랜드마크(4..5)
-          const prio = isPriority
-            ? 0
-            : (activeSpeech || hasTicker)
-              ? 1
-              : role === "commodore"
-                ? 2
-                : 3;
-          const hasTallBadge = tallBadgeActors.has(p.actorId);
+          const isSelected = selectedActors.has(p.actorId);
+          // 우선순위: 선택(-1) > 상호작용/주의(0) > 말풍선·활성 작업 티커(1) > 사령관 네임태그(2) > 지휘관·구성원 네임태그(3) > 마을 표지·랜드마크(4..5)
+          const prio = isSelected
+            ? -1
+            : isPriority
+              ? 0
+              : (activeSpeech || hasTicker)
+                ? 1
+                : role === "commodore"
+                  ? 2
+                  : 3;
+          const hasNearBadge = nearBadgeActors.has(p.actorId);
+          const hasAttentionBadge = attentionBadgeActors.has(p.actorId);
+          const isLongSpeech = activeSpeech && longSpeechActors.has(p.actorId);
           const speechLiftPx = activeSpeech ? Math.abs(p.speechOffsetY ?? 0) : 0;
-          const actorBoxWidth = activeSpeech
-            ? SPEECH_BOX_WIDTH_PX
-            : hasTicker
-              ? WORK_TICKER_BOX_WIDTH_PX
+          const compactBoxWidth = hasTicker
+            ? WORK_TICKER_BOX_WIDTH_PX
+            : hasNearBadge
+              ? Math.max(COLLIDE_X_THRESHOLD_PX, 154)
               : COLLIDE_X_THRESHOLD_PX;
-          const actorBoxHeight =
+          const compactBoxHeight =
             COLLIDE_Y_THRESHOLD_PX
-            + (activeSpeech ? SPEECH_EXTRA_HEIGHT_PX + speechLiftPx : 0)
-            + (hasTallBadge ? INTERACT_EXTRA_HEIGHT_PX : 0)
+            + (hasNearBadge ? INTERACT_EXTRA_HEIGHT_PX : 0)
+            + (hasAttentionBadge ? ATTENTION_EXTRA_HEIGHT_PX : 0)
             + (hasTicker ? WORK_TICKER_EXTRA_HEIGHT_PX : 0);
+          const actorBoxWidth = activeSpeech ? SPEECH_BOX_WIDTH_PX : compactBoxWidth;
+          const actorBoxHeight =
+            compactBoxHeight
+            + (activeSpeech ? (isLongSpeech ? SPEECH_LONG_EXTRA_HEIGHT_PX : SPEECH_EXTRA_HEIGHT_PX) + speechLiftPx : 0);
           pushSlot(
             `actor:${p.actorId}`,
             el,
@@ -960,6 +1000,8 @@ export const WorldLabelsOverlay = memo(
             actorScale,
             p.speechOffsetY ?? 0,
             activeSpeech,
+            compactBoxWidth,
+            compactBoxHeight,
           );
         }
         // 프레임 투영 목록에서 제외된 DOM 앵커는 이전 좌표에 잔류하지 않도록 즉시 숨김 처리
@@ -1274,7 +1316,7 @@ export const WorldLabelsOverlay = memo(
             if (Math.abs(curr.x - other.x) >= halfW) continue;
             const otherTop = other.y - other.boxHeight;
             const otherBottom = other.y;
-            const yMargin = curr.hasSpeech || other.hasSpeech ? 4 : -2;
+            const yMargin = curr.hasSpeech || other.hasSpeech ? 6 : 3;
             if (candTop < otherBottom + yMargin && otherTop < candBottom + yMargin) {
               return true;
             }
@@ -1303,7 +1345,7 @@ export const WorldLabelsOverlay = memo(
         // Anchor transforms use translate(-50%, -100%), so each box spans [y - boxHeight, y].
         const repelSlotAgainstPrior = (curr: DeclutterSlot, limit: number): boolean => {
           const collidesSpeech = overlapsSpeechSlot(curr, curr.y, limit);
-          const effectiveMaxShift = collidesSpeech
+          const effectiveMaxShift = collidesSpeech || curr.priority <= 0
             ? Math.max(curr.maxShift, SPEECH_AVOID_MAX_SHIFT_PX)
             : curr.maxShift;
           const hudHardHide = resolveHudHardHide(curr.x, curr.boxWidth);
@@ -1335,9 +1377,9 @@ export const WorldLabelsOverlay = memo(
               }
             }
 
-            // 다중 마을이 같은 시선축에 일렬로 겹칠 때(18마을 3중 링 스카이라인) 상·하 수직 스태거 레인을 순차 탐색해 첫 비겹침 위치를 선택
+            // 다중 마을·18인 밀집 시 상·하 수직 스태거 레인을 순차 탐색해 첫 비겹침 위치를 선택
             const step = curr.boxHeight + 6;
-            const maxSteps = Math.max(1, Math.min(4, Math.ceil(effectiveMaxShift / Math.max(12, step))));
+            const maxSteps = Math.max(1, Math.min(5, Math.ceil(effectiveMaxShift / Math.max(12, step))));
             for (let s = 1; s <= maxSteps; s += 1) {
               const upCand = curr.baseY - step * s;
               if (upCand >= minY && upCand <= maxY && !hasOverlapAtY(curr, upCand, limit)) {
@@ -1397,30 +1439,37 @@ export const WorldLabelsOverlay = memo(
           const stillColliding = repelSlotAgainstPrior(curr, i);
           if (stillColliding) {
             if (curr.key.startsWith("actor:") && curr.hasSpeech && !curr.hideSpeech) {
-              // 다중 집결 시 말풍선끼리 겹치면 하위 우선순위 말풍선만 자동 접고 compact 이름표 크기로 다시 충돌 해소
+              // 다중 집결 시 말풍선이 겹치면 하위 우선순위 말풍선만 자동 접고 실제 배지 높이를 유지한 compact 크기로 재충돌 해소
               curr.hideSpeech = true;
               curr.hasSpeech = false;
-              curr.boxWidth = COLLIDE_X_THRESHOLD_PX;
-              curr.boxHeight = COLLIDE_Y_THRESHOLD_PX;
+              curr.boxWidth = curr.compactBoxWidth;
+              curr.boxHeight = curr.compactBoxHeight;
               curr.maxShift = COLLIDE_MAX_SHIFT_PX;
               curr.y = curr.baseY;
               const compactStillColliding = repelSlotAgainstPrior(curr, i);
-              curr.opacity = compactStillColliding ? 0 : Math.max(curr.opacity, 0.88);
+              if (compactStillColliding) {
+                curr.opacity = curr.priority < 0 ? curr.opacity : 0;
+              } else {
+                curr.opacity = Math.max(curr.opacity, 0.88);
+              }
             } else if (curr.key.startsWith("actor:") && overlapsSpeechSlot(curr, curr.y, i)) {
-              // 말풍선과 물리적으로 분리할 공간이 없으면 반투명으로 가로지르지 않고 깔끔히 숨김
-              curr.opacity = 0;
+              // 말풍선과 물리적으로 분리할 공간이 없으면 반투명으로 가로지르지 않고 깔끔히 숨김(선택 대상 제외)
+              if (curr.priority >= 0) {
+                curr.opacity = 0;
+              }
             } else if (curr.key.startsWith("village:")) {
               // 수직 스태거 한도를 넘어서까지 앞선 마을 표지와 겹치는 원경 마을 표지는 뭉개지지 않도록 깔끔히 숨김
               curr.opacity = 0;
-            } else if (curr.priority >= 3 && curr.key.startsWith("actor:")) {
-              // 밀집 구역에서 상위 우선순위(상호작용·선택·말풍선·사령관) 라벨과 겹치는 일반 지휘관/구성원 이름표는 깔끔히 숨김
+            } else if (curr.key.startsWith("actor:") && curr.priority >= 1) {
+              // 밀집 구역에서 수직 회피 상한까지 써도 겹치는 priority 1~3(말풍선·사령관·지휘관·구성원) 이름표는 반투명 중첩 대신 깔끔히 숨김
+              curr.opacity = 0;
+            } else if (curr.key.startsWith("actor:") && curr.priority === 0) {
+              // 우선순위 0(확인 필요·근접)끼리도 겹쳐 가독성이 깨지면 더 먼 쪽을 숨겨 상위 라벨 가독성을 보호
               curr.opacity = 0;
             } else if (curr.priority >= 5 && curr.distance > 30) {
               curr.opacity = 0;
             } else if (curr.distant || curr.distance > COLLIDE_FAR_DISTANCE_M || curr.priority >= 3) {
               curr.opacity = Math.min(curr.opacity, COLLIDE_FADED_OPACITY);
-            } else if (curr.priority >= 1) {
-              curr.opacity = Math.min(curr.opacity, 0.52);
             }
           }
         }
@@ -1514,6 +1563,59 @@ export const WorldLabelsOverlay = memo(
               && slotTop < admiralBottom
             ) {
               slot.opacity = 0;
+            }
+          } else if (
+            !isFlying
+            && !isStandup
+            && !cinemaModeRef.current
+            && positions.player.visible
+            && slot.opacity > 0.03
+            && slot.key.startsWith("actor:")
+            && slot.priority >= 0
+          ) {
+            // 지상 밀집 시 주변 NPC 이름표·말풍선이 제독 모자·얼굴 실루엣을 덮지 않도록 위로 비키거나 말풍선 접기/숨김 처리 (0-GC)
+            const admiralLeft = positions.player.x - 52;
+            const admiralRight = positions.player.x + 52;
+            const admiralTop = positions.player.y - 10;
+            const admiralBottom = positions.player.y + 84;
+            if (
+              slot.x + halfW > admiralLeft
+              && slot.x - halfW < admiralRight
+              && slot.y > admiralTop
+              && slot.y - slot.boxHeight < admiralBottom
+            ) {
+              const clearAboveY = admiralTop - 6;
+              if (
+                clearAboveY - slot.boxHeight >= hudCeiling
+                && Math.abs(clearAboveY - slot.baseY) <= SPEECH_AVOID_MAX_SHIFT_PX
+                && !hasOverlapAtY(slot, clearAboveY, i)
+              ) {
+                slot.y = clearAboveY;
+              } else if (slot.hasSpeech && !slot.hideSpeech) {
+                slot.hideSpeech = true;
+                slot.hasSpeech = false;
+                slot.boxWidth = slot.compactBoxWidth;
+                slot.boxHeight = slot.compactBoxHeight;
+                const compactHalfW = slot.boxWidth * 0.5;
+                if (
+                  slot.x + compactHalfW > admiralLeft
+                  && slot.x - compactHalfW < admiralRight
+                  && slot.y > admiralTop
+                  && slot.y - slot.boxHeight < admiralBottom
+                ) {
+                  if (
+                    clearAboveY - slot.boxHeight >= hudCeiling
+                    && Math.abs(clearAboveY - slot.baseY) <= SPEECH_AVOID_MAX_SHIFT_PX
+                    && !hasOverlapAtY(slot, clearAboveY, i)
+                  ) {
+                    slot.y = clearAboveY;
+                  } else if (slot.priority >= 1) {
+                    slot.opacity = 0;
+                  }
+                }
+              } else if (slot.priority >= 1) {
+                slot.opacity = 0;
+              }
             }
           }
 

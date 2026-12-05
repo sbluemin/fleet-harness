@@ -104,6 +104,14 @@ export interface LandingTargetOptions {
 
 export type CameraFocusFraming = "none" | "drawer" | "customizer" | "cinema";
 
+export interface CinemaAvatarOccluder {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  height: number;
+}
+
 export interface CinemaCameraTarget {
   readonly x: number;
   readonly y: number;
@@ -111,7 +119,11 @@ export interface CinemaCameraTarget {
   readonly dist: number;
   readonly pitch: number;
   readonly preferredYaw?: number | undefined;
+  readonly frontYaw?: number | undefined;
   readonly cutNonce?: number | undefined;
+  readonly isLandmark?: boolean | undefined;
+  readonly avatarOccluders?: readonly CinemaAvatarOccluder[] | undefined;
+  readonly avatarOccluderCount?: number | undefined;
 }
 
 export interface PondCameraTarget {
@@ -285,6 +297,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let prevFocusActorX = Number.NaN;
   let prevFocusActorZ = Number.NaN;
   let lastCinemaCutNonce = -1;
+  let cinemaOccCheckTimer = 0;
+  let cinemaBlockedStreak = 0;
+  let cinemaAvoidTargetYaw: number | null = null;
   let autoDialogueYaw: number | null = null;
   let drawerResolvedDist = 9.0;
   let drawerResolvedPitch = 0.30;
@@ -1759,6 +1774,50 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const drawerFraming = hasFocusActor && focusFraming === "drawer";
 
       // 0-GC 차폐 시야 클리어런스 측정 (실린더 + 등록된 3D 메시 차폐체 공용, 선택 건물 자체 제외 지원)
+      const measureAvatarYawClearance = (
+        testYaw: number,
+        testPitch: number,
+        tx: number,
+        ty: number,
+        tz: number,
+        desiredD: number,
+        avatarOccluders: readonly CinemaAvatarOccluder[],
+        avatarOccluderCount: number,
+        isLandmark: boolean,
+      ): number => {
+        if (avatarOccluderCount <= 0) return desiredD;
+        const cp = Math.cos(testPitch);
+        const segDx = Math.sin(testYaw) * cp * desiredD;
+        const segDy = Math.sin(testPitch) * desiredD;
+        const segDz = Math.cos(testYaw) * cp * desiredD;
+        const horizLenSq = segDx * segDx + segDz * segDz;
+        if (horizLenSq <= 1e-4) return desiredD;
+        const tMin = isLandmark ? 0.55 : 0.03;
+        const tMax = 0.98;
+        let best = desiredD;
+        const count = Math.min(avatarOccluderCount, avatarOccluders.length);
+        for (let i = 0; i < count; i += 1) {
+          const av = avatarOccluders[i]!;
+          const ax = av.x - tx;
+          const az = av.z - tz;
+          const t = (ax * segDx + az * segDz) / horizLenSq;
+          if (t <= tMin || t >= tMax) continue;
+          const closestX = tx + segDx * t;
+          const closestZ = tz + segDz * t;
+          const perpX = av.x - closestX;
+          const perpZ = av.z - closestZ;
+          const effR = av.radius + 0.22 + t * 0.35;
+          if (perpX * perpX + perpZ * perpZ >= effR * effR) continue;
+          const rayY = ty + segDy * t;
+          const bandLow = rayY - 0.45 * (1 - t);
+          const bandHigh = rayY + 0.35 * (1 - t);
+          if (bandLow <= av.y + av.height + 0.35 && bandHigh >= av.y - 0.10) {
+            best = Math.min(best, Math.max(1.2, t * desiredD - effR));
+          }
+        }
+        return best;
+      };
+
       const measureYawClearance = (
         testYaw: number,
         testPitch: number,
@@ -1768,6 +1827,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         desiredD: number,
         excludeBuilding?: { readonly x: number; readonly z: number; readonly radius: number },
         includeFoliage = false,
+        avatarOccluders?: readonly CinemaAvatarOccluder[],
+        avatarOccluderCount?: number,
+        isLandmark = false,
       ): number => {
         const cp = Math.cos(testPitch);
         const dx = Math.sin(testYaw) * cp;
@@ -1882,6 +1944,23 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             }
           }
         }
+        if (avatarOccluders) {
+          const avCount = avatarOccluderCount ?? avatarOccluders.length;
+          if (avCount > 0) {
+            const avClear = measureAvatarYawClearance(
+              testYaw,
+              testPitch,
+              tx,
+              ty,
+              tz,
+              desiredD,
+              avatarOccluders,
+              avCount,
+              isLandmark,
+            );
+            if (avClear < best) best = avClear;
+          }
+        }
         return best;
       };
 
@@ -1894,13 +1973,28 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         desiredD: number,
         desiredP: number,
         includeFoliage = false,
+        avatarOccluders?: readonly CinemaAvatarOccluder[],
+        avatarOccluderCount?: number,
+        isLandmark = false,
       ): number => {
         let bestYaw = preferredYaw;
         let bestClear = -1;
         const clearThreshold = desiredD * 0.90;
         for (let i = 0; i < offsets.length; i += 1) {
           const candYaw = preferredYaw + offsets[i]!;
-          let clear = measureYawClearance(candYaw, desiredP, tx, ty, tz, desiredD, undefined, includeFoliage);
+          let clear = measureYawClearance(
+            candYaw,
+            desiredP,
+            tx,
+            ty,
+            tz,
+            desiredD,
+            undefined,
+            includeFoliage,
+            avatarOccluders,
+            avatarOccluderCount,
+            isLandmark,
+          );
           if (includeFoliage && clear >= clearThreshold) {
             // 꾸미기 우측 오프셋(+0.82m)으로 인한 실제 제독 얼굴→카메라 시선 축의 전경 부들 가림까지 이중 검사
             const faceAxisClear = measureYawClearance(candYaw + 0.20, desiredP, tx, ty, tz, desiredD, undefined, true);
@@ -2130,29 +2224,180 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         return { yaw: bestYaw, dist: bestDist, pitch: bestPitch };
       };
 
-      const CINEMA_YAW_OFFSETS = [0, 0.55, -0.55, 1.15, -1.15, 1.85, -1.85, Math.PI] as const;
+      const CINEMA_FRONT_YAW_OFFSETS = [0, 0.30, -0.30, 0.62, -0.62, 0.96, -0.96] as const;
+      const CINEMA_FALLBACK_YAW_OFFSETS = [1.35, -1.35, 1.80, -1.80, 2.35, -2.35, Math.PI] as const;
+      const CINEMA_YAW_OFFSETS = [0, 0.42, -0.42, 0.85, -0.85, 1.32, -1.32, 1.85, -1.85, 2.45, -2.45, Math.PI] as const;
+      const pickCinemaTargetYaw = (
+        ct: CinemaCameraTarget,
+        fallbackPreferred: number,
+        avOcc: readonly CinemaAvatarOccluder[] | undefined,
+        avOccCount: number,
+        isLandmark: boolean,
+      ): number => {
+        if (!isLandmark && ct.frontYaw !== undefined && Number.isFinite(ct.frontYaw)) {
+          const clearThreshold = ct.dist * 0.90;
+          // 1단계: 대상 정면 ±60°(±0.96 rad) 안에서 건물·수목·전경 아바타 비차폐 각도를 최우선 선택
+          const frontCand = pickClearFocusYaw(
+            ct.frontYaw,
+            CINEMA_FRONT_YAW_OFFSETS,
+            ct.x,
+            ct.y,
+            ct.z,
+            ct.dist,
+            ct.pitch,
+            false,
+            avOcc,
+            avOccCount,
+            false,
+          );
+          const frontClear = measureYawClearance(
+            frontCand,
+            ct.pitch,
+            ct.x,
+            ct.y,
+            ct.z,
+            ct.dist,
+            undefined,
+            false,
+            avOcc,
+            avOccCount,
+            false,
+          );
+          if (frontClear >= clearThreshold) {
+            return frontCand;
+          }
+          // 2단계: 정면 ±60°가 모두 막혔을 때만 측면·후면 각도로 폴백
+          const sideCand = pickClearFocusYaw(
+            ct.frontYaw,
+            CINEMA_FALLBACK_YAW_OFFSETS,
+            ct.x,
+            ct.y,
+            ct.z,
+            ct.dist,
+            ct.pitch,
+            false,
+            avOcc,
+            avOccCount,
+            false,
+          );
+          const sideClear = measureYawClearance(
+            sideCand,
+            ct.pitch,
+            ct.x,
+            ct.y,
+            ct.z,
+            ct.dist,
+            undefined,
+            false,
+            avOcc,
+            avOccCount,
+            false,
+          );
+          return sideClear > frontClear + ct.dist * 0.08 ? sideCand : frontCand;
+        }
+        return pickClearFocusYaw(
+          fallbackPreferred,
+          CINEMA_YAW_OFFSETS,
+          ct.x,
+          ct.y,
+          ct.z,
+          ct.dist,
+          ct.pitch,
+          false,
+          avOcc,
+          avOccCount,
+          isLandmark,
+        );
+      };
       if (cinemaFraming && opts.cinemaTarget) {
-        const cutNonce = opts.cinemaTarget.cutNonce;
+        const ct = opts.cinemaTarget;
+        const avOcc = ct.avatarOccluders;
+        const avOccCount = avOcc ? (ct.avatarOccluderCount ?? avOcc.length) : 0;
+        const isLandmark = ct.isLandmark === true;
+        const cutNonce = ct.cutNonce;
         if (cutNonce !== undefined && cutNonce !== lastCinemaCutNonce) {
           lastCinemaCutNonce = cutNonce;
-          cameraTarget.set(opts.cinemaTarget.x, opts.cinemaTarget.y, opts.cinemaTarget.z);
-          smoothedEffDist = opts.cinemaTarget.dist;
-          smoothedEffPitch = opts.cinemaTarget.pitch;
+          cinemaOccCheckTimer = 0;
+          cinemaBlockedStreak = 0;
+          cinemaAvoidTargetYaw = null;
+          cameraTarget.set(ct.x, ct.y, ct.z);
+          smoothedEffDist = ct.dist;
+          smoothedEffPitch = ct.pitch;
           snapSpringArmOnNextFrame = true;
           autoWarpCam = null;
           autoDialogueYaw = null;
-          camYaw = pickClearFocusYaw(
-            opts.cinemaTarget.preferredYaw ?? 0.42,
-            CINEMA_YAW_OFFSETS,
-            opts.cinemaTarget.x,
-            opts.cinemaTarget.y,
-            opts.cinemaTarget.z,
-            opts.cinemaTarget.dist,
-            opts.cinemaTarget.pitch,
-          );
+          camYaw = pickCinemaTargetYaw(ct, ct.preferredYaw ?? 0.42, avOcc, avOccCount, isLandmark);
+        } else if (avOcc && avOccCount > 0) {
+          // 관전 중 전경 아바타가 시선 앞으로 걸어 들어오면 저주기(0.4초) + 히스테리시스로 정면 ±60° 우선 열린 yaw로 부드럽게 오빗 회피
+          cinemaOccCheckTimer += opts.dt;
+          if (cinemaOccCheckTimer >= 0.40) {
+            cinemaOccCheckTimer = 0;
+            const clearThreshold = ct.dist * 0.90;
+            const curAvClear = measureAvatarYawClearance(
+              camYaw,
+              ct.pitch,
+              ct.x,
+              ct.y,
+              ct.z,
+              ct.dist,
+              avOcc,
+              avOccCount,
+              isLandmark,
+            );
+            if (curAvClear >= clearThreshold) {
+              cinemaBlockedStreak = 0;
+              if (cinemaAvoidTargetYaw !== null && Math.abs(normalizeAngle(cinemaAvoidTargetYaw - camYaw)) < 0.08) {
+                cinemaAvoidTargetYaw = null;
+              }
+            } else {
+              cinemaBlockedStreak += 1;
+              let keepExistingAvoid = false;
+              if (cinemaAvoidTargetYaw !== null) {
+                const targetAvClear = measureAvatarYawClearance(
+                  cinemaAvoidTargetYaw,
+                  ct.pitch,
+                  ct.x,
+                  ct.y,
+                  ct.z,
+                  ct.dist,
+                  avOcc,
+                  avOccCount,
+                  isLandmark,
+                );
+                if (targetAvClear >= clearThreshold) {
+                  keepExistingAvoid = true;
+                }
+              }
+              const severeBlock = curAvClear < ct.dist * 0.55;
+              if (!keepExistingAvoid && (cinemaBlockedStreak >= 2 || severeBlock)) {
+                const candYaw = pickCinemaTargetYaw(ct, camYaw, avOcc, avOccCount, isLandmark);
+                const candClear = measureAvatarYawClearance(
+                  candYaw,
+                  ct.pitch,
+                  ct.x,
+                  ct.y,
+                  ct.z,
+                  ct.dist,
+                  avOcc,
+                  avOccCount,
+                  isLandmark,
+                );
+                if (
+                  Math.abs(normalizeAngle(candYaw - camYaw)) > 0.12
+                  && (candClear >= clearThreshold || candClear > curAvClear + ct.dist * 0.15)
+                ) {
+                  cinemaAvoidTargetYaw = candYaw;
+                }
+                cinemaBlockedStreak = 0;
+              }
+            }
+          }
         }
       } else {
         lastCinemaCutNonce = -1;
+        cinemaOccCheckTimer = 0;
+        cinemaBlockedStreak = 0;
+        cinemaAvoidTargetYaw = null;
       }
 
       // 우측 사령관 드로어 진입·전환 시 대화 축 우측 3/4 구도로 빼서 제독과 사령관이 좌측 열린 초원에 나란히 보이도록 정렬(우물·기둥 차폐 자동 회피), 드레스업 진입 시 제독 정면 클로즈업
@@ -2512,9 +2757,21 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       } else if (pondFraming && pondFocus && pondFocus.manualOrbitTimer <= 0 && !reduceMotion) {
         // 별빛 연못 구경하기 모드: 수면과 방생 어류를 감상하는 느긋한 시네마틱 오빗 (드래그 시 잠시 멈춤)
         camYaw += opts.dt * 0.13;
-      } else if (cinemaFraming && !reduceMotion) {
-        // 관전 / 작업 동반자 모드: 스포트라이트 대상을 중심으로 잔잔하고 영화적인 느린 오빗
-        camYaw += opts.dt * 0.085;
+      } else if (cinemaFraming) {
+        if (cinemaAvoidTargetYaw !== null) {
+          const avoidDiff = normalizeAngle(cinemaAvoidTargetYaw - camYaw);
+          if (Math.abs(avoidDiff) < 0.03) {
+            camYaw = cinemaAvoidTargetYaw;
+            cinemaAvoidTargetYaw = null;
+          } else {
+            const maxStep = opts.dt * 1.45;
+            const rawStep = avoidDiff * (1 - Math.exp(-opts.dt * 2.6));
+            camYaw += Math.max(-maxStep, Math.min(maxStep, rawStep));
+          }
+        } else if (!reduceMotion) {
+          // 관전 / 작업 동반자 모드: 스포트라이트 대상을 중심으로 잔잔하고 영화적인 느린 오빗
+          camYaw += opts.dt * 0.085;
+        }
       }
       const interactingClose =
         hasFocusActor
