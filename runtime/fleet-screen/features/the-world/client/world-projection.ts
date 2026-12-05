@@ -41,7 +41,7 @@ import type {
   WorldZoneSpec,
 } from "../shared/world-types.js";
 import type { TheWorldClientDeps } from "./deps.js";
-import { BROOK_SPAN_HALF_X, brookProfile } from "./engine/brook-geometry.js";
+import { BROOK_SPAN_HALF_X, brookProfile, distanceToBrookEdge } from "./engine/brook-geometry.js";
 import { getWorldT } from "./i18n/index.js";
 import {
   useCommodoreGifts,
@@ -139,7 +139,7 @@ const NOOP_SUBSCRIBE = () => () => {};
 
 const PLAZA_X = 0;
 const PLAZA_Z = -1.5;
-const PLAZA_ZONE_RADIUS = 12.5;
+export const PLAZA_ZONE_RADIUS = 20.0;
 const VILLAGE_ZONE_MARGIN = 2.6;
 const MAX_DISTRICTS_PER_VILLAGE = 12;
 
@@ -198,7 +198,7 @@ export function resolvePlayerCurrentZone(
   };
 }
 const MAX_VISIBLE_OUTPOSTS = 8;
-const MAX_WORLD_PLACE_RADIUS = 81.5;
+export const MAX_WORLD_PLACE_RADIUS = 164.0;
 
 function nudgeClearOfBrook(x: number, z: number, clearance: number): { readonly x: number; readonly z: number } {
   if (Math.abs(x) >= BROOK_SPAN_HALF_X) return { x, z };
@@ -218,33 +218,33 @@ function clampToWorldRadius(x: number, z: number, maxR: number): { readonly x: n
 }
 
 /**
- * 사령관 마을 앵커 프리셋 (이동 반경 88m, 중앙 광장 r>=24m 및 시냇물 z≈9.2±5 회피, 인접 마을 간격 ≥34~40m 보장).
- * 1링(0~6): 초원 핵심 경관 권역 / 2링(7~11): 외곽 확장 권역.
+ * 사령관 마을 앵커 프리셋 (이동 반경 176m, 확장 중앙 광장 r>=20m 및 ±172m 시냇물 회피, 인접 마을 간격 넉넉히 확보).
+ * 1링(0~5, r≈52~57m): 초원 핵심 경관 권역 / 2링(6~11, r≈89~96m): 중외곽 확장 권역.
  */
 const VILLAGE_ANCHOR_SLOTS: readonly { readonly x: number; readonly z: number }[] = [
-  { x: -34.0, z: -24.0 }, // 0: 북서 초원
-  { x: 34.0, z: -24.0 },  // 1: 북동 초원
-  { x: 0.0, z: -40.0 },   // 2: 북쪽 언덕
-  { x: 30.0, z: 40.0 },   // 3: 남동 벚꽃 언덕 (목교 건너)
-  { x: -30.0, z: 39.0 },  // 4: 남서 강변 초원 (목교 건너)
-  { x: -62.0, z: -5.0 },  // 5: 서쪽 초원
-  { x: 63.0, z: -6.5 },   // 6: 동쪽 초원
-  { x: 0.0, z: 60.0 },    // 7: 남쪽 계곡
-  { x: -58.0, z: -46.0 }, // 8: 외곽 북서
-  { x: 58.0, z: -46.0 },  // 9: 외곽 북동
-  { x: -26.0, z: -66.0 }, // 10: 외곽 북북서
-  { x: 26.0, z: -66.0 },  // 11: 외곽 북북동
+  { x: -36.0, z: -38.0 }, // 0: 북서 초원 (1링)
+  { x: 36.0, z: -38.0 },  // 1: 북동 초원 (1링)
+  { x: 0.0, z: -52.0 },   // 2: 북쪽 언덕 (1링)
+  { x: 34.0, z: 46.0 },   // 3: 남동 벚꽃 언덕 (1링, 목교 건너)
+  { x: -34.0, z: 46.0 },  // 4: 남서 강변 초원 (1링, 목교 건너)
+  { x: 0.0, z: 56.0 },    // 5: 남쪽 계곡 (1링)
+  { x: -84.0, z: -30.0 }, // 6: 서북 초원 (2링)
+  { x: 84.0, z: -30.0 },  // 7: 동북 초원 (2링)
+  { x: -58.0, z: -76.0 }, // 8: 외곽 북서 (2링)
+  { x: 58.0, z: -76.0 },  // 9: 외곽 북동 (2링)
+  { x: -64.0, z: 68.0 },  // 10: 외곽 남서 (2링)
+  { x: 64.0, z: 68.0 },   // 11: 외곽 남동 (2링)
 ];
 
 const FALLBACK_OUTPOST_SLOTS: readonly { readonly x: number; readonly z: number }[] = [
-  { x: -22.0, z: -4.0 },
-  { x: 22.0, z: -4.0 },
-  { x: -16.0, z: -28.0 },
-  { x: 16.0, z: -28.0 },
-  { x: -48.0, z: 34.0 },
-  { x: 48.0, z: 34.0 },
-  { x: -44.0, z: 52.0 },
-  { x: 44.0, z: 52.0 },
+  { x: -32.0, z: -12.0 },
+  { x: 32.0, z: -12.0 },
+  { x: -24.0, z: -34.0 },
+  { x: 24.0, z: -34.0 },
+  { x: -62.0, z: 40.0 },
+  { x: 62.0, z: 40.0 },
+  { x: -54.0, z: 72.0 },
+  { x: 54.0, z: 72.0 },
 ];
 
 interface PlacedCircle {
@@ -261,42 +261,54 @@ function resolveVillageAnchor(
   const preset = VILLAGE_ANCHOR_SLOTS[idx];
   if (preset) return preset;
 
-  // 12명 초과 사령관은 외곽 다중 링(66m · 74m · 80m)에서 기존 마을·광장·시냇물과 겹치지 않는
-  // 최대 여유 각도 슬롯을 선택해 마을 중첩을 근본 차단한다.
+  // 12명 초과 사령관은 2~4링(94m · 120m · 136m · 150m · 158m)에서 72방향 세밀 탐색으로
+  // 30~36명+ 규모에서도 마을 원·광장·시냇물과 절대 겹치지 않는 최대 여유 자리를 선택한다.
   const overflowIdx = idx - VILLAGE_ANCHOR_SLOTS.length;
-  const candidateRings = [66.0, 74.0, Math.min(80.5, MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35)];
-  const steps = 36;
+  const maxPlaceR = MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35;
+  const candidateRings = [94.0, 120.0, 136.0, 150.0, Math.min(158.0, maxPlaceR)];
+  const steps = 72;
   const phase = -Math.PI * 0.85 + overflowIdx * 2.3999632297;
-  let bestX = 0;
-  let bestZ = -68;
-  let bestMinClearance = Number.NEGATIVE_INFINITY;
+  let globalBestX = 0;
+  let globalBestZ = -120;
+  let globalBestClearance = Number.NEGATIVE_INFINITY;
 
   for (let ri = 0; ri < candidateRings.length; ri += 1) {
     const ringR = candidateRings[ri]!;
+    let ringBestX = 0;
+    let ringBestZ = -ringR;
+    let ringBestClearance = Number.NEGATIVE_INFINITY;
+
     for (let si = 0; si < steps; si += 1) {
       const ang = phase + (si / steps) * Math.PI * 2;
       const rawX = Math.cos(ang) * ringR;
       const rawZ = Math.sin(ang) * ringR;
-      const clear = nudgeClearOfBrook(rawX, rawZ, villageRadius + 2.2);
-      const clamped = clampToWorldRadius(clear.x, clear.z, MAX_WORLD_PLACE_RADIUS - villageRadius * 0.35);
+      const clear = nudgeClearOfBrook(rawX, rawZ, villageRadius + 3.0);
+      const clamped = clampToWorldRadius(clear.x, clear.z, maxPlaceR);
       const plazaClear = Math.hypot(clamped.x - PLAZA_X, clamped.z - PLAZA_Z) - (PLAZA_ZONE_RADIUS + villageRadius + 4.0);
-      let minClearance = plazaClear;
+      const brookClear = distanceToBrookEdge(clamped.x, clamped.z) - (villageRadius + 2.5);
+      let minClearance = Math.min(plazaClear, brookClear);
       for (let pi = 0; pi < placedVillages.length; pi += 1) {
         const pv = placedVillages[pi]!;
-        const c = Math.hypot(clamped.x - pv.x, clamped.z - pv.z) - (pv.radius + villageRadius + 4.0);
+        const c = Math.hypot(clamped.x - pv.x, clamped.z - pv.z) - (pv.radius + villageRadius);
         if (c < minClearance) minClearance = c;
       }
-      if (minClearance > bestMinClearance) {
-        bestMinClearance = minClearance;
-        bestX = clamped.x;
-        bestZ = clamped.z;
-      }
-      if (minClearance >= 4.5) {
-        return { x: bestX, z: bestZ };
+      if (minClearance > ringBestClearance) {
+        ringBestClearance = minClearance;
+        ringBestX = clamped.x;
+        ringBestZ = clamped.z;
       }
     }
+
+    if (ringBestClearance > globalBestClearance) {
+      globalBestClearance = ringBestClearance;
+      globalBestX = ringBestX;
+      globalBestZ = ringBestZ;
+    }
+    if (ringBestClearance >= 6.5) {
+      return { x: ringBestX, z: ringBestZ };
+    }
   }
-  return { x: bestX, z: bestZ };
+  return { x: globalBestX, z: globalBestZ };
 }
 
 function resolveOutpostAnchor(
@@ -551,7 +563,7 @@ export function buildWorldSnapshot(
       label: t("theWorld.projection.plazaLabel"),
       x: PLAZA_X,
       z: PLAZA_Z,
-      radius: 10.5,
+      radius: 18.0,
       roofTone: "moss",
       commodoreId: commodores[0]?.commodoreId,
     },

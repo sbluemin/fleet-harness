@@ -111,6 +111,8 @@ const CAST_SWING_END = 0.34;
 const CAST_RELEASE_TIME = 0.28;
 const BITE_WINDOW_SEC = 1.8;
 const CAUGHT_DISPLAY_SEC = 1.8;
+/** 시냇물 양끝(±BROOK_SPAN_HALF_X) 샘물 바위 마감(1.2m) 안쪽으로 찌 착수 범위를 안전 클램프한다. */
+const BROOK_CAST_CLAMP_X = BROOK_SPAN_HALF_X - 4;
 
 function computeFishWeight(s: WorldFishSpec, isNight: boolean, env?: FishingEnvContext): number {
   const nightLevel = env?.nightFactor ?? (isNight ? 1 : 0);
@@ -610,11 +612,11 @@ export function createFishingController(scene: Scene): FishingController {
     if (!isNearWater(px, pz)) return false;
     activeEnvContext = env;
 
-    const clampedX = Math.max(-BROOK_SPAN_HALF_X + 2, Math.min(BROOK_SPAN_HALF_X - 2, px));
+    const clampedX = Math.max(-BROOK_CAST_CLAMP_X, Math.min(BROOK_CAST_CLAMP_X, px));
     const bp = brookProfile(clampedX);
     const aimX = Math.max(
-      -BROOK_SPAN_HALF_X + 2,
-      Math.min(BROOK_SPAN_HALF_X - 2, clampedX + Math.sin(playerYaw) * 2.4),
+      -BROOK_CAST_CLAMP_X,
+      Math.min(BROOK_CAST_CLAMP_X, clampedX + Math.sin(playerYaw) * 2.4),
     );
     const bpAim = brookProfile(aimX);
     let targetX = aimX;
@@ -622,7 +624,7 @@ export function createFishingController(scene: Scene): FishingController {
     const distToAim = Math.hypot(targetX - px, targetZ - pz);
     if (distToAim < 2.2) {
       const sideSign = Math.sin(playerYaw) >= 0 ? 1 : -1;
-      targetX = Math.max(-BROOK_SPAN_HALF_X + 2, Math.min(BROOK_SPAN_HALF_X - 2, px + sideSign * 3.6));
+      targetX = Math.max(-BROOK_CAST_CLAMP_X, Math.min(BROOK_CAST_CLAMP_X, px + sideSign * 3.6));
       targetZ = brookProfile(targetX).centerZ;
     } else if (distToAim > 7.5) {
       targetX = clampedX;
@@ -978,7 +980,7 @@ export function createFishingController(scene: Scene): FishingController {
 
       // 사령관이 바라보는 시냇물 방향(`angler.yaw`) 전방 수면에 찌가 자연스럽게 놓이도록 투영
       const castAheadX = angler.x + bodyDirX * 3.4 + (i - 1) * 0.28;
-      const targetX = Math.max(-BROOK_SPAN_HALF_X + 2, Math.min(BROOK_SPAN_HALF_X - 2, castAheadX));
+      const targetX = Math.max(-BROOK_CAST_CLAMP_X, Math.min(BROOK_CAST_CLAMP_X, castAheadX));
       const bp = brookProfile(targetX);
       const lateralOffset = (i % 2 === 0 ? -0.18 : 0.18) * Math.min(1, bp.halfWidth * 0.42);
       const targetZ = bp.centerZ + lateralOffset;

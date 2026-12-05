@@ -831,8 +831,10 @@ export const WorldLabelsOverlay = memo(
         const standupMap = standupEntriesByActorIdRef.current;
         const focusedStandupCid = standupFocusedCommodoreIdRef.current;
         const fullCardIds = standupFullCardIdsRef.current;
+        const seenActorIds = new Set<string>();
         for (let i = 0; i < positions.actorCount; i += 1) {
           const p = positions.actors[i]!;
+          seenActorIds.add(p.actorId);
           distMap.set(p.actorId, p.distance);
           const el = actorMap.get(p.actorId);
           if (!p.visible || !el) {
@@ -929,6 +931,12 @@ export const WorldLabelsOverlay = memo(
             actorScale,
             p.speechOffsetY ?? 0,
           );
+        }
+        // 프레임 투영 목록에서 제외된 DOM 앵커는 이전 좌표에 잔류하지 않도록 즉시 숨김 처리
+        for (const [id, el] of actorMap) {
+          if (!seenActorIds.has(id)) {
+            applyAnchorPosition(`actor:${id}`, el, 0, 0, false);
+          }
         }
 
         lastPlayerScreenRef.current.x = positions.player.x;

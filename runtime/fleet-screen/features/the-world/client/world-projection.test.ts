@@ -26,8 +26,13 @@ import {
   buildWorldActorRigSignature,
   type WorldCommodoreActorSpec,
 } from "../shared/world-actor-identity.js";
+import { distanceToBrookEdge } from "./engine/brook-geometry.js";
 import type { TheWorldClientDeps } from "./deps.js";
-import { buildWorldSnapshot } from "./world-projection.js";
+import {
+  buildWorldSnapshot,
+  MAX_WORLD_PLACE_RADIUS,
+  PLAZA_ZONE_RADIUS,
+} from "./world-projection.js";
 
 function makeSummary(overrides: Partial<ConsoleCommodoreSummary> & { readonly commodoreId: string }): ConsoleCommodoreSummary {
   return {
@@ -607,6 +612,56 @@ describe("world village 2-ring district clearance and shared-theater projection"
       expect(shared?.sharedCoOwnerTones).toHaveLength(2);
       expect(shared?.sharedCoOwnerTones?.[0]).toBe(tori!.tone);
       expect(exclusive?.sharedCoOwnerCount).toBeUndefined();
+    }
+  });
+});
+
+describe("world 176m multi-ring village placement invariants", () => {
+  it("keeps 18, 30, and 36 commodore villages non-overlapping, clear of plaza and brook, and within MAX_WORLD_PLACE_RADIUS", () => {
+    for (const count of [18, 30, 36] as const) {
+      const commodores: ConsoleCommodoreSummary[] = Array.from({ length: count }, (_, idx) => {
+        // Mix small, medium, and large (up to 9-district, r=12.7m) villages to stress-test clearance.
+        const theaterCount = idx % 5 === 0 ? 9 : idx % 3 === 0 ? 5 : 2;
+        const theaters = Array.from({ length: theaterCount }, (__, tIdx) => ({
+          theaterId: `th-${count}-${idx}-${tIdx}`,
+          label: `proj-${idx}-${tIdx}`,
+          status: "available" as const,
+        }));
+        return makeSummary({
+          commodoreId: `cmd-${count}-${idx}`,
+          alias: `사령관-${idx + 1}`,
+          theaters,
+        });
+      });
+
+      const deps = createWorldDepsFixture({
+        locale: "ko",
+        commodores,
+        asksByCommodoreId: new Map(),
+      });
+      const snapshot = buildWorldSnapshot(deps, null, {}, {}, {}, {}, {});
+      expect(snapshot.villages).toHaveLength(count);
+
+      let minPairClearance = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < snapshot.villages.length; i += 1) {
+        const a = snapshot.villages[i]!;
+        const radial = Math.hypot(a.x, a.z);
+        expect(radial).toBeLessThanOrEqual(MAX_WORLD_PLACE_RADIUS);
+
+        const plazaClearance = Math.hypot(a.x - 0, a.z - -1.5) - (PLAZA_ZONE_RADIUS + a.radius);
+        expect(plazaClearance).toBeGreaterThanOrEqual(4.0);
+
+        const brookClearance = distanceToBrookEdge(a.x, a.z) - a.radius;
+        expect(brookClearance).toBeGreaterThanOrEqual(2.0);
+
+        for (let j = i + 1; j < snapshot.villages.length; j += 1) {
+          const b = snapshot.villages[j]!;
+          const clearance = Math.hypot(a.x - b.x, a.z - b.z) - (a.radius + b.radius);
+          if (clearance < minPairClearance) minPairClearance = clearance;
+        }
+      }
+
+      expect(minPairClearance).toBeGreaterThanOrEqual(6.0);
     }
   });
 });

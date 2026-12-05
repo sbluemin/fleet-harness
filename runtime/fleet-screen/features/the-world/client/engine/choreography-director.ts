@@ -18,6 +18,7 @@ import {
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import {
+  WORLD_GUILD_HALL_POS,
   WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
   type WorldActorEmote,
@@ -44,7 +45,7 @@ import {
   type ActorEmoteKind,
   type ActorReactionTimers,
 } from "./actor-presentation-policy.js";
-import { BROOK_BRIDGES, brookProfile } from "./brook-geometry.js";
+import { BROOK_BRIDGES, BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
@@ -56,7 +57,7 @@ import type { RoundtableActorPresentationState } from "../roundtable/roundtable-
  * 사령관 · 지휘관 · 구성원 자율 생활 생태계 및 합동 연출 디렉터.
  *
  * - 건물·연못·우물·모닥불 슬라이딩 충돌 회피(`resolveMovement`) + 캐릭터 간 자연스러운 거리 유지(소프트 분리)
- * - 야간 모닥불 집결(광장 모닥불 2.8, 1.0 둘레 반원 착석), 플레이어 근접 시선 마주치기
+ * - 야간 모닥불 집결(광장 모닥불 `PLAZA_LAYOUT.campfire` 둘레 반원 착석), 플레이어 근접 시선 마주치기
  * - 목표 하달 · 전령 보고 하이파이브 · 선후행 바통 터치 · 완수 축포 연출
  */
 
@@ -253,20 +254,20 @@ const BRIDGE_CROSSINGS = BROOK_BRIDGES.map((bridge) => {
 });
 
 const MEADOW_EXCURSION_SPOTS: readonly PatrolWaypoint[] = [
-  // 중앙 길드 회관 앞 광장
-  { x: -0.4, z: -0.9, faceX: 0, faceZ: -5.2, leisureTag: "plaza" },
-  { x: 1.6, z: -1.4, faceX: 0, faceZ: -5.2, leisureTag: "plaza" },
-  // 제독 퀘스트 게시판 구경
-  { x: 3.8, z: -1.8, faceX: 5.5, faceZ: -2.9, leisureTag: "board" },
-  // 중앙 모닥불 & 벤치 휴식 둘레
-  { x: 1.1, z: 1.5, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 2.6, z: 3.85, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 4.5, z: 2.1, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
+  // 중앙 길드 회관 앞 광장 (PLAZA_LAYOUT / WORLD_GUILD_HALL_POS 단일 소스)
+  { x: WORLD_GUILD_HALL_POS.x - 0.6, z: WORLD_GUILD_HALL_POS.z + 4.4, faceX: WORLD_GUILD_HALL_POS.x, faceZ: WORLD_GUILD_HALL_POS.z, leisureTag: "plaza" },
+  { x: WORLD_GUILD_HALL_POS.x + 1.8, z: WORLD_GUILD_HALL_POS.z + 3.9, faceX: WORLD_GUILD_HALL_POS.x, faceZ: WORLD_GUILD_HALL_POS.z, leisureTag: "plaza" },
+  // 제독 퀘스트 게시판 구경 (WORLD_NOTICE_BOARD_POS 단일 소스)
+  { x: WORLD_NOTICE_BOARD_POS.x - 1.9, z: WORLD_NOTICE_BOARD_POS.z + 1.4, faceX: WORLD_NOTICE_BOARD_POS.x, faceZ: WORLD_NOTICE_BOARD_POS.z, leisureTag: "board" },
+  // 중앙 모닥불 & 벤치 휴식 둘레 (PLAZA_LAYOUT.campfire 단일 소스)
+  { x: PLAZA_LAYOUT.campfire.x - 1.85, z: PLAZA_LAYOUT.campfire.z + 0.55, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 0.25, z: PLAZA_LAYOUT.campfire.z + 3.05, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x + 1.85, z: PLAZA_LAYOUT.campfire.z + 1.15, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
   // 별빛 연못 비단잉어 구경 포인트 (연못 테두리 외곽 비충돌)
   { x: STARLIGHT_POND_POS.x - 2.55, z: STARLIGHT_POND_POS.z + 0.45, faceX: STARLIGHT_POND_POS.x, faceZ: STARLIGHT_POND_POS.z, leisureTag: "pond" },
   { x: STARLIGHT_POND_POS.x - 0.15, z: STARLIGHT_POND_POS.z + 2.75, faceX: STARLIGHT_POND_POS.x, faceZ: STARLIGHT_POND_POS.z, leisureTag: "pond" },
-  // 중앙 우물 & 이정표
-  { x: -2.3, z: -1.9, faceX: -3.9, faceZ: -3.5, leisureTag: "plaza" },
+  // 중앙 우물 & 이정표 (PLAZA_LAYOUT.well 단일 소스)
+  { x: PLAZA_LAYOUT.well.x + 1.9, z: PLAZA_LAYOUT.well.z + 0.6, faceX: PLAZA_LAYOUT.well.x, faceZ: PLAZA_LAYOUT.well.z, leisureTag: "plaza" },
   // 시냇물 북안 낚시터·목교 산책로
   { x: 1.35, z: 6.1, faceX: 1.4, faceZ: 9.2, leisureTag: "brook" },
   { x: 5.8, z: 5.5, faceX: 8.2, faceZ: 11.5, leisureTag: "brook" },
@@ -277,19 +278,19 @@ const MEADOW_EXCURSION_SPOTS: readonly PatrolWaypoint[] = [
 ];
 
 const CAMPFIRE_NIGHT_SPOTS: readonly PatrolWaypoint[] = [
-  { x: 1.1, z: 1.3, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 2.55, z: 3.95, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 4.5, z: 2.25, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
-  { x: 1.4, z: -0.5, faceX: 2.8, faceZ: 1.0, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 1.85, z: PLAZA_LAYOUT.campfire.z + 0.35, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 0.25, z: PLAZA_LAYOUT.campfire.z + 3.10, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x + 1.85, z: PLAZA_LAYOUT.campfire.z + 1.25, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
+  { x: PLAZA_LAYOUT.campfire.x - 1.45, z: PLAZA_LAYOUT.campfire.z - 1.55, faceX: PLAZA_LAYOUT.campfire.x, faceZ: PLAZA_LAYOUT.campfire.z, leisureTag: "campfire" },
 ];
 
-/** 모닥불(2.8, 1.0) 북·동·서쪽 카메라 맞은편 동행 합석 좌석(남쪽 벤치 2.8, 2.55 & 카메라 시야 가림 방지). */
+/** 모닥불(`PLAZA_LAYOUT.campfire`) 북·서·북동쪽 카메라 맞은편 동행 합석 좌석(남쪽·동쪽 벤치 콜라이더 완전 이격, 1명 합석 시 정면 북측 우선). */
 const CAMPFIRE_COMPANION_SEATS: readonly { readonly x: number; readonly z: number }[] = [
-  { x: 4.55, z: 0.45 },  // 0: 동북동
-  { x: 3.75, z: -0.75 }, // 1: 북동
-  { x: 2.80, z: -1.15 }, // 2: 북쪽 정면
-  { x: 1.85, z: -0.75 }, // 3: 북서
-  { x: 1.05, z: 0.45 },  // 4: 서북서
+  { x: PLAZA_LAYOUT.campfire.x, z: PLAZA_LAYOUT.campfire.z - 2.15 },        // 0: 북쪽 정면 (카메라·제독 맞은편)
+  { x: PLAZA_LAYOUT.campfire.x - 1.25, z: PLAZA_LAYOUT.campfire.z - 1.75 }, // 1: 북서
+  { x: PLAZA_LAYOUT.campfire.x + 1.15, z: PLAZA_LAYOUT.campfire.z - 1.85 }, // 2: 북동 (동쪽 벤치 북단 1.5m+ 이격)
+  { x: PLAZA_LAYOUT.campfire.x - 2.05, z: PLAZA_LAYOUT.campfire.z - 0.55 }, // 3: 서쪽
+  { x: PLAZA_LAYOUT.campfire.x - 2.05, z: PLAZA_LAYOUT.campfire.z + 0.65 }, // 4: 서남서 (남쪽 벤치 2.2m+ 이격)
 ];
 
 function vividToneHex(tone: keyof typeof PLUSH_VIVID_TONES): number {
@@ -2008,8 +2009,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       if (Math.hypot(x - PLAZA_LAYOUT.well.x, z - PLAZA_LAYOUT.well.z) < 1.92) return false;
       if (Math.hypot(x - MAILBOX_POS.x, z - MAILBOX_POS.z) < 1.48) return false;
       if (Math.hypot(x - PARADE_BELL_POS.x, z - PARADE_BELL_POS.z) < 2.45) return false;
-      // 소집 종루(x=-5.4, z=2.3) 정면 시야 뒤쪽 음영 구역 회피
-      if (x < -4.4 && z > -0.35 && z < 3.0) return false;
+      // 소집 종루(PARADE_BELL_POS) 정면 시야 뒤쪽 음영 구역 회피
+      if (x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
       if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 1.85) return false;
       if (Math.hypot(x - PLAZA_LAYOUT.guildHall.x, z - (PLAZA_LAYOUT.guildHall.z + 0.15)) < 3.58) return false;
       if (Math.hypot(x - PLAZA_LAYOUT.windmill.x, z - PLAZA_LAYOUT.windmill.z) < 2.25) return false;
@@ -3235,8 +3236,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             m.flightRoll *= Math.max(0, 1 - dt * 12);
             m.flightPitch *= Math.max(0, 1 - dt * 12);
 
-            // 6) 모닥불 합석 동행: 모닥불(2.8, 1.0) 기준 북·동·서쪽(남쪽 벤치·카메라 맞은편 호)에 둘러앉아 불멍!
+            // 6) 모닥불 합석 동행: 모닥불(PLAZA_LAYOUT.campfire) 기준 북·동·서쪽(남쪽 벤치·카메라 맞은편 호)에 둘러앉아 불멍!
             if (pCampfire) {
+              const cfX = PLAZA_LAYOUT.campfire.x;
+              const cfZ = PLAZA_LAYOUT.campfire.z;
               let seatX: number;
               let seatZ: number;
               const presetSeat = CAMPFIRE_COMPANION_SEATS[slotIndex];
@@ -3249,18 +3252,38 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 const theta = outerCount === 1
                   ? -Math.PI * 0.5
                   : -0.18 - (outerIdx / (outerCount - 1)) * (Math.PI - 0.36);
-                seatX = 2.8 + Math.cos(theta) * 3.25;
-                seatZ = 1.0 + Math.sin(theta) * 3.25;
+                seatX = cfX + Math.cos(theta) * 3.35;
+                seatZ = cfZ + Math.sin(theta) * 3.35;
               }
               const sd = Math.hypot(seatX - m.x, seatZ - m.z);
               if (sd > 0.36) {
+                // 모닥불 반대편에서 직진 시 화덕 콜라이더(r=1.36m)에 걸리지 않도록 외곽 반경 2.28m 원호로 부드럽게 우회
+                let navX = seatX;
+                let navZ = seatZ;
+                const distFromFire = Math.hypot(m.x - cfX, m.z - cfZ);
+                if (distFromFire < 5.5) {
+                  const aCur = Math.atan2(m.z - cfZ, m.x - cfX);
+                  const aSeat = Math.atan2(seatZ - cfZ, seatX - cfX);
+                  let dAng = aSeat - aCur;
+                  while (dAng > Math.PI) dAng -= Math.PI * 2;
+                  while (dAng < -Math.PI) dAng += Math.PI * 2;
+                  if (Math.abs(dAng) > 0.65) {
+                    const aStep = aCur + Math.sign(dAng) * Math.min(Math.abs(dAng), 0.72);
+                    const orbitR = 2.28;
+                    navX = cfX + Math.cos(aStep) * orbitR;
+                    navZ = cfZ + Math.sin(aStep) * orbitR;
+                  }
+                }
+                const nd = Math.hypot(navX - m.x, navZ - m.z);
                 const step = Math.min(sd, 3.6 * dt);
-                const resolved = resolveMovement(m.x, m.z, m.x + ((seatX - m.x) / sd) * step, m.z + ((seatZ - m.z) / sd) * step, 0.44);
+                const dirX = nd > 1e-4 ? (navX - m.x) / nd : (seatX - m.x) / sd;
+                const dirZ = nd > 1e-4 ? (navZ - m.z) / nd : (seatZ - m.z) / sd;
+                const resolved = resolveMovement(m.x, m.z, m.x + dirX * step, m.z + dirZ * step, 0.44);
                 m.x = resolved.x;
                 m.z = resolved.z;
                 m.tx = seatX;
                 m.tz = seatZ;
-                m.yaw = Math.atan2(seatX - m.x, seatZ - m.z);
+                m.yaw = Math.atan2(dirX, dirZ);
                 m.moving = true;
                 m.moveSpeed = 3.2;
                 m.worldAnim = "walk";
@@ -3271,7 +3294,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 m.tz = m.z;
                 m.moving = false;
                 m.moveSpeed = 0;
-                const fireYaw = Math.atan2(2.8 - m.x, 1.0 - m.z);
+                const fireYaw = Math.atan2(cfX - m.x, cfZ - m.z);
                 let df = fireYaw - m.yaw;
                 while (df > Math.PI) df -= Math.PI * 2;
                 while (df < -Math.PI) df += Math.PI * 2;
@@ -3279,8 +3302,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 m.worldAnim = isNight ? "doze" : "sit";
                 m.expression = isNight ? "sleepy" : "happy";
                 m.blush = 0.48;
-                m.gazeTargetX = 2.8;
-                m.gazeTargetZ = 1.0;
+                m.gazeTargetX = cfX;
+                m.gazeTargetZ = cfZ;
               }
               continue;
             }
@@ -3693,10 +3716,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             patrolFaceZ = playerPos.z;
             const bpPlayer = brookProfile(playerPos.x);
             const playerNearBrook =
-              Math.abs(playerPos.x) <= 86
+              Math.abs(playerPos.x) <= BROOK_SPAN_HALF_X
               && Math.abs(playerPos.z - bpPlayer.centerZ) <= bpPlayer.halfWidth + 3.4;
             const playerNearLandmark =
-              Math.hypot(playerPos.x - 2.8, playerPos.z - 1.0) <= 3.6
+              Math.hypot(playerPos.x - PLAZA_LAYOUT.campfire.x, playerPos.z - PLAZA_LAYOUT.campfire.z) <= 3.6
               || Math.hypot(playerPos.x - PARADE_BELL_POS.x, playerPos.z - PARADE_BELL_POS.z) <= 2.9
               || Math.hypot(playerPos.x - MAILBOX_POS.x, playerPos.z - MAILBOX_POS.z) <= 2.8;
             const attentionStopDist = (playerNearBrook || playerNearLandmark) ? 4.5 : 3.4;
@@ -4071,16 +4094,23 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
                 tr.calloutCooldown = 12.0 + Math.random() * 6.0;
               }
             }
-          } else if (!m.carrying && m.spec.state === "idle" && isNight && Math.hypot(m.spec.homeX - 2.8, m.spec.homeZ - 1.0) < 36) {
-            // 밤이 되면 광장 인근의 유휴(idle) 에이전트들이 모닥불(2.8, 1.0) 둘레 다중 링에 A* 경로로 이동해 둘러앉음
+          } else if (
+            !m.carrying
+            && m.spec.state === "idle"
+            && isNight
+            && Math.hypot(m.spec.homeX - PLAZA_LAYOUT.campfire.x, m.spec.homeZ - PLAZA_LAYOUT.campfire.z) < 68
+          ) {
+            // 밤이 되면 광장 및 1링 인근 유휴(idle) 에이전트들이 모닥불(PLAZA_LAYOUT.campfire) 둘레 다중 링에 A* 경로로 이동해 둘러앉음
+            const cfX = PLAZA_LAYOUT.campfire.x;
+            const cfZ = PLAZA_LAYOUT.campfire.z;
             const seatAngle = idx * 1.15 + 0.4;
             const seatRadius = 2.65 + (idx % 3) * 0.85;
-            const seatX = 2.8 + Math.cos(seatAngle) * seatRadius;
-            const seatZ = 1.0 + Math.sin(seatAngle) * seatRadius;
-            patrolFaceX = 2.8;
-            patrolFaceZ = 1.0;
-            moveSpeed = 2.35;
-            const farFromCampfire = Math.hypot(m.x - 2.8, m.z - 1.0) > 4.4;
+            const seatX = cfX + Math.cos(seatAngle) * seatRadius;
+            const seatZ = cfZ + Math.sin(seatAngle) * seatRadius;
+            patrolFaceX = cfX;
+            patrolFaceZ = cfZ;
+            moveSpeed = 2.55;
+            const farFromCampfire = Math.hypot(m.x - cfX, m.z - cfZ) > 4.4;
             if (crew.mode !== "campfire" && crew.recoverCooldown <= 0 && farFromCampfire) {
               planCrewRoute(m, crew, seatX, seatZ, "campfire", isWalkable);
             } else if (crew.route.length > 0 && Math.hypot(m.tx - m.x, m.tz - m.z) < 0.35) {
@@ -4719,10 +4749,10 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         }
       }
 
-      // 모닥불 불티 (광장 모닥불 2.8, 1.0) — InstancedMesh 풀로 0 할당
+      // 모닥불 불티 (광장 모닥불 PLAZA_LAYOUT.campfire 단일 소스) — InstancedMesh 풀로 0 할당
       if (Math.random() < dt * 5.5) {
-        const fx = 2.8 + (Math.random() - 0.5) * 0.32;
-        const fz = 1.0 + (Math.random() - 0.5) * 0.32;
+        const fx = PLAZA_LAYOUT.campfire.x + (Math.random() - 0.5) * 0.32;
+        const fz = PLAZA_LAYOUT.campfire.z + (Math.random() - 0.5) * 0.32;
         pushParticle({
           x: fx,
           y: 0.72,

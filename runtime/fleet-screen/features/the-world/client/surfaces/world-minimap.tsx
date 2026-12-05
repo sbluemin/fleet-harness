@@ -8,7 +8,7 @@ import {
   type WorldTaskforceSummary,
   type WorldVillageSpec,
 } from "../../shared/world-types.js";
-import { brookProfile } from "../engine/brook-geometry.js";
+import { BROOK_SPAN_HALF_X, brookProfile } from "../engine/brook-geometry.js";
 import { getWorldT } from "../i18n/index.js";
 import type { WorldMinimapMode, WorldOperationFlag } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
@@ -31,13 +31,13 @@ const EXPANDED_SVG_SIZE = 380;
 const EXPANDED_CENTER = EXPANDED_SVG_SIZE * 0.5;
 const EXPANDED_DRAW_RADIUS = 158;
 
-const MIN_WORLD_RADIUS_COMPACT = 54;
-const MAX_WORLD_RADIUS_COMPACT = 104;
-const MIN_WORLD_RADIUS_EXPANDED = 58;
-const MAX_WORLD_RADIUS_EXPANDED = 112;
+const MIN_WORLD_RADIUS_COMPACT = 64;
+const MAX_WORLD_RADIUS_COMPACT = 188;
+const MIN_WORLD_RADIUS_EXPANDED = 68;
+const MAX_WORLD_RADIUS_EXPANDED = 196;
 
-/** `world-projection.ts`의 1링(≈44m)·2링(≈64m)·3링(≈80m) 마을 링 가이드 기준 반경(m). */
-const VILLAGE_RING_GUIDES_M = [44, 64, 80] as const;
+/** `world-projection.ts`의 1링(≈56m)·2링(≈102m)·3링(≈146m) 마을 링 가이드 기준 반경(m). */
+const VILLAGE_RING_GUIDES_M = [56, 102, 146] as const;
 
 interface MapMetrics {
   readonly svgSize: number;
@@ -59,12 +59,12 @@ export function computeMapWorldRadius(
   if (expanded) {
     return Math.max(
       MIN_WORLD_RADIUS_EXPANDED,
-      Math.min(MAX_WORLD_RADIUS_EXPANDED, Math.ceil(maxDist * 1.24)),
+      Math.min(MAX_WORLD_RADIUS_EXPANDED, Math.ceil(maxDist * 1.22)),
     );
   }
   return Math.max(
     MIN_WORLD_RADIUS_COMPACT,
-    Math.min(MAX_WORLD_RADIUS_COMPACT, Math.ceil(maxDist * 1.18)),
+    Math.min(MAX_WORLD_RADIUS_COMPACT, Math.ceil(maxDist * 1.16)),
   );
 }
 
@@ -85,19 +85,18 @@ function projectToMap(
   };
 }
 
-function resolveVillageDotRadius(tier: WorldDevelopmentTier, expanded: boolean): number {
+function resolveVillageDotRadius(
+  tier: WorldDevelopmentTier,
+  expanded: boolean,
+  villageCount: number,
+): number {
+  const denseScale = villageCount > 22 ? (expanded ? 0.82 : 0.80) : 1.0;
   if (expanded) {
-    if (tier >= 5) return 8.2;
-    if (tier === 4) return 7.2;
-    if (tier === 3) return 6.3;
-    if (tier === 2) return 5.5;
-    return 4.8;
+    const base = tier >= 5 ? 8.2 : tier === 4 ? 7.2 : tier === 3 ? 6.3 : tier === 2 ? 5.5 : 4.8;
+    return Math.round(base * denseScale * 10) / 10;
   }
-  if (tier >= 5) return 5.4;
-  if (tier === 4) return 4.8;
-  if (tier === 3) return 4.2;
-  if (tier === 2) return 3.6;
-  return 3.1;
+  const base = tier >= 5 ? 5.4 : tier === 4 ? 4.8 : tier === 3 ? 4.2 : tier === 2 ? 3.6 : 3.1;
+  return Math.round(base * denseScale * 10) / 10;
 }
 
 interface SharedVillageLink {
@@ -126,11 +125,15 @@ function computeExpandedLabelPlacements(
   }[],
   svgSize: number,
 ): ReadonlyMap<string, ExpandedLabelPlacement> {
+  const dense = nodes.length > 22;
+  const charW = dense ? 7.2 : 8.4;
+  const maxWidth = dense ? 74 : 92;
+  const minWidth = dense ? 30 : 36;
+  const labelHeight = dense ? 13 : 15;
   const items = nodes.map((n) => {
-    const charW = 8.4;
-    const width = Math.max(36, Math.min(92, n.label.length * charW + (n.hasAttention ? 22 : 12)));
-    const placeAbove = n.my > svgSize - 34;
-    const ly = placeAbove ? n.my - n.dotR - 11 : n.my + n.dotR + 12;
+    const width = Math.max(minWidth, Math.min(maxWidth, n.label.length * charW + (n.hasAttention ? 18 : 10)));
+    const placeAbove = n.my > svgSize - 32;
+    const ly = placeAbove ? n.my - n.dotR - (dense ? 9 : 11) : n.my + n.dotR + (dense ? 10 : 12);
     const lx = Math.max(width * 0.5 + 8, Math.min(svgSize - width * 0.5 - 8, n.mx));
     return {
       villageId: n.id,
@@ -139,18 +142,19 @@ function computeExpandedLabelPlacements(
       lx,
       ly,
       width,
-      height: 15,
+      height: labelHeight,
     };
   });
 
-  // 18마을 확장 전술 지도에서도 인접 이름표가 겹치지 않도록 경량 2D 오프셋 보정(<=24노드, 마운트/스냅샷 변경 시 1회)
-  for (let pass = 0; pass < 4; pass += 1) {
+  // 34~36+ 마을 확장 전술 지도에서도 인접 이름표가 겹치지 않도록 경량 2D 오프셋 보정(마운트/스냅샷 변경 시 1회)
+  const passes = dense ? 6 : 4;
+  for (let pass = 0; pass < passes; pass += 1) {
     for (let i = 0; i < items.length; i += 1) {
       const a = items[i]!;
       for (let j = i + 1; j < items.length; j += 1) {
         const b = items[j]!;
-        const minDx = (a.width + b.width) * 0.5 + 3;
-        const minDy = (a.height + b.height) * 0.5 + 2;
+        const minDx = (a.width + b.width) * 0.5 + (dense ? 2 : 3);
+        const minDy = (a.height + b.height) * 0.5 + (dense ? 1.5 : 2);
         const dx = b.lx - a.lx;
         const dy = b.ly - a.ly;
         if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
@@ -162,8 +166,21 @@ function computeExpandedLabelPlacements(
             a.ly += pushY;
             b.ly -= pushY;
           }
-          a.ly = Math.max(18, Math.min(svgSize - 12, a.ly));
-          b.ly = Math.max(18, Math.min(svgSize - 12, b.ly));
+          a.ly = Math.max(16, Math.min(svgSize - 11, a.ly));
+          b.ly = Math.max(16, Math.min(svgSize - 11, b.ly));
+          // 상·하단 경계 근처에서 수직 분리가 포화될 때는 수평으로도 미세 분산
+          if (dense && Math.abs(b.ly - a.ly) < minDy * 0.85) {
+            const pushX = Math.min(8, (minDx - Math.abs(dx)) * 0.22);
+            if (dx >= 0) {
+              a.lx -= pushX;
+              b.lx += pushX;
+            } else {
+              a.lx += pushX;
+              b.lx -= pushX;
+            }
+            a.lx = Math.max(a.width * 0.5 + 6, Math.min(svgSize - a.width * 0.5 - 6, a.lx));
+            b.lx = Math.max(b.width * 0.5 + 6, Math.min(svgSize - b.width * 0.5 - 6, b.lx));
+          }
         }
       }
     }
@@ -312,11 +329,17 @@ export const WorldMinimap = memo(
 
     const brookPathD = useMemo(() => {
       const pts: string[] = [];
-      const span = Math.min(82, Math.floor(metrics.worldRadius * 0.92));
-      for (let x = -span; x <= span; x += 6) {
+      const span = Math.min(BROOK_SPAN_HALF_X - 4, Math.floor(metrics.worldRadius * 0.92));
+      const step = Math.max(6, Math.round(span / 16));
+      for (let x = -span; x <= span; x += step) {
         const bp = brookProfile(x);
         const { mx, my } = projectToMap(x, bp.centerZ, metrics);
         pts.push(`${pts.length === 0 ? "M" : "L"}${mx.toFixed(1)} ${my.toFixed(1)}`);
+      }
+      if (span % step !== 0) {
+        const bp = brookProfile(span);
+        const { mx, my } = projectToMap(span, bp.centerZ, metrics);
+        pts.push(`L${mx.toFixed(1)} ${my.toFixed(1)}`);
       }
       return pts.join(" ");
     }, [metrics]);
@@ -349,7 +372,7 @@ export const WorldMinimap = memo(
         const isAttention = v.needsAttention || v.openAsksCount > 0;
         const isWorking = Boolean(v.workStep) || v.activeObjectiveCount > 0;
         const isPinned = pinnedCommodoreIds.has(v.commodoreId);
-        const dotR = resolveVillageDotRadius(v.overallTier, expanded);
+        const dotR = resolveVillageDotRadius(v.overallTier, expanded, villages.length);
         return {
           village: v,
           mx: pt.mx,
@@ -738,7 +761,14 @@ export const WorldMinimap = memo(
                 }}
               >
                 <title>{`${v.label} (${tooltipSub})`}</title>
-                <circle r={expanded ? Math.max(13, dotR + 6) : Math.max(7.2, dotR + 2.8)} className="the-world-minimap-hit" />
+                <circle
+                  r={
+                    expanded
+                      ? (villages.length > 22 ? Math.max(10.5, dotR + 4.5) : Math.max(13, dotR + 6))
+                      : (villages.length > 22 ? Math.max(5.8, dotR + 2.0) : Math.max(7.2, dotR + 2.8))
+                  }
+                  className="the-world-minimap-hit"
+                />
                 {isAttention || isWorking ? (
                   <circle r={dotR + (expanded ? 4.8 : 3.0)} className="the-world-minimap-pulse" />
                 ) : null}

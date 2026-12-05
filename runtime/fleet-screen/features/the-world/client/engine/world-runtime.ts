@@ -4,6 +4,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CircleGeometry,
+  Color,
   DoubleSide,
   DynamicDrawUsage,
   GLSL3,
@@ -12,6 +13,7 @@ import {
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshLambertMaterial,
   type Object3D,
   OrthographicCamera,
   PCFShadowMap,
@@ -22,6 +24,7 @@ import {
   Raycaster,
   Scene,
   ShaderMaterial,
+  SphereGeometry,
   SRGBColorSpace,
   Vector2,
   Vector3,
@@ -68,6 +71,7 @@ import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import { applyActorConversingOverride, computeActorLift } from "./actor-presentation-policy.js";
 import { brookProfile, distanceToBrookEdge } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
+import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
@@ -600,6 +604,40 @@ function isInsideViewport(x: number, y: number, cssW: number, cssH: number): boo
 declare global {
   interface Window {
     __fleetWorldPerf?: (() => WorldRenderStats) | undefined;
+    __fleetWorldInspect?:
+      | (() => {
+          readonly player: {
+            readonly x: number;
+            readonly y: number;
+            readonly z: number;
+            readonly yaw: number;
+            readonly flying: boolean;
+            readonly flightAlt: number;
+            readonly moveSpeed: number;
+            readonly surface: string;
+          };
+          readonly villages: readonly {
+            readonly id: string;
+            readonly label: string;
+            readonly x: number;
+            readonly z: number;
+            readonly radius: number;
+            readonly tier: number;
+          }[];
+          readonly placedModels: Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
+          readonly warpTo: (
+            x: number,
+            z: number,
+            opts?: {
+              readonly lookAtX?: number;
+              readonly lookAtZ?: number;
+              readonly camDist?: number;
+              readonly camPitch?: number;
+              readonly camYawOffset?: number;
+            },
+          ) => void;
+        })
+      | undefined;
   }
 }
 
@@ -625,7 +663,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   acquireUnitGeometries();
 
   const scene = new Scene();
-  const camera = new PerspectiveCamera(46, 16 / 9, 0.4, 720);
+  const camera = new PerspectiveCamera(46, 16 / 9, 0.4, 1480);
 
   // PMREM 기반 IBL 환경맵: 돌·목재·기와·금속 PBR 재질에 은은한 하늘 반사와 깊이감을 부여한다.
   const pmremGenerator = new PMREMGenerator(renderer);
@@ -707,11 +745,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     liveActorPosScratch.z = m.z;
     return liveActorPosScratch;
   };
+  const livingWorkflowCamScratch = { x: 0, z: 0 };
   const livingWorkflowCtx = {
     nightFactor: 0,
     flightAltitude: 0,
     reducedMotion: false,
     getActorPosition: getLiveActorPosition,
+    cameraPos: livingWorkflowCamScratch,
   };
   const villageAura = createVillageAuraController(scene, meadow.getGroundHeight);
   const fishing = createFishingController(scene);
@@ -916,6 +956,31 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   groundRingMesh.visible = false;
   scene.add(groundRingMesh);
 
+  // ☁️ 원거리 캐릭터 경량 컬러 프록시 InstancedMesh (단일 1 draw call — 96m+/122m+ 원경에서도 몸체·이름표 상시 일치, 공유 리그 무변경)
+  const MAX_FAR_ACTOR_PROXIES = 160;
+  const farActorProxyGeo = new SphereGeometry(0.56, 12, 10);
+  const farActorProxyMat = new MeshLambertMaterial({
+    color: 0xffffff,
+    emissive: 0x000000,
+    emissiveIntensity: 0.28,
+  });
+  const farActorProxyInst = new InstancedMesh(farActorProxyGeo, farActorProxyMat, MAX_FAR_ACTOR_PROXIES);
+  farActorProxyInst.count = 0;
+  farActorProxyInst.visible = false;
+  farActorProxyInst.castShadow = false;
+  farActorProxyInst.receiveShadow = false;
+  farActorProxyInst.frustumCulled = false;
+  farActorProxyInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  const farProxyColorScratch = new Color(1, 1, 1);
+  // 초기 1회 색상을 기록해 scene.add 이전에 instanceColor 버퍼를 선할당(USE_INSTANCING_COLOR 컴파일 보장)
+  farActorProxyInst.setColorAt(0, farProxyColorScratch);
+  if (farActorProxyInst.instanceColor) {
+    farActorProxyInst.instanceColor.setUsage(DynamicDrawUsage);
+  }
+  scene.add(farActorProxyInst);
+  let lastActorLodFullCount = 0;
+  let lastActorLodProxyCount = 0;
+
   let shadowFrameCounter = 0;
   let shadowBurstFrames = 4; // 초기 마운트 직후 4프레임만 즉시 갱신하고 이후 4~20Hz 적응형 스로틀로 전환
   let prevShadowCamX = 0;
@@ -942,7 +1007,27 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   });
   scene.add(playerRig.group);
 
-  const actorRigs = new Map<string, { sig: string; rig: MongleActorRig }>();
+  interface ActorRigEntry {
+    readonly sig: string;
+    readonly rig: MongleActorRig;
+    shadowEnabled: boolean;
+    poseInitialized: boolean;
+    lodStage: "full" | "mid" | "far-proxy" | "hidden";
+    bodyVisible: boolean;
+    farProxyIndex: number;
+    camDist: number;
+    bodyScreenX: number;
+    bodyScreenY: number;
+    bodyInViewport: boolean;
+  }
+  const actorRigs = new Map<string, ActorRigEntry>();
+  const setActorRigCastShadow = (group: Object3D, enabled: boolean): void => {
+    group.traverse((child) => {
+      if (child instanceof Mesh) {
+        child.castShadow = enabled;
+      }
+    });
+  };
   let currentVillages: readonly WorldVillageSpec[] = [];
   let currentActors: readonly WorldActorSpec[] = [];
   let currentHoveredDistrict: WorldDistrictSpec | null = null;
@@ -1167,8 +1252,137 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   } = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0, bloomEnabled: false };
 
   const getRenderStats = (): WorldRenderStats => ({ ...lastRenderStats });
+  const getWorldInspect = () => ({
+    player: {
+      x: Math.round(playerCtrl.player.x * 100) / 100,
+      y: Math.round(playerCtrl.player.y * 100) / 100,
+      z: Math.round(playerCtrl.player.z * 100) / 100,
+      yaw: Math.round(playerCtrl.player.yaw * 1000) / 1000,
+      flying: playerCtrl.player.flying,
+      flightAlt: Math.round(playerCtrl.player.flightAlt * 100) / 100,
+      moveSpeed: Math.round(playerCtrl.player.moveSpeed * 100) / 100,
+      surface: resolveSurface(playerCtrl.player.x, playerCtrl.player.z),
+    },
+    villages: currentVillages.map((v) => ({
+      id: v.id,
+      label: v.label,
+      x: Math.round(v.x * 100) / 100,
+      z: Math.round(v.z * 100) / 100,
+      radius: Math.round(v.radius * 100) / 100,
+      tier: v.overallTier,
+    })),
+    placedModels: meadow.getPlacedModelSamples(),
+    actorLod: {
+      fullRigCount: lastActorLodFullCount,
+      farProxyCount: lastActorLodProxyCount,
+      farProxyMeshVisible: farActorProxyInst.visible,
+      farProxyHasInstanceColor: Boolean(farActorProxyInst.instanceColor),
+    },
+    campfire: {
+      x: PLAZA_LAYOUT.campfire.x,
+      z: PLAZA_LAYOUT.campfire.z,
+      benchX: WORLD_CAMPFIRE_BENCH_POS.x,
+      benchZ: WORLD_CAMPFIRE_BENCH_POS.z,
+      playerDist: Math.round(
+        Math.hypot(playerCtrl.player.x - PLAZA_LAYOUT.campfire.x, playerCtrl.player.z - PLAZA_LAYOUT.campfire.z) * 100,
+      ) / 100,
+      spatialAmbienceDist: Math.round(spatialAmbienceScratch.campfireDist * 100) / 100,
+      sittingAtCampfire: playerCtrl.isSittingAtCampfire(),
+      nightFactor: Math.round(skyLighting.getNightFactor() * 1000) / 1000,
+    },
+    actors: Array.from(director.motions.values()).map((m) => {
+      const entry = actorRigs.get(m.spec.id);
+      let slot: WorldFrameActorPosition | null = null;
+      for (let i = 0; i < framePositions.actorCount; i += 1) {
+        const cand = actorPosPool[i];
+        if (cand && cand.actorId === m.spec.id) {
+          slot = cand;
+          break;
+        }
+      }
+      return {
+        id: m.spec.id,
+        name: m.spec.name,
+        role: m.spec.role,
+        state: m.spec.state,
+        x: Math.round(m.x * 100) / 100,
+        z: Math.round(m.z * 100) / 100,
+        tx: Math.round(m.tx * 100) / 100,
+        tz: Math.round(m.tz * 100) / 100,
+        worldAnim: m.worldAnim,
+        distToCampfire: Math.round(
+          Math.hypot(m.x - PLAZA_LAYOUT.campfire.x, m.z - PLAZA_LAYOUT.campfire.z) * 100,
+        ) / 100,
+        gazeTargetX: m.gazeTargetX !== null ? Math.round(m.gazeTargetX * 100) / 100 : null,
+        gazeTargetZ: m.gazeTargetZ !== null ? Math.round(m.gazeTargetZ * 100) / 100 : null,
+        lodStage: entry?.lodStage ?? "hidden",
+        bodyVisible: entry?.bodyVisible ?? false,
+        rigGroupVisible: entry?.rig.group.visible ?? false,
+        farProxyIndex: entry && entry.farProxyIndex >= 0 ? entry.farProxyIndex : null,
+        camDist: entry ? Math.round(entry.camDist * 100) / 100 : null,
+        labelVisible: slot?.visible ?? false,
+        labelScreen: slot?.visible
+          ? { x: Math.round(slot.x * 10) / 10, y: Math.round(slot.y * 10) / 10 }
+          : null,
+        bodyScreen: entry && Number.isFinite(entry.bodyScreenX) && Number.isFinite(entry.bodyScreenY)
+          ? {
+              x: Math.round(entry.bodyScreenX * 10) / 10,
+              y: Math.round(entry.bodyScreenY * 10) / 10,
+              inViewport: entry.bodyInViewport,
+            }
+          : null,
+      };
+    }),
+    visibleVillageSigns: (() => {
+      const out: {
+        readonly villageId: string;
+        readonly commodoreId: string;
+        readonly label: string;
+        readonly kind: "sky-pin" | "village-sign";
+        readonly distance: number;
+        readonly labelScreen: { readonly x: number; readonly y: number };
+      }[] = [];
+      const kind = playerCtrl.isOverviewMode() ? "sky-pin" : "village-sign";
+      for (let i = 0; i < framePositions.villageCount; i += 1) {
+        const slot = villagePosPool[i];
+        if (!slot || !slot.visible) continue;
+        const spec = currentVillages.find((v) => v.id === slot.villageId);
+        out.push({
+          villageId: slot.villageId,
+          commodoreId: slot.commodoreId,
+          label: spec?.label ?? slot.villageId,
+          kind,
+          distance: Math.round(slot.distance * 100) / 100,
+          labelScreen: { x: Math.round(slot.x * 10) / 10, y: Math.round(slot.y * 10) / 10 },
+        });
+      }
+      return out;
+    })(),
+    warpTo: (
+      x: number,
+      z: number,
+      opts?: {
+        readonly lookAtX?: number;
+        readonly lookAtZ?: number;
+        readonly camDist?: number;
+        readonly camPitch?: number;
+        readonly camYawOffset?: number;
+      },
+    ) => {
+      playerCtrl.teleportTo(x, z, meadow.getGroundHeight, meadow.resolveMovement, {
+        exactLanding: true,
+        snapCamera: true,
+        ...(opts?.lookAtX !== undefined ? { lookAtX: opts.lookAtX } : {}),
+        ...(opts?.lookAtZ !== undefined ? { lookAtZ: opts.lookAtZ } : {}),
+        ...(opts?.camDist !== undefined ? { camDist: opts.camDist } : {}),
+        ...(opts?.camPitch !== undefined ? { camPitch: opts.camPitch } : {}),
+        ...(opts?.camYawOffset !== undefined ? { camYawOffset: opts.camYawOffset } : {}),
+      });
+    },
+  });
   if (typeof window !== "undefined") {
     window.__fleetWorldPerf = getRenderStats;
+    window.__fleetWorldInspect = getWorldInspect;
   }
 
   let elapsed = 0;
@@ -1729,7 +1943,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     ) {
       // 북쪽 열린 초원에서의 3/4 부감 프레이밍(yaw=2.71, pitch=0.34, dist=10.0):
       // 우측 드로어(~560px) 왼쪽 영역 중앙에 파빌리온·참여 사령관 전원과 말풍선이 대칭으로 들어오고,
-      // 남쪽 소나무(-8.6,1.5)·우물(-3.8,-1.4)·기둥·크리스털 가림 없이 3명 얼굴이 모두 보이게 배치한다.
+      // 주변 수목·우물(PLAZA_LAYOUT.well)·기둥·크리스털 가림 없이 3명 얼굴이 모두 보이게 배치한다.
       const rtCamYaw = 2.71;
       const rtCamPitch = 0.34;
       const rtCamDist = 10.0;
@@ -2090,7 +2304,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     if (spatialAmbienceAccum >= 0.12) {
       spatialAmbienceAccum = 0;
       spatialAmbienceScratch.brookDist = meadow.getNearestBrookDist(playerCtrl.player.x, playerCtrl.player.z);
-      spatialAmbienceScratch.campfireDist = Math.hypot(playerCtrl.player.x - 2.8, playerCtrl.player.z - 1.0);
+      spatialAmbienceScratch.campfireDist = Math.hypot(
+        playerCtrl.player.x - PLAZA_LAYOUT.campfire.x,
+        playerCtrl.player.z - PLAZA_LAYOUT.campfire.z,
+      );
       spatialAmbienceScratch.forestDist = meadow.getNearestForestDist(playerCtrl.player.x, playerCtrl.player.z);
       spatialAmbienceScratch.isNight = skyLighting.getNightFactor() > 0.45;
       spatialAmbienceScratch.isRain = currentWeather === "rain";
@@ -2142,16 +2359,35 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     livingWorkflowCtx.nightFactor = skyLighting.nightFactor;
     livingWorkflowCtx.flightAltitude = playerCtrl.player.flightAlt;
     livingWorkflowCtx.reducedMotion = config.isReducedMotion();
+    livingWorkflowCamScratch.x = camera.position.x;
+    livingWorkflowCamScratch.z = camera.position.z;
     livingWorkflowFx.update(dt, elapsed, currentVillages, currentActors, livingWorkflowCtx);
-    meadow.update(dt, elapsed, skyLighting.nightFactor, skyLighting.sunDir, camera.quaternion, getLiveActorPosition);
-    villageAura.update(dt, elapsed, skyLighting.nightFactor, camera.quaternion, currentVillages, currentActors);
+    meadow.update(
+      dt,
+      elapsed,
+      skyLighting.nightFactor,
+      skyLighting.sunDir,
+      camera.quaternion,
+      getLiveActorPosition,
+      camera.position,
+      playerCtrl.player.flightAlt,
+    );
+    villageAura.update(
+      dt,
+      elapsed,
+      skyLighting.nightFactor,
+      camera.quaternion,
+      currentVillages,
+      currentActors,
+      camera.position,
+      playerCtrl.player.flightAlt,
+    );
 
     const useBloom =
       currentGraphicsQuality !== "eco"
       && (
         skyLighting.nightFactor > 0.02
         || director.hasActiveFx()
-        || playerCtrl.player.flying
         || playerCtrl.player.diving
         || shockwaveTimer > 0
       );
@@ -2461,7 +2697,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     const nightFactor = skyLighting.getNightFactor();
     playerRig.setNightGlow(nightFactor);
-    const fireWarmP = Math.max(0, 1 - Math.hypot(p.x - 2.8, p.z - 1.0) / 8.0) * nightFactor * 0.55;
+    const fireWarmP =
+      Math.max(0, 1 - Math.hypot(p.x - PLAZA_LAYOUT.campfire.x, p.z - PLAZA_LAYOUT.campfire.z) / 8.0)
+      * nightFactor
+      * 0.55;
     tempTint.set(
       skyLighting.avatarWorldTint.x + fireWarmP * 0.65,
       skyLighting.avatarWorldTint.y + fireWarmP * 0.32,
@@ -2506,6 +2745,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     let actorCount = 0;
     let visibleCount = 0;
     let aoBlobCount = 0;
+    let farProxyCount = 0;
+    let fullRigCount = 0;
     let structSig = isOpen ? "1" : "0";
     let idx = 0;
 
@@ -2547,10 +2788,55 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         }
         if (dToPlayer <= 4.2 || inSightCorridor) {
           entry.rig.group.visible = false;
+          entry.lodStage = "hidden";
+          entry.bodyVisible = false;
+          entry.farProxyIndex = -1;
+          entry.bodyScreenX = Number.NaN;
+          entry.bodyScreenY = Number.NaN;
+          entry.bodyInViewport = false;
+          if (isOpen) {
+            let slot = actorPosPool[actorCount];
+            if (!slot) {
+              slot = {
+                actorId: "",
+                x: 0,
+                y: 0,
+                hitX: 0,
+                hitY: 0,
+                hitRadius: 26,
+                distance: 999,
+                playerDist: 999,
+                visible: false,
+                isDistant: false,
+                opacity: 0,
+                scale: 1,
+                speechOffsetY: 0,
+              };
+              actorPosPool.push(slot);
+            }
+            slot.actorId = m.spec.id;
+            slot.visible = false;
+            slot.distance = 999;
+            slot.playerDist = 999;
+            slot.isDistant = false;
+            slot.opacity = 0;
+            slot.scale = 1;
+            slot.speechOffsetY = 0;
+            actorCount += 1;
+          }
           continue;
         }
       }
-      entry.rig.group.visible = true;
+      const isSelected = selectedActorId === m.spec.id;
+      const isNearPlayer = nearId === m.spec.id;
+      const isHoveredNow = hoveredActorId === m.spec.id && currentLifecycle === "open" && currentInteractionMode === "closed";
+      const isLodPriority = isSelected || isNearPlayer || isHoveredNow || m.spec.needsAttention || m.speechTimer > 0;
+      const isFlightLod = p.flying || p.flightAlt > 5.0;
+      const actorCamDist = Math.hypot(m.x - camera.position.x, m.z - camera.position.z);
+      entry.camDist = actorCamDist;
+      const actorFarProxyDist = isFlightLod ? 96 : 122;
+      const useFarProxy = !isLodPriority && actorCamDist > actorFarProxyDist;
+
       const gy = Math.max(-0.05, meadow.getGroundHeight(m.x, m.z));
       const roleScale = m.spec.role === "commodore" ? 0.96 : m.spec.role === "commander" ? 0.82 : 0.70;
       const lift = computeActorLift({
@@ -2561,122 +2847,173 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         celebrating: director.celebratingTimer > 0,
       });
       const totalLift = m.flightAlt + m.seatYOffset + lift.totalLift;
-
-      let sp = actorPoseSprings.get(m.spec.id);
-      if (!sp) {
-        sp = { lookYaw: 0, lookPitch: 0, prevLift: totalLift, hatPos: 0, hatVel: 0 };
-        actorPoseSprings.set(m.spec.id, sp);
-      }
-
-      // NPC 2차 모자/왕관 바운스 스프링
-      const liftVel = dt > 0.0005 ? (totalLift - sp.prevLift) / dt : 0;
-      sp.prevLift = totalLift;
-      const npcHatTarget = clampSigned(-liftVel * 0.016, 0.15);
-      sp.hatVel += ((npcHatTarget - sp.hatPos) * 135 - sp.hatVel * 14) * dt;
-      sp.hatPos = clampSigned(sp.hatPos + sp.hatVel * dt, 0.18);
-
-      const isSelected = selectedActorId === m.spec.id;
-      const isNearPlayer = nearId === m.spec.id;
-      // RPG 대화(`dialogue`) 또는 우측 사령관 수첩 `대화`(`chat`) 탭 열림 중 포커스 NPC는 대화(`talk`/`happy`/시선) 유지
+      const distPlayer = Math.hypot(p.x - m.x, p.z - m.z);
       const conversingFocus = isSelected && isConversing;
 
-      // NPC 부드러운 시선 추적 (대화 중 포커스 제독 → 상공 비행 제독 올려다보기 → 수다 상대 → 7m 이내 지나가는 제독 → 벚꽃/눈/무지개 하늘)
-      let targetLookYaw = 0;
-      let targetLookPitch = 0;
-      const distPlayer = Math.hypot(p.x - m.x, p.z - m.z);
-      if (conversingFocus || m.worldAnim !== "sleep") {
-        if (conversingFocus && distPlayer > 0.25) {
-          const rel = angleDelta(Math.atan2(p.x - m.x, p.z - m.z), m.yaw);
-          targetLookYaw = clampSigned(rel / 1.15, 1);
-          targetLookPitch = clampSigned((p.playerJumpY) * 0.35, 0.55);
-        } else if (p.flying && p.flightAlt > 2.0 && distPlayer < 22.0) {
-          // 상공을 나는 별빛 제독 아래 22m 이내 사령관들이 고개를 들어 하늘을 올려다봄
-          if (distPlayer > 0.35) {
+      if (useFarProxy) {
+        // 원거리 캐릭터: 무거운 레이마칭 리그 대신 1-drawcall 경량 컬러 프록시로 몸체를 항상 표시(이름표와 100% 동반 가시)
+        entry.rig.group.visible = false;
+        entry.poseInitialized = false;
+        if (farProxyCount < MAX_FAR_ACTOR_PROXIES) {
+          const bob = Math.sin(elapsed * 2.4 + idx * 1.1) * 0.04;
+          aoPos.set(m.x, gy + totalLift + 0.56 * roleScale + bob, m.z);
+          aoScale.set(1.06 * roleScale, 0.94 * roleScale, 1.06 * roleScale);
+          aoMat4.compose(aoPos, aoQuat, aoScale);
+          farActorProxyInst.setMatrixAt(farProxyCount, aoMat4);
+          const rgb = PLUSH_VIVID_TONES[m.spec.tone] ?? PLUSH_VIVID_TONES.amber;
+          const nightLift = 1 + nightFactor * 0.22;
+          farProxyColorScratch.setRGB(
+            Math.min(1, rgb[0] * nightLift),
+            Math.min(1, rgb[1] * nightLift),
+            Math.min(1, rgb[2] * nightLift),
+          );
+          farActorProxyInst.setColorAt(farProxyCount, farProxyColorScratch);
+          entry.lodStage = "far-proxy";
+          entry.bodyVisible = true;
+          entry.farProxyIndex = farProxyCount;
+          farProxyCount += 1;
+        } else {
+          entry.lodStage = "hidden";
+          entry.bodyVisible = false;
+          entry.farProxyIndex = -1;
+        }
+      } else {
+        entry.rig.group.visible = true;
+        fullRigCount += 1;
+
+        // 더 월드 장면 측 캐릭터 LOD (공유 mongle-actor-rig.ts 기본값 미변경):
+        // 근거리(지상 54m/비행 42m) 60Hz 풀 포즈+그림자, 중거리 그림자 컷+20Hz 포즈 스로틀, 원거리 경량 프록시
+        const actorMidLodDist = isFlightLod ? 42 : 54;
+        const isMidLod = !isLodPriority && actorCamDist > actorMidLodDist;
+        entry.lodStage = isMidLod ? "mid" : "full";
+        entry.bodyVisible = true;
+        entry.farProxyIndex = -1;
+        const wantShadow = !isMidLod && !isFlightLod;
+        if (entry.shadowEnabled !== wantShadow) {
+          entry.shadowEnabled = wantShadow;
+          setActorRigCastShadow(entry.rig.group, wantShadow);
+        }
+
+        let sp = actorPoseSprings.get(m.spec.id);
+        if (!sp) {
+          sp = { lookYaw: 0, lookPitch: 0, prevLift: totalLift, hatPos: 0, hatVel: 0 };
+          actorPoseSprings.set(m.spec.id, sp);
+        }
+
+        // NPC 2차 모자/왕관 바운스 스프링
+        const liftVel = dt > 0.0005 ? (totalLift - sp.prevLift) / dt : 0;
+        sp.prevLift = totalLift;
+        const npcHatTarget = clampSigned(-liftVel * 0.016, 0.15);
+        sp.hatVel += ((npcHatTarget - sp.hatPos) * 135 - sp.hatVel * 14) * dt;
+        sp.hatPos = clampSigned(sp.hatPos + sp.hatVel * dt, 0.18);
+
+        // NPC 부드러운 시선 추적 (대화 중 포커스 제독 → 상공 비행 제독 올려다보기 → 수다 상대 → 7m 이내 지나가는 제독 → 벚꽃/눈/무지개 하늘)
+        let targetLookYaw = 0;
+        let targetLookPitch = 0;
+        if (conversingFocus || m.worldAnim !== "sleep") {
+          if (conversingFocus && distPlayer > 0.25) {
             const rel = angleDelta(Math.atan2(p.x - m.x, p.z - m.z), m.yaw);
             targetLookYaw = clampSigned(rel / 1.15, 1);
+            targetLookPitch = clampSigned((p.playerJumpY) * 0.35, 0.55);
+          } else if (p.flying && p.flightAlt > 2.0 && distPlayer < 22.0) {
+            // 상공을 나는 별빛 제독 아래 22m 이내 사령관들이 고개를 들어 하늘을 올려다봄
+            if (distPlayer > 0.35) {
+              const rel = angleDelta(Math.atan2(p.x - m.x, p.z - m.z), m.yaw);
+              targetLookYaw = clampSigned(rel / 1.15, 1);
+            }
+            targetLookPitch = 0.62;
+          } else if (m.gazeTargetX !== null && m.gazeTargetZ !== null) {
+            const rel = angleDelta(Math.atan2(m.gazeTargetX - m.x, m.gazeTargetZ - m.z), m.yaw);
+            targetLookYaw = clampSigned(rel / 1.15, 1);
+          } else if (distPlayer < 7.0 && distPlayer > 0.25) {
+            const rel = angleDelta(Math.atan2(p.x - m.x, p.z - m.z), m.yaw);
+            targetLookYaw = clampSigned(rel / 1.15, 1);
+            targetLookPitch = clampSigned((p.playerJumpY) * 0.35, 0.55);
+          } else if (skyAdmire && !m.moving) {
+            targetLookPitch = 0.44;
+            targetLookYaw = Math.sin(elapsed * 0.55 + idx) * 0.32;
           }
-          targetLookPitch = 0.62;
-        } else if (m.gazeTargetX !== null && m.gazeTargetZ !== null) {
-          const rel = angleDelta(Math.atan2(m.gazeTargetX - m.x, m.gazeTargetZ - m.z), m.yaw);
-          targetLookYaw = clampSigned(rel / 1.15, 1);
-        } else if (distPlayer < 7.0 && distPlayer > 0.25) {
-          const rel = angleDelta(Math.atan2(p.x - m.x, p.z - m.z), m.yaw);
-          targetLookYaw = clampSigned(rel / 1.15, 1);
-          targetLookPitch = clampSigned((p.playerJumpY) * 0.35, 0.55);
-        } else if (skyAdmire && !m.moving) {
-          targetLookPitch = 0.44;
-          targetLookYaw = Math.sin(elapsed * 0.55 + idx) * 0.32;
         }
-      }
-      sp.lookYaw += (targetLookYaw - sp.lookYaw) * lookLerp;
-      sp.lookPitch += (targetLookPitch - sp.lookPitch) * lookLerp;
+        sp.lookYaw += (targetLookYaw - sp.lookYaw) * lookLerp;
+        sp.lookPitch += (targetLookPitch - sp.lookPitch) * lookLerp;
 
-      const fireWarm = Math.max(0, 1 - Math.hypot(m.x - 2.8, m.z - 1.0) / 8.0) * skyLighting.nightFactor * 0.55;
-      tempTint.set(
-        skyLighting.avatarWorldTint.x + fireWarm * 0.65,
-        skyLighting.avatarWorldTint.y + fireWarm * 0.32,
-        skyLighting.avatarWorldTint.z + fireWarm * 0.05,
-      );
+        const fireWarm = Math.max(
+          0,
+          1 - Math.hypot(m.x - WORLD_CAMPFIRE_BENCH_POS.faceX, m.z - WORLD_CAMPFIRE_BENCH_POS.faceZ) / 8.0,
+        ) * skyLighting.nightFactor * 0.55;
+        tempTint.set(
+          skyLighting.avatarWorldTint.x + fireWarm * 0.65,
+          skyLighting.avatarWorldTint.y + fireWarm * 0.32,
+          skyLighting.avatarWorldTint.z + fireWarm * 0.05,
+        );
 
-      const finalPose = applyActorConversingOverride(
-        { worldAnim: m.worldAnim, expression: m.expression, blush: m.blush },
-        conversingFocus,
-      );
-      const effAnim: WorldAnimMode = finalPose.worldAnim;
-      const effExpr: WorldExpression = finalPose.expression;
-      const effBlush = finalPose.blush;
-      const actorRainUmbrella =
-        m.flightAlt < 0.6
-        && effAnim !== "fly"
-        && effAnim !== "dive"
-        && effAnim !== "takeoff-ascend"
-          ? rainUmbrellaLevel
-          : 0;
+        const finalPose = applyActorConversingOverride(
+          { worldAnim: m.worldAnim, expression: m.expression, blush: m.blush },
+          conversingFocus,
+        );
+        const effAnim: WorldAnimMode = finalPose.worldAnim;
+        const effExpr: WorldExpression = finalPose.expression;
+        const effBlush = finalPose.blush;
+        const actorRainUmbrella =
+          m.flightAlt < 0.6
+          && effAnim !== "fly"
+          && effAnim !== "dive"
+          && effAnim !== "takeoff-ascend"
+            ? rainUmbrellaLevel
+            : 0;
 
-      poseScratch.x = m.x;
-      poseScratch.groundY = gy;
-      poseScratch.liftY = totalLift;
-      poseScratch.z = m.z;
-      poseScratch.yaw = m.yaw + (director.celebratingTimer > 0 ? elapsed * 4.5 : 0);
-      poseScratch.state = m.spec.state;
-      poseScratch.activity = m.spec.activity;
-      poseScratch.carrying = m.carrying;
-      poseScratch.needsAttention = m.spec.needsAttention;
-      poseScratch.isSelected = isSelected;
-      poseScratch.isNearPlayer = isNearPlayer;
-      poseScratch.isHovered = hoveredActorId === m.spec.id && currentLifecycle === "open" && currentInteractionMode === "closed";
-      poseScratch.elapsed = elapsed;
-      poseScratch.fuzz = fuzz;
-      poseScratch.sunDir = skyLighting.sunDir;
-      poseScratch.worldTint = tempTint;
-      poseScratch.viewProj = viewProj;
-      poseScratch.worldAnim = effAnim;
-      poseScratch.expression = effExpr;
-      poseScratch.animPhase = m.animPhase;
-      poseScratch.moveSpeed = m.moveSpeed;
-      poseScratch.jumpVel = lift.jumpVel;
-      poseScratch.landSquash = 0;
-      poseScratch.lookYaw = sp.lookYaw;
-      poseScratch.lookPitch = sp.lookPitch;
-      poseScratch.blush = effBlush;
-      poseScratch.hatBounce = sp.hatPos;
-      poseScratch.flightRoll = m.flightRoll;
-      poseScratch.flightPitch = m.flightPitch;
-      poseScratch.nightGlow = nightFactor;
-      poseScratch.sceneNight = nightFactor;
-      poseScratch.rainUmbrella = actorRainUmbrella;
-      entry.rig.updatePose(poseScratch);
+        const runFullPoseThisFrame =
+          !isMidLod || !entry.poseInitialized || (shadowFrameCounter + idx) % 3 === 0;
+        if (runFullPoseThisFrame) {
+          poseScratch.x = m.x;
+          poseScratch.groundY = gy;
+          poseScratch.liftY = totalLift;
+          poseScratch.z = m.z;
+          poseScratch.yaw = m.yaw + (director.celebratingTimer > 0 ? elapsed * 4.5 : 0);
+          poseScratch.state = m.spec.state;
+          poseScratch.activity = m.spec.activity;
+          poseScratch.carrying = m.carrying;
+          poseScratch.needsAttention = m.spec.needsAttention;
+          poseScratch.isSelected = isSelected;
+          poseScratch.isNearPlayer = isNearPlayer;
+          poseScratch.isHovered = isHoveredNow;
+          poseScratch.elapsed = elapsed;
+          poseScratch.fuzz = fuzz;
+          poseScratch.sunDir = skyLighting.sunDir;
+          poseScratch.worldTint = tempTint;
+          poseScratch.viewProj = viewProj;
+          poseScratch.worldAnim = effAnim;
+          poseScratch.expression = effExpr;
+          poseScratch.animPhase = m.animPhase;
+          poseScratch.moveSpeed = m.moveSpeed;
+          poseScratch.jumpVel = lift.jumpVel;
+          poseScratch.landSquash = 0;
+          poseScratch.lookYaw = sp.lookYaw;
+          poseScratch.lookPitch = sp.lookPitch;
+          poseScratch.blush = effBlush;
+          poseScratch.hatBounce = sp.hatPos;
+          poseScratch.flightRoll = m.flightRoll;
+          poseScratch.flightPitch = m.flightPitch;
+          poseScratch.nightGlow = nightFactor;
+          poseScratch.sceneNight = nightFactor;
+          poseScratch.rainUmbrella = actorRainUmbrella;
+          entry.rig.updatePose(poseScratch);
+          entry.poseInitialized = true;
+        }
+        // 주의: mongle-actor-rig.ts는 group 원점(0,0,0)을 유지하고 내부 volumeMesh/charCenter에 월드 좌표를 직접 쓴다.
+        // 중거리 LOD 스킵 프레임에서 group.position을 건드리면 이중 좌표 오프셋이 영구 누적되므로 group은 원점으로 유지한다.
 
-      // 배치 Soft AO 접촉 그림자 (점프/바운스 높이에 따라 반응, 2.2m 이상 상공 비행 윙맨은 숨김)
-      if (aoBlobCount < MAX_ACTOR_AO_BLOBS && totalLift < 2.2) {
-        const aAoScale = roleScale * Math.max(0.46, Math.min(1.04, 1 - totalLift * 0.28));
-        const aAoAlpha = Math.max(0.06, Math.min(0.42, 0.34 * (1 - totalLift * 0.40)));
-        aoPos.set(m.x, gy + 0.022, m.z);
-        aoScale.set(aAoScale, 1, aAoScale);
-        aoMat4.compose(aoPos, aoQuat, aoScale);
-        aoBlobInstanced.setMatrixAt(aoBlobCount, aoMat4);
-        aoOpacityArray[aoBlobCount] = aAoAlpha;
-        aoBlobCount += 1;
+        // 배치 Soft AO 접촉 그림자 (점프/바운스 높이에 따라 반응, 2.2m 이상 상공 비행 · 64m 초과 원거리는 생략)
+        if (aoBlobCount < MAX_ACTOR_AO_BLOBS && totalLift < 2.2 && actorCamDist <= 64) {
+          const aAoScale = roleScale * Math.max(0.46, Math.min(1.04, 1 - totalLift * 0.28));
+          const aAoAlpha = Math.max(0.06, Math.min(0.42, 0.34 * (1 - totalLift * 0.40)));
+          aoPos.set(m.x, gy + 0.022, m.z);
+          aoScale.set(aAoScale, 1, aAoScale);
+          aoMat4.compose(aoPos, aoQuat, aoScale);
+          aoBlobInstanced.setMatrixAt(aoBlobCount, aoMat4);
+          aoOpacityArray[aoBlobCount] = aAoAlpha;
+          aoBlobCount += 1;
+        }
       }
 
       if (isOpen) {
@@ -2708,7 +3045,17 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         tempPos.set(m.x, gy + totalLift + 1.62 * roleScale, m.z);
         const topOk = projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop);
         tempPos.set(m.x, gy + totalLift + 0.62 * roleScale, m.z);
-        const bodyOk = topOk && projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projBody);
+        const bodyProjOk = projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projBody);
+        if (bodyProjOk) {
+          entry.bodyScreenX = projBody.x;
+          entry.bodyScreenY = projBody.y;
+          entry.bodyInViewport = isInsideViewport(projBody.x, projBody.y, cssWidth, cssHeight);
+        } else {
+          entry.bodyScreenX = Number.NaN;
+          entry.bodyScreenY = Number.NaN;
+          entry.bodyInViewport = false;
+        }
+        const bodyOk = topOk && bodyProjOk;
 
         const hasWorkTicker = m.spec.state === "running" && Boolean(m.spec.workTicker);
         const maxLabelDist = hasWorkTicker ? MAX_TICKER_ACTOR_LABEL_DIST : MAX_ACTOR_LABEL_DIST;
@@ -2761,6 +3108,21 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       }
     }
     framePositions.actorCount = actorCount;
+    lastActorLodFullCount = fullRigCount;
+    lastActorLodProxyCount = farProxyCount;
+
+    // 원거리 캐릭터 경량 컬러 프록시 업로드 (단일 InstancedMesh 1 draw call)
+    farActorProxyInst.count = farProxyCount;
+    farActorProxyInst.visible = farProxyCount > 0;
+    if (farProxyCount > 0) {
+      farActorProxyMat.emissive.setRGB(
+        0.10 + nightFactor * 0.22,
+        0.10 + nightFactor * 0.20,
+        0.12 + nightFactor * 0.24,
+      );
+      farActorProxyInst.instanceMatrix.needsUpdate = true;
+      if (farActorProxyInst.instanceColor) farActorProxyInst.instanceColor.needsUpdate = true;
+    }
 
     // 배치 Soft AO 접촉 그림자 업로드 (단일 InstancedMesh 1 draw call)
     aoBlobInstanced.count = aoBlobCount;
@@ -2944,7 +3306,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       tempPos.set(d.x, dgy + 2.4 + d.tier * 0.32, d.z);
       if (
         projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projTop)
-        && projTop.w < (inOverview ? 260 : 88)
+        && projTop.w < (inOverview ? 360 : 120)
         && projTop.y >= TOP_SIGN_SAFE_Y
         && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
       ) {
@@ -3105,9 +3467,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const shadowCadence =
       shadowBurstFrames > 0
         ? 1
-        : p.walking || p.flying || p.diving || dragging || camMovedForShadow
-          ? 3
-          : 15;
+        : p.flying
+          ? 4
+          : p.walking || p.diving || dragging || camMovedForShadow
+            ? 3
+            : 15;
     if (shadowBurstFrames > 0) shadowBurstFrames -= 1;
     if (shadowFrameCounter % shadowCadence === 0) {
       renderer.shadowMap.needsUpdate = true;
@@ -3383,7 +3747,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         });
         applyGiftHatForSpec(spec, rig);
         scene.add(rig.group);
-        actorRigs.set(spec.id, { sig, rig });
+        actorRigs.set(spec.id, {
+          sig,
+          rig,
+          shadowEnabled: true,
+          poseInitialized: false,
+          lodStage: "full",
+          bodyVisible: true,
+          farProxyIndex: -1,
+          camDist: 0,
+          bodyScreenX: Number.NaN,
+          bodyScreenY: Number.NaN,
+          bodyInViewport: false,
+        });
       }
     },
     setMode(opts) {
@@ -4177,7 +4553,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (Math.abs(direction.y) < 1e-4) return null;
 
       const t0 = (0.46 - origin.y) / direction.y;
-      if (t0 <= 0 || t0 > 420) return null;
+      if (t0 <= 0 || t0 > 920) return null;
       const wx = origin.x + direction.x * t0;
       const wz = origin.z + direction.z * t0;
 
@@ -4206,19 +4582,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       // 아래쪽 지면을 향한 광선만 허용 (하늘 클릭 제외)
       if (direction.y >= -1e-4) return null;
 
-      const GROUND_CLAMP = 82;
+      const GROUND_CLAMP = 170;
       const t0 = -origin.y / direction.y;
-      if (t0 <= 0 || t0 > 420) return null;
+      if (t0 <= 0 || t0 > 920) return null;
       const wx0 = Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.x + direction.x * t0));
       const wz0 = Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.z + direction.z * t0));
 
       // 2차 실제 지형 높이 보정
       const gy = meadow.getGroundHeight(wx0, wz0);
       const t1 = (gy - origin.y) / direction.y;
-      const wx = t1 > 0 && t1 <= 420
+      const wx = t1 > 0 && t1 <= 920
         ? Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.x + direction.x * t1))
         : wx0;
-      const wz = t1 > 0 && t1 <= 420
+      const wz = t1 > 0 && t1 <= 920
         ? Math.max(-GROUND_CLAMP, Math.min(GROUND_CLAMP, origin.z + direction.z * t1))
         : wz0;
 
@@ -4368,6 +4744,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (typeof window !== "undefined" && window.__fleetWorldPerf === getRenderStats) {
         delete window.__fleetWorldPerf;
       }
+      if (typeof window !== "undefined" && window.__fleetWorldInspect === getWorldInspect) {
+        delete window.__fleetWorldInspect;
+      }
       resizeObserver.disconnect();
       config.canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
@@ -4386,6 +4765,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       aoBlobGeo.dispose();
       aoBlobMat.dispose();
       scene.remove(aoBlobInstanced);
+      farActorProxyGeo.dispose();
+      farActorProxyMat.dispose();
+      scene.remove(farActorProxyInst);
       ribbonGeoL.dispose();
       ribbonGeoR.dispose();
       ribbonMat.dispose();

@@ -11,7 +11,11 @@ import {
 
 import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
 
-import type { WorldCameraMode, WorldLifecycleState } from "../../shared/world-types.js";
+import {
+  WORLD_CAMPFIRE_BENCH_POS,
+  type WorldCameraMode,
+  type WorldLifecycleState,
+} from "../../shared/world-types.js";
 
 /**
  * 데스크톱 3인칭 플레이어 물리 이동(`WASD`/방향키 가감속, `Shift` 질주, `Space` 점프, 장애물 슬라이딩 충돌) 및
@@ -189,14 +193,14 @@ export interface PlayerAndCameraController {
     },
   ): void;
   clearDistrictFocus(): void;
-  /** 별빛 상공 자유 비행 모드 (`F` 키) — 항상 에이스 추격 시점으로 88m 초원 상공을 비행하며 해제/클릭 시 유성 급강하한다. */
+  /** 별빛 상공 자유 비행 모드 (`F` 키) — 항상 에이스 추격 시점으로 176m 초원 상공을 비행하며 해제/클릭 시 유성 급강하한다. */
   setOverviewMode(enabled: boolean): void;
   isOverviewMode(): boolean;
   /** 별빛 링 통과 시 단기 비행 가속 부스트(+14m/s, FOV 펀치)를 발동한다. */
   triggerSkyBoostBurst(durationSec?: number): void;
   /** `Shift` 대시 질주 상태 여부. */
   isSprinting(): boolean;
-  /** 광장 모닥불 벤치 불멍 모드 — 벤치 `(2.8, 2.55)`에 앉아 모닥불 `(2.8, 1.0)`을 바라보는 슬로우 오빗 카메라 가동. */
+  /** 광장 모닥불 벤치 불멍 모드 — `WORLD_CAMPFIRE_BENCH_POS`에 앉아 모닥불을 바라보는 슬로우 오빗 카메라 가동. */
   setCampfireSit(sitting: boolean): void;
   isSittingAtCampfire(): boolean;
   /** 광장 「별빛 연못 구경하기」 감성 클로즈업 카메라 모드 (`null` 전달 시 원래 지상 카메라로 부드럽게 복귀). */
@@ -307,20 +311,24 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let sittingAtCampfire = false;
   let jumpedFromGround = false;
 
-  const CAMPFIRE_BENCH_X = 2.8;
-  const CAMPFIRE_BENCH_Z = 2.55;
-  const CAMPFIRE_FIRE_X = 2.8;
-  const CAMPFIRE_FIRE_Z = 1.0;
+  const CAMPFIRE_BENCH_X = WORLD_CAMPFIRE_BENCH_POS.x;
+  const CAMPFIRE_BENCH_Z = WORLD_CAMPFIRE_BENCH_POS.z;
+  const CAMPFIRE_FIRE_X = WORLD_CAMPFIRE_BENCH_POS.faceX;
+  const CAMPFIRE_FIRE_Z = WORLD_CAMPFIRE_BENCH_POS.faceZ;
 
   const orbitAnchor = new Vector3(0, 1.0, 1.5);
   const cameraTarget = new Vector3(0.4, 1.45, 2.2);
 
   // 심시티 구역 선택 시 일시적인 쿼터뷰 포커스 상태 & RTS 하늘 비행 모드 상태
-  const ORBIT_CLAMP = 80;
-  const FLIGHT_CLAMP = 84;
+  const ORBIT_CLAMP = 166;
+  const FLIGHT_CLAMP = 170;
   const FLIGHT_TARGET_ALT = 18.0;
   const FLIGHT_MIN_GROUND_CLEARANCE = 3.2;
-  const FLIGHT_MAX_WORLD_ALT = 36.0;
+  const FLIGHT_MAX_WORLD_ALT = 48.0;
+  const GROUND_WALK_SPEED = 6.4;
+  const GROUND_SPRINT_SPEED = 10.6;
+  const ORBIT_PAN_SPEED = 28;
+  const ORBIT_PAN_SPRINT_SPEED = 48;
   const TAKEOFF_CHARGE_SEC = 0.52;
   const TAKEOFF_ASCEND_SEC = 0.78;
   const HERO_LAND_SEC = 0.56;
@@ -1122,7 +1130,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       } else if (districtFocus) {
         districtFocus.dist = Math.max(7.2, Math.min(34.0, districtFocus.dist * Math.exp(clamped * 0.0012)));
       } else {
-        targetCamDist = Math.max(4.2, Math.min(40.0, targetCamDist * Math.exp(clamped * 0.0012)));
+        targetCamDist = Math.max(4.2, Math.min(52.0, targetCamDist * Math.exp(clamped * 0.0012)));
       }
     },
     update(opts) {
@@ -1451,7 +1459,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           // (#5) 에이스 비행 자유 고도 조절: E 상승 / Q 하강 최우선 + 전진 비행 중 카메라 피치에 따른 부드러운 고도 연동
           const altInput = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0);
           if (altInput !== 0) {
-            const altRate = player.sprinting ? 14.5 : 10.5;
+            const altRate = player.sprinting ? 17.0 : 12.0;
             flightCruiseAlt += altInput * altRate * opts.dt;
           } else if (ix !== 0 || iz !== 0) {
             const pitchDelta = 0.22 - chasePitch;
@@ -1489,7 +1497,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           );
           player.flightPitch += (targetPitch - player.flightPitch) * Math.min(1, opts.dt * 8.0);
         } else if (opts.cameraMode === "orbit") {
-          // 초원 조망 모드에서는 WASD로 카메라 주시점을 넓은 초원(±80m) 위로 부드럽게 패닝!
+          // 초원 조망 모드에서는 WASD로 카메라 주시점을 넓은 초원(±166m) 위로 부드럽게 패닝!
           player.campfireSitSec = 0;
           player.walking = false;
           player.flying = false;
@@ -1502,13 +1510,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             const len = Math.hypot(ix, iz);
             const mx = cy * (ix / len) + sy * (iz / len);
             const mz = -sy * (ix / len) + cy * (iz / len);
-            const panSpeed = (player.sprinting ? 34 : 20) * opts.dt;
+            const panSpeed = (player.sprinting ? ORBIT_PAN_SPRINT_SPEED : ORBIT_PAN_SPEED) * opts.dt;
             orbitAnchor.x = Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, orbitAnchor.x + mx * panSpeed));
             orbitAnchor.z = Math.max(-ORBIT_CLAMP, Math.min(ORBIT_CLAMP, orbitAnchor.z + mz * panSpeed));
             orbitAnchor.y = Math.max(0.5, opts.getGroundHeight(orbitAnchor.x, orbitAnchor.z)) + 0.9;
           }
         } else {
-          // 3인칭 추적 모드: 부드러운 가감속 물리 이동(`Shift` 1.65x 대시 질주) + 슬라이딩 장애물 충돌
+          // 3인칭 추적 모드: 넓힌 광장·초원에서 경쾌한 보행/질주 가감속(6.4 / 10.6 m/s) + 슬라이딩 장애물 충돌
           player.campfireSitSec = 0;
           player.flying = false;
           player.boosting = false;
@@ -1521,7 +1529,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             const len = Math.hypot(ix, iz);
             const mx = cy * (ix / len) + sy * (iz / len);
             const mz = -sy * (ix / len) + cy * (iz / len);
-            const maxSpd = player.sprinting ? 5.6 * 1.65 : 5.6;
+            const maxSpd = player.sprinting ? GROUND_SPRINT_SPEED : GROUND_WALK_SPEED;
             targetVx = mx * maxSpd;
             targetVz = mz * maxSpd;
 

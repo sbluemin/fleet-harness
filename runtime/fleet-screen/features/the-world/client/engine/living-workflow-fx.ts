@@ -20,6 +20,7 @@ import {
   Quaternion,
   Scene,
   ShaderMaterial,
+  Sphere,
   SphereGeometry,
   TorusGeometry,
   Vector3,
@@ -103,6 +104,8 @@ export interface LivingWorkflowUpdateContext {
   readonly reducedMotion?: boolean | undefined;
   /** 실시간 액터 좌표 조회 (사령관 부재 시 빈 땅 잔류 방지 및 현재 위치 추종). */
   readonly getActorPosition?: ((actorId: string) => LivingWorkflowActorLivePos | null) | undefined;
+  /** 원거리 FX 거리 컬링용 현재 카메라 수평 좌표(선택). */
+  readonly cameraPos?: { readonly x: number; readonly z: number } | undefined;
 }
 
 export interface SharedTheaterArcInput {
@@ -1363,6 +1366,15 @@ export function createLivingWorkflowFx(
   landingPreviewGroup.add(landingRingMesh, landingBeamMesh);
   root.add(landingPreviewGroup);
 
+  // 모든 동적 FX InstancedMesh에 176m 월드 경계 구체를 부여해 frustumCulled=false 낭비를 제거한다.
+  const worldFxBoundSphere = new Sphere(new Vector3(0, 14, 0), 220);
+  root.traverse((obj) => {
+    if (obj instanceof InstancedMesh) {
+      obj.boundingSphere = worldFxBoundSphere;
+      obj.frustumCulled = true;
+    }
+  });
+
   const landingPreviewState = {
     active: false,
     targetX: 0,
@@ -1381,11 +1393,11 @@ export function createLivingWorkflowFx(
 
   const skyRings: SkyRingState[] = Array.from({ length: SKY_RING_COUNT }, (_, idx) => {
     const angle = (idx / SKY_RING_COUNT) * Math.PI * 2;
-    const rx = 50.0;
-    const rz = 44.0;
+    const rx = 88.0;
+    const rz = 78.0;
     const x = Math.cos(angle) * rx;
     const z = Math.sin(angle) * rz;
-    const y = 18.2 + Math.sin(idx * 1.35) * 0.95;
+    const y = 20.4 + Math.sin(idx * 1.35) * 1.4;
     const tangentX = -Math.sin(angle) * rx;
     const tangentZ = Math.cos(angle) * rz;
     return {
@@ -1944,6 +1956,12 @@ export function createLivingWorkflowFx(
 
     const pushGroundAttentionFx = (ax: number, az: number, phaseSeed: number, scaleMul: number) => {
       if (groundHaloCount >= MAX_PILLARS) return;
+      if (context?.cameraPos) {
+        const dx = ax - context.cameraPos.x;
+        const dz = az - context.cameraPos.z;
+        const maxFxDist = flightAltitude > 5.0 ? 96 : 120;
+        if (dx * dx + dz * dz > maxFxDist * maxFxDist) return;
+      }
       const gy = getGroundHeight(ax, az);
       const breath = 1.0 + Math.sin(elapsed * 2.1 + phaseSeed) * 0.055;
       tmpPos.set(ax, gy + 0.08, az);

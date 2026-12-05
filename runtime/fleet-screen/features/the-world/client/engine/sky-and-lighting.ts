@@ -26,13 +26,19 @@ import {
   RingGeometry,
   Scene,
   ShaderMaterial,
+  Sphere,
   SphereGeometry,
   SRGBColorSpace,
   type Texture,
   Vector3,
 } from "three";
 
-import type { WorldTimeMode, WorldWeatherMode } from "../../shared/world-types.js";
+import {
+  WORLD_CAMPFIRE_BENCH_POS,
+  type WorldTimeMode,
+  type WorldWeatherMode,
+} from "../../shared/world-types.js";
+import { BROOK_SPAN_HALF_X, brookProfile } from "./brook-geometry.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 
 /**
@@ -457,23 +463,23 @@ function resolveTargetBlend(mode: WorldTimeMode, elapsed: number): number {
 
 const MAX_NIGHT_LAMP_LIGHTS = 6;
 const MAX_ANTENNA_LIGHTS = 4;
-const MAX_LAMP_GROUND_HALOS = 64;
-const MAX_CAMPFIRE_GROUND_HALOS = 16;
-const MAX_GOLDEN_FIREFLIES = 128;
+const MAX_LAMP_GROUND_HALOS = 192;
+const MAX_CAMPFIRE_GROUND_HALOS = 48;
+const MAX_GOLDEN_FIREFLIES = 240;
 const MAX_SKY_METEORS = 3;
 const MAX_WEATHER_PARTICLES = 760;
 const MAX_RAIN_RIPPLES = 48;
-const WEATHER_WRAP_SPAN = 40;
-const WEATHER_HEIGHT_SPAN = 22;
-const SHADOW_BOUNDS = 78;
+const WEATHER_WRAP_SPAN = 56;
+const WEATHER_HEIGHT_SPAN = 28;
+const SHADOW_BOUNDS = 104;
 const SHADOW_MAP_SIZE = 1536;
 const SHADOW_TEXEL_WORLD = (SHADOW_BOUNDS * 2) / SHADOW_MAP_SIZE;
 const SHADOW_SNAP_STEP = SHADOW_TEXEL_WORLD * 4;
 
 export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const group = new Group();
-  // 확장된 380m 지형·88m 초원 마을과 원경 산맥이 또렷하게 보이도록 대기 안개 농도를 여유 있게 튜닝
-  const fog = new FogExp2(0xd6f0ff, 0.0026);
+  // 확장된 176m 초원 마을과 외곽 산맥 실루엣이 '은은함' 감성을 유지하면서도 뿌옇게 지워지지 않도록 안개 농도 튜닝
+  const fog = new FogExp2(0xd6f0ff, 0.00135);
   scene.fog = fog;
 
   const uSkyTop = new Color(0x3fa4f8);
@@ -481,7 +487,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const sunDir = new Vector3(0.50, 0.84, 0.46).normalize();
   const avatarWorldTint = new Vector3(1.02, 1.01, 0.99);
 
-  const skyGeo = new SphereGeometry(340, 24, 14);
+  const skyGeo = new SphereGeometry(760, 24, 14);
   const skyMat = new ShaderMaterial({
     glslVersion: GLSL3,
     side: BackSide,
@@ -501,12 +507,12 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   skyMesh.frustumCulled = false;
   group.add(skyMesh);
 
-  // 주 태양/달 그림자 광원 (±95m 절두체 · 텍셀 스냅 추적으로 380m 확장 맵 외곽 마을까지 선명한 그림자 유지)
+  // 주 태양/달 그림자 광원 (±104m 절두체 · 텍셀 스냅 추적으로 176m 확장 맵 외곽 마을까지 선명한 그림자 유지)
   const dirLight = new DirectionalLight(0xfff7e4, 1.95);
   dirLight.castShadow = true;
   dirLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
   dirLight.shadow.camera.near = 2;
-  dirLight.shadow.camera.far = 260;
+  dirLight.shadow.camera.far = 360;
   dirLight.shadow.camera.left = -SHADOW_BOUNDS;
   dirLight.shadow.camera.right = SHADOW_BOUNDS;
   dirLight.shadow.camera.top = SHADOW_BOUNDS;
@@ -520,9 +526,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const hemiLight = new HemisphereLight(0xa4d8ff, 0x56a856, 0.92);
   group.add(hemiLight);
 
-  // 광장 모닥불 광원 (2.8, 1.0) — 노을·야간에 따뜻한 호박빛 온기 확산
+  // 광장 모닥불 광원 (`WORLD_CAMPFIRE_BENCH_POS.faceX/Z`) — 노을·야간에 따뜻한 호박빛 온기 확산
   const campfireLight = new PointLight(0xff8c2e, 3.2, 20.0, 1.35);
-  campfireLight.position.set(2.8, 1.28, 1.0);
+  campfireLight.position.set(WORLD_CAMPFIRE_BENCH_POS.faceX, 1.28, WORLD_CAMPFIRE_BENCH_POS.faceZ);
   group.add(campfireLight);
 
   // 플레이어 휴대용 랜턴 광원 (visible 토글 시 Three.js가 NUM_POINT_LIGHTS 변경으로
@@ -544,26 +550,28 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     return pl;
   });
 
-  // 야간·노을 황금-연두 반딧불이 (`THREE.Points` GPU 포인트 셰이더 128기, 88m 확장 초원·강가·숲 전역, 주간 visible=false)
+  // 야간·노을 황금-연두 반딧불이 (`THREE.Points` GPU 포인트 셰이더 240기, 176m 확장 초원·±172m 강가·숲 전역, 주간 visible=false)
   const ffPositions = new Float32Array(MAX_GOLDEN_FIREFLIES * 3);
   const ffSeedsAttr = new Float32Array(MAX_GOLDEN_FIREFLIES * 4);
   const ffColors = new Float32Array(MAX_GOLDEN_FIREFLIES * 3);
   const ffPalette = [0xffe066, 0xd9f99d, 0xfef08a, 0xbef264, 0xffd166] as const;
   const ffColor = new Color();
+  const brookFireflyCount = 80;
+  const brookSpan = BROOK_SPAN_HALF_X - 6;
   for (let i = 0; i < MAX_GOLDEN_FIREFLIES; i += 1) {
     let baseX: number;
     let baseZ: number;
-    if (i < 44) {
-      // 확장된 시냇물 강가 주변 44기 (|x| <= 80)
-      const tStream = (i / 43) * 2 - 1;
-      baseX = tStream * 80 + Math.sin(i * 4.3) * 2.4;
-      const brookZ = 9.2 + Math.sin(baseX * 0.095) * 2.9 + Math.cos(baseX * 0.04) * 1.1;
-      baseZ = brookZ + ((i % 2 === 0 ? 1 : -1) * (2.4 + (i % 5) * 0.85));
+    if (i < brookFireflyCount) {
+      // 확장된 시냇물 강가 주변 80기 (|x| <= BROOK_SPAN_HALF_X - 6)
+      const tStream = (i / (brookFireflyCount - 1)) * 2 - 1;
+      baseX = tStream * brookSpan + Math.sin(i * 4.3) * 2.4;
+      const bp = brookProfile(Math.max(-BROOK_SPAN_HALF_X, Math.min(BROOK_SPAN_HALF_X, baseX)));
+      baseZ = bp.centerZ + ((i % 2 === 0 ? 1 : -1) * (bp.halfWidth + 1.4 + (i % 5) * 0.85));
     } else {
-      // 소나무 숲 · 외곽 마을 가장자리 84기 (반경 14..86m)
-      const idx = i - 44;
+      // 소나무 숲 · 다중 링 외곽 마을 가장자리 160기 (반경 18..168m)
+      const idx = i - brookFireflyCount;
       const goldenAng = idx * 2.3999632297;
-      const rad = 14.0 + Math.sqrt((idx + 0.5) / (MAX_GOLDEN_FIREFLIES - 44)) * 72.0;
+      const rad = 18.0 + Math.sqrt((idx + 0.5) / (MAX_GOLDEN_FIREFLIES - brookFireflyCount)) * 150.0;
       baseX = Math.cos(goldenAng) * rad;
       baseZ = Math.sin(goldenAng) * rad;
     }
@@ -586,6 +594,10 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   fireflyGeo.setAttribute("position", new BufferAttribute(ffPositions, 3));
   fireflyGeo.setAttribute("aSeed", new BufferAttribute(ffSeedsAttr, 4));
   fireflyGeo.setAttribute("aColor", new BufferAttribute(ffColors, 3));
+  fireflyGeo.computeBoundingSphere();
+  if (fireflyGeo.boundingSphere) {
+    fireflyGeo.boundingSphere.radius += 3.5;
+  }
   const fireflyMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -599,13 +611,13 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: FIREFLY_POINTS_FRAGMENT,
   });
   const fireflyPoints = new Points(fireflyGeo, fireflyMat);
-  fireflyPoints.frustumCulled = false;
+  fireflyPoints.frustumCulled = true;
   fireflyPoints.renderOrder = 3;
   fireflyPoints.visible = false;
   group.add(fireflyPoints);
 
   // 배경 밤하늘 유성우 풀 (3기 풀링된 스트릭 메시, 주간·비활성 시 visible=false → Draw Call +0)
-  const meteorGeo = new PlaneGeometry(24.0, 0.85);
+  const meteorGeo = new PlaneGeometry(46.0, 1.5);
   interface SkyMeteorSlot {
     readonly mesh: Mesh;
     readonly mat: ShaderMaterial;
@@ -656,16 +668,16 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     if (!slot) return;
     const az = Math.random() * Math.PI * 2;
     const elev = 0.44 + Math.random() * 0.42; // 25°..50° 밤하늘 고도
-    const domeR = 265;
+    const domeR = 540;
     const cx = Math.cos(az) * Math.cos(elev) * domeR;
     const cy = Math.sin(elev) * domeR;
     const cz = Math.sin(az) * Math.cos(elev) * domeR;
-    // 접선 + 하강 대각선 궤적 (길이 ~72..102m)
+    // 접선 + 하강 대각선 궤적 (길이 ~140..195m)
     const tangX = -Math.sin(az);
     const tangZ = Math.cos(az);
     const sign = Math.random() < 0.5 ? 1 : -1;
     slot.dir.set(tangX * sign * 0.84, -0.46, tangZ * sign * 0.84).normalize();
-    const span = 72 + Math.random() * 30;
+    const span = 140 + Math.random() * 55;
     slot.startPos.set(cx - slot.dir.x * span * 0.5, cy - slot.dir.y * span * 0.5, cz - slot.dir.z * span * 0.5);
     slot.endPos.set(cx + slot.dir.x * span * 0.5, cy + slot.dir.y * span * 0.5, cz + slot.dir.z * span * 0.5);
     slot.age = 0;
@@ -869,7 +881,12 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   });
   const campfireHaloInst = new InstancedMesh(warmHaloGeo, campfireHaloMat, MAX_CAMPFIRE_GROUND_HALOS);
   campfireHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  campfireHaloInst.frustumCulled = false;
+  const campfireHaloBounds = new Sphere(
+    new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.4, WORLD_CAMPFIRE_BENCH_POS.faceZ),
+    4.5,
+  );
+  campfireHaloInst.boundingSphere = campfireHaloBounds;
+  campfireHaloInst.frustumCulled = true;
   campfireHaloInst.renderOrder = 2;
   campfireHaloInst.count = 0;
   campfireHaloInst.visible = false;
@@ -888,13 +905,15 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   });
   const lampHaloInst = new InstancedMesh(warmHaloGeo, lampHaloMat, MAX_LAMP_GROUND_HALOS);
   lampHaloInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  lampHaloInst.frustumCulled = false;
+  const lampHaloBounds = new Sphere(new Vector3(0, 0.4, 0), 1.0);
+  lampHaloInst.boundingSphere = lampHaloBounds;
+  lampHaloInst.frustumCulled = true;
   lampHaloInst.renderOrder = 2;
   lampHaloInst.count = 0;
   lampHaloInst.visible = false;
   group.add(lampHaloInst);
 
-  // 날씨 파티클 풀 (단일 InstancedMesh 360기 — 월드 좌표 토로이달 래핑으로 이동 중에도 자연스럽게 고정 낙하)
+  // 날씨 파티클 풀 (단일 InstancedMesh 760기 — 월드 좌표 토로이달 래핑 + 동적 바운딩 스피어 프러스텀 컬링)
   const petalWeatherGeo = createCurvedPetalGeometry();
   const billboardWeatherGeo = new PlaneGeometry(1, 1);
   const weatherMat = new MeshBasicMaterial({
@@ -908,7 +927,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   });
   const weatherInstanced = new InstancedMesh(petalWeatherGeo, weatherMat, MAX_WEATHER_PARTICLES);
   weatherInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
-  weatherInstanced.frustumCulled = false;
+  const weatherBounds = new Sphere(new Vector3(0, 14, 0), 48);
+  weatherInstanced.boundingSphere = weatherBounds;
+  weatherInstanced.frustumCulled = true;
   weatherInstanced.renderOrder = 4;
   weatherInstanced.visible = false;
   group.add(weatherInstanced);
@@ -953,7 +974,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   });
   const rainRippleInst = new InstancedMesh(rainRippleGeo, rainRippleMat, MAX_RAIN_RIPPLES);
   rainRippleInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  rainRippleInst.frustumCulled = false;
+  const rainRippleBounds = new Sphere(new Vector3(0, 0.4, 0), 24);
+  rainRippleInst.boundingSphere = rainRippleBounds;
+  rainRippleInst.frustumCulled = true;
   rainRippleInst.renderOrder = 2;
   rainRippleInst.visible = false;
   group.add(rainRippleInst);
@@ -1024,7 +1047,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: RAINBOW_FRAGMENT,
   });
   const rainbowMesh = new Mesh(rainbowGeo, rainbowMat);
-  rainbowMesh.position.set(0, -3.0, -76);
+  rainbowMesh.position.set(0, -6.0, -195);
+  rainbowMesh.scale.setScalar(2.1);
   rainbowMesh.rotation.y = 0.06;
   rainbowMesh.renderOrder = 1;
   rainbowMesh.visible = false;
@@ -1033,8 +1057,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let rainbowAge = 0;
   let rainbowDuration = 0;
 
-  // 밤하늘 북쪽~동서 넓은 방위각 상공(y = 20..116m, 반경 216..234m) 물결치는 GLSL3 오로라 커튼 (기본 야간 시야 상단 은은한 인지 + 최저 피치 상향 시 전경 연출)
-  const auroraGeo = new CylinderGeometry(216, 234, 96, 84, 6, true, Math.PI * 0.28, Math.PI * 1.44);
+  // 밤하늘 북쪽~동서 넓은 방위각 상공(반경 420..460m) 물결치는 GLSL3 오로라 커튼 (176m 전역 어디서나 원경 감상)
+  const auroraGeo = new CylinderGeometry(420, 460, 170, 84, 6, true, Math.PI * 0.28, Math.PI * 1.44);
   const auroraMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -1050,7 +1074,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: AURORA_FRAGMENT,
   });
   const auroraMesh = new Mesh(auroraGeo, auroraMat);
-  auroraMesh.position.set(0, 68, 0);
+  auroraMesh.position.set(0, 120, 0);
   auroraMesh.frustumCulled = false;
   auroraMesh.renderOrder = 1;
   auroraMesh.visible = false;
@@ -1065,7 +1089,51 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   let shadowFocusZ = 0;
   let allLampAnchors: readonly Vector3[] = [];
   let lampGroundAnchors: readonly Vector3[] = [];
-  let campfireGroundAnchors: readonly Vector3[] = [new Vector3(2.8, 0.36, 1.0)];
+  const defaultCampfireAnchor = new Vector3(WORLD_CAMPFIRE_BENCH_POS.faceX, 0.36, WORLD_CAMPFIRE_BENCH_POS.faceZ);
+  let campfireGroundAnchors: readonly Vector3[] = [defaultCampfireAnchor];
+
+  function updateAnchorBoundingSphere(
+    anchors: readonly Vector3[],
+    maxCount: number,
+    padRadius: number,
+    out: Sphere,
+  ): void {
+    const count = Math.min(anchors.length, maxCount);
+    if (count === 0) {
+      out.center.set(0, 0, 0);
+      out.radius = 0.01;
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const a = anchors[i]!;
+      if (a.x < minX) minX = a.x;
+      if (a.x > maxX) maxX = a.x;
+      if (a.y < minY) minY = a.y;
+      if (a.y > maxY) maxY = a.y;
+      if (a.z < minZ) minZ = a.z;
+      if (a.z > maxZ) maxZ = a.z;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    out.center.set(cx, cy, cz);
+    let maxDistSq = 0;
+    for (let i = 0; i < count; i += 1) {
+      const a = anchors[i]!;
+      const dx = a.x - cx;
+      const dy = a.y - cy;
+      const dz = a.z - cz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > maxDistSq) maxDistSq = d2;
+    }
+    out.radius = Math.sqrt(maxDistSq) + padRadius;
+  }
   let sampleGroundHeight: (x: number, z: number) => number = () => 0.36;
   let lampsDirty = true;
   let lastLampSelectX = Number.NaN;
@@ -1172,7 +1240,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     },
     setWarmGlowAnchors(lampGround, campfireGround) {
       lampGroundAnchors = lampGround;
-      campfireGroundAnchors = campfireGround.length > 0 ? campfireGround : [new Vector3(2.8, 0.36, 1.0)];
+      campfireGroundAnchors = campfireGround.length > 0 ? campfireGround : [defaultCampfireAnchor];
+      updateAnchorBoundingSphere(lampGroundAnchors, MAX_LAMP_GROUND_HALOS, 3.6, lampHaloBounds);
+      updateAnchorBoundingSphere(campfireGroundAnchors, MAX_CAMPFIRE_GROUND_HALOS, 4.2, campfireHaloBounds);
     },
     setGroundHeightSampler(sampler) {
       sampleGroundHeight = sampler;
@@ -1258,14 +1328,14 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       dirLight.target.position.set(shadowFocusX, 0, shadowFocusZ);
       dirLight.target.updateMatrixWorld();
       dirLight.position.set(
-        shadowFocusX + sunDir.x * 96,
-        sunDir.y * 96,
-        shadowFocusZ + sunDir.z * 96,
+        shadowFocusX + sunDir.x * 135,
+        sunDir.y * 135,
+        shadowFocusZ + sunDir.z * 135,
       );
       fog.color.copy(uSkyHorizon);
-      // 낮·노을 원경 숲과 마을에 부드러운 파스텔 대기 원근감 + 비/눈 시 옅은 공기 안개
-      const sunsetBoost = Math.max(0, 1 - Math.abs(night - 0.38) * 2.5) * 0.0007;
-      fog.density = 0.0033 + sunsetBoost + rainMix * 0.0032 + snowMix * 0.0011;
+      // 176m 외곽 마을·산맥 실루엣이 은은한 대기 원근감을 유지하면서도 선명히 읽히도록 안개 농도 조율
+      const sunsetBoost = Math.max(0, 1 - Math.abs(night - 0.38) * 2.5) * 0.00028;
+      fog.density = 0.00135 - night * 0.00010 + sunsetBoost + rainMix * 0.0016 + snowMix * 0.0006;
       skyMat.uniforms["uNight"]!.value = night;
       skyMat.uniforms["uTime"]!.value = elapsed;
 
@@ -1418,6 +1488,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         const camZ = cameraPos ? cameraPos.z : cz + 12;
         // 지상에서는 [0.25, heightSpan + 0.25] 구간을 유지하고, 고공 비행 시에는 플레이어/카메라보다 훨씬 위 하늘까지 자연스럽게 확장
         const cy = Math.max(heightSpan * 0.5 + 0.25, Math.max(playerPos.y, camY) + 3.0);
+        weatherBounds.center.set(cx, cy, cz);
+        weatherBounds.radius = Math.hypot(wrapSpan * 0.5, heightSpan * 0.5, wrapSpan * 0.5) + 2.5;
 
         for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
           const s = weatherSeeds[i]!;
@@ -1496,6 +1568,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         rainRippleInst.visible = showRipples;
         if (showRipples) {
           const rippleSpan = 28;
+          rainRippleBounds.center.set(cx, Math.max(0.4, playerPos.y), cz);
+          rainRippleBounds.radius = 23.0;
           wQuat.identity();
           for (let i = 0; i < MAX_RAIN_RIPPLES; i += 1) {
             const r = rainRippleSeeds[i]!;

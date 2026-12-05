@@ -87,7 +87,20 @@ export type WorldModelSlot =
   | "parade-bell"
   | "mailbox"
   | "starlight-pond-rim"
-  | "campfire";
+  | "campfire"
+  | "plaza-pergola"
+  | "road-milestone"
+  | "tree-birch"
+  | "tree-cypress"
+  | "mossy-boulder"
+  | "wildflower-cluster"
+  | "tree-willow"
+  | "stepping-stones"
+  | "foothill-crag"
+  | "ruin-arch"
+  | "fallen-log"
+  | "fern-cluster"
+  | "hay-bale";
 
 export interface WorldModelInstance {
   readonly root: Group;
@@ -137,6 +150,8 @@ export interface MountInstancedSlotOptions {
   readonly colorTintHex?: number | undefined;
   readonly castShadow?: boolean | undefined;
   readonly receiveShadow?: boolean | undefined;
+  /** 지정 시 인스턴스들을 지정 격자 크기(m)의 공간 청크별 `InstancedMesh`로 분할해 프러스텀·거리 LOD 컬링을 활성화한다. */
+  readonly chunkSize?: number | undefined;
   readonly onMounted?: ((meshes: readonly InstancedMesh[]) => void) | undefined;
 }
 
@@ -1348,62 +1363,109 @@ export function createWorldAssetRegistry(
       TMP_NORM_MAT.multiply(TMP_TRANS_MAT);
     }
 
-    const hasPerInstanceTint = opts.transforms.some((t) => t.roofTintHex !== undefined);
-    const hasInstanceMeta = opts.transforms.some((t) => t.userData !== undefined);
-    const instanceMeta = hasInstanceMeta ? opts.transforms.map((t) => t.userData ?? null) : null;
-    const meshes: InstancedMesh[] = [];
-
-    for (const sub of template.subMeshes) {
-      // 모든 인스턴스가 동일 틴트색만 쓰면 캐시된 틴트 머티리얼로, 인스턴스별 색이 다르면 base 화이트 + setColorAt 사용
-      let mat: Material = sub.material;
-      let useInstanceColor = false;
-      if (sub.isRoofTint && sub.material instanceof MeshStandardMaterial) {
-        const citadelTile = isCitadelDistrictSlot(opts.slot);
-        if (hasPerInstanceTint) {
-          // instanceColor와 곱해지도록 중립 화이트 베이스(0xffffff)를 캐시해 사용한다.
-          mat = getTintedRoofMaterial(sub.material, 0xffffff, citadelTile);
-          useInstanceColor = true;
-        } else if (opts.colorTintHex !== undefined) {
-          mat = getTintedRoofMaterial(sub.material, opts.colorTintHex, citadelTile);
-        }
-      }
-
-      const inst = new InstancedMesh(sub.geometry, mat, count);
-      inst.castShadow = castShadow && !(mat instanceof MeshStandardMaterial && mat.transparent);
-      inst.receiveShadow = receiveShadow;
-      inst.userData["slot"] = opts.slot;
-      if (instanceMeta) {
-        inst.userData["instanceMeta"] = instanceMeta;
-      }
-
-      const subNormMat = new Matrix4().multiplyMatrices(TMP_NORM_MAT, sub.localMatrix);
-
+    // 공간 청크 분할(chunkSize 지정 시): 넓은 176m 맵에서 프러스텀·거리 LOD·그림자 컷을 청크 단위로 적용한다.
+    const groups: (readonly InstancedSlotTransform[])[] = [];
+    if (opts.chunkSize && opts.chunkSize > 0 && count > 6) {
+      const invChunk = 1 / opts.chunkSize;
+      const cellMap = new Map<string, InstancedSlotTransform[]>();
       for (let i = 0; i < count; i += 1) {
         const tf = opts.transforms[i]!;
-        const s = tf.scale ?? 1;
-        TMP_POS.set(tf.x, tf.y, tf.z);
-        TMP_EULER.set(0, tf.rotationY ?? 0, 0);
-        TMP_QUAT.setFromEuler(TMP_EULER);
-        TMP_SCALE.set((tf.scaleX ?? 1) * s, (tf.scaleY ?? 1) * s, (tf.scaleZ ?? 1) * s);
-        TMP_INST_MAT.compose(TMP_POS, TMP_QUAT, TMP_SCALE);
-        TMP_FINAL_MAT.multiplyMatrices(TMP_INST_MAT, subNormMat);
-        inst.setMatrixAt(i, TMP_FINAL_MAT);
+        const key = `${Math.floor(tf.x * invChunk)},${Math.floor(tf.z * invChunk)}`;
+        let list = cellMap.get(key);
+        if (!list) {
+          list = [];
+          cellMap.set(key, list);
+        }
+        list.push(tf);
+      }
+      for (const list of cellMap.values()) {
+        groups.push(list);
+      }
+    } else {
+      groups.push(opts.transforms);
+    }
 
-        if (useInstanceColor) {
-          const hex = tf.roofTintHex ?? opts.colorTintHex;
-          if (hex !== undefined) {
-            TMP_COLOR.setHex(hex);
-            inst.setColorAt(i, TMP_COLOR);
-          } else {
-            inst.setColorAt(i, WHITE_COLOR);
+    const meshes: InstancedMesh[] = [];
+
+    for (let gi = 0; gi < groups.length; gi += 1) {
+      const groupTransforms = groups[gi]!;
+      const gCount = groupTransforms.length;
+      const hasPerInstanceTint = groupTransforms.some((t) => t.roofTintHex !== undefined);
+      const hasInstanceMeta = groupTransforms.some((t) => t.userData !== undefined);
+      const instanceMeta = hasInstanceMeta ? groupTransforms.map((t) => t.userData ?? null) : null;
+
+      let minX = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      let minZ = Number.POSITIVE_INFINITY;
+      let maxZ = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < gCount; i += 1) {
+        const tf = groupTransforms[i]!;
+        if (tf.x < minX) minX = tf.x;
+        if (tf.x > maxX) maxX = tf.x;
+        if (tf.z < minZ) minZ = tf.z;
+        if (tf.z > maxZ) maxZ = tf.z;
+      }
+      const chunkCenterX = (minX + maxX) * 0.5;
+      const chunkCenterZ = (minZ + maxZ) * 0.5;
+      const chunkRadius = Math.hypot((maxX - minX) * 0.5, (maxZ - minZ) * 0.5) + 4.0;
+
+      for (const sub of template.subMeshes) {
+        // 모든 인스턴스가 동일 틴트색만 쓰면 캐시된 틴트 머티리얼로, 인스턴스별 색이 다르면 base 화이트 + setColorAt 사용
+        let mat: Material = sub.material;
+        let useInstanceColor = false;
+        if (sub.isRoofTint && sub.material instanceof MeshStandardMaterial) {
+          const citadelTile = isCitadelDistrictSlot(opts.slot);
+          if (hasPerInstanceTint) {
+            // instanceColor와 곱해지도록 중립 화이트 베이스(0xffffff)를 캐시해 사용한다.
+            mat = getTintedRoofMaterial(sub.material, 0xffffff, citadelTile);
+            useInstanceColor = true;
+          } else if (opts.colorTintHex !== undefined) {
+            mat = getTintedRoofMaterial(sub.material, opts.colorTintHex, citadelTile);
           }
         }
-      }
 
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      inst.computeBoundingSphere();
-      meshes.push(inst);
+        const inst = new InstancedMesh(sub.geometry, mat, gCount);
+        const effCastShadow = castShadow && !(mat instanceof MeshStandardMaterial && mat.transparent);
+        inst.castShadow = effCastShadow;
+        inst.receiveShadow = receiveShadow;
+        inst.userData["slot"] = opts.slot;
+        inst.userData["baseCastShadow"] = effCastShadow;
+        inst.userData["chunkCenterX"] = chunkCenterX;
+        inst.userData["chunkCenterZ"] = chunkCenterZ;
+        inst.userData["chunkRadius"] = chunkRadius;
+        if (instanceMeta) {
+          inst.userData["instanceMeta"] = instanceMeta;
+        }
+
+        const subNormMat = new Matrix4().multiplyMatrices(TMP_NORM_MAT, sub.localMatrix);
+
+        for (let i = 0; i < gCount; i += 1) {
+          const tf = groupTransforms[i]!;
+          const s = tf.scale ?? 1;
+          TMP_POS.set(tf.x, tf.y, tf.z);
+          TMP_EULER.set(0, tf.rotationY ?? 0, 0);
+          TMP_QUAT.setFromEuler(TMP_EULER);
+          TMP_SCALE.set((tf.scaleX ?? 1) * s, (tf.scaleY ?? 1) * s, (tf.scaleZ ?? 1) * s);
+          TMP_INST_MAT.compose(TMP_POS, TMP_QUAT, TMP_SCALE);
+          TMP_FINAL_MAT.multiplyMatrices(TMP_INST_MAT, subNormMat);
+          inst.setMatrixAt(i, TMP_FINAL_MAT);
+
+          if (useInstanceColor) {
+            const hex = tf.roofTintHex ?? opts.colorTintHex;
+            if (hex !== undefined) {
+              TMP_COLOR.setHex(hex);
+              inst.setColorAt(i, TMP_COLOR);
+            } else {
+              inst.setColorAt(i, WHITE_COLOR);
+            }
+          }
+        }
+
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.computeBoundingSphere();
+        meshes.push(inst);
+      }
     }
 
     return meshes;
