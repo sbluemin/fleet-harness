@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 
-import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, resetRailStoreHydration } from "../core/client/src/chrome/rail/rail-store.js";
+import { getRailStoreSnapshot, openRailPanel, resetRailStoreHydration } from "../core/client/src/chrome/rail/rail-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry, type FeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { getState } from "../core/client/src/integration/store.js";
 import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
@@ -66,8 +66,6 @@ function createTestRegistry(base: FeatureRegistry, options: {
   const surfaceWithRail: ConversationSurfaceDescriptor = {
     id: SURFACE_WITH_RAIL_ID,
     title: () => "Surface With Rail",
-    defaultTab: "test-conv-tab",
-    tabs: [{ id: "test-conv-tab", title: "Overview", icon: null, render: () => <div data-testid="rail-tab-body">Rail Tab</div> }],
     render: () => <div data-testid="surface-with-rail-body">Conversation With Rail</div>,
   };
   const surfacePlain: ConversationSurfaceDescriptor = {
@@ -286,10 +284,10 @@ describe("plugin stage shell integration", () => {
     expect(isStageViewOpen("global-plugins")).toBe(false);
   });
 
-  it("hides right conversation sidebar chrome on Plugins entry, restores prior open vs collapsed state on return, and avoids false reappearance on non-sidebar bodies", () => {
+  it("hides right conversation rail chrome on Plugins entry, restores prior open vs collapsed state on return, and avoids false reappearance on non-sidebar bodies", () => {
     const { store } = setupShellHarness();
 
-    // 1) Conversation with ContextRail OPEN, ConversationWorkbench OPEN, and RightRail tab OPEN.
+    // 1) Conversation with ContextRail OPEN and ConversationWorkbench OPEN.
     act(() => {
       setContextRailEnabled(true, store);
       openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store);
@@ -299,37 +297,30 @@ describe("plugin stage shell integration", () => {
     });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-conv-tab");
 
     act(() => { setContextFlyout("ctx-session-1", store); });
     expect(getContextRailState(store).flyout).toBe("ctx-session-1");
 
-    // Enter Plugins -> ContextRail hidden, flyout cleared, ConversationWorkbench hidden, RightRail hidden with 0 occupied width, enabled preserved.
+    // Enter Plugins -> ContextRail hidden, flyout cleared, ConversationWorkbench hidden, enabled preserved.
     const navBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav")!;
     act(() => { navBtn.click(); });
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
     expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
     expect(getContextRailState(store).flyout).toBeNull();
     expect(getContextRailState(store).enabled).toBe(true);
 
-    // Return to conversation -> ContextRail (open), ConversationWorkbench (open), and RightRail tab (open) all restore.
+    // Return to conversation -> ContextRail (open) and ConversationWorkbench (open) restore.
     act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
-    expect(getRailStoreSnapshot(store).activePanelId).toBe("test-conv-tab");
 
-    // 2) Collapse both ContextRail and RightRail tab, enter Plugins, then return -> stays collapsed.
+    // 2) Collapse ContextRail, enter Plugins, then return -> stays collapsed.
     act(() => {
       setContextRailEnabled(false, store);
-      dismissRailPanel("test-conv-tab");
     });
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
 
     act(() => { navBtn.click(); });
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
@@ -337,27 +328,22 @@ describe("plugin stage shell integration", () => {
     act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
     expect(getContextRailState(store).enabled).toBe(false);
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
 
-    // 3) Re-open sidebar on conversation, enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> sidebar does NOT appear.
+    // 3) Re-open ContextRail on conversation, enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> does NOT appear.
     act(() => {
       setContextRailEnabled(true, store);
-      openRailPanel("test-conv-tab");
     });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
 
     act(() => { navBtn.click(); });
     act(() => { openCommandBoard(undefined, store); });
     expect(isCommandBoardOpen(store)).toBe(true);
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
 
     act(() => { navBtn.click(); });
     act(() => { openConversationSurface(SURFACE_PLAIN_ID, {}, store); });
     expect(mountNode!.querySelector('[data-testid="surface-plain-body"]')).not.toBeNull();
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
-    expect(mountNode!.querySelector(".right-rail.is-open")).toBeNull();
 
     // 4) Non-surface RightRail panel hides visually/width-wise during Plugins without losing activePanelId, and restores on return.
     act(() => { openRailPanel("test-extra-rail"); });

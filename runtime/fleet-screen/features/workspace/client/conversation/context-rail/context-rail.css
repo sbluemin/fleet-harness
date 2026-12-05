@@ -69,6 +69,7 @@
 }
 
 .context-rail-chip-slot { position: relative; }
+.context-rail-divider { width: var(--context-rail-chip-width); flex: none; margin: 0; border: 0; border-top: 1px solid var(--hairline-strong); }
 
 .context-rail-card {
   --context-rail-ink: var(--ink-fog);

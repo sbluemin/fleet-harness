@@ -9,9 +9,7 @@ import { createConsoleAreaPopupSlot } from "@fleet-console/ui/console-area";
 import { PopupLayerProvider, type PopupLayerController } from "@fleet-console/ui/popup-layer";
 
 import {
-  dismissRailPanel,
   notifyRailStoreActiveServerChanged,
-  presentRailPanel,
 } from "../core/client/src/chrome/rail/rail-store.js";
 import { bindViewModeLayoutPolicy } from "../core/client/src/integration/view-mode-store.js";
 import {
@@ -102,12 +100,6 @@ import {
   toggleContextDetail,
   useContextRailState,
 } from "../features/workspace/client/conversation/context-rail/store.js";
-import {
-  conversationRailTab,
-  mayAutoOpenConversationRail,
-  useConversationRailMemory,
-} from "../features/workspace/client/conversation/conversation-rail-memory.js";
-import { ConversationShellHost } from "../features/workspace/client/conversation/conversation-shell.js";
 import {
   getWorkbenchKey,
   getWorkbenchLayout,
@@ -253,79 +245,6 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       collapsedFocus: ["sess-a-focus"],
       expandedOthers: ["sess-a-other"],
     });
-  });
-
-  it("isolates conversation-rail-memory and conversation-shell lastPanel per server in server.storage across A -> B -> A", () => {
-    const storeA = makeServer("srv-a");
-    const storeB = makeServer("srv-b");
-
-    act(() => {
-      bindActiveServerForTest(storeA);
-    });
-
-    function RailMemoryHarness({ panelId }: { readonly panelId: string | null }): null {
-      useConversationRailMemory("commodore", true, panelId, ["tab-log", "tab-goals", "tab-info"]);
-      return null;
-    }
-
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root: Root = createRoot(host);
-    cleanups.push(() => {
-      act(() => root.unmount());
-      host.remove();
-    });
-
-    // Server A: record lastTab = "tab-goals", dismiss rail (railClosed = true), and present a panel for ConversationShellHost lastPanel
-    act(() => {
-      root.render(
-        createElement("div", null,
-          createElement(ConversationShellHost),
-          createElement(RailMemoryHarness, { panelId: "tab-goals" }),
-        ),
-      );
-    });
-    act(() => {
-      presentRailPanel("panel-alpha");
-    });
-    act(() => {
-      dismissRailPanel("panel-alpha");
-    });
-
-    expect(mayAutoOpenConversationRail("commodore")).toBe(false);
-    expect(conversationRailTab("commodore", ["tab-log", "tab-goals", "tab-info"], "tab-log")).toBe("tab-goals");
-    expect(storeA.storage.get("fleet-console.conversation.commodore.railClosed")).toBe("1");
-    expect(storeA.storage.get("fleet-console.conversation.commodore.lastTab")).toBe("tab-goals");
-    expect(storeA.storage.get("fleet-console.conversation.lastPanel")).toBe("panel-alpha");
-
-    // Switch A -> B: B sees default railClosed=false, defaultTab="tab-log", and null lastPanel (zero A leak)
-    act(() => {
-      switchTo(storeB);
-    });
-    expect(mayAutoOpenConversationRail("commodore")).toBe(true);
-    expect(conversationRailTab("commodore", ["tab-log", "tab-goals", "tab-info"], "tab-log")).toBe("tab-log");
-    expect(storeB.storage.get("fleet-console.conversation.lastPanel")).toBeNull();
-
-    // Server B writes its own lastTab and lastPanel without touching Server A
-    act(() => {
-      root.render(
-        createElement("div", null,
-          createElement(ConversationShellHost),
-          createElement(RailMemoryHarness, { panelId: "tab-info" }),
-        ),
-      );
-      presentRailPanel("panel-beta");
-    });
-    expect(conversationRailTab("commodore", ["tab-log", "tab-goals", "tab-info"], "tab-log")).toBe("tab-info");
-    expect(storeB.storage.get("fleet-console.conversation.lastPanel")).toBe("panel-beta");
-
-    // Switch B -> A: Server A's saved railClosed, lastTab, and lastPanel are preserved intact
-    act(() => {
-      switchTo(storeA);
-    });
-    expect(mayAutoOpenConversationRail("commodore")).toBe(false);
-    expect(conversationRailTab("commodore", ["tab-log", "tab-goals", "tab-info"], "tab-log")).toBe("tab-goals");
-    expect(storeA.storage.get("fleet-console.conversation.lastPanel")).toBe("panel-alpha");
   });
 
   it("retains workspace:workbench per server, flushes debounced saves to the originating server only, preserves host ports, and clears saveTimer on dispose", async () => {

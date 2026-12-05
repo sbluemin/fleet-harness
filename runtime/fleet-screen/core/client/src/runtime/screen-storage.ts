@@ -24,7 +24,6 @@ export const LEGACY_SERVER_STORAGE_KEYS = [
   "fleet-console.commissioningSeen",
   "fleet.palette.recentCommands",
   "fleet.mobile.commodore",
-  "fleet-console.conversation.lastPanel",
   "fleet-console.sidebar.commanderExpanded",
   "fleet-console.sidebar.commanderSections.collapsed",
   "fleet-console.commanderTab.folds",
@@ -48,10 +47,9 @@ export const LEGACY_SERVER_STORAGE_KEYS = [
   "fleet.theWorld.operationFlag.v1",
 ] as const;
 
-/** Theater·대화 표면 id가 뒤에 붙는 옛 서버별 영속 키 접두 목록. */
+/** Theater id가 뒤에 붙는 옛 서버별 영속 키 접두 목록. */
 export const LEGACY_SERVER_STORAGE_PREFIXES = [
   "fleet-console.canvas.",
-  "fleet-console.conversation.",
 ] as const;
 
 const LEGACY_SERVER_STORAGE_KEY_SET: ReadonlySet<string> = new Set(LEGACY_SERVER_STORAGE_KEYS);

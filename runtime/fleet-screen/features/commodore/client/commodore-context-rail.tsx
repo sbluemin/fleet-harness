@@ -16,7 +16,7 @@ import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
 import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodore, useCommodoreName } from "./commodore-state.js";
-import { TASKFORCE_SURFACE_ID } from "./taskforce/taskforce.js";
+import { TASKFORCE_SURFACE_ID, taskforceRailCards } from "./taskforce/taskforce.js";
 import { useTaskforce } from "./taskforce/state.js";
 import { getT } from "./i18n/index.js";
 
@@ -254,7 +254,8 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
 const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
-  const members = useTaskforce(taskforceId ?? "").state?.members ?? null;
+  const { state } = useTaskforce(taskforceId ?? "");
+  const members = state?.members;
   // 참여 사령관의 상태가 아직 읽히지 않았으면 읽는다 — 이 대화를 연 사람이 그 사령관들을 따로 연 적이 없을 수 있다.
   useEffect(() => { for (const id of members ?? []) void loadCommodore(id); }, [members]);
   const revision = useSyncExternalStore(subscribeCommodoreRevision, getCommodoreRevision, getCommodoreRevision);
@@ -273,8 +274,8 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- revision 이 사령관 상태의 변화를 알린다.
   }, [members, revision, language]);
-  if (taskforceId === null || sessions.length === 0) return null;
-  return <>{children(sessions)}</>;
+  if (taskforceId === null || !state) return null;
+  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language))}</>;
 };
 
 let commodoreRevision = 0;

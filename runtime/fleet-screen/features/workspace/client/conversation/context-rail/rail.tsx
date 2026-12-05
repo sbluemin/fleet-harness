@@ -16,7 +16,7 @@ export type Translate = ReturnType<typeof useT>;
 
 const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
 const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim, .commander-tab-menu, .objectives-menu, .avatar-editor-popover";
-const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog']`;
+const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal']`;
 
 /**
  * 대화 칸 본문 위에 컨텍스트 창과 보조 엣지 칩(목표·루틴 등)을 띄운다. 폭으로 단계를 나누지 않는다 — 어느 폭에서나 같은 칩이
@@ -113,10 +113,10 @@ function ContextRail({ sessions, extras, pinnedControl, slot, hidden }: {
       setContextFlyout(null);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("keydown", onKeyDown);
     };
   }, [flyoutId]);
 
@@ -212,6 +212,7 @@ function ContextRail({ sessions, extras, pinnedControl, slot, hidden }: {
               </div>
             )) : null}
             {pinned ? <div className="context-rail-chip-slot">{pinnedControl}</div> : null}
+            {showSessions && extras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
             {extras.map((item) => {
               const key = contextRailExtraFlyoutId(item.id);
               return (

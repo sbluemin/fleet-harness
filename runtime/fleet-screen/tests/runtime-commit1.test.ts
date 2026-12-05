@@ -525,7 +525,9 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       ["fleet-console.rail.activePanelId", "objectives"],
       ["fleet-console.update.seen", "1.320.0"],
       ["fleet-console.canvas.theater-1", "{\"objectiveRecordOrder\":[\"a\",\"b\"]}"],
-      ["fleet-console.conversation.surf-9.lastTab", "terminal"],
+      // Retired conversation sidebar keys (must NOT be copied)
+      ["fleet-console.conversation.lastPanel", "taskforce-overview"],
+      ["fleet-console.conversation.taskforce.lastTab", "taskforce-overview"],
       // Pre-existing scoped value (must NOT be overwritten!)
       [serverStorageKey("rem-mobile", "fleet-console.rail.activePanelId"), "files"],
     ]);
@@ -541,6 +543,8 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     expect(isLegacyServerStorageKey("fleet.mobile.commodore")).toBe(true);
     expect(isLegacyServerStorageKey("fleet-console.canvas.theater-1")).toBe(true);
     expect(isLegacyServerStorageKey("fleet-console.locale")).toBe(false);
+    expect(isLegacyServerStorageKey("fleet-console.conversation.lastPanel")).toBe(false);
+    expect(isLegacyServerStorageKey("fleet-console.conversation.taskforce.lastTab")).toBe(false);
     expect(isLegacyServerStorageKey("c:rem-mobile:fleet.mobile.commodore")).toBe(false);
 
     const first = migrateLegacyServerStorage("rem-mobile", { storage: fakeWebStorage });
@@ -549,12 +553,15 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       "fleet.mobile.commodore",
       "fleet-console.update.seen",
       "fleet-console.canvas.theater-1",
-      "fleet-console.conversation.surf-9.lastTab",
     ]));
+    expect(first.migratedKeys).not.toContain("fleet-console.conversation.lastPanel");
+    expect(first.migratedKeys).not.toContain("fleet-console.conversation.taskforce.lastTab");
     // Existing scoped value was NOT overwritten, and legacy unprefixed keys were NOT deleted
     expect(backing.get(serverStorageKey("rem-mobile", "fleet-console.rail.activePanelId"))).toBe("files");
     expect(backing.get(serverStorageKey("rem-mobile", "fleet.mobile.commodore"))).toBe("cmd-42");
     expect(backing.get(serverStorageKey("rem-mobile", "fleet-console.canvas.theater-1"))).toBe("{\"objectiveRecordOrder\":[\"a\",\"b\"]}");
+    expect(backing.has(serverStorageKey("rem-mobile", "fleet-console.conversation.lastPanel"))).toBe(false);
+    expect(backing.has(serverStorageKey("rem-mobile", "fleet-console.conversation.taskforce.lastTab"))).toBe(false);
     expect(backing.get("fleet.mobile.commodore")).toBe("cmd-42");
     // Device keys were NOT copied into server scope
     expect(backing.has(serverStorageKey("rem-mobile", "fleet-console.locale"))).toBe(false);

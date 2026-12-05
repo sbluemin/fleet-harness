@@ -50,7 +50,6 @@ const LEGACY_PREFS_PINNED_PANELS = "fleet-console.rail.pinnedPanels";
 // 옛 아이콘 열의 접힘 선호 — 열이 도구모음으로 옮겨 가며 퇴역했다. 남은 값은 첫 로드에 걷는다.
 const LEGACY_PREFS_CHROME_EXPANDED = "fleet-console.rail.chromeExpanded";
 const listeners = createListenerSet();
-const personListeners = new Set<(open: boolean) => void>();
 
 const buckets = createServerBucket<RailBucket>({
   key: RAIL_STORE_RETAIN_KEY,
@@ -165,7 +164,6 @@ export function toggleRailPanel(id: string): void {
   if (toolHost?.owns(id)) { toolHost.toggle(id); return; }
   if (ensureRailStoreHydrated(false).state.activePanelId === id) return;
   activateRailPanel(id);
-  notifyPersonToggle(true);
 }
 
 /** Ensure-open(팔레트·플러그인 capability): 그 패널이 활성임을 보장한다. 절대 닫지 않는다. */
@@ -177,28 +175,12 @@ export function openRailPanel(id: string): void {
 export function dismissRailPanel(id: string): void {
   if (toolHost?.owns(id)) { toolHost.close(id); return; }
   if (ensureRailStoreHydrated(false).state.activePanelId !== id) return;
-  dismissActiveRailPanel();
+  deactivateRailPanel();
 }
 
 export function presentRailPanel(id: string): void {
   if (toolHost?.owns(id)) { toolHost.open(id); return; }
   activateRailPanel(id);
-  notifyPersonToggle(true);
-}
-
-/** 사람이 오른쪽 사이드바를 열거나(`presentRailPanel`·아이콘) 닫을 때만(`dismissRailPanel`) 부른다. 돌려준 함수로 푼다. */
-export function subscribeRailPanelPersonToggle(listener: (open: boolean) => void): () => void {
-  personListeners.add(listener);
-  return () => { personListeners.delete(listener); };
-}
-
-function notifyPersonToggle(open: boolean): void {
-  for (const listener of [...personListeners]) listener(open);
-}
-
-function dismissActiveRailPanel(): void {
-  deactivateRailPanel();
-  notifyPersonToggle(false);
 }
 
 export function closeRailPanel(id: string): void {
@@ -325,7 +307,10 @@ function normalizeStoredPanelId(stored: string): string | null {
     stored === "diff" || stored === "history" || stored === "repository" || stored === "alerts" || stored === "codex" ||
     stored === "file-explorer" || stored === "files" || stored === "global-shell" || stored === "skills"
   ) return null;
-  if (stored === "commodore-info" || stored === "commodore-routines" || stored === "conversation.members") return null;
+  if (
+    stored === "commodore-info" || stored === "commodore-routines" || stored === "conversation.members" ||
+    stored === "taskforce-overview" || stored === "taskforce-actions" || stored === "taskforce-members"
+  ) return null;
   return stored;
 }
 
