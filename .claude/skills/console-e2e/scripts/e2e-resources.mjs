@@ -2,7 +2,7 @@
 /**
  * Create, inspect, and reclaim one owned E2E run directory, with a receipt kept outside it.
  *
- *   init     --objective <id> --run-dir <abs> --receipt <abs>
+ *   init     --objective <id> --run-dir <abs> --receipt <abs> [--windows-home-appdata local|roaming|both]
  *   list     --objective <id> --receipt <abs> [--receipt <abs>]...
  *   check    --objective <id> --receipt <abs> [--receipt <abs>]...
  *   reclaim  --objective <id> --receipt <abs> [--receipt <abs>]... [--apply --evidence <abs-file> [--accept-state <digest> --accept-ref <ref>]]
@@ -75,6 +75,7 @@ const TOP_FILES = new Set(['serve.log', 'owned-process.json', 'link.txt', 'emula
 const HOME_NAMES = new Set(['.zsh_history', '.zsh_sessions', '.bash_history', '.bash_sessions', '.node_repl_history', '.lesshst',
   '.viminfo', '.python_history', '.DS_Store', '.npm', '.cache', '.local', '.config', 'Library', '.terminfo']);
 const HOME_PREFIXES = ['.zcompdump'];
+const WINDOWS_APPDATA_DIRS = { local: ['Local'], roaming: ['Roaming'], both: ['Local', 'Roaming'] };
 
 const DELEGATED = [
   'worktree: never registered or removed here; remove a dedicated worktree through the git-worktree skill, which checks ownership and unsaved or unpushed work',
@@ -224,6 +225,12 @@ function validateReceiptShape(value) {
     runLayout(dir.path);
   } catch {
     throw bad('runDir layout');
+  }
+  if (win && value.windowsHome !== undefined) {
+    const home = value.windowsHome;
+    const isId = (entry) => entry && typeof entry.dev === 'string' && /^\d+$/.test(entry.dev) && typeof entry.ino === 'string' && /^\d+$/.test(entry.ino);
+    if (!home || !isId(home.home) || !isId(home.AppData) || (!home.Local && !home.Roaming) ||
+        (home.Local !== undefined && !isId(home.Local)) || (home.Roaming !== undefined && !isId(home.Roaming))) throw bad('Windows isolated HOME');
   }
   const kept = value.preserved;
   if (kept !== undefined && kept !== null) {
@@ -458,7 +465,7 @@ const PATHBIN_CHILD = /^call-/;
  * the Console, an agent, or a person may have written is `state`: it is listed with a content-free digest and removed only
  * under `--accept-state` for exactly that digest. A name this tool does not know is `unrecognized` and is never removed.
  */
-function inventory(runDir, runDev, { flagNonce, runId }) {
+function inventory(runDir, runDev, { flagNonce, runId, windowsHome }) {
   const budget = { count: 0 };
   const out = { control: [], stale: [], attributed: [], state: [], unrecognized: [], unsafe: [], emptyDirs: [], activeWrappers: 0, unverifiedWrappers: [], flagBusy: false, canonicalSlot: false, stateDigest: null, truncated: false };
   let names;
@@ -477,6 +484,28 @@ function inventory(runDir, runDev, { flagNonce, runId }) {
     const entry = { name: display, path: full, kind, entries: result.entries, bytes: result.bytes, digest: result.digest, types: result.types, lines: result.lines };
     (kind === 'attributed' ? out.attributed : out.state).push(entry);
     return entry;
+  };
+  // Only a fresh Windows init may bind these directories. Never infer provenance
+  // from AppData's spelling or from the environment of the reclaim caller.
+  const takeAppData = (full, stat) => {
+    if (!windowsHome || !stat.isDirectory() || !sameWindowsObject(full, windowsHome.AppData)) {
+      out.unrecognized.push(full);
+      return;
+    }
+    let children;
+    try { children = fs.readdirSync(full).sort(); }
+    catch { out.unsafe.push({ path: full, reason: 'unreadable' }); return; }
+    for (const name of children) {
+      const child = path.join(full, name);
+      if ((name !== 'Local' && name !== 'Roaming') || !windowsHome[name]) {
+        out.unrecognized.push(child);
+        continue;
+      }
+      const childStat = lstatOrNull(child);
+      if (!childStat?.isDirectory() || !sameWindowsObject(child, windowsHome[name])) out.unrecognized.push(child);
+      else take(child, `home/AppData/${name}`, 'state');
+    }
+    out.emptyDirs.push(full);
   };
   const readSmallJson = (file) => {
     try {
@@ -508,6 +537,10 @@ function inventory(runDir, runDev, { flagNonce, runId }) {
     } else if (name === 'canonical-console.pid') {
       out.canonicalSlot = true;
     } else if (name === 'home' && stat.isDirectory() && !stat.isSymbolicLink()) {
+      if (win && windowsHome && !sameWindowsObject(full, windowsHome.home)) {
+        out.unrecognized.push(full);
+        continue;
+      }
       let children;
       try {
         children = fs.readdirSync(full).sort();
@@ -519,7 +552,8 @@ function inventory(runDir, runDev, { flagNonce, runId }) {
         const childPath = path.join(full, child);
         const childStat = lstatOrNull(childPath);
         if (!childStat) continue;
-        if (childStat.isSymbolicLink() || !homeName(child)) out.unrecognized.push(childPath);
+        if (win && child === 'AppData') takeAppData(childPath, childStat);
+        else if (childStat.isSymbolicLink() || !homeName(child)) out.unrecognized.push(childPath);
         else take(childPath, `home/${child}`, 'state');
       }
       out.emptyDirs.push(full);
@@ -637,7 +671,7 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
     if (active) return state('blocked', pidState(Number(ACTIVE.exec(active)[1])) === 'dead' ? 'wrapper_exit_unverified' : 'wrapper_active', 'the owning session must settle its active record', { reclaimable: false });
   }
   const lock = observeLock(runDir);
-  const items = inventory(runDir, stat.dev, { flagNonce, runId: receipt.runId });
+  const items = inventory(runDir, stat.dev, { flagNonce, runId: receipt.runId, windowsHome: receipt.windowsHome });
   const inv = deep ? {
     attributed: items.attributed.map((entry) => ({ name: entry.name, entries: entry.entries, bytes: entry.bytes })),
     state: items.state.map((entry) => ({
@@ -923,7 +957,7 @@ function parseArgs(argv) {
   const [command, ...rest] = argv;
   if (!['init', 'list', 'check', 'reclaim', 'preserve'].includes(command)) throw new CliError('usage', 'usage: e2e-resources.mjs init|list|check|reclaim|preserve --objective <id> --receipt <abs> [...]');
   const options = { receipts: [], apply: false, clear: false };
-  const valued = new Map([['--objective', 'objective'], ['--run-dir', 'runDir'], ['--evidence', 'evidence'], ['--accept-state', 'acceptState'], ['--accept-ref', 'acceptRef'], ['--request-ref', 'requestRef'], ['--keeper', 'keeper'], ['--release', 'release']]);
+  const valued = new Map([['--objective', 'objective'], ['--run-dir', 'runDir'], ['--windows-home-appdata', 'windowsHomeAppData'], ['--evidence', 'evidence'], ['--accept-state', 'acceptState'], ['--accept-ref', 'acceptRef'], ['--request-ref', 'requestRef'], ['--keeper', 'keeper'], ['--release', 'release']]);
   for (let i = 0; i < rest.length; i += 1) {
     const flag = rest[i];
     if (flag === '--apply') options.apply = true;
@@ -944,13 +978,16 @@ function parseArgs(argv) {
   if (options.receipts.length === 0) throw new CliError('usage', '--receipt is required');
   if (new Set(options.receipts).size !== options.receipts.length) throw new CliError('usage', 'a receipt was given twice');
   const only = (names) => {
-    const given = { runDir: '--run-dir', evidence: '--evidence', acceptState: '--accept-state', acceptRef: '--accept-ref', requestRef: '--request-ref', keeper: '--keeper', release: '--release' };
+    const given = { runDir: '--run-dir', windowsHomeAppData: '--windows-home-appdata', evidence: '--evidence', acceptState: '--accept-state', acceptRef: '--accept-ref', requestRef: '--request-ref', keeper: '--keeper', release: '--release' };
     for (const [key, flag] of Object.entries(given)) if (options[key] !== undefined && !names.includes(key)) throw new CliError('usage', `${flag} does not apply to ${command}`);
     if (options.apply && command !== 'reclaim') throw new CliError('usage', `--apply does not apply to ${command}`);
     if (options.clear && command !== 'preserve') throw new CliError('usage', `--clear does not apply to ${command}`);
   };
   if (command === 'init') {
-    only(['runDir']);
+    only(['runDir', 'windowsHomeAppData']);
+    if (options.windowsHomeAppData !== undefined && (process.platform !== 'win32' || !Object.hasOwn(WINDOWS_APPDATA_DIRS, options.windowsHomeAppData))) {
+      throw new CliError('usage', '--windows-home-appdata is Windows-only and takes local, roaming, or both');
+    }
     if (!options.runDir) throw new CliError('usage', 'init needs --run-dir');
     if (options.receipts.length !== 1) throw new CliError('usage', 'init takes exactly one --receipt');
   } else if (command === 'reclaim') {
@@ -1007,8 +1044,16 @@ function commandInit(options) {
     const marker = createPrivateFile(path.join(runDir, MARKER), `${JSON.stringify({ schema: SCHEMA, runId, nonce })}\n`);
     const owner = createPrivateFile(path.join(runDir, OWNER), `${creator}\n`);
     const receipt = { schema: SCHEMA, kind: 'e2e-run', objective: options.objective, runId, nonce, createdAt: new Date().toISOString(), ...(win ? { platform: 'win32', sid: win.native.sid } : { uid: UID }), creator, runDir: created };
-    if (win) win.create(receiptFile, file => `${JSON.stringify({ ...receipt, controls: { file, marker, owner } }, null, 2)}\n`);
-    else createPrivateFile(receiptFile, `${JSON.stringify(receipt, null, 2)}\n`);
+    if (win) {
+      if (options.windowsHomeAppData) {
+        const home = path.join(runDir, 'home');
+        const appData = path.join(home, 'AppData');
+        const windowsHome = { home: win.create(home), AppData: win.create(appData) };
+        for (const name of WINDOWS_APPDATA_DIRS[options.windowsHomeAppData]) windowsHome[name] = win.create(path.join(appData, name));
+        receipt.windowsHome = windowsHome;
+      }
+      win.create(receiptFile, file => `${JSON.stringify({ ...receipt, controls: { file, marker, owner } }, null, 2)}\n`);
+    } else createPrivateFile(receiptFile, `${JSON.stringify(receipt, null, 2)}\n`);
   } catch (error) {
     if (win) throw new CliError('init_failed', 'registration incomplete; uncertain paths were left alone');
     // Only the directory this call just created, and only while it is still that directory and holds only what it wrote.
