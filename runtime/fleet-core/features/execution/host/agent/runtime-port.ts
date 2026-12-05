@@ -12,7 +12,7 @@ import {
   type ClaudeGatewayExternalMcpServer, type ClaudeGatewayLocalPlugin, type ClaudeGatewayMcpServer, type ClaudeGatewaySdkOptions,
   type ClaudeGatewaySdk, type ClaudeGatewayServedMcpServer, type ClaudeProcessSpawner, type ClaudeRuntimeExecution,
 } from "@fleet-console/agent-runtime/claude";
-import { resolveNativeClaudeModelAlias, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
+import { resolveNativeClaudeModelAlias, SDK_CLAUDE_SKILL_OVERRIDES, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 import {
   CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_COMPAT_CONTEXT_WINDOW, CLAUDE_DEFAULT_CONTEXT_WINDOW, claudeAutoCompactTarget, claudeAutoCompactWindowTokens,
   catalogModelRuntime, claudeGatewayModelPolicy, claudeModelAutoCompactWindows, findGatewayModel, GATEWAY_MODELS, hasClaudeOneMillionMarker,
@@ -416,7 +416,7 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
       return {
         baseUrl, models: [request.model], env, modelPolicy: claudeGatewayModelPolicy,
         ...(deps.spawnProcess === undefined ? {} : { spawnProcess: deps.spawnProcess }),
-        ...(request.resident ? { disableBundledSkills: true as const } : {}),
+        ...(request.resident ? { disableBundledSkills: true as const, skillOverrides: SDK_CLAUDE_SKILL_OVERRIDES } : {}),
         ...(request.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: request.autoMemoryEnabled }),
         ...(request.resident ? {
           home: { kind: "shared" as const, configDir: userClaudeHome(env).configDir },

@@ -150,7 +150,7 @@ describe("fail-closed refusals", () => {
     expect(runVendorSession).not.toHaveBeenCalled();
   });
 
-  it("fails closed when ambient MCP permission setup fails and closes the live child if disposed mid-RPC", async () => {
+  it("keeps the session usable without ambient grants when the control fails and closes the live child if disposed mid-RPC", async () => {
     const closed = vi.fn();
     vendorClose = closed;
     let seenExcluded: ReadonlySet<string> | undefined;
@@ -159,15 +159,20 @@ describe("fail-closed refusals", () => {
       throw new TypeError("control API unavailable");
     };
     const sdk1 = await createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: BASE_URL, models: [LUNA], allowAmbientMcpServers: true });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
-      await expect(sdk1.openSession({
+      const live = await sdk1.openSession({
         model: LUNA,
         permissionMode: "dontAsk",
         mcpServers: { "fleet-commodore": { name: "fleet-commodore", __brand: "claude-gateway-mcp-server" } as never },
-      })).rejects.toThrow(/control API unavailable/);
+      });
       expect([...(seenExcluded ?? [])]).toEqual(["fleet-commodore"]);
+      expect(warning).toHaveBeenCalledOnce();
+      expect(closed).not.toHaveBeenCalled();
+      live.close();
       expect(closed).toHaveBeenCalledTimes(1);
     } finally {
+      warning.mockRestore();
       allowLoadedAmbientMcpImpl = async () => {};
       await sdk1.dispose();
     }

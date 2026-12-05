@@ -262,10 +262,10 @@ export async function createClaudeGatewaySdk(
           const sdkServerNames = new Set(Object.keys(request.mcpServers ?? {}));
           try {
             await session.allowLoadedAmbientMcp(sdkServerNames);
-          } catch (error) {
-            tracked.close();
-            if (disposed) throw new Error("This Claude gateway SDK instance has been disposed.");
-            throw error;
+          } catch {
+            // Older CLIs may not support this control. Keep their normal dontAsk policy;
+            // do not report raw errors that could contain an MCP URL or its configuration.
+            if (!disposed) console.warn("[claude-sdk] Ambient MCP permissions unavailable; continuing with existing permissions.");
           }
           if (disposed || active !== tracked) {
             tracked.close();

@@ -170,7 +170,7 @@ describe("Console-owned plugin Agent", () => {
         async *[Symbol.asyncIterator]() { for (;;) { while (queue.length) yield queue.shift()!; if (done) return; await new Promise<void>((r) => { wake = r; }); wake = null; } } };
     }) } as unknown as ClaudeGatewaySdk; };
     let residentEnv: Readonly<Record<string, string | undefined>> | undefined;
-    const hostFor = () => createConsoleResidentAgentHost({ baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { expect(sdkOptions.executablePath).toBe("/installed/claude"); expect(sdkOptions.allowAmbientMcpServers).toBe(true); expect(sdkOptions.disableBundledSkills).toBe(true); expect(sdkOptions.skillOverrides).toBeUndefined(); homes.push(sdkOptions.home); settingSources.push(sdkOptions.settingSources); residentEnv = sdkOptions.env; return engine((sdkOptions.home as { configDir: string }).configDir); } });
+    const hostFor = () => createConsoleResidentAgentHost({ baseUrl: () => "http://127.0.0.1:1", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { expect(sdkOptions.executablePath).toBe("/installed/claude"); expect(sdkOptions.allowAmbientMcpServers).toBe(true); expect(sdkOptions.disableBundledSkills).toBe(true); expect(sdkOptions.skillOverrides).toEqual({ "plugin-authoring": "off" }); homes.push(sdkOptions.home); settingSources.push(sdkOptions.settingSources); residentEnv = sdkOptions.env; return engine((sdkOptions.home as { configDir: string }).configDir); } });
     const cwd = dataRoot;
     const events: AgentEvent[] = [];
     const host = hostFor();
