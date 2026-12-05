@@ -30,6 +30,7 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   Vector3,
+  Vector4,
 } from "three";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
@@ -61,6 +62,7 @@ import {
 } from "./instanced-buckets.js";
 import {
   BROOK_FRAGMENT,
+  BROOK_MAX_WARM_LIGHTS,
   BROOK_VERTEX,
   CAMPFIRE_COAL_FRAGMENT,
   CAMPFIRE_COAL_VERTEX,
@@ -359,6 +361,9 @@ export function createMeadowScene(
   const customBladePivots: Object3D[] = [];
 
   // 공통 PBR 머티리얼 팔레트 — 전부 markSharedMaterial 등록해 rebuildWorld 시 보존, dispose 시 일괄 해제
+  const windTimeUniform = { value: 0 };
+  const meadowNightUniform = { value: 0 };
+  const meadowAtmoColorUniform = { value: new Color(0xcce6f2) };
   const sharedMaterials: (MeshStandardMaterial | MeshBasicMaterial)[] = [];
   const ownMat = <T extends MeshStandardMaterial | MeshBasicMaterial>(mat: T): T => {
     markSharedMaterial(mat);
@@ -405,8 +410,15 @@ export function createMeadowScene(
     color: 0x734d33,
     map: textures.barkMap,
     bumpMap: textures.barkBump,
-    bumpScale: 0.09,
+    bumpScale: 0.085,
     roughness: 0.92,
+  }));
+  const matBarkBirch = ownMat(new MeshStandardMaterial({
+    color: 0xdcd4c6,
+    map: textures.barkMap,
+    bumpMap: textures.barkBump,
+    bumpScale: 0.06,
+    roughness: 0.90,
   }));
   const matStone = ownMat(new MeshStandardMaterial({
     color: 0xc2ccd7,
@@ -463,9 +475,84 @@ export function createMeadowScene(
     color: 0xffffff,
     map: textures.foliageMap,
     bumpMap: textures.foliageBump,
-    bumpScale: 0.075,
-    roughness: 0.84,
+    bumpScale: 0.062,
+    roughness: 0.88,
+    metalness: 0.0,
   }));
+  matFoliageBase.customProgramCacheKey = () => "the-world-foliage-v1";
+  matFoliageBase.onBeforeCompile = (shader) => {
+    shader.uniforms["uWindTime"] = windTimeUniform;
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.vertexShader = `uniform float uWindTime;\nvarying vec3 vFoliageWorldPos;\nvarying float vFoliageNormalY;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 fwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          vec3 fwNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        #else
+          vec4 fwPos = modelMatrix * vec4(transformed, 1.0);
+          vec3 fwNorm = normalize(mat3(modelMatrix) * objectNormal);
+        #endif
+        float swayAmp = smoothstep(0.55, 3.4, fwPos.y) * 0.036;
+        float swayPhase = uWindTime * 1.45 + fwPos.x * 0.28 + fwPos.z * 0.24;
+        transformed.x += sin(swayPhase) * swayAmp;
+        transformed.z += cos(swayPhase * 0.86) * swayAmp * 0.72;
+        vFoliageWorldPos = fwPos.xyz;
+        vFoliageNormalY = fwNorm.y;
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nvarying vec3 vFoliageWorldPos;\nvarying float vFoliageNormalY;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        // 은은한 동화풍 수관 수직·내부 음영 그라데이션 + 회화 톤 변주
+        float canopyTop = smoothstep(-0.35, 0.82, vFoliageNormalY);
+        float dapple = sin(vFoliageWorldPos.x * 1.9 + sin(vFoliageWorldPos.z * 1.6)) * cos(vFoliageWorldPos.y * 2.1 + vFoliageWorldPos.z * 1.4);
+        vec3 canopyGrad = mix(vec3(0.76, 0.80, 0.84), vec3(1.07, 1.06, 0.99), canopyTop);
+        canopyGrad *= 1.0 + dapple * 0.048;
+        diffuseColor.rgb *= canopyGrad;
+        // 야간 자연 감광: 낮처럼 밝게 튀지 않고 달빛 숲 톤으로 차분히 가라앉힘
+        float fLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 nightFoliage = mix(vec3(0.11, 0.17, 0.28), diffuseColor.rgb * vec3(0.36, 0.44, 0.64), 0.58) * max(0.45, fLuma * 1.15);
+        diffuseColor.rgb = mix(diffuseColor.rgb, nightFoliage, uNight * 0.66);
+        `,
+      );
+  };
+  const matBlossomBase = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.0,
+  }));
+  matBlossomBase.customProgramCacheKey = () => "the-world-blossom-v2";
+  matBlossomBase.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.vertexShader = `varying float vBlossomNormalY;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vBlossomNormalY = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal).y;
+        #else
+          vBlossomNormalY = normalize(mat3(modelMatrix) * objectNormal).y;
+        #endif
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nvarying float vBlossomNormalY;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        // 녹색 잎 텍스처 혼입 없이 순수 파스텔 꽃잎 톤 유지 + 은은한 상단 하이라이트
+        diffuseColor.rgb *= mix(0.86, 1.08, smoothstep(-0.3, 0.85, vBlossomNormalY));
+        // 야간 꽃송이 감광: 원색 사탕 구슬처럼 튀거나 자체 발광하지 않도록 달빛 파스텔 톤으로 자연 감쇠
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.32, 0.40, 0.60), uNight * 0.72);
+        `,
+      );
+  };
   const matAccentBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.66,
@@ -729,13 +816,63 @@ export function createMeadowScene(
     roughness: 0.90,
     metalness: 0.02,
   });
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v1";
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uAtmoColor"] = meadowAtmoColorUniform;
+    shader.vertexShader = `varying vec3 vTerrainWorldPos;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nuniform vec3 uAtmoColor;\nvarying vec3 vTerrainWorldPos;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        // 176m 외곽 언덕에 완만한 초원 붓터치 명암 변주를 더해 단조로운 단색 곡면 느낌 완화
+        float hillMask = smoothstep(166.0, 212.0, length(vTerrainWorldPos.xz));
+        if (hillMask > 0.001) {
+          float hPatch1 = sin(vTerrainWorldPos.x * 0.042 + cos(vTerrainWorldPos.z * 0.038) * 1.8) * 0.5 + 0.5;
+          float hPatch2 = cos((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.085) * 0.5 + 0.5;
+          float hGrain = (hPatch1 * 0.65 + hPatch2 * 0.35) * 2.0 - 1.0;
+          diffuseColor.rgb *= 1.0 + hGrain * 0.085 * hillMask;
+        }
+        `,
+      )
+      .replace(
+        "#include <fog_fragment>",
+        /* glsl */ `
+        #include <fog_fragment>
+        // 176m 외곽 언덕 거리·고도 기반 은은한 대기 원근 안개 (낮·노을·밤 모두 탁해지지 않는 절제된 깊이감)
+        float outerDist = length(vTerrainWorldPos.xz);
+        float outerT = smoothstep(166.0, 344.0, outerDist);
+        if (outerT > 0.001) {
+          float valleyMist = smoothstep(28.0, 2.0, vTerrainWorldPos.y);
+          float atmoStrength = clamp(outerT * mix(0.46, 0.30, uNight) + valleyMist * outerT * mix(0.16, 0.10, uNight), 0.0, 0.56);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uAtmoColor, atmoStrength);
+        }
+        `,
+      );
+  };
   const terrainMesh = new Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
   root.add(terrainMesh);
 
-  // 2. 시냇물 & 연못 수면 메쉬 (|x| <= 172, S자 곡류 전체 커버)
-  const brookGeo = new PlaneGeometry(368, 56, 160, 22);
+  // 2. 시냇물 & 연못 수면 메쉬 (|x| <= 172, S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
+  const brookGeo = new PlaneGeometry(368, 56, 160, 20);
   brookGeo.rotateX(-Math.PI * 0.5);
+  const brookWarmLightUniforms = Array.from({ length: BROOK_MAX_WARM_LIGHTS }, () => new Vector4(0, 0, 1, 0));
+  const brookWarmLightCandidates: { readonly x: number; readonly z: number; readonly radius: number; readonly strength: number }[] = [];
+  const brookWarmTopIdx = new Int32Array(BROOK_MAX_WARM_LIGHTS);
+  const brookWarmTopDist2 = new Float64Array(BROOK_MAX_WARM_LIGHTS);
+  const atmoDayColor = new Color(0xcbe6f2);
+  const atmoSunsetColor = new Color(0xe3a586);
+  const atmoNightColor = new Color(0x162540);
+  const atmoRainColor = new Color(0x8fa6ba);
   const brookMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -744,12 +881,14 @@ export function createMeadowScene(
       uNight: { value: 0 },
       uRain: { value: 0 },
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
+      uWarmLights: { value: brookWarmLightUniforms },
+      uWarmLightCount: { value: 0 },
     },
     vertexShader: BROOK_VERTEX,
     fragmentShader: BROOK_FRAGMENT,
   });
   const brookMesh = new Mesh(brookGeo, brookMat);
-  brookMesh.position.set(0, -0.09, 14.5);
+  brookMesh.position.set(0, -0.045, 14.5);
   root.add(brookMesh);
 
   // 2b. 연속 곡선 흙길 리본 공유 머티리얼 (1 draw call 병합 BufferGeometry용, 지형 위 자연 페더링)
@@ -2151,9 +2290,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const MAX_FLOWERS = 5400;
   const MAX_FLOWERS_PER_CHUNK = 360;
   const MAX_FIREFLIES = 128;
-  const windTimeUniform = { value: 0 };
   const grassMaxHeightUniform = { value: 0.45 };
-  const meadowNightUniform = { value: 0 };
 
   function createGrassTuftGeometry(): BufferGeometry {
     const positions: number[] = [];
@@ -2212,6 +2349,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     metalness: 0.0,
     side: DoubleSide,
   });
+  grassMat.customProgramCacheKey = () => "the-world-grass-v1";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uGrassMaxH"] = grassMaxHeightUniform;
@@ -2341,9 +2479,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const flowerHeadGeo = createWildflowerGeometry();
   const flowerMat = new MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.78,
+    roughness: 0.82,
     side: DoubleSide,
   });
+  flowerMat.customProgramCacheKey = () => "the-world-wildflower-v1";
   flowerMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
@@ -2376,9 +2515,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (vPart < 0.5) {
           diffuseColor.rgb = vec3(0.28, 0.68, 0.28);
         } else if (vPart > 1.5) {
-          diffuseColor.rgb = vec3(0.99, 0.80, 0.16);
+          diffuseColor.rgb = vec3(0.95, 0.82, 0.34);
         }
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.52, 0.64, 0.88), uNight * 0.60);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.32, 0.42, 0.62), uNight * 0.76);
         `,
       );
   };
@@ -2631,20 +2770,27 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return h;
   }
 
-  // 외곽 지평선 원경 수목 띠 (r = 95..128m, ~156그루, 충돌체 0, 공유 InstancedMesh 2 draw calls, 0-GC)
+  // 외곽 지평선 원경 수목 띠 (r = 182..242m, ~240그루, 충돌체 0, 공유 InstancedMesh 2 draw calls, 0-GC)
   function createHorizonCanopyGeometry(): BufferGeometry {
     const positions: number[] = [];
     const normals: number[] = [];
     const indices: number[] = [];
     let vertCursor = 0;
 
-    // 둥글고 몽글한 지브리풍 다층 수관(Lathe 프로필) — 뾰족한 로우폴리 삼각 원뿔 느낌 제거
-    const pushRoundedTier = (baseY: number, topY: number, maxR: number, segs: number) => {
+    // 둥글고 비대칭적인 동화풍 다층 수관(오프셋 3단 클러스터) — 원뿔 실루엣 탈피
+    const pushRoundedCluster = (
+      ox: number,
+      oz: number,
+      baseY: number,
+      topY: number,
+      maxR: number,
+      segs: number,
+    ) => {
       const rings: readonly [number, number][] = [
-        [0.0, 0.56],
-        [0.24, 1.0],
-        [0.56, 0.86],
-        [0.84, 0.46],
+        [0.0, 0.52],
+        [0.26, 1.0],
+        [0.58, 0.90],
+        [0.84, 0.54],
         [1.0, 0.0],
       ];
       const ringStarts: number[] = [];
@@ -2657,9 +2803,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const a = (i / segs) * Math.PI * 2;
           const c = Math.cos(a);
           const s = Math.sin(a);
-          positions.push(c * r, y, s * r);
-          const ny = 0.25 + t * 0.72;
-          const nr = Math.max(0.15, 1.0 - t * 0.72);
+          const lobe = 1.0 + 0.10 * Math.sin(a * 3.0 + ox * 4.0) + 0.06 * Math.cos(a * 5.0 - oz * 3.0);
+          positions.push(ox + c * r * lobe, y, oz + s * r * lobe);
+          const ny = 0.28 + t * 0.70;
+          const nr = Math.max(0.18, 1.0 - t * 0.68);
           const nLen = Math.hypot(nr, ny);
           normals.push((c * nr) / nLen, ny / nLen, (s * nr) / nLen);
           vertCursor += 1;
@@ -2675,10 +2822,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     };
 
-    // 3단 몽글 원경 수목 실루엣 (1개 공유 지오메트리 → 1 draw call)
-    pushRoundedTier(0.0, 1.38, 1.08, 8);
-    pushRoundedTier(0.76, 2.12, 0.84, 8);
-    pushRoundedTier(1.52, 2.74, 0.54, 8);
+    // 부드러운 다층 유기 수관 클러스터 (원경 경량 3단 · 1 draw call)
+    pushRoundedCluster(0.0, 0.0, 0.0, 1.56, 1.14, 6);
+    pushRoundedCluster(0.24, -0.14, 0.66, 2.04, 0.90, 6);
+    pushRoundedCluster(-0.14, 0.14, 1.24, 2.52, 0.72, 6);
 
     const geo = new BufferGeometry();
     geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
@@ -2709,6 +2856,45 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     roughness: 0.92,
     metalness: 0.0,
   }));
+  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v1";
+  horizonCanopyMat.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uAtmoColor"] = meadowAtmoColorUniform;
+    shader.vertexShader = `varying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 hwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          vec3 hwNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        #else
+          vec4 hwPos = modelMatrix * vec4(transformed, 1.0);
+          vec3 hwNorm = normalize(mat3(modelMatrix) * objectNormal);
+        #endif
+        vHorizonWorldPos = hwPos.xyz;
+        vHorizonNormalY = hwNorm.y;
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nuniform vec3 uAtmoColor;\nvarying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        diffuseColor.rgb *= mix(0.80, 1.08, smoothstep(-0.25, 0.85, vHorizonNormalY));
+        `,
+      )
+      .replace(
+        "#include <fog_fragment>",
+        /* glsl */ `
+        #include <fog_fragment>
+        float hDist = length(vHorizonWorldPos.xz);
+        float hT = smoothstep(172.0, 265.0, hDist);
+        float hAtmo = clamp(hT * mix(0.46, 0.32, uNight), 0.0, 0.52);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, uAtmoColor, hAtmo);
+        `,
+      );
+  };
 
   const horizonTrunkInst = new InstancedMesh(horizonTrunkGeo, horizonTrunkMat, HORIZON_TREE_COUNT);
   const horizonCanopyInst = new InstancedMesh(horizonCanopyGeo, horizonCanopyMat, HORIZON_TREE_COUNT);
@@ -3191,9 +3377,93 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       b.addBox(matTimber, [0, 0, 0.01], [0.54, 0.045, 0.11]);
       if (withFlowerBox) {
         b.addBox(matWood, [0, -0.40, 0.08], [0.72, 0.14, 0.18]);
-        const flowerColors = [0xf43f5e, 0xfacc15, 0xf9a8d4];
+        const flowerColors = [0xf4b6c8, 0xf6e29c, 0xd4c4f4];
         flowerColors.forEach((hex, idx) => {
-          b.addSphere(matAccentBase, [(idx - 1) * 0.20, -0.30, 0.10], [0.15, 0.15, 0.15], undefined, { color: hex });
+          b.addDodeca(matBlossomBase, [(idx - 1) * 0.20, -0.28, 0.11], [0.18, 0.14, 0.18], undefined, { color: hex, flat: true });
+        });
+      }
+    });
+  }
+
+  const PASTEL_BLOSSOM_PALETTE = [
+    0xf5b8cb, // 은은한 블러시 로즈
+    0xf6e29c, // 차분한 버터크림 옐로
+    0xd4c4f4, // 연라벤더 미스트
+    0xb4d8f5, // 옅은 물망초 하늘
+    0xf8cba8, // 부드러운 살구 피치
+    0xfaf3e4, // 따뜻한 꽃눈 아이보리
+  ] as const;
+
+  const SAKURA_FLOWERBED_PALETTE = [
+    0xf6c4d6, // 옅은 벚꽃 분홍
+    0xfaf2f4, // 꽃눈 아이보리
+    0xebb0c6, // 더스티 로즈
+    0xf6e7b8, // 따뜻한 버터크림
+    0xdecbf0, // 소프트 라일락
+  ] as const;
+
+  function addStorybookFlowerbed(
+    b: InstancedBucketBuilder,
+    fx: number,
+    fz: number,
+    rotY: number,
+    scale = 1.0,
+    isSakura = false,
+  ): void {
+    const gy = getTerrainBaseHeight(fx, fz);
+    if (gy < 0.05) return;
+    const seed = hash2(fx * 1.37, fz * 1.73);
+    const palette = isSakura ? SAKURA_FLOWERBED_PALETTE : PASTEL_BLOSSOM_PALETTE;
+    b.withFrame(fx, gy, fz, rotY, scale, () => {
+      // 따뜻한 풍화 석조 원형 화단 테두리 (Tier 5 석조 성채·판석 광장과 톤 통일)
+      const stoneCount = 10;
+      const ringR = 0.64;
+      for (let si = 0; si < stoneCount; si += 1) {
+        const ang = (si / stoneCount) * Math.PI * 2;
+        const sx = Math.cos(ang) * ringR;
+        const sz = Math.sin(ang) * ringR;
+        const stoneH = 0.22 + ((si * 3 + Math.floor(seed * 7)) % 3) * 0.025;
+        b.addBox(
+          si % 3 === 0 ? matStoneDark : matStone,
+          [sx, stoneH * 0.5, sz],
+          [0.36, stoneH, 0.18],
+          [0, -ang + Math.PI * 0.5, 0],
+          { receiveShadow: true },
+        );
+      }
+      // 화단 내부 흙 침대
+      b.addCylinder(matBark, [0, 0.11, 0], [1.14, 0.18, 1.14], undefined, { receiveShadow: true });
+
+      // 부드러운 다층 잎 쿠션 (꽃송이가 상단 표면에 또렷이 피어 보이도록 높이 정돈)
+      const foliageTufts: readonly [number, number, number, number, number, number, number][] = [
+        [0.0, 0.24, 0.0, 0.78, 0.30, 0.76, 0x569458],
+        [0.24, 0.22, 0.16, 0.54, 0.26, 0.52, 0x67a461],
+        [-0.24, 0.21, -0.14, 0.52, 0.25, 0.52, 0x4b8750],
+      ];
+      for (const [tx, ty, tz, sx, sy, sz, hex] of foliageTufts) {
+        b.addDodeca(matFoliageBase, [tx, ty, tz], [sx, sy, sz], [tx * 1.4, tz * 1.6, 0], {
+          color: hex,
+          receiveShadow: true,
+        });
+      }
+
+      // 차분한 파스텔 꽃송이 다발 (잎 쿠션 상단 표면 위로 또렷이 개화 + 야간 감광 연동)
+      const blossomSpots: readonly [number, number, number, number][] = [
+        [0.02, 0.44, 0.04, 0.21],
+        [0.28, 0.39, 0.18, 0.19],
+        [-0.26, 0.38, 0.15, 0.19],
+        [0.18, 0.39, -0.24, 0.18],
+        [-0.20, 0.38, -0.20, 0.18],
+        [0.36, 0.34, -0.06, 0.16],
+        [-0.02, 0.38, 0.31, 0.17],
+      ];
+      for (let bi = 0; bi < blossomSpots.length; bi += 1) {
+        const [bx, by, bz, bs] = blossomSpots[bi]!;
+        const colHex = palette[(bi + Math.floor(seed * palette.length)) % palette.length]!;
+        b.addDodeca(matBlossomBase, [bx, by, bz], [bs * 1.24, bs * 0.76, bs * 1.18], [bi * 0.7, bi * 1.3, 0], {
+          color: colHex,
+          flat: true,
+          receiveShadow: true,
         });
       }
     });
@@ -3211,86 +3481,164 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const gy = getTerrainBaseHeight(tx, tz);
     if (gy < 0.08) return;
     const rotY = hash2(tx, tz) * Math.PI * 2;
-    const slot: WorldModelSlot | null =
-      kind === "autumn"
-        ? "tree-maple"
-        : kind === "snow-pine"
-          ? "tree-snow-pine"
-          : kind === "pine"
-            ? "tree-pine"
-            : kind === "blossom"
-              ? "tree-blossom"
-              : kind === "birch"
-                ? "tree-birch"
-                : kind === "cypress"
-                  ? "tree-cypress"
-                  : kind === "willow"
-                    ? "tree-willow"
-                    : "tree-oak";
+    const toneSeed = hash2(tx * 1.91 + 7.3, tz * 2.17 - 3.1);
+    const crownTiltX = (hash2(tx * 0.73, tz * 1.13) - 0.5) * 0.08;
+    const crownTiltZ = (hash2(tz * 0.89, tx * 1.41) - 0.5) * 0.08;
 
-    if (slot && assetRegistry.hasCustomModel(slot)) {
-      queueInstancedSlot(slot, { x: tx, y: gy, z: tz, rotationY: rotY, scale });
-    } else {
-      b.withFrame(tx, gy, tz, rotY, scale, () => {
-        if (kind === "pine" || kind === "snow-pine") {
-          const isSnowPine = kind === "snow-pine";
-          b.addCylinder(matBark, [0, 0.18, 0], [0.60, 0.42, 0.60], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-          b.addCylinder(matBark, [0, 0.68, 0], [0.40, 1.35, 0.40], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-          const tiers: readonly [number, number, number, number][] = isSnowPine
-            ? [
-                [2.48, 1.35, 1.36, 0x2a6668],
-                [2.08, 1.24, 2.02, 0x34757a],
-                [1.60, 1.15, 2.66, 0x458b92],
-                [1.00, 0.98, 3.24, 0x5ea3aa],
-              ]
-            : [
-                [2.48, 1.35, 1.36, 0x2f854b],
-                [2.08, 1.24, 2.02, 0x2f854b],
-                [1.60, 1.15, 2.66, 0x45a05a],
-                [1.00, 0.98, 3.24, 0x45a05a],
-              ];
-          tiers.forEach(([diam, h, py, hex], tierIdx) => {
-            b.addCone(matFoliageBase, [0, py, 0], [diam, h, diam], [0, tierIdx * 0.42, 0], {
-              color: hex,
-              castShadow: true,
-              receiveShadow: true,
-            });
-            if (isSnowPine) {
-              // 설원 소나무 층별 눈 모자(Snow Cap)
-              b.addCone(matSnowCap, [0, py + h * 0.16, 0], [diam * 0.82, h * 0.68, diam * 0.82], [0, tierIdx * 0.42 + 0.15, 0], {
-                castShadow: true,
-                receiveShadow: true,
-              });
-            }
-          });
-        } else {
-          b.addCylinder(matBark, [0, 0.18, 0], [0.74, 0.44, 0.74], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-          b.addCylinder(matBark, [0, 0.72, 0], [0.50, 1.48, 0.50], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-          b.addCylinder(matBark, [0.26, 1.22, 0.08], [0.19, 0.72, 0.19], [0, 0, -0.68], { tapered: true });
-          b.addCylinder(matBark, [-0.24, 1.15, -0.10], [0.18, 0.62, 0.18], [0, 0, 0.62], { tapered: true });
+    // 176m 확장 초원 전 수종을 하나의 은은한 동화풍 회화 질감(부드러운 다층 수관·자연 수피·야간 감광)으로 통일
+    b.withFrame(tx, gy, tz, rotY, scale, () => {
+      if (kind === "pine" || kind === "snow-pine") {
+        const isSnowPine = kind === "snow-pine";
+        // 뿌리 플레어 + 자연 테이퍼링 수피 기둥
+        b.addCylinder(matBark, [0, 0.18, 0], [0.56, 0.42, 0.56], undefined, { tapered: true, castShadow: true, receiveShadow: true });
+        b.addCylinder(matBark, [0, 0.92, 0], [0.36, 1.72, 0.36], [crownTiltX * 0.5, 0, crownTiltZ * 0.5], { tapered: true, castShadow: true, receiveShadow: true });
 
-          const baseHex = kind === "autumn" ? 0xcf4528 : kind === "blossom" ? 0xfba9cd : 0x3e9e4c;
-          const midHex = kind === "autumn" ? 0xe87b22 : kind === "blossom" ? 0xfba9cd : 0x5cc458;
-          const topHex = kind === "autumn" ? 0xf5ba32 : kind === "blossom" ? 0xffcce2 : 0x79d464;
-          const puffs: readonly [number, number, number, number, number][] = [
-            [0.0, 2.12, 0.0, 1.84, topHex],
-            [0.36, 1.94, 0.28, 1.36, topHex],
-            [-0.38, 1.92, -0.24, 1.32, topHex],
-            [0.58, 1.56, 0.20, 1.30, midHex],
-            [-0.56, 1.58, -0.26, 1.32, midHex],
-            [0.14, 1.60, -0.54, 1.26, midHex],
-            [-0.22, 1.54, 0.52, 1.22, baseHex],
-          ];
-          for (const [px, py, pz, diam, hex] of puffs) {
-            b.addDodeca(matFoliageBase, [px, py, pz], [diam * 1.08, diam * 0.86, diam * 1.06], [px * 1.4, pz * 1.7, py * 0.6], {
-              color: hex,
-              castShadow: true,
-              receiveShadow: true,
-            });
+        // 단색 원뿔 대신 다층 유기적 잎 클러스터로 겹쳐 쌓은 부드러운 침엽 수관 (삼각형·그림자 예산 절제)
+        const basePal = isSnowPine
+          ? [0x35646c, 0x42757e, 0x528890, 0x679ca4] as const
+          : toneSeed > 0.5
+            ? [0x326b49, 0x3e7e53, 0x4e915e, 0x62a46b] as const
+            : [0x2f6448, 0x3b7854, 0x4c8b60, 0x5e9d6c] as const;
+
+        const pineClusters: readonly [number, number, number, number, number, number, number, boolean][] = [
+          [0.0, 1.34, 0.0, 2.08, 1.10, 2.00, 0, true],
+          [0.34, 1.82, 0.22, 1.56, 0.94, 1.50, 1, false],
+          [-0.24, 2.18, -0.18, 1.54, 0.96, 1.48, 1, true],
+          [0.10, 2.86, 0.08, 1.18, 0.88, 1.14, 2, false],
+          [0.0, 3.46, 0.0, 0.74, 0.86, 0.74, 3, true],
+        ];
+        for (let ci = 0; ci < pineClusters.length; ci += 1) {
+          const [px, py, pz, sx, sy, sz, palIdx, castS] = pineClusters[ci]!;
+          b.addDodeca(
+            matFoliageBase,
+            [px, py, pz],
+            [sx, sy, sz],
+            [px * 0.25, ci * 0.85, pz * 0.25],
+            { color: basePal[palIdx]!, castShadow: castS, receiveShadow: true },
+          );
+          if (isSnowPine && (ci === 0 || ci === 2 || ci === 4)) {
+            b.addDodeca(
+              matSnowCap,
+              [px, py + sy * 0.34, pz],
+              [sx * 0.72, sy * 0.34, sz * 0.72],
+              [0, ci * 0.7, 0],
+              { flat: true, receiveShadow: true },
+            );
           }
         }
-      });
-    }
+      } else if (kind === "cypress") {
+        // 부드러운 화염형 다층 사이프러스 (경량 3단 클러스터)
+        b.addCylinder(matBark, [0, 0.18, 0], [0.42, 0.40, 0.42], undefined, { tapered: true, castShadow: true, receiveShadow: true });
+        b.addCylinder(matBark, [0, 0.72, 0], [0.26, 1.15, 0.26], undefined, { tapered: true, castShadow: true, receiveShadow: true });
+        const cPal = toneSeed > 0.5
+          ? [0x35644a, 0x4c885f, 0x66a170] as const
+          : [0x3b694c, 0x528d63, 0x6ea676] as const;
+        const stacks: readonly [number, number, number, number, number, number, boolean][] = [
+          [0.0, 1.32, 0.0, 1.24, 1.32, 0, true],
+          [0.06, 2.34, -0.05, 1.00, 1.26, 1, true],
+          [0.0, 3.30, 0.0, 0.62, 0.96, 2, false],
+        ];
+        for (const [px, py, pz, rXZ, rY, ci, castS] of stacks) {
+          b.addDodeca(matFoliageBase, [px, py, pz], [rXZ, rY, rXZ * 0.94], [px * 1.2, ci * 0.9, pz * 1.2], {
+            color: cPal[ci]!,
+            castShadow: castS,
+            receiveShadow: true,
+          });
+        }
+      } else if (kind === "willow") {
+        // 시냇가 수양버들: 살짝 기울어진 수피 기둥 + 둥근 상단 수관 + 부드럽게 늘어진 버들잎 커튼
+        b.addCylinder(matBark, [0, 0.18, 0], [0.68, 0.42, 0.68], undefined, { tapered: true, castShadow: true, receiveShadow: true });
+        b.addCylinder(matBark, [0.06, 0.84, 0.02], [0.44, 1.56, 0.44], [0.06, 0, -0.09], { tapered: true, castShadow: true, receiveShadow: true });
+        b.addCylinder(matBark, [0.36, 1.42, 0.10], [0.20, 0.88, 0.20], [0.08, 0, -0.58], { tapered: true });
+        b.addCylinder(matBark, [-0.28, 1.38, -0.14], [0.18, 0.82, 0.18], [-0.08, 0, 0.56], { tapered: true });
+
+        const topCrowns: readonly [number, number, number, number, number, number][] = [
+          [0.08, 2.28, 0.02, 1.88, 1.12, 0x82b87a],
+          [0.52, 2.02, 0.26, 1.40, 0.92, 0x73ab6e],
+          [-0.46, 2.00, -0.26, 1.38, 0.92, 0x6ca468],
+        ];
+        for (const [px, py, pz, rXZ, rY, hex] of topCrowns) {
+          b.addDodeca(matFoliageBase, [px, py, pz], [rXZ, rY, rXZ * 0.96], [px, pz, 0], {
+            color: hex,
+            castShadow: true,
+            receiveShadow: true,
+          });
+        }
+        // 늘어진 버들가지 잎 커튼 3줄
+        for (let di = 0; di < 3; di += 1) {
+          const ang = (di / 3) * Math.PI * 2 + 0.42;
+          const dx = 0.08 + Math.cos(ang) * 0.86;
+          const dz = 0.02 + Math.sin(ang) * 0.84;
+          const drapeH = 1.36 + (di % 2) * 0.16;
+          b.addDodeca(
+            matFoliageBase,
+            [dx, 1.46 - (di % 2) * 0.10, dz],
+            [0.68, drapeH, 0.64],
+            [Math.sin(ang) * 0.12, ang, -Math.cos(ang) * 0.12],
+            { color: di % 2 === 0 ? 0x6ba56a : 0x7cb476, receiveShadow: true },
+          );
+        }
+      } else {
+        // 벚나무(blossom) · 활엽수(oak) · 자작나무(birch) · 단풍나무(autumn) 통합 동화풍 다층 수관
+        const isBirch = kind === "birch";
+        const isBlossom = kind === "blossom";
+        const isAutumn = kind === "autumn";
+        const trunkMat = isBirch ? matBarkBirch : matBark;
+
+        const trunkW = isBirch ? 0.34 : 0.48;
+        const rootW = isBirch ? 0.50 : 0.72;
+        const trunkH = isBirch ? 1.66 : 1.48;
+        b.addCylinder(trunkMat, [0, 0.18, 0], [rootW, 0.42, rootW], undefined, { tapered: true, castShadow: true, receiveShadow: true });
+        b.addCylinder(trunkMat, [0, trunkH * 0.52, 0], [trunkW, trunkH, trunkW], [crownTiltX, 0, crownTiltZ], { tapered: true, castShadow: true, receiveShadow: true });
+        b.addCylinder(trunkMat, [0.26, trunkH * 0.82, 0.08], [trunkW * 0.38, 0.78, trunkW * 0.38], [0.06, 0, -0.66], { tapered: true });
+        b.addCylinder(trunkMat, [-0.24, trunkH * 0.78, -0.10], [trunkW * 0.36, 0.72, trunkW * 0.36], [-0.08, 0, 0.62], { tapered: true });
+        b.addCylinder(trunkMat, [0.04, trunkH * 0.80, -0.22], [trunkW * 0.32, 0.64, trunkW * 0.32], [-0.58, 0, 0.08], { tapered: true });
+
+        // 은은한 회화 3단 수관 톤 (하단 깊은 음영 → 중간 본색 → 상단 햇살 하이라이트)
+        let baseHex: number;
+        let midHex: number;
+        let topHex: number;
+        if (isBlossom) {
+          baseHex = toneSeed > 0.5 ? 0xda8ea9 : 0xd689a4;
+          midHex = toneSeed > 0.5 ? 0xebb0c5 : 0xe9aac0;
+          topHex = toneSeed > 0.5 ? 0xf6d3df : 0xf4cddb;
+        } else if (isAutumn) {
+          baseHex = toneSeed > 0.5 ? 0xb54b2c : 0xbd5330;
+          midHex = toneSeed > 0.5 ? 0xd97a32 : 0xdd8538;
+          topHex = toneSeed > 0.5 ? 0xebae4a : 0xefb956;
+        } else if (isBirch) {
+          baseHex = toneSeed > 0.5 ? 0x558f5a : 0x5e9860;
+          midHex = toneSeed > 0.5 ? 0x72ad6e : 0x7bb474;
+          topHex = toneSeed > 0.5 ? 0x94c686 : 0x9bcc8d;
+        } else {
+          // oak
+          baseHex = toneSeed > 0.5 ? 0x3e8249 : 0x45884d;
+          midHex = toneSeed > 0.5 ? 0x559e58 : 0x5ca45c;
+          topHex = toneSeed > 0.5 ? 0x77ba6c : 0x80c072;
+        }
+
+        const squashY = isBlossom ? 0.66 : isBirch ? 0.88 : 0.78;
+        const spreadXZ = isBlossom ? 1.14 : isBirch ? 0.90 : 1.04;
+        const crownLift = isBirch ? 0.20 : 0.0;
+
+        // 4개 비대칭 겹침 유기 클러스터로 풍성하고 부드러운 동화풍 다층 수관 구성 (삼각형·그림자 패스 경량화)
+        const puffs: readonly [number, number, number, number, number, boolean][] = [
+          [0.0, 2.24 + crownLift, 0.0, 1.86, topHex, true],
+          [0.60 * spreadXZ, 1.76 + crownLift, 0.24 * spreadXZ, 1.48, midHex, true],
+          [-0.56 * spreadXZ, 1.80 + crownLift, -0.28 * spreadXZ, 1.46, midHex, false],
+          [-0.08 * spreadXZ, 1.66 + crownLift, 0.48 * spreadXZ, 1.40, baseHex, false],
+        ];
+        for (const [px, py, pz, diam, hex, castS] of puffs) {
+          b.addDodeca(
+            matFoliageBase,
+            [px, py, pz],
+            [diam * 1.12 * spreadXZ, diam * squashY, diam * 1.06 * spreadXZ],
+            [px * 1.1, pz * 1.5, py * 0.45],
+            { color: hex, castShadow: castS, receiveShadow: true },
+          );
+        }
+      }
+    });
 
     addContactShadow(b, tx, tz, 1.44 * scale, 1.44 * scale);
     addGrassClearZone(tx, tz, 1.22 * scale);
@@ -3307,17 +3655,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const gy = getTerrainBaseHeight(bx, bz);
     if (gy < 0.05) return;
     const rotY = hash2(bx, bz) * Math.PI * 2;
-    if (assetRegistry.hasCustomModel("bush")) {
-      queueInstancedSlot("bush", { x: bx, y: gy, z: bz, rotationY: rotY, scale });
-    } else {
-      b.withFrame(bx, gy, bz, rotY, scale, () => {
-        b.addDodeca(matFoliageBase, [0, 0.26, 0], [1.04, 0.68, 0.95], undefined, { color: 0x4db556, receiveShadow: true });
-        b.addDodeca(matFoliageBase, [0.34, 0.22, 0.14], [0.64, 0.60, 0.64], undefined, { color: 0x79d464, receiveShadow: true });
-        b.addDodeca(matFoliageBase, [-0.18, 0.16, -0.26], [0.48, 0.46, 0.48], undefined, { color: 0x3e9e4c });
-        b.addDodeca(matStone, [-0.36, 0.14, 0.18], [0.76, 0.44, 0.58], [0.22, 0.8, 0.14], { flat: true, receiveShadow: true });
-        b.addDodeca(matStoneDark, [-0.56, 0.07, 0.32], [0.34, 0.18, 0.28], undefined, { flat: true });
-      });
-    }
+    const seed = hash2(bx * 2.13, bz * 1.79);
+    // 연두색 고무 덩어리 + 원색 사탕 구슬 제거 → 부드러운 다층 잎 덤불 + 표면에 또렷이 핀 파스텔 꽃송이(야간 감광 연동)
+    b.withFrame(bx, gy, bz, rotY, scale, () => {
+      b.addDodeca(matFoliageBase, [0.0, 0.25, 0.0], [0.98, 0.54, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
+      b.addDodeca(matFoliageBase, [0.34, 0.22, 0.16], [0.70, 0.46, 0.66], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
+      b.addDodeca(matFoliageBase, [-0.26, 0.20, -0.20], [0.64, 0.44, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
+
+      // 잎 돔 상단·측면 표면에 은은하고 또렷이 핀 파스텔 꽃송이 5송이 (낮 가시성 확보 · 야간 감광 연동)
+      const blossomPts: readonly [number, number, number, number][] = [
+        [0.06, 0.54, 0.08, 0.19],
+        [0.42, 0.46, 0.22, 0.18],
+        [-0.26, 0.44, -0.18, 0.17],
+        [-0.14, 0.47, 0.34, 0.17],
+        [0.24, 0.44, -0.26, 0.16],
+      ];
+      for (let bi = 0; bi < blossomPts.length; bi += 1) {
+        const [fx, fy, fz, bs] = blossomPts[bi]!;
+        const colHex = PASTEL_BLOSSOM_PALETTE[(bi + Math.floor(seed * PASTEL_BLOSSOM_PALETTE.length)) % PASTEL_BLOSSOM_PALETTE.length]!;
+        b.addDodeca(matBlossomBase, [fx, fy, fz], [bs * 1.18, bs * 0.78, bs * 1.14], [bi * 0.8, bi * 1.4, 0], {
+          color: colHex,
+          flat: true,
+          receiveShadow: true,
+        });
+      }
+
+      // 풍화 이끼 강돌 악센트
+      b.addDodeca(matStone, [-0.42, 0.13, 0.20], [0.68, 0.38, 0.52], [0.22, 0.8, 0.14], { flat: true, receiveShadow: true });
+      b.addDodeca(matStoneDark, [-0.60, 0.07, 0.34], [0.32, 0.18, 0.26], [0.1, 1.4, 0.08], { flat: true });
+    });
     addContactShadow(b, bx, bz, 0.88 * scale, 0.78 * scale);
     addGrassClearZone(bx, bz, 0.96 * scale);
   }
@@ -5728,12 +6094,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (kind === "bench") {
         addWoodenBench(b, px, pz, faceCenterYaw);
       } else if (kind === "flower") {
-        if (assetRegistry.hasCustomModel("flowerbed")) {
-          queueInstancedSlot("flowerbed", { x: px, y: py, z: pz, rotationY: faceCenterYaw, scale: 0.92 });
-        } else {
-          b.addCylinder(matStone, [px, py + 0.14, pz], [0.92, 0.28, 0.92], undefined, { receiveShadow: true });
-          b.addDodeca(matFoliageBase, [px, py + 0.34, pz], [0.76, 0.28, 0.76], undefined, { color: 0x5cc458 });
-        }
+        addStorybookFlowerbed(b, px, pz, faceCenterYaw, 0.92, isSakuraBiome);
         addContactShadow(b, px, pz, 0.68, 0.68);
       } else if (v.overallTier >= 4) {
         // Tier 4~5: 따뜻한 석조 화로대/정원 랜턴 기둥
@@ -5771,7 +6132,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           addGrassClearZone(mx, mz, 1.15);
         }
       }
-    } else if (assetRegistry.hasCustomModel("flowerbed")) {
+    } else {
       const fbOffsets: readonly [number, number][] = isSakuraBiome
         ? [
             [perpX * 2.55 + gateCos * 1.65, perpZ * 2.55 + gateSin * 1.65],
@@ -5790,13 +6151,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (overlapsDistrict) continue;
         const fby = getTerrainBaseHeight(fbx, fbz);
         if (fby < 0.05) continue;
-        queueInstancedSlot("flowerbed", {
-          x: fbx,
-          y: fby,
-          z: fbz,
-          rotationY: hash2(fbx, fbz) * Math.PI * 2,
-          scale: isSakuraBiome ? 0.96 : 0.86,
-        });
+        addStorybookFlowerbed(b, fbx, fbz, hash2(fbx, fbz) * Math.PI * 2, isSakuraBiome ? 0.96 : 0.86, isSakuraBiome);
         addContactShadow(b, fbx, fbz, 0.94, 0.94);
         addGrassClearZone(fbx, fbz, 1.15);
       }
@@ -6372,8 +6727,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const cAutumnFloor = new Color(0xe4cca4);
     const cSnowFloor = new Color(0xeaf4fc);
     const cSnowRim = new Color(0xd6e8f8);
-    const cBank = new Color(0xe2cda2);
-    const cMountain = new Color(0x568d7a);
+    const cBank = new Color(0xdcc9a4);
+    const cBankWet = new Color(0x9a8c72);
+    const cHillCrest = new Color(0x74a96c);
+    const cHillSlope = new Color(0x528d66);
+    const cHillHollow = new Color(0x3b6e5c);
+    const cHillMist = new Color(0x5d8b86);
     const tmpCol = new Color();
     const villageThemes: readonly EffectiveVillageTheme[] = villages.map((v) => resolveEffectiveVillageTheme(v));
 
@@ -6447,20 +6806,30 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
       }
 
-      // 시냇물 수로 주변 강변 블렌딩
+      // 시냇물 수로 주변 촉촉한 잔자갈·모래톱 수변 블렌딩
       if (Math.abs(vx) < BROOK_SPAN_HALF_X + 2) {
         const bp = brookProfile(vx);
-        if (Math.abs(vz - bp.centerZ) < bp.halfWidth + 2.2 && vy < 0.26) {
-          const bw = 1 - smoothstep(-0.18, 0.26, vy);
-          tmpCol.lerp(cBank, bw * 0.88);
+        const bd = Math.abs(vz - bp.centerZ);
+        if (bd < bp.halfWidth + 2.6 && vy < 0.34) {
+          const sandW = 1 - smoothstep(-0.08, 0.34, vy);
+          const wetW = 1 - smoothstep(-0.24, 0.08, vy);
+          tmpCol.lerp(cBank, sandW * 0.84);
+          tmpCol.lerp(cBankWet, wetW * 0.62);
         }
       }
 
-      // 원경 산맥 안개빛 녹청색 블렌딩 (r > 178m)
+      // 176m 외곽 언덕: 단조로운 민트색 단색 대신 햇살 능선·초원 사면·그늘 골짜기 톤 변주
       const rDist = Math.hypot(vx, vz);
-      if (rDist > WORLD_PLAY_RADIUS + 2) {
-        const mw = smoothstep(WORLD_PLAY_RADIUS + 2, 330, rDist);
-        tmpCol.lerp(cMountain, mw * 0.65);
+      if (rDist > WORLD_PLAY_RADIUS - 4) {
+        const hillT = smoothstep(WORLD_PLAY_RADIUS - 4, 295, rDist);
+        const slopeWave = Math.sin(vx * 0.026 + Math.cos(vz * 0.024) * 1.6) * 0.5 + 0.5;
+        const crestFactor = smoothstep(3.5, 28.0, vy);
+        const hollowFactor = 1 - smoothstep(1.2, 14.0, vy);
+        tmpCol.lerp(cHillSlope, hillT * 0.48);
+        tmpCol.lerp(cHillCrest, hillT * crestFactor * (0.28 + slopeWave * 0.24));
+        tmpCol.lerp(cHillHollow, hillT * hollowFactor * 0.28);
+        const farMistT = smoothstep(230, 345, rDist);
+        tmpCol.lerp(cHillMist, farMistT * 0.36);
       }
 
       terrainColorAttr.setXYZ(i, tmpCol.r, tmpCol.g, tmpCol.b);
@@ -6678,10 +7047,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const sY = Math.sin(wyaw);
       addFenceRun(bucketBuilder, wx - cY * 3.8 - sY * 2.4, wz + sY * 3.8 - cY * 2.4, wx + cY * 3.8 - sY * 2.4, wz - sY * 3.8 - cY * 2.4, 5);
       addWoodenBench(bucketBuilder, wx + sY * 2.8, wz + cY * 2.8, wyaw);
-      if (assetRegistry.hasCustomModel("flowerbed")) {
+      {
         const fbX = wx + cY * 2.6 + sY * 1.4;
         const fbZ = wz - sY * 2.6 + cY * 1.4;
-        queueInstancedSlot("flowerbed", { x: fbX, y: getTerrainBaseHeight(fbX, fbZ), z: fbZ, rotationY: wyaw, scale: 1.05 });
+        addStorybookFlowerbed(bucketBuilder, fbX, fbZ, wyaw, 1.02, false);
+        addContactShadow(bucketBuilder, fbX, fbZ, 0.92, 0.92);
         addGrassClearZone(fbX, fbZ, 1.2);
       }
       tryAddMeadowTree(wx - cY * 4.4, wz + sY * 4.4, 1.26, placedHillWindmills === 0 ? "blossom" : "oak", 1.8, 2.6);
@@ -6763,13 +7133,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const bedZ = gz - Math.sin(faceYaw) * 2.15;
       const bedY = getTerrainBaseHeight(bedX, bedZ);
       if (bedY >= 0.16 && !withWell) {
-        if (assetRegistry.hasCustomModel("flowerbed")) {
-          queueInstancedSlot("flowerbed", { x: bedX, y: bedY, z: bedZ, rotationY: faceYaw + 0.4, scale: 0.98 });
-          addContactShadow(bucketBuilder, bedX, bedZ, 0.90, 0.90);
-          addGrassClearZone(bedX, bedZ, 1.15);
-        } else {
-          addBushAndRockCluster(bucketBuilder, bedX, bedZ, 0.95);
-        }
+        addStorybookFlowerbed(bucketBuilder, bedX, bedZ, faceYaw + 0.4, 0.96, treeKind === "blossom");
+        addContactShadow(bucketBuilder, bedX, bedZ, 0.90, 0.90);
+        addGrassClearZone(bedX, bedZ, 1.15);
       }
       gladeFlowerAnchors.push({ x: gx, z: gz, count: 22, minR: 2.3, spread: 3.4 });
       placedGlades += 1;
@@ -7320,8 +7686,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       placedMicroProps.push({ x: bx, z: bz, r: 0.95 });
     }
 
-    // 넓힌 중앙 길드 광장 장식 화단 12기 (flowerbed.glb — 전경·우물·이정표·회관·모닥불 주변 풍성한 조화)
-    if (assetRegistry.hasCustomModel("flowerbed")) {
+    // 넓힌 중앙 길드 광장 장식 화단 12기 (부드러운 다층 잎 + 차분한 파스텔 꽃송이, 야간 감광 연동)
+    {
       const plazaFlowerbeds: readonly [number, number, number][] = [
         [-4.1, 2.1, 0.96],
         [-2.0, 4.6, 0.90],
@@ -7340,13 +7706,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const fy = getTerrainBaseHeight(fx, fz);
         if (fy < 0.05) continue;
         if (colliders.some((c) => Math.hypot(fx - c.x, fz - c.z) < c.r + 0.65)) continue;
-        queueInstancedSlot("flowerbed", {
-          x: fx,
-          y: fy,
-          z: fz,
-          rotationY: hash2(fx, fz) * Math.PI * 2,
-          scale: fsc,
-        });
+        addStorybookFlowerbed(bucketBuilder, fx, fz, hash2(fx, fz) * Math.PI * 2, fsc, false);
         addContactShadow(bucketBuilder, fx, fz, 0.92 * fsc, 0.92 * fsc);
         addGrassClearZone(fx, fz, 1.12 * fsc);
       }
@@ -7416,6 +7776,21 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     worldEpochGroup.add(bucketBuilder.build("meadow-instanced-world"));
+
+    // 시냇물 수면 야간·노을 등불/모닥불 호박빛 반사용 근접 광원 후보 수집 (강변 18m 이내)
+    brookWarmLightCandidates.length = 0;
+    for (let i = 0; i < campfireGroundAnchors.length; i += 1) {
+      const ca = campfireGroundAnchors[i]!;
+      if (distanceToBrookEdge(ca.x, ca.z) <= 18.0) {
+        brookWarmLightCandidates.push({ x: ca.x, z: ca.z, radius: 11.5, strength: 0.42 });
+      }
+    }
+    for (let i = 0; i < lampGroundAnchors.length; i += 1) {
+      const la = lampGroundAnchors[i]!;
+      if (distanceToBrookEdge(la.x, la.z) <= 16.0) {
+        brookWarmLightCandidates.push({ x: la.x, z: la.z, radius: 8.6, strength: 0.34 });
+      }
+    }
 
     // 4b. Blender `.glb` 공간 청크 인스탠싱 + 거리 LOD 등록 (176m 전역 프러스텀·거리·그림자 LOD)
     const NO_SHADOW_CAST_SLOTS: ReadonlySet<WorldModelSlot> = new Set([
@@ -7626,12 +8001,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     const flowerPalette = [
-      new Color(0xfffbeb), // 데이지 크림
-      new Color(0xfef08a), // 미나리아재비 골드
-      new Color(0xf9a8d4), // 코스모스 핑크
-      new Color(0x7dd3fc), // 물망초 하늘색
-      new Color(0xfb7185), // 코랄 양귀비
-      new Color(0xc4b5fd), // 들라벤더 연보라
+      new Color(0xf5f0e2), // 데이지 크림
+      new Color(0xf0e3b0), // 미나리아재비 파스텔 골드
+      new Color(0xebc6d4), // 은은한 코스모스 핑크
+      new Color(0xc2ddec), // 연한 물망초 하늘
+      new Color(0xe7b6be), // 차분한 로즈 블러시
+      new Color(0xd2c7e6), // 들라벤더 연보라
     ];
     const flowerChunkCounts = new Int32Array(FLOWER_CHUNK_COUNT);
     const flowerChunkSpan = (WORLD_PLAY_RADIUS * 2) / FLOWER_CHUNK_GRID;
@@ -8305,6 +8680,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       terrainMat.roughness = 0.90 - rainStrength * 0.34;
       terrainMat.metalness = 0.02 + rainStrength * 0.07;
+      // 176m 외곽 언덕·원경 수목 대기 원근 안개 색상을 낮·노을·밤·비 시간대와 은은하게 동기화
+      const sunsetWeight = Math.max(0, 1 - Math.abs(nightFactor - 0.38) * 2.6);
+      meadowAtmoColorUniform.value
+        .copy(atmoDayColor)
+        .lerp(atmoSunsetColor, sunsetWeight * 0.72)
+        .lerp(atmoNightColor, smoothstep(0.32, 0.94, nightFactor));
+      if (rainStrength > 0.004) {
+        meadowAtmoColorUniform.value.lerp(atmoRainColor, rainStrength * 0.48 * (1 - nightFactor * 0.65));
+      }
       horizonCanopyMat.color
         .copy(horizonCanopyDayTint)
         .lerp(horizonCanopyRainTint, rainStrength * 0.65)
@@ -9021,6 +9405,37 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       brookMat.uniforms["uNight"]!.value = nightFactor;
       brookMat.uniforms["uRain"]!.value = rainStrength;
       (brookMat.uniforms["uSunDir"]!.value as Vector3).copy(sunDir);
+
+      // 야간·노을 시냇물 수면 반사용 최근접 등불/모닥불 최대 8기 선택 (0-GC)
+      if (nightFactor > 0.10 && brookWarmLightCandidates.length > 0) {
+        const refX = cameraPos ? cameraPos.x : 0;
+        const refZ = cameraPos ? cameraPos.z : 14.2;
+        const k = Math.min(brookWarmLightCandidates.length, BROOK_MAX_WARM_LIGHTS);
+        brookWarmTopDist2.fill(Infinity);
+        brookWarmTopIdx.fill(-1);
+        for (let i = 0; i < brookWarmLightCandidates.length; i += 1) {
+          const cand = brookWarmLightCandidates[i]!;
+          const dx = cand.x - refX;
+          const dz = cand.z - refZ;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= brookWarmTopDist2[k - 1]!) continue;
+          let pos = k - 1;
+          while (pos > 0 && d2 < brookWarmTopDist2[pos - 1]!) {
+            brookWarmTopDist2[pos] = brookWarmTopDist2[pos - 1]!;
+            brookWarmTopIdx[pos] = brookWarmTopIdx[pos - 1]!;
+            pos -= 1;
+          }
+          brookWarmTopDist2[pos] = d2;
+          brookWarmTopIdx[pos] = i;
+        }
+        for (let i = 0; i < k; i += 1) {
+          const cand = brookWarmLightCandidates[brookWarmTopIdx[i]!]!;
+          brookWarmLightUniforms[i]!.set(cand.x, cand.z, cand.radius, cand.strength);
+        }
+        brookMat.uniforms["uWarmLightCount"]!.value = k;
+      } else {
+        brookMat.uniforms["uWarmLightCount"]!.value = 0;
+      }
 
       roadRibbonMat.uniforms["uNight"]!.value = nightFactor;
       (roadRibbonMat.uniforms["uSunDir"]!.value as Vector3).copy(sunDir);

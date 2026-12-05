@@ -204,16 +204,16 @@ void main() {
     vec3 midNight = mix(vec3(0.028, 0.046, 0.095), uSkyHorizon, 0.40);
     vec3 cMid = mix(mix(midDay, midSet, sunset), midNight, smoothstep(0.42, 0.92, uNight));
 
-    vec3 nearDay = mix(vec3(0.31, 0.58, 0.58), uSkyHorizon, 0.18);
-    vec3 nearSet = mix(vec3(0.36, 0.26, 0.38), uSkyHorizon, 0.20);
-    vec3 nearNight = mix(vec3(0.018, 0.030, 0.065), uSkyHorizon, 0.24);
+    vec3 nearDay = mix(vec3(0.38, 0.61, 0.60), uSkyHorizon, 0.28);
+    vec3 nearSet = mix(vec3(0.42, 0.30, 0.42), uSkyHorizon, 0.28);
+    vec3 nearNight = mix(vec3(0.020, 0.034, 0.070), uSkyHorizon, 0.28);
     vec3 cNear = mix(mix(nearDay, nearSet, sunset), nearNight, smoothstep(0.42, 0.92, uNight));
 
-    // 산기슭 대기 원근 안개 그라데이션 (야간엔 근경 3D 능선과 자연스럽게 이어지도록 부드럽게 블렌딩)
-    float nightBlendBoost = smoothstep(0.45, 0.95, uNight) * 0.18;
-    float baseMistFar = smoothstep(0.08, -0.01, dir.y) * (0.55 + nightBlendBoost);
-    float baseMistMid = smoothstep(0.055, -0.01, dir.y) * (0.45 + nightBlendBoost);
-    float baseMistNear = smoothstep(0.025, -0.02, dir.y) * (0.42 + nightBlendBoost * 0.65);
+    // 산기슭 대기 원근 안개 그라데이션 (176m 외곽 3D 언덕의 대기 원근과 자연스럽게 이어지도록 부드럽게 블렌딩)
+    float nightBlendBoost = smoothstep(0.45, 0.95, uNight) * 0.16;
+    float baseMistFar = smoothstep(0.085, -0.01, dir.y) * (0.58 + nightBlendBoost);
+    float baseMistMid = smoothstep(0.060, -0.01, dir.y) * (0.48 + nightBlendBoost);
+    float baseMistNear = smoothstep(0.030, -0.02, dir.y) * (0.46 + nightBlendBoost * 0.60);
 
     col = mix(col, mix(cFar, uSkyHorizon, baseMistFar), mFar);
     col = mix(col, mix(cMid, uSkyHorizon, baseMistMid), mMid);

@@ -1023,7 +1023,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const actorRigs = new Map<string, ActorRigEntry>();
   const setActorRigCastShadow = (group: Object3D, enabled: boolean): void => {
     group.traverse((child) => {
-      if (child instanceof Mesh) {
+      if (child instanceof Mesh && child.userData["isShadowCaster"] === true) {
         child.castShadow = enabled;
       }
     });
@@ -1102,8 +1102,72 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const viewProj = new Matrix4();
   const tempPos = new Vector3();
   const tempTint = new Vector3();
+  const warmLightDirScratch = new Vector3(0.5, 0.35, 0.7).normalize();
   const playerPosVec = new Vector3();
   const focusActorPosScratch = { x: 0, z: 0 };
+
+  const sampleNearestWarmLight = (
+    x: number,
+    groundY: number,
+    z: number,
+    nightFactor: number,
+    outDir: Vector3,
+  ): number => {
+    if (nightFactor <= 0.015) {
+      outDir.set(0.5, 0.35, 0.7).normalize();
+      return 0;
+    }
+    const actorY = groundY + 0.65;
+    let bestStrength = 0;
+    let bestDx = 0.5;
+    let bestDy = 0.35;
+    let bestDz = 0.7;
+
+    const lamps = meadow.streetlampAnchors;
+    for (let i = 0; i < lamps.length; i += 1) {
+      const a = lamps[i]!;
+      const dx = a.x - x;
+      const dz = a.z - z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= 196) continue; // 14m 반경
+      const t = 1 - Math.sqrt(distSq) / 14.0;
+      const s = t * t * (3 - 2 * t) * 0.92 * nightFactor;
+      if (s > bestStrength) {
+        bestStrength = s;
+        bestDx = dx;
+        bestDy = Math.max(0.35, a.y - actorY);
+        bestDz = dz;
+      }
+    }
+
+    const campfires = meadow.campfireGroundAnchors;
+    for (let i = 0; i < campfires.length; i += 1) {
+      const c = campfires[i]!;
+      const dx = c.x - x;
+      const dz = c.z - z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= 132.25) continue; // 11.5m 반경
+      const t = 1 - Math.sqrt(distSq) / 11.5;
+      const s = t * t * (3 - 2 * t) * 1.05 * nightFactor;
+      if (s > bestStrength) {
+        bestStrength = s;
+        bestDx = dx;
+        bestDy = Math.max(0.25, c.y + 0.9 - actorY);
+        bestDz = dz;
+      }
+    }
+
+    if (bestStrength <= 0.005) {
+      outDir.set(0.5, 0.35, 0.7).normalize();
+      return 0;
+    }
+    outDir.set(bestDx, bestDy, bestDz);
+    const len = outDir.length();
+    if (len > 1e-4) outDir.divideScalar(len);
+    else outDir.set(0, 1, 0);
+    return Math.min(1, bestStrength);
+  };
+
   const poseScratch = {
     x: 0,
     groundY: 0,
@@ -1136,6 +1200,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     flightPitch: 0,
     nightGlow: 0,
     sceneNight: 0,
+    warmLightDir: warmLightDirScratch,
+    warmLightStrength: 0,
     rainUmbrella: 0,
   };
   const commanderPosPool: Vector3[] = Array.from({ length: 16 }, () => new Vector3());
@@ -2697,14 +2763,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     const nightFactor = skyLighting.getNightFactor();
     playerRig.setNightGlow(nightFactor);
-    const fireWarmP =
-      Math.max(0, 1 - Math.hypot(p.x - PLAZA_LAYOUT.campfire.x, p.z - PLAZA_LAYOUT.campfire.z) / 8.0)
-      * nightFactor
-      * 0.55;
+    const playerWarmStrength = sampleNearestWarmLight(p.x, pGround, p.z, nightFactor, warmLightDirScratch);
     tempTint.set(
-      skyLighting.avatarWorldTint.x + fireWarmP * 0.65,
-      skyLighting.avatarWorldTint.y + fireWarmP * 0.32,
-      skyLighting.avatarWorldTint.z + fireWarmP * 0.05,
+      skyLighting.avatarWorldTint.x + playerWarmStrength * 0.12,
+      skyLighting.avatarWorldTint.y + playerWarmStrength * 0.06,
+      skyLighting.avatarWorldTint.z + playerWarmStrength * 0.01,
     );
     poseScratch.x = p.x;
     poseScratch.groundY = pGround;
@@ -2737,10 +2800,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.flightPitch = p.flightPitch;
     poseScratch.nightGlow = nightFactor;
     poseScratch.sceneNight = nightFactor;
+    poseScratch.warmLightDir = warmLightDirScratch;
+    poseScratch.warmLightStrength = playerWarmStrength;
     poseScratch.rainUmbrella = 0;
     playerRig.updatePose(poseScratch);
 
-    // 사령관·지휘관·구성원 포즈 갱신 · 배치 접촉 그림자(Soft AO) · Direct-DOM 투영 계산
+    // 사령관·지휘관·구성원 포즈 갱신 · 원거리 프록시 AO · Direct-DOM 투영 계산
+    // 풀 리그(제독 + 사령관/지휘관)는 mongle-actor-rig.ts 공용 contactDisc를 단일 소스로 사용해 이중 겹침을 방지한다.
     const isOpen = currentLifecycle === "open";
     let actorCount = 0;
     let visibleCount = 0;
@@ -2749,18 +2815,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     let fullRigCount = 0;
     let structSig = isOpen ? "1" : "0";
     let idx = 0;
-
-    // 0번 AO Blob: 플레이어 제독 접촉 그림자 (숨김 상태이거나 고도 2.2m 이상 비행 시 생략)
-    if (playerRig.group.visible && pTotalLift < 2.2) {
-      const pAoScale = 0.92 * Math.max(0.45, Math.min(1.06, 1 - pTotalLift * 0.28 + p.landSquash * 0.14));
-      const pAoAlpha = Math.max(0.06, Math.min(0.44, 0.36 * (1 - pTotalLift * 0.42)));
-      aoPos.set(p.x, pGround + 0.022, p.z);
-      aoScale.set(pAoScale, 1, pAoScale);
-      aoMat4.compose(aoPos, aoQuat, aoScale);
-      aoBlobInstanced.setMatrixAt(aoBlobCount, aoMat4);
-      aoOpacityArray[aoBlobCount] = pAoAlpha;
-      aoBlobCount += 1;
-    }
 
     const hidePhotobomb = focusFraming === "customizer";
     const photobombSubjectX = customizerFocusMotion ? customizerFocusMotion.x : p.x;
@@ -2861,17 +2915,27 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           aoMat4.compose(aoPos, aoQuat, aoScale);
           farActorProxyInst.setMatrixAt(farProxyCount, aoMat4);
           const rgb = PLUSH_VIVID_TONES[m.spec.tone] ?? PLUSH_VIVID_TONES.amber;
-          const nightLift = 1 + nightFactor * 0.22;
+          const nightScale = 1 - nightFactor * 0.28;
           farProxyColorScratch.setRGB(
-            Math.min(1, rgb[0] * nightLift),
-            Math.min(1, rgb[1] * nightLift),
-            Math.min(1, rgb[2] * nightLift),
+            Math.min(1, rgb[0] * nightScale),
+            Math.min(1, rgb[1] * nightScale),
+            Math.min(1, rgb[2] * (nightScale + nightFactor * 0.08)),
           );
           farActorProxyInst.setColorAt(farProxyCount, farProxyColorScratch);
           entry.lodStage = "far-proxy";
           entry.bodyVisible = true;
           entry.farProxyIndex = farProxyCount;
           farProxyCount += 1;
+          if (aoBlobCount < MAX_ACTOR_AO_BLOBS && totalLift < 2.2) {
+            const aAoScale = roleScale * 1.12 * Math.max(0.46, Math.min(1.04, 1 - totalLift * 0.28));
+            const aAoAlpha = Math.max(0.05, Math.min(0.36, 0.30 * (1 - totalLift * 0.40) * (1 - nightFactor * 0.22)));
+            aoPos.set(m.x, gy + 0.032, m.z);
+            aoScale.set(aAoScale, 1, aAoScale);
+            aoMat4.compose(aoPos, aoQuat, aoScale);
+            aoBlobInstanced.setMatrixAt(aoBlobCount, aoMat4);
+            aoOpacityArray[aoBlobCount] = aAoAlpha;
+            aoBlobCount += 1;
+          }
         } else {
           entry.lodStage = "hidden";
           entry.bodyVisible = false;
@@ -2937,14 +3001,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         sp.lookYaw += (targetLookYaw - sp.lookYaw) * lookLerp;
         sp.lookPitch += (targetLookPitch - sp.lookPitch) * lookLerp;
 
-        const fireWarm = Math.max(
-          0,
-          1 - Math.hypot(m.x - WORLD_CAMPFIRE_BENCH_POS.faceX, m.z - WORLD_CAMPFIRE_BENCH_POS.faceZ) / 8.0,
-        ) * skyLighting.nightFactor * 0.55;
+        const actorWarmStrength = sampleNearestWarmLight(m.x, gy, m.z, nightFactor, warmLightDirScratch);
         tempTint.set(
-          skyLighting.avatarWorldTint.x + fireWarm * 0.65,
-          skyLighting.avatarWorldTint.y + fireWarm * 0.32,
-          skyLighting.avatarWorldTint.z + fireWarm * 0.05,
+          skyLighting.avatarWorldTint.x + actorWarmStrength * 0.12,
+          skyLighting.avatarWorldTint.y + actorWarmStrength * 0.06,
+          skyLighting.avatarWorldTint.z + actorWarmStrength * 0.01,
         );
 
         const finalPose = applyActorConversingOverride(
@@ -2996,24 +3057,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           poseScratch.flightPitch = m.flightPitch;
           poseScratch.nightGlow = nightFactor;
           poseScratch.sceneNight = nightFactor;
+          poseScratch.warmLightDir = warmLightDirScratch;
+          poseScratch.warmLightStrength = actorWarmStrength;
           poseScratch.rainUmbrella = actorRainUmbrella;
           entry.rig.updatePose(poseScratch);
           entry.poseInitialized = true;
         }
         // 주의: mongle-actor-rig.ts는 group 원점(0,0,0)을 유지하고 내부 volumeMesh/charCenter에 월드 좌표를 직접 쓴다.
         // 중거리 LOD 스킵 프레임에서 group.position을 건드리면 이중 좌표 오프셋이 영구 누적되므로 group은 원점으로 유지한다.
-
-        // 배치 Soft AO 접촉 그림자 (점프/바운스 높이에 따라 반응, 2.2m 이상 상공 비행 · 64m 초과 원거리는 생략)
-        if (aoBlobCount < MAX_ACTOR_AO_BLOBS && totalLift < 2.2 && actorCamDist <= 64) {
-          const aAoScale = roleScale * Math.max(0.46, Math.min(1.04, 1 - totalLift * 0.28));
-          const aAoAlpha = Math.max(0.06, Math.min(0.42, 0.34 * (1 - totalLift * 0.40)));
-          aoPos.set(m.x, gy + 0.022, m.z);
-          aoScale.set(aAoScale, 1, aAoScale);
-          aoMat4.compose(aoPos, aoQuat, aoScale);
-          aoBlobInstanced.setMatrixAt(aoBlobCount, aoMat4);
-          aoOpacityArray[aoBlobCount] = aAoAlpha;
-          aoBlobCount += 1;
-        }
       }
 
       if (isOpen) {

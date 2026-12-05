@@ -272,28 +272,57 @@ function buildBarkPair(): [CanvasTexture, CanvasTexture] {
   const [cBmp, ctxB] = makeCanvas(size);
   const rng = mulberry32(404);
 
-  ctxC.fillStyle = "#cfc3b4";
+  // 따뜻한 동화풍 회화 수피 바탕 (머티리얼 color와 곱해져 참나무·자작·소나무 모두 자연스럽게 조화)
+  ctxC.fillStyle = "#d4cabd";
   ctxC.fillRect(0, 0, size, size);
-  ctxB.fillStyle = "#808080";
+  ctxB.fillStyle = "#7e7e7e";
   ctxB.fillRect(0, 0, size, size);
 
-  // 세로 수피 골
-  for (let i = 0; i < 120; i += 1) {
+  // 부드러운 세로 수피 붓결 패치
+  for (let i = 0; i < 90; i += 1) {
     const x = rng() * size;
-    const w = 2 + rng() * 6;
-    const dark = rng() > 0.42;
-    ctxC.fillStyle = dark ? "rgba(80, 56, 38, 0.34)" : "rgba(232, 218, 198, 0.28)";
-    ctxB.fillStyle = dark ? "rgba(42, 42, 42, 0.45)" : "rgba(195, 195, 195, 0.4)";
+    const y = rng() * size;
+    const rx = 3 + rng() * 6;
+    const ry = 18 + rng() * 34;
+    const tone = Math.round(188 + (rng() - 0.5) * 44);
+    drawWrapped(size, x, y, Math.max(rx, ry) + 2, (px, py) => {
+      ctxC.fillStyle = `rgba(${tone}, ${tone - 8}, ${tone - 16}, 0.24)`;
+      ctxC.beginPath();
+      ctxC.ellipse(px, py, rx, ry, 0, 0, Math.PI * 2);
+      ctxC.fill();
+    });
+  }
+
+  // 세로 수피 골 및 미세 결
+  for (let i = 0; i < 135; i += 1) {
+    const x = rng() * size;
+    const w = 1.8 + rng() * 4.8;
+    const dark = rng() > 0.44;
+    ctxC.fillStyle = dark ? "rgba(84, 62, 44, 0.28)" : "rgba(238, 228, 212, 0.24)";
+    ctxB.fillStyle = dark ? "rgba(48, 48, 48, 0.42)" : "rgba(192, 192, 192, 0.36)";
     let y = 0;
     while (y < size) {
-      const seg = 18 + rng() * 40;
-      const drift = (rng() - 0.5) * 3;
+      const seg = 16 + rng() * 36;
+      const drift = (rng() - 0.5) * 2.6;
       drawWrapped(size, x + drift, y, Math.max(w, seg) + 2, (px, py) => {
         ctxC.fillRect(px, py, w, seg);
         ctxB.fillRect(px, py, w, seg);
       });
       y += seg + 4;
     }
+  }
+
+  // 은은한 이끼·지의류 회화 점묘
+  for (let i = 0; i < 65; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 2.5 + rng() * 6.5;
+    drawWrapped(size, x, y, r + 2, (px, py) => {
+      ctxC.fillStyle = "rgba(154, 174, 146, 0.14)";
+      ctxC.beginPath();
+      ctxC.ellipse(px, py, r, r * 0.72, rng() * Math.PI, 0, Math.PI * 2);
+      ctxC.fill();
+    });
   }
 
   return [
@@ -417,26 +446,47 @@ function buildFoliagePair(): [CanvasTexture, CanvasTexture] {
   const [cBmp, ctxB] = makeCanvas(size);
   const rng = mulberry32(707);
 
-  ctxC.fillStyle = "#d8ded6";
+  // 은은한 동화풍 수채화 수관 바탕 (벚나무·활엽수·침엽수·덤불 공용 중립 명도 베이스)
+  ctxC.fillStyle = "#cfd6cc";
   ctxC.fillRect(0, 0, size, size);
-  ctxB.fillStyle = "#767676";
+  ctxB.fillStyle = "#6c6c6c";
   ctxB.fillRect(0, 0, size, size);
 
-  // 지브리/동물의 숲풍 점묘 잎사귀 클러스터 질감
-  for (let i = 0; i < 650; i += 1) {
+  // 1) 수관 내부 부드러운 음영 덩어리(언더페인트)로 고무·플라스틱 단조로움 제거
+  for (let i = 0; i < 120; i += 1) {
     const x = rng() * size;
     const y = rng() * size;
-    const rx = 5 + rng() * 11;
-    const ry = 3 + rng() * 6;
+    const r = 12 + rng() * 24;
+    const shade = Math.round(166 + rng() * 48);
+    drawWrapped(size, x, y, r + 2, (px, py) => {
+      const g = ctxC.createRadialGradient(px, py, 2, px, py, r);
+      g.addColorStop(0, `rgba(${shade - 4}, ${shade + 2}, ${shade - 4}, 0.34)`);
+      g.addColorStop(1, `rgba(${shade - 4}, ${shade + 2}, ${shade - 4}, 0.0)`);
+      ctxC.fillStyle = g;
+      ctxC.beginPath();
+      ctxC.arc(px, py, r, 0, Math.PI * 2);
+      ctxC.fill();
+    });
+  }
+
+  // 2) 다층 회화 잎사귀 붓터치 클러스터 (어두운 속잎 → 중간 잎 → 햇살 받은 겉잎)
+  for (let i = 0; i < 820; i += 1) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const layer = i < 240 ? 0 : i < 620 ? 1 : 2;
+    const rx = layer === 0 ? 7 + rng() * 11 : layer === 1 ? 5 + rng() * 9 : 3.5 + rng() * 6.5;
+    const ry = rx * (0.48 + rng() * 0.24);
     const rot = rng() * Math.PI * 2;
-    const light = rng();
-    const shade = Math.round(176 + light * 76);
-    const bVal = Math.round(68 + light * 165);
+    const light = layer === 0 ? 0.15 + rng() * 0.30 : layer === 1 ? 0.45 + rng() * 0.35 : 0.78 + rng() * 0.22;
+    const shade = Math.round(158 + light * 92);
+    const warm = layer === 2 ? 6 : layer === 0 ? -6 : 0;
+    const bVal = Math.round(58 + light * 168);
+    const alpha = layer === 0 ? 0.46 : layer === 1 ? 0.56 : 0.48;
     drawWrapped(size, x, y, Math.max(rx, ry) + 2, (px, py) => {
       ctxC.save();
       ctxC.translate(px, py);
       ctxC.rotate(rot);
-      ctxC.fillStyle = `rgba(${shade}, ${Math.min(255, shade + 6)}, ${Math.max(140, shade - 8)}, 0.58)`;
+      ctxC.fillStyle = `rgba(${Math.min(255, shade + warm)}, ${Math.min(255, shade + 4)}, ${Math.max(132, shade - 5)}, ${alpha})`;
       ctxC.beginPath();
       ctxC.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
       ctxC.fill();
@@ -445,17 +495,17 @@ function buildFoliagePair(): [CanvasTexture, CanvasTexture] {
       ctxB.save();
       ctxB.translate(px, py);
       ctxB.rotate(rot);
-      ctxB.fillStyle = `rgba(${bVal}, ${bVal}, ${bVal}, 0.55)`;
+      ctxB.fillStyle = `rgba(${bVal}, ${bVal}, ${bVal}, 0.48)`;
       ctxB.beginPath();
-      ctxB.ellipse(0, 0, rx * 0.9, ry * 0.9, 0, 0, Math.PI * 2);
+      ctxB.ellipse(0, 0, rx * 0.88, ry * 0.88, 0, 0, Math.PI * 2);
       ctxB.fill();
       ctxB.restore();
     });
   }
 
   return [
-    finalizeTexture(cCol, 2, 2, true),
-    finalizeTexture(cBmp, 2, 2, false),
+    finalizeTexture(cCol, 2.2, 2.2, true),
+    finalizeTexture(cBmp, 2.2, 2.2, false),
   ];
 }
 

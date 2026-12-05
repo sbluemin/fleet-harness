@@ -3,6 +3,7 @@ import {
   BoxGeometry,
   CircleGeometry,
   Color,
+  DoubleSide,
   GLSL3,
   Group,
   Matrix4,
@@ -99,6 +100,8 @@ uniform float uHover;
 uniform vec3 uBaseCol;
 uniform vec3 uWorldLightDir;
 uniform vec3 uWorldTint;
+uniform vec3 uWarmLightDir;
+uniform float uWarmLightStrength;
 uniform int uLoopZero; // 항상 0 — FXC가 루프를 강제 전개(unroll)하지 못하게 막는 가드
 uniform int uPropPasses;
 uniform float uPropScaleIn;
@@ -1143,7 +1146,11 @@ void main() {
   }
 
   vec3 L1 = worldToLocalDir(uWorldLightDir);
+  vec3 Lw = worldToLocalDir(uWarmLightDir);
   vec3 V = -rd;
+  float nightAmt = clamp(uSceneNight, 0.0, 1.0);
+  float warmAmt = clamp(uWarmLightStrength, 0.0, 1.0);
+  vec3 amberRimCol = vec3(1.0, 0.64, 0.24);
   vec3 coreCol = vec3(0.0);
   vec3 emissiveCol = vec3(0.0);
   float coreAlpha = 0.0;
@@ -1245,6 +1252,21 @@ void main() {
       if (camDist < 24.0) {
         coreCol *= (1.0 + (noise3(q * 112.0) - 0.5) * (0.095 * (1.0 - eyeMask)));
       }
+      if (nightAmt > 0.005) {
+        // 야간 환경광 정제: 낮처럼 균일 자체 발광하지 않도록 밝기를 누르고 밤하늘 쿨 앰비언트를 은은히 보강
+        float skyUp = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        coreCol *= mix(1.0, 0.54 + 0.12 * skyUp, nightAmt);
+        vec3 coolSkyAmb = mix(baseLin, vec3(0.30, 0.46, 0.78), 0.48);
+        coreCol += coolSkyAmb * (0.045 + 0.085 * skyUp) * nightAmt * (1.0 - eyeMask);
+      }
+      if (warmAmt > 0.005) {
+        // 근접 등불·모닥불 방향의 은은한 호박빛 반사광과 실루엣 림
+        float warmDot = dot(N, Lw);
+        float warmWrap = pow(clamp(warmDot * 0.62 + 0.38, 0.0, 1.0), 1.35);
+        float warmRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.15) * smoothstep(-0.22, 0.68, warmDot);
+        coreCol += baseLin * amberRimCol * warmWrap * 0.34 * warmAmt * (1.0 - eyeMask);
+        emissiveCol += amberRimCol * warmRim * 0.32 * warmAmt * (1.0 - eyeMask);
+      }
       if (rig.auraBoost > 0.001) {
         // 별빛 비행 · 화이팅 충전 · 회오리 상승 · 유성 급강하 황금 에너지 림/오라 글로우
         float pulseSpd = (uWorldAnim == 17 || uWorldAnim == 21) ? 14.0 : 6.2;
@@ -1253,15 +1275,17 @@ void main() {
       }
       float ng = clamp(uNightGlow, 0.0, 1.0);
       if (ng > 0.01) {
-        // 야간 별빛 제독 은은한 달빛 림 오라 (야간 블룸 과포화 방지, 눈동자·망토·호버 외곽선 대비 유지)
-        float nightPulse = 0.93 + 0.07 * sin(tAnim * 3.1);
-        vec3 warmStar = vec3(1.0, 0.88, 0.54);
-        emissiveCol += (baseLin * 0.05 + warmStar * (0.025 + velvet * 0.25)) * ng * nightPulse * (1.0 - eyeMask);
+        // 야간 별빛 제독 자체 발광을 은은하게 절제(평면 발광 억제, 달빛 방향 림만 부드럽게 유지)
+        float nightPulse = 0.94 + 0.06 * sin(tAnim * 3.1);
+        float skyUpNg = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        float moonMask = smoothstep(-0.20, 0.70, dot(N, L1)) * 0.55 + 0.45 * skyUpNg;
+        vec3 warmStar = vec3(1.0, 0.88, 0.56);
+        emissiveCol += (baseLin * 0.014 + warmStar * (0.008 + velvet * 0.125 * moonMask)) * ng * nightPulse * (1.0 - eyeMask);
       }
 
       if (eyeMask > 0.001) {
         vec3 eyeGloss = vec3(0.012, 0.012, 0.022) + vec3(0.28) * eyeSpec * 0.28;
-        eyeGloss = mix(eyeGloss, vec3(1.12, 1.11, 1.08), eyeGlint);
+        eyeGloss = mix(eyeGloss, vec3(1.12, 1.11, 1.08) * mix(1.0, 0.90, nightAmt), eyeGlint);
         coreCol = mix(coreCol, eyeGloss, eyeMask);
       }
     } else
@@ -1399,21 +1423,33 @@ void main() {
       vec3 hiCol = baseLin * 1.12 + vec3(0.024);
       coreCol = mix(deepCol, hiCol, pow(diff, 1.05));
       float velvet = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);
-      coreCol += mix(baseLin, vec3(0.95), 0.25) * velvet * 0.34;
-      float nightAmtP = clamp(uSceneNight, 0.0, 1.0);
-      if (nightAmtP > 0.01) {
-        // 야간 솜털 캐릭터 은은한 정체성 색 달빛 림 밸런스 (호버 외곽선·블룸 임계치 비침범)
-        vec3 moonRimTint = mix(baseLin, vec3(0.84, 0.90, 1.0), 0.38);
-        emissiveCol += moonRimTint * velvet * 0.14 * nightAmtP * (1.0 - eyeMask);
-      }
+      coreCol += mix(baseLin, vec3(0.95), 0.25) * velvet * mix(0.34, 0.18, nightAmt);
       if (camDist < 24.0) {
         coreCol *= (1.0 + (noise3(q * 105.0) - 0.5) * 0.14);
       }
       if (isWing) coreCol *= 0.88;
+      if (nightAmt > 0.005) {
+        // 오로라 밤 평면 발광을 누르고 밤하늘 쿨 앰비언트 + 방향성 달빛 림으로 밤 풍경에 자연 동화
+        float skyUp = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        coreCol *= mix(1.0, 0.44 + 0.14 * diff + 0.10 * skyUp, nightAmt);
+        vec3 coolSkyAmb = mix(baseLin, vec3(0.26, 0.42, 0.74), 0.50);
+        coreCol += coolSkyAmb * (0.042 + 0.082 * skyUp) * nightAmt * (1.0 - eyeMask);
+        float moonRimMask = smoothstep(-0.18, 0.72, dot(N, L1)) * 0.62 + 0.38 * skyUp;
+        vec3 moonRimTint = mix(baseLin, vec3(0.68, 0.80, 1.0), 0.52);
+        emissiveCol += moonRimTint * velvet * moonRimMask * 0.09 * nightAmt * (1.0 - eyeMask);
+      }
+      if (warmAmt > 0.005) {
+        // 가까운 등불·모닥불 방향의 은은한 호박빛 반사광과 실루엣 림 (블룸 임계치 미만 유지)
+        float warmDot = dot(N, Lw);
+        float warmWrap = pow(clamp(warmDot * 0.62 + 0.38, 0.0, 1.0), 1.35);
+        float warmRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1) * smoothstep(-0.22, 0.68, warmDot);
+        coreCol += baseLin * amberRimCol * warmWrap * 0.38 * warmAmt * (1.0 - eyeMask);
+        emissiveCol += amberRimCol * warmRim * 0.36 * warmAmt * (1.0 - eyeMask);
+      }
 
       if (eyeMask > 0.001) {
         vec3 eyeCol = (ACTOR_KIND == 1 && uQuaker == 2) ? toLinear(vec3(0.76, 0.30, 0.34)) : vec3(0.012, 0.010, 0.025);
-        eyeCol = mix(eyeCol, vec3(1.05), eyeGlint);
+        eyeCol = mix(eyeCol, vec3(1.05) * mix(1.0, 0.90, nightAmt), eyeGlint);
         coreCol = mix(coreCol, eyeCol, eyeMask);
       }
     } else
@@ -1652,6 +1688,20 @@ void main() {
       }
 #endif
       else coreCol = toLinear(uBaseCol) * (0.35 + 0.80 * wrap);
+      if (mId != 10) {
+        float skyUpAcc = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        if (nightAmt > 0.005) {
+          coreCol *= mix(1.0, 0.52 + 0.14 * skyUpAcc, nightAmt);
+          coreCol += vec3(0.028, 0.046, 0.092) * (0.35 + 0.65 * skyUpAcc) * nightAmt;
+        }
+        if (warmAmt > 0.005) {
+          float warmDotA = dot(N, Lw);
+          float warmWrapA = pow(clamp(warmDotA * 0.62 + 0.38, 0.0, 1.0), 1.35);
+          float warmRimA = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2) * smoothstep(-0.22, 0.68, warmDotA);
+          coreCol += coreCol * amberRimCol * warmWrapA * 0.34 * warmAmt;
+          emissiveCol += amberRimCol * warmRimA * 0.22 * warmAmt;
+        }
+      }
     }
     coreAlpha = 1.0;
   }
@@ -1712,6 +1762,20 @@ void main() {
         }
       }
     }
+    if (furAlpha > 0.002 && (nightAmt > 0.005 || warmAmt > 0.005)) {
+      vec3 furN = (hitMat >= 0.0) ? N : normalize(ro + rd * minPlushT);
+      float furSkyUp = clamp(furN.y * 0.5 + 0.5, 0.0, 1.0);
+      if (nightAmt > 0.005) {
+        // 야간 솜털 테두리가 낮처럼 하얗게 뜨지 않도록 밤하늘 쿨 앰비언트로 조율
+        furAccum *= mix(1.0, 0.46 + 0.14 * furSkyUp, nightAmt);
+        furAccum += vec3(0.032, 0.056, 0.115) * (0.30 + 0.70 * furSkyUp) * nightAmt * furAlpha;
+      }
+      if (warmAmt > 0.005) {
+        float furWarmDot = dot(furN, Lw);
+        float furWarmWrap = pow(clamp(furWarmDot * 0.62 + 0.38, 0.0, 1.0), 1.35);
+        furAccum += amberRimCol * (0.09 + 0.24 * furWarmWrap) * warmAmt * furAlpha;
+      }
+    }
   }
 
   float bodyA = furAlpha + coreAlpha * (1.0 - furAlpha);
@@ -1721,38 +1785,38 @@ void main() {
   float outlineAlpha = 0.0;
   vec3 outlineColLin = vec3(0.0);
   if (hoverAmt > 0.004) {
-    float nightAmt = clamp(uSceneNight, 0.0, 1.0);
+    float hoverNight = smoothstep(0.0, 0.55, nightAmt);
     float hoverBreath = 0.95 + 0.05 * sin(tAnim * 2.4);
-    // 밤에는 어두운 배경 대비가 커지므로 uSceneNight에 맞춰 폭·휘도·알파를 보정해 낮과 동일한 '옅지만 보이는' 은은함을 맞춘다.
-    vec3 tintSrgb = mix(vec3(1.0, 0.97, 0.88), mix(uBaseCol, vec3(1.0), 0.55), mix(0.22, 0.30, nightAmt));
+    // 밤·다크 배경에서는 대비가 커지므로 hoverNight에 맞춰 폭·휘도·알파를 보정해 낮과 동일한 은은함을 맞춘다.
+    vec3 tintSrgb = mix(vec3(1.0, 0.97, 0.88), mix(uBaseCol, vec3(1.0), 0.55), mix(0.22, 0.30, hoverNight));
     // 야간 UnrealBloomPass 임계치(1.08~1.14) 미만으로 선형 휘도를 유지해 auto·eco 공통으로 블룸 과포화를 방지한다.
-    outlineColLin = toLinear(tintSrgb) * mix(1.04, 0.62, nightAmt) * hoverBreath;
+    outlineColLin = toLinear(tintSrgb) * mix(1.04, 0.62, hoverNight) * hoverBreath;
 
     if (hitMat >= 0.0) {
-      float hoverRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), mix(2.8, 3.0, nightAmt));
-      emissiveCol += outlineColLin * hoverRim * mix(0.26, 0.20, nightAmt) * hoverAmt;
+      float hoverRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), mix(2.8, 3.0, hoverNight));
+      emissiveCol += outlineColLin * hoverRim * mix(0.26, 0.20, hoverNight) * hoverAmt;
     }
 
     float furOffset = 0.0;
 #if ACTOR_KIND == 2
     if (abs(minOutlineMat - 11.0) < 0.5) {
-      furOffset = furLen * mix(0.42, 0.28, nightAmt);
+      furOffset = furLen * mix(0.42, 0.28, hoverNight);
     }
 #else
     if (minOutlineMat < 0.5 || abs(minOutlineMat - 7.0) < 0.5) {
-      furOffset = furLen * mix(0.42, 0.28, nightAmt);
+      furOffset = furLen * mix(0.42, 0.28, hoverNight);
     }
 #endif
     float outlineBand = clamp(
-      camDist * mix(0.0092, 0.0068, nightAmt),
-      mix(0.056, 0.042, nightAmt),
-      mix(0.120, 0.082, nightAmt)
+      camDist * mix(0.0092, 0.0068, hoverNight),
+      mix(0.056, 0.042, hoverNight),
+      mix(0.120, 0.082, hoverNight)
     );
     float effD = max(minOutlineD - furOffset, 0.0);
     if (effD < outlineBand) {
       float edge = 1.0 - smoothstep(0.0, outlineBand, effD);
-      float softEdge = pow(edge, mix(1.45, 1.65, nightAmt));
-      outlineAlpha = softEdge * mix(0.66, 0.44, nightAmt) * hoverAmt;
+      float softEdge = pow(edge, mix(1.45, 1.65, hoverNight));
+      outlineAlpha = softEdge * mix(0.66, 0.44, hoverNight) * hoverAmt;
     }
   }
 
@@ -1860,8 +1924,16 @@ export interface MongleActorRig {
     readonly flightPitch?: number | undefined;
     readonly rainUmbrella?: number | undefined;
     readonly nightGlow?: number | undefined;
-    /** 현재 장면의 밤 가중치(`0` 낮 .. `1` 밤, 호버 외곽선 명도·두께 자동 보정용). */
+    /** 현재 장면의 밤 가중치(`0` 낮 .. `1` 밤, 야간 쿨 앰비언트·접지 음영·호버 외곽선 보정용). */
     readonly sceneNight?: number | undefined;
+    /** 가까운 등불·모닥불 방향의 월드 단위 벡터(호박빛 림·반사광용). */
+    readonly warmLightDir?: Vector3 | undefined;
+    /** 가까운 등불·모닥불 림 강도(`0..1`). */
+    readonly warmLightStrength?: number | undefined;
+    /** 2D 스테이징(컴패니언)용 접지 음영 디스크 X축 보정 기울기(rad, 기본 0=수평 지면). */
+    readonly contactTilt?: number | undefined;
+    /** 접지 음영 디스크의 `groundY` 기준 높이 오프셋(미지정 시 스케일 비례 기본값). */
+    readonly contactOffsetY?: number | undefined;
   }): void;
   /** 외곽 아웃라인(호버·근접·선택) 페이드 전환이 아직 진행 중인지 반환한다(컴패니언 온디맨드 rAF 제어용). */
   isHoverTransitioning(): boolean;
@@ -1887,7 +1959,7 @@ function getSharedMongleRigResources(): SharedMongleRigResources {
   const cubeGeo = new BoxGeometry(2, 2, 2);
   cubeGeo.computeBoundingSphere();
   const shadowSphereGeo = new SphereGeometry(0.55, 10, 8);
-  const contactGeo = new CircleGeometry(0.86, 28);
+  const contactGeo = new CircleGeometry(1.12, 32);
   contactGeo.rotateX(-Math.PI * 0.5);
   const crateGeo = new BoxGeometry(0.38, 0.38, 0.38);
   // 부드럽게 세분화된 소형 별빛 물방울 젬(기존 각진 0.18 팔면체 대체)
@@ -1954,17 +2026,23 @@ void main() {
 
 const CONTACT_AO_FRAGMENT = /* glsl */ `
 uniform float uOpacity;
+uniform float uSceneNight;
 in vec2 vUv;
 out vec4 fragColor;
 void main() {
   float r = length(vUv * 2.0 - 1.0);
   if (r >= 1.0) discard;
-  // 중심 접지 코어 + 외곽 부드러운 가우시안 블롭 그림자 (광장 석판·오솔길·초원 모두에서 붕 뜸 해소)
-  float core = exp(-r * r * 5.8) * 0.42;
-  float penumbra = pow(clamp(1.0 - r, 0.0, 1.0), 1.65) * 0.28;
-  float a = (core + penumbra) * uOpacity;
+  // 발밑 밀착 코어 + 몸체 외곽(r≈0.55..0.95)으로 자연스럽게 번지는 부드러운 반음영 (더 월드·컴패니언 공용)
+  float core = exp(-r * r * 3.1) * 0.54;
+  float halo = smoothstep(1.0, 0.14, r);
+  float penumbra = halo * halo * 0.26;
+  float a = clamp((core + penumbra) * uOpacity, 0.0, 0.72);
   if (a < 0.004) discard;
-  fragColor = vec4(0.02, 0.045, 0.035, a);
+  // 선형 공간 기준 자연스러운 쿨-올리브/인디고 접지 음영 (sRGB 톤매핑 후에도 밝은 바닥 위에서 은은하게 안착)
+  vec3 dayAo = vec3(0.006, 0.012, 0.014);
+  vec3 nightAo = vec3(0.002, 0.004, 0.011);
+  vec3 col = mix(dayAo, nightAo, clamp(uSceneNight, 0.0, 1.0));
+  fragColor = vec4(col, a);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -2757,6 +2835,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uBaseCol: { value: new Vector3(initR, initG, initB) },
       uWorldLightDir: { value: new Vector3(0.5, 0.85, 0.4) },
       uWorldTint: { value: new Vector3(1, 1, 1) },
+      uWarmLightDir: { value: new Vector3(0.5, 0.35, 0.7).normalize() },
+      uWarmLightStrength: { value: 0 },
       uLoopZero: { value: 0 },
       uPropPasses: { value: 0 },
       uPropScaleIn: { value: 1.0 },
@@ -2785,19 +2865,22 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   // 보이지 않는 그림자 캐스터 코어
   const shadowCaster = new Mesh(shared.shadowSphereGeo, shared.shadowMat);
   shadowCaster.castShadow = true;
+  shadowCaster.userData["isShadowCaster"] = true;
   shadowCaster.scale.setScalar(params.scale);
   group.add(shadowCaster);
 
-  // 발밑 소프트 그라데이션 밀착 접지 그림자 (Blob Shadow — 석판/도로 위에서도 Z-가림 없이 안정 접지, 고도 감쇠)
+  // 발밑 소프트 방사형 접지 접촉 음영 (Contact AO — 더 월드 지면·데스크톱 컴패니언 공용, 고도 연동 감쇠)
   const contactMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
+    side: DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
     uniforms: {
-      uOpacity: { value: 0.88 },
+      uOpacity: { value: 0.78 },
+      uSceneNight: { value: 0 },
     },
     vertexShader: CONTACT_AO_VERTEX,
     fragmentShader: CONTACT_AO_FRAGMENT,
@@ -2905,14 +2988,23 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       charCenter.set(opts.x, centerY, opts.z);
       volumeMesh.position.copy(charCenter);
       shadowCaster.position.set(opts.x, centerY - 0.08 * params.scale, opts.z);
-      const showContact = opts.liftY < 2.4;
+      const safeScale = Math.max(0.18, params.scale);
+      const normLift = Math.max(0, opts.liftY) / safeScale;
+      const showContact = normLift < 2.35;
       contactDisc.visible = showContact;
       if (showContact) {
-        contactDisc.position.set(opts.x, opts.groundY + 0.058, opts.z);
+        const groundLift = opts.contactOffsetY ?? Math.min(0.048, 0.046 * safeScale);
+        const tilt = opts.contactTilt ?? 0;
+        const backZ = tilt > 0.001 ? -0.04 * safeScale : 0;
+        contactDisc.position.set(opts.x, opts.groundY + groundLift, opts.z + backZ);
+        contactDisc.rotation.x = tilt;
         const landBoost = (opts.landSquash ?? 0) * 0.14;
-        const shrink = Math.max(0.42, 1 - opts.liftY * 0.24 + landBoost);
-        const heightFade = Math.max(0, Math.min(1, 1 - opts.liftY / 2.2));
-        contactMat.uniforms["uOpacity"]!.value = (0.86 + landBoost * 0.4) * heightFade * heightFade;
+        const shrink = Math.max(0.42, 1 - normLift * 0.25 + landBoost);
+        const heightFade = Math.max(0, Math.min(1, 1 - normLift / 2.25));
+        const sceneNightVal = Math.max(0, Math.min(1, opts.sceneNight ?? 0));
+        const nightSoften = 1 - sceneNightVal * 0.22;
+        contactMat.uniforms["uOpacity"]!.value = (0.78 + landBoost * 0.28) * heightFade * heightFade * nightSoften;
+        contactMat.uniforms["uSceneNight"]!.value = sceneNightVal;
         contactDisc.scale.set(params.scale * shrink, params.scale * shrink, params.scale * shrink);
       }
 
@@ -3121,6 +3213,13 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       if (opts.sceneNight !== undefined) {
         mat.uniforms["uSceneNight"]!.value = Math.max(0, Math.min(1, opts.sceneNight));
       }
+      if (opts.warmLightDir !== undefined) {
+        (mat.uniforms["uWarmLightDir"]!.value as Vector3).copy(opts.warmLightDir);
+      }
+      mat.uniforms["uWarmLightStrength"]!.value =
+        opts.warmLightStrength !== undefined
+          ? Math.max(0, Math.min(1, Number.isFinite(opts.warmLightStrength) ? opts.warmLightStrength : 0))
+          : 0;
       (mat.uniforms["uWorldLightDir"]!.value as Vector3).copy(opts.sunDir);
       (mat.uniforms["uWorldTint"]!.value as Vector3).copy(opts.worldTint);
 
