@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import * as React from "react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import {
   composeGroupTimeline,
   EMPTY_CONVERSATION_JOURNAL,
   reduceConversationJournal,
 } from "../group-timeline.js";
+import { CommanderFlowConversation } from "./commander-flow.js";
 import { buildCommanderFlow, type FlowLoop } from "./commander-flow-model.js";
 import {
   buildRibbonAccessibleName,
@@ -12,10 +17,15 @@ import {
   computeAnchorScrollAdjustment,
   computeSelectionLoopRange,
   estimateLoopHeight,
+  INITIAL_REAL_TAIL_COUNT,
   isLongFlowRecord,
   resolveLoopModes,
   stripMarkdownToPlainText,
 } from "./commander-flow-virtual.js";
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
 
 function makeLoop(id: string, overrides: Partial<FlowLoop> = {}): FlowLoop {
   return {
@@ -366,5 +376,159 @@ describe("buildCommanderFlow closed-loop WeakMap cache & locale clock cache", ()
     expect(isLongFlowRecord("첫 줄\n둘째 줄\n셋째 줄\n넷째 줄")).toBe(true);
     expect(isLongFlowRecord("가".repeat(260))).toBe(true);
     expect(isLongFlowRecord("```openui\n" + "가".repeat(300) + "\n```")).toBe(false);
+  });
+
+  it("직접 @member 멘션의 실시간 text-delta 스트리밍 본문을 누락하지 않으며, 위임 루프의 통합 보류는 유지한다", () => {
+    const rootId = "obj-root-direct";
+    const memberId = "obj-member-direct";
+    const baseAt = Date.UTC(2026, 4, 15, 11, 0, 0);
+    const participants = [
+      { speaker: { kind: "commander" as const, name: "지휘관", objectiveId: rootId }, activity: "idle" as const },
+      { speaker: { kind: "member" as const, name: "scout", objectiveId: memberId }, activity: "running" as const },
+    ];
+
+    let memberJournal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: 1,
+      at: baseAt,
+      event: {
+        kind: "dispatch",
+        text: "직접 확인해 주세요.",
+        by: {
+          kind: "plugin",
+          pluginId: "objectives",
+          humanInput: { id: "human-direct-1", targetObjectiveId: memberId },
+        },
+      },
+    }, memberId);
+    memberJournal = reduceConversationJournal(memberJournal, {
+      seq: 2,
+      at: baseAt + 300,
+      event: { kind: "text-delta", text: "직접 호출 응답을 실시간으로 작성 중입니다." },
+    }, memberId);
+
+    const snap = composeGroupTimeline({
+      rootObjectiveId: rootId,
+      participants,
+      journals: new Map([[rootId, EMPTY_CONVERSATION_JOURNAL], [memberId, memberJournal]]),
+    });
+    const flow = buildCommanderFlow(snap, { language: "ko" });
+    expect(flow.loops).toHaveLength(1);
+    expect(flow.loops[0]!.outcome?.streaming).toBe(true);
+    expect(flow.loops[0]!.outcome?.text).toBe("직접 호출 응답을 실시간으로 작성 중입니다.");
+  });
+});
+
+describe("CommanderFlowConversation collapsed fallback note parity (canvas plate vs mobile thread)", () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    while (cleanups.length > 0) cleanups.pop()?.();
+  });
+
+  function buildPastNoteOnlySnapshot(trailingLoops: number) {
+    const rootId = "obj-root-fallback";
+    const memberId = "obj-member-fallback";
+    const baseAt = Date.UTC(2026, 4, 15, 12, 0, 0);
+    const participants = [
+      { speaker: { kind: "commander" as const, name: "지휘관", objectiveId: rootId }, activity: "idle" as const },
+      { speaker: { kind: "member" as const, name: "scout", objectiveId: memberId }, activity: "idle" as const },
+    ];
+
+    let seq = 1;
+    let rootJournal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: seq++,
+      at: baseAt,
+      event: { kind: "dispatch", text: "첫 과거 지시" },
+    }, rootId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: seq++,
+      at: baseAt + 200,
+      event: { kind: "text", text: "지휘관 사전 계획 메모 본문" },
+    }, rootId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: seq++,
+      at: baseAt + 400,
+      event: {
+        kind: "tool",
+        id: "call-past-1",
+        name: "mcp__fleet-commander__member_message",
+        detail: "",
+        toolDetail: { sections: [{ kind: "message", text: "→ scout\n실측 위임" }] },
+      },
+    }, rootId);
+    const memberJournal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: 1,
+      at: baseAt + 800,
+      event: { kind: "text", text: "scout 보고 완료" },
+    }, memberId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: seq++,
+      at: baseAt + 900,
+      event: { kind: "turn-end", ok: true },
+    }, rootId);
+
+    for (let i = 0; i < trailingLoops; i += 1) {
+      const t = baseAt + (i + 1) * 10_000;
+      rootJournal = reduceConversationJournal(rootJournal, {
+        seq: seq++,
+        at: t,
+        event: { kind: "dispatch", text: `후속 지시 ${i + 1}` },
+      }, rootId);
+      rootJournal = reduceConversationJournal(rootJournal, {
+        seq: seq++,
+        at: t + 500,
+        event: { kind: "text", text: `후속 응답 ${i + 1}` },
+      }, rootId);
+      rootJournal = reduceConversationJournal(rootJournal, {
+        seq: seq++,
+        at: t + 600,
+        event: { kind: "turn-end", ok: true },
+      }, rootId);
+    }
+
+    return composeGroupTimeline({
+      rootObjectiveId: rootId,
+      participants,
+      journals: new Map([[rootId, rootJournal], [memberId, memberJournal]]),
+    });
+  }
+
+  function renderFlow(props: React.ComponentProps<typeof CommanderFlowConversation>) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root: Root = createRoot(host);
+    cleanups.push(() => {
+      act(() => { root.unmount(); });
+      host.remove();
+    });
+    act(() => {
+      root.render(React.createElement(CommanderFlowConversation, props));
+    });
+    return host;
+  }
+
+  it("지휘관 계획 뒤 구성원 보고만 남은 과거 루프의 마지막 메모를 화면 밖 canvas 가상 글자판에서도 유지한다", () => {
+    const snap = buildPastNoteOnlySnapshot(INITIAL_REAL_TAIL_COUNT + 1);
+    const host = renderFlow({ snapshot: snap, language: "ko", variant: "canvas" });
+
+    const loops = Array.from(host.querySelectorAll<HTMLElement>("[data-flow-loop]"));
+    expect(loops.length).toBe(INITIAL_REAL_TAIL_COUNT + 2);
+    const firstLoopEl = loops[0]!;
+    expect(firstLoopEl.classList.contains("is-plate")).toBe(true);
+    const plateOutcome = firstLoopEl.querySelector<HTMLElement>(".commander-flow-plate-outcome");
+    expect(plateOutcome).not.toBeNull();
+    expect(plateOutcome!.textContent).toContain("지휘관 사전 계획 메모 본문");
+  });
+
+  it("같은 과거 루프의 접힌 모바일 thread 화면에서 마지막 메모를 중복 렌더링하지 않는다", () => {
+    const snap = buildPastNoteOnlySnapshot(1);
+    const host = renderFlow({ snapshot: snap, language: "ko", variant: "thread" });
+
+    const loops = Array.from(host.querySelectorAll<HTMLElement>("[data-flow-loop]"));
+    expect(loops.length).toBe(2);
+    const firstLoopEl = loops[0]!;
+    const noteMatches = Array.from(firstLoopEl.querySelectorAll<HTMLElement>("[data-entry-id]"))
+      .filter((el) => el.textContent?.includes("지휘관 사전 계획 메모 본문"));
+    expect(noteMatches).toHaveLength(1);
   });
 });

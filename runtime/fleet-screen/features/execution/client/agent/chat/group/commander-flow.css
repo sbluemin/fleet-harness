@@ -858,10 +858,18 @@
   cursor: pointer;
 }
 
-.commander-flow-waypoint-dot.is-interactive:hover {
-  border-color: var(--text-secondary);
-  background: var(--surface-panel);
-  color: var(--text-primary);
+.commander-flow-waypoint-dot.is-interactive::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: transparent;
+  transition: background var(--duration-fast) ease;
+}
+
+.commander-flow-waypoint-dot.is-interactive:hover::after {
+  background: var(--wash-hover);
 }
 
 .commander-flow-waypoint-dot.is-interactive:focus-visible {
@@ -1005,12 +1013,11 @@
   font-weight: var(--weight-medium);
   cursor: pointer;
   flex: none;
-  transition: background var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
 .commander-flow-record-btn:hover {
   background: var(--wash-hover);
-  border-color: var(--hairline-strong);
   color: var(--text-primary);
 }
 
@@ -1305,6 +1312,7 @@
   .commander-flow-ribbon,
   .commander-flow-spine-fill,
   .commander-flow-waypoint-dot,
+  .commander-flow-waypoint-dot.is-interactive::after,
   .commander-flow-record-btn {
     transition: none;
   }

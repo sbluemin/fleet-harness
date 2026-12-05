@@ -30,6 +30,7 @@ import {
   computeSelectionLoopRange,
   estimateLoopHeight,
   isLongFlowRecord,
+  resolveCollapsedLoopMessage,
   resolveLoopModes,
   stripMarkdownToPlainText,
 } from "./commander-flow-virtual.js";
@@ -537,7 +538,7 @@ export function CommanderFlowConversation({
               if (measured !== undefined) {
                 plateHeight = measured;
               } else {
-                const outcomeText = loop.outcome?.text ?? null;
+                const outcomeText = resolveCollapsedLoopMessage(loop)?.text ?? null;
                 const errorCount = loop.errors.length;
                 const hasAttachments = Boolean(loop.triggerMessage?.attachments?.length);
                 const cached = estimatedHeightsRef.current.get(loop.id);
@@ -703,7 +704,7 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
       && prev.loop.commanderNotes.length === next.loop.commanderNotes.length
       && prev.loop.branchReports.length === next.loop.branchReports.length
       && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
-      && sameOutcome(prev.loop.outcome, next.loop.outcome)
+      && sameOutcome(resolveCollapsedLoopMessage(prev.loop), resolveCollapsedLoopMessage(next.loop))
     );
   }
   if (
@@ -712,8 +713,6 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
     && prev.variant === "canvas"
     && prev.loop.errors.length === 0
     && next.loop.errors.length === 0
-    && prev.loop.commanderNotes.length === 0
-    && next.loop.commanderNotes.length === 0
     && !prev.loop.triggerMessage?.attachments?.length
     && !next.loop.triggerMessage?.attachments?.length
   ) {
@@ -725,7 +724,7 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
       && prev.loop.postStages.length === next.loop.postStages.length
       && prev.loop.branchReports.length === next.loop.branchReports.length
       && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
-      && sameOutcome(prev.loop.outcome, next.loop.outcome)
+      && sameOutcome(resolveCollapsedLoopMessage(prev.loop), resolveCollapsedLoopMessage(next.loop))
     );
   }
   return false;
@@ -819,8 +818,9 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   }, [variant, isOpen, loop.commanderNotes, loop.postStages]);
 
   const visibleOutcome = hasRenderableMessage(loop.outcome) ? loop.outcome : null;
-  // 접힌 루프에서 최종 착지(outcome)가 아직 없고 지휘관 발화가 노트에만 남아 있다면 마지막 발화를 보존한다.
-  const collapsedFallbackNote = !isOpen && !visibleOutcome
+  // 접힌 데스크톱(canvas) 루프에서 최종 착지(outcome)가 아직 없고 지휘관 발화가 노트에만 남아 있다면 마지막 발화를 보존한다.
+  // 모바일(thread)에서는 visiblePostStages가 이미 commanderNotes를 그리므로 중복 렌더링하지 않는다.
+  const collapsedFallbackNote = variant === "canvas" && !isOpen && !visibleOutcome
     ? [...loop.commanderNotes].reverse().find((entry) => hasRenderableMessage(entry)) ?? null
     : null;
 
@@ -938,7 +938,8 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     const plateAriaLabel = variant === "canvas"
       ? buildRibbonAccessibleName(loop, expandLabel)
       : `${t("group.flow.stepCount", { count: loop.steps.length })}${threadActorNames ? ` · ${threadActorNames}` : ""}`;
-    const outcomeText = loop.outcome ? `${loop.outcome.speaker.name}\n${stripMarkdownToPlainText(loop.outcome.text)}` : null;
+    const plateMessage = resolveCollapsedLoopMessage(loop);
+    const outcomeText = plateMessage ? `${plateMessage.speaker.name}\n${stripMarkdownToPlainText(plateMessage.text)}` : null;
     return (
       <article
         ref={bindArticleRef}
@@ -962,8 +963,8 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             {ribbonText}
           </div>
         )}
-        {loop.outcome && outcomeText !== null ? (
-          <div className="commander-flow-plate-outcome" data-entry-id={loop.outcome.id}>
+        {plateMessage && outcomeText !== null ? (
+          <div className="commander-flow-plate-outcome" data-entry-id={plateMessage.id}>
             {outcomeText}
           </div>
         ) : null}

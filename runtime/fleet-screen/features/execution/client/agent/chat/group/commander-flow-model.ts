@@ -894,7 +894,7 @@ export function buildCommanderFlow(
           outcome = lastCommanderItem.entry;
         }
       }
-    } else if (directMemberOutcome && !anyBranchLive) {
+    } else if (directMemberOutcome) {
       outcome = directMemberOutcome;
     }
 
