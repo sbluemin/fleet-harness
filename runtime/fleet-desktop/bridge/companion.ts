@@ -87,7 +87,7 @@ export interface CompanionOpenMainWindowInput {
 export interface CompanionOverlayBootstrapData {
   readonly schemaVersion: 1;
   readonly document: "companion-overlay";
-  readonly platform: "darwin" | "win32" | "linux";
+  readonly platform: "darwin" | "win32" | "unknown";
   readonly locale: string;
   readonly theme: "dark" | "light";
   readonly enabled: boolean;
@@ -105,7 +105,7 @@ export interface CompanionOverlayBootstrapData {
 export interface CompanionChatBootstrapData {
   readonly schemaVersion: 1;
   readonly document: "companion-chat";
-  readonly platform: "darwin" | "win32" | "linux";
+  readonly platform: "darwin" | "win32" | "unknown";
   readonly locale: string;
   readonly theme: "dark" | "light";
   readonly enabled: boolean;

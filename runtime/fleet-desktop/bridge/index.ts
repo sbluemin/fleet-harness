@@ -77,9 +77,11 @@ export function bridgeRejectionError(reason: BridgeRejectionReason): Error {
 
 // ─── Bootstrap & Shared DTOs (bridge-needs-screen.md §1) ──────────────────────
 
+export type DesktopPlatform = "darwin" | "win32" | "unknown";
+
 export interface DesktopBootstrapData {
   readonly schemaVersion: 1;
-  readonly platform: "darwin" | "win32" | "linux";
+  readonly platform: DesktopPlatform;
   readonly appVersion: string;
   readonly locale: string;
   readonly storage: {
@@ -138,7 +140,7 @@ export type AnyDesktopBootstrapData =
 export interface DetachedWindowBootstrapData {
   readonly schemaVersion: 1;
   readonly document: "browser-window";
-  readonly platform: "darwin" | "win32" | "linux";
+  readonly platform: DesktopPlatform;
   readonly surface: BridgePageSurfaceRef;
   readonly locale: string;
   readonly theme: "dark" | "light";

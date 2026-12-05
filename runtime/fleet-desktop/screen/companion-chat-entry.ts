@@ -42,7 +42,7 @@ import { isValidConnectionId } from "../bridge/connections.js";
 import { bridgeRejectionError } from "../bridge/index.js";
 import { createSlotValue } from "./slots/slot-value.js";
 
-export type CompanionChatPlatform = "darwin" | "win32" | "linux";
+export type CompanionChatPlatform = "darwin" | "win32" | "unknown";
 
 export interface CompanionChatBootstrapData {
   readonly schemaVersion: 1;
@@ -137,9 +137,9 @@ function normalizeAnchor(raw: unknown): CompanionChatAnchor | null {
 function normalizeBootstrap(raw: unknown): CompanionChatBootstrapData {
   const rec = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const platform: CompanionChatPlatform =
-    rec.platform === "darwin" || rec.platform === "win32" || rec.platform === "linux"
+    rec.platform === "darwin" || rec.platform === "win32"
       ? rec.platform
-      : "darwin";
+      : "unknown";
   const locale = typeof rec.locale === "string" && rec.locale.trim().length > 0 ? rec.locale : "en";
   const theme: CompanionChatTheme = rec.theme === "light" ? "light" : "dark";
   const homeConnectionId = isValidConnectionId(rec.homeConnectionId) ? rec.homeConnectionId : null;

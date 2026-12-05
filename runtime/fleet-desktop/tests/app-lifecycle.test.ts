@@ -24,7 +24,7 @@ describe("desktop lifecycle", () => {
 
   it("attaches the non-macOS close guard before procurement resolves", async () => {
     const originalPlatform = process.platform;
-    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     try {
       let close: ((event: { preventDefault(): void }) => void) | undefined;
       const window = { base: { on: vi.fn((_event: string, listener: typeof close) => { close = listener; }) }, isDestroyed: () => false, show: vi.fn(), focus: vi.fn(), hide: vi.fn() };
@@ -41,7 +41,7 @@ describe("desktop lifecycle", () => {
 
   it("allows close through once quit preparation has started", async () => {
     const originalPlatform = process.platform;
-    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     try {
       let close: ((event: { preventDefault(): void }) => void) | undefined;
       let finishStop: (() => void) | undefined;

@@ -215,8 +215,8 @@ function sameWorkArea(a: CompanionWorkArea, b: CompanionWorkArea): boolean {
 }
 
 export function createCompanionController(deps: CompanionControllerDeps): CompanionController {
-  const platform: "darwin" | "win32" | "linux" =
-    deps.platform === "darwin" || deps.platform === "win32" ? deps.platform : "linux";
+  const platform: "darwin" | "win32" | "unknown" =
+    deps.platform === "darwin" || deps.platform === "win32" ? deps.platform : "unknown";
 
   const prefs = deps.store.load();
   let enabled = prefs.enabled;

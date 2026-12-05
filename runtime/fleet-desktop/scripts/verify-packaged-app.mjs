@@ -22,6 +22,7 @@ const SCREEN_HTML_DOCUMENTS = [
 
 export default async function verifyAfterPack(context) {
   const platform = context?.electronPlatformName ?? process.platform;
+  assertSupportedDesktopPlatform(platform);
   const outputDirectory = context?.appOutDir ?? join(desktopDirectory, "release");
   await applyRequiredFuses(outputDirectory, platform);
   await verifyPackagedApplication(outputDirectory, platform);
@@ -33,15 +34,21 @@ if (invokedAsCli) {
     const releaseDirectory = resolve(cliArguments.releaseDirectory ?? join(desktopDirectory, "release"));
     const platform = process.env.FLEET_DESKTOP_PLATFORM ?? process.platform;
     await verifyPackagedApplication(releaseDirectory, platform);
-    if (requiresReleaseSignature && platform === "linux") await signAndVerifyLinuxRelease(releaseDirectory);
   }
 }
 
 export async function verifyPackagedApplication(releaseDirectory, platform = process.platform) {
+  assertSupportedDesktopPlatform(platform);
   const applications = await findApplications(releaseDirectory, platform);
   if (applications.length === 0) throw new Error(`No unpacked Fleet Console application found in ${releaseDirectory}`);
   for (const application of applications) await verifyApplication(application, platform);
   console.log(`packaged application verification passed for ${applications.length} artifact(s)`);
+}
+
+function assertSupportedDesktopPlatform(platform) {
+  if (platform !== "darwin" && platform !== "win32") {
+    throw new Error(`Unsupported Fleet Console Desktop platform: ${platform} (only darwin and win32 are supported)`);
+  }
 }
 
 async function verifyApplication(application, platform) {
@@ -153,7 +160,7 @@ function findInstalledElectronBinary(resourcesDirectory, platform) {
   const contentsDirectory = dirname(resourcesDirectory);
   if (platform === "darwin") return join(contentsDirectory, "MacOS", "Fleet Console");
   if (platform === "win32") return join(dirname(resourcesDirectory), "Fleet Console.exe");
-  return join(dirname(resourcesDirectory), "Fleet Console");
+  throw new Error(`Unsupported Fleet Console Desktop platform: ${platform}`);
 }
 
 // macOS의 fuse 와이어는 런처가 아니라 Electron Framework 바이너리에 있다. @electron/fuses는 런처 경로를
@@ -242,7 +249,7 @@ export function expectedArchitectureForApplication(resourcesDirectory, platform,
   if (fromDirectory) return fromDirectory;
   const target = environment.FLEET_DESKTOP_TARGET;
   if (target) {
-    const match = /^(darwin|linux|win32)-(arm64|x64)$/.exec(target);
+    const match = /^(darwin|win32)-(arm64|x64)$/.exec(target);
     if (!match || match[1] !== platform) throw new Error(`FLEET_DESKTOP_TARGET cannot determine architecture for ${platform} package verification`);
     return match[2];
   }
@@ -252,14 +259,7 @@ export function expectedArchitectureForApplication(resourcesDirectory, platform,
   throw new Error(`Unable to determine expected Electron architecture for ${platform} package verification`);
 }
 
-async function signAndVerifyLinuxRelease(releaseDirectory) {
-  const scriptsDirectory = dirname(fileURLToPath(import.meta.url));
-  await execFileAsync(process.execPath, [join(scriptsDirectory, "sign-linux-checksums.mjs"), releaseDirectory]);
-  await execFileAsync(process.execPath, [join(scriptsDirectory, "verify-release-artifacts.mjs"), releaseDirectory]);
-}
-
 function detectElectronArchitecture(binary) {
-  if (binary.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) return { platform: "linux", architecture: readArchitecture(binary.readUInt16LE(18)) };
   if (binary.subarray(0, 2).equals(Buffer.from("MZ"))) {
     const headerOffset = binary.readUInt32LE(0x3c);
     if (binary.subarray(headerOffset, headerOffset + 4).toString("ascii") !== "PE\0\0") throw new Error("Invalid PE Electron binary");
@@ -272,8 +272,8 @@ function detectElectronArchitecture(binary) {
 }
 
 function readArchitecture(machine) {
-  if (machine === 0x01000007 || machine === 0x8664 || machine === 62) return "x64";
-  if (machine === 0x0100000c || machine === 0xaa64 || machine === 183) return "arm64";
+  if (machine === 0x01000007 || machine === 0x8664) return "x64";
+  if (machine === 0x0100000c || machine === 0xaa64) return "arm64";
   throw new Error(`Unsupported Electron binary machine code: ${machine}`);
 }
 
@@ -303,9 +303,9 @@ function parseCliArguments(argumentsList) {
 function assertReleasePreflight() {
   const target = process.env.FLEET_DESKTOP_TARGET;
   if (!target) throw new Error("FLEET_DESKTOP_TARGET is required for release verification");
-  if (!/^(darwin|linux|win32)-(arm64|x64)$/.test(target)) throw new Error("FLEET_DESKTOP_TARGET must name a supported platform and architecture");
+  if (!/^(darwin|win32)-(arm64|x64)$/.test(target)) throw new Error("FLEET_DESKTOP_TARGET must name a supported platform and architecture");
   if (process.env.FLEET_DESKTOP_RELEASE !== "1") throw new Error("FLEET_DESKTOP_RELEASE=1 is required for release verification");
   if (`${process.platform}-${process.arch}` !== target) throw new Error(`Release verification must run on a native ${target} runner`);
-  const credentials = process.platform === "darwin" ? ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"] : process.platform === "win32" ? ["CSC_LINK", "CSC_KEY_PASSWORD"] : ["FLEET_LINUX_GPG_KEY", "FLEET_LINUX_GPG_KEYRING"];
+  const credentials = process.platform === "darwin" ? ["CSC_LINK", "CSC_KEY_PASSWORD", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID"] : ["CSC_LINK", "CSC_KEY_PASSWORD"];
   for (const name of credentials) if (!process.env[name]) throw new Error(`${name} is required for ${target} release verification`);
 }

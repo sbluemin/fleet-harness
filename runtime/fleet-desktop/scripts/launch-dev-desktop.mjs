@@ -92,8 +92,11 @@ export function createMacDevLaunchArguments(wrapperPath, appPath, args = [], env
 }
 
 async function main() {
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    throw new Error(`Fleet Console Desktop supports macOS and Windows only (current platform: ${process.platform})`);
+  }
   const electronBinary = require("electron");
-  if (process.platform !== "darwin") return process.argv.includes("--build-only") ? 0 : run(electronBinary, [desktopDirectory, ...process.argv.slice(2)]);
+  if (process.platform === "win32") return process.argv.includes("--build-only") ? 0 : run(electronBinary, [desktopDirectory, ...process.argv.slice(2)]);
   const wrapper = await createMacDevWrapper({
     electronBinary,
     iconPath: path.join(desktopDirectory, "build", "icon.icns"),

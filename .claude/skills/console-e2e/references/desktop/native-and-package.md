@@ -72,7 +72,6 @@ Verify shell-only ASAR contents (bundled `dist/screen/` documents `index.html`, 
 
 - **macOS:** hidden-inset titlebar, dock identity, app menu, close-without-quit, signed/notarized release.
 - **Windows:** titlebar overlay/theme sync, tray hide/show, hidden-window update dialog, ConPTY path, Authenticode. Verify on Windows.
-- **Linux:** tray lifecycle, desktop integration, architecture, checksum/GPG release evidence. Verify on Linux.
 
 Mark every unrun native row `[Unverified — requires <OS>]`; cross-platform unit fixtures do not replace live native evidence.
 

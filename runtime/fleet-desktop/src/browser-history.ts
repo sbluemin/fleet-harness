@@ -48,7 +48,7 @@ export function createBrowserHistoryStorage(root: string) {
 /** Chrome은 원본을 계속 쓸 수 있다. 원본을 SQLite로 열지 않고 안정된 사본만 읽는다. */
 export function readChromeHistory(options: { profileId: string; userDataDir?: string; tempRoot?: string }): BrowserHistoryVisit[] {
   const root = options.userDataDir ?? chromeUserDataDir();
-  if (!/^[A-Za-z0-9 ._-]+$/u.test(options.profileId) || options.profileId === "." || options.profileId === "..") throw new Error("chrome_profile_not_found");
+  if (!root || !/^[A-Za-z0-9 ._-]+$/u.test(options.profileId) || options.profileId === "." || options.profileId === "..") throw new Error("chrome_profile_not_found");
   const source = path.join(root, options.profileId);
   if (path.dirname(fs.realpathSync(source)) !== fs.realpathSync(root)) throw new Error("chrome_profile_not_found");
   const history = path.join(source, "History");
