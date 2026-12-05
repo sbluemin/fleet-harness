@@ -32,9 +32,10 @@ function pointAt(actor) {
     const c = document.querySelector('.companion-overlay-canvas'), r = c.getBoundingClientRect();
     const actors = ${perf}.actors;
     const b = actors.find(a => a.commodoreId === 'companion-b');
-    const local = ${actor ? "[b.hitX, b.hitY]" : "[[24,24],[r.width-24,24],[24,r.height-24],[r.width-24,r.height-24]].find(([x,y]) => actors.every(a => Math.hypot(a.hitX-x,a.hitY-y) > a.hitRadius+20))"};
+    const w = c.clientWidth, h = c.clientHeight;
+    const local = ${actor ? "[b.hitX, b.hitY]" : "[[24,24],[w-24,24],[24,h-24],[w-24,h-24]].find(([x,y]) => actors.every(a => Math.hypot(a.hitX-x,a.hitY-y) > a.hitRadius+20))"};
     if (!local) return null;
-    const x = r.left+local[0], y = r.top+local[1];
+    const x = r.left+local[0]*r.width/w, y = r.top+local[1]*r.height/h;
     return document.elementFromPoint(x,y) === c ? [x,y] : null;
   })()`);
   assert.ok(point, "expected an unobstructed point on the overlay canvas");
@@ -89,6 +90,12 @@ try {
   browser("--headed", "false", "--args", "--use-angle=swiftshader,--enable-unsafe-swiftshader", "open", "--init-script", helper("page-diagnostics.js"), url.href);
   browser("set", "viewport", "1440", "900");
   round();
+  browser("select", selector("monitor-select"), "2560x1440");
+  assert.ok(evaluate(`(() => {
+    const c = document.querySelector('.companion-overlay-canvas'), r = c.getBoundingClientRect();
+    return c.clientWidth === 2560 && r.width < c.clientWidth &&
+      [r.left+8, r.right-8].every(x => [r.top+8, r.bottom-8].every(y => document.elementFromPoint(x,y) === c));
+  })()`), "all four corners of the scaled monitor must be visible");
   round();
   const {errors, rejections, consoleErrors} = evaluate("window.__fleetE2E");
   assert.deepEqual([...errors, ...rejections, ...consoleErrors], []);

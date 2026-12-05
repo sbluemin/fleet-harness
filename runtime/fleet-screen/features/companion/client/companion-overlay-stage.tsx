@@ -155,9 +155,17 @@ export function CompanionOverlayStage({
       }
     };
 
-    const onWindowPointerMove = (event: PointerEvent): void => {
+    const localPoint = (event: MouseEvent): [number, number] => {
       const rect = canvas.getBoundingClientRect();
-      runtime.handlePointerMove(event.clientX - rect.left, event.clientY - rect.top, event.pointerId);
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      // 고정 작업 영역을 축소해서 표시해도 히트 테스트는 원래 DIP 좌표로 한다.
+      if (!lockWorkAreaRef.current || !rect.width || !rect.height) return [x, y];
+      return [x * workAreaRef.current.width / rect.width, y * workAreaRef.current.height / rect.height];
+    };
+
+    const onWindowPointerMove = (event: PointerEvent): void => {
+      runtime.handlePointerMove(...localPoint(event), event.pointerId);
     };
 
     const onDocumentLeave = (): void => {
@@ -172,8 +180,7 @@ export function CompanionOverlayStage({
 
     const onCanvasPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
-      const rect = canvas.getBoundingClientRect();
-      const hitId = runtime.handlePointerDown(event.clientX - rect.left, event.clientY - rect.top, event.pointerId);
+      const hitId = runtime.handlePointerDown(...localPoint(event), event.pointerId);
       if (hitId !== null && typeof canvas.setPointerCapture === "function") {
         try {
           canvas.setPointerCapture(event.pointerId);
@@ -186,9 +193,8 @@ export function CompanionOverlayStage({
 
     const onWindowPointerUp = (event: PointerEvent): void => {
       if (event.button !== 0 && capturedPointerId !== event.pointerId) return;
-      const rect = canvas.getBoundingClientRect();
       releasePointerCaptureSafe(event.pointerId);
-      runtime.handlePointerUp(event.clientX - rect.left, event.clientY - rect.top, event.pointerId);
+      runtime.handlePointerUp(...localPoint(event), event.pointerId);
     };
 
     const onWindowPointerCancel = (event: PointerEvent): void => {
@@ -198,8 +204,7 @@ export function CompanionOverlayStage({
 
     const onCanvasContextMenu = (event: MouseEvent): void => {
       event.preventDefault();
-      const rect = canvas.getBoundingClientRect();
-      runtime.handleContextMenu(event.clientX - rect.left, event.clientY - rect.top);
+      runtime.handleContextMenu(...localPoint(event));
     };
 
     const onWindowResize = (): void => {
