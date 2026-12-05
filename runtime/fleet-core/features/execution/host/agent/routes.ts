@@ -76,7 +76,7 @@ interface AgentRouteDeps {
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
   /** 지휘관 채팅의 CLI 문 — 사령관 채팅과 같은 리졸버·자식 환경으로 읽기 전용 판정한다. */
-  readonly readCliStatus?: () => Promise<{ readonly status: "missing" | "signedout" | "ready" }>;
+  readonly readCliStatus?: (model: string) => Promise<import("@fleet-console/protocol/features/commodore/shared/contracts/cli-status").CommodoreCliStatusView>;
   /**
    * Claude 별칭을 설치된 Claude Code가 푸는 정식 id로 고정한다(`opus[1m]` → `claude-opus-5-5[1m]`). 사령관 세션과 같은
    * 통로(ModelRosterHost.pinClaudeVersion)이며, 지휘관 채팅만 이 값으로 연다. 저장 좌표는 별칭 그대로 둔다.
@@ -129,7 +129,7 @@ export async function registerAgentRoutes(
   ctx.host.lifecycle.registerCleanup(api.cleanup);
   registerRouter(ctx, "agent", api.handle, [
     { method: "GET", path: "/state", summary: "Read Agent session state.", category: "Console Execution", gate: "loopback", transport: "http" },
-    { method: "GET", path: "/cli-status", summary: "Read whether Agent chat can answer: the Claude Code CLI is missing, signed out, or ready. Read-only.", category: "Console Execution", gate: "loopback", transport: "http" },
+    { method: "GET", path: "/cli-status", summary: "Read whether Agent chat can answer: the target session’s CLI is missing, signed out, or ready. Read-only.", category: "Console Execution", gate: "loopback", transport: "http" },
     { method: "GET", path: "/events", summary: "Stream Agent session events.", category: "Console Execution", gate: "loopback", transport: "sse" },
     { method: "GET", path: "/sessions", summary: "List Agent sessions.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "DELETE", path: "/sessions/:sessionId", summary: "Delete an Agent session.", category: "Console Execution", gate: "origin-write", transport: "http" },
@@ -771,13 +771,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
       if (chatRegistry.get(objectiveId)?.hasChild && !owned) return { ok: false, error: "forbidden" };
       return applyObjectiveChatCoordinates(objectiveId, input.model, input.effort, owned);
     },
-    readCoordinates: (objectiveId) => {
-      const chat = chatRegistry.get(objectiveId);
-      if (chat) return chat.readCoordinates();
-      const node = ctx.host.objectiveRecords.get(objectiveId);
-      const session = readAgentSession(node);
-      return { model: resolveNativeClaudeModelAlias(session?.model ?? "") ?? session?.model ?? "opus[1m]", effort: session?.effort ?? null, pending: null };
-    },
+    readCoordinates,
     advertisedTools: (objectiveId) => chatRegistry.get(objectiveId)?.readAdvertisedTools() ?? null,
     transcript: (objectiveId, input, signal) => actions.transcript!(objectiveId, input.cursor, input.limit, signal, input.tail ? { tail: true } : undefined),
     markNextOpenFresh: (objectiveId) => {
@@ -792,6 +786,14 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
 
   rehydrateDormantAgentObjectiveRecords();
 
+  function readCoordinates(objectiveId: string) {
+    const chat = chatRegistry.get(objectiveId);
+    if (chat) return chat.readCoordinates();
+    const node = ctx.host.objectiveRecords.get(objectiveId);
+    const session = readAgentSession(node);
+    return { model: resolveNativeClaudeModelAlias(session?.model ?? "") ?? session?.model ?? "opus[1m]", effort: session?.effort ?? null, pending: null };
+  }
+
   async function handle({ req, res, pathname }: AgentRouteArgs): Promise<boolean> {
     const path = pathname.slice(`${ctx.basePath}/agent`.length) || "/";
     if (path === "/state") {
@@ -801,8 +803,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
     }
     if (path === "/cli-status") {
       if (req.method !== "GET") return methodNotAllowed(res);
-      const status = deps.readCliStatus
-        ? await deps.readCliStatus().catch(() => ({ status: "ready" as const }))
+      const id = new URL(req.url ?? "/", "http://localhost").searchParams.get("objectiveId");
+      // 구버전 화면은 id 없이 Claude 상태를 묻는다. 아직 세션이 없는 목표는 막지 않는다.
+      const model = id ? (ctx.host.objectiveRecords.get(id) ? readCoordinates(id).model : null) : "opus[1m]";
+      const status = model && deps.readCliStatus
+        ? await deps.readCliStatus(model).catch(() => ({ status: "ready" as const }))
         : { status: "ready" as const };
       ctx.host.http.writeJson(res, 200, status);
       return true;

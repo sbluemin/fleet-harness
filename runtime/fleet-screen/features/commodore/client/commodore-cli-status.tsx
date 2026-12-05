@@ -3,7 +3,7 @@ import type { Translate } from "@fleet-console/i18n";
 
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { CommodoreCliStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import type { ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { readCommodoreCliStatus, retryCommodore } from "./commodore-state.js";
 import { commodoreCliFailure } from "./commodore-chat.js";
 import { beginClaudeLogin, getLoginStates, subscribeLogins } from "../../quota/client/provider-login.js";
@@ -32,9 +32,9 @@ export function useCliStatusProbe(
   scopeKey: string,
   enabled: boolean,
   failure: "missing" | "signedout" | null,
-  readStatus: () => Promise<CommodoreCliStatus>,
+  readStatus: () => Promise<ChatCliGateStatus>,
 ) {
-  const [status, setStatus] = useState<CommodoreCliStatus | null>(null);
+  const [status, setStatus] = useState<ChatCliGateStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const generation = useRef(0);
   const readRef = useRef(readStatus);
@@ -68,13 +68,13 @@ export function useCliStatusProbe(
   return { status, checking, recheck: check };
 }
 
-export function useCommodoreCliStatus(commodoreId: string, enabled: boolean, failure: "missing" | "signedout" | null = null) {
-  return useCliStatusProbe(commodoreId, enabled, failure, () => readCommodoreCliStatus(commodoreId));
+export function useCommodoreCliStatus(commodoreId: string, enabled: boolean, failure: "missing" | "signedout" | null = null, model = "") {
+  return useCliStatusProbe(`${commodoreId}:${model}`, enabled && !!commodoreId, failure, () => readCommodoreCliStatus(commodoreId));
 }
 
 /** 막힌 상태의 입력창 — 초안은 쓰되 보내지 못한다. */
-export function cliGateBlocks(status: CommodoreCliStatus | null): status is "missing" | "signedout" {
-  return status === "missing" || status === "signedout";
+export function cliGateBlocks(status: ChatCliGateStatus | null): status is "missing" | "signedout" | "agy-missing" {
+  return status === "missing" || status === "signedout" || status === "agy-missing";
 }
 
 /**
@@ -83,14 +83,14 @@ export function cliGateBlocks(status: CommodoreCliStatus | null): status is "mis
  */
 export function CommodoreCliGate({ t, status, checking, recheck, subject = "commodore" }: {
   readonly t: T;
-  readonly status: CommodoreCliStatus;
+  readonly status: ChatCliGateStatus;
   readonly checking: boolean;
   readonly recheck: () => void;
   readonly subject?: "commodore" | "commander";
 }) {
   const cause = cliGateBlocks(status) ? status : null;
   if (!cause) return null;
-  const bodyKey = (subject === "commander"
+  const bodyKey = (cause === "agy-missing" ? "commodore.cli.gate.agy-missing.body" : subject === "commander"
     ? `commodore.cli.gate.commander.${cause}.body`
     : `commodore.cli.gate.${cause}.body`) as CommodoreMessageKey;
   return (
@@ -100,7 +100,7 @@ export function CommodoreCliGate({ t, status, checking, recheck, subject = "comm
         <b>{t(`commodore.cli.gate.${cause}.title` as CommodoreMessageKey)}</b>
         <span>{t(bodyKey)}</span>
         <div className="objectives-commodore-cli-gate-actions">
-          {cause === "missing" ? (
+          {cause === "agy-missing" ? null : cause === "missing" ? (
             <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>
           ) : (
             <button type="button" className="objectives-btn is-small" onClick={openCommodoreLoginCard}>{t("commodore.cli.action.login")}</button>

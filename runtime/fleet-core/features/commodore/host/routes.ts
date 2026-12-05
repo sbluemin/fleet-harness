@@ -98,7 +98,7 @@ export interface CommodoreRouteHooks {
    * 사령관 채팅이 답할 수 있는가 — 사령관이 쓰는 것과 같은 CLI 리졸버·실행 환경으로 읽기 전용 판정한다.
    * 없으면(옛 호스트·테스트) `ready`다 — 근거 없이 보내기를 막지 않는다.
    */
-  readonly cliStatus?: () => Promise<CommodoreCliStatusView>;
+  readonly cliStatus?: (commodoreId: string) => Promise<CommodoreCliStatusView>;
 }
 
 const ids = z.string().min(1).max(128);
@@ -393,10 +393,10 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     { name: "commodore/plugins/icon", method: "GET", summary: "Read a plugin's icon image from inside the plugin folder or its cached external GitHub owner avatar.", handler: pluginIcon },
     { name: "commodore/marketplaces/icon", method: "GET", summary: "Read a marketplace's icon image from its local manifest folder or its cached GitHub owner avatar.", handler: marketplaceIcon },
     { name: "commodore/state", method: "POST", summary: "Read a Commodore's state: routines, description and model coordinates.", handler: json(commodoreRef, ({ commodoreId }) => view(commodoreId, read(commodoreId))) },
-    { name: "commodore/cli-status", method: "POST", summary: "Read whether this Commodore's chat can answer: the Claude Code CLI is missing, signed out, or ready. Read-only; credentials are checked, never written.", handler: json(commodoreRef.strict(), async ({ commodoreId }) => {
+    { name: "commodore/cli-status", method: "POST", summary: "Read whether this Commodore's chat can answer: the selected model’s CLI is missing, signed out, or ready. Read-only; credentials are checked, never written.", handler: json(commodoreRef.strict(), async ({ commodoreId }) => {
       read(commodoreId);
       if (!hooks.cliStatus) return { status: "ready" } satisfies CommodoreCliStatusView;
-      return hooks.cliStatus();
+      return hooks.cliStatus(commodoreId);
     }, false) },
     { name: "commodore/auto-memory", method: "POST", summary: "Set Claude Code auto memory for future Commanders under this Commodore; new members inherit their Commander's creation-time policy. Existing sessions and Fleet memory are unchanged.", handler: json(commodoreRef.extend({ autoMemoryEnabled: z.boolean() }).strict(), ({ commodoreId, autoMemoryEnabled }) => {
       read(commodoreId);

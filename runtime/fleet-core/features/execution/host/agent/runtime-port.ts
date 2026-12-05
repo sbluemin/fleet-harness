@@ -90,7 +90,7 @@ export function runtimeOfModel(model: string): "claude" | "antigravity" {
   return catalogModelRuntime(model);
 }
 
-function locateAgy(host: AntigravityHost): AgyExecutable | undefined {
+export function locateAgy(host: AntigravityHost): AgyExecutable | undefined {
   const override = host.executableOverride?.();
   return locateAgyExecutable({ env: process.env, ...(override ? { override } : {}) });
 }

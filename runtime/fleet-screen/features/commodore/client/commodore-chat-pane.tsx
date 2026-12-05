@@ -303,6 +303,7 @@ export function CommodoreChatPane({
             onFail={fail}
             onClear={clearFailure}
             cliGate
+            cliModel={view?.state.model}
             cliFailure={commodoreCliFailure(entries)}
           />
         )}

@@ -1,3 +1,5 @@
+import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import { ComposerTrailingControls } from "../composer-top-entries.js";
 import type { ObjectiveClusterConversation } from "../../../../shared/conversation/types.js";
@@ -207,15 +209,15 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const cliT = getCommodoreT(language);
   // 첨부·「+」 메뉴 문구는 사령관 입력창과 한 벌이다(SDK).
   const ct = composerT(language);
-  const cliScopeKey = activeServer ? `${activeServer.id}:${rootObjectiveId}` : rootObjectiveId;
-  const readCliStatus = React.useCallback(
-    () => fetchAgentCliStatus(undefined, activeServer ?? getActiveServer()),
-    [activeServer],
-  );
-  const cli = useCliStatusProbe(cliScopeKey, Boolean(actions), cliFailure, readCliStatus);
-  const cliBlocked = Boolean(actions) && cliGateBlocks(cli.status);
   const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
   const { text, target, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const cliTarget = !target ? rootObjectiveId : target.kind === "member" ? target.speaker.objectiveId : undefined;
+  const records = useConsoleState();
+  const cliRecord = cliTarget && (records.objectiveRecords.find((row) => row.id === cliTarget) ?? records.nestedObjectiveRecords.find((row) => row.id === cliTarget));
+  const cliModel = cliRecord ? readObjectiveLaunch(cliRecord).model : undefined;
+  const cli = useCliStatusProbe(`${activeServer?.id ?? ""}:${cliTarget ?? ""}:${cliModel ?? ""}`, Boolean(actions && cliTarget), cliFailure,
+    () => fetchAgentCliStatus(cliTarget!, activeServer ?? getActiveServer()));
+  const cliBlocked = Boolean(actions && cliTarget) && cliGateBlocks(cli.status);
   const attachmentSnap = useComposerAttachmentSnapshot(draft.attachments);
   const attachments = attachmentSnap.items;
   // 인용 칩은 지휘관 Objective 의 초안이 가진다 — 채팅 원장과 이 그룹 입력창이 같은 묶음을 읽어, 어느 화면으로 열어도 칩이 서 있다.
