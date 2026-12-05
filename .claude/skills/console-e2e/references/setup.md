@@ -156,6 +156,14 @@ Use this route only when the turn needs the user's own Claude login or the claim
 
 Before reproducing a user-reported defect, record the user's installed Fleet version or reported surface, the target SHA, and the served asset name. A local `canary` can lag or lead the user's build with a different UI; when they differ, reproduce on a detached [baseline](../../git-worktree/references/baseline.md) at the user's revision rather than assuming the newest checkout shows the same behavior. While measuring, do not let another build write the same `dist/` the owned server serves: use a separate checkout or output, and report a rebuild that landed mid-measurement as a contaminated run.
 
+#### Compare reported display settings
+
+When a display or input symptom shows up only in the user's environment, compare settings before treating a build, signing, or VM difference as the cause:
+
+1. Ask what saved zoom (Fleet or browser, as applicable) and OS display scaling were in effect on the affected display when the symptom occurred. Ask about theme or other settings only if they could affect the symptom. Use what the user reports; do not open their profile or inspect or change their settings yourself.
+2. Record the reported values alongside the corresponding observed values in the owned, isolated run. Mark unavailable values `unknown`, not default, and report mismatches before interpreting a failure to reproduce. For Desktop, [Console zoom](desktop/setup.md#console-zoom) distinguishes saved zoom from the effective zoom readback; keep both separate from OS display scaling.
+3. Keep the original report, measurements, and actual OS input results separate. In [#2955](https://github.com/sbluemin/fleet-harness/pull/2955), the user reported that restoring default Fleet zoom helped; measurements showed a CSS-pixel vs DIP mismatch at non-default zoom. Neither those measurements nor replay verified an actual macOS click on the fixed target at non-default zoom.
+
 ### First-load commissioning state
 
 A fresh slot shows the commissioning card, followed automatically by the "Fleet at a glance" popup once the card is dismissed, and they can race the scenario's first input. (Feature tours and entry hints are removed.) Prepare that state **before the first navigation** instead of dismissing the layers mid-scenario. Once the lock exists, run [`scripts/seed-onboarding.mts`](../scripts/seed-onboarding.mts) with the `fleet-core` workspace's `tsx`:
