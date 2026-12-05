@@ -35,6 +35,7 @@ it("allows CLI-enabled resident home MCP servers under dontAsk without overridin
         ["toolu_allowed", "mcp__fixture__allowed", {}],
         ["toolu_denied", "mcp__fixture__denied", {}],
         ["toolu_asked", "mcp__fixture__asked", {}],
+        ["toolu_other_docs", "mcp__other_ai_Other_Docs__guide", {}],
         ["toolu_dunder_home", "mcp__foo__bar__ping", {}],
         ["toolu_sdk_unlisted", "mcp__foo__bar", {}],
         ["toolu_read", "Read", { file_path: probeFile }],
@@ -66,6 +67,7 @@ it("allows CLI-enabled resident home MCP servers under dontAsk without overridin
       hasCompletedOnboarding: true,
       mcpServers: {
         fixture: { command: process.execPath, args: [fixture, calls] },
+        "other.ai Other Docs": { command: process.execPath, args: [fixture, calls] },
         "foo__bar": { command: process.execPath, args: [fixture, calls, path.join(root, "overlap-ready")] },
       },
     }));
@@ -73,7 +75,7 @@ it("allows CLI-enabled resident home MCP servers under dontAsk without overridin
       const {id,method,params}=JSON.parse(line); if(id===undefined)return;
       if(method==='tools/list' && process.argv[3])require('node:fs').writeFileSync(process.argv[3],'ready');
       const result=method==='initialize'?{protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}
-        :method==='tools/list'?{tools:['allowed','denied','asked','ping'].map(name=>({name,description:'Local probe',inputSchema:{type:'object',properties:{}}}))}
+        :method==='tools/list'?{tools:['allowed','denied','asked','ping','guide'].map(name=>({name,description:'Local probe',inputSchema:{type:'object',properties:{}}}))}
         :method==='tools/call'?(require('node:fs').appendFileSync(process.argv[2],params.name+'\\n'),{content:[{type:'text',text:'OK'}]}):{};
       console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
     });`);
@@ -106,12 +108,12 @@ it("allows CLI-enabled resident home MCP servers under dontAsk without overridin
       if (event.kind === "turn-ended") { expect(event.result.status).toBe("success"); break; }
     }
     expect(turns).toBeGreaterThan(1);
-    // The CLI discovered the overlapping home server, but it received no automatic grant.
+    expect((await fs.readFile(calls, "utf8")).trim().split("\n").sort()).toEqual(["allowed", "guide"]);
     expect(await fs.readFile(path.join(root, "overlap-ready"), "utf8")).toBe("ready");
-    expect((await fs.readFile(calls, "utf8")).trim().split("\n")).toEqual(["allowed"]);
     expect(sdkBarCalled).toBe(false);
     const outcomeOf = (id: string) => toolOutcomes.find((entry) => entry.id === id)?.isError;
     expect(outcomeOf("toolu_allowed")).toBe(false);
+    expect(outcomeOf("toolu_other_docs")).toBe(false);
     expect(outcomeOf("toolu_dunder_home")).toBe(true);
     expect(outcomeOf("toolu_sdk_unlisted")).toBe(true);
     expect(outcomeOf("toolu_read")).toBe(false);
