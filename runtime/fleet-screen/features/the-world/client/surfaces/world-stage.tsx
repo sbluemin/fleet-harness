@@ -126,7 +126,8 @@ import {
   toggleBgm,
   toggleCinemaMode,
   toggleCinemaPaused,
-  toggleMinimapCollapsed,
+  cycleMinimapMode,
+  setMinimapMode,
   toggleOverviewMode,
   toggleReleasedFish,
   unlockStamp,
@@ -750,7 +751,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleToggleMinimap = useCallback(() => {
-    toggleMinimapCollapsed();
+    cycleMinimapMode();
   }, []);
 
   const handleOpenRoundtable = useCallback(() => {
@@ -5109,7 +5110,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onStatusBanner={pushToast}
             onExecuteSlashCommand={handleExecuteSlashCommand}
           />
-          {liveEventChip && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && !approvalDrawerOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
+          {liveEventChip && store.minimapMode !== "expanded" && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && !approvalDrawerOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
             <div
               className={`the-world-live-event-chip is-${liveEventChip.kind}${store.minimapCollapsed ? " is-minimap-collapsed" : ""}`}
               role="status"
@@ -5157,13 +5158,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && !roundtableMeetingOpen
               && selectedDistrict === null
             }
-            collapsed={store.minimapCollapsed}
+            mode={store.minimapMode}
             villages={snapshot.villages}
             taskforces={taskforces}
             pinnedDestinations={store.pinnedDestinations}
             operationFlag={store.operationFlag}
             locale={locale}
-            onToggleCollapsed={handleToggleMinimap}
+            onChangeMode={setMinimapMode}
             onWarpToPlaza={() => handleWarpTo(0, -1.5, t("theWorld.projection.plazaLabel"))}
             onWarpToVillage={handleWarpFromGazette}
             onWarpToOperationFlag={handleJumpToOperationFlag}

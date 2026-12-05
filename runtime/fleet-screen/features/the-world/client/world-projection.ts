@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useAvatarBook } from "../../workspace/client/avatar-events.js";
+import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   mongleStateOf,
   objectiveRecordAvatarKey,
@@ -422,17 +423,19 @@ function computeVillageLayout(
   }
 
   // 7~12개 Theater: 2중 동심원 배치 (내부 5개 + 외부 최대 7개)
+  // 소형 마차·2층 건물 외벽이 서로 관통하지 않도록 내·외부 반경 차(≥4.65m)와 교차 각도(7·9구역 엇갈림 배치)를 확보한다.
   const innerCount = 5;
   const outerCount = count - innerCount;
-  const innerSpan = Math.PI * 1.44;
-  const outerSpan = Math.PI * 1.62;
+  const innerRadius = 5.2;
+  const outerRadius = 9.85;
+  const innerSpan = Math.PI * 1.48;
   const placements: DistrictPlacement[] = [];
 
   for (let i = 0; i < innerCount; i += 1) {
     const t = i / (innerCount - 1);
     const angle = backAngle - innerSpan * 0.5 + innerSpan * t;
-    const dx = vx + Math.cos(angle) * 4.85;
-    const dz = vz + Math.sin(angle) * 4.85;
+    const dx = vx + Math.cos(angle) * innerRadius;
+    const dz = vz + Math.sin(angle) * innerRadius;
     placements.push({
       x: dx,
       z: dz,
@@ -441,11 +444,30 @@ function computeVillageLayout(
     });
   }
 
-  for (let i = 0; i < outerCount; i += 1) {
-    const t = outerCount === 1 ? 0.5 : i / (outerCount - 1);
-    const angle = backAngle - outerSpan * 0.5 + outerSpan * t;
-    const dx = vx + Math.cos(angle) * 8.25;
-    const dz = vz + Math.sin(angle) * 8.25;
+  const outerAngles: number[] = [];
+  if (outerCount === 2) {
+    // 7구역(예: 토리): 내부 0↔1, 3↔4 사이 빈 호의 정중앙에 교차 배치해 최소 중심 간격 6.1m+ 확보
+    outerAngles.push(backAngle - Math.PI * 0.555, backAngle + Math.PI * 0.555);
+  } else if (outerCount === 4) {
+    // 9구역: 내부 4개 사이 빈 호의 정중앙에 교차 배치
+    outerAngles.push(
+      backAngle - Math.PI * 0.555,
+      backAngle - Math.PI * 0.185,
+      backAngle + Math.PI * 0.185,
+      backAngle + Math.PI * 0.555,
+    );
+  } else {
+    const outerSpan = outerCount <= 3 ? Math.PI * 1.32 : Math.PI * 1.68;
+    for (let i = 0; i < outerCount; i += 1) {
+      const t = outerCount === 1 ? 0.5 : i / (outerCount - 1);
+      outerAngles.push(backAngle - outerSpan * 0.5 + outerSpan * t);
+    }
+  }
+
+  for (let i = 0; i < outerAngles.length; i += 1) {
+    const angle = outerAngles[i]!;
+    const dx = vx + Math.cos(angle) * outerRadius;
+    const dz = vz + Math.sin(angle) * outerRadius;
     placements.push({
       x: dx,
       z: dz,
@@ -454,7 +476,7 @@ function computeVillageLayout(
     });
   }
 
-  return { villageRadius: 11.4, placements };
+  return { villageRadius: 12.7, placements };
 }
 
 function estimateVillageRadius(theaterCount: number): number {
@@ -466,7 +488,7 @@ function estimateVillageRadius(theaterCount: number): number {
   if (count === 4) return 9.1;
   if (count === 5) return 9.2;
   if (count === 6) return 9.4;
-  return 11.4;
+  return 12.7;
 }
 
 // 오두막(-2.15, -2.35, r=1.78), 브리핑 테이블(0.55, -0.45, r=0.92), 모루(-3.25, 0.95, r=0.65),
@@ -805,6 +827,57 @@ export function buildWorldSnapshot(
       ],
     });
   });
+
+  // 1-b. 2명 이상 사령관이 공유하는 Theater 구역에 공동 소속 사령관 수·톤 목록을 부여한다(원시 경로 미노출 유지).
+  const ownersByTheaterId = new Map<string, { readonly commodoreId: string; readonly tone: IdentityTone }[]>();
+  for (let vi = 0; vi < villages.length; vi += 1) {
+    const v = villages[vi]!;
+    for (let di = 0; di < v.districts.length; di += 1) {
+      const d = v.districts[di]!;
+      let list = ownersByTheaterId.get(d.theaterId);
+      if (!list) {
+        list = [];
+        ownersByTheaterId.set(d.theaterId, list);
+      }
+      if (!list.some((entry) => entry.commodoreId === v.commodoreId)) {
+        list.push({ commodoreId: v.commodoreId, tone: v.tone });
+      }
+    }
+  }
+  for (let vi = 0; vi < villages.length; vi += 1) {
+    const v = villages[vi]!;
+    let mutated = false;
+    const nextDistricts = v.districts.map((d) => {
+      const owners = ownersByTheaterId.get(d.theaterId);
+      if (!owners || owners.length < 2) return d;
+      mutated = true;
+      const orderedTones: IdentityTone[] = [d.tone];
+      const distinctOthers: IdentityTone[] = [];
+      for (let oi = 0; oi < owners.length; oi += 1) {
+        const owner = owners[oi]!;
+        if (owner.commodoreId === v.commodoreId) continue;
+        if (!orderedTones.includes(owner.tone)) {
+          orderedTones.push(owner.tone);
+        } else {
+          distinctOthers.push(owner.tone);
+        }
+      }
+      // 모든 공동 소유 사령관이 우연히 같은 톤이더라도 2색/2단 합동 깃발 표시가 유지되도록 최소 2개 채운다.
+      while (orderedTones.length < 2 && distinctOthers.length > 0) {
+        orderedTones.push(distinctOthers.shift()!);
+      }
+      return {
+        ...d,
+        sharedCoOwnerCount: owners.length,
+        sharedCoOwnerTones: orderedTones.slice(0, 3),
+      };
+    });
+    if (mutated) {
+      const updatedVillage: WorldVillageSpec = { ...v, districts: nextDistricts };
+      villages[vi] = updatedVillage;
+      villageByCommodoreId.set(v.commodoreId, updatedVillage);
+    }
+  }
 
   // 2. 활성 Objective 클러스터(지휘관 + 작업 중 구성원) — 주의/실행 우선순위로 최대 8개를 선별하되,
   // 선별된 집합은 원래 클러스터 순서를 유지해 상태 전이만으로 캠프 좌표(satIdx)가 뒤바뀌어 씬 리빌드가 발생하는 것을 방지한다.

@@ -961,7 +961,7 @@ export function createMeadowScene(
   }
 
   // 동적 애니메이션 인스턴스 풀 (깃발·모닥불 불꽃·Tier 5 크리스탈 등대·루틴 미니 풍차·실시간 상태 비콘)
-  const MAX_ANIM_BANNERS = 96;
+  const MAX_ANIM_BANNERS = 256;
   const MAX_ANIM_FLAMES = 48;
   const MAX_ANIM_CRYSTALS = 48;
   const MAX_ROUTINE_WINDMILLS = 24;
@@ -4812,12 +4812,82 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     } else if (d.tier === 3 && !hasCustomDistrict) {
       const lp = toWorld(1.38, 0, 1.18);
       addHangingStreetlamp(b, lp.x, lp.z, d.rotationY - 0.6, false);
+    } else if (d.tier === 4) {
+      // Tier 4 상급 건물 첨탑 배너 (기존 InstancedBucket + bannerInstanced 풀 재사용, 추가 draw call 0)
+      const spireP = toWorld(0, 4.10, 0.08);
+      b.withFrame(spireP.x, spireP.y, spireP.z, d.rotationY, fitScale, () => {
+        b.addCylinder(matBrass, [0, 0.44, 0], [0.042, 0.88, 0.042], undefined, { tapered: true });
+        b.addSphere(matBrass, [0, 0.90, 0], [0.09, 0.09, 0.09]);
+      });
+      const banP = toWorld(0, 4.86, 0.08);
+      registerBanner(banP.x, banP.y, banP.z, d.rotationY + 0.25, toneHex, 0.64 * fitScale, 0.28 * fitScale);
     } else if (d.tier === 5) {
       // district-tier5.glb 중앙 등대 기단 상단(5.60m, z=-0.18) 위로 부유 크리스탈 배치
       const cp = hasCustomDistrict ? toWorld(0, 6.08, -0.18) : toWorld(0, 5.45, -0.25);
       registerCrystal(cp.x, cp.y, cp.z, 0.72 * fitScale, crystalHex);
       // 성채 중앙 등대는 야간 PointLight 앵커로도 활용
       streetlampAnchors.push(new Vector3(cp.x, gy + 2.8, cp.z));
+      // Tier 5 성채 좌우 전면 첨탑/난간 황금 피니얼 + 깃발 배너 (바리에이션별 지붕 높이에 밀착 배치, 추가 draw call 0)
+      const isClassicCitadel = !hasCustomDistrict || districtSlot === "district-tier5";
+      const spX = isClassicCitadel ? 1.12 : 1.18;
+      const spBaseY = isClassicCitadel ? 4.18 : 3.32;
+      const spZ = isClassicCitadel ? 0.90 : 0.96;
+      const spH = isClassicCitadel ? 0.96 : 1.18;
+      for (const side of [-1, 1] as const) {
+        const spBase = toWorld(side * spX, spBaseY, spZ);
+        b.withFrame(spBase.x, spBase.y, spBase.z, d.rotationY, fitScale, () => {
+          b.addCylinder(matBrass, [0, spH * 0.5, 0], [0.045, spH, 0.045], undefined, { tapered: true });
+          b.addSphere(matBrass, [0, spH + 0.02, 0], [0.10, 0.10, 0.10]);
+        });
+        const spBan = toWorld(side * spX, spBaseY + spH - 0.14, spZ);
+        registerBanner(
+          spBan.x,
+          spBan.y,
+          spBan.z,
+          d.rotationY + side * 0.22,
+          side < 0 ? toneHex : 0xeab308,
+          0.66 * fitScale,
+          0.28 * fitScale,
+        );
+      }
+    }
+
+    // 공유 구역(2명 이상 사령관 공동 소유): 정면 우측 마당에 공동 소속 색 합동 깃발 배치 (추가 draw call 0)
+    if (d.sharedCoOwnerTones && d.sharedCoOwnerTones.length >= 2) {
+      const jointLocalX = d.tier === 1 ? 1.56 : 1.74;
+      const jointLocalZ = d.tier === 1 ? 1.58 : 1.68;
+      const jfP = toWorld(jointLocalX, 0, jointLocalZ);
+      const jfGy = getTerrainBaseHeight(jfP.x, jfP.z);
+      if (jfGy >= 0.05) {
+        const flagCount = Math.min(3, d.sharedCoOwnerTones.length);
+        const poleH = 2.68;
+        b.withFrame(jfP.x, jfGy, jfP.z, d.rotationY, fitScale, () => {
+          b.addCylinder(matStoneDark, [0, 0.10, 0], [0.36, 0.20, 0.36], undefined, { tapered: true, receiveShadow: true });
+          b.addCylinder(matBrass, [0, 0.23, 0], [0.22, 0.07, 0.22]);
+          b.addCylinder(matIron, [0, poleH * 0.5 + 0.12, 0], [0.052, poleH, 0.052], undefined, { tapered: true, castShadow: true });
+          b.addTorus(matBrass, [0, poleH + 0.04, 0], [0.10, 0.04, 0.10], [Math.PI * 0.5, 0, 0]);
+          b.addSphere(matBrass, [0, poleH + 0.16, 0], [0.11, 0.11, 0.11]);
+          for (let fi = 0; fi < flagCount; fi += 1) {
+            const bandY = poleH - 0.18 - fi * 0.31;
+            b.addCylinder(matBrass, [0, bandY + 0.11, 0], [0.075, 0.035, 0.075]);
+          }
+        });
+        addContactShadow(b, jfP.x, jfP.z, 0.38 * fitScale, 0.38 * fitScale);
+        for (let fi = 0; fi < flagCount; fi += 1) {
+          const coTone = d.sharedCoOwnerTones[fi]!;
+          const coHex = TONE_ROOF_HEX[coTone];
+          const bandY = jfGy + (poleH - 0.18 - fi * 0.31) * fitScale;
+          registerBanner(
+            jfP.x,
+            bandY,
+            jfP.z,
+            d.rotationY + 0.34 + fi * 0.06,
+            coHex,
+            0.70 * fitScale,
+            0.24 * fitScale,
+          );
+        }
+      }
     }
 
     // (#3) 고성장(Tier 4~5) 또는 연결 목표 보유 구역: 정면 처마 상단에 황금 기념 문장 링 + 별빛 보석 장식 (추가 draw call 0)

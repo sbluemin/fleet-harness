@@ -808,6 +808,8 @@ export interface WorldSidebarFocusRequest {
   readonly taskforceId?: string | null | undefined;
 }
 
+export type WorldMinimapMode = "compact" | "expanded" | "collapsed";
+
 export interface WorldStoreSnapshot {
   readonly lifecycle: WorldLifecycleState;
   readonly selectedActorId: string | null;
@@ -862,6 +864,7 @@ export interface WorldStoreSnapshot {
   readonly chatActive: boolean;
   readonly ambientChatCollapsed: boolean;
   readonly minimapCollapsed: boolean;
+  readonly minimapMode: WorldMinimapMode;
   readonly photoMode: boolean;
   readonly photoFov: number;
   readonly sittingAtCampfire: boolean;
@@ -995,6 +998,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     chatActive: false,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
+    minimapMode: prefs.minimapCollapsed ? "collapsed" : "compact",
     photoMode: false,
     photoFov: DEFAULT_PHOTO_FOV,
     sittingAtCampfire: false,
@@ -1089,6 +1093,11 @@ function syncDevicePrefsIntoBucket(bucket: WorldBucket): void {
     auroraEnabled: prefs.auroraEnabled,
     ambientChatCollapsed: prefs.ambientChatCollapsed,
     minimapCollapsed: prefs.minimapCollapsed,
+    minimapMode: prefs.minimapCollapsed
+      ? "collapsed"
+      : s.minimapMode === "expanded"
+        ? "expanded"
+        : "compact",
     graphicsQuality: prefs.graphicsQuality,
   };
 }
@@ -1478,6 +1487,10 @@ export function dismissTopOverlayLayer(): boolean {
   }
   if (storeRef.state.quickJumpOpen) {
     setQuickJumpOpen(false);
+    return true;
+  }
+  if (storeRef.state.minimapMode === "expanded") {
+    setMinimapMode("compact");
     return true;
   }
   if (storeRef.state.photoMode) {
@@ -3010,11 +3023,29 @@ export function toggleAmbientChatCollapsed(): void {
   setAmbientChatCollapsed(!storeRef.state.ambientChatCollapsed);
 }
 
-export function setMinimapCollapsed(collapsed: boolean): void {
-  if (storeRef.state.minimapCollapsed === collapsed) return;
-  persistMinimapCollapsed(collapsed);
-  storeRef.state = { ...storeRef.state, minimapCollapsed: collapsed };
+export function setMinimapMode(mode: WorldMinimapMode): void {
+  const collapsed = mode === "collapsed";
+  if (storeRef.state.minimapMode === mode && storeRef.state.minimapCollapsed === collapsed) return;
+  if (storeRef.state.minimapCollapsed !== collapsed) {
+    persistMinimapCollapsed(collapsed);
+  }
+  storeRef.state = { ...storeRef.state, minimapMode: mode, minimapCollapsed: collapsed };
   emit();
+}
+
+export function cycleMinimapMode(): void {
+  const current = storeRef.state.minimapMode;
+  const next: WorldMinimapMode =
+    current === "compact"
+      ? "expanded"
+      : current === "expanded"
+        ? "collapsed"
+        : "compact";
+  setMinimapMode(next);
+}
+
+export function setMinimapCollapsed(collapsed: boolean): void {
+  setMinimapMode(collapsed ? "collapsed" : "compact");
 }
 
 export function toggleMinimapCollapsed(): void {

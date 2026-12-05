@@ -1,41 +1,185 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import {
   WORLD_ROUNDTABLE_POS,
+  type WorldDevelopmentTier,
   type WorldTaskforceSummary,
   type WorldVillageSpec,
 } from "../../shared/world-types.js";
 import { brookProfile } from "../engine/brook-geometry.js";
 import { getWorldT } from "../i18n/index.js";
-import type { WorldOperationFlag } from "../world-store.js";
+import type { WorldMinimapMode, WorldOperationFlag } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 
 /**
- * 동화풍 원형 플릿 레이더 미니맵 (`React.memo` + `forwardRef`).
+ * 동화풍 플릿 레이더 미니맵 + 확장 전술 지도 (`React.memo` + `forwardRef`).
  *
+ * - 배치된 최외곽 마을 링 반경에 맞춰 축척을 동적으로 보정해 3마을 소규모부터 18마을 3중 링까지
+ *   테두리 클램프·겹침·오클릭 없이 균형 있게 표시한다.
  * - 플레이어 위치 화살표와 시야(FOV) 부채꼴은 `updatePlayer(x, z, yaw)`로 SVG `<g>` `transform`을
  *   직접 갱신해 이동·회전 중에도 React 리렌더 0Hz를 유지한다.
- * - 사령관 마을 점을 클릭하면 해당 마을로 즉시 워프(비행 중이면 유성 급강하)한다.
- * - `M` 단축키 또는 접기 버튼으로 언제든 숨기거나 펼칠 수 있다.
+ * - `M` 단축키로 소형 레이더 → 확장 전술 지도 → 접힘의 3단계를 순환한다.
  */
 
-const MAP_WORLD_RADIUS = 72;
-const MAP_SVG_SIZE = 128;
-const MAP_CENTER = MAP_SVG_SIZE * 0.5;
-const MAP_DRAW_RADIUS = 54;
+const COMPACT_SVG_SIZE = 136;
+const COMPACT_CENTER = COMPACT_SVG_SIZE * 0.5;
+const COMPACT_DRAW_RADIUS = 58;
 
-function worldToMap(wx: number, wz: number): { readonly mx: number; readonly my: number } {
-  const nx = Math.max(-1, Math.min(1, wx / MAP_WORLD_RADIUS));
-  const nz = Math.max(-1, Math.min(1, wz / MAP_WORLD_RADIUS));
+const EXPANDED_SVG_SIZE = 380;
+const EXPANDED_CENTER = EXPANDED_SVG_SIZE * 0.5;
+const EXPANDED_DRAW_RADIUS = 158;
+
+const MIN_WORLD_RADIUS_COMPACT = 54;
+const MAX_WORLD_RADIUS_COMPACT = 104;
+const MIN_WORLD_RADIUS_EXPANDED = 58;
+const MAX_WORLD_RADIUS_EXPANDED = 112;
+
+/** `world-projection.ts`의 1링(≈44m)·2링(≈64m)·3링(≈80m) 마을 링 가이드 기준 반경(m). */
+const VILLAGE_RING_GUIDES_M = [44, 64, 80] as const;
+
+interface MapMetrics {
+  readonly svgSize: number;
+  readonly center: number;
+  readonly drawRadius: number;
+  readonly worldRadius: number;
+}
+
+export function computeMapWorldRadius(
+  villages: readonly Pick<WorldVillageSpec, "x" | "z">[],
+  expanded: boolean,
+): number {
+  let maxDist = 0;
+  for (let i = 0; i < villages.length; i += 1) {
+    const v = villages[i]!;
+    const d = Math.hypot(v.x, v.z);
+    if (d > maxDist) maxDist = d;
+  }
+  if (expanded) {
+    return Math.max(
+      MIN_WORLD_RADIUS_EXPANDED,
+      Math.min(MAX_WORLD_RADIUS_EXPANDED, Math.ceil(maxDist * 1.24)),
+    );
+  }
+  return Math.max(
+    MIN_WORLD_RADIUS_COMPACT,
+    Math.min(MAX_WORLD_RADIUS_COMPACT, Math.ceil(maxDist * 1.18)),
+  );
+}
+
+function projectToMap(
+  wx: number,
+  wz: number,
+  metrics: MapMetrics,
+): { readonly mx: number; readonly my: number } {
+  const nx = wx / metrics.worldRadius;
+  const nz = wz / metrics.worldRadius;
   const mag = Math.hypot(nx, nz);
-  const clampedX = mag > 0.96 ? (nx / mag) * 0.96 : nx;
-  const clampedZ = mag > 0.96 ? (nz / mag) * 0.96 : nz;
+  const clampRatio = 0.92;
+  const clampedX = mag > clampRatio ? (nx / mag) * clampRatio : nx;
+  const clampedZ = mag > clampRatio ? (nz / mag) * clampRatio : nz;
   return {
-    mx: MAP_CENTER + clampedX * MAP_DRAW_RADIUS,
-    my: MAP_CENTER + clampedZ * MAP_DRAW_RADIUS,
+    mx: metrics.center + clampedX * metrics.drawRadius,
+    my: metrics.center + clampedZ * metrics.drawRadius,
   };
+}
+
+function resolveVillageDotRadius(tier: WorldDevelopmentTier, expanded: boolean): number {
+  if (expanded) {
+    if (tier >= 5) return 8.2;
+    if (tier === 4) return 7.2;
+    if (tier === 3) return 6.3;
+    if (tier === 2) return 5.5;
+    return 4.8;
+  }
+  if (tier >= 5) return 5.4;
+  if (tier === 4) return 4.8;
+  if (tier === 3) return 4.2;
+  if (tier === 2) return 3.6;
+  return 3.1;
+}
+
+interface SharedVillageLink {
+  readonly key: string;
+  readonly aId: string;
+  readonly bId: string;
+  readonly pathD: string;
+  readonly sharedLabels: readonly string[];
+}
+
+interface ExpandedLabelPlacement {
+  readonly villageId: string;
+  readonly lx: number;
+  readonly ly: number;
+  readonly width: number;
+}
+
+function computeExpandedLabelPlacements(
+  nodes: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly mx: number;
+    readonly my: number;
+    readonly dotR: number;
+    readonly hasAttention: boolean;
+  }[],
+  svgSize: number,
+): ReadonlyMap<string, ExpandedLabelPlacement> {
+  const items = nodes.map((n) => {
+    const charW = 8.4;
+    const width = Math.max(36, Math.min(92, n.label.length * charW + (n.hasAttention ? 22 : 12)));
+    const placeAbove = n.my > svgSize - 34;
+    const ly = placeAbove ? n.my - n.dotR - 11 : n.my + n.dotR + 12;
+    const lx = Math.max(width * 0.5 + 8, Math.min(svgSize - width * 0.5 - 8, n.mx));
+    return {
+      villageId: n.id,
+      mx: n.mx,
+      my: n.my,
+      lx,
+      ly,
+      width,
+      height: 15,
+    };
+  });
+
+  // 18마을 확장 전술 지도에서도 인접 이름표가 겹치지 않도록 경량 2D 오프셋 보정(<=24노드, 마운트/스냅샷 변경 시 1회)
+  for (let pass = 0; pass < 4; pass += 1) {
+    for (let i = 0; i < items.length; i += 1) {
+      const a = items[i]!;
+      for (let j = i + 1; j < items.length; j += 1) {
+        const b = items[j]!;
+        const minDx = (a.width + b.width) * 0.5 + 3;
+        const minDy = (a.height + b.height) * 0.5 + 2;
+        const dx = b.lx - a.lx;
+        const dy = b.ly - a.ly;
+        if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+          const pushY = (minDy - Math.abs(dy)) * 0.55 + 0.5;
+          if (dy >= 0) {
+            a.ly -= pushY;
+            b.ly += pushY;
+          } else {
+            a.ly += pushY;
+            b.ly -= pushY;
+          }
+          a.ly = Math.max(18, Math.min(svgSize - 12, a.ly));
+          b.ly = Math.max(18, Math.min(svgSize - 12, b.ly));
+        }
+      }
+    }
+  }
+
+  const out = new Map<string, ExpandedLabelPlacement>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    out.set(item.villageId, {
+      villageId: item.villageId,
+      lx: item.lx,
+      ly: item.ly,
+      width: item.width,
+    });
+  }
+  return out;
 }
 
 export interface WorldMinimapHandle {
@@ -44,13 +188,13 @@ export interface WorldMinimapHandle {
 
 export interface WorldMinimapProps {
   readonly visible: boolean;
-  readonly collapsed: boolean;
+  readonly mode: WorldMinimapMode;
   readonly villages: readonly WorldVillageSpec[];
   readonly taskforces: readonly WorldTaskforceSummary[];
   readonly pinnedDestinations?: readonly string[] | undefined;
   readonly operationFlag?: WorldOperationFlag | null | undefined;
   readonly locale: ConsoleLocale | undefined;
-  readonly onToggleCollapsed: () => void;
+  readonly onChangeMode: (mode: WorldMinimapMode) => void;
   readonly onWarpToPlaza: () => void;
   readonly onWarpToVillage: (village: WorldVillageSpec) => void;
   readonly onWarpToOperationFlag?: ((flag: WorldOperationFlag) => void) | undefined;
@@ -61,13 +205,13 @@ export const WorldMinimap = memo(
   forwardRef<WorldMinimapHandle, WorldMinimapProps>(function WorldMinimap(
     {
       visible,
-      collapsed,
+      mode,
       villages,
       taskforces,
       pinnedDestinations = [],
       operationFlag = null,
       locale,
-      onToggleCollapsed,
+      onChangeMode,
       onWarpToPlaza,
       onWarpToVillage,
       onWarpToOperationFlag,
@@ -76,53 +220,117 @@ export const WorldMinimap = memo(
     ref,
   ) {
     const t = getWorldT(locale);
+    const expanded = mode === "expanded";
+    const collapsed = mode === "collapsed";
+
+    const metrics = useMemo<MapMetrics>(() => {
+      const worldRadius = computeMapWorldRadius(villages, expanded);
+      return expanded
+        ? {
+            svgSize: EXPANDED_SVG_SIZE,
+            center: EXPANDED_CENTER,
+            drawRadius: EXPANDED_DRAW_RADIUS,
+            worldRadius,
+          }
+        : {
+            svgSize: COMPACT_SVG_SIZE,
+            center: COMPACT_CENTER,
+            drawRadius: COMPACT_DRAW_RADIUS,
+            worldRadius,
+          };
+    }, [villages, expanded]);
+
+    const metricsRef = useRef<MapMetrics>(metrics);
+    metricsRef.current = metrics;
+
     const playerMarkerRef = useRef<SVGGElement | null>(null);
-    const lastPoseRef = useRef({ mx: Number.NaN, my: Number.NaN, deg: Number.NaN });
+    const lastWorldPoseRef = useRef({ x: 0, z: 0, yaw: 0, initialized: false });
+    const lastScreenPoseRef = useRef({ mx: Number.NaN, my: Number.NaN, deg: Number.NaN });
+
+    const [showSharedLinks, setShowSharedLinks] = useState(true);
+    const [hoveredVillageId, setHoveredVillageId] = useState<string | null>(null);
     const [hoveredPin, setHoveredPin] = useState<{
       readonly label: string;
       readonly sub: string;
       readonly tone: IdentityTone;
     } | null>(null);
 
+    const applyPlayerMarker = (x: number, z: number, yaw: number, force = false) => {
+      const g = playerMarkerRef.current;
+      if (!g) return;
+      const { mx, my } = projectToMap(x, z, metricsRef.current);
+      // Three.js yaw: 0은 +Z(남쪽), π는 -Z(북쪽), +π/2는 +X(동쪽). SVG는 위가 -Y(북쪽).
+      const deg = 180 - (yaw * 180) / Math.PI;
+      const prev = lastScreenPoseRef.current;
+      if (
+        !force
+        && !Number.isNaN(prev.mx)
+        && Math.abs(mx - prev.mx) < 0.25
+        && Math.abs(my - prev.my) < 0.25
+        && Math.abs(deg - prev.deg) < 1.2
+      ) {
+        return;
+      }
+      prev.mx = mx;
+      prev.my = my;
+      prev.deg = deg;
+      g.setAttribute("transform", `translate(${mx.toFixed(1)},${my.toFixed(1)}) rotate(${deg.toFixed(1)})`);
+    };
+
     useImperativeHandle(ref, () => ({
       updatePlayer(x: number, z: number, yaw: number) {
-        const g = playerMarkerRef.current;
-        if (!g) return;
-        const { mx, my } = worldToMap(x, z);
-        // Three.js yaw: 0은 +Z(남쪽), π는 -Z(북쪽), +π/2는 +X(동쪽). SVG는 위가 -Y(북쪽).
-        const deg = 180 - (yaw * 180) / Math.PI;
-        const prev = lastPoseRef.current;
-        if (
-          !Number.isNaN(prev.mx)
-          && Math.abs(mx - prev.mx) < 0.25
-          && Math.abs(my - prev.my) < 0.25
-          && Math.abs(deg - prev.deg) < 1.2
-        ) {
-          return;
-        }
-        prev.mx = mx;
-        prev.my = my;
-        prev.deg = deg;
-        g.setAttribute("transform", `translate(${mx.toFixed(1)},${my.toFixed(1)}) rotate(${deg.toFixed(1)})`);
+        lastWorldPoseRef.current = { x, z, yaw, initialized: true };
+        applyPlayerMarker(x, z, yaw, false);
       },
     }), []);
 
+    // 소형 ↔ 확장 전환 또는 마을 수 변동(동적 축척 변경) 직후 플레이어 화살표 좌표를 새 좌표계에 즉시 재동기화
+    useEffect(() => {
+      if (!visible || collapsed) return;
+      const pose = lastWorldPoseRef.current;
+      applyPlayerMarker(pose.initialized ? pose.x : 0, pose.initialized ? pose.z : 0, pose.yaw, true);
+    }, [visible, collapsed, metrics]);
+
+    const ringGuides = useMemo(() => {
+      const rings: { readonly index: number; readonly r: number }[] = [];
+      for (let i = 0; i < VILLAGE_RING_GUIDES_M.length; i += 1) {
+        const worldM = VILLAGE_RING_GUIDES_M[i]!;
+        const r = (worldM / metrics.worldRadius) * metrics.drawRadius;
+        if (r <= metrics.drawRadius * 0.94) {
+          rings.push({ index: i + 1, r });
+        }
+      }
+      // 3마을 등 소규모에서는 1링(44m) 외에 중앙 광장 주변 내곽 가이드(24m)를 은은히 더해 균형을 맞춘다.
+      if (rings.length < 2) {
+        const innerR = (24 / metrics.worldRadius) * metrics.drawRadius;
+        if (innerR >= 14) {
+          rings.unshift({ index: 0, r: innerR });
+        }
+      }
+      return rings;
+    }, [metrics]);
+
     const brookPathD = useMemo(() => {
       const pts: string[] = [];
-      for (let x = -66; x <= 66; x += 6) {
+      const span = Math.min(82, Math.floor(metrics.worldRadius * 0.92));
+      for (let x = -span; x <= span; x += 6) {
         const bp = brookProfile(x);
-        const { mx, my } = worldToMap(x, bp.centerZ);
+        const { mx, my } = projectToMap(x, bp.centerZ, metrics);
         pts.push(`${pts.length === 0 ? "M" : "L"}${mx.toFixed(1)} ${my.toFixed(1)}`);
       }
       return pts.join(" ");
-    }, []);
+    }, [metrics]);
 
-    const plazaPt = useMemo(() => worldToMap(0, -1.5), []);
-    const roundtablePt = useMemo(() => worldToMap(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z), []);
-    const opFlagPt = useMemo(
-      () => (operationFlag ? worldToMap(operationFlag.x, operationFlag.z) : null),
-      [operationFlag],
+    const plazaPt = useMemo(() => projectToMap(0, -1.5, metrics), [metrics]);
+    const roundtablePt = useMemo(
+      () => projectToMap(WORLD_ROUNDTABLE_POS.x, WORLD_ROUNDTABLE_POS.z, metrics),
+      [metrics],
     );
+    const opFlagPt = useMemo(
+      () => (operationFlag ? projectToMap(operationFlag.x, operationFlag.z, metrics) : null),
+      [operationFlag, metrics],
+    );
+
     const pinnedCommodoreIds = useMemo(() => {
       const set = new Set<string>();
       if (pinnedDestinations.length === 0) return set;
@@ -135,12 +343,131 @@ export const WorldMinimap = memo(
       return set;
     }, [pinnedDestinations, villages]);
 
+    const mappedVillages = useMemo(() => {
+      return villages.map((v) => {
+        const pt = projectToMap(v.x, v.z, metrics);
+        const isAttention = v.needsAttention || v.openAsksCount > 0;
+        const isWorking = Boolean(v.workStep) || v.activeObjectiveCount > 0;
+        const isPinned = pinnedCommodoreIds.has(v.commodoreId);
+        const dotR = resolveVillageDotRadius(v.overallTier, expanded);
+        return {
+          village: v,
+          mx: pt.mx,
+          my: pt.my,
+          isAttention,
+          isWorking,
+          isPinned,
+          dotR,
+        };
+      });
+    }, [villages, metrics, pinnedCommodoreIds, expanded]);
+
+    const { sharedLinks, uniqueSharedTheaterCount, sharedTheaterNamesByVillageId } = useMemo(() => {
+      const byTheater = new Map<string, { readonly label: string; readonly villageIndices: number[] }>();
+      for (let vi = 0; vi < mappedVillages.length; vi += 1) {
+        const v = mappedVillages[vi]!.village;
+        for (let di = 0; di < v.districts.length; di += 1) {
+          const d = v.districts[di]!;
+          let bucket = byTheater.get(d.theaterId);
+          if (!bucket) {
+            bucket = { label: d.label, villageIndices: [] };
+            byTheater.set(d.theaterId, bucket);
+          }
+          if (!bucket.villageIndices.includes(vi)) {
+            bucket.villageIndices.push(vi);
+          }
+        }
+      }
+
+      const pairMap = new Map<string, { readonly aIdx: number; readonly bIdx: number; readonly labels: string[] }>();
+      const sharedNamesByVillage = new Map<string, Set<string>>();
+      let sharedCount = 0;
+
+      for (const bucket of byTheater.values()) {
+        if (bucket.villageIndices.length < 2) continue;
+        sharedCount += 1;
+        for (let i = 0; i < bucket.villageIndices.length; i += 1) {
+          const vId = mappedVillages[bucket.villageIndices[i]!]!.village.id;
+          let set = sharedNamesByVillage.get(vId);
+          if (!set) {
+            set = new Set();
+            sharedNamesByVillage.set(vId, set);
+          }
+          set.add(bucket.label);
+        }
+        for (let i = 0; i < bucket.villageIndices.length; i += 1) {
+          for (let j = i + 1; j < bucket.villageIndices.length; j += 1) {
+            const aIdx = Math.min(bucket.villageIndices[i]!, bucket.villageIndices[j]!);
+            const bIdx = Math.max(bucket.villageIndices[i]!, bucket.villageIndices[j]!);
+            const pairKey = `${aIdx}:${bIdx}`;
+            let pair = pairMap.get(pairKey);
+            if (!pair) {
+              pair = { aIdx, bIdx, labels: [] };
+              pairMap.set(pairKey, pair);
+            }
+            if (!pair.labels.includes(bucket.label)) {
+              pair.labels.push(bucket.label);
+            }
+          }
+        }
+      }
+
+      const links: SharedVillageLink[] = [];
+      for (const [key, pair] of pairMap.entries()) {
+        const a = mappedVillages[pair.aIdx]!;
+        const b = mappedVillages[pair.bIdx]!;
+        // 광장 중심을 직통으로 가로지르며 뭉치지 않도록 중점을 바깥쪽으로 살짝 휜 2차 베지어 아크로 연결
+        const midX = (a.mx + b.mx) * 0.5;
+        const midY = (a.my + b.my) * 0.5;
+        const toMidX = midX - metrics.center;
+        const toMidY = midY - metrics.center;
+        const toMidLen = Math.hypot(toMidX, toMidY);
+        const bow = Math.min(22, Math.hypot(b.mx - a.mx, b.my - a.my) * 0.14);
+        const ctrlX = toMidLen > 1 ? midX + (toMidX / toMidLen) * bow : midX + bow * 0.5;
+        const ctrlY = toMidLen > 1 ? midY + (toMidY / toMidLen) * bow : midY - bow * 0.5;
+        links.push({
+          key,
+          aId: a.village.id,
+          bId: b.village.id,
+          pathD: `M${a.mx.toFixed(1)} ${a.my.toFixed(1)} Q${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${b.mx.toFixed(1)} ${b.my.toFixed(1)}`,
+          sharedLabels: pair.labels,
+        });
+      }
+
+      const sharedLists = new Map<string, readonly string[]>();
+      for (const [vId, set] of sharedNamesByVillage.entries()) {
+        sharedLists.set(vId, [...set]);
+      }
+
+      return {
+        sharedLinks: links,
+        uniqueSharedTheaterCount: sharedCount,
+        sharedTheaterNamesByVillageId: sharedLists,
+      };
+    }, [mappedVillages, metrics.center]);
+
+    const expandedLabels = useMemo(() => {
+      if (!expanded) return new Map<string, ExpandedLabelPlacement>();
+      return computeExpandedLabelPlacements(
+        mappedVillages.map((m) => ({
+          id: m.village.id,
+          label: m.village.label,
+          mx: m.mx,
+          my: m.my,
+          dotR: m.dotR,
+          hasAttention: m.isAttention,
+        })),
+        metrics.svgSize,
+      );
+    }, [expanded, mappedVillages, metrics.svgSize]);
+
     if (!visible) return null;
 
     if (collapsed) {
       return (
         <div
           className="the-world-minimap-collapsed"
+          data-minimap-mode="collapsed"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -148,7 +475,7 @@ export const WorldMinimap = memo(
             className="the-world-minimap-pill"
             aria-label={t("theWorld.minimap.expandAria")}
             title={t("theWorld.minimap.toggleTitle")}
-            onClick={onToggleCollapsed}
+            onClick={() => onChangeMode("compact")}
           >
             <WorldIcon name="compass" size={13} tone="amber" />
             <span>{t("theWorld.minimap.label")}</span>
@@ -158,13 +485,465 @@ export const WorldMinimap = memo(
       );
     }
 
+    const handleWarpVillage = (v: WorldVillageSpec) => {
+      onWarpToVillage(v);
+      if (expanded) {
+        onChangeMode("compact");
+      }
+    };
+
+    const handleWarpPlaza = () => {
+      onWarpToPlaza();
+      if (expanded) {
+        onChangeMode("compact");
+      }
+    };
+
+    const handleWarpOpFlag = (flag: WorldOperationFlag) => {
+      onWarpToOperationFlag?.(flag);
+      if (expanded) {
+        onChangeMode("compact");
+      }
+    };
+
+    const handleRoundtable = () => {
+      onClickRoundtable?.();
+      if (expanded) {
+        onChangeMode("compact");
+      }
+    };
+
+    const clipId = expanded ? "the-world-minimap-clip-expanded" : "the-world-minimap-clip-compact";
+
+    const svgMap = (
+      <svg
+        className="the-world-minimap-svg"
+        viewBox={`0 0 ${metrics.svgSize} ${metrics.svgSize}`}
+        role="img"
+        aria-label={expanded ? t("theWorld.minimap.tacticalTitle") : t("theWorld.minimap.aria")}
+      >
+        <defs>
+          <clipPath id={clipId}>
+            <circle cx={metrics.center} cy={metrics.center} r={metrics.drawRadius + (expanded ? 22 : 4)} />
+          </clipPath>
+        </defs>
+
+        {/* 외곽 브라스 나침반 이중 베젤 & 방위 미세 눈금 */}
+        <circle
+          cx={metrics.center}
+          cy={metrics.center}
+          r={metrics.drawRadius + (expanded ? 8 : 5.5)}
+          className="the-world-minimap-bezel"
+        />
+        <line
+          x1={metrics.center}
+          y1={expanded ? 10 : 5}
+          x2={metrics.center}
+          y2={expanded ? 17 : 10}
+          className="the-world-minimap-tick is-cardinal"
+        />
+        <line
+          x1={metrics.center}
+          y1={metrics.svgSize - (expanded ? 10 : 5)}
+          x2={metrics.center}
+          y2={metrics.svgSize - (expanded ? 17 : 10)}
+          className="the-world-minimap-tick"
+        />
+        <line
+          x1={expanded ? 10 : 5}
+          y1={metrics.center}
+          x2={expanded ? 17 : 10}
+          y2={metrics.center}
+          className="the-world-minimap-tick"
+        />
+        <line
+          x1={metrics.svgSize - (expanded ? 10 : 5)}
+          y1={metrics.center}
+          x2={metrics.svgSize - (expanded ? 17 : 10)}
+          y2={metrics.center}
+          className="the-world-minimap-tick"
+        />
+
+        <g clipPath={`url(#${clipId})`}>
+          {/* 3중 동심원 거리 가이드 */}
+          {ringGuides.map((ring) => (
+            <g key={`ring-${ring.index}`}>
+              <circle
+                cx={metrics.center}
+                cy={metrics.center}
+                r={ring.r}
+                className={`the-world-minimap-ring${ring.index === 3 ? " is-outer-ring" : ""}`}
+              />
+              {expanded && ring.index >= 1 ? (
+                <text
+                  x={(metrics.center + ring.r * 0.788 - 8).toFixed(1)}
+                  y={(metrics.center + ring.r * 0.616 - 3).toFixed(1)}
+                  textAnchor="middle"
+                  className="the-world-minimap-ring-tag"
+                >
+                  {t("theWorld.minimap.ringLabel", { n: ring.index })}
+                </text>
+              ) : null}
+            </g>
+          ))}
+
+          {/* 시냇물 곡선 */}
+          <path d={brookPathD} className="the-world-minimap-brook" />
+
+          {/* 확장 전술 지도: 공유 구역 연결 아크 */}
+          {expanded && showSharedLinks && sharedLinks.length > 0 ? (
+            <g className="the-world-minimap-shared-links" aria-hidden="true">
+              {sharedLinks.map((link) => {
+                const isRelated =
+                  hoveredVillageId !== null
+                  && (link.aId === hoveredVillageId || link.bId === hoveredVillageId);
+                const isDimmed = hoveredVillageId !== null && !isRelated;
+                return (
+                  <path
+                    key={link.key}
+                    d={link.pathD}
+                    className={`the-world-minimap-shared-link${isRelated ? " is-highlighted" : isDimmed ? " is-dimmed" : ""}`}
+                  />
+                );
+              })}
+            </g>
+          ) : null}
+
+          {/* 중앙 광장 길드 회관 마커 */}
+          <g
+            className="the-world-minimap-plaza"
+            role="button"
+            tabIndex={0}
+            aria-label={t("theWorld.minimap.plazaAria")}
+            transform={`translate(${plazaPt.mx.toFixed(1)},${plazaPt.my.toFixed(1)})`}
+            onMouseEnter={() =>
+              setHoveredPin({
+                label: t("theWorld.projection.plazaLabel"),
+                sub: t("theWorld.district.actionTeleport"),
+                tone: "amber",
+              })
+            }
+            onFocus={() =>
+              setHoveredPin({
+                label: t("theWorld.projection.plazaLabel"),
+                sub: t("theWorld.district.actionTeleport"),
+                tone: "amber",
+              })
+            }
+            onMouseLeave={() => setHoveredPin(null)}
+            onBlur={() => setHoveredPin(null)}
+            onClick={handleWarpPlaza}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleWarpPlaza();
+              }
+            }}
+          >
+            <title>{t("theWorld.projection.plazaLabel")}</title>
+            <circle r={expanded ? 11 : 6.5} className="the-world-minimap-hit" />
+            <circle r={expanded ? 6.2 : 4.2} className="the-world-minimap-plaza-dot" />
+          </g>
+
+          {/* 합동 작전 원탁 마커 */}
+          <g
+            className={`the-world-minimap-roundtable${taskforces.length > 0 ? " is-active" : ""}`}
+            role="button"
+            tabIndex={0}
+            aria-label={t("theWorld.minimap.roundtableAria")}
+            transform={`translate(${roundtablePt.mx.toFixed(1)},${roundtablePt.my.toFixed(1)})`}
+            onMouseEnter={() =>
+              setHoveredPin({
+                label: t("theWorld.roundtable.label"),
+                sub: taskforces.length > 0 ? `${taskforces.length}` : t("theWorld.guildHall.signLabel"),
+                tone: "cerulean",
+              })
+            }
+            onFocus={() =>
+              setHoveredPin({
+                label: t("theWorld.roundtable.label"),
+                sub: taskforces.length > 0 ? `${taskforces.length}` : t("theWorld.guildHall.signLabel"),
+                tone: "cerulean",
+              })
+            }
+            onMouseLeave={() => setHoveredPin(null)}
+            onBlur={() => setHoveredPin(null)}
+            onClick={handleRoundtable}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleRoundtable();
+              }
+            }}
+          >
+            <title>{t("theWorld.roundtable.label")}</title>
+            <circle r={expanded ? 9.5 : 5.2} className="the-world-minimap-hit" />
+            <circle r={expanded ? 4.6 : 3.2} className="the-world-minimap-roundtable-dot" />
+          </g>
+
+          {/* 사령관 마을 노드 (티어별 크기 · 고대비 테두리 · 즐겨찾기 링 · 활성/확인 필요 펄스) */}
+          {mappedVillages.map(({ village: v, mx, my, isAttention, isWorking, isPinned, dotR }) => {
+            const subParts = [t("theWorld.tier.badge", { tier: v.overallTier })];
+            if (isAttention) {
+              subParts.push(t("theWorld.fastTravel.statusAttention"));
+            } else if (v.activeObjectiveCount > 0) {
+              subParts.push(t("theWorld.minimap.activeGoalsSub", { count: v.activeObjectiveCount }));
+            }
+            const sharedList = sharedTheaterNamesByVillageId.get(v.id);
+            if (expanded && sharedList && sharedList.length > 0) {
+              subParts.push(
+                t("theWorld.minimap.sharedWithSub", {
+                  names: sharedList.slice(0, 2).join(", ") + (sharedList.length > 2 ? ` +${sharedList.length - 2}` : ""),
+                }),
+              );
+            } else if (isPinned) {
+              subParts.push(t("theWorld.minimap.pinnedSub"));
+            }
+            const tooltipSub = subParts.join(" · ");
+            const isHovered = hoveredVillageId === v.id;
+
+            return (
+              <g
+                key={v.id}
+                className={`the-world-minimap-village${isAttention ? " is-attention" : isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}${v.overallTier >= 5 ? " is-tier5" : ""}${isHovered ? " is-hovered" : ""}`}
+                data-tone={v.tone}
+                data-tier={v.overallTier}
+                data-village-id={v.id}
+                role="button"
+                tabIndex={0}
+                aria-label={t("theWorld.minimap.villageAria", { name: v.label, tier: v.overallTier })}
+                transform={`translate(${mx.toFixed(1)},${my.toFixed(1)})`}
+                onMouseEnter={() => {
+                  setHoveredVillageId(v.id);
+                  setHoveredPin({ label: v.label, sub: tooltipSub, tone: v.tone });
+                }}
+                onFocus={() => {
+                  setHoveredVillageId(v.id);
+                  setHoveredPin({ label: v.label, sub: tooltipSub, tone: v.tone });
+                }}
+                onMouseLeave={() => {
+                  setHoveredVillageId(null);
+                  setHoveredPin(null);
+                }}
+                onBlur={() => {
+                  setHoveredVillageId(null);
+                  setHoveredPin(null);
+                }}
+                onClick={() => handleWarpVillage(v)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleWarpVillage(v);
+                  }
+                }}
+              >
+                <title>{`${v.label} (${tooltipSub})`}</title>
+                <circle r={expanded ? Math.max(13, dotR + 6) : Math.max(7.2, dotR + 2.8)} className="the-world-minimap-hit" />
+                {isAttention || isWorking ? (
+                  <circle r={dotR + (expanded ? 4.8 : 3.0)} className="the-world-minimap-pulse" />
+                ) : null}
+                {v.overallTier >= 5 ? (
+                  <circle r={dotR + (expanded ? 2.6 : 1.7)} className="the-world-minimap-tier5-halo" />
+                ) : null}
+                {isPinned ? (
+                  <circle r={dotR + (expanded ? 3.5 : 2.2)} className="the-world-minimap-pin-ring" />
+                ) : null}
+                <circle r={dotR} className="the-world-minimap-village-dot" />
+                {expanded && isAttention ? (
+                  <g
+                    className="the-world-minimap-attn-badge"
+                    transform={`translate(${(dotR + 3.2).toFixed(1)},${(-dotR - 2.6).toFixed(1)})`}
+                    pointerEvents="none"
+                  >
+                    <circle r={5.6} className="the-world-minimap-attn-bg" />
+                    <text y={3.1} textAnchor="middle" className="the-world-minimap-attn-mark">!</text>
+                  </g>
+                ) : null}
+              </g>
+            );
+          })}
+
+          {/* 확장 전술 지도: 비겹침 마을 이름표 레이어 */}
+          {expanded ? (
+            <g className="the-world-minimap-labels" pointerEvents="none">
+              {mappedVillages.map(({ village: v, isAttention }) => {
+                const pos = expandedLabels.get(v.id);
+                if (!pos) return null;
+                const isHovered = hoveredVillageId === v.id;
+                return (
+                  <g
+                    key={`lbl-${v.id}`}
+                    className={`the-world-minimap-node-label${isAttention ? " is-attention" : ""}${isHovered ? " is-hovered" : ""}`}
+                    transform={`translate(${pos.lx.toFixed(1)},${pos.ly.toFixed(1)})`}
+                  >
+                    <rect
+                      x={(-pos.width * 0.5).toFixed(1)}
+                      y={-9}
+                      width={pos.width.toFixed(1)}
+                      height={15}
+                      rx={7.5}
+                      className="the-world-minimap-node-label-bg"
+                    />
+                    <text y={2.2} textAnchor="middle" className="the-world-minimap-node-label-text">
+                      {v.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          ) : null}
+
+          {/* 진행 중인 작전 깃발 비콘 마커 */}
+          {operationFlag && opFlagPt ? (
+            <g
+              className="the-world-minimap-opflag"
+              role="button"
+              tabIndex={0}
+              aria-label={t("theWorld.minimap.opFlagAria", { label: operationFlag.label })}
+              transform={`translate(${opFlagPt.mx.toFixed(1)},${opFlagPt.my.toFixed(1)})`}
+              onMouseEnter={() =>
+                setHoveredPin({
+                  label: operationFlag.label,
+                  sub: t("theWorld.minimap.opFlagSub", { name: operationFlag.commodoreName }),
+                  tone: "amber",
+                })
+              }
+              onFocus={() =>
+                setHoveredPin({
+                  label: operationFlag.label,
+                  sub: t("theWorld.minimap.opFlagSub", { name: operationFlag.commodoreName }),
+                  tone: "amber",
+                })
+              }
+              onMouseLeave={() => setHoveredPin(null)}
+              onBlur={() => setHoveredPin(null)}
+              onClick={() => handleWarpOpFlag(operationFlag)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  handleWarpOpFlag(operationFlag);
+                }
+              }}
+            >
+              <title>{`${operationFlag.label} (${t("theWorld.minimap.opFlagSub", { name: operationFlag.commodoreName })})`}</title>
+              <circle r={expanded ? 11 : 8.5} className="the-world-minimap-hit" />
+              <circle r={expanded ? 10 : 8.2} className="the-world-minimap-opflag-pulse" />
+              <polygon
+                points={expanded ? "0,-7 6.2,0 0,7 -6.2,0" : "0,-5.4 4.8,0 0,5.4 -4.8,0"}
+                className="the-world-minimap-opflag-diamond"
+              />
+            </g>
+          ) : null}
+
+          {/* 별 제독 실시간 위치 + FOV 방향 화살표 (0Hz Direct-DOM, 하위 핀 클릭 방해 금지) */}
+          <g
+            ref={playerMarkerRef}
+            className="the-world-minimap-player"
+            pointerEvents="none"
+            transform={`translate(${metrics.center},${metrics.center})`}
+          >
+            <path
+              d={expanded ? "M0 0 L-16 -28 A32 32 0 0 1 16 -28 Z" : "M0 0 L-10 -18 A20 20 0 0 1 10 -18 Z"}
+              className="the-world-minimap-fov"
+            />
+            <polygon
+              points={expanded ? "0,-8.5 5.8,5.4 0,2.8 -5.8,5.4" : "0,-6.5 4.4,4.2 0,2.1 -4.4,4.2"}
+              className="the-world-minimap-arrow"
+            />
+          </g>
+        </g>
+      </svg>
+    );
+
+    if (expanded) {
+      const summaryText = uniqueSharedTheaterCount > 0
+        ? t("theWorld.minimap.sharedSummary", {
+            villages: villages.length,
+            shared: uniqueSharedTheaterCount,
+          })
+        : t("theWorld.minimap.villagesOnlySummary", { villages: villages.length });
+
+      return (
+        <aside
+          className="the-world-minimap is-expanded"
+          data-minimap-mode="expanded"
+          aria-label={t("theWorld.minimap.tacticalTitle")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          onMouseLeave={() => {
+            setHoveredVillageId(null);
+            setHoveredPin(null);
+          }}
+        >
+          <div className="the-world-minimap-tactical-header">
+            <div className="the-world-minimap-tactical-title-wrap">
+              <WorldIcon name="compass" size={14} tone="amber" />
+              <span className="the-world-minimap-tactical-title">{t("theWorld.minimap.tacticalTitle")}</span>
+              <span className="the-world-minimap-tactical-meta">{summaryText}</span>
+            </div>
+            <div className="the-world-minimap-tactical-actions">
+              {uniqueSharedTheaterCount > 0 ? (
+                <button
+                  type="button"
+                  className={`the-world-minimap-link-toggle${showSharedLinks ? " is-active" : ""}`}
+                  aria-pressed={showSharedLinks}
+                  onClick={() => setShowSharedLinks((prev) => !prev)}
+                >
+                  {t("theWorld.minimap.sharedLinksLabel")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="the-world-minimap-icon-btn"
+                aria-label={t("theWorld.minimap.compactAria")}
+                title={t("theWorld.minimap.compactAria")}
+                onClick={() => onChangeMode("compact")}
+              >
+                <WorldIcon name="mapOverview" size={12} />
+              </button>
+              <button
+                type="button"
+                className="the-world-minimap-icon-btn"
+                aria-label={t("theWorld.minimap.collapseAria")}
+                title={t("theWorld.minimap.toggleTitle")}
+                onClick={() => onChangeMode("collapsed")}
+              >
+                <WorldIcon name="close" size={11} />
+              </button>
+            </div>
+          </div>
+
+          <div className="the-world-minimap-tactical-canvas">
+            {svgMap}
+            <span className="the-world-minimap-north is-expanded" aria-hidden="true">N</span>
+          </div>
+
+          <div className="the-world-minimap-tactical-footer" role="status" aria-live="polite">
+            {hoveredPin ? (
+              <>
+                <span className="the-world-tone-dot" data-tone={hoveredPin.tone} />
+                <span className="the-world-minimap-tooltip-name">{hoveredPin.label}</span>
+                <span className="the-world-minimap-tooltip-sub">{hoveredPin.sub}</span>
+              </>
+            ) : (
+              <span className="the-world-minimap-tactical-hint">{t("theWorld.minimap.clickWarpHint")}</span>
+            )}
+          </div>
+        </aside>
+      );
+    }
+
     return (
       <aside
-        className="the-world-minimap"
+        className="the-world-minimap is-compact"
+        data-minimap-mode="compact"
         aria-label={t("theWorld.minimap.aria")}
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
-        onMouseLeave={() => setHoveredPin(null)}
+        onMouseLeave={() => {
+          setHoveredVillageId(null);
+          setHoveredPin(null);
+        }}
       >
         {hoveredPin ? (
           <div className="the-world-minimap-tooltip" role="status" aria-live="polite">
@@ -173,241 +952,32 @@ export const WorldMinimap = memo(
             <span className="the-world-minimap-tooltip-sub">{hoveredPin.sub}</span>
           </div>
         ) : null}
-        <div className="the-world-minimap-dial">
-          <svg
-            className="the-world-minimap-svg"
-            viewBox={`0 0 ${MAP_SVG_SIZE} ${MAP_SVG_SIZE}`}
-            role="img"
-            aria-label={t("theWorld.minimap.aria")}
+
+        {/* 원형 레이더 외곽 우상단에 독립 배치해 외곽 3링 노드(예: 꽃이)와의 오클릭을 근본 차단 */}
+        <div className="the-world-minimap-controls">
+          <button
+            type="button"
+            className="the-world-minimap-expand-btn"
+            aria-label={t("theWorld.minimap.tacticalAria")}
+            title={t("theWorld.minimap.toggleTitle")}
+            onClick={() => onChangeMode("expanded")}
           >
-            <defs>
-              <clipPath id="the-world-minimap-clip">
-                <circle cx={MAP_CENTER} cy={MAP_CENTER} r={MAP_DRAW_RADIUS + 4} />
-              </clipPath>
-            </defs>
-
-            {/* 외곽 브라스 나침반 이중 베젤 & 방위 미세 눈금 */}
-            <circle cx={MAP_CENTER} cy={MAP_CENTER} r={MAP_DRAW_RADIUS + 5.5} className="the-world-minimap-bezel" />
-            <line x1={MAP_CENTER} y1={5} x2={MAP_CENTER} y2={10} className="the-world-minimap-tick is-cardinal" />
-            <line x1={MAP_CENTER} y1={MAP_SVG_SIZE - 5} x2={MAP_CENTER} y2={MAP_SVG_SIZE - 10} className="the-world-minimap-tick" />
-            <line x1={5} y1={MAP_CENTER} x2={10} y2={MAP_CENTER} className="the-world-minimap-tick" />
-            <line x1={MAP_SVG_SIZE - 5} y1={MAP_CENTER} x2={MAP_SVG_SIZE - 10} y2={MAP_CENTER} className="the-world-minimap-tick" />
-
-            <g clipPath="url(#the-world-minimap-clip)">
-              {/* 동심원 거리 가이드 */}
-              <circle
-                cx={MAP_CENTER}
-                cy={MAP_CENTER}
-                r={MAP_DRAW_RADIUS * 0.42}
-                className="the-world-minimap-ring"
-              />
-              <circle
-                cx={MAP_CENTER}
-                cy={MAP_CENTER}
-                r={MAP_DRAW_RADIUS * 0.78}
-                className="the-world-minimap-ring"
-              />
-
-              {/* 시냇물 곡선 */}
-              <path d={brookPathD} className="the-world-minimap-brook" />
-
-              {/* 중앙 광장 길드 회관 마커 */}
-              <g
-                className="the-world-minimap-plaza"
-                role="button"
-                tabIndex={0}
-                aria-label={t("theWorld.minimap.plazaAria")}
-                transform={`translate(${plazaPt.mx.toFixed(1)},${plazaPt.my.toFixed(1)})`}
-                onMouseEnter={() =>
-                  setHoveredPin({
-                    label: t("theWorld.projection.plazaLabel"),
-                    sub: t("theWorld.district.actionTeleport"),
-                    tone: "amber",
-                  })
-                }
-                onFocus={() =>
-                  setHoveredPin({
-                    label: t("theWorld.projection.plazaLabel"),
-                    sub: t("theWorld.district.actionTeleport"),
-                    tone: "amber",
-                  })
-                }
-                onMouseLeave={() => setHoveredPin(null)}
-                onBlur={() => setHoveredPin(null)}
-                onClick={onWarpToPlaza}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onWarpToPlaza();
-                  }
-                }}
-              >
-                <title>{t("theWorld.projection.plazaLabel")}</title>
-                <circle r={5.5} className="the-world-minimap-hit" />
-                <circle r={4.2} className="the-world-minimap-plaza-dot" />
-              </g>
-
-              {/* 합동 작전 원탁 마커 */}
-              <g
-                className={`the-world-minimap-roundtable${taskforces.length > 0 ? " is-active" : ""}`}
-                role="button"
-                tabIndex={0}
-                aria-label={t("theWorld.minimap.roundtableAria")}
-                transform={`translate(${roundtablePt.mx.toFixed(1)},${roundtablePt.my.toFixed(1)})`}
-                onMouseEnter={() =>
-                  setHoveredPin({
-                    label: t("theWorld.roundtable.label"),
-                    sub: taskforces.length > 0 ? `${taskforces.length}` : t("theWorld.guildHall.signLabel"),
-                    tone: "cerulean",
-                  })
-                }
-                onFocus={() =>
-                  setHoveredPin({
-                    label: t("theWorld.roundtable.label"),
-                    sub: taskforces.length > 0 ? `${taskforces.length}` : t("theWorld.guildHall.signLabel"),
-                    tone: "cerulean",
-                  })
-                }
-                onMouseLeave={() => setHoveredPin(null)}
-                onBlur={() => setHoveredPin(null)}
-                onClick={() => onClickRoundtable?.()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onClickRoundtable?.();
-                  }
-                }}
-              >
-                <title>{t("theWorld.roundtable.label")}</title>
-                <circle r={4.8} className="the-world-minimap-hit" />
-                <circle r={3.2} className="the-world-minimap-roundtable-dot" />
-              </g>
-
-              {/* 사령관 마을 노드 (즐겨찾기 링 · 활성 펄스 · 키보드 접근성 지원) */}
-              {villages.map((v) => {
-                const { mx, my } = worldToMap(v.x, v.z);
-                const isAttention = v.needsAttention || v.openAsksCount > 0;
-                const isWorking = Boolean(v.workStep) || v.activeObjectiveCount > 0;
-                const isPinned = pinnedCommodoreIds.has(v.commodoreId);
-                const subParts = [t("theWorld.tier.badge", { tier: v.overallTier })];
-                if (isAttention) {
-                  subParts.push(t("theWorld.fastTravel.statusAttention"));
-                } else if (v.activeObjectiveCount > 0) {
-                  subParts.push(t("theWorld.minimap.activeGoalsSub", { count: v.activeObjectiveCount }));
-                }
-                if (isPinned) {
-                  subParts.push(t("theWorld.minimap.pinnedSub"));
-                }
-                const tooltipSub = subParts.join(" · ");
-                return (
-                  <g
-                    key={v.id}
-                    className={`the-world-minimap-village${isAttention ? " is-attention" : isWorking ? " is-working" : ""}${isPinned ? " is-pinned" : ""}`}
-                    data-tone={v.tone}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={t("theWorld.minimap.villageAria", { name: v.label, tier: v.overallTier })}
-                    transform={`translate(${mx.toFixed(1)},${my.toFixed(1)})`}
-                    onMouseEnter={() =>
-                      setHoveredPin({
-                        label: v.label,
-                        sub: tooltipSub,
-                        tone: v.tone,
-                      })
-                    }
-                    onFocus={() =>
-                      setHoveredPin({
-                        label: v.label,
-                        sub: tooltipSub,
-                        tone: v.tone,
-                      })
-                    }
-                    onMouseLeave={() => setHoveredPin(null)}
-                    onBlur={() => setHoveredPin(null)}
-                    onClick={() => onWarpToVillage(v)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        onWarpToVillage(v);
-                      }
-                    }}
-                  >
-                    <title>{`${v.label} (${tooltipSub})`}</title>
-                    <circle r={8} className="the-world-minimap-hit" />
-                    {isAttention || isWorking ? (
-                      <circle r={7.5} className="the-world-minimap-pulse" />
-                    ) : null}
-                    {isPinned ? (
-                      <circle r={6.4} className="the-world-minimap-pin-ring" />
-                    ) : null}
-                    <circle r={4.4} className="the-world-minimap-village-dot" />
-                  </g>
-                );
-              })}
-
-              {/* 진행 중인 작전 깃발 비콘 마커 */}
-              {operationFlag && opFlagPt ? (
-                <g
-                  className="the-world-minimap-opflag"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={t("theWorld.minimap.opFlagAria", { label: operationFlag.label })}
-                  transform={`translate(${opFlagPt.mx.toFixed(1)},${opFlagPt.my.toFixed(1)})`}
-                  onMouseEnter={() =>
-                    setHoveredPin({
-                      label: operationFlag.label,
-                      sub: t("theWorld.minimap.opFlagSub", { name: operationFlag.commodoreName }),
-                      tone: "amber",
-                    })
-                  }
-                  onFocus={() =>
-                    setHoveredPin({
-                      label: operationFlag.label,
-                      sub: t("theWorld.minimap.opFlagSub", { name: operationFlag.commodoreName }),
-                      tone: "amber",
-                    })
-                  }
-                  onMouseLeave={() => setHoveredPin(null)}
-                  onBlur={() => setHoveredPin(null)}
-                  onClick={() => onWarpToOperationFlag?.(operationFlag)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      onWarpToOperationFlag?.(operationFlag);
-                    }
-                  }}
-                >
-                  <title>{`${operationFlag.label} (${t("theWorld.minimap.opFlagSub", { name: operationFlag.commodoreName })})`}</title>
-                  <circle r={8.5} className="the-world-minimap-hit" />
-                  <circle r={8.2} className="the-world-minimap-opflag-pulse" />
-                  <polygon points="0,-5.4 4.8,0 0,5.4 -4.8,0" className="the-world-minimap-opflag-diamond" />
-                </g>
-              ) : null}
-
-              {/* 별 제독 실시간 위치 + FOV 방향 화살표 (0Hz Direct-DOM, 하위 핀 클릭 방해 금지) */}
-              <g
-                ref={playerMarkerRef}
-                className="the-world-minimap-player"
-                pointerEvents="none"
-                transform={`translate(${MAP_CENTER},${MAP_CENTER})`}
-              >
-                <path d="M0 0 L-10 -18 A20 20 0 0 1 10 -18 Z" className="the-world-minimap-fov" />
-                <polygon points="0,-6.5 4.4,4.2 0,2.1 -4.4,4.2" className="the-world-minimap-arrow" />
-              </g>
-            </g>
-          </svg>
-
-          <span className="the-world-minimap-north" aria-hidden="true">N</span>
-
+            <WorldIcon name="mapOverview" size={11} />
+          </button>
           <button
             type="button"
             className="the-world-minimap-collapse-btn"
             aria-label={t("theWorld.minimap.collapseAria")}
             title={t("theWorld.minimap.toggleTitle")}
-            onClick={onToggleCollapsed}
+            onClick={() => onChangeMode("collapsed")}
           >
             <WorldIcon name="close" size={10} />
           </button>
+        </div>
+
+        <div className="the-world-minimap-dial">
+          {svgMap}
+          <span className="the-world-minimap-north" aria-hidden="true">N</span>
         </div>
       </aside>
     );

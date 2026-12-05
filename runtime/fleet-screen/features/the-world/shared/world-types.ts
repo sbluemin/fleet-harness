@@ -168,6 +168,10 @@ export interface WorldDistrictSpec {
   readonly activeWorkStep: string | null;
   readonly needsAttention: boolean;
   readonly hasError: boolean;
+  /** 같은 Theater를 공동 소유한 사령관 수(2 이상이면 공유 구역). */
+  readonly sharedCoOwnerCount?: number | undefined;
+  /** 공유 구역의 공동 소속 사령관 톤 목록(본인 톤 우선, 중복 제거). 원시 경로는 싣지 않는다. */
+  readonly sharedCoOwnerTones?: readonly IdentityTone[] | undefined;
 }
 
 /** 사령관 마을 분위기(바이옴) 테마. */

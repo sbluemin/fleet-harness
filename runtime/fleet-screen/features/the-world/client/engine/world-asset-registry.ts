@@ -204,6 +204,17 @@ interface LoadedTemplate {
   readonly subMeshes: readonly TemplateSubMesh[];
 }
 
+function isCitadelDistrictSlot(slot: WorldModelSlot): boolean {
+  return (
+    slot === "district-tier4"
+    || slot === "district-tier4-b"
+    || slot === "district-tier4-c"
+    || slot === "district-tier5"
+    || slot === "district-tier5-b"
+    || slot === "district-tier5-c"
+  );
+}
+
 function isRoofTintMaterial(mat: Material | null | undefined): mat is MeshStandardMaterial {
   return Boolean(mat instanceof MeshStandardMaterial && mat.name.toLowerCase().includes("rooftint"));
 }
@@ -335,6 +346,105 @@ function applyMatteSurfaceShader(mat: MeshStandardMaterial): void {
           float course = (sin(vWorldPosDetail.y * 13.5 + nCoarse * 1.4) * 0.5 + 0.5) * 0.024 * wallMask;
           float hemi = mix(0.91, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= (1.0 + grain - course) * hemi;
+        }
+        `,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+/**
+ * Tier 4~5 성채·상위 구역 벽체 전용 월드 좌표 석조 아슐라(ashlar) 텍스처 셰이더.
+ * 원통형 첨탑에서도 이음새 없이 수평 석조 단·엇갈린 줄눈·은은한 석회암 색조 편차를 부여한다(드로우콜 0 증가).
+ */
+function applyCitadelStoneShader(mat: MeshStandardMaterial): void {
+  mat.customProgramCacheKey = () => "the-world-glb-citadel-stone-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPosDetail;\nvarying vec3 vWorldNormDetail;")
+      .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        {
+          vec3 wn = normalize(vWorldNormDetail);
+          float wallMask = smoothstep(0.18, 0.65, 1.0 - abs(wn.y));
+          // 수평 벽면·원기둥 외벽 접선 방향 좌표로 석재 블록 배열 계산
+          vec2 hDir = wn.xz;
+          float hLen = length(hDir);
+          vec2 tangent = hLen > 0.001 ? vec2(-hDir.y, hDir.x) / hLen : vec2(1.0, 0.0);
+          float rowCoord = vWorldPosDetail.y * 3.45;
+          float rowIdx = floor(rowCoord);
+          float rowFrac = fract(rowCoord);
+          float colCoord = dot(vWorldPosDetail.xz, tangent) * 1.95 + mod(rowIdx, 2.0) * 0.5;
+          float colIdx = floor(colCoord);
+          float colFrac = fract(colCoord);
+
+          // 은은한 석조 줄눈(모르타르)과 블록별 미세 명도·온도 차이
+          float hMortar = smoothstep(0.0, 0.085, rowFrac) * smoothstep(0.0, 0.065, 1.0 - rowFrac);
+          float vMortar = smoothstep(0.0, 0.065, colFrac) * smoothstep(0.0, 0.065, 1.0 - colFrac);
+          float mortar = mix(0.84, 1.0, min(hMortar, vMortar));
+          float blockSeed = twHash31(vec3(colIdx, rowIdx, floor((vWorldPosDetail.x - vWorldPosDetail.z) * 0.35)));
+          float blockShade = 1.0 + (blockSeed - 0.5) * 0.11;
+          float fineGrain = (twValueNoise3D(vWorldPosDetail * 8.5) - 0.5) * 0.065;
+          float plinthAo = mix(0.89, 1.0, smoothstep(0.0, 0.75, vWorldPosDetail.y));
+
+          // 밝은 흰 벽체일수록 석조 결을 더 또렷하되 은은하게 드러내고, 어두운 창틀·목재는 과도한 줄눈을 억제
+          float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          float stoneAffinity = smoothstep(0.32, 0.68, luma) * wallMask;
+          float masonryFactor = mix(1.0 + fineGrain * 0.7, mortar * blockShade * plinthAo + fineGrain, stoneAffinity);
+          vec3 warmTint = mix(vec3(0.985, 0.975, 0.955), vec3(1.015, 1.005, 0.985), blockSeed);
+          float hemi = mix(0.92, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
+          diffuseColor.rgb *= mix(vec3(1.0), warmTint, stoneAffinity * 0.65) * masonryFactor * hemi;
+        }
+        `,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+/**
+ * Tier 4~5 성채 경사 지붕·원뿔 첨탑 전용 월드 좌표 스캘럽 기와(슬레이트) 셰이더.
+ * 가파른 원뿔 첨탑에서도 기와 단과 능선 입체감이 살아나도록 경사 마스크와 겹침 음영을 강화한다(드로우콜 0 증가).
+ */
+function applyCitadelRoofTileShader(mat: MeshStandardMaterial): void {
+  mat.customProgramCacheKey = () => "the-world-glb-citadel-roof-tile-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPosDetail;\nvarying vec3 vWorldNormDetail;")
+      .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        {
+          vec3 wn = normalize(vWorldNormDetail);
+          // 가파른 원뿔 첨탑(wn.y ≈ 0.18~0.42)부터 일반 박공 지붕까지 기와 결이 고르게 보이도록 확장
+          float slopeMask = smoothstep(0.04, 0.18, wn.y) * (1.0 - smoothstep(0.95, 0.995, wn.y));
+          vec2 hDir = wn.xz;
+          float hLen = length(hDir);
+          vec2 tangent = hLen > 0.001 ? vec2(-hDir.y, hDir.x) / hLen : vec2(1.0, 0.0);
+          float rowCoord = vWorldPosDetail.y * 5.2;
+          float rowIdx = floor(rowCoord);
+          float rowFrac = fract(rowCoord);
+          float colCoord = dot(vWorldPosDetail.xz, tangent) * 3.8 + mod(rowIdx, 2.0) * 0.5;
+          float colIdx = floor(colCoord);
+          float colFrac = fract(colCoord);
+          // 둥근 비늘/기와 하단 굴곡을 반영한 겹침 그림자
+          float scallop = (colFrac - 0.5) * (colFrac - 0.5) * 0.42;
+          float curvedRow = clamp(rowFrac + scallop, 0.0, 1.0);
+          float lipShadow = mix(0.76, 1.07, smoothstep(0.0, 0.22, curvedRow));
+          float colSeam = mix(0.84, 1.0, smoothstep(0.0, 0.09, colFrac) * smoothstep(0.0, 0.09, 1.0 - colFrac));
+          float tileVar = (twHash31(vec3(colIdx, rowIdx, floor((vWorldPosDetail.x + vWorldPosDetail.z) * 0.3))) - 0.5) * 0.15;
+          float fineGrain = (twValueNoise3D(vWorldPosDetail * 10.0) - 0.5) * 0.045;
+          float tileFactor = mix(1.0, lipShadow * colSeam * (1.0 + tileVar) + fineGrain, slopeMask);
+          float roofHemi = mix(0.90, 1.07, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
+          diffuseColor.rgb *= tileFactor * roofHemi;
         }
         `,
       );
@@ -495,6 +605,15 @@ export function createWorldAssetRegistry(
   });
   applyMatteSurfaceShader(mergedMatteMaterial);
   markSharedMaterial(mergedMatteMaterial);
+  const mergedCitadelStoneMaterial = new MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.84,
+    metalness: 0.03,
+    envMapIntensity: 0.76,
+  });
+  applyCitadelStoneShader(mergedCitadelStoneMaterial);
+  markSharedMaterial(mergedCitadelStoneMaterial);
   const mergedMetallicMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -707,7 +826,10 @@ export function createWorldAssetRegistry(
     };
   }
 
-  function compactStaticSubMeshes(raw: readonly TemplateSubMesh[]): TemplateSubMesh[] {
+  function compactStaticSubMeshes(
+    raw: readonly TemplateSubMesh[],
+    matteMaterial: MeshStandardMaterial = mergedMatteMaterial,
+  ): TemplateSubMesh[] {
     const matte: TemplateSubMesh[] = [];
     const metallic: TemplateSubMesh[] = [];
     const passthrough: TemplateSubMesh[] = [];
@@ -719,7 +841,7 @@ export function createWorldAssetRegistry(
       else passthrough.push(item);
     }
     const result: TemplateSubMesh[] = [];
-    if (matte.length >= 2) result.push(mergeVertexColorBucket(matte, mergedMatteMaterial));
+    if (matte.length >= 2) result.push(mergeVertexColorBucket(matte, matteMaterial));
     else result.push(...matte);
     if (metallic.length >= 2) result.push(mergeVertexColorBucket(metallic, mergedMetallicMaterial));
     else result.push(...metallic);
@@ -727,14 +849,22 @@ export function createWorldAssetRegistry(
     return result;
   }
 
-  function getTintedRoofMaterial(baseMat: MeshStandardMaterial, hex: number): MeshStandardMaterial {
-    const key = `${baseMat.uuid}:${hex}`;
+  function getTintedRoofMaterial(
+    baseMat: MeshStandardMaterial,
+    hex: number,
+    citadelTile = false,
+  ): MeshStandardMaterial {
+    const key = `${baseMat.uuid}:${hex}:${citadelTile ? "citadel" : "std"}`;
     let cached = tintedMaterialCache.get(key);
     if (!cached) {
       cached = baseMat.clone();
       cached.color.setHex(hex);
       cached.envMapIntensity = Math.max(cached.envMapIntensity, 0.75);
-      applyRoofShingleShader(cached);
+      if (citadelTile) {
+        applyCitadelRoofTileShader(cached);
+      } else {
+        applyRoofShingleShader(cached);
+      }
       markSharedMaterial(cached);
       tintedMaterialCache.set(key, cached);
     }
@@ -775,21 +905,106 @@ export function createWorldAssetRegistry(
     }
 
     if (slot === "district-tier3-c") {
-      // Tier 3 온실 유리 돔(GlassAqua)이 본채 우측 벽·처마와 겹쳐 관통하는 현상 해소 + 반투명 유리 질감 적용
+      // Tier 3 온실 공방(`district-tier3-c`) 보정:
+      // 1) GLB에 막힌 갈색 원판(4장)으로 구워져 2층 흰 건물 외벽을 관통·마차 지붕처럼 보이던 `TimberDark` 원판 삼각형을 제거(외곽 기둥·본채 목재 보존)
+      // 2) `GlassAqua` 유리 온실은 본채 우측 벽(X=0.24)과 여유 간격(X>=0.46)을 두고 반투명 아쿠아 유리로 정렬
+      // 3) `RoofTint` 온실 상단 용마루 빔을 보정된 유리 온실 정중앙 상단에 밀착 정렬
+      const tmpV = new Vector3();
+      root.updateMatrixWorld(true);
       root.traverse((child) => {
+        if (!(child instanceof Mesh) || !child.geometry) return;
+        if (child.name === "district-tier3-c_TimberDark") {
+          const geo = child.geometry;
+          const posAttr = geo.getAttribute("position");
+          const idxAttr = geo.getIndex();
+          if (posAttr && idxAttr) {
+            const lm = child.matrixWorld;
+            const kept: number[] = [];
+            for (let k = 0; k < idxAttr.count; k += 3) {
+              const ia = idxAttr.getX(k);
+              const ib = idxAttr.getX(k + 1);
+              const ic = idxAttr.getX(k + 2);
+              let minX = Infinity;
+              let maxX = -Infinity;
+              let minY = Infinity;
+              let maxY = -Infinity;
+              let minZ = Infinity;
+              let maxZ = -Infinity;
+              for (const vi of [ia, ib, ic]) {
+                tmpV.fromBufferAttribute(posAttr, vi).applyMatrix4(lm);
+                if (tmpV.x < minX) minX = tmpV.x;
+                if (tmpV.x > maxX) maxX = tmpV.x;
+                if (tmpV.y < minY) minY = tmpV.y;
+                if (tmpV.y > maxY) maxY = tmpV.y;
+                if (tmpV.z < minZ) minZ = tmpV.z;
+                if (tmpV.z > maxZ) maxZ = tmpV.z;
+              }
+              const isOuterPost = minX >= 1.90 && maxX <= 2.15 && minY <= 1.15 && maxY <= 2.60;
+              const isBrokenDisk =
+                !isOuterPost
+                && minX >= 0.12
+                && minY >= 1.44
+                && maxY <= 3.48
+                && minZ >= -1.40
+                && maxZ <= 1.04
+                && (maxZ - minZ) <= 0.15;
+              if (!isBrokenDisk) {
+                kept.push(ia, ib, ic);
+              }
+            }
+            if (kept.length !== idxAttr.count) {
+              const nextGeo = geo.clone();
+              nextGeo.setIndex(kept);
+              geo.dispose();
+              child.geometry = nextGeo;
+            }
+          }
+          return;
+        }
         if (child.name === "district-tier3-c_GlassAqua") {
-          child.position.x += 0.24;
-          child.position.y -= 0.14;
-          child.scale.x *= 0.80;
-          child.scale.y *= 0.86;
-          child.scale.z *= 0.88;
-          if (child instanceof Mesh && child.material instanceof MeshStandardMaterial) {
+          child.position.x += 0.16;
+          child.position.y -= 0.04;
+          child.scale.x *= 0.86;
+          child.scale.y *= 0.94;
+          child.scale.z *= 0.96;
+          if (child.material instanceof MeshStandardMaterial) {
             child.material.color.setHex(0x8bc6da);
-            child.material.roughness = 0.24;
+            child.material.roughness = 0.18;
             child.material.metalness = 0.04;
             child.material.transparent = true;
-            child.material.opacity = 0.50;
+            child.material.opacity = 0.44;
             child.material.depthWrite = false;
+          }
+          return;
+        }
+        if (child.name === "district-tier3-c_RoofTint") {
+          const geo = child.geometry;
+          const posAttr = geo.getAttribute("position");
+          if (posAttr) {
+            const lm = child.matrixWorld;
+            const invLm = lm.clone().invert();
+            let modified = false;
+            const nextGeo = geo.clone();
+            const nextPos = nextGeo.getAttribute("position");
+            for (let vi = 0; vi < nextPos.count; vi += 1) {
+              tmpV.fromBufferAttribute(nextPos, vi).applyMatrix4(lm);
+              if (tmpV.x >= 0.90 && tmpV.y <= 3.60) {
+                tmpV.x += 0.16;
+                tmpV.y -= 0.14;
+                tmpV.applyMatrix4(invLm);
+                nextPos.setXYZ(vi, tmpV.x, tmpV.y, tmpV.z);
+                modified = true;
+              }
+            }
+            if (modified) {
+              nextPos.needsUpdate = true;
+              nextGeo.computeBoundingBox();
+              nextGeo.computeBoundingSphere();
+              geo.dispose();
+              child.geometry = nextGeo;
+            } else {
+              nextGeo.dispose();
+            }
           }
         }
       });
@@ -843,7 +1058,11 @@ export function createWorldAssetRegistry(
             windowGlowMaterials.add(mat);
             applyWindowGlowState(mat, lastNightFactor);
           } else if (isRoofSurfaceMaterial(mat)) {
-            applyRoofShingleShader(mat);
+            if (isCitadelDistrictSlot(slot)) {
+              applyCitadelRoofTileShader(mat);
+            } else {
+              applyRoofShingleShader(mat);
+            }
           }
         }
       }
@@ -959,7 +1178,11 @@ export function createWorldAssetRegistry(
         }
       } else {
         // 정적 GLB는 버텍스 컬러 버킷 병합으로 드로우콜을 ~75% 절감한다.
-        const compacted = compactStaticSubMeshes(rawSubMeshes);
+        // Tier 4~5 성채는 전용 석조 아슐라 셰이더 버킷을 적용한다.
+        const compacted = compactStaticSubMeshes(
+          rawSubMeshes,
+          isCitadelDistrictSlot(slot) ? mergedCitadelStoneMaterial : mergedMatteMaterial,
+        );
         subMeshes = compacted;
         if (compacted.length < rawSubMeshes.length) {
           const compactRoot = new Group();
@@ -1135,17 +1358,18 @@ export function createWorldAssetRegistry(
       let mat: Material = sub.material;
       let useInstanceColor = false;
       if (sub.isRoofTint && sub.material instanceof MeshStandardMaterial) {
+        const citadelTile = isCitadelDistrictSlot(opts.slot);
         if (hasPerInstanceTint) {
           // instanceColor와 곱해지도록 중립 화이트 베이스(0xffffff)를 캐시해 사용한다.
-          mat = getTintedRoofMaterial(sub.material, 0xffffff);
+          mat = getTintedRoofMaterial(sub.material, 0xffffff, citadelTile);
           useInstanceColor = true;
         } else if (opts.colorTintHex !== undefined) {
-          mat = getTintedRoofMaterial(sub.material, opts.colorTintHex);
+          mat = getTintedRoofMaterial(sub.material, opts.colorTintHex, citadelTile);
         }
       }
 
       const inst = new InstancedMesh(sub.geometry, mat, count);
-      inst.castShadow = castShadow;
+      inst.castShadow = castShadow && !(mat instanceof MeshStandardMaterial && mat.transparent);
       inst.receiveShadow = receiveShadow;
       inst.userData["slot"] = opts.slot;
       if (instanceMeta) {
@@ -1316,6 +1540,7 @@ export function createWorldAssetRegistry(
       }
       mergedGeometries.length = 0;
       mergedMatteMaterial.dispose();
+      mergedCitadelStoneMaterial.dispose();
       mergedMetallicMaterial.dispose();
       for (const geo of ownedExtractedGeos) {
         geo.dispose();

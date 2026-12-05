@@ -4939,6 +4939,21 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: var(--warn);
 }
 
+/* 원거리 3링 항공 표지 축약 형태 (티어 서브텍스트 숨김 · 슬림 패딩으로 스카이라인 정돈) */
+.the-world-actor-anchor.is-distant .the-world-sky-pin {
+  padding: 2px 8px;
+  gap: 4px;
+}
+
+.the-world-actor-anchor.is-distant .the-world-sky-pin-tier {
+  display: none;
+}
+
+.the-world-actor-anchor.is-distant .the-world-sky-pin-stem {
+  height: 10px;
+  opacity: 0.45;
+}
+
 .the-world-sky-pin-dot {
   width: 7px;
   height: 7px;
@@ -11584,13 +11599,48 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-minimap-dial {
   position: relative;
-  width: 128px;
-  height: 128px;
+  width: 136px;
+  height: 136px;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 42%, oklch(20% 0.022 165 / 80%), oklch(13% 0.018 250 / 90%));
   backdrop-filter: blur(14px) saturate(135%);
   border: 1.5px solid color-mix(in oklch, var(--mongle-amber) 48%, oklch(100% 0 0 / 18%));
   box-shadow: var(--shadow-soft), inset 0 0 0 2px oklch(100% 0 0 / 7%);
+}
+
+.the-world-minimap-controls {
+  position: absolute;
+  top: -12px;
+  right: -4px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.the-world-minimap-expand-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid oklch(100% 0 0 / 16%);
+  background: oklch(16% 0.016 250 / 88%);
+  color: oklch(86% 0.01 85);
+  cursor: pointer;
+}
+
+.the-world-minimap-expand-btn:hover {
+  background: oklch(24% 0.018 250 / 94%);
+  color: oklch(99% 0 0);
+}
+
+.the-world-minimap-expand-btn:focus-visible,
+.the-world-minimap-icon-btn:focus-visible,
+.the-world-minimap-link-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
 }
 
 .the-world-minimap-svg {
@@ -11601,9 +11651,41 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-minimap-ring {
   fill: none;
-  stroke: oklch(92% 0.015 85 / 12%);
+  stroke: oklch(92% 0.015 85 / 16%);
   stroke-width: 0.9;
   stroke-dasharray: 2.5 3.5;
+}
+
+.the-world-minimap-ring.is-outer-ring {
+  stroke-dasharray: 3.5 3;
+}
+
+.the-world-minimap-ring-tag {
+  fill: oklch(86% 0.01 250 / 56%);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  pointer-events: none;
+}
+
+.the-world-minimap-shared-link {
+  fill: none;
+  stroke: color-mix(in oklch, var(--mongle-amber) 42%, oklch(84% 0.012 250 / 48%));
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+  opacity: 0.56;
+  transition: opacity var(--duration-fast) var(--ease-soft), stroke-width var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-minimap-shared-link.is-highlighted {
+  stroke: color-mix(in oklch, var(--mongle-amber) 82%, var(--mongle-teal));
+  stroke-width: 2.1;
+  stroke-dasharray: none;
+  opacity: 0.94;
+}
+
+.the-world-minimap-shared-link.is-dimmed {
+  opacity: 0.14;
 }
 
 .the-world-minimap-brook {
@@ -11666,9 +11748,51 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-minimap-village-dot {
   fill: var(--mm-tone);
-  stroke: oklch(98% 0.01 85 / 88%);
-  stroke-width: 1.2;
+  stroke: oklch(14% 0.016 250 / 90%);
+  stroke-width: 1.35;
   transition: transform var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-minimap-tier5-halo {
+  fill: none;
+  stroke: color-mix(in oklch, var(--mongle-amber) 76%, oklch(96% 0.008 85));
+  stroke-width: 1.2;
+  opacity: 0.82;
+}
+
+.the-world-minimap-attn-bg {
+  fill: var(--warn);
+  stroke: oklch(14% 0.016 250 / 92%);
+  stroke-width: 1.1;
+}
+
+.the-world-minimap-attn-mark {
+  fill: oklch(14% 0.012 250);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-minimap-node-label-bg {
+  fill: oklch(14% 0.016 250 / 82%);
+  stroke: oklch(100% 0 0 / 14%);
+  stroke-width: 0.8;
+}
+
+.the-world-minimap-node-label.is-attention .the-world-minimap-node-label-bg {
+  stroke: color-mix(in oklch, var(--warn) 68%, transparent);
+}
+
+.the-world-minimap-node-label.is-hovered .the-world-minimap-node-label-bg {
+  fill: oklch(19% 0.018 250 / 94%);
+  stroke: color-mix(in oklch, var(--mongle-amber) 72%, transparent);
+}
+
+.the-world-minimap-node-label-text {
+  fill: oklch(96% 0.006 250);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
 }
 
 .the-world-minimap-village:hover .the-world-minimap-village-dot {
@@ -11757,9 +11881,6 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-minimap-collapse-btn {
-  position: absolute;
-  top: 2px;
-  right: 2px;
   width: 22px;
   height: 22px;
   display: inline-flex;
@@ -11844,7 +11965,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-minimap-tooltip {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 16px);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -11860,6 +11981,126 @@ html[data-window-drag="true"] .the-world-root :is(
   white-space: nowrap;
   box-shadow: var(--shadow-soft);
   pointer-events: none;
+}
+
+.the-world-minimap.is-expanded {
+  width: 428px;
+  max-width: calc(100vw - 32px);
+  border-radius: var(--radius-xl);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 34%, oklch(100% 0 0 / 16%));
+  background: oklch(14% 0.018 252 / 90%);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+}
+
+.the-world-minimap-tactical-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+}
+
+.the-world-minimap-tactical-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.the-world-minimap-tactical-title {
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: oklch(97% 0.006 250);
+  white-space: nowrap;
+}
+
+.the-world-minimap-tactical-meta {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: oklch(100% 0 0 / 8%);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  color: oklch(84% 0.01 250);
+  white-space: nowrap;
+}
+
+.the-world-minimap-tactical-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.the-world-minimap-link-toggle {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 0 / 14%);
+  background: oklch(100% 0 0 / 6%);
+  color: oklch(82% 0.01 250);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.the-world-minimap-link-toggle.is-active {
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, transparent);
+  background: color-mix(in oklch, var(--mongle-amber) 16%, transparent);
+  color: oklch(97% 0.008 85);
+}
+
+.the-world-minimap-icon-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  border: 1px solid oklch(100% 0 0 / 12%);
+  background: oklch(100% 0 0 / 6%);
+  color: oklch(88% 0.008 250);
+  cursor: pointer;
+}
+
+.the-world-minimap-icon-btn:hover {
+  background: oklch(100% 0 0 / 14%);
+  color: oklch(99% 0 0);
+}
+
+.the-world-minimap-tactical-canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 6px 10px 4px;
+}
+
+.the-world-minimap-north.is-expanded {
+  top: 10px;
+}
+
+.the-world-minimap-tactical-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 6px 12px 8px;
+  border-top: 1px solid oklch(100% 0 0 / 10%);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  color: oklch(84% 0.01 250);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.the-world-minimap-tactical-hint {
+  color: oklch(78% 0.01 250);
 }
 
 .the-world-minimap-tooltip-name {
@@ -15670,8 +15911,100 @@ html[data-window-drag="true"] .the-world-root :is(
   stroke: var(--world-minimap-dot-stroke);
 }
 
+.the-world-root[data-sky-phase="day"] .the-world-minimap-dial {
+  background: radial-gradient(
+    circle at 50% 42%,
+    oklch(97% 0.008 100 / 82%),
+    oklch(91% 0.014 230 / 88%)
+  );
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-ring {
+  stroke: oklch(34% 0.015 245 / 26%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-ring-tag {
+  fill: oklch(34% 0.016 245 / 72%);
+}
+
 .the-world-root[data-sky-phase="day"] .the-world-minimap-village-dot {
-  stroke: oklch(99% 0.004 98 / 94%);
+  stroke: oklch(22% 0.016 250 / 82%);
+  stroke-width: 1.45;
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-tier5-halo {
+  stroke: color-mix(in oklch, var(--mongle-amber) 72%, oklch(24% 0.015 250));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-shared-link {
+  stroke: color-mix(in oklch, var(--mongle-amber) 58%, oklch(34% 0.016 250 / 62%));
+  opacity: 0.62;
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-shared-link.is-highlighted {
+  stroke: color-mix(in oklch, var(--mongle-amber) 72%, oklch(26% 0.018 250));
+  opacity: 0.96;
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-node-label-bg {
+  fill: oklch(98% 0.005 98 / 88%);
+  stroke: oklch(26% 0.014 250 / 22%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-node-label-text {
+  fill: oklch(20% 0.014 250);
+}
+
+.the-world-root .the-world-minimap.is-expanded {
+  border-color: color-mix(in oklch, var(--mongle-amber) 34%, var(--world-hud-border));
+  background: var(--world-read-glass);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+}
+
+.the-world-root .the-world-minimap-tactical-header,
+.the-world-root .the-world-minimap-tactical-footer {
+  border-color: var(--world-hud-border);
+}
+
+.the-world-root .the-world-minimap-tactical-title {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-tactical-meta {
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-minimap-tactical-hint {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-minimap-link-toggle {
+  border-color: var(--world-hud-border);
+  background: var(--world-hud-glass);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-minimap-link-toggle.is-active {
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-hud-border));
+  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-hud-glass));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-expand-btn,
+.the-world-root .the-world-minimap-icon-btn {
+  border-color: var(--world-hud-border);
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-minimap-expand-btn:hover,
+.the-world-root .the-world-minimap-icon-btn:hover {
+  background: var(--world-hud-glass-hover);
+  color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-minimap-arrow {

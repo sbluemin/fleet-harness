@@ -559,3 +559,54 @@ describe("world and companion shared commodore projection", () => {
     source.dispose();
   });
 });
+
+describe("world village 2-ring district clearance and shared-theater projection", () => {
+  it("keeps 7-to-12 two-ring districts non-overlapping and tags shared districts with co-owner tones", () => {
+    for (const count of [7, 8, 9, 10, 12] as const) {
+      const theaters = Array.from({ length: count }, (_, idx) => ({
+        theaterId: idx === 0 ? "th-shared" : `th-${count}-${idx}`,
+        label: idx === 0 ? "nebula-design-kit" : `district-${idx}`,
+        status: "available" as const,
+      }));
+      const commodores: readonly ConsoleCommodoreSummary[] = [
+        makeSummary({ commodoreId: "cmd-tori", alias: "토리", theaters }),
+        makeSummary({
+          commodoreId: "cmd-bori",
+          alias: "보리",
+          theaters: [{ theaterId: "th-shared", label: "nebula-design-kit", status: "available" }],
+        }),
+      ];
+      const avatarBook: AvatarBook = {
+        [commodoreAvatarKey("cmd-tori")]: { base: 16, tone: null, origin: 2 },
+        [commodoreAvatarKey("cmd-bori")]: { base: 17, tone: null, origin: 2 },
+      };
+      const deps = createWorldDepsFixture({
+        locale: "ko",
+        commodores,
+        asksByCommodoreId: new Map(),
+      });
+      const snapshot = buildWorldSnapshot(deps, avatarBook, {}, {}, {}, {}, {});
+      const tori = snapshot.villages.find((v) => v.commodoreId === "cmd-tori");
+      expect(tori).toBeDefined();
+      expect(tori!.districts).toHaveLength(count);
+      let minPairDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < tori!.districts.length; i += 1) {
+        const a = tori!.districts[i]!;
+        for (let j = i + 1; j < tori!.districts.length; j += 1) {
+          const b = tori!.districts[j]!;
+          const dist = Math.hypot(a.x - b.x, a.z - b.z);
+          if (dist < minPairDist) minPairDist = dist;
+        }
+      }
+      // 2중 동심원 배치에서 소형 마차·2층 건물 외벽이 관통하지 않는 최소 중심 간격 보장(기존 3.84m 대비 대폭 확장)
+      expect(minPairDist).toBeGreaterThanOrEqual(count === 7 ? 5.6 : 4.6);
+
+      const shared = tori!.districts.find((d) => d.theaterId === "th-shared");
+      const exclusive = tori!.districts.find((d) => d.theaterId !== "th-shared");
+      expect(shared?.sharedCoOwnerCount).toBe(2);
+      expect(shared?.sharedCoOwnerTones).toHaveLength(2);
+      expect(shared?.sharedCoOwnerTones?.[0]).toBe(tori!.tone);
+      expect(exclusive?.sharedCoOwnerCount).toBeUndefined();
+    }
+  });
+});

@@ -62,6 +62,14 @@ const WORK_TICKER_BOX_WIDTH_PX = 188;
 const SPEECH_EXTRA_HEIGHT_PX = 46;
 const SPEECH_BOX_WIDTH_PX = 210;
 const VILLAGE_BOX_WIDTH_PX = 192;
+const VILLAGE_SIGN_BOX_HEIGHT_PX = 30;
+const VILLAGE_GROUND_MAX_SHIFT_PX = 64;
+const SKY_PIN_BOX_WIDTH_PX = 132;
+const SKY_PIN_COMPACT_BOX_WIDTH_PX = 84;
+const SKY_PIN_BOX_HEIGHT_PX = 32;
+const SKY_PIN_MAX_SHIFT_PX = 104;
+const SKY_PIN_RING3_WORLD_R_M = 62;
+const SKY_PIN_COMPACT_DISTANCE_M = 48;
 const LANDMARK_BOX_WIDTH_PX = 148;
 const LANDMARK_WIDE_BOX_WIDTH_PX = 176;
 const COLLIDE_MAX_SHIFT_PX = 36;
@@ -944,10 +952,12 @@ export const WorldLabelsOverlay = memo(
           const isCurrentVillage = currentVillageId === v.villageId;
           // 플레이어 기준 실제 수평 거리(0-GC) 계산 — 지상 시점에서는 28m 초과 원경 타 마을 푯말을 숨김
           let playerDist = v.distance;
+          let villageWorldR = 0;
           for (let s = 0; s < villageSpecs.length; s += 1) {
             const spec = villageSpecs[s]!;
             if (spec.id === v.villageId) {
               playerDist = Math.hypot(spec.x - positions.playerWorldX, spec.z - positions.playerWorldZ);
+              villageWorldR = Math.hypot(spec.x, spec.z);
               break;
             }
           }
@@ -961,6 +971,7 @@ export const WorldLabelsOverlay = memo(
           }
           let vOpacity = 1;
           let vScale = 1;
+          let isCompactFar = false;
           if (!isFlying && !isCurrentVillage && playerDist > VILLAGE_GROUND_FADE_START_M) {
             const tGroundFade = Math.min(
               1,
@@ -970,26 +981,61 @@ export const WorldLabelsOverlay = memo(
             vOpacity = 1 - tGroundFade * 0.85;
             vScale = 1 - tGroundFade * 0.12;
           } else if (isFlying) {
-            // 비행 중 항공 마을 위치 핀: 거리 페이드 + 축소로 원경 노이즈 억제
+            // 비행 중 항공 마을 위치 핀: 원거리 3링 표지 축약 + 거리 페이드로 스카이라인 뭉개짐 억제
+            const isOuterRing = villageWorldR >= SKY_PIN_RING3_WORLD_R_M;
+            isCompactFar = !isCurrentVillage && ((isOuterRing && v.distance >= SKY_PIN_COMPACT_DISTANCE_M) || v.distance >= 92);
             const tFar = Math.max(
               0,
               Math.min(1, (v.distance - SKY_PIN_FADE_START_M) / (SKY_PIN_FADE_END_M - SKY_PIN_FADE_START_M)),
             );
-            vOpacity = 0.94 - tFar * 0.50;
-            vScale = 1.0 - tFar * 0.14;
+            vOpacity = isCompactFar ? 0.72 - tFar * 0.30 : 0.96 - tFar * 0.32;
+            vScale = isCompactFar ? 0.88 - tFar * 0.10 : 1.0 - tFar * 0.10;
             visibleSkyPinCount += 1;
+          }
+          const boxW = isFlying
+            ? (isCompactFar ? SKY_PIN_COMPACT_BOX_WIDTH_PX : SKY_PIN_BOX_WIDTH_PX) * vScale
+            : VILLAGE_BOX_WIDTH_PX * vScale;
+          const boxH = (isFlying ? SKY_PIN_BOX_HEIGHT_PX : VILLAGE_SIGN_BOX_HEIGHT_PX) * vScale;
+          const maxShift = isFlying ? SKY_PIN_MAX_SHIFT_PX : VILLAGE_GROUND_MAX_SHIFT_PX;
+          const slotPriority = isFlying
+            ? (isCurrentVillage ? 1 : isCompactFar ? 3 : 2)
+            : (isCurrentVillage ? 4 : 5);
+          // 비행 중 중앙 제독 실루엣과 겹치는 항공 마을 핀은 2D 충돌 회피 전에 미리 실루엣 위로 들어 올려
+          // 같은 시선축 위의 복수 마을(예: 1링 도리 + 3링 찰떡)이 같은 Y에 재중첩되지 않고 수직 스태거되도록 한다.
+          let slotX = v.x;
+          let slotY = v.y;
+          if (isFlying) {
+            const cx = vw * 0.5;
+            const halfW = boxW * 0.5;
+            if (
+              Math.abs(slotX - cx) < 104 + halfW * 0.5
+              && slotY > vh * 0.34
+              && slotY - boxH < vh * 0.64
+            ) {
+              const liftedY = vh * 0.31;
+              const hudCeiling = TOP_HUD_CLEARANCE_PX;
+              if (liftedY - boxH >= hudCeiling + 4) {
+                slotY = liftedY;
+              } else {
+                const minSafeX = halfW + EDGE_SAFE_PADDING_PX;
+                const maxSafeX = Math.max(minSafeX, vw - halfW - EDGE_SAFE_PADDING_PX);
+                const sideOffset = 110 + halfW * 0.5;
+                const pushedX = slotX < cx ? cx - sideOffset : cx + sideOffset;
+                slotX = Math.max(minSafeX, Math.min(maxSafeX, pushedX));
+              }
+            }
           }
           pushSlot(
             `village:${v.villageId}`,
             el,
-            v.x,
-            v.y,
-            VILLAGE_BOX_WIDTH_PX * vScale,
-            COLLIDE_Y_THRESHOLD_PX * vScale,
-            COLLIDE_MAX_SHIFT_PX,
-            isFlying ? 1 : isCurrentVillage ? 4 : 5,
+            slotX,
+            slotY,
+            boxW,
+            boxH,
+            maxShift,
+            slotPriority,
             isFlying && isCurrentVillage ? 0 : playerDist,
-            !isFlying && !isCurrentVillage && playerDist > VILLAGE_GROUND_FADE_START_M,
+            isFlying ? isCompactFar : (!isCurrentVillage && playerDist > VILLAGE_GROUND_FADE_START_M),
             false,
             vOpacity,
             vScale,
@@ -1180,14 +1226,52 @@ export const WorldLabelsOverlay = memo(
             : TOP_HUD_HARD_HIDE_PX;
         };
 
-        // 2D screen-space priority vertical repel (maxShift <= 36px, top HUD 64px safe margin):
+        const hasOverlapAtY = (curr: DeclutterSlot, candY: number, limit: number): boolean => {
+          const candTop = candY - curr.boxHeight;
+          const candBottom = candY;
+          for (let j = 0; j < limit; j += 1) {
+            const other = pool[j]!;
+            if (other.opacity <= 0.15) continue;
+            const halfW = (curr.boxWidth + other.boxWidth) * 0.5;
+            if (Math.abs(curr.x - other.x) >= halfW) continue;
+            const otherTop = other.y - other.boxHeight;
+            const otherBottom = other.y;
+            if (candTop < otherBottom - 2 && otherTop < candBottom - 2) {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        // 2D screen-space priority vertical stagger (0-GC, top HUD safe margin):
         // Anchor transforms use translate(-50%, -100%), so each box spans [y - boxHeight, y].
         const repelSlotAgainstPrior = (curr: DeclutterSlot, limit: number): boolean => {
           const hudHardHide = resolveHudHardHide(curr.x, curr.boxWidth);
           const minY = Math.max(curr.baseY - curr.maxShift, hudHardHide + curr.boxHeight);
           const maxY = Math.min(curr.baseY + curr.maxShift, vh - 14);
 
+          if (!hasOverlapAtY(curr, curr.y, limit)) {
+            return false;
+          }
+
           if (minY <= maxY) {
+            // 다중 마을이 같은 시선축에 일렬로 겹칠 때(18마을 3중 링 스카이라인) 상·하 수직 스태거 레인을 순차 탐색해 첫 비겹침 위치를 선택
+            const step = curr.boxHeight + 6;
+            const maxSteps = Math.max(1, Math.min(4, Math.ceil(curr.maxShift / Math.max(12, step))));
+            for (let s = 1; s <= maxSteps; s += 1) {
+              const upCand = curr.baseY - step * s;
+              if (upCand >= minY && upCand <= maxY && !hasOverlapAtY(curr, upCand, limit)) {
+                curr.y = upCand;
+                return false;
+              }
+              const downCand = curr.baseY + step * s;
+              if (downCand >= minY && downCand <= maxY && !hasOverlapAtY(curr, downCand, limit)) {
+                curr.y = downCand;
+                return false;
+              }
+            }
+
+            // 정밀 레인 탐색에서 못 찾으면 기존 인접 경계 밀어내기로 1회 보정
             for (let j = 0; j < limit; j += 1) {
               const other = pool[j]!;
               if (other.opacity <= 0.15) continue;
@@ -1200,8 +1284,8 @@ export const WorldLabelsOverlay = memo(
               const otherBottom = other.y;
               if (currTop >= otherBottom || otherTop >= currBottom) continue;
 
-              const upY = curr.y + (otherTop - currBottom);
-              const downY = curr.y + (otherBottom - currTop);
+              const upY = curr.y + (otherTop - currBottom) - 4;
+              const downY = curr.y + (otherBottom - currTop) + 4;
               const canPushUp = upY >= minY;
               const canPushDown = downY <= maxY;
 
@@ -1211,7 +1295,6 @@ export const WorldLabelsOverlay = memo(
               } else if (!canPushUp && canPushDown) {
                 targetY = downY;
               } else if (canPushUp && canPushDown) {
-                // 상단 HUD 안전 여백(64px)과 최대 이동량(36px) 안에서 캐릭터 몸통 가림을 줄이도록 상향 우선, 하향이 훨씬 짧으면 하향 선택
                 targetY = curr.y <= other.y || Math.abs(upY - curr.y) <= Math.abs(downY - curr.y) + 10
                   ? upY
                   : downY;
@@ -1226,27 +1309,14 @@ export const WorldLabelsOverlay = memo(
             }
           }
 
-          for (let j = 0; j < limit; j += 1) {
-            const other = pool[j]!;
-            if (other.opacity <= 0.15) continue;
-            const halfW = (curr.boxWidth + other.boxWidth) * 0.5;
-            if (Math.abs(curr.x - other.x) >= halfW) continue;
-            const nextTop = curr.y - curr.boxHeight;
-            const nextBottom = curr.y;
-            const otherTop = other.y - other.boxHeight;
-            const otherBottom = other.y;
-            if (nextTop < otherBottom - 2 && otherTop < nextBottom - 2) {
-              return true;
-            }
-          }
-          return false;
+          return hasOverlapAtY(curr, curr.y, limit);
         };
 
         for (let i = 1; i < slotCount; i += 1) {
           const curr = pool[i]!;
           const stillColliding = repelSlotAgainstPrior(curr, i);
           if (stillColliding) {
-            if (curr.priority === 1 && !curr.hideSpeech) {
+            if (curr.key.startsWith("actor:") && curr.priority === 1 && !curr.hideSpeech) {
               // 다중 집결 시 말풍선끼리 겹치면 하위 우선순위 말풍선만 자동 접고 compact 이름표 크기로 다시 충돌 해소
               curr.hideSpeech = true;
               curr.boxWidth = COLLIDE_X_THRESHOLD_PX;
@@ -1255,6 +1325,9 @@ export const WorldLabelsOverlay = memo(
               curr.y = curr.baseY;
               const compactStillColliding = repelSlotAgainstPrior(curr, i);
               curr.opacity = compactStillColliding ? 0 : Math.max(curr.opacity, 0.88);
+            } else if (curr.key.startsWith("village:")) {
+              // 수직 스태거 한도를 넘어서까지 앞선 마을 표지와 겹치는 원경 마을 표지는 뭉개지지 않도록 깔끔히 숨김
+              curr.opacity = 0;
             } else if (curr.priority >= 3 && curr.key.startsWith("actor:")) {
               // 밀집 구역에서 상위 우선순위(상호작용·선택·말풍선·사령관) 라벨과 겹치는 일반 지휘관/구성원 이름표는 깔끔히 숨김
               curr.opacity = 0;
@@ -1336,25 +1409,6 @@ export const WorldLabelsOverlay = memo(
             && slot.y > vh - MINIMAP_CLEARANCE_H_PX
           ) {
             slot.opacity = 0;
-          }
-
-          // 비행 중 하늘 마을 핀이 화면 중앙 제독 아바타 몸과 겹치면 실루엣 바깥(위쪽 또는 좌/우)으로 회피 이동
-          if (isFlying && slot.key.startsWith("village:") && slot.opacity > 0.03) {
-            const cx = vw * 0.5;
-            if (
-              Math.abs(slot.x - cx) < 104 + halfW * 0.5
-              && slot.y > vh * 0.34
-              && slot.y - slot.boxHeight < vh * 0.64
-            ) {
-              const liftedY = vh * 0.31;
-              if (liftedY - slot.boxHeight >= hudCeiling + 4) {
-                slot.y = liftedY;
-              } else {
-                const sideOffset = 110 + halfW * 0.5;
-                const pushedX = slot.x < cx ? cx - sideOffset : cx + sideOffset;
-                slot.x = Math.max(minSafeX, Math.min(maxSafeX, pushedX));
-              }
-            }
           }
 
           // 비행 중에는 비행 중인 제독 캐릭터 얼굴/실루엣 중앙을 가리는 원거리 마을·사령관 표지판 자동 숨김
