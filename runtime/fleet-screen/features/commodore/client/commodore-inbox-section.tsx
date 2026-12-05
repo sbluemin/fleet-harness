@@ -1025,8 +1025,7 @@ function saveDescriptionBoxHeight(height: number): void {
 }
 
 /**
- * 사람이 적는 이 사령관 소개 — 데스크톱 신경망의 설명 노드 상세와 폰 정보 화면 맨 위가 함께 쓴다. 사령관은 읽기만 하고, 저장하면 개정이
- * 오르며 사령관을 깨운다.
+ * 데스크톱 신경망과 폰 정보 화면이 공유하는 사령관 설명 편집기. 여기서 설명을 바꾸면 개정이 오르고 사령관을 깨운다.
  */
 export function CommodoreDescription({ t, commodoreId, description, onFail, onClear, phone = false, online = true, autoEditKey }: { readonly t: T; readonly commodoreId: string; readonly description: { readonly text: string; readonly rev: number; readonly updatedAt: number }; readonly onFail: (error: unknown) => void; readonly onClear: () => void; readonly phone?: boolean; readonly online?: boolean; readonly autoEditKey?: number }) {
   const [draft, setDraft] = useState(() => sheetDraft(commodoreId).description ?? description.text);

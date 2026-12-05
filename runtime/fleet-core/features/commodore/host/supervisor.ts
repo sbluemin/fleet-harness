@@ -1680,13 +1680,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
   };
 
   // 설명·메시지·좌표 — 저장소 사건이 깨움 이유다.
-  cleanups.push(deps.store.subscribe((event) => {
+  cleanups.push(deps.store.subscribe((event, meta) => {
     let runner = runners.get(event.commodoreId);
     if (event.op === "state") {
       if (event.change === "created") { sync(); return; }
       if (!runner) return;
       if (event.change === "routines") { scheduleRoutines(runner); return; }
-      if (event.change === "description") wake(runner, "description", { detail: `rev ${event.state.description.rev}` });
+      if (event.change === "description" && meta?.wake !== false) wake(runner, "description", { detail: `rev ${event.state.description.rev}` });
       else if (event.change === "coordinates" || event.change === "plugins") { runner.rotateNext ??= "replaced"; }
       return;
     }

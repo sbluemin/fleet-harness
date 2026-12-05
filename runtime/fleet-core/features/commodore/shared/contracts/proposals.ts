@@ -10,7 +10,7 @@ export const DESCRIPTION_PROPOSAL_TYPE = "commodore.description";
 export interface DescriptionProposalPayload {
   /** 제안한 사령관. */
   readonly proposerId: string;
-  /** 설명을 바꿀 사령관. 제안한 사령관 자신이어도 된다. */
+  /** 설명을 바꿀 다른 사령관. 자기 대상 변경은 승인 제안 없이 즉시 반영된다. */
   readonly targetId: string;
   /** 제안 문안. `MAX_DESCRIPTION` 이내. 승인하면 그 순간의 설명을 이 문안으로 덮어쓴다. */
   readonly text: string;

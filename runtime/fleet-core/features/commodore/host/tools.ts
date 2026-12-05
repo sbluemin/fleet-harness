@@ -241,11 +241,11 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
   const descriptionSpec = defineConsoleTool({
     name: "console_description",
     description: proposals
-      ? "The person's account of who you are and what you are for: current text and revision. You cannot edit it; propose changes for the person to approve."
-      : "The person's account of who you are and what you are for: current text and revision. You cannot edit it.",
+      ? "Your role and purpose, with revision. Use propose to update your own description immediately; changing another Commodore's requires the person's approval."
+      : "Your role and purpose, with revision. Read only.",
     actions: {
       read: { kind: "read", callers: ["commodore"], input: z.object({}) },
-      propose: { kind: "write", callers: ["commodore"], input: z.object({ targetId: ids.describe("Any Commodore's id, including your own. A new proposal replaces the previous one."), text: z.string().max(MAX_DESCRIPTION).describe("New description. Approving overwrites the current text; nothing changes until then.") }) },
+      propose: { kind: "write", callers: ["commodore"], input: z.object({ targetId: ids.describe("Commodore id. For another Commodore, replaces any pending proposal for that target."), text: z.string().max(MAX_DESCRIPTION).describe("Full replacement description.") }) },
       proposals: { kind: "read", callers: ["commodore"], input: z.object({}) },
       withdraw: { kind: "write", callers: ["commodore"], input: z.object({ id: z.string().uuid().describe("Proposal id from proposals; only your own.") }) },
     },
@@ -263,7 +263,10 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         if (!proposals) throw new Error("proposal_unavailable");
         if (call.action === "propose") {
           const proposed = proposals.propose(call.targetId, call.text);
-          return text({ id: proposed.id, targetId: call.targetId, status: proposed.status, createdAt: stamp(proposed.createdAt) });
+          if (proposed.kind === "applied") {
+            return text({ targetId: proposed.targetId, status: "applied", rev: proposed.description.rev, updatedAt: stamp(proposed.description.updatedAt) });
+          }
+          return text({ id: proposed.request.id, targetId: call.targetId, status: proposed.request.status, createdAt: stamp(proposed.request.createdAt) });
         }
         if (call.action === "proposals") {
           return text({
