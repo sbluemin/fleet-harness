@@ -94,13 +94,15 @@ export const patchObjectiveSchema = z.object({
 export const memberLaunchSchema = z.object({ mode: z.literal("model"), model: z.string().trim().min(1).max(128), effort: z.string().max(32).optional() }).strict();
 export const memberAddSchema = z.object({ role: z.string().trim().min(1).max(MAX_ROLE), brief: z.string().max(300).optional(), launch: memberLaunchSchema.optional() }).strict();
 export const memberPatchSchema = z.object({ role: memberAddSchema.shape.role.optional(), brief: z.string().max(300).nullable().optional(), launch: memberLaunchSchema.nullable().optional() }).strict();
-const criterionText = z.string().trim().min(1).max(MAX_CRITERION_TEXT);
+const nonemptyCriterionText = z.string().trim().min(1);
+const criterionText = nonemptyCriterionText.max(MAX_CRITERION_TEXT);
+const proposedCriterionText = nonemptyCriterionText.max(100);
 
 export const criterionAddSchema = z.object({ text: criterionText }).strict();
 export const criterionPatchSchema = z.object({ text: criterionText }).strict();
 export const criterionProposalSchema = z.union([
-  z.object({ text: criterionText }).strict(),
-  z.object({ revise: z.union([z.number().int().min(1), ids]), text: criterionText }).strict(),
+  z.object({ text: proposedCriterionText }).strict(),
+  z.object({ revise: z.union([z.number().int().min(1), ids]), text: proposedCriterionText }).strict(),
   z.object({ retire: z.union([z.number().int().min(1), ids]), reason: criterionText }).strict(),
   z.object({ recheck: z.union([z.number().int().min(1), ids]), reason: criterionText }).strict(),
 ]);

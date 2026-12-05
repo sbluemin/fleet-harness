@@ -1993,7 +1993,10 @@ describe("Objectives contract", () => {
     expect(launches.filter((entry) => entry.dormant)).toHaveLength(1);
     expect(objectiveRecords.has(as)).toBe(true);
     const before = events.length;
-    expect((await plan([{ revise: 1, text: "tests and types pass" }, { text: "lint passes" }, { retire: second.id, reason: "redundant" }])).isError).toBe(false);
+    const atLimit = "가".repeat(100);
+    expect((await plan([{ text: atLimit + "나" }])).structuredContent.error).toBe("invalid_arguments");
+    expect((await plan([{ revise: 1, text: atLimit + "나" }])).structuredContent.error).toBe("invalid_arguments");
+    expect((await plan([{ revise: 1, text: atLimit }, { text: atLimit }, { retire: second.id, reason: "r".repeat(300) }])).isError).toBe(false);
     expect(events.length).toBe(before + 1); // 임무와 제안을 한 번의 저장/방송으로 적용한다.
     expect(store.find(as)!.criteria).toMatchObject([{ text: "tests pass" }, { text: "copy unchanged" }]);
     expect(store.find(as)!.criteriaProposals).toHaveLength(3);
@@ -2085,10 +2088,11 @@ describe("Objectives contract", () => {
     expect(() => launch.planApplied(as, { members: [{ role: "build" }] })).toThrow("invalid_arguments");
     expect((await call("plan", { objectiveId: as, criteria: [{ revise: first.id, text: "commander rewrite" }] }, as)).isError).toBe(false);
     const proposalId = store.find(as)!.criteriaProposals[0]!.id;
-    expect((await route("criterion/patch", { objectiveId: as, criterionId: first.id, patch: { text: "person's latest" } })).status).toBe(200);
+    const personText = "나".repeat(300);
+    expect((await route("criterion/patch", { objectiveId: as, criterionId: first.id, patch: { text: personText } })).status).toBe(200);
     expect(store.find(as)!.criteriaProposals).toEqual([]);
     expect((await route("criterion/approve", { objectiveId: as, proposalId })).value).toEqual({ error: "unknown_proposal" });
-    expect(store.find(as)!.criteria.find((criterion) => criterion.id === first.id)!.text).toBe("person's latest");
+    expect(store.find(as)!.criteria.find((criterion) => criterion.id === first.id)!.text).toBe(personText);
     // 전달을 기다리는 동안 생긴 편집은 스티어가 지우거나 옛 문구로 덮지 않는다.
     store.setEdited(as, ["note"]);
     hostFault.duringSend = () => { store.criterionPatch(as, first.id, "edited during send"); store.setEdited(as, ["criteria"]); };
