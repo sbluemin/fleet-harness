@@ -73,10 +73,14 @@ describe("Antigravity manual quota UI contract", () => {
   it("never calls POST quota/antigravity/refresh on mount, global refresh, or elapsed ticks; updates only on explicit click and preserves cache on failure", async () => {
     const t0 = Date.now();
     const calls: Array<{ readonly path: string; readonly method: string; readonly body?: unknown }> = [];
+    const windows = [
+      { id: "session", usedPercent: 25 },
+      { id: "weekly", scope: "pool:claude-and-gpt-models", usedPercent: 99 },
+    ] as const;
     let nextAgyResponse: () => Promise<Response> = async () =>
       jsonResponse({
         status: "ok",
-        windows: [{ id: "session", usedPercent: 25 }],
+        windows,
         fetchedAt: t0,
       } satisfies ProviderDto);
 
@@ -117,6 +121,7 @@ describe("Antigravity manual quota UI contract", () => {
     expect(agyPosts[0]).toEqual({ path: "quota/antigravity/refresh", method: "POST", body: "{}" });
     expect(agySection().textContent).toContain("Session");
     expect(agySection().textContent).toContain("25%");
+    expect(agySection().textContent).not.toContain("99%");
     expect(agySection().textContent).toContain("Updated just now");
 
     // 4. Local elapsed-time tick updates label without calling POST again
@@ -130,7 +135,7 @@ describe("Antigravity manual quota UI contract", () => {
     nextAgyResponse = async () =>
       jsonResponse({
         status: "error",
-        windows: [{ id: "session", usedPercent: 25 }],
+        windows,
         fetchedAt: t0,
       } satisfies ProviderDto);
     act(() => { agyRefreshBtn().click(); });
@@ -142,7 +147,7 @@ describe("Antigravity manual quota UI contract", () => {
     // Toolbar readings still surface the cached Antigravity window even in error state
     const readings = toolbarReadings(getQuotaSummarySnapshot().data, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT);
     const agyReading = readings.find((r) => r.id === "antigravity");
-    expect(agyReading?.lines[0]?.usedPercent).toBe(25);
+    expect(agyReading?.lines.map((line) => line.usedPercent)).toEqual([25]);
   });
 
   it("drops late POST responses across server switch and protects newer POST results from late GET summary", async () => {
