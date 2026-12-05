@@ -147,6 +147,35 @@
 .side-bar-commander-list .side-bar-cluster-row:hover .commander-row-glyphs,
 .commander-tab--card .side-bar-cluster-row:focus-within .commander-row-glyphs,
 .side-bar-commander-list .side-bar-cluster-row:focus-within .commander-row-glyphs { display: inline-flex; }
+/* 좌측 컴팩트 행의 보조 단추는 행 끝에 붙인다. 제목·임무 링의 폭을 쓰지 않고,
+   스크롤 목록 밖으로 포인터를 옮기는 동안에도 같은 행의 호버가 이어진다. */
+@supports (anchor-scope: --commander-row) {
+  .side-bar-commander-list .side-bar-cluster-row--compact-objective {
+    anchor-name: --commander-row;
+    anchor-scope: --commander-row;
+  }
+  /* 공통 눌림 축소가 fixed 도구의 기준 상자를 바꾸면 포인터를 뗄 때 다른 곳이 눌린다. */
+  .side-bar-commander-list .side-bar-cluster-row--compact-objective:active {
+    transform: none !important;
+  }
+  .side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs {
+    position: fixed;
+    position-anchor: --commander-row;
+    left: anchor(right);
+    top: anchor(center);
+    translate: 0 -50%;
+    position-visibility: anchors-visible;
+    padding: 3px;
+    border-radius: var(--radius-xs);
+    background: var(--surface-panel);
+    box-shadow: var(--popover-surface-shadow);
+  }
+  /* 폭 조절 손잡이를 건너는 4px에서도 도구의 호버를 잃지 않는다.
+     포인터가 행·도구를 벗어나면 손잡이는 원래 층에서 바로 잡힌다. */
+  .objective-records-side-bar:has(.side-bar-commander-list .side-bar-cluster-row--compact-objective:hover) .objective-records-side-bar-resize-handle {
+    z-index: -1;
+  }
+}
 .commander-row-glyph { position: relative; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-tertiary); cursor: pointer; }
 .commander-row-glyph svg { width: 14px; height: 14px; }
 .commander-row-glyph:hover { background: var(--wash-hover); color: var(--text-primary); }
