@@ -274,12 +274,12 @@ export function TabStrip({
           {model.tabs.map((tab) => (
             <div
               key={tab.id}
-              className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}`}
+              className={`fc-tab${tab.active ? " is-active" : ""}${tab.loading ? " is-loading" : ""}${tab.isAgent ? " is-agent" : ""}${tab.isWorking ? " is-working" : ""}`}
               role="tab"
               tabIndex={0}
               data-id={tab.id}
               aria-selected={tab.active}
-              aria-label={tab.title}
+              aria-label={tab.activeActor ? `${tab.title} · ${t("tab.workingBy", { actor: tab.activeActor })}` : tab.title}
               title={tab.tooltip}
               onMouseDown={(event) => handleTabMouseDown(event, tab)}
               onClick={() => handleTabClick(tab)}
@@ -287,8 +287,14 @@ export function TabStrip({
             >
               <TabFavicon src={tab.favicon} />
               <span className="fc-tab-title">{tab.title}</span>
+              {tab.isWorking && <span className="fc-tab-pulse" aria-hidden="true" />}
               {tab.isAgent && (
-                <span className="fc-tab-agent" role="img" aria-label={t("space.agentTab")}>
+                <span
+                  className="fc-tab-agent"
+                  role="img"
+                  title={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
+                  aria-label={tab.activeActor ? t("tab.workingBy", { actor: tab.activeActor }) : t("space.agentTab")}
+                >
                   <AgentGlyph />
                 </span>
               )}

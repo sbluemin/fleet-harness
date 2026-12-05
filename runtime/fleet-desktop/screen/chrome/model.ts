@@ -7,8 +7,10 @@
 import type {
   ChromeSnapshot,
   ChromeViewOnly,
+  DesktopBrowserActiveAction,
   DesktopBrowserChromeSpace,
   DesktopBrowserChromeTab,
+  DesktopBrowserTabViewport,
 } from "../../bridge/chrome.js";
 import type { ChromeTranslator } from "./messages.js";
 
@@ -119,6 +121,12 @@ export interface AddressBarModel {
   readonly working: boolean;
   readonly spacesLabel: string;
   readonly spacesTitle: string;
+  /** C3: Active tab or space viewport set by an agent (for persistent reset chip). */
+  readonly agentViewport: { readonly width: number; readonly height: number; readonly preset: string } | null;
+  /** C2: Agent is actively working in another tab of the currently viewed space. */
+  readonly bgActiveAction: { readonly tabId: string; readonly actor: string; readonly summary: string } | null;
+  /** V2/Defect #8: Windows docked chrome needs visual separation from OS window captions. */
+  readonly winDockedCloseSep: boolean;
 }
 
 export type AddressBarDensity = "normal" | "compact" | "tight";
@@ -156,6 +164,8 @@ export interface AddressBarOverflowInput {
   readonly showNav: boolean;
   readonly showClose: boolean;
   readonly showViewMark: boolean;
+  /** Extra horizontal budget reserved for inline status chips (e.g. background-action / viewport chip). */
+  readonly extraChipPx?: number;
 }
 
 const DEFAULT_OVERFLOW_LAYOUT: AddressBarOverflowLayout = {
@@ -199,7 +209,8 @@ export function deriveAddressBarOverflowLayout(input: AddressBarOverflowInput): 
 
   const leading = Math.max(0, input.leadingPx);
   const trailing = Math.max(0, input.trailingPx);
-  const availablePx = Math.max(0, input.stripWidthPx - leading - trailing);
+  const extraChip = Math.max(0, input.extraChipPx ?? 0);
+  const availablePx = Math.max(0, input.stripWidthPx - leading - trailing - extraChip);
   const navCount = input.showNav ? 3 : 0;
   const fixedTailCount = 1 /* more */ + (input.showClose ? 1 : 0);
   const allButtons = navCount + 2 /* detach + spaces */ + fixedTailCount;
@@ -347,6 +358,28 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
   const spacesLabel = elsewhereTip ? `${spacesTip} · ${elsewhereTip}` : spacesTip;
   const spacesTitle = spacesOpen ? "" : spacesLabel;
   const urlValue = tab?.url === "about:blank" ? "" : (tab?.url ?? "");
+  const effectiveViewport: DesktopBrowserTabViewport | null = tab?.viewport ?? chrome?.viewport ?? null;
+  const agentViewport =
+    effectiveViewport
+    && effectiveViewport.setBy === "agent"
+    && effectiveViewport.width > 0
+    && effectiveViewport.height > 0
+      ? {
+          width: Math.round(effectiveViewport.width),
+          height: Math.round(effectiveViewport.height),
+          preset: effectiveViewport.preset,
+        }
+      : null;
+  const bgActiveAction =
+    space?.activeAction && space.activeAction.tabId !== chrome?.activeTabId
+      ? {
+          tabId: space.activeAction.tabId,
+          actor: space.activeAction.actor,
+          summary: formatActiveActionStatus(space.activeAction, t),
+        }
+      : null;
+  const showClose = state.mode === "pane" || viewing;
+  const winDockedCloseSep = state.platform === "win32" && state.mode === "pane" && showClose;
 
   return {
     leadingPx: topStrip ? state.leading : 0,
@@ -365,7 +398,7 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
     inputReadOnly: viewLocked,
     detachLabel: t(state.mode === "window" ? "reattach" : "detach"),
     detachGlyph: state.mode === "window" ? "↙" : "↗",
-    showClose: state.mode === "pane" || viewing,
+    showClose,
     closeLabel: viewing ? t(state.viewOnly?.control ? "remote.close" : "viewOnly.close") : t("close"),
     viewBadge: state.viewOnly ? (state.viewOnly.control ? t("remote.badge") : t("viewOnly")) : null,
     viewPlace: state.viewOnly ? state.viewOnly.place : null,
@@ -380,6 +413,9 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
     working: elsewhere && !needsYou,
     spacesLabel,
     spacesTitle,
+    agentViewport,
+    bgActiveAction,
+    winDockedCloseSep,
   };
 }
 
@@ -391,6 +427,10 @@ export interface TabRowModel {
   readonly active: boolean;
   readonly loading: boolean;
   readonly isAgent: boolean;
+  /** C2: Agent currently operating this tab (if known). */
+  readonly activeActor: string | null;
+  /** C2: True when an agent is actively performing work in this tab right now. */
+  readonly isWorking: boolean;
   readonly closeLocked: boolean;
   readonly closeTitle: string;
 }
@@ -427,14 +467,25 @@ export function deriveTabStripModel(state: ChromeSnapshot, t: ChromeTranslator):
     const isAgent = agentIds.has(tab.id);
     const active = tab.id === chrome?.activeTabId;
     const closeLocked = viewLocked || (agentLocked && (active || isAgent));
+    const activeActor =
+      tab.activeActor
+      || (space?.activeAction?.tabId === tab.id ? space.activeAction.actor : null)
+      || (space?.pointer?.tabId === tab.id && space.pointer.actor ? space.pointer.actor : null)
+      || null;
+    const isWorking =
+      shownDriving
+      && (isAgent || space?.activeAction?.tabId === tab.id || space?.pointer?.tabId === tab.id);
+    const actorSuffix = activeActor ? ` · ${t("tab.workingBy", { actor: activeActor })}` : isAgent ? ` · ${t("space.agentTab")}` : "";
     return {
       id: tab.id,
       title,
-      tooltip: isAgent ? `${title} — ${tab.url} · ${t("space.agentTab")}` : `${title} — ${tab.url}`,
+      tooltip: `${title} — ${tab.url}${actorSuffix}`,
       favicon: isSafeFaviconSrc(tab.favicon) ? tab.favicon : null,
       active,
       loading: tab.loading,
       isAgent,
+      activeActor,
+      isWorking,
       closeLocked,
       closeTitle: closeLocked && agentLocked ? t("control.locked") : t("closeTab"),
     };
@@ -506,4 +557,92 @@ export function deriveEmptyStageModel(
       : t("emptyBody");
 
   return { visible: true, title, body };
+}
+
+export interface EmulatedFrameInPage {
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly width: number;
+  readonly height: number;
+  readonly emulated: boolean;
+}
+
+/**
+ * V1/Defect #2: Computes the centered emulated viewport frame inside `pageRect` (in Chrome CSS px),
+ * matching `computeEmulatedViewportRect` in `browser-views.ts` divided by `zoom`.
+ */
+export function computeEmulatedFrameInPage(
+  pageWidth: number,
+  pageHeight: number,
+  viewport: DesktopBrowserTabViewport | null | undefined,
+  zoom: number,
+): EmulatedFrameInPage {
+  const safeW = Math.max(0, pageWidth);
+  const safeH = Math.max(0, pageHeight);
+  const z = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0 || safeW <= 0 || safeH <= 0) {
+    return { offsetX: 0, offsetY: 0, width: safeW, height: safeH, emulated: false };
+  }
+  const width = Math.min(safeW, Math.max(1, viewport.width / z));
+  const height = Math.min(safeH, Math.max(1, viewport.height / z));
+  const offsetX = Math.max(0, Math.floor((safeW - width) / 2));
+  const offsetY = Math.max(0, Math.floor((safeH - height) / 2));
+  return { offsetX, offsetY, width, height, emulated: true };
+}
+
+/**
+ * Formats an active browser tool action into a localized human-readable status label
+ * without exposing raw English tool IDs in the UI. Falls back to `t("control.agent")`
+ * for any unmapped tool or action.
+ */
+export function formatActiveActionStatus(
+  action: DesktopBrowserActiveAction | null | undefined,
+  t: ChromeTranslator,
+): string {
+  if (!action) return t("control.agent");
+  const sub = action.summary.trim().split(/\s+/u)[0]?.toLowerCase() ?? "";
+  switch (action.tool) {
+    case "navigate":
+      return t("control.action.navigate");
+    case "act":
+      if (sub === "click") return t("control.action.click");
+      if (sub === "fill" || sub === "select" || sub === "check" || sub === "uncheck") return t("control.action.input");
+      return t("control.agent");
+    case "form_input":
+      return t("control.action.input");
+    case "computer":
+      if (sub === "wait") return t("control.action.wait");
+      if (sub === "left_click" || sub === "right_click" || sub === "double_click" || sub === "triple_click" || sub === "hover" || sub === "left_click_drag") {
+        return t("control.action.click");
+      }
+      if (sub === "type" || sub === "key") return t("control.action.input");
+      if (sub === "scroll" || sub === "scroll_to") return t("control.action.scroll");
+      if (sub === "screenshot" || sub === "zoom") return t("control.action.capture");
+      if (sub === "accept_dialog" || sub === "dismiss_dialog") return t("control.action.dialog");
+      return t("control.agent");
+    case "wait_for":
+      return t("control.action.wait");
+    case "observe":
+    case "read_page":
+    case "find":
+    case "get_page_text":
+      return t("control.action.read");
+    case "capture":
+      return t("control.action.capture");
+    case "resize_window":
+      return t("control.action.resize");
+    case "tabs_create":
+    case "tabs_select":
+    case "tabs_close":
+    case "tabs_context":
+      return t("control.action.tabs");
+    case "read_console_messages":
+    case "read_network_requests":
+    case "javascript_tool":
+      return t("control.action.inspect");
+    case "browser_batch":
+      return t("control.action.batch");
+    default:
+      return t("control.agent");
+  }
 }

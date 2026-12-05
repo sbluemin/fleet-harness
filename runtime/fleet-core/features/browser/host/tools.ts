@@ -78,6 +78,29 @@ function touchesPage(id: string, args: Record<string, any>): boolean {
   return id !== "read_console_messages";
 }
 
+function summarizeActionLabel(tool: string, args: Record<string, any>): string {
+  switch (tool) {
+    case "navigate": return `navigate ${String(args.url ?? "").slice(0, 60)}`;
+    case "act": {
+      const target = args.target && typeof args.target === "object"
+        ? (args.target.name || args.target.selector || args.target.role || args.target.ref || "")
+        : "";
+      return `${String(args.action ?? "act")}${target ? ` ${String(target).slice(0, 48)}` : ""}`;
+    }
+    case "computer": return `${String(args.action ?? "computer")}${args.ref ? ` ${String(args.ref)}` : ""}`;
+    case "form_input": return `form_input ${String(args.ref ?? "")}`;
+    case "wait_for": return args.condition?.url ? `wait_for url` : `wait_for ${String(args.condition?.state ?? "condition")}`;
+    case "observe": return args.target ? "observe element" : "observe page";
+    case "read_page": return "read_page";
+    case "find": return `find "${String(args.query ?? "").slice(0, 32)}"`;
+    case "get_page_text": return "get_page_text";
+    case "capture": return "capture";
+    case "resize_window": return `resize_window ${String(args.preset ?? `${args.width ?? ""}x${args.height ?? ""}`)}`;
+    case "handoff": return `handoff ${String(args.action ?? "")}`;
+    default: return tool;
+  }
+}
+
 export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   const { service } = deps;
   const spec = (id: string, description: string, parameters: Record<string, unknown>, access: Access | ((args: Record<string, any>) => Access), run: (args: Record<string, any>, objectiveId: string, signal: AbortSignal, caller: Caller) => Promise<ToolResult>): AgentToolSpec => ({
@@ -100,11 +123,18 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
           target = typeof input.tabId === "string" ? input.tabId : null;
           // 대화상자가 이미 떠 있으면 페이지에 닿는 호출은 시작하지 않는다 — 「보내지 않았다」고 말할 수 있는 것은 이 자리뿐이다.
           if (target !== null && mode !== "none" && mode !== "change" && touchesPage(id, input)) { const open = service.tabDialog(objectiveId, target); if (open) return dialogOpen(open, false); }
-          return run(input, objectiveId, signal, caller);
+          const actionToken = service.beginActiveAction?.(objectiveId, caller, id, target, summarizeActionLabel(id, input)) ?? 0;
+          try {
+            return await run(input, objectiveId, signal, caller);
+          } finally {
+            service.endActiveAction?.(objectiveId, caller.spaceId, actionToken);
+          }
         }, caller);
       }
       // 호출 도중에 뜬 대화상자 — 이 호출의 입력이 어디까지 갔는지는 알 수 없다.
-      catch (error) { return error instanceof PageDialogOpenError ? dialogOpen(error.dialog, true) : failure(error); }
+      catch (error) {
+        return error instanceof PageDialogOpenError ? dialogOpen(error.dialog, true) : failure(error);
+      }
     },
   });
 
@@ -145,35 +175,45 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   };
 
   /**
-   * 지정 방식마다 한 갈래 — 한 호출이 둘 이상을 섞을 수 없는 모양이다. 한 객체에 모든 키를 선택 항목으로
-   * 두면, OpenAI strict 변환이 그것을 전부 필수+null 허용으로 바꿔 모델이 매 호출 여섯 키를 채우게 되고,
-   * gpt-6-sol 은 null 대신 값을 채워 같은 거부를 229번 되풀이했다. strict 가 받지 않는 `const` 없이 필수 키와
-   * `additionalProperties: false` 로만 갈래를 가른다.
-   *
-   * within 은 갈래마다 복사되므로 설명을 싣지 않는다 — 이 세 도구는 매 요청의 도구 목록에 실린다. ref 는 이미
-   * 요소 하나를 가리켜 within 이 확인 노릇밖에 못 하므로 ref 갈래에는 within 을 두지 않는다.
+   * 평탄 단일 타입 스키마(A2·고칠 것 1) — 중첩 `anyOf`와 배열 `type`을 제거해 Antigravity(Gemini)·Claude·OpenAI
+   * 전 런타임에서 `act`/`observe`/`wait_for`/`form_input`이 누락·속성 소실 없이 온전히 노출되게 한다.
+   * 방식 혼합 금지(ref/selector/role 중 하나, within 중첩 금지)는 서비스의 `targetShapeValid`와 MCP 인자 정규화가 강제한다.
    */
-  const targetBranches = (within?: Record<string, unknown>) => {
-    const scoped = within ? { within } : {};
-    const described = within !== undefined;
-    return [
-      { type: "object", properties: { ref: described ? { type: "string", description: "Exactly as observe/read_page/find printed it; never invent or edit." } : { type: "string" } }, required: ["ref"], additionalProperties: false },
-      { type: "object", properties: { selector: { type: "string" }, ...scoped }, required: ["selector"], additionalProperties: false },
-      { type: "object", properties: { role: { type: "string" }, name: { type: "string" }, exact: described ? { type: "boolean", description: "Exact name match. Default true." } : { type: "boolean" }, ...scoped }, additionalProperties: false },
-    ];
+  const scopeSchema = {
+    type: "object",
+    description: "Unique ancestor scope: pass exactly one of ref, selector, or role (+ optional name/exact). Never combine modes.",
+    properties: {
+      ref: { type: "string", description: "Element ref from observe/read_page/find." },
+      selector: { type: "string", description: "Unique CSS selector." },
+      role: { type: "string", description: "Accessible role (e.g. button, textbox, link)." },
+      name: { type: "string", description: "Accessible name." },
+      exact: { type: "boolean", description: "Exact name match. Default true." },
+    },
+    additionalProperties: false,
   };
-  const scopeSchema = { anyOf: targetBranches() };
-  const targetSchema = { description: "Exactly one of ref, selector, or role/name; never combine them. selector and role/name take an optional within: a unique ancestor in one of the same forms. A ref is already unique and takes no within.", anyOf: targetBranches(scopeSchema) };
+  const targetSchema = {
+    type: "object",
+    description: "Exactly one of ref, selector, or role/name; never combine them. selector and role/name take an optional within: a unique ancestor in one of the same forms. A ref is already unique and takes no within.",
+    properties: {
+      ref: { type: "string", description: "Exactly as observe/read_page/find printed it; never invent or edit." },
+      selector: { type: "string", description: "Unique CSS selector." },
+      role: { type: "string", description: "Accessible role (e.g. button, textbox, link)." },
+      name: { type: "string", description: "Accessible name." },
+      exact: { type: "boolean", description: "Exact name match. Default true." },
+      within: scopeSchema,
+    },
+    additionalProperties: false,
+  };
   const conditionSchema = { type: "object", properties: { target: targetSchema, state: { type: "string", enum: ["visible", "hidden", "enabled", "disabled", "checked", "unchecked"] }, attribute: { type: "string" }, equals: { type: "string" }, value: { type: "string" }, url: { type: "string" } }, additionalProperties: false };
-  const observation = async (mode: string | undefined, objectiveId: string, tabId: string | null | undefined, signal: AbortSignal, caller?: Caller): Promise<BrowserContent[]> => {
+  const observation = async (mode: string | undefined, objectiveId: string, tabId: string | null | undefined, signal: AbortSignal, caller?: Caller, options?: { within?: BrowserTarget; maxChars?: number }): Promise<BrowserContent[]> => {
     if (!mode || mode === "none") return [];
     // 입력 이후 관측 실패는 입력 실패가 아니다. 재전송을 유도하지 않는다.
     try {
       if (mode === "screenshot") return await screenshotBlock(objectiveId, tabId, signal, undefined, caller);
-      return [{ type: "text", text: JSON.stringify(await service.readPage(objectiveId, { tabId, filter: "interactive", maxChars: 12000 })) }];
+      return [{ type: "text", text: JSON.stringify(await service.readPage(objectiveId, { tabId, within: options?.within, filter: "interactive", maxChars: options?.maxChars ?? 6000 })) }];
     } catch (error) { return [{ type: "text", text: JSON.stringify({ observationError: error instanceof Error ? error.message : "unavailable", retryInput: false }) }]; }
   };
-  const observe = spec("observe", "Observe without images. Omit target for a bounded accessibility snapshot with observation-scoped refs. Use within/max_depth/max_chars to narrow it. Supply target for a small state result (visible, enabled, checked, value, text, requested attributes). Targets are unique ref, role/name (exact by default), or CSS selector, optionally within a unique scope. No match and ambiguous matches are distinct errors.", {
+  const observe = spec("observe", "Observe without images. Omit target for a bounded accessibility snapshot (default 12000 chars) with observation-scoped refs. Use within/max_depth/max_chars to narrow it. Supply target for a small state result (visible, enabled, checked, value, text, requested attributes). Targets are unique ref, role/name (exact by default), or CSS selector, optionally within a unique scope. No match and ambiguous matches are distinct errors.", {
     type: "object", properties: { target: targetSchema, within: targetSchema, filter: { type: "string", enum: ["interactive", "all"] }, max_depth: { type: "integer", minimum: 0, maximum: 100 }, max_chars: { type: "integer", minimum: 200, maximum: 50000 }, attributes: { type: "array", maxItems: 20, items: { type: "string" } }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => {
     if (args.target) { const ref = await service.targetRef(objectiveId, args.target as BrowserTarget, args.tabId); return text({ ref, ...await service.elementState(objectiveId, ref, args.attributes ?? [], args.tabId) }); }
@@ -182,8 +222,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   const waitFor = spec("wait_for", "Wait for a declared URL or element condition without sending input. Exact URL, visible/hidden/enabled/disabled/checked/unchecked, attribute equals, or value. Timeouts return matched=false. Does not retry a prior action. Prefer this to sleeps.", {
     type: "object", properties: { condition: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, tabId: TAB_ID }, required: ["condition"], additionalProperties: false,
   }, "read", async (args, objectiveId, signal) => text(await waitForBrowser(service, objectiveId, args.condition as BrowserCondition, args.tabId, signal, args.timeout_ms)));
-  const act = spec("act", "Act on a unique element: click, fill, select, check, uncheck. Use ref from observe/read_page or role/name/selector with optional within. No automatic screenshot. An optional expect checks a postcondition without retrying input; observed success is separate from input dispatch. Optional observe returns snapshot or screenshot after input. Never automatically repeat an action after a postcondition timeout.", {
-    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck"] }, target: targetSchema, value: { type: ["string", "number", "boolean"] }, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
+  const act = spec("act", "Act on a unique element: click, fill, select, check, uncheck. Use ref from observe/read_page or role/name/selector with optional within. No automatic screenshot. An optional expect checks a postcondition without retrying input; observed success is separate from input dispatch. Optional observe returns snapshot (optionally scoped with observe_within/observe_max_chars) or screenshot after input. Never automatically repeat an action after a postcondition timeout.", {
+    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck"] }, target: targetSchema, value: { type: "string", description: 'Value for fill or select (or "true"/"false" for check/uncheck; booleans and numbers are also accepted).' }, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
     const dispatch = await actOnBrowser(service, objectiveId, { action: args.action, target: args.target, value: args.value, tabId: args.tabId }, signal);
     let verification: unknown = { requested: false };
@@ -191,7 +231,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       try { verification = await waitForBrowser(service, objectiveId, args.expect, args.tabId, signal, args.timeout_ms); }
       catch (error) { verification = { matched: false, error: error instanceof Error ? error.message : "unavailable", retryInput: false }; }
     }
-    return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller)], isError: false };
+    return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
   const capture = spec("capture", `Explicit screenshot only. Waits for native pane/layout readiness. Returns ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with actual pixel size, CSS capture area, offset and geometry version. Never infer page-action success from capture. Input coordinates remain viewport CSS pixels.`, {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 } }, additionalProperties: false,
@@ -274,19 +314,19 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return { content: [{ type: "text", text: summary }, ...await observation(args.observe, objectiveId, tabId, signal, caller)], isError: false };
   });
 
-  const readPage = spec("read_page", "Get an accessibility-tree representation of the page as an indented list. Interactive elements carry observation-scoped ref ids for form_input, computer clicks/scroll_to and find. filter \"interactive\" keeps only buttons/links/inputs. Output is capped (default 50000 chars); pass max_chars to raise it.", {
+  const readPage = spec("read_page", "Get an accessibility-tree representation of the page as an indented list. Interactive elements carry observation-scoped ref ids for form_input, computer clicks/scroll_to and find. filter \"interactive\" keeps only buttons/links/inputs. Output is capped (default 50000 chars); pass max_chars to change it.", {
     type: "object", properties: { filter: { type: "string", enum: ["interactive", "all"] }, max_chars: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
-  }, "read", async (args, objectiveId) => { const page = await service.readPage(objectiveId, { tabId: args.tabId ?? null, filter: args.filter, maxChars: typeof args.max_chars === "number" ? args.max_chars : undefined }); return text(page.text || "(empty page)"); });
+  }, "read", async (args, objectiveId) => { const page = await service.readPage(objectiveId, { tabId: args.tabId ?? null, filter: args.filter, maxChars: typeof args.max_chars === "number" ? args.max_chars : 50_000 }); return text(page.text || "(empty page)"); });
 
-  const find = spec("find", "Search the page's accessibility tree for elements whose role or name contains every word of the query. Returns matching lines with their ref ids.", {
+  const find = spec("find", "Search the page's accessibility tree for elements whose role or name contains every word of the query. Returns matching lines with their ref ids without clearing prior observe refs.", {
     type: "object", properties: { query: { type: "string", minLength: 1, maxLength: 400 }, tabId: TAB_ID }, required: ["query"], additionalProperties: false,
   }, "read", async (args, objectiveId) => text(await service.find(objectiveId, String(args.query), args.tabId ?? null)));
 
-  const formInput = spec("form_input", "Set a form control's value by element ref from read_page or find. Booleans for checkboxes/radios, option value or text for selects, strings for text inputs and editable areas. Fires input/change events.", {
-    type: "object", properties: { ref: { type: "string" }, value: { type: ["string", "number", "boolean"] }, tabId: TAB_ID }, required: ["ref", "value"], additionalProperties: false,
+  const formInput = spec("form_input", "Set a form control's value by element ref from observe, read_page, or find. Pass \"true\"/\"false\" (or boolean) for checkboxes/radios, option value or text for selects, strings for text inputs and editable areas. Fires input/change events.", {
+    type: "object", properties: { ref: { type: "string" }, value: { type: "string", description: 'Value to set: string for text/select, or "true"/"false" for checkboxes/radios (booleans and numbers are also accepted).' }, tabId: TAB_ID }, required: ["ref", "value"], additionalProperties: false,
   }, "write", async (args, objectiveId) => text({ ref: args.ref, result: await service.formInput(objectiveId, String(args.ref), args.value, args.tabId ?? null) }));
 
-  const getPageText = spec("get_page_text", "Extract the visible text of the page (article/main content first, falling back to body). Ideal for reading docs and long pages without screenshots.", {
+  const getPageText = spec("get_page_text", "Extract the visible text of the page (article/main content first, falling back to body), including open Shadow DOM code blocks and slots. Ideal for reading docs and long pages without screenshots.", {
     type: "object", properties: { tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(await service.pageText(objectiveId, args.tabId ?? null)));
 
@@ -294,23 +334,25 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { pattern: { type: "string" }, limit: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(service.consoleMessages(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, limit: args.limit }).map((entry) => `${new Date(entry.at).toISOString()} [${entry.level}] ${entry.text}${entry.url ? ` (${entry.url}:${entry.line ?? 0})` : ""}`).join("\n") || "(no console messages)"));
 
-  const network = spec("read_network_requests", "List network requests (XHR, fetch, documents, images…) made by the tab since its last navigation, or fetch a specific response body by requestId (truncated to 64 KB). Use pattern (regex) to filter by URL, method or status.", {
-    type: "object", properties: { pattern: { type: "string" }, limit: { type: "number" }, requestId: { type: "string" }, tabId: TAB_ID }, additionalProperties: false,
+  const network = spec("read_network_requests", "List network requests (XHR, fetch, documents, images…) made by the tab since its last navigation, or fetch a specific response body by requestId (truncated to 64 KB). Inline data: URIs are excluded by default. Use pattern (regex) to filter by URL, method, status, or type, or resourceType (e.g. XHR,Fetch,Document).", {
+    type: "object", properties: { pattern: { type: "string" }, resourceType: { type: "string", description: "Filter by resource type (e.g. XHR, Fetch, Document, Script, Stylesheet, Image); comma-separated allowed." }, includeDataUrls: { type: "boolean", description: "Include inline data: URIs (default false)." }, limit: { type: "number" }, requestId: { type: "string" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => {
     if (typeof args.requestId === "string") return text(await service.responseBody(objectiveId, args.requestId, args.tabId ?? null));
-    return text(service.networkRequests(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, limit: args.limit }).map((entry) => `${entry.requestId} ${entry.method} ${entry.status ?? (entry.failed ? "FAILED" : "…")} ${entry.type} ${entry.url}${entry.failed ? ` (${entry.failed})` : ""}${entry.size ? ` ${entry.size}B` : ""}`).join("\n") || "(no requests recorded)");
+    return text(service.networkRequests(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, resourceType: typeof args.resourceType === "string" ? args.resourceType : undefined, includeDataUrls: args.includeDataUrls === true, limit: args.limit }).map((entry) => `${entry.requestId} ${entry.method} ${entry.status ?? (entry.failed ? "FAILED" : "…")} ${entry.type} ${entry.url}${entry.failed ? ` (${entry.failed})` : ""}${entry.size ? ` ${entry.size}B` : ""}`).join("\n") || "(no requests recorded)");
   });
 
   const javascript = spec("javascript_tool", "Execute JavaScript in the page and return the awaited, JSON-serialized result. Its effects live only in this page session and are never written to source files, so it serves inspection and debugging; a UI change is made in source code.", {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
-  const resizeWindow = spec("resize_window", "Set the viewport of your space's tabs. Presets: mobile (375x812), tablet (768x1024), or desktop (clears emulation and follows the native pane size). Arbitrary width/height emulates that CSS size (not the previous preset). Optionally emulate prefers-color-scheme. The person sees the same size and a “set by agent” mark.", {
-    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number", description: "CSS px width to emulate. With desktop/responsive, this locks an emulated size instead of the native pane." }, height: { type: "number", description: "CSS px height to emulate." }, colorScheme: { type: "string", enum: ["light", "dark", "system"] } }, additionalProperties: false,
+  const resizeWindow = spec("resize_window", "Set the viewport of your space's tabs, or only one tab when tabId is provided. Presets: mobile (375x812), tablet (768x1024), or desktop (clears emulation and follows the native pane size). Arbitrary width/height emulates that CSS size (not the previous preset). Optionally emulate prefers-color-scheme. The person sees the same size and a “set by agent” mark.", {
+    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number", description: "CSS px width to emulate. With desktop/responsive, this locks an emulated size instead of the native pane." }, height: { type: "number", description: "CSS px height to emulate." }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, tabId: TAB_ID }, additionalProperties: false,
   }, "change", async (args, objectiveId, _signal, caller) => {
     const preset = args.preset === "desktop" ? "responsive" : args.preset;
-    const viewport = await service.setViewport(objectiveId, { preset, width: typeof args.width === "number" ? args.width : undefined, height: typeof args.height === "number" ? args.height : undefined, colorScheme: args.colorScheme === "system" ? null : args.colorScheme }, "agent", caller.spaceId);
-    return text({ viewport });
+    const targetTabId = typeof args.tabId === "string" && args.tabId ? args.tabId : undefined;
+    if (targetTabId) service.assertOwnTab(objectiveId, caller, targetTabId);
+    const viewport = await service.setViewport(objectiveId, { preset, width: typeof args.width === "number" ? args.width : undefined, height: typeof args.height === "number" ? args.height : undefined, colorScheme: args.colorScheme === "system" ? null : args.colorScheme }, "agent", caller.spaceId, targetTabId ? { tabId: targetTabId } : undefined);
+    return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 
   const tabsContextTool = spec("tabs_context", "List your space's tabs with ids, URLs and titles, marking your current tab and the displayed tab, plus the viewport. all lists every space.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));

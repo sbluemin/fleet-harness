@@ -1,9 +1,105 @@
+import { useEffect, useState } from "react";
+
 import { getT as getBrowserT } from "./i18n.js";
 import { useBrowserEngine } from "./browser-engine.js";
-import { useBrowserClosedTabs, useBrowserDriving, useBrowserTabCount, useBrowserSurface, openBrowserPane } from "./browser-surface.js";
+import {
+  extendBrowserHandoff,
+  openBrowserHandoffTab,
+  openBrowserPane,
+  returnBrowserHandoff,
+  useBrowserClosedTabs,
+  useBrowserDriving,
+  useBrowserHandoffs,
+  useBrowserSurface,
+  useBrowserTabCount,
+  type BrowserHandoffItem,
+} from "./browser-surface.js";
 import { useObjectiveUse } from "../../computer-use/client/computer-screen-share.js";
+import { useConsoleState } from "../../../core/client/src/hooks/use-store.js";
 import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+
+function formatHandoffCountdown(expiresAt: number, now: number): { readonly text: string; readonly low: boolean } {
+  const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1_000));
+  const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return { text, low: seconds <= 30 };
+}
+
+function BrowserHandoffCard({
+  handoff,
+  canOpen,
+  t,
+}: {
+  readonly handoff: BrowserHandoffItem;
+  readonly canOpen: boolean;
+  readonly t: ReturnType<typeof getBrowserT>;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+  const hasTimer = handoff.expiresAt !== undefined;
+
+  useEffect(() => {
+    if (!hasTimer) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [hasTimer]);
+
+  const countdown = handoff.expiresAt !== undefined ? formatHandoffCountdown(handoff.expiresAt, now) : null;
+  const metaParts = [handoff.actor || handoff.spaceLabel, handoff.tabTitle].filter(Boolean);
+
+  return (
+    <div className={`agent-chat-browser-handoff${countdown?.low ? " is-low" : ""}`} role="status">
+      <div className="agent-chat-browser-handoff-head">
+        <span className="agent-chat-browser-handoff-badge">{t("terminal.browser.handoff.badge")}</span>
+        {metaParts.length > 0 ? (
+          <span className="agent-chat-browser-handoff-meta">{metaParts.join(" · ")}</span>
+        ) : null}
+        {countdown ? (
+          <span className={`agent-chat-browser-handoff-time num${countdown.low ? " is-low" : ""}`}>
+            {t("terminal.browser.handoff.remaining", { time: countdown.text })}
+          </span>
+        ) : null}
+      </div>
+      <p className="agent-chat-browser-handoff-reason">{handoff.reason}</p>
+      <div className="agent-chat-browser-handoff-actions">
+        {canOpen ? (
+          <button
+            type="button"
+            className="agent-chat-browser-handoff-btn is-open"
+            onClick={() => { void openBrowserHandoffTab(handoff.spaceId, handoff.tabId); }}
+          >
+            {t("terminal.browser.handoff.openTab")}
+          </button>
+        ) : null}
+        {hasTimer ? (
+          <button
+            type="button"
+            className="agent-chat-browser-handoff-btn"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void extendBrowserHandoff(handoff.spaceId).finally(() => setBusy(false));
+            }}
+          >
+            {t("terminal.browser.handoff.extend")}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="agent-chat-browser-handoff-btn is-primary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void returnBrowserHandoff(handoff.spaceId).finally(() => setBusy(false));
+          }}
+        >
+          {t("terminal.browser.handoff.return")}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * 대화 타임라인의 플릿 브라우저 사건 줄.
@@ -11,6 +107,7 @@ import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
  * 칸이 열려 있으면 무엇을 하는지 한 줄로 말하고(에이전트가 쓰는 동안은 그 사실이 먼저다), 칸이 닫히면 마지막 탭 수와
  * 「다시 열기」를 남긴다. 사건마다 줄을 쌓지 않는다 — 지금 상태 하나가 한 줄이고, 다시 열면 닫힘 줄은 사라진다.
  * 그래서 연속으로 여닫아도 타임라인이 도배되지 않는다.
+ * C1: 사람 조치가 필요한 핸드오프가 열려 있으면 즉시 고대비 액션 카드로 승격해 보여 준다.
  */
 export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: string }) {
   const t = getBrowserT(useConsoleLocale());
@@ -19,12 +116,27 @@ export function BrowserActivityLines({ objectiveId }: { readonly objectiveId: st
   const driving = useBrowserDriving();
   const tabs = useBrowserTabCount();
   const closedTabs = useBrowserClosedTabs();
+  const handoffs = useBrowserHandoffs();
+  const state = useConsoleState();
   const agentUsing = useObjectiveUse(objectiveId).browser;
   const hasNativePages = useOptionalScreenSlots()?.pages != null;
   const viewer = !hasNativePages || engine?.surfaceMode === "viewer";
   const streamedShell = viewer || engine?.surfaceMode === "remote";
   const engineMissing = !streamedShell && engine !== null && !engine.available;
   const canLaunch = hasNativePages && !engineMissing;
+
+  const objectiveCommodoreId =
+    state.objectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
+    ?? state.nestedObjectiveRecords.find((record) => record.id === objectiveId)?.commodoreId
+    ?? null;
+  const activeHandoff = objectiveCommodoreId
+    ? (handoffs.find((item) => item.commodoreId === objectiveCommodoreId) ?? null)
+    : (handoffs.find((item) => item.commodoreId === null) ?? handoffs[0] ?? null);
+
+  if (activeHandoff) {
+    return <BrowserHandoffCard handoff={activeHandoff} canOpen={canLaunch} t={t} />;
+  }
+
   const openAction = () => {
     openBrowserPane();
   };

@@ -290,6 +290,25 @@ export interface DesktopBrowserViews {
   relaySurface(surface: DesktopBrowserSurfaceRelay): void;
   /** 전역 Console 단축키는 수동 문서가 아니라 앱 controller 한 곳으로 보낸다. */
   attachShortcutSource(contents: WebContents): void;
+  /** C3: 에이전트 제어 중 가드 위에서 발생한 마우스 휠·트랙패드 스크롤을 표시 중인 페이지 뷰로 전달한다. */
+}
+
+/**
+ * V1/고칠 것 2: 모바일·태블릿 등 고정 뷰포트 에뮬레이션 시 네이티브 페이지 뷰를 페이지 영역 중앙에 배치한다.
+ * 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로를 반환한다.
+ */
+export function computeEmulatedViewportRect(
+  container: Rectangle,
+  viewport: { readonly preset: string; readonly width: number; readonly height: number } | null | undefined,
+): Rectangle {
+  if (!viewport || viewport.preset === "responsive" || viewport.width <= 0 || viewport.height <= 0) {
+    return container;
+  }
+  const width = Math.min(container.width, Math.max(1, Math.round(viewport.width)));
+  const height = Math.min(container.height, Math.max(1, Math.round(viewport.height)));
+  const x = container.x + Math.max(0, Math.floor((container.width - width) / 2));
+  const y = container.y + Math.max(0, Math.floor((container.height - height) / 2));
+  return { x, y, width, height };
 }
 
 /**
@@ -354,6 +373,7 @@ interface LiveView {
   /** 마지막 표시 크기 — 주차 중 창에 맞춘 일시적인 축소로 덮어쓰지 않는다. */
   parkViewport: ParkViewport;
   lastBounds: { x: number; y: number; width: number; height: number } | null;
+  lastReportedSize: { width: number; height: number } | null;
   /**
    * 에이전트가 방금 이 뷰로 보낸 키(CDP `Input.dispatchKeyEvent`). 글자가 없는 키(rawKeyDown)와 keyUp 은 사람의 키와 똑같이 `before-input-event` 를
    * 지나므로, 잠긴 동안에는 여기 적힌 것만 통과시킨다. 오래된 것은 버린다.
@@ -488,6 +508,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   /** start 마다 오른다 — 재시도 중인 배치가 옛 연결의 것인지 가리는 표. 같은 origin 으로 다시 붙어도 옛 배치는 버린다. */
   let session = 0;
   let generation = -1;
+  /** 마지막 스냅샷의 크롬 투영 — 고정 뷰포트 에뮬레이션 시 중앙 배치 계산에 쓴다. */
+  let lastChrome: DesktopBrowserChrome | null = null;
   /** 마지막 스냅샷을 낸 Console 프로세스의 수명 표. 싣지 않는 옛 Console 이면 null. */
   let epoch: string | null = null;
   let registeredShortcuts = new Set<string>();
@@ -917,7 +939,14 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     push({ sizes: [{ viewId, width: bounds.width, height: bounds.height, scale }] });
   };
 
-  /** 스냅샷의 크롬 뷰포트. 셸은 이 값으로 뷰 bounds 를 바꾸지 않는다 — Console 이 에뮬레이션으로 정한다. */
+  const emulatedViewportFor = (viewId: string): { readonly preset: string; readonly width: number; readonly height: number } | null => {
+    if (!lastChrome) return null;
+    const tab = lastChrome.tabs.find((candidate) => candidate.id === viewId);
+    if (tab?.viewport) return tab.viewport;
+    return lastChrome.viewport ?? null;
+  };
+
+  /** 스냅샷의 크롬 뷰포트. 고정 뷰포트 에뮬레이션(모바일·태블릿)이면 페이지 영역 중앙에 배치한다. */
   const place = (entry: LiveView): void => {
     const target = deps.surface.target();
     // `visible` 은 사용자에게 보여 줄지(presentation)이지, 네이티브 setVisible 이 아니다. 자리가 있는 표면이 열려 있고 그 표시 탭일 때만 선다.
@@ -932,22 +961,27 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const contentBounds = host.contentBounds();
     // 띄우지 않은 뷰도 표면의 페이지 자리 크기로 parking 한다 — 한 브라우저의 뷰 자리는 하나다.
     if (pageSize) entry.parkViewport = { width: target!.page.width, height: target!.page.height };
-    const nextBounds = presented ? target!.page : parkedNativeBounds(entry.parkViewport, contentBounds);
+    const nextBounds = presented
+      ? computeEmulatedViewportRect(target!.page, emulatedViewportFor(entry.spec.id))
+      : parkedNativeBounds(entry.parkViewport, contentBounds);
+    const reportedTarget = presented ? target!.page : nextBounds;
     const boundsChanged = entry.lastBounds === null
       || entry.lastBounds.x !== nextBounds.x
       || entry.lastBounds.y !== nextBounds.y
       || entry.lastBounds.width !== nextBounds.width
       || entry.lastBounds.height !== nextBounds.height;
-    const viewportChanged = entry.lastBounds === null
-      || entry.lastBounds.width !== nextBounds.width
-      || entry.lastBounds.height !== nextBounds.height;
+    const viewportChanged = entry.lastReportedSize === null
+      || entry.lastReportedSize.width !== reportedTarget.width
+      || entry.lastReportedSize.height !== reportedTarget.height;
     if (boundsChanged) {
       entry.view.setBounds(nextBounds);
       entry.lastBounds = { ...nextBounds };
-      // x/y-only parking moves must not bump Fleet.viewResized / geometry_version.
-      if (viewportChanged) reportSize(entry.spec.id, nextBounds);
     }
-    if (entry.lastScale !== host.scale()) reportSize(entry.spec.id, nextBounds);
+    // x/y-only parking moves or emulation centering must not bump Fleet.viewResized / geometry_version.
+    if (viewportChanged || entry.lastScale !== host.scale()) {
+      entry.lastReportedSize = { width: reportedTarget.width, height: reportedTarget.height };
+      reportSize(entry.spec.id, reportedTarget);
+    }
     // 이 통합에서는 hidden/0×0 대신 visible + z-order parking — macOS CDP 실험에서 더 안정적이었다.
     entry.view.setVisible(true);
     // 잠긴 페이지가 초점을 쥐고 있으면 사람의 키 입력이 에이전트가 모는 페이지로 간다 — 보이지 않게 된 페이지와 같이 초점을 거둔다.
@@ -1016,7 +1050,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const target = deps.surface.target();
     const known = target && target.page.width > 0 && target.page.height > 0 ? target.page : deps.surface.lastPage();
     const parkViewport = known ? { width: known.width, height: known.height } : defaultParkViewport(contentBounds);
-    const entry: LiveView = { view, spec, attached: false, parent: shell, lastScale: null, parkViewport, lastBounds: null, agentKeys: [], frameSubscribed: false };
+    const entry: LiveView = { view, spec, attached: false, parent: shell, lastScale: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [], frameSubscribed: false };
     live.set(spec.id, entry);
     const contents = view.webContents;
     markSession(contents.session);
@@ -1308,6 +1342,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (snapshot.shortcuts !== undefined) {
       registeredShortcuts = new Set(snapshot.shortcuts);
     }
+    lastChrome = snapshot.chrome ?? null;
     deps.surface.apply(snapshot.surface ?? null, snapshot.chrome ?? null, origin);
     popupsAccepted = snapshot.popups === true;
     tabOpens = snapshot.tabOpens ? { full: new Set(snapshot.tabOpens.full) } : null;
@@ -1379,6 +1414,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     executed.clear();
     generation = -1;
     epoch = null;
+    lastChrome = null;
     outbox = emptyOutbox();
     if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
   }

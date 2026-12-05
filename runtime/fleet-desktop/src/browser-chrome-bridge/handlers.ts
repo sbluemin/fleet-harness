@@ -772,11 +772,20 @@ export function createChromeBridgeHandlers(deps: ChromeBridgeHandlersDeps): Chro
       if (
         !held
         || (args.control === "take" && held.holder !== "agent")
-        || (args.control === "return" && held.holder !== "user")
+        || ((args.control === "return" || args.control === "extend") && held.holder !== "user")
       ) {
         return;
       }
-      await runObjectivePost(surface, "control", { spaceId: held.spaceId, action: args.control }, { quiet: true });
+      await runObjectivePost(
+        surface,
+        "control",
+        {
+          spaceId: held.spaceId,
+          action: args.control,
+          ...(args.control === "extend" && args.extendMs !== undefined ? { extendMs: args.extendMs } : {}),
+        },
+        { quiet: true },
+      );
     },
 
     async sendRemoteInput(args, caller) {

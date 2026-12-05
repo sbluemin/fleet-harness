@@ -20,11 +20,11 @@ import {
 import type { ChromeBridgeClient, ChromeSnapshot } from "../../../bridge/chrome.js";
 import { AgentGlyph, GlobeGlyph, HomeGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
-import { isSafeFaviconSrc, spaceHue, spaceInitial, spaceName, tabCountLabel } from "../model.js";
+import { hostOf, isSafeFaviconSrc, spaceHue, spaceInitial, spaceName, tabCountLabel } from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 
-const TILE_ICONS = 4;
+const TILE_TABS_LIMIT = 3;
 
 export interface SpacesPopoverProps {
   readonly state: ChromeSnapshot;
@@ -156,62 +156,86 @@ export function SpacesPopover({
               const ariaLabel = `${t("spaces.tile", { name, tabs: count })}${current ? ` · ${t("spaces.current")}` : ""}${needsYou ? ` · ${t("control.needsYou")}` : space.driving ? ` · ${t("space.driving")}` : ""}`;
               const disabled = chrome !== null && !chrome.available && state.viewOnly === null;
 
-              return (
-                <div key={space.id} className="fc-spaces-cell" role="listitem">
-                  <button
-                    ref={current ? currentTileRef : undefined}
-                    className={`fc-space-tile${current ? " is-current" : ""}${tabs.length === 0 ? " is-no-tabs" : ""}`}
-                    type="button"
-                    disabled={disabled}
-                    aria-label={ariaLabel}
-                    aria-current={current ? "true" : undefined}
-                    data-kind={space.kind}
-                    data-space-id={space.id}
-                    style={{ "--fc-space-hue": String(spaceHue(space.id)) } as CSSProperties}
-                    onClick={() => {
-                      void actions.selectSpace({ surface: state.surface, spaceId: space.id });
-                      onClose();
-                    }}
-                  >
-                    <span className="fc-tile-top">
-                      <span className="fc-space-mark">
-                        {space.kind === "commodore" ? (
-                          <span className="fc-space-initial">{spaceInitial(name)}</span>
-                        ) : (
-                          <HomeGlyph />
-                        )}
-                      </span>
-                      <span className="fc-tile-name">{name}</span>
-                      {space.driving && !needsYou && (
-                        <span
-                          className="fc-tile-agent"
-                          role="img"
-                          title={t("space.driving")}
-                          aria-label={t("space.driving")}
-                        >
-                          <AgentGlyph />
-                        </span>
-                      )}
-                      {current && <span className="fc-tile-current">{t("spaces.current")}</span>}
-                    </span>
+              const statusKey = needsYou
+                ? "spaces.status.needsYou"
+                : space.driving
+                  ? "spaces.status.working"
+                  : "spaces.status.idle";
+              const statusTone = needsYou ? "is-needs-you" : space.driving ? "is-working" : "is-idle";
 
-                    <span className="fc-tile-foot">
-                      {needsYou && (
-                        <span className="fc-tile-attention" title={space.attention?.reason ?? ""}>
-                          {t("control.needsYou")}
+              return (
+                <div
+                  key={space.id}
+                  className={`fc-spaces-cell${current ? " is-current" : ""}${needsYou ? " is-needs-you" : ""}`}
+                  role="listitem"
+                  data-kind={space.kind}
+                  style={{ "--fc-space-hue": String(spaceHue(space.id)) } as CSSProperties}
+                >
+                  <div className="fc-space-card">
+                    <button
+                      ref={current ? currentTileRef : undefined}
+                      className={`fc-space-tile${current ? " is-current" : ""}${tabs.length === 0 ? " is-no-tabs" : ""}`}
+                      type="button"
+                      disabled={disabled}
+                      aria-label={ariaLabel}
+                      aria-current={current ? "true" : undefined}
+                      data-kind={space.kind}
+                      data-space-id={space.id}
+                      style={{ "--fc-space-hue": String(spaceHue(space.id)) } as CSSProperties}
+                      onClick={() => {
+                        void actions.selectSpace({ surface: state.surface, spaceId: space.id });
+                        onClose();
+                      }}
+                    >
+                      <span className="fc-tile-top">
+                        <span className="fc-space-mark">
+                          {space.kind === "commodore" ? (
+                            <span className="fc-space-initial">{spaceInitial(name)}</span>
+                          ) : (
+                            <HomeGlyph />
+                          )}
                         </span>
-                      )}
-                      <span className="fc-tile-icons">
-                        {tabs.slice(0, TILE_ICONS).map((tab) => (
-                          <TileFavicon key={tab.id} src={tab.favicon} />
-                        ))}
-                        {tabs.length > TILE_ICONS && (
-                          <span className="fc-tile-more">{`+${tabs.length - TILE_ICONS}`}</span>
-                        )}
+                        <span className="fc-tile-name">{name}</span>
+                        {current && <span className="fc-tile-current">{t("spaces.current")}</span>}
                       </span>
-                      <span className="fc-tile-count">{count}</span>
-                    </span>
-                  </button>
+
+                      <span className="fc-tile-meta">
+                        <span className={`fc-tile-status ${statusTone}`} title={space.attention?.reason ?? ""}>
+                          {space.driving && !needsYou && <AgentGlyph size={10} />}
+                          {t(statusKey)}
+                        </span>
+                        <span className="fc-tile-count">{count}</span>
+                      </span>
+                    </button>
+
+                    {tabs.length > 0 && (
+                      <div className="fc-tile-tabs">
+                        {tabs.slice(0, TILE_TABS_LIMIT).map((tab) => {
+                          const tabTitle = tab.title || hostOf(tab.url) || t("newTab");
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              className="fc-tile-tab-row"
+                              disabled={disabled}
+                              title={`${tabTitle} — ${tab.url}`}
+                              onClick={() => {
+                                void actions.selectTab({ surface: state.surface, tabId: tab.id });
+                                onClose();
+                              }}
+                            >
+                              <TileFavicon src={tab.favicon} />
+                              <span className="fc-tile-tab-title">{tabTitle}</span>
+                              <span className="fc-tile-tab-go" aria-hidden="true">→</span>
+                            </button>
+                          );
+                        })}
+                        {tabs.length > TILE_TABS_LIMIT && (
+                          <span className="fc-tile-more">{`+${tabs.length - TILE_TABS_LIMIT}`}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}

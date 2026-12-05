@@ -164,6 +164,96 @@
   outline: none;
 }
 
+/* C1: 대화 타임라인 내 플릿 브라우저 핸드오프("내 조치 필요") 액션 카드 */
+.agent-chat-browser-handoff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklab, var(--aurora) 62%, transparent);
+  background: color-mix(in oklab, var(--aurora) 12%, var(--popover-face));
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+}
+.agent-chat-browser-handoff.is-low {
+  border-color: color-mix(in oklab, var(--coral) 75%, transparent);
+}
+.agent-chat-browser-handoff-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.agent-chat-browser-handoff-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
+  color: var(--text-on-brass);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+}
+.agent-chat-browser-handoff-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+}
+.agent-chat-browser-handoff-time {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--aurora);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+.agent-chat-browser-handoff-time.is-low {
+  color: var(--coral);
+}
+.agent-chat-browser-handoff-reason {
+  margin: 0;
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.agent-chat-browser-handoff-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.agent-chat-browser-handoff-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--ink-veil);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-xs);
+  cursor: pointer;
+}
+.agent-chat-browser-handoff-btn:hover:not(:disabled),
+.agent-chat-browser-handoff-btn:focus-visible {
+  background: var(--control-hover-fill);
+  outline: none;
+}
+.agent-chat-browser-handoff-btn.is-primary {
+  border-color: var(--aurora);
+  background: var(--aurora);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-medium);
+}
+.agent-chat-browser-handoff-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* 정비 명령 한 줄. 원장에서 유일하게 턴이 아닌 항목이다.
    턴 문법(회전하는 노드·경과 시계·흐르는 글)은 전부 "모델이 생각하고 있다"를 말한다. 이 셋은
    세션 상태를 즉시 바꾸는 동작이고 둘은 모델을 아예 부르지 않으므로, 그 어휘를 하나도 빌리지

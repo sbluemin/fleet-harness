@@ -609,4 +609,85 @@ describe("objectiveRecord browser tool target admission", () => {
     expect(JSON.parse(result.content[0]!.text).verification.matched).toBe(false);
     screenshots.cleanup();
   });
+
+  it("advertises flat single-type schemas across all 20 browser tools for Antigravity compatibility", () => {
+    const { screenshots } = store();
+    const specs = createBrowserToolSpecs({ service: {} as never, screenshots });
+    expect(specs.map((spec) => spec.id)).toContain("act");
+    expect(specs).toHaveLength(20);
+    const walk = (node: unknown, trail: string): void => {
+      if (!node || typeof node !== "object") return;
+      const rec = node as Record<string, unknown>;
+      expect(rec.anyOf, `anyOf forbidden at ${trail}`).toBeUndefined();
+      expect(rec.oneOf, `oneOf forbidden at ${trail}`).toBeUndefined();
+      expect(Array.isArray(rec.type), `array type forbidden at ${trail}`).toBe(false);
+      for (const [k, v] of Object.entries(rec)) walk(v, `${trail}.${k}`);
+    };
+    for (const spec of specs) walk(spec.parameters, spec.id);
+    screenshots.cleanup();
+  });
+
+  it("compresses AX snapshots, flags max_depth truncation, preserves refs across find, and isolates tab viewports", async () => {
+    const desktop = createStubDesktop({ layout: { width: 1280, height: 800 } });
+    const baseSend = desktop.send.bind(desktop);
+    desktop.send = async <T = Record<string, unknown>>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> => {
+      if (method === "Accessibility.getFullAXTree") {
+        return {
+          nodes: [
+            { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "Doc" }, childIds: ["2", "3"] },
+            { nodeId: "2", parentId: "1", role: { value: "link" }, name: { value: "Open" }, backendDOMNodeId: 101, childIds: ["2a", "2b"] },
+            { nodeId: "2a", parentId: "2", role: { value: "StaticText" }, name: { value: "Open" }, backendDOMNodeId: 102 },
+            { nodeId: "2b", parentId: "2", role: { value: "InlineTextBox" }, name: { value: "Open" }, backendDOMNodeId: 103 },
+            { nodeId: "3", parentId: "1", role: { value: "generic" }, childIds: ["4"] },
+            { nodeId: "4", parentId: "3", role: { value: "generic" }, childIds: ["5"] },
+            { nodeId: "5", parentId: "4", role: { value: "button" }, name: { value: "Deep Action" }, backendDOMNodeId: 105 },
+          ],
+        } as T;
+      }
+      return baseSend<T>(method, params, sessionId);
+    };
+    const service = createService(desktop);
+    const tabA = await service.createTab(OBJECTIVE, "https://example.test/a", "agent");
+    const tabB = await service.createTab(OBJECTIVE, "https://example.test/b", "agent");
+    try {
+      const full = await service.readPage(OBJECTIVE, { tabId: tabA.id, filter: "all" });
+      expect(full.text).not.toContain("InlineTextBox");
+      expect(full.text).not.toContain('StaticText "Open"');
+      expect(full.refs).toBe(2);
+      const shallow = await service.readPage(OBJECTIVE, { tabId: tabA.id, filter: "interactive", maxDepth: 1 });
+      expect(shallow.truncated).toBe(true);
+      expect(shallow.text).toContain("truncated by max_depth=1");
+
+      const firstRef = /\[(ref_o\d+_1)\]/.exec(full.text)?.[1];
+      expect(firstRef).toBeTruthy();
+      const found = await service.find(OBJECTIVE, "Deep Action", tabA.id);
+      expect(found).toContain("Deep Action");
+      // find() must preserve prior observation refs
+      await expect(service.targetRef(OBJECTIVE, { ref: firstRef! }, tabA.id)).resolves.toBe(firstRef);
+
+      // A3: tab-scoped viewport leaves sibling tab untouched
+      desktop.deviceMetrics.length = 0;
+      const vp = await service.setViewport(OBJECTIVE, { preset: "mobile" }, "agent", tabA.spaceId, { tabId: tabA.id });
+      expect(vp.width).toBe(375);
+      expect(desktop.deviceMetrics).toHaveLength(1);
+      const state = service.state(OBJECTIVE);
+      expect(state.tabs.find((t) => t.id === tabA.id)?.viewport?.width).toBe(375);
+      expect(state.tabs.find((t) => t.id === tabB.id)?.viewport).toBeUndefined();
+
+      // Fix #7 & A3: console Electron warning filter + network data: exclusion and resourceType filter
+      desktop.emit({ method: "Runtime.consoleAPICalled", params: { type: "warning", args: [{ value: "%cElectron Security Warning (Insecure Content-Security-Policy)" }] }, sessionId: "view-stub-1" });
+      desktop.emit({ method: "Runtime.consoleAPICalled", params: { type: "log", args: [{ value: "app ready" }] }, sessionId: "view-stub-1" });
+      const logs = service.consoleMessages(OBJECTIVE, { tabId: tabA.id });
+      expect(logs.map((entry) => entry.text)).toEqual(["app ready"]);
+
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "r1", loaderId: "l1", type: "Image", request: { method: "GET", url: "data:image/svg+xml;base64,AA==" } }, sessionId: "view-stub-1" });
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "r2", loaderId: "l1", type: "Fetch", request: { method: "POST", url: "https://api.example.test/v1" } }, sessionId: "view-stub-1" });
+      expect(service.networkRequests(OBJECTIVE, { tabId: tabA.id }).map((r) => r.requestId)).toEqual(["r2"]);
+      expect(service.networkRequests(OBJECTIVE, { tabId: tabA.id, resourceType: "Fetch" }).map((r) => r.requestId)).toEqual(["r2"]);
+      expect(service.networkRequests(OBJECTIVE, { tabId: tabA.id, resourceType: "XHR" })).toEqual([]);
+      expect(service.networkRequests(OBJECTIVE, { tabId: tabA.id, includeDataUrls: true }).map((r) => r.requestId)).toEqual(["r1", "r2"]);
+    } finally {
+      await service.dispose();
+    }
+  });
 });
