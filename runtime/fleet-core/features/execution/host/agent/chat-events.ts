@@ -6,7 +6,6 @@ import type { ContextRowOrigin, ContextRowOriginKind } from "@fleet-console/prot
 import { isChatCommandLane, type ChatCommandConsoleTarget } from "./chat-command-policy.js";
 import { splitQuotedPrompt, type ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { splitLaunchAttachmentInstructions } from "./launch-attachments.js";
-import { unwrapFleetLazyToolCall } from "../runtime-inputs/antigravity-lazy-mcp.js";
 
 /**
  * Chat Mode의 브라우저行 이벤트 어휘와, 두 원천(트랜스크립트 JSONL·SDK 메시지 스트림)을
@@ -1579,10 +1578,7 @@ function toolResultEvent(id: string, isError: boolean, content: unknown, options
 }
 
 /** 도구 호출 하나의 스텝. 입력이 완성된 호출만 선다. */
-function toolCallEvent(id: string | undefined, rawName: string, rawInput: unknown, options: ChatEventMapOptions): AgentChatStreamEvent {
-  const unwrapped = unwrapFleetLazyToolCall(rawName, rawInput);
-  const name = unwrapped ? unwrapped.displayName : rawName;
-  const input = unwrapped ? unwrapped.input : rawInput;
+function toolCallEvent(id: string | undefined, name: string, input: unknown, options: ChatEventMapOptions): AgentChatStreamEvent {
   const change = changeFromToolInput(name, input, options);
   const toolDetail = toolInputDetail(name, input, options);
   return {

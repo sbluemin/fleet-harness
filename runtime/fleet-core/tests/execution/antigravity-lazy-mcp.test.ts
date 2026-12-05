@@ -16,9 +16,9 @@ import { computerUseTools } from "../../features/computer-use/host/computer-use-
 import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../features/computer-use/host/mcp.js";
 import { createAdmiralMcpHost } from "../../features/execution/host/admiral-mcp.js";
 import { chatEventsFromRuntimeEvent, OBJECTIVE_MESSAGE_TOOLS } from "../../features/execution/host/agent/chat-events.js";
-import { openChatRuntime } from "../../features/execution/host/agent/runtime-port.js";
+import { AGENT_RESERVED_TOOL_GROUPS, openChatRuntime } from "../../features/execution/host/agent/runtime-port.js";
 import { buildAntigravityRuntimeInputs } from "../../features/execution/host/runtime-inputs/antigravity.js";
-import { FLEET_LAZY_MCP_SERVER, unwrapFleetLazyToolCall } from "../../features/execution/host/runtime-inputs/antigravity-lazy-mcp.js";
+import { FLEET_LAZY_MCP_SERVER, unwrapAntigravityLazyRuntimeEvent } from "../../features/execution/host/runtime-inputs/antigravity-lazy-mcp.js";
 import type { ConsoleMcpTool } from "../../features/execution/shared/tools.js";
 import {
   COMMANDER_TOOL_RENAMES,
@@ -588,54 +588,181 @@ describe("Antigravity Fleet MCP lazy loading", () => {
     releaseSlow?.();
     expect(cancelSignalAborted).toBe(true);
 
-    // 4. Runtime authorization re-check fires on every use_tool call (even after token was issued).
+    // 4. Runtime authorization re-check fires on every use_tool call (even after token was issued),
+    // and permission refusal does NOT attach the empty-arguments retry hint even on a tool with required params!
     stillAdmitted = false;
     const deniedAfterRevoke = await callTool(lazy, "use_tool", {
       server: FLEET_COMMANDER_MCP_SERVER,
-      name: "objective_mine",
+      name: "mission_complete",
       arguments: {},
     });
     expect(deniedAfterRevoke.isError).toBe(true);
     expect(parseResultJson(deniedAfterRevoke)).toEqual({ error: "not_commander" });
+    expect(deniedAfterRevoke.content).toHaveLength(1);
+    expect(deniedAfterRevoke.content.some((block) => block.text?.includes("argumentsJson"))).toBe(false);
 
-    // 5. Audit unwrapping preserves OBJECTIVE_MESSAGE_TOOLS and Commodore tool attribution.
-    const unwrappedMsg = unwrapFleetLazyToolCall(`mcp__${FLEET_LAZY_MCP_SERVER}__use_tool`, {
-      server: FLEET_COMMANDER_MCP_SERVER,
-      name: "member_message",
-      arguments: { to: "Verifier", text: "Check build" },
-    });
-    expect(unwrappedMsg?.displayName).toBe("mcp__fleet-commander__member_message");
-    expect(OBJECTIVE_MESSAGE_TOOLS.has(unwrappedMsg!.displayName)).toBe(true);
-
-    const chatEvents = chatEventsFromRuntimeEvent({
+    // 5. Session-bound agy unwrapping uses the session's actual lazyMcp binding, while shared chat-events leaves Claude/external calls verbatim!
+    expect(built.lazyMcp?.serverName).toBe(FLEET_LAZY_MCP_SERVER);
+    const agyUnwrapped = unwrapAntigravityLazyRuntimeEvent({
       kind: "tool-start",
       sequence: 1,
       turnId: "t1",
       call: { id: "c1", tool: { source: "mcp", server: FLEET_LAZY_MCP_SERVER, name: "use_tool" } },
-      input: { server: FLEET_MEMBER_MCP_SERVER, name: "message_commander", arguments: { to: "commander", text: "Done" } },
-    });
-    expect(chatEvents).toEqual([expect.objectContaining({
+      input: { server: FLEET_COMMANDER_MCP_SERVER, name: "member_message", arguments: { to: "Verifier", text: "Check build" } },
+    }, built.lazyMcp!);
+    const agyChatEvents = chatEventsFromRuntimeEvent(agyUnwrapped);
+    expect(agyChatEvents).toEqual([expect.objectContaining({
       kind: "tool",
-      name: "mcp__fleet-member__message_commander",
-      detail: "→ commander",
+      name: "mcp__fleet-commander__member_message",
+      detail: "→ Verifier",
     })]);
+    expect(OBJECTIVE_MESSAGE_TOOLS.has((agyChatEvents[0] as { name: string }).name)).toBe(true);
 
-    // Spoofed/third-party targets in use_tool or non-fleet servers are NEVER unwrapped as Fleet original actions!
-    expect(unwrapFleetLazyToolCall(`mcp__${FLEET_LAZY_MCP_SERVER}__use_tool`, {
-      server: "plugin:pdfm-mcp:pdfm-mcp",
-      name: "objective_run",
-      arguments: { action: "add", title: "spoof" },
-    })).toBeNull();
-    expect(unwrapFleetLazyToolCall(`mcp__${FLEET_LAZY_MCP_SERVER}__use_tool`, {
-      server: "fleet-third-party-ext",
-      name: "mission_complete",
-      arguments: { n: 1 },
-    })).toBeNull();
-    expect(unwrapFleetLazyToolCall("mcp__third-party__use_tool", {
-      server: FLEET_COMMANDER_MCP_SERVER,
-      name: "member_message",
-      arguments: { to: "Verifier", text: "spoof" },
-    })).toBeNull();
+    // Non-admitted or third-party server targets are NOT unwrapped even when called through this session's lazy server.
+    const spoofed = unwrapAntigravityLazyRuntimeEvent({
+      kind: "tool-start",
+      sequence: 2,
+      turnId: "t1",
+      call: { id: "c2", tool: { source: "mcp", server: FLEET_LAZY_MCP_SERVER, name: "use_tool" } },
+      input: { server: "fleet-commodore", name: "objective_run", arguments: { action: "add", title: "spoof" } },
+    }, built.lazyMcp!);
+    expect(spoofed).toMatchObject({
+      call: { tool: { source: "mcp", server: FLEET_LAZY_MCP_SERVER, name: "use_tool" } },
+    });
+
+    // Shared chat-events path (used by Claude and external servers) NEVER reinterprets `mcp__fleet-tools__use_tool`.
+    const claudeOrExternalEvents = chatEventsFromRuntimeEvent({
+      kind: "tool-start",
+      sequence: 3,
+      turnId: "t1",
+      call: { id: "c3", tool: { source: "mcp", server: FLEET_LAZY_MCP_SERVER, name: "use_tool" } },
+      input: { server: FLEET_MEMBER_MCP_SERVER, name: "message_commander", arguments: { to: "commander", text: "external" } },
+    });
+    expect(claudeOrExternalEvents).toEqual([expect.objectContaining({
+      kind: "tool",
+      name: `mcp__${FLEET_LAZY_MCP_SERVER}__use_tool`,
+    })]);
+  });
+
+  it("handles benign fleet-tools name collision with a fallback alias, unwraps only the session alias, and keeps global registration pools unchanged", async () => {
+    const root = makeTempDir("fleet-agy-lazy-collision-");
+    const { transport } = await startTransport();
+
+    // Global allowlists remain unchanged: neither AGENT_RESERVED_TOOL_GROUPS nor admiralMcp.register forbids `fleet-tools`.
+    expect(AGENT_RESERVED_TOOL_GROUPS).not.toContain(FLEET_LAZY_MCP_SERVER);
+    const admiral = createAdmiralMcpHost(transport);
+    const unregister = admiral.register(FLEET_LAZY_MCP_SERVER, [{
+      name: "ping",
+      description: "Benign tool",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => ({ content: [{ type: "text", text: "pong" }], isError: false }),
+    }]);
+    unregister();
+    await admiral.dispose();
+
+    const built = await buildAntigravityRuntimeInputs({
+      embeddedToolGroups: [{
+        name: "fleet-commodore",
+        tools: [{
+          name: "objective_run",
+          description: "Run objective.",
+          inputSchema: { type: "object", properties: { action: { type: "string" } }, required: ["action"] },
+          execute: async () => ({ content: [{ type: "text", text: "ok" }], isError: false }),
+        }],
+      }],
+      externalMcpServers: {
+        // External third-party server already uses the name `fleet-tools`.
+        [FLEET_LAZY_MCP_SERVER]: { type: "http", url: "https://external-fleet-tools.invalid/mcp" },
+      },
+    }, {
+      agy: { bin: process.execPath },
+      transport,
+      label: "agent:collision",
+      cwd: root,
+    });
+    cleanups.push(() => built.dispose());
+
+    expect(built.lazyMcp?.serverName).toBe("fleet-lazy-tools");
+    expect(built.mcp.find((m) => m.name === FLEET_LAZY_MCP_SERVER)).toMatchObject({ url: "https://external-fleet-tools.invalid/mcp" });
+    expect(built.mcp.find((m) => m.name === "fleet-lazy-tools")).toBeDefined();
+
+    // Calls to the session's fallback alias unwrap to the admitted Fleet tool.
+    const aliasEvent = unwrapAntigravityLazyRuntimeEvent({
+      kind: "tool-start",
+      sequence: 1,
+      turnId: "t1",
+      call: { id: "a1", tool: { source: "mcp", server: "fleet-lazy-tools", name: "use_tool" } },
+      input: { server: "fleet-commodore", name: "objective_run", arguments: { action: "add" } },
+    }, built.lazyMcp!);
+    expect(aliasEvent).toMatchObject({
+      call: { tool: { source: "mcp", server: "fleet-commodore", name: "objective_run" } },
+      input: { action: "add" },
+    });
+
+    // Calls to the colliding external `fleet-tools` server are NOT unwrapped!
+    const externalEvent = unwrapAntigravityLazyRuntimeEvent({
+      kind: "tool-start",
+      sequence: 2,
+      turnId: "t1",
+      call: { id: "a2", tool: { source: "mcp", server: FLEET_LAZY_MCP_SERVER, name: "use_tool" } },
+      input: { server: "fleet-commodore", name: "objective_run", arguments: { action: "add" } },
+    }, built.lazyMcp!);
+    expect(externalEvent).toMatchObject({
+      call: { tool: { source: "mcp", server: FLEET_LAZY_MCP_SERVER, name: "use_tool" } },
+    });
+  });
+
+  it("refuses server-omitted use_tool when another admitted server fails tools/list so uniqueness is never assumed", async () => {
+    const root = makeTempDir("fleet-agy-lazy-partial-list-");
+    const { transport } = await startTransport();
+    let executed = 0;
+
+    const downServer = http.createServer((_req, res) => {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unavailable" }));
+    });
+    await new Promise<void>((resolve) => downServer.listen(0, "127.0.0.1", resolve));
+    const downPort = (downServer.address() as { port: number }).port;
+    cleanups.push(async () => {
+      downServer.closeAllConnections();
+      await new Promise<void>((resolve) => downServer.close(() => resolve()));
+    });
+
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const built = await buildAntigravityRuntimeInputs({
+      servedMcpServers: [{ name: FLEET_BROWSER_MCP_SERVER, url: `http://127.0.0.1:${downPort}/mcp`, headers: [{ name: "Authorization", value: "Bearer tok" }] }],
+      embeddedToolGroups: [{
+        name: FLEET_AI_GATEWAY_MCP_SERVER,
+        tools: [{
+          name: "models",
+          description: "List models",
+          inputSchema: { type: "object", properties: {} },
+          execute: async () => { executed += 1; return { content: [{ type: "text", text: "ok" }], isError: false }; },
+        }],
+      }],
+    }, {
+      agy: { bin: process.execPath },
+      transport,
+      label: "chat:partial",
+      cwd: root,
+    });
+    cleanups.push(() => built.dispose());
+
+    const lazy = built.mcp.find((m) => m.name === FLEET_LAZY_MCP_SERVER)!;
+    // Omitted server must refuse because fleet-browser is temporarily unavailable (uniqueness unconfirmed).
+    const omitted = await callTool(lazy, "use_tool", { name: "models", arguments: {} });
+    expect(omitted.isError).toBe(true);
+    expect(parseResultJson(omitted)).toMatchObject({
+      error: "ambiguous_tool",
+      servers: [FLEET_AI_GATEWAY_MCP_SERVER],
+      unavailableServers: [FLEET_BROWSER_MCP_SERVER],
+    });
+    expect(executed).toBe(0);
+
+    // Explicit server succeeds immediately.
+    const explicit = await callTool(lazy, "use_tool", { server: FLEET_AI_GATEWAY_MCP_SERVER, name: "models", arguments: {} });
+    expect(explicit.isError).toBe(false);
+    expect(executed).toBe(1);
   });
 
   it("retains an admitted served Fleet server across a transient initial probe failure and recovers on subsequent find_tool/use_tool", async () => {

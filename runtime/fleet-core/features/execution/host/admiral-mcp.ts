@@ -116,7 +116,7 @@ export function createAdmiralMcpHost(transport?: McpHttpTransport, options: Admi
   };
   return {
     register(name: string, tools: readonly ConsoleMcpTool[], registration: AdmiralMcpRegistration = {}): () => void {
-      if (!/^fleet-[a-z0-9][a-z0-9-]*$/.test(name) || name === "fleet-console-use" || name === "fleet-core" || name === "fleet-tools" || RESERVED_ADMIRAL_MCP_NAMES.has(name) || name === "fleet-computer-use") throw new Error("Invalid Admiral MCP name");
+      if (!/^fleet-[a-z0-9][a-z0-9-]*$/.test(name) || name === "fleet-console-use" || name === "fleet-core" || RESERVED_ADMIRAL_MCP_NAMES.has(name) || name === "fleet-computer-use") throw new Error("Invalid Admiral MCP name");
       return add(name, tools, registration, null);
     },
     /**

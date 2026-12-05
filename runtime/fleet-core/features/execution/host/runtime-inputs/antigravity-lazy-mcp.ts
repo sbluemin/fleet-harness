@@ -1,7 +1,7 @@
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { RuntimeMcpEndpoint } from "@fleet-console/agent-runtime/canonical";
+import type { RuntimeEvent, RuntimeMcpEndpoint } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeGatewayServedMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { convertToolSchema, type McpCallToolResult } from "@fleet-console/agent-runtime/tools";
@@ -10,19 +10,9 @@ import type { AgentToolGroup } from "../../shared/agent.js";
 import { inputIssues, type ConsoleMcpTool } from "../../shared/tools.js";
 import { serveToolGroups } from "../admiral-mcp.js";
 
-/** Fleet 소유 MCP 지연 로딩 대리 서버 이름. 외부 서버와 겹칠 때만 대체 이름을 쓴다. */
+/** Fleet 소유 MCP 지연 로딩 대리 서버 기본 이름. agy 조립 시 세션 내 기존 서버 이름과 겹치면 대체 이름을 쓴다. */
 export const FLEET_LAZY_MCP_SERVER = "fleet-tools";
 const FLEET_LAZY_MCP_SERVER_FALLBACK = "fleet-lazy-tools";
-
-/** 감사·원장 언래핑을 허용하는 Fleet 소유 내장 서버 이름. 타사·외부 서버 이름은 원본 Fleet 작업으로 표시하지 않는다. */
-const KNOWN_FLEET_UNWRAP_SERVERS = new Set([
-  "fleet-commodore",
-  "fleet-commander",
-  "fleet-member",
-  "fleet-ai-gateway",
-  "fleet-browser",
-  "fleet-computer-use",
-]);
 
 /**
  * 역할 서버별로 즉시 노출을 유지할 작은 직접 도구.
@@ -35,7 +25,7 @@ const DIRECT_TOOLS_BY_SERVER: Readonly<Record<string, ReadonlySet<string>>> = {
   "fleet-member": new Set(["objective_mine", "objective_read", "message_commander"]),
 };
 
-/** `use_tool`에서 `server`가 생략됐을 때 원장·감사 연결에 쓰는 유일 역할 도구 역인덱스. */
+/** 초기 조회 일시 실패 시에도 세션에 허용된 역할 서버의 유일 보고 도구를 식별하기 위한 보조 역인덱스. */
 const UNIQUE_ROLE_TOOL_SERVER: Readonly<Record<string, string>> = {
   member_message: "fleet-commander",
   message_commander: "fleet-member",
@@ -82,42 +72,55 @@ export interface CreateAntigravityLazyFleetMcpOptions {
   readonly onFailure?: (kind: string, error: unknown) => void;
 }
 
+export interface AntigravityLazyMcpBinding {
+  /** 이 agy 세션에 실제로 발급된 지연 로딩 대리 서버 이름(충돌 시 대체 이름 포함). */
+  readonly serverName: string;
+  /** 이 agy 세션에 실제로 허용·등록된 Fleet 소유 서버 이름 집합. */
+  readonly admittedServers: ReadonlySet<string>;
+  /** `server` 생략 호출 시 이 세션에 허용된 서버 중 도구 이름이 유일하게 속한 서버를 찾는다. */
+  resolveUniqueServer(toolName: string): string | undefined;
+}
+
 export interface AntigravityLazyFleetMcp {
   readonly endpoints: readonly RuntimeMcpEndpoint[];
+  readonly lazyMcp?: AntigravityLazyMcpBinding;
   dispose(): Promise<void>;
 }
 
-export interface UnwrappedFleetLazyToolCall {
-  readonly displayName: string;
-  readonly toolName: string;
-  readonly server: string;
-  readonly input: unknown;
-}
-
 /**
- * `mcp__fleet-tools__use_tool` 호출의 실제 대상 Fleet 도구와 인자를 풀어 감사·원장·전사 집계가 원본 도구와 같게 유지한다.
- * 알려진 Fleet 서버가 아닌 이름(타사·외부·스푸핑 대상)은 null을 돌려줘 Fleet 원본 작업으로 오인되지 않게 막는다.
+ * 이 agy 세션에 실제 발급된 지연 로딩 대리 서버(`binding.serverName`)의 `use_tool` 호출만
+ * 세션에 허용된 원본 Fleet 서버·도구 이름으로 변환한다.
+ * 외부 동명 서버·비허용 서버 대상·Claude 경로는 거치지 않거나 원형 그대로 남는다.
  */
-export function unwrapFleetLazyToolCall(rawName: string, rawInput: unknown): UnwrappedFleetLazyToolCall | null {
-  if (rawName !== `mcp__${FLEET_LAZY_MCP_SERVER}__use_tool`) return null;
-  if (!isPlainObject(rawInput)) return null;
-  const toolName = typeof rawInput.name === "string" ? rawInput.name.trim() : "";
-  if (!toolName || !SAFE_SEGMENT.test(toolName)) return null;
-  const rawServer = typeof rawInput.server === "string" ? rawInput.server.trim() : "";
+export function unwrapAntigravityLazyRuntimeEvent(
+  event: RuntimeEvent,
+  binding: AntigravityLazyMcpBinding,
+): RuntimeEvent {
+  if (event.kind !== "tool-start" && event.kind !== "history-tool") return event;
+  const { tool } = event.call;
+  if (tool.source !== "mcp" || tool.server !== binding.serverName || tool.name !== "use_tool") return event;
+  if (!isPlainObject(event.input)) return event;
+  const toolName = typeof event.input.name === "string" ? event.input.name.trim() : "";
+  if (!toolName || !SAFE_SEGMENT.test(toolName)) return event;
+  const rawServer = typeof event.input.server === "string" ? event.input.server.trim() : "";
   const server = rawServer
-    ? (KNOWN_FLEET_UNWRAP_SERVERS.has(rawServer) ? rawServer : null)
-    : (UNIQUE_ROLE_TOOL_SERVER[toolName] ?? null);
-  if (!server) return null;
-  let input: unknown = {};
-  if (isPlainObject(rawInput.arguments)) {
-    input = rawInput.arguments;
-  } else if (typeof rawInput.argumentsJson === "string" && rawInput.argumentsJson.trim()) {
+    ? (binding.admittedServers.has(rawServer) ? rawServer : undefined)
+    : binding.resolveUniqueServer(toolName);
+  if (!server) return event;
+  let innerInput: unknown = {};
+  if (isPlainObject(event.input.arguments)) {
+    innerInput = event.input.arguments;
+  } else if (typeof event.input.argumentsJson === "string" && event.input.argumentsJson.trim()) {
     try {
-      const parsed = JSON.parse(rawInput.argumentsJson);
-      if (isPlainObject(parsed)) input = parsed;
+      const parsed = JSON.parse(event.input.argumentsJson);
+      if (isPlainObject(parsed)) innerInput = parsed;
     } catch { /* 잘못된 JSON 문자열은 빈 입력으로 두고 원본 실행 오류로 남긴다. */ }
   }
-  return { displayName: `mcp__${server}__${toolName}`, toolName, server, input };
+  return {
+    ...event,
+    call: { ...event.call, tool: { source: "mcp", server, name: toolName } },
+    input: innerInput,
+  };
 }
 
 /**
@@ -250,7 +253,27 @@ export async function createAntigravityLazyFleetMcp(
       url: server.url,
       headers: { ...server.headers },
     }));
-    return { endpoints, dispose };
+    const admittedServers = new Set(serverNames);
+    const toolOwners = new Map<string, Set<string>>();
+    for (const backend of backends) {
+      for (const entry of backend.initialTools) {
+        const owners = toolOwners.get(entry.name) ?? new Set<string>();
+        owners.add(backend.name);
+        toolOwners.set(entry.name, owners);
+      }
+    }
+    const lazyMcp: AntigravityLazyMcpBinding = {
+      serverName: lazyServerName,
+      admittedServers,
+      resolveUniqueServer(toolName: string) {
+        const owners = toolOwners.get(toolName);
+        if (owners?.size === 1) return [...owners][0];
+        if (owners && owners.size > 1) return undefined;
+        const fallback = UNIQUE_ROLE_TOOL_SERVER[toolName];
+        return fallback && admittedServers.has(fallback) ? fallback : undefined;
+      },
+    };
+    return { endpoints, lazyMcp, dispose };
   } catch (error) {
     await dispose();
     throw error;
@@ -468,18 +491,52 @@ async function executeUseTool(
       }
       return jsonErrorResult({ error: "tool_not_available", name: args.name, admittedServers, message: `Tool "${args.name}" is not available in any Fleet server admitted to this session.` });
     }
-    if (matches.length > 1) {
-      return jsonErrorResult({ error: "ambiguous_tool", name: args.name, servers: matches.map((m) => m.backend.name), message: `Tool "${args.name}" exists on multiple servers; specify server explicitly.` });
+    if (matches.length > 1 || unavailable.length > 0) {
+      return jsonErrorResult({
+        error: "ambiguous_tool",
+        name: args.name,
+        servers: matches.map((m) => m.backend.name),
+        ...(unavailable.length > 0 ? { unavailableServers: unavailable } : {}),
+        message: unavailable.length > 0
+          ? `Cannot confirm that "${args.name}" is unique while admitted server(s) (${unavailable.join(", ")}) are temporarily unavailable; specify server explicitly.`
+          : `Tool "${args.name}" exists on multiple servers; specify server explicitly.`,
+      });
     }
     targetBackend = matches[0]!.backend;
     targetEntry = matches[0]!.entry;
   }
 
   const result = await targetBackend.callTool(args.name, args.forwardedArgs, signal, toolCallId);
-  if (result.isError && !args.usedJson && Object.keys(args.forwardedArgs).length === 0 && hasRequiredFields(targetEntry.inputSchema)) {
+  if (
+    result.isError
+    && !args.usedJson
+    && Object.keys(args.forwardedArgs).length === 0
+    && hasRequiredFields(targetEntry.inputSchema)
+    && isArgumentValidationFailure(result)
+  ) {
     return { ...result, content: [...result.content, { type: "text", text: EMPTY_ARGS_LOSS_HINT }] };
   }
   return result;
+}
+
+const VALIDATION_ERROR_CODES = new Set([
+  "Invalid MCP arguments",
+  "invalid_arguments",
+  "browser_arguments_invalid",
+  "invalid_params",
+]);
+
+function isArgumentValidationFailure(result: McpCallToolResult): boolean {
+  const first = result.content[0];
+  if (!first || first.type !== "text" || typeof first.text !== "string") return false;
+  const text = first.text.trim();
+  if (text === "Computer Use arguments invalid" || text.startsWith("error invalid_params:")) return true;
+  try {
+    const parsed = JSON.parse(text);
+    return isPlainObject(parsed) && typeof parsed.error === "string" && VALIDATION_ERROR_CODES.has(parsed.error);
+  } catch {
+    return false;
+  }
 }
 
 function hasRequiredFields(schema: Record<string, unknown>): boolean {

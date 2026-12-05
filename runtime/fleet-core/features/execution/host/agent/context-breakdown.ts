@@ -26,7 +26,6 @@ const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-browser",
   "fleet-computer-use",
   "fleet-ai-gateway",
-  "fleet-tools",
 ]);
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

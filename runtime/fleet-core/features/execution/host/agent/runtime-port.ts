@@ -24,11 +24,11 @@ import { FLEET_COMPUTER_USE_MCP_SERVER } from "../../../computer-use/host/mcp.js
 import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
-import { FLEET_LAZY_MCP_SERVER } from "../runtime-inputs/antigravity-lazy-mcp.js";
+import { unwrapAntigravityLazyRuntimeEvent } from "../runtime-inputs/antigravity-lazy-mcp.js";
 import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
 import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "../terminal/launch-env.js";
 
-export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER, FLEET_LAZY_MCP_SERVER];
+export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
 
 /**
  * 포트를 고르는 자리. 호출부(채팅·에이전트·상주 세션)는 여기에 **같은 정책 결과**를 넘기고 Canonical 세션만 돌려받는다.
@@ -162,11 +162,15 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
     throw error;
   }
   let fleetEffort = request.effort;
+  const lazyMcp = built.lazyMcp;
   return delegate(inner, {
     // agy 세션의 좌표는 열릴 때 정해진다 — 그 좌표를 첫 사건으로 알린다.
+    // 이 세션에 실제 발급된 지연 로딩 대리 서버의 use_tool 호출만 agy 경계에서 원본 Fleet 도구로 표시한다.
     events: (async function* (): AsyncIterable<RuntimeEvent> {
       yield { kind: "session", session: inner.id, sequence: 0 };
-      yield* inner.events;
+      for await (const event of inner.events) {
+        yield lazyMcp ? unwrapAntigravityLazyRuntimeEvent(event, lazyMcp) : event;
+      }
     })(),
     async configure(selection: RuntimeModelSelection) {
       if (runtimeOfModel(selection.model) !== "antigravity") throw new RuntimeError("unsupported", "The model runs on another runtime");

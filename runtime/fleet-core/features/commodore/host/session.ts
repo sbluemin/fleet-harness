@@ -4,7 +4,6 @@ import { modelSpeedLaunchEnv, type ModelSpeedChoice } from "@fleet-console/ai-ga
 import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
-import { unwrapFleetLazyToolCall } from "../../execution/host/runtime-inputs/antigravity-lazy-mcp.js";
 import type { CommodoreToolTheater } from "./tools.js";
 import type { AgentContextBreakdown, AgentEffort, AgentEvent, AgentInputBlock, AgentUsage } from "../../execution/shared/agent.js";
 import type { ConsoleResidentAgentHost, ConsoleResidentSession } from "../../execution/host/agent/console-resident.js";
@@ -260,19 +259,15 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     switch (event.kind) {
       case "text": textBuffer += event.text; if (event.text) options.onLive?.({ kind: "text-delta", text: event.text }); stepReporter?.observe({ kind: "text-delta", text: event.text }); return;
       case "thinking": thinkingBuffer += event.text; return;
-      case "tool-start": {
+      case "tool-start":
         flushText();
-        const unwrapped = unwrapFleetLazyToolCall(event.name, event.input);
-        const toolName = unwrapped ? unwrapped.displayName : event.name;
-        const toolInput = unwrapped ? unwrapped.input : event.input;
-        if (event.id) pendingTools.set(event.id, { name: toolName, input: toolInput });
-        else recordTool(toolName, toolInput, undefined);
-        options.onLive?.({ kind: "tool-start", name: toolName.replace(MCP_PREFIX, "") });
+        if (event.id) pendingTools.set(event.id, { name: event.name, input: event.input });
+        else recordTool(event.name, event.input, undefined);
+        options.onLive?.({ kind: "tool-start", name: event.name.replace(MCP_PREFIX, "") });
         // 계열 판정은 원시 이름으로 — 바깥 도구(`mcp__…`)는 그 접두로 안다. id가 없으면 완성줄 형태로 본다.
-        if (event.id !== undefined) stepReporter?.observe({ kind: "tool-start", id: event.id, name: toolName });
-        else stepReporter?.observe({ kind: "tool", name: toolName, detail: "" });
+        if (event.id !== undefined) stepReporter?.observe({ kind: "tool-start", id: event.id, name: event.name });
+        else stepReporter?.observe({ kind: "tool", name: event.name, detail: "" });
         return;
-      }
       case "tool-end": {
         flushText();
         const pending = event.id ? pendingTools.get(event.id) : undefined;

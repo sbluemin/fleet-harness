@@ -12,7 +12,7 @@ import { withHidden } from "@fleet-console/process";
 import { staysInside } from "../../../commodore/host/contained-path.js";
 import { COMPONENT_KEYS, pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
-import { createAntigravityLazyFleetMcp } from "./antigravity-lazy-mcp.js";
+import { createAntigravityLazyFleetMcp, type AntigravityLazyMcpBinding } from "./antigravity-lazy-mcp.js";
 
 /**
  * Claude 세션에 넘기던 정책 결과 그대로. 무엇을 싣는지는 여기서 정하지 않는다 — 기존 Claude 정책 코드가 정한 값을 받아
@@ -55,6 +55,8 @@ export interface AntigravityInputDeps {
 export interface AntigravityRuntimeInputs {
   readonly mcp: RuntimeMcpEndpoint[];
   readonly additionalRoots: string[];
+  /** 이 agy 세션에 실제 발급된 Fleet 지연 로딩 대리 서버 바인딩(외부/Claude 경로에는 없다). */
+  readonly lazyMcp?: AntigravityLazyMcpBinding;
   /** HTTP 로 내준 도구 묶음의 토큰·서버와 플러그인 폴더를 거둔다. 세션을 닫은 뒤 부른다. 여러 번 불러도 된다. */
   dispose(): Promise<void>;
 }
@@ -98,6 +100,7 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
       mcp.push(endpoint);
     };
     const reservedExternalNames = new Set<string>(Object.keys(inputs.externalMcpServers ?? {}));
+    let lazyMcp: AntigravityLazyMcpBinding | undefined;
     if (inputs.servedMcpServers?.length || inputs.embeddedToolGroups?.length) {
       const lazyFleet = await createAntigravityLazyFleetMcp({
         transport: deps.transport,
@@ -110,6 +113,7 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
         ...(deps.onFailure ? { onFailure: deps.onFailure } : {}),
       });
       releases.push(lazyFleet.dispose);
+      lazyMcp = lazyFleet.lazyMcp;
       for (const endpoint of lazyFleet.endpoints) push(endpoint);
     }
     const env = inputs.env ?? {};
@@ -133,7 +137,7 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
         }
       }
     }
-    return { mcp, additionalRoots, dispose };
+    return { mcp, additionalRoots, ...(lazyMcp ? { lazyMcp } : {}), dispose };
   } catch (error) {
     await dispose();
     throw error;
