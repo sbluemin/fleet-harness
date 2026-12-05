@@ -1906,6 +1906,14 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
     const approvalDescKey = useSyncExternalStore(subscribeCommodore, readApprovalDescKey, readApprovalDescKey);
 
     useEffect(() => {
+      for (const row of commodoreList) {
+        if (row.commodoreId && readCommodore(row.commodoreId).view === null) {
+          void loadCommodore(row.commodoreId);
+        }
+      }
+    }, [commodoreList]);
+
+    useEffect(() => {
       const items = approvalItems();
       for (const item of items) {
         if (item.type !== "commodore.description") continue;

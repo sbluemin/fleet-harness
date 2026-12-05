@@ -292,6 +292,7 @@ export interface WorldApprovalCardProps {
   readonly deps: TheWorldClientDeps;
   readonly onOpenDrawer: () => void;
   readonly onFocusActor?: ((actorId: string) => void) | undefined;
+  readonly onCollapse?: (() => void) | undefined;
 }
 
 /**
@@ -299,38 +300,100 @@ export interface WorldApprovalCardProps {
  *
  * 허용 버튼을 누르기 전에 대상·요청 도구·요청자(`computer.use`) 또는 전/후 Diff(`commodore.description`)를
  * 반드시 표시하고 원클릭으로 허용·거부할 수 있다.
+ * 다건 대기 시 헤더 `<`/`>` 순환 버튼과 일시 접기(상단 칩 재열기)를 제공한다.
  */
 export const WorldApprovalCard = memo(function WorldApprovalCard({
   approvals,
   deps,
   onOpenDrawer,
   onFocusActor,
+  onCollapse,
 }: WorldApprovalCardProps) {
   const t = getWorldT(deps.commodore.language());
-  const first = approvals[0] ?? null;
-  const now = useApprovalClock(Boolean(first && first.expiresAt !== undefined));
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  if (!first) return null;
+  const currentIndex = (() => {
+    if (approvals.length === 0) return -1;
+    if (selectedId !== null) {
+      const found = approvals.findIndex((item) => item.id === selectedId);
+      if (found >= 0) return found;
+    }
+    return 0;
+  })();
+  const current = currentIndex >= 0 ? (approvals[currentIndex] ?? null) : null;
+  const now = useApprovalClock(Boolean(current && current.expiresAt !== undefined));
+
+  if (!current) return null;
 
   const hasMultiple = approvals.length >= 2;
-  const headerExtra = hasMultiple ? (
+  const stepApproval = (delta: -1 | 1) => {
+    if (approvals.length < 2) return;
+    playDistrictHover();
+    const nextIdx = (currentIndex + delta + approvals.length) % approvals.length;
+    const nextItem = approvals[nextIdx];
+    if (nextItem) setSelectedId(nextItem.id);
+  };
+
+  const headerExtra = (hasMultiple || onCollapse) ? (
     <>
-      <span className="the-world-approval-counter" data-testid="world-approval-counter">
-        {t("theWorld.approval.counter", { current: 1, total: approvals.length })}
-      </span>
-      <button
-        type="button"
-        className="the-world-approval-link-btn"
-        data-testid="world-approval-open-drawer"
-        aria-label={t("theWorld.approval.viewAllAria", { count: approvals.length })}
-        onMouseEnter={() => playDistrictHover()}
-        onClick={() => {
-          playDistrictSelect();
-          onOpenDrawer();
-        }}
-      >
-        <span>{t("theWorld.approval.viewAll")}</span>
-      </button>
+      {hasMultiple ? (
+        <>
+          <div className="the-world-approval-nav" role="group" aria-label={t("theWorld.approval.miniCardAria")}>
+            <button
+              type="button"
+              className="the-world-approval-nav-btn"
+              data-testid="world-approval-prev"
+              aria-label={t("theWorld.approval.prevAria")}
+              title={t("theWorld.approval.prevAria")}
+              onClick={() => stepApproval(-1)}
+            >
+              <span aria-hidden="true">‹</span>
+            </button>
+            <span className="the-world-approval-counter" data-testid="world-approval-counter">
+              {t("theWorld.approval.counter", { current: currentIndex + 1, total: approvals.length })}
+            </span>
+            <button
+              type="button"
+              className="the-world-approval-nav-btn"
+              data-testid="world-approval-next"
+              aria-label={t("theWorld.approval.nextAria")}
+              title={t("theWorld.approval.nextAria")}
+              onClick={() => stepApproval(1)}
+            >
+              <span aria-hidden="true">›</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            className="the-world-approval-link-btn"
+            data-testid="world-approval-open-drawer"
+            aria-label={t("theWorld.approval.viewAllAria", { count: approvals.length })}
+            onMouseEnter={() => playDistrictHover()}
+            onClick={() => {
+              playDistrictSelect();
+              onOpenDrawer();
+            }}
+          >
+            <span>{t("theWorld.approval.viewAll")}</span>
+          </button>
+        </>
+      ) : null}
+      {onCollapse ? (
+        <button
+          type="button"
+          className="the-world-approval-collapse-btn"
+          data-testid="world-approval-collapse"
+          aria-label={t("theWorld.approval.collapseAria")}
+          title={t("theWorld.approval.collapseTitle")}
+          onMouseEnter={() => playDistrictHover()}
+          onClick={() => {
+            playDistrictSelect();
+            onCollapse();
+          }}
+        >
+          <span aria-hidden="true">−</span>
+        </button>
+      ) : null}
     </>
   ) : null;
 
@@ -338,14 +401,16 @@ export const WorldApprovalCard = memo(function WorldApprovalCard({
     <section
       className="the-world-approval-card"
       data-testid="world-approval-mini-card"
+      data-approval-id={current.id}
+      data-approval-index={currentIndex}
       role="region"
       aria-label={t("theWorld.approval.miniCardAria")}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
       <WorldApprovalItem
-        key={first.id}
-        approval={first}
+        key={current.id}
+        approval={current}
         deps={deps}
         now={now}
         headerExtra={headerExtra}

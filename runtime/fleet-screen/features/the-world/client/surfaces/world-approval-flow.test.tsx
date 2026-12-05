@@ -195,4 +195,63 @@ describe("in-world permission approval flow", () => {
     });
     expect(answerApproval).toHaveBeenCalledWith("appr-desc-1", "reject");
   });
+
+  it("cycles multiple approvals with prev/next buttons and collapses temporarily via header control", async () => {
+    const { render, mountNode: container } = setupMount();
+    const answerApproval = vi.fn<(id: string, decision: WorldApprovalDecision) => Promise<void>>().mockResolvedValue(undefined);
+    const onOpenDrawer = vi.fn();
+    const onCollapse = vi.fn();
+    const deps = makeDeps(answerApproval);
+
+    const first: WorldQuestApprovalSummary = {
+      id: "appr-1",
+      type: "commodore.description",
+      createdAt: Date.now() - 3_000,
+      proposerName: "토리",
+      targetName: "꽃이",
+      currentText: "기존 A",
+      proposedText: "제안 A",
+    };
+    const second: WorldQuestApprovalSummary = {
+      id: "appr-2",
+      type: "commodore.description",
+      createdAt: Date.now() - 1_000,
+      proposerName: "도리",
+      targetName: "돌이",
+      currentText: "기존 B",
+      proposedText: "제안 B",
+    };
+
+    render(
+      <WorldApprovalCard
+        approvals={[first, second]}
+        deps={deps}
+        onOpenDrawer={onOpenDrawer}
+        onCollapse={onCollapse}
+      />,
+    );
+
+    expect(container.querySelector('[data-testid="world-approval-counter"]')?.textContent).toBe("1 / 2");
+    expect(container.querySelector('[data-testid="world-approval-mini-card"]')?.textContent).toContain("토리 → 꽃이");
+
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="world-approval-next"]')).not.toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="world-approval-prev"]')).not.toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('[data-testid="world-approval-collapse"]')).not.toBeNull();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-next"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-approval-counter"]')?.textContent).toBe("2 / 2");
+    expect(container.querySelector('[data-testid="world-approval-mini-card"]')?.textContent).toContain("도리 → 돌이");
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-prev"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-approval-counter"]')?.textContent).toBe("1 / 2");
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-approval-collapse"]')!.click();
+    });
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
 });

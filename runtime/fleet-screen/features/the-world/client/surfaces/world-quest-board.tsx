@@ -23,7 +23,7 @@ export interface WorldQuestBoardModalProps {
   readonly villages?: readonly WorldVillageSpec[] | undefined;
   readonly deps: TheWorldClientDeps;
   readonly onClose: () => void;
-  readonly onVisitCommodore: (actorId: string) => void;
+  readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
   readonly onWarpToVillage?: ((village: WorldVillageSpec) => void) | undefined;
@@ -207,7 +207,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               type="button"
               className="the-world-btn"
               aria-label={t("theWorld.questBoard.visitAria", { name: mission.commodoreName })}
-              onClick={() => onVisitCommodore(mission.commodoreActorId!)}
+              onClick={() => onVisitCommodore(mission.commodoreActorId!, mission.objectiveId)}
             >
               <WorldIcon name="approach" size={13} tone="cerulean" />
               <span>{t("theWorld.questBoard.visitCommodore")}</span>
@@ -282,11 +282,11 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
           </div>
 
           <div className="the-world-dialogue-controls">
-            {data.totalUrgentCount > 0 && onOpenAttention ? (
+            {(data.asks.length + data.reviewMissions.length) > 0 && onOpenAttention ? (
               <button
                 type="button"
                 className="the-world-btn is-attention"
-                aria-label={t("theWorld.hud.attentionDirectAria", { count: data.totalUrgentCount })}
+                aria-label={t("theWorld.hud.attentionBadgeAria", { count: data.asks.length + data.reviewMissions.length })}
                 onMouseEnter={() => playDistrictHover()}
                 onClick={() => {
                   playDistrictSelect();
@@ -296,7 +296,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               >
                 <WorldIcon name="bell" size={13} tone="amber" />
                 <span>{t("theWorld.questBoard.openStandupBtn")}</span>
-                <span className="the-world-hud-badge">{data.totalUrgentCount}</span>
+                <span className="the-world-hud-badge">{data.asks.length + data.reviewMissions.length}</span>
               </button>
             ) : null}
             {onOpenGazette ? (

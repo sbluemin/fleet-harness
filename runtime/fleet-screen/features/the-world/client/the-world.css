@@ -10442,10 +10442,45 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 3px;
   padding: 6px 8px;
-  max-height: min(46vh, 344px);
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(100dvh - 196px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: oklch(54% 0.018 258 / 60%) transparent;
+}
+
+.the-world-fast-travel-match-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.the-world-fast-travel-match-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 168px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 38%, transparent);
+  background: color-mix(in oklch, var(--mongle-cerulean) 14%, transparent);
+  color: var(--world-hud-ink-strong, oklch(94% 0.01 255));
+  font-family: var(--font-code);
+  font-size: 10px;
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.the-world-fast-travel-match-badge.is-more {
+  border-color: var(--world-hud-border, oklch(100% 0 0 / 16%));
+  background: var(--world-hud-glass-hover, oklch(100% 0 0 / 8%));
+  color: var(--world-hud-ink-muted, oklch(78% 0.01 255));
 }
 
 .the-world-root.is-chat-active .the-world-fast-travel-list {

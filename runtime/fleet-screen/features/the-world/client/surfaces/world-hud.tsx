@@ -8,6 +8,7 @@ import {
   formatCommodoreStatusLabel,
   resolveCommodoreStatusFromActor,
 } from "../../shared/commodore-status-projection.js";
+import { aggregateWorldTheaters } from "../../shared/world-theater-aggregation.js";
 import {
   WORLD_CAMPFIRE_BENCH_POS,
   WORLD_ROUNDTABLE_POS,
@@ -264,6 +265,7 @@ const PLAZA_LANDMARKS: readonly PlazaLandmarkSpec[] = [
     warpZ: WORLD_ROUNDTABLE_POS.z + 2.6,
     lookAtX: WORLD_ROUNDTABLE_POS.x,
     lookAtZ: WORLD_ROUNDTABLE_POS.z,
+    interactTarget: "roundtable",
     keywords: "합동 작전 원탁 태스크포스 회의 roundtable taskforce",
   },
 ];
@@ -312,8 +314,12 @@ export interface WorldHudProps {
   readonly toastKind?: "info" | "celebration" | undefined;
   readonly hideBottom: boolean;
   readonly urgentQuestCount?: number | undefined;
+  readonly attentionItemsCount?: number | undefined;
+  readonly attentionCommodoreIds?: ReadonlySet<string> | undefined;
   readonly pendingApprovalsCount?: number | undefined;
+  readonly approvalCardCollapsed?: boolean | undefined;
   readonly activeQuestCount?: number | undefined;
+  readonly onOpenApprovals?: (() => void) | undefined;
   readonly onOpenAttention?: (() => void) | undefined;
   readonly anyModalOpen?: boolean | undefined;
   readonly onCreateCommodore: () => void;
@@ -372,8 +378,12 @@ export const WorldHud = memo(function WorldHud({
   toastKind = "info",
   hideBottom,
   urgentQuestCount,
+  attentionItemsCount,
+  attentionCommodoreIds,
   pendingApprovalsCount,
+  approvalCardCollapsed = false,
   activeQuestCount,
+  onOpenApprovals,
   onOpenAttention,
   anyModalOpen: anyModalOpenProp,
   onCreateCommodore,
@@ -443,7 +453,9 @@ export const WorldHud = memo(function WorldHud({
   );
 
   const effectiveApprovalsCount = Math.max(0, pendingApprovalsCount ?? 0);
-  const effectiveUrgentCount = Math.max(urgentQuestCount ?? snapshot.attentionCount, effectiveApprovalsCount);
+  const effectiveAttentionCount = attentionItemsCount !== undefined
+    ? Math.max(0, attentionItemsCount)
+    : Math.max(0, (urgentQuestCount ?? snapshot.attentionCount) - effectiveApprovalsCount);
   const effectiveActiveQuestCount = Math.max(0, activeQuestCount ?? 0);
   const hasSplitMailCounts = pendingMailCount !== undefined || unreadNewsMailCount !== undefined;
   const effectiveUnreadNewsMail = Math.max(
@@ -480,7 +492,7 @@ export const WorldHud = memo(function WorldHud({
   const resolvedZoneTone = currentZoneToneProp ?? currentZone?.tone ?? "amber";
 
   const totalDistrictCount = useMemo(
-    () => effectiveVillages.reduce((acc, v) => acc + v.districts.length, 0),
+    () => aggregateWorldTheaters(effectiveVillages).uniqueDistrictCount,
     [effectiveVillages],
   );
 
@@ -606,7 +618,8 @@ export const WorldHud = memo(function WorldHud({
         if (pinnedSet.has(pinnedDistrictKey(district))) pinnedCount += 1;
       }
       if (
-        actorStatus?.kind === "decision"
+        attentionCommodoreIds?.has(village.commodoreId)
+        || actorStatus?.kind === "decision"
         || actorStatus?.kind === "error"
         || village.hasError
         || village.needsAttention
@@ -624,7 +637,7 @@ export const WorldHud = memo(function WorldHud({
       }
     }
     return { pinnedCount, attentionCount, workingCount };
-  }, [actorByCommodoreId, effectiveVillages, pinnedSet]);
+  }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, pinnedSet]);
 
   const showFastTravelFilters =
     fastTravelFilterCounts.pinnedCount > 0
@@ -657,7 +670,8 @@ export const WorldHud = memo(function WorldHud({
       const pinnedDistricts = village.districts.filter((d) => pinnedSet.has(pinnedDistrictKey(d)));
       const hasPinnedDistrict = pinnedDistricts.length > 0;
       const villageAttention =
-        actorStatus?.kind === "decision"
+        attentionCommodoreIds?.has(village.commodoreId) === true
+        || actorStatus?.kind === "decision"
         || actorStatus?.kind === "error"
         || village.hasError
         || village.needsAttention
@@ -715,7 +729,7 @@ export const WorldHud = memo(function WorldHud({
     }
 
     return results;
-  }, [actorByCommodoreId, effectiveVillages, fastTravelFilter, normalizedQuery, pinnedSet]);
+  }, [actorByCommodoreId, attentionCommodoreIds, effectiveVillages, fastTravelFilter, normalizedQuery, pinnedSet]);
 
   const fastTravelNavItems = useMemo(() => {
     const items: (
@@ -1398,7 +1412,7 @@ export const WorldHud = memo(function WorldHud({
                       {filteredLandmarks.map((landmark) => {
                         const lmIdx = fastTravelIndexByKey.get(`lm:${landmark.id}`);
                         const lmSelected = lmIdx !== undefined && fastTravelActiveIdx === lmIdx;
-                        const showStandupBadge = landmark.id === "standup" && effectiveUrgentCount > 0;
+                        const showStandupBadge = landmark.id === "standup" && effectiveAttentionCount > 0;
                         return (
                           <button
                             key={landmark.id}
@@ -1417,7 +1431,7 @@ export const WorldHud = memo(function WorldHud({
                             <WorldIcon name={landmark.icon} size={12} tone={landmark.tone} />
                             <span className="the-world-fast-travel-landmark-name">{t(landmark.labelKey)}</span>
                             {showStandupBadge ? (
-                              <span className="the-world-hud-badge">{effectiveUrgentCount}</span>
+                              <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
                             ) : null}
                           </button>
                         );
@@ -1426,7 +1440,7 @@ export const WorldHud = memo(function WorldHud({
                   </div>
                 ) : null}
 
-                {filteredVillages.map(({ village, matchedDistricts, hasPinnedDistrict }) => {
+                {filteredVillages.map(({ village, matchedDistricts, villageMatched, hasPinnedDistrict }) => {
                   const warpX = village.x + Math.cos(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
                   const warpZ = village.z + Math.sin(village.gateAngle) * Math.max(2.0, village.radius * 0.45);
                   const vIdx = fastTravelIndexByKey.get(`v:${village.id}`);
@@ -1461,8 +1475,19 @@ export const WorldHud = memo(function WorldHud({
                         : statusKind === "error"
                           ? t("theWorld.fastTravel.statusError")
                           : t("theWorld.fastTravel.statusIdle");
+                  const queryMatchedDistricts = normalizedQuery.length > 0
+                    ? matchedDistricts.filter((d) =>
+                        d.label.toLowerCase().includes(normalizedQuery)
+                        || d.theaterId.toLowerCase().includes(normalizedQuery),
+                      )
+                    : [];
+                  const showInlineDistrictMatch = normalizedQuery.length > 0 && queryMatchedDistricts.length > 0;
+                  const inlinePreviewDistricts = showInlineDistrictMatch ? queryMatchedDistricts.slice(0, 2) : [];
+                  const inlineExtraCount = showInlineDistrictMatch
+                    ? Math.max(0, queryMatchedDistricts.length - inlinePreviewDistricts.length)
+                    : 0;
                   const isExpanded =
-                    (normalizedQuery.length > 0 && matchedDistricts.length > 0)
+                    (normalizedQuery.length > 0 && (showInlineDistrictMatch || (!villageMatched && matchedDistricts.length > 0) || matchedDistricts.length > 0))
                     || (fastTravelFilter === "pinned" && hasPinnedDistrict)
                     || expandedVillageIds.has(village.id);
                   const subText = village.activeObjectiveCount > 0
@@ -1495,7 +1520,22 @@ export const WorldHud = memo(function WorldHud({
                           <span className="the-world-tone-dot" data-tone={village.tone} />
                           <span className="the-world-fast-travel-main">
                             <span className="the-world-fast-travel-name">{village.label}</span>
-                            <span className="the-world-fast-travel-sub">{subText}</span>
+                            {showInlineDistrictMatch ? (
+                              <span className="the-world-fast-travel-match-badges" data-ft-district-match="true">
+                                {inlinePreviewDistricts.map((d) => (
+                                  <span key={d.id} className="the-world-fast-travel-match-badge" title={d.label}>
+                                    {d.label}
+                                  </span>
+                                ))}
+                                {inlineExtraCount > 0 ? (
+                                  <span className="the-world-fast-travel-match-badge is-more">
+                                    {t("theWorld.fastTravel.matchedDistrictMore", { count: inlineExtraCount })}
+                                  </span>
+                                ) : null}
+                              </span>
+                            ) : (
+                              <span className="the-world-fast-travel-sub">{subText}</span>
+                            )}
                           </span>
                           <span className={`the-world-fast-travel-status is-${statusKind}`}>
                             {statusLabel}
@@ -1699,16 +1739,50 @@ export const WorldHud = memo(function WorldHud({
 
       <div ref={hudTopRef} className="the-world-hud-top">
         <div className="the-world-hud-cluster">
-          {/* 묶음 1: 상태·알림(확인 필요 직행 · 작업 중 순환) — 필요 시에만 노출 */}
-          {(effectiveUrgentCount > 0 || (workingActors.length > 0 && onFocusWorkingActor)) ? (
-            <div className={`the-world-bar is-status-bar${effectiveUrgentCount > 0 ? " is-attention-bar" : " is-working-bar"}`}>
-              {effectiveUrgentCount > 0 ? (
+          {/* 묶음 1: 상태·알림(승인 대기 · 확인 필요 직행 · 작업 중 순환) — 필요 시에만 노출 */}
+          {(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0 || (workingActors.length > 0 && onFocusWorkingActor)) ? (
+            <div className={`the-world-bar is-status-bar${(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0) ? " is-attention-bar" : " is-working-bar"}`}>
+              {effectiveApprovalsCount > 0 ? (
+                <button
+                  type="button"
+                  className={`the-world-btn is-attention${approvalCardCollapsed ? " is-collapsed-approval" : ""}`}
+                  data-hud-entry="approvals"
+                  data-approval-collapsed={approvalCardCollapsed ? "true" : "false"}
+                  aria-label={t("theWorld.approval.hudBadgeAria", { count: effectiveApprovalsCount })}
+                  aria-expanded={approvalCardCollapsed ? false : undefined}
+                  title={t(
+                    approvalCardCollapsed
+                      ? "theWorld.approval.hudBadgeCollapsedTitle"
+                      : "theWorld.approval.hudBadgeTitle",
+                    { count: effectiveApprovalsCount },
+                  )}
+                  onClick={(e) => {
+                    blurIfPointerClick(e);
+                    if (!guardDrawerDraftBeforeSwitch()) return;
+                    closeAllPopovers();
+                    playDistrictSelect();
+                    if (onOpenApprovals) onOpenApprovals();
+                    else if (onOpenAttention) onOpenAttention();
+                    else openQuestBoard();
+                  }}
+                >
+                  <WorldIcon name="warning" size={14} tone="amber" />
+                  <span>{t("theWorld.approval.hudBadge")}</span>
+                  <span className="the-world-hud-badge">{effectiveApprovalsCount}</span>
+                </button>
+              ) : null}
+
+              {effectiveApprovalsCount > 0 && effectiveAttentionCount > 0 ? (
+                <span className="the-world-bar-sep" aria-hidden="true" />
+              ) : null}
+
+              {effectiveAttentionCount > 0 ? (
                 <button
                   type="button"
                   className="the-world-btn is-attention"
                   data-hud-entry="attention"
-                  aria-label={t("theWorld.hud.attentionDirectAria", { count: effectiveUrgentCount })}
-                  title={t("theWorld.hud.attentionDirectTitle")}
+                  aria-label={t("theWorld.hud.attentionBadgeAria", { count: effectiveAttentionCount })}
+                  title={t("theWorld.hud.attentionBadgeTitle", { count: effectiveAttentionCount })}
                   onClick={(e) => {
                     blurIfPointerClick(e);
                     if (!guardDrawerDraftBeforeSwitch()) return;
@@ -1721,17 +1795,15 @@ export const WorldHud = memo(function WorldHud({
                 >
                   <WorldIcon name="bell" size={14} tone="amber" />
                   <span>
-                    {effectiveApprovalsCount > 0
-                      ? t("theWorld.approval.hudBadge")
-                      : attentionActor
-                        ? t("theWorld.hud.attentionActor", { name: attentionActor.name })
-                        : t("theWorld.noticeBoard.urgentBadge", { count: effectiveUrgentCount })}
+                    {effectiveAttentionCount === 1 && attentionActor
+                      ? t("theWorld.hud.attentionActor", { name: attentionActor.name })
+                      : t("theWorld.hud.attentionBadge")}
                   </span>
-                  <span className="the-world-hud-badge">{effectiveUrgentCount}</span>
+                  <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
                 </button>
               ) : null}
 
-              {effectiveUrgentCount > 0 && workingActors.length > 0 && onFocusWorkingActor ? (
+              {(effectiveApprovalsCount > 0 || effectiveAttentionCount > 0) && workingActors.length > 0 && onFocusWorkingActor ? (
                 <span className="the-world-bar-sep" aria-hidden="true" />
               ) : null}
 
@@ -1956,7 +2028,7 @@ export const WorldHud = memo(function WorldHud({
                   {onRingParadeBell ? (
                     <button
                       type="button"
-                      className={`the-world-tools-item${store.standupOpen ? " is-active" : ""}${snapshot.attentionCount > 0 ? " is-attention" : ""}`}
+                      className={`the-world-tools-item${store.standupOpen ? " is-active" : ""}${effectiveAttentionCount > 0 ? " is-attention" : ""}`}
                       aria-label={t("theWorld.standup.toolAria")}
                       onClick={() => {
                         closeAllPopovers();
@@ -1965,8 +2037,8 @@ export const WorldHud = memo(function WorldHud({
                     >
                       <WorldIcon name="bell" size={14} tone="amber" />
                       <span className="the-world-tools-item-label">{t("theWorld.standup.toolLabel")}</span>
-                      {snapshot.attentionCount > 0 ? (
-                        <span className="the-world-hud-badge">{snapshot.attentionCount}</span>
+                      {effectiveAttentionCount > 0 ? (
+                        <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
                       ) : null}
                     </button>
                   ) : null}

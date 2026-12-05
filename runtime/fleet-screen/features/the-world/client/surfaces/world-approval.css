@@ -505,3 +505,40 @@
   font-size: var(--t-sm);
   text-align: center;
 }
+
+.the-world-approval-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.the-world-approval-nav-btn,
+.the-world-approval-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-hud-border, var(--surface-rim));
+  background: transparent;
+  color: var(--world-hud-ink, var(--text-primary));
+  font-size: var(--t-sm);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-approval-nav-btn:hover,
+.the-world-approval-collapse-btn:hover {
+  background: var(--world-hud-glass-hover, var(--surface-glass));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+}
+
+.the-world-approval-nav-btn:focus-visible,
+.the-world-approval-collapse-btn:focus-visible {
+  outline: none;
+  border-color: var(--world-hud-attention-ink, var(--mongle-amber));
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+}

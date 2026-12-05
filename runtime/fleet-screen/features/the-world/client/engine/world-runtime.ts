@@ -419,6 +419,7 @@ const MAX_VILLAGE_SIGN_SLOTS = Math.max(MAX_VISIBLE_VILLAGE_SIGNS, MAX_OVERVIEW_
 const MAX_VILLAGE_SIGN_DIST = 86;
 const MAX_OVERVIEW_SIGN_DIST = 260;
 const MAX_ACTOR_LABEL_DIST = 58;
+const MAX_TICKER_ACTOR_LABEL_DIST = 160;
 const MAX_PLAYER_LABEL_DIST = 44;
 const VIEWPORT_MARGIN_X = 160;
 const VIEWPORT_MARGIN_Y = 120;
@@ -2700,15 +2701,18 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         tempPos.set(m.x, gy + totalLift + 0.62 * roleScale, m.z);
         const bodyOk = topOk && projectPointInto(tempPos, viewProj, cssWidth, cssHeight, projBody);
 
+        const hasWorkTicker = m.spec.state === "running" && Boolean(m.spec.workTicker);
+        const maxLabelDist = hasWorkTicker ? MAX_TICKER_ACTOR_LABEL_DIST : MAX_ACTOR_LABEL_DIST;
+
         if (
           topOk
           && bodyOk
-          && projTop.w < MAX_ACTOR_LABEL_DIST
+          && projTop.w < maxLabelDist
           && projTop.y >= TOP_ACTOR_LABEL_SAFE_Y
           && isInsideViewport(projTop.x, projTop.y, cssWidth, cssHeight)
         ) {
           const hasSpeech = effectiveSpeech.length > 0;
-          const isPriority = isSelected || isNearPlayer || m.spec.needsAttention || hasSpeech;
+          const isPriority = isSelected || isNearPlayer || m.spec.needsAttention || hasSpeech || hasWorkTicker;
           slot.x = projTop.x;
           slot.y = projTop.y;
           slot.hitX = projBody.x;

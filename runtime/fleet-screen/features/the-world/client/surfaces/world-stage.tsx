@@ -137,6 +137,7 @@ import {
   CAMPFIRE_F_PRIORITY_RADIUS,
   isHiddenBehindTheWorld,
   resolveActiveInteractTarget,
+  ROUNDTABLE_INTERACT_RADIUS,
   useWorldShortcuts,
   type WorldLandmarkInteractTarget,
 } from "./use-world-shortcuts.js";
@@ -469,11 +470,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [companionRosterOpen, setCompanionRosterOpen] = useState(false);
   const [nearMailbox, setNearMailbox] = useState(false);
   const [nearParadeBell, setNearParadeBell] = useState(false);
+  const [nearRoundtable, setNearRoundtable] = useState(false);
   const [nearCampfire, setNearCampfire] = useState(false);
   const [nearPond, setNearPond] = useState(false);
   const [nearFishingWater, setNearFishingWater] = useState(false);
   const [pondViewOpen, setPondViewOpen] = useState(false);
   const [approvalDrawerOpen, setApprovalDrawerOpen] = useState(false);
+  const [approvalCardCollapsed, setApprovalCardCollapsed] = useState(false);
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
@@ -495,6 +498,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   nearMailboxRef.current = nearMailbox;
   const nearParadeBellRef = useRef(nearParadeBell);
   nearParadeBellRef.current = nearParadeBell;
+  const nearRoundtableRef = useRef(nearRoundtable);
+  nearRoundtableRef.current = nearRoundtable;
   const nearCampfireRef = useRef(nearCampfire);
   nearCampfireRef.current = nearCampfire;
   const nearPondRef = useRef(nearPond);
@@ -563,12 +568,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     const next = resolveActiveInteractTarget({
       nearMailbox: nearMailboxRef.current,
       nearParadeBell: nearParadeBellRef.current,
+      nearRoundtable: nearRoundtableRef.current,
       nearCampfire: nearCampfireRef.current,
       nearPond: nearPondRef.current,
       nearActor: Boolean(nearActorIdRef.current),
       nearFishingWater: nearFishingWaterRef.current,
       mailboxDist: validPos ? Math.hypot(px - MAILBOX_POS.x, pz - MAILBOX_POS.z) : Number.POSITIVE_INFINITY,
       paradeBellDist: validPos ? Math.hypot(px - PARADE_BELL_POS.x, pz - PARADE_BELL_POS.z) : Number.POSITIVE_INFINITY,
+      roundtableDist: validPos
+        ? Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z)
+        : Number.POSITIVE_INFINITY,
       campfireDist: validPos
         ? Math.hypot(px - WORLD_CAMPFIRE_BENCH_POS.x, pz - WORLD_CAMPFIRE_BENCH_POS.z)
         : Number.POSITIVE_INFINITY,
@@ -595,6 +604,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     nearMailbox,
     nearParadeBell,
     nearPond,
+    nearRoundtable,
     store.nearActorId,
     syncResolvedInteractTarget,
   ]);
@@ -609,12 +619,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     lastProximityDistRef.current.nearActorDist = positions.nearActorDist;
     lastProximityDistRef.current.brookEdgeDist = positions.brookEdgeDist;
 
-    // 모닥불 `E` 키 우선 반경 엣지 트리거 갱신 (상태 전환 시에만 리렌더, 평시 0Hz)
+    // 모닥불·합동 작전 원탁 `E` 키 근접 판정 엣지 트리거 갱신 (상태 전환 시에만 리렌더, 평시 0Hz)
     const distCampfire = Math.hypot(px - WORLD_CAMPFIRE_BENCH_POS.x, pz - WORLD_CAMPFIRE_BENCH_POS.z);
     const nextNearCampfire = distCampfire <= CAMPFIRE_F_PRIORITY_RADIUS;
     if (nextNearCampfire !== nearCampfireRef.current) {
       nearCampfireRef.current = nextNearCampfire;
       setNearCampfire(nextNearCampfire);
+    }
+    const distRoundtable = Math.hypot(px - WORLD_ROUNDTABLE_POS.x, pz - WORLD_ROUNDTABLE_POS.z);
+    const nextNearRoundtable = distRoundtable <= ROUNDTABLE_INTERACT_RADIUS;
+    if (nextNearRoundtable !== nearRoundtableRef.current) {
+      nearRoundtableRef.current = nextNearRoundtable;
+      setNearRoundtable(nextNearRoundtable);
     }
     syncResolvedInteractTarget(px, pz, positions.nearActorDist, positions.brookEdgeDist);
 
@@ -910,13 +926,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     preferredInteractRef.current = options?.interactTarget
       ? { target: options.interactTarget, originX: x, originZ: z }
       : null;
+    if (options?.interactTarget === "roundtable") {
+      nearRoundtableRef.current = true;
+      setNearRoundtable(true);
+      syncResolvedInteractTarget(x, z, lastProximityDistRef.current.nearActorDist, lastProximityDistRef.current.brookEdgeDist);
+    }
     const wasFlying = getWorldStoreSnapshot().overviewMode;
     if (wasFlying) {
       runtimeRef.current?.setLandingPreview(null);
       setOverviewMode(false);
     }
     requestWorldTeleport(x, z, options);
-  }, [dismissFishCatch]);
+    blurStrandedHudControl(rootRef.current);
+  }, [dismissFishCatch, syncResolvedInteractTarget]);
 
   const handleWarpToDistrict = useCallback((district: WorldDistrictSpec, _village: WorldVillageSpec) => {
     preferredInteractRef.current = null;
@@ -1959,12 +1981,38 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     requestApproachActor(actorId);
   }, []);
 
-  // U1: [확인 필요] 직행 핸들러 — 대기 승인이 있으면 인월드 승인 드로어를 우선 열고, 아니면 사령관 1명 직행 / 2명 이상 아침 점호로 이동
-  const handleOpenAttention = useCallback(() => {
-    if (questBoardData.pendingApprovalsCount > 0) {
-      handleOpenApprovalDrawer();
+  const attentionItemsCount = questBoardData.asks.length + questBoardData.reviewMissions.length;
+  const attentionCommodoreIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ask of questBoardData.asks) {
+      if (ask.commodoreId) ids.add(ask.commodoreId);
+    }
+    for (const rev of questBoardData.reviewMissions) {
+      if (rev.commodoreId) ids.add(rev.commodoreId);
+    }
+    return ids;
+  }, [questBoardData.asks, questBoardData.reviewMissions]);
+
+  useEffect(() => {
+    if (questBoardData.pendingApprovalsCount === 0 && approvalCardCollapsed) {
+      setApprovalCardCollapsed(false);
+    }
+  }, [approvalCardCollapsed, questBoardData.pendingApprovalsCount]);
+
+  const handleCollapseApprovalCard = useCallback(() => {
+    setApprovalCardCollapsed(true);
+  }, []);
+
+  const handleOpenApprovalChip = useCallback(() => {
+    if (approvalCardCollapsed) {
+      setApprovalCardCollapsed(false);
       return;
     }
+    handleOpenApprovalDrawer();
+  }, [approvalCardCollapsed, handleOpenApprovalDrawer]);
+
+  // U1·고칠 것 2: [확인 필요] 직행 핸들러 — 권한 승인에 가로막히지 않고 질문·검토 대기 사령관 1명 직행 / 2명 이상 아침 점호로 이동
+  const handleOpenAttention = useCallback(() => {
     const snap = getWorldStoreSnapshot();
     if (snap.cinemaMode) setCinemaMode(false);
     if (snap.overviewMode) {
@@ -1989,6 +2037,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       if (actor.role === "commodore" && actor.needsAttention && actor.commodoreId) {
         pushId(actor.commodoreId);
       }
+    }
+
+    if (attentionIds.length === 0 && questBoardData.pendingApprovalsCount > 0) {
+      handleOpenApprovalDrawer();
+      return;
     }
 
     if (attentionIds.length >= 2) {
@@ -2200,6 +2253,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     onFocusNextUrgentActor: handleFocusNextUrgentActor,
     onOpenMailbox: handleOpenMailbox,
     onRingParadeBell: handleRingParadeBell,
+    onOpenRoundtable: handleOpenRoundtable,
     onStartFishing: handleStartFishing,
     onReelFishing: handleReelFishing,
     onCancelFishing: handleCancelFishing,
@@ -2649,8 +2703,33 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     openActorRadialMenu(actorId);
   }, []);
 
-  const handleVisitQuestCommodore = useCallback((actorId: string) => {
+  const handleVisitQuestCommodore = useCallback((actorId: string, objectiveId?: string | null) => {
     closeQuestBoard();
+    const snap = getWorldStoreSnapshot();
+    if (snap.cinemaMode) setCinemaMode(false);
+    if (snap.overviewMode) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
+    }
+    if (objectiveId) {
+      const commanderActor = actorsRef.current.find(
+        (a) => a.role === "commander" && (a.objectiveId === objectiveId || a.rootObjectiveId === objectiveId),
+      );
+      if (commanderActor) {
+        requestApproachActor(commanderActor.id);
+        return;
+      }
+    }
+    const commodoreActor = actorsRef.current.find((a) => a.id === actorId);
+    const ownerVillage = commodoreActor?.commodoreId
+      ? villagesRef.current.find((v) => v.commodoreId === commodoreActor.commodoreId)
+      : undefined;
+    if (objectiveId && ownerVillage) {
+      const warpX = ownerVillage.x + Math.cos(ownerVillage.gateAngle) * Math.max(2.0, ownerVillage.radius * 0.45);
+      const warpZ = ownerVillage.z + Math.sin(ownerVillage.gateAngle) * Math.max(2.0, ownerVillage.radius * 0.45);
+      requestWorldTeleport(warpX, warpZ, { lookAtX: ownerVillage.x, lookAtZ: ownerVillage.z });
+      return;
+    }
     requestApproachActor(actorId);
   }, []);
 
@@ -3803,6 +3882,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const showDockInteractPrompt =
     activeInteractTarget === "mailbox"
     || activeInteractTarget === "paradeBell"
+    || activeInteractTarget === "roundtable"
     || activeInteractTarget === "campfire"
     || activeInteractTarget === "pond"
     || activeInteractTarget === "fishing";
@@ -4379,6 +4459,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   <WorldIcon name="bell" size={12} tone="amber" />
                   <span className="the-world-field-review-chip-label">{t("theWorld.bell.prompt")}</span>
                 </button>
+              ) : activeInteractTarget === "roundtable" ? (
+                <button
+                  type="button"
+                  className="the-world-field-review-chip is-review"
+                  data-interact-prompt="roundtable"
+                  aria-label={t("theWorld.roundtable.aria")}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={handleOpenRoundtable}
+                >
+                  <WorldIcon name="crew" size={12} tone="cerulean" />
+                  <span className="the-world-field-review-chip-label">{t("theWorld.roundtable.prompt")}</span>
+                </button>
               ) : activeInteractTarget === "campfire" ? (
                 <button
                   type="button"
@@ -4618,6 +4710,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             />
           ) : null}
           {questBoardData.pendingApprovals.length > 0
+            && !approvalCardCollapsed
             && !approvalDrawerOpen
             && !anyModalOpen
             && panelMode === null
@@ -4632,6 +4725,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               deps={deps}
               onOpenDrawer={handleOpenApprovalDrawer}
               onFocusActor={handleFocusApprovalActor}
+              onCollapse={handleCollapseApprovalCard}
             />
           ) : null}
           <WorldHud
@@ -4654,8 +4748,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               || (store.overviewMode && !store.chatActive)
             }
             urgentQuestCount={questBoardData.totalUrgentCount}
+            attentionItemsCount={attentionItemsCount}
+            attentionCommodoreIds={attentionCommodoreIds}
             pendingApprovalsCount={questBoardData.pendingApprovalsCount}
+            approvalCardCollapsed={approvalCardCollapsed}
             activeQuestCount={activeQuestCount}
+            onOpenApprovals={handleOpenApprovalChip}
             onOpenAttention={handleOpenAttention}
             anyModalOpen={anyModalOpen}
             unreadMailCount={unreadMailCount}

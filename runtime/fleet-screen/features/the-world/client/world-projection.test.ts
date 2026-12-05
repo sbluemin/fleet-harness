@@ -252,14 +252,17 @@ describe("world and companion shared commodore projection", () => {
       workStep: null,
     });
 
-    // World-only entities remain exclusively in The World snapshot with hat: null.
-    const worldOnlyRoles = worldSnapshot.actors
-      .filter((actor) => actor.role !== "commodore")
-      .map((actor) => ({ role: actor.role, hat: actor.hat }));
-    expect(worldOnlyRoles).toEqual([
+    // World-only entities remain exclusively in The World snapshot with hat: null,
+    // and objective commander names never collide with any commodore or default 18-avatar name.
+    const worldOnlyActors = worldSnapshot.actors.filter((actor) => actor.role !== "commodore");
+    expect(worldOnlyActors.map((actor) => ({ role: actor.role, hat: actor.hat }))).toEqual([
       { role: "commander", hat: null },
       { role: "member", hat: null },
     ]);
+    const commodoreNameSet = new Set(worldCommodores.map((a) => a.name.toLowerCase()));
+    const commanderActor = worldOnlyActors.find((a) => a.role === "commander")!;
+    expect(commodoreNameSet.has(commanderActor.name.toLowerCase())).toBe(false);
+    expect(commanderActor.name).toBe("World-only Cmdr");
   });
 
   it("hydrates cold-start open asks, avatarFuzz, and live commodoreGifts without redundant emissions", async () => {

@@ -48,17 +48,22 @@ import {
 /** 모닥불 벤치 `E` 키 우선 판정 반경 (`world-stage.tsx` 근접 칩과 단일 기준 공유). */
 export const CAMPFIRE_F_PRIORITY_RADIUS = 2.65;
 
+/** 합동 작전 원탁 `E` 키 근접 판정 반경 (`world-hud.tsx` 랜드마크 착지점과 단일 기준 공유). */
+export const ROUNDTABLE_INTERACT_RADIUS = 4.2;
+
 export type WorldLandmarkInteractTarget = Exclude<WorldActiveInteractTarget, null>;
 
 export interface WorldInteractCandidateInput {
   readonly nearMailbox: boolean;
   readonly nearParadeBell: boolean;
+  readonly nearRoundtable?: boolean | undefined;
   readonly nearCampfire: boolean;
   readonly nearPond: boolean;
   readonly nearActor: boolean;
   readonly nearFishingWater: boolean;
   readonly mailboxDist: number;
   readonly paradeBellDist: number;
+  readonly roundtableDist?: number | undefined;
   readonly campfireDist: number;
   readonly pondEdgeDist: number;
   readonly actorDist: number;
@@ -78,6 +83,7 @@ export function resolveActiveInteractTarget(
   const pref = input.preferredTarget ?? null;
   if (pref === "mailbox" && input.nearMailbox) return "mailbox";
   if (pref === "paradeBell" && input.nearParadeBell) return "paradeBell";
+  if (pref === "roundtable" && input.nearRoundtable === true) return "roundtable";
   if (pref === "campfire" && input.nearCampfire) return "campfire";
   if (pref === "pond" && input.nearPond) return "pond";
   if (pref === "fishing" && input.nearFishingWater) return "fishing";
@@ -101,6 +107,7 @@ export function resolveActiveInteractTarget(
 
   consider(input.nearMailbox, "mailbox", input.mailboxDist);
   consider(input.nearParadeBell, "paradeBell", input.paradeBellDist);
+  consider(input.nearRoundtable === true, "roundtable", input.roundtableDist ?? Number.POSITIVE_INFINITY);
   consider(input.nearPond, "pond", input.pondEdgeDist);
   consider(input.nearCampfire, "campfire", input.campfireDist);
   consider(input.nearFishingWater, "fishing", input.brookEdgeDist);
@@ -126,6 +133,7 @@ export interface UseWorldShortcutsOptions {
   readonly onFocusNextUrgentActor: () => void;
   readonly onOpenMailbox: () => void;
   readonly onRingParadeBell: () => void;
+  readonly onOpenRoundtable?: (() => void) | undefined;
   readonly onStartFishing: () => void;
   readonly onReelFishing: () => void;
   readonly onCancelFishing: () => void;
@@ -215,6 +223,7 @@ export function useWorldShortcuts({
   onFocusNextUrgentActor,
   onOpenMailbox,
   onRingParadeBell,
+  onOpenRoundtable,
   onStartFishing,
   onReelFishing,
   onCancelFishing,
@@ -627,6 +636,11 @@ export function useWorldShortcuts({
             onRingParadeBell();
             return;
           }
+          if (target === "roundtable" && onOpenRoundtable) {
+            event.preventDefault();
+            onOpenRoundtable();
+            return;
+          }
           if (target === "campfire") {
             event.preventDefault();
             playDistrictSelect();
@@ -737,6 +751,7 @@ export function useWorldShortcuts({
     onClosePondView,
     onFocusNextUrgentActor,
     onOpenMailbox,
+    onOpenRoundtable,
     onReelFishing,
     onRingParadeBell,
     onStartFishing,

@@ -1,10 +1,11 @@
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import type { CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreRunStatus, CommodoreRunStep } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
   areWorldCommodoreGiftsEqual,
   commodoreAvatarKey,
   fallbackMongleBase,
   isWorldAdmiralHat,
+  MONGLE_BASES,
   mongleBase,
   parseWorldCommodoreGiftsJson,
   sanitizeWorldCommodoreGifts,
@@ -85,6 +86,12 @@ export interface ProjectWorldCommodoreActorInput {
   readonly openAsksCount: number;
   readonly locale: string;
   readonly commodoreGifts?: WorldCommodoreGifts | null | undefined;
+  /** 소속 진행 중 목표 또는 라이브 작업 티커가 활성인지 여부 (더 월드 전용 투영 보조). */
+  readonly hasActiveObjective?: boolean | undefined;
+  /** 소속 목표 중 검토·사람 확인 대기 항목이 있는지 여부 (더 월드 전용 투영 보조). */
+  readonly hasObjectiveAttention?: boolean | undefined;
+  /** 소속 진행 중 목표의 라이브 작업 단계 (더 월드 전용 투영 보조). */
+  readonly objectiveWorkStep?: CommodoreRunStep | string | null | undefined;
 }
 
 export function worldCommodoreActorId(commodoreId: string): string {
@@ -138,9 +145,20 @@ export function resolveWorldCommodoreName(
 export function projectWorldCommodoreState(
   run: CommodoreRunStatus,
   openAsksCount: number,
+  options?: {
+    readonly hasActiveObjective?: boolean | undefined;
+    readonly hasObjectiveAttention?: boolean | undefined;
+    readonly objectiveWorkStep?: CommodoreRunStep | string | null | undefined;
+  },
 ): WorldCommodoreStateProjection {
   const askCount = Number.isFinite(openAsksCount) && openAsksCount > 0 ? Math.floor(openAsksCount) : 0;
-  const status = resolveCommodoreStatus({ run, openAsksCount: askCount });
+  const status = resolveCommodoreStatus({
+    run,
+    openAsksCount: askCount,
+    hasActiveObjective: options?.hasActiveObjective,
+    hasObjectiveAttention: options?.hasObjectiveAttention,
+    objectiveWorkStep: options?.objectiveWorkStep,
+  });
   return {
     state: status.mongleState,
     activity: status.activity,
@@ -158,7 +176,11 @@ export function projectWorldCommodoreActor(
   const hat = resolveWorldCommodoreGiftHat(commodoreGifts, commodore.commodoreId);
   const appearance = resolveWorldActorAppearance(avatarBook, commodoreAvatarKey(commodore.commodoreId), hat);
   const name = resolveWorldCommodoreName(commodore, appearance, locale);
-  const projectedState = projectWorldCommodoreState(input.run ?? commodore.run, openAsksCount);
+  const projectedState = projectWorldCommodoreState(input.run ?? commodore.run, openAsksCount, {
+    hasActiveObjective: input.hasActiveObjective,
+    hasObjectiveAttention: input.hasObjectiveAttention,
+    objectiveWorkStep: input.objectiveWorkStep,
+  });
 
   return {
     id: worldCommodoreActorId(commodore.commodoreId),
@@ -183,4 +205,99 @@ export function buildWorldActorRigSignature(
   spec: Pick<WorldActorAppearance, "baseId" | "shape" | "tone" | "quaker"> & { readonly role: MongleRole },
 ): string {
   return `${spec.baseId}:${spec.shape}:${spec.tone}:${spec.quaker ?? ""}:${spec.role}`;
+}
+
+function normalizeIdentityNameKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/**
+ * 사령관 표시 이름 및 18종 기본 아바타 이름 풀을 예약 집합으로 모은다.
+ * 목표 지휘관·구성원 자동 이름이 사령관 이름(알이·콩콩·돌이·꽃이 등)과 정면 충돌하지 않도록 방지한다.
+ */
+export function collectReservedCommodoreNames(commodoreNames: Iterable<string>): Set<string> {
+  const reserved = new Set<string>();
+  for (const base of MONGLE_BASES) {
+    reserved.add(normalizeIdentityNameKey(base.name.ko));
+    reserved.add(normalizeIdentityNameKey(base.name.en));
+  }
+  for (const raw of commodoreNames) {
+    const key = normalizeIdentityNameKey(raw);
+    if (key.length > 0) reserved.add(key);
+  }
+  return reserved;
+}
+
+function extractLeadingTitleToken(title: string | null | undefined, maxLen: number): string {
+  const cleaned = (title ?? "")
+    .replace(/^[\s[\]()'"「」『』·•-]+/u, "")
+    .trim();
+  if (!cleaned) return "";
+  const firstToken = cleaned.split(/[\s·•/:,|()[\]]+/u).find((part) => part.length > 0) ?? cleaned;
+  return firstToken.length > maxLen ? firstToken.slice(0, maxLen) : firstToken;
+}
+
+/**
+ * 목표 지휘관(Commander) 표시 이름을 사령관 이름·기본 18종 몽글 이름과 절대 겹치지 않게 산출한다.
+ * 예: "아틀라스 다국어 색인 고도화" → "아틀라스 지휘관" (영문 "Atlas Cmdr").
+ */
+export function resolveObjectiveCommanderName(input: {
+  readonly title?: string | null | undefined;
+  readonly ownerName?: string | null | undefined;
+  readonly locale: string;
+  readonly reservedNames: Set<string>;
+}): string {
+  const isEn = input.locale.toLowerCase().startsWith("en");
+  const suffix = isEn ? "Cmdr" : "지휘관";
+  const token = extractLeadingTitleToken(input.title, isEn ? 10 : 6);
+  const ownerToken = extractLeadingTitleToken(input.ownerName, isEn ? 10 : 6);
+  const baseLabel = token.length > 0
+    ? `${token} ${suffix}`
+    : ownerToken.length > 0
+      ? `${ownerToken} ${suffix}`
+      : isEn ? "Mission Cmdr" : "작전 지휘관";
+
+  let candidate = baseLabel;
+  let seq = 2;
+  while (input.reservedNames.has(normalizeIdentityNameKey(candidate))) {
+    candidate = `${baseLabel} ${seq}`;
+    seq += 1;
+  }
+  input.reservedNames.add(normalizeIdentityNameKey(candidate));
+  return candidate;
+}
+
+/**
+ * 목표 구성원(Member) 표시 이름을 사령관 이름 풀과 충돌하지 않게 산출한다.
+ * 명시적 역할/이름(`member.name`)이 사령관 이름과 겹치지 않으면 그대로 사용하고,
+ * 비었거나 사령관 이름과 겹치면 역할 접미사로 구분한다.
+ */
+export function resolveObjectiveMemberName(input: {
+  readonly name?: string | null | undefined;
+  readonly label?: string | null | undefined;
+  readonly index: number;
+  readonly locale: string;
+  readonly reservedNames: Set<string>;
+}): string {
+  const isEn = input.locale.toLowerCase().startsWith("en");
+  const explicit = typeof input.name === "string" ? input.name.trim() : "";
+  if (explicit.length > 0 && !input.reservedNames.has(normalizeIdentityNameKey(explicit))) {
+    input.reservedNames.add(normalizeIdentityNameKey(explicit));
+    return explicit;
+  }
+  const suffix = isEn ? "Crew" : "대원";
+  const token = explicit.length > 0
+    ? explicit
+    : extractLeadingTitleToken(input.label, isEn ? 10 : 6);
+  const baseLabel = token.length > 0
+    ? `${token} ${suffix}`
+    : isEn ? `Crew ${input.index + 1}` : `대원 ${input.index + 1}`;
+  let candidate = baseLabel;
+  let seq = 2;
+  while (input.reservedNames.has(normalizeIdentityNameKey(candidate))) {
+    candidate = `${baseLabel} ${seq}`;
+    seq += 1;
+  }
+  input.reservedNames.add(normalizeIdentityNameKey(candidate));
+  return candidate;
 }

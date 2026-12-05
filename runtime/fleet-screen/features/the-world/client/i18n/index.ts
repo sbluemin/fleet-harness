@@ -1212,6 +1212,18 @@ export const theWorldEn = {
   "theWorld.approval.errorFailed": "Could not submit decision. Try again.",
   "theWorld.approval.errorExperimentOff": "This feature is currently disabled.",
   "theWorld.approval.hudBadge": "Approvals",
+  "theWorld.approval.hudBadgeAria": "Permission approvals ({count} pending)",
+  "theWorld.approval.hudBadgeCollapsedTitle": "Reopen collapsed permission approval card ({count} pending)",
+  "theWorld.approval.hudBadgeTitle": "Open permission approvals drawer ({count} pending)",
+  "theWorld.approval.prevAria": "Previous approval request",
+  "theWorld.approval.nextAria": "Next approval request",
+  "theWorld.approval.collapseAria": "Collapse approval card temporarily",
+  "theWorld.approval.collapseTitle": "Collapse temporarily",
+  "theWorld.hud.attentionBadge": "Needs Input",
+  "theWorld.hud.attentionBadgeAria": "Needs input: questions and reviews ({count} pending)",
+  "theWorld.hud.attentionBadgeTitle": "Jump to pending questions and reviews ({count})",
+  "theWorld.roundtable.prompt": "E · Open Joint Roundtable",
+  "theWorld.fastTravel.matchedDistrictMore": "+{count}",
 };
 
 export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
@@ -2425,6 +2437,18 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.approval.errorFailed": "응답을 전송하지 못했어요. 다시 시도해 주세요.",
   "theWorld.approval.errorExperimentOff": "현재 비활성화된 기능이에요.",
   "theWorld.approval.hudBadge": "승인 대기",
+  "theWorld.approval.hudBadgeAria": "권한 승인 대기 ({count}건)",
+  "theWorld.approval.hudBadgeCollapsedTitle": "접어 둔 권한 승인 카드 다시 열기 ({count}건)",
+  "theWorld.approval.hudBadgeTitle": "권한 승인 드로어 열기 ({count}건)",
+  "theWorld.approval.prevAria": "이전 승인 요청",
+  "theWorld.approval.nextAria": "다음 승인 요청",
+  "theWorld.approval.collapseAria": "승인 카드 일시 접기",
+  "theWorld.approval.collapseTitle": "일시 접기",
+  "theWorld.hud.attentionBadge": "확인 필요",
+  "theWorld.hud.attentionBadgeAria": "확인 필요: 질문·검토 대기 ({count}건)",
+  "theWorld.hud.attentionBadgeTitle": "질문·검토 대기 항목으로 이동 ({count}건)",
+  "theWorld.roundtable.prompt": "E · 합동 작전 원탁 열기",
+  "theWorld.fastTravel.matchedDistrictMore": "+{count}",
 };
 
 export type KoParticleKind = "으로" | "이가" | "을를" | "은는" | "과와";

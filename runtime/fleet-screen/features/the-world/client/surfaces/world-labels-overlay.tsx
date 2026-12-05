@@ -200,6 +200,7 @@ interface AppliedAnchorState {
 export type WorldActiveInteractTarget =
   | "mailbox"
   | "paradeBell"
+  | "roundtable"
   | "actor"
   | "campfire"
   | "pond"
@@ -799,15 +800,17 @@ export const WorldLabelsOverlay = memo(
           // 원거리(~32m 이상) 말풍선 숨김으로 원경 난립 방지
           const hideSpeech = hasSpeech && !isPriority && p.distance >= SPEECH_HIDE_DISTANCE_M;
           const activeSpeech = hasSpeech && !hideSpeech;
-          // 지상 시점에서는 플레이어 반경 26m 초과 비긴급 원거리 사령관 이름표를 부드럽게 숨겨 길드 회관 지붕 투시 겹침 차단
+          const hasTicker = !activeSpeech && tickerActors.has(p.actorId);
+          // 지상 시점에서는 플레이어 반경 26m 초과 비긴급 원거리 이름표를 부드럽게 숨겨 지붕 투시 겹침 차단
+          // 단, 실시간 작업 티커가 활성인 목표 지휘관·사령관은 타 구역 시점에서도 가시 투영을 유지한다.
           const actorPlayerDist = p.playerDist ?? p.distance;
-          if (!isFlying && !isPriority && !activeSpeech && actorPlayerDist > ACTOR_GROUND_HIDE_DISTANCE_M) {
+          if (!isFlying && !isPriority && !activeSpeech && !hasTicker && actorPlayerDist > ACTOR_GROUND_HIDE_DISTANCE_M) {
             applyAnchorPosition(`actor:${p.actorId}`, el, p.x, p.y, false);
             continue;
           }
           let actorOpacity = p.opacity ?? 1;
           let actorScale = p.scale ?? 1;
-          if (!isFlying && !isPriority && !activeSpeech && actorPlayerDist > ACTOR_GROUND_FADE_START_M) {
+          if (!isFlying && !isPriority && !activeSpeech && !hasTicker && actorPlayerDist > ACTOR_GROUND_FADE_START_M) {
             const tFade = Math.min(
               1,
               (actorPlayerDist - ACTOR_GROUND_FADE_START_M)
@@ -815,18 +818,20 @@ export const WorldLabelsOverlay = memo(
             );
             actorOpacity *= 1 - tFade * 0.88;
             actorScale *= 1 - tFade * 0.12;
+          } else if (hasTicker) {
+            actorOpacity = Math.max(actorOpacity, 0.84);
+            actorScale = Math.max(actorScale, 0.88);
           }
           const role = actorRoleMapRef.current.get(p.actorId);
-          // 우선순위: 상호작용/선택/주의(0) > 말풍선(1) > 사령관 네임태그(2) > 지휘관·구성원 네임태그(3) > 마을 표지·랜드마크(4..5)
+          // 우선순위: 상호작용/선택/주의(0) > 말풍선·활성 작업 티커(1) > 사령관 네임태그(2) > 지휘관·구성원 네임태그(3) > 마을 표지·랜드마크(4..5)
           const prio = isPriority
             ? 0
-            : activeSpeech
+            : (activeSpeech || hasTicker)
               ? 1
               : role === "commodore"
                 ? 2
                 : 3;
           const hasTallBadge = tallBadgeActors.has(p.actorId);
-          const hasTicker = !activeSpeech && tickerActors.has(p.actorId);
           const actorBoxWidth = activeSpeech
             ? SPEECH_BOX_WIDTH_PX
             : hasTicker

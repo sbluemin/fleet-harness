@@ -20,7 +20,10 @@ import {
   resolveCommodoreStatus,
 } from "../shared/commodore-status-projection.js";
 import {
+  collectReservedCommodoreNames,
   projectWorldCommodoreActor,
+  resolveObjectiveCommanderName,
+  resolveObjectiveMemberName,
   resolveWorldActorAppearance,
   type WorldCommodoreGifts,
 } from "../shared/world-actor-identity.js";
@@ -542,7 +545,52 @@ export function buildWorldSnapshot(
     const view = snap.view;
     const run = view?.run ?? row.run;
     const openAsksCount = snap.asks.length;
-    const status = resolveCommodoreStatus({ run, openAsksCount });
+    const commodoreAllClusters = allClusters.filter((cluster) => cluster.commodoreId === row.commodoreId);
+    const commodoreClusters = commodoreAllClusters.filter((cluster) => cluster.row?.glyph !== "done");
+    const completedObjectiveCount = commodoreAllClusters.length - commodoreClusters.length;
+    const activeObjectiveCount = commodoreClusters.length;
+    const anyClusterNeedsAttention = commodoreClusters.some(
+      (cluster) =>
+        cluster.row?.personTurnAt !== undefined
+        || cluster.row?.glyph === "review"
+        || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
+    );
+    let hasRunningObjective = false;
+    let objectiveLiveStep: string | null = null;
+    for (const cluster of commodoreClusters) {
+      const rootRec = cluster.root ? recordById.get(cluster.root) : undefined;
+      const rootLive = cluster.root ? deps.getSessionWorkStep?.(cluster.root) : undefined;
+      const clusterRowActive =
+        cluster.row !== undefined
+        && cluster.row.glyph !== "done"
+        && cluster.row.glyph !== "fresh"
+        && cluster.row.glyph !== "review"
+        && cluster.row.personTurnAt === undefined;
+      if (rootRec?.status === "running" || rootLive?.working === true || clusterRowActive) {
+        hasRunningObjective = true;
+        if (!objectiveLiveStep && rootLive?.step) {
+          objectiveLiveStep = rootLive.step;
+        }
+      }
+      for (const member of cluster.members) {
+        if (member.pending || member.progress === "done") continue;
+        const memLive = deps.getSessionWorkStep?.(member.objectiveId);
+        if (member.progress === "running" || memLive?.working === true) {
+          hasRunningObjective = true;
+          if (!objectiveLiveStep && memLive?.step) {
+            objectiveLiveStep = memLive.step;
+          }
+        }
+      }
+    }
+
+    const status = resolveCommodoreStatus({
+      run,
+      openAsksCount,
+      hasActiveObjective: hasRunningObjective,
+      hasObjectiveAttention: anyClusterNeedsAttention,
+      objectiveWorkStep: objectiveLiveStep,
+    });
     const sharedCommodore = projectWorldCommodoreActor({
       commodore: row,
       run,
@@ -550,6 +598,9 @@ export function buildWorldSnapshot(
       openAsksCount,
       locale: localeStr,
       commodoreGifts,
+      hasActiveObjective: hasRunningObjective,
+      hasObjectiveAttention: anyClusterNeedsAttention,
+      objectiveWorkStep: objectiveLiveStep,
     });
     const isError = status.isError;
     const hasAsk = sharedCommodore.needsAttention;
@@ -572,18 +623,8 @@ export function buildWorldSnapshot(
     const { villageRadius, placements } = computeVillageLayout(row.theaters.length, anchor.x, anchor.z, gateAngle);
     const villageId = `village:${row.commodoreId}`;
 
-    const commodoreAllClusters = allClusters.filter((cluster) => cluster.commodoreId === row.commodoreId);
-    const commodoreClusters = commodoreAllClusters.filter((cluster) => cluster.row?.glyph !== "done");
-    const completedObjectiveCount = commodoreAllClusters.length - commodoreClusters.length;
-    const activeObjectiveCount = commodoreClusters.length;
-    const anyClusterNeedsAttention = commodoreClusters.some(
-      (cluster) =>
-        cluster.row?.personTurnAt !== undefined
-        || cluster.row?.glyph === "review"
-        || cluster.members.some((m) => !m.pending && (m.awaitingInput === true || m.progress === "awaiting")),
-    );
     const villageNeedsAttention = hasAsk || anyClusterNeedsAttention;
-    const villageWorkStep: string | null = sharedCommodore.workStep;
+    const villageWorkStep: string | null = sharedCommodore.workStep ?? objectiveLiveStep ?? (hasRunningObjective ? "delegate" : null);
     const visibleTheaters = row.theaters.slice(0, MAX_DISTRICTS_PER_VILLAGE);
 
     let totalFiles = 0;
@@ -792,6 +833,7 @@ export function buildWorldSnapshot(
       })();
   const satelliteCountByCommodore = new Map<string, number>();
   const placedOutposts: PlacedCircle[] = [];
+  const reservedActorNames = collectReservedCommodoreNames(villages.map((v) => v.label));
 
   visibleClusters.forEach((cluster, cIdx) => {
     const ownerVillage = cluster.commodoreId ? villageByCommodoreId.get(cluster.commodoreId) : undefined;
@@ -852,11 +894,17 @@ export function buildWorldSnapshot(
       ? (cmdrStep ? (STEP_TO_MONGLE_ACTIVITY[cmdrStep] ?? null) : null)
       : null;
     const cmdrTicker = buildSessionWorkTicker(cmdrRunning, cmdrStep, cmdrLive?.detail ?? null, isEn ? "en" : "ko");
+    const cmdrName = resolveObjectiveCommanderName({
+      title: cluster.title,
+      ownerName: ownerVillage?.label,
+      locale: localeStr,
+      reservedNames: reservedActorNames,
+    });
 
     actors.push({
       id: `commander:${cmdrObjId}`,
       role: "commander",
-      name: isEn ? cmdrLook.defaultNameEn : cmdrLook.defaultNameKo,
+      name: cmdrName,
       subtitle: `${t("theWorld.role.commander")} · ${cluster.title}`,
       zoneId,
       homeX: roundCoord(slotX + 0.55),
@@ -916,11 +964,18 @@ export function buildWorldSnapshot(
         ? (memStep ? (STEP_TO_MONGLE_ACTIVITY[memStep] ?? null) : MEMBER_RUNNING_ACTIVITIES[mIdx % MEMBER_RUNNING_ACTIVITIES.length]!)
         : null;
       const memTicker = buildSessionWorkTicker(running, memStep, memLive?.detail ?? null, isEn ? "en" : "ko");
+      const memName = resolveObjectiveMemberName({
+        name: member.name,
+        label: member.label,
+        index: mIdx,
+        locale: localeStr,
+        reservedNames: reservedActorNames,
+      });
 
       actors.push({
         id: `member:${member.objectiveId}`,
         role: "member",
-        name: member.name ?? (isEn ? memLook.defaultNameEn : memLook.defaultNameKo),
+        name: memName,
         subtitle: `${t("theWorld.role.member")} · ${member.label}`,
         zoneId,
         homeX: roundCoord(slotX + offset.dx),
