@@ -82,6 +82,29 @@ export interface FlowThreadStep {
 
 export type FlowMessageEntry = Extract<GroupTimelineEntry, { kind: "message" }>;
 
+export interface FlowBranchReport {
+  readonly id: string;
+  readonly speaker: ConversationSpeaker;
+  readonly kind: "member" | "consult" | "missing";
+  readonly status: FlowNodeStatus;
+  readonly summary: string;
+  readonly body: string;
+  readonly meta: string;
+  readonly ledgerObjectiveId: string | null;
+}
+
+export type FlowPostStageItem =
+  | {
+      readonly kind: "note";
+      readonly id: string;
+      readonly entry: FlowMessageEntry;
+    }
+  | {
+      readonly kind: "reports";
+      readonly id: string;
+      readonly reports: readonly FlowBranchReport[];
+    };
+
 export interface FlowLoop {
   readonly id: string;
   readonly triggerEntryId?: string;
@@ -100,6 +123,14 @@ export interface FlowLoop {
   readonly miniActors: readonly ConversationSpeaker[];
   readonly steps: readonly FlowThreadStep[];
   readonly errors: readonly FlowErrorItem[];
+  /** 분기 위임이 시작되기 전에 지휘관이 남긴 계획·안내 발화(오케스트레이션 카드 위 지시 단계에 표시). */
+  readonly preDelegationNotes: readonly FlowMessageEntry[];
+  /** 위임 이후 도착한 중간 지휘관 발화와 구성원 보고의 실제 시점 순 단계 목록(최종 `outcome` 제외). */
+  readonly postStages: readonly FlowPostStageItem[];
+  /** 최종 `outcome` 외에 루프 중간에 지휘관이 남긴 실제 진행·배정 본문(중복 없음). */
+  readonly commanderNotes: readonly FlowMessageEntry[];
+  /** 실제로 보고·회신이 도착한 분기의 요약·원문 목록(진행 중 미도착 분기나 directMemberOutcome은 제외). */
+  readonly branchReports: readonly FlowBranchReport[];
   readonly outcome: FlowMessageEntry | null;
   readonly checkpointPassedText?: string;
 }
@@ -448,8 +479,18 @@ export function buildCommanderFlow(
     const branches = new Map<string, BranchAccumulator>();
     const errors: FlowErrorItem[] = [];
     const steps: FlowThreadStep[] = [];
-    const commanderMessages: FlowMessageEntry[] = [];
+    const commanderMessages: { readonly entry: FlowMessageEntry; readonly index: number }[] = [];
+    const reportEvents: {
+      readonly id: string;
+      readonly index: number;
+      readonly speaker: ConversationSpeaker;
+      readonly kind: "member" | "consult" | "missing";
+      readonly body: string;
+      readonly at: number | null;
+      readonly sourceMessage: FlowMessageEntry | null;
+    }[] = [];
     let firstWorkAt: number | null = null;
+    let firstWorkIndex: number | null = null;
     let endedAt: number | null = bucket.startedAt;
     let commanderError: FlowErrorItem | null = null;
 
@@ -463,7 +504,11 @@ export function buildCommanderFlow(
       kind: BranchAccumulator["kind"],
       at: number | null,
       entryId?: string,
+      entryIndex?: number,
     ): BranchAccumulator => {
+      if (entryIndex !== undefined && (firstWorkIndex === null || entryIndex < firstWorkIndex)) {
+        firstWorkIndex = entryIndex;
+      }
       const key = kind === "consult" ? "consult:commodore" : speakerKey(speaker);
       const existing = branches.get(key);
       if (existing) {
@@ -495,7 +540,8 @@ export function buildCommanderFlow(
       return created;
     };
 
-    for (const entry of bucket.entries) {
+    for (let entryIndex = 0; entryIndex < bucket.entries.length; entryIndex += 1) {
+      const entry = bucket.entries[entryIndex]!;
       noteTime(entry.at);
 
       if (entry.kind === "message") {
@@ -519,18 +565,31 @@ export function buildCommanderFlow(
 
         if (isCommanderSpeaker(entry.speaker, snapshot.rootObjectiveId)) {
           if (entry.streaming || entry.text.trim().length > 0 || Boolean(entry.attachments?.length)) {
-            commanderMessages.push(entry);
+            commanderMessages.push({ entry, index: entryIndex });
           }
           continue;
         }
 
         if (entry.speaker.kind === "member") {
-          const branch = ensureBranch(entry.speaker, "member", entry.at, entry.id);
+          const branch = ensureBranch(entry.speaker, "member", entry.at, entry.id, entryIndex);
           branch.hasOutgoing = true;
           branch.latestMessage = entry;
           if (entry.text.trim().length > 0) branch.reportedText = entry.text;
           if (entry.streaming) branch.streaming = true;
-          else branch.hasReturn = true;
+          else {
+            branch.hasReturn = true;
+            if (entry.text.trim().length > 0) {
+              reportEvents.push({
+                id: entry.id,
+                index: entryIndex,
+                speaker: entry.speaker,
+                kind: "member",
+                body: entry.text.trim(),
+                at: entry.at,
+                sourceMessage: entry,
+              });
+            }
+          }
           steps.push({
             id: entry.id,
             entryId: entry.id,
@@ -546,9 +605,20 @@ export function buildCommanderFlow(
         }
 
         if (entry.speaker.kind === "commodore") {
-          const branch = ensureBranch(entry.speaker, "consult", entry.at, entry.id);
+          const branch = ensureBranch(entry.speaker, "consult", entry.at, entry.id, entryIndex);
           branch.hasReturn = true;
-          if (entry.text.trim().length > 0) branch.reportedText = entry.text;
+          if (entry.text.trim().length > 0) {
+            branch.reportedText = entry.text;
+            reportEvents.push({
+              id: entry.id,
+              index: entryIndex,
+              speaker: entry.speaker,
+              kind: "consult",
+              body: entry.text.trim(),
+              at: entry.at,
+              sourceMessage: entry,
+            });
+          }
           steps.push({
             id: entry.id,
             entryId: entry.id,
@@ -573,14 +643,26 @@ export function buildCommanderFlow(
           const commodoreSpeaker = entry.via === "consult"
             ? (entry.recipients[0] ?? { kind: "commodore" as const, name: t("group.commodore") })
             : entry.sender;
-          const branch = ensureBranch(commodoreSpeaker, "consult", entry.at, entry.id);
+          const branch = ensureBranch(commodoreSpeaker, "consult", entry.at, entry.id, entryIndex);
           if (entry.via === "consult") {
             branch.hasOutgoing = true;
             if (entry.text.trim()) branch.delegatedText = entry.text;
             if (failure !== null) branch.outgoingFailed = failure || t("group.delegation.failed");
           } else {
             branch.hasReturn = true;
-            branch.reportedText = entry.noAdvice ? t("group.consult.noAdvice") : entry.text;
+            const replyBody = entry.noAdvice ? t("group.consult.noAdvice") : entry.text;
+            branch.reportedText = replyBody;
+            if (replyBody.trim().length > 0) {
+              reportEvents.push({
+                id: entry.id,
+                index: entryIndex,
+                speaker: commodoreSpeaker,
+                kind: "consult",
+                body: replyBody.trim(),
+                at: entry.at,
+                sourceMessage: null,
+              });
+            }
             if (failure !== null) branch.returnFailed = failure || t("group.delegation.failed");
           }
           steps.push({
@@ -604,7 +686,7 @@ export function buildCommanderFlow(
             : [{ kind: "member", name: t("group.flow.missingMember") }];
           for (const recipient of targets) {
             const missing = entry.recipients.length === 0;
-            const branch = ensureBranch(recipient, missing ? "missing" : "member", entry.at, entry.id);
+            const branch = ensureBranch(recipient, missing ? "missing" : "member", entry.at, entry.id, entryIndex);
             branch.hasOutgoing = true;
             if (entry.text.trim()) branch.delegatedText = entry.text;
             if (failure !== null) {
@@ -628,9 +710,20 @@ export function buildCommanderFlow(
           });
         } else {
           // 구성원 → 지휘관 보고 (또는 구성원 → 다른 구성원)
-          const branch = ensureBranch(entry.sender, "member", entry.at, entry.id);
+          const branch = ensureBranch(entry.sender, "member", entry.at, entry.id, entryIndex);
           branch.hasReturn = true;
-          if (entry.text.trim()) branch.reportedText = entry.text;
+          if (entry.text.trim()) {
+            branch.reportedText = entry.text;
+            reportEvents.push({
+              id: entry.id,
+              index: entryIndex,
+              speaker: entry.sender,
+              kind: "member",
+              body: entry.text.trim(),
+              at: entry.at,
+              sourceMessage: null,
+            });
+          }
           if (failure !== null) {
             branch.returnFailed = failure || t("group.delegation.failed");
             branch.errorText = branch.returnFailed;
@@ -687,7 +780,7 @@ export function buildCommanderFlow(
         if (isCommanderSpeaker(entry.speaker, snapshot.rootObjectiveId)) {
           commanderError = item;
         } else {
-          const branch = ensureBranch(entry.speaker, "member", entry.at, entry.id);
+          const branch = ensureBranch(entry.speaker, "member", entry.at, entry.id, entryIndex);
           branch.hasOutgoing = true;
           branch.errorText = item.detail;
         }
@@ -721,7 +814,7 @@ export function buildCommanderFlow(
             ledgerObjectiveId: targetLedger,
           });
           if (!isCommanderSpeaker(targetSpeaker, snapshot.rootObjectiveId)) {
-            const branch = ensureBranch(targetSpeaker, "member", entry.at, entry.id);
+            const branch = ensureBranch(targetSpeaker, "member", entry.at, entry.id, entryIndex);
             branch.hasOutgoing = true;
             branch.errorText = parsed.summary;
           }
@@ -766,29 +859,161 @@ export function buildCommanderFlow(
       }
     }
 
-    // 최종 Outcome 선택: 지휘관 최신 응답 (직접 @member 멘션 후 지휘관 답이 없을 때만 해당 구성원 답을 착지로 보존).
-    const lastCommanderMsg = commanderMessages[commanderMessages.length - 1] ?? null;
+    // 최종 Outcome 선택:
+    // - 분기가 있는 루프에서 분기가 아직 진행 중(`anyBranchLive`)이거나 결정 체크포인트 대기(`loopAwaiting`)라면
+    //   아직 통합 착지에 도달하지 않았으므로 어떤 지휘관 발화도 최종 착지(`outcome`)로 승격하지 않고 중간 진행 본문으로 유지한다.
+    // - 분기가 모두 끝난 뒤에는 마지막 보고 이후에 도착한 최종 지휘관 발화(또는 루프 완결 시 마지막 지휘관 발화)만 한 번 착지로 둔다.
+    // - 분기가 없는 단일 응답·직접 @member 멘션은 기존 동작을 그대로 유지한다.
+    const lastCommanderItem = commanderMessages[commanderMessages.length - 1] ?? null;
+    const lastCommanderMsg = lastCommanderItem?.entry ?? null;
     const directMemberTarget = bucket.triggerMessage?.recipient?.kind === "member" ? bucket.triggerMessage.recipient : null;
     const directMemberOutcome = !lastCommanderMsg && directMemberTarget
       ? (branches.get(speakerKey(directMemberTarget))?.latestMessage ?? null)
       : null;
 
     const branchList = [...branches.values()];
+    const hasBranches = branchList.length > 0;
     const anyBranchLive = isLatest && branchList.some((b) => b.streaming || workingKeys.has(speakerKey(b.speaker)));
-    const commanderLive = isLatest && (workingKeys.has(speakerKey(commander)) || commanderMessages.some((m) => m.streaming));
+    const commanderLive = isLatest && (workingKeys.has(speakerKey(commander)) || commanderMessages.some((m) => m.entry.streaming));
     const loopLive = commanderLive || anyBranchLive;
     const loopAwaiting = isLatest && Boolean(options.awaitingCheckpoint);
     const cliBlocked = isLatest && Boolean(snapshot.cliFailure);
 
-    // 지휘관이 분기 위임 전에만 남긴 짧은 예고 문구가 있고 구성원들이 아직 일하는 중이라면, 예고는 지휘관 노드 부제로 두고 완료 뒤에도 다른 답이 없으면 Outcome 으로 보여준다.
-    const outcome: FlowMessageEntry | null = lastCommanderMsg
-      ? (anyBranchLive && firstWorkAt !== null && lastCommanderMsg.at !== null && lastCommanderMsg.at <= firstWorkAt && !lastCommanderMsg.streaming
-          ? null
-          : lastCommanderMsg)
-      : directMemberOutcome;
+    const lastReportIndex = reportEvents.length > 0 ? reportEvents[reportEvents.length - 1]!.index : -1;
+    const canLandDelegated = !anyBranchLive && !loopAwaiting;
+    let outcome: FlowMessageEntry | null = null;
+    if (lastCommanderItem) {
+      if (!hasBranches) {
+        outcome = lastCommanderItem.entry;
+      } else if (canLandDelegated) {
+        const afterDelegation = firstWorkIndex === null || lastCommanderItem.index > firstWorkIndex;
+        const afterAllReports = lastCommanderItem.index > lastReportIndex;
+        if (afterDelegation && afterAllReports) {
+          outcome = lastCommanderItem.entry;
+        } else if (!loopLive && lastReportIndex === -1 && afterDelegation) {
+          outcome = lastCommanderItem.entry;
+        }
+      }
+    } else if (directMemberOutcome) {
+      outcome = directMemberOutcome;
+    }
+
+    const preDelegationNotes: FlowMessageEntry[] = [];
+    const postCommanderEntries: { readonly entry: FlowMessageEntry; readonly index: number }[] = [];
+    for (const item of commanderMessages) {
+      if (item.entry === outcome) continue;
+      if (hasBranches && firstWorkIndex !== null && item.index < firstWorkIndex) {
+        preDelegationNotes.push(item.entry);
+      } else {
+        postCommanderEntries.push(item);
+      }
+    }
+
+    const commanderNotes: FlowMessageEntry[] = [...preDelegationNotes, ...postCommanderEntries.map((item) => item.entry)];
+
+    // 분기별 최종 보고 상태 요약 + 위임 이후 실제 시점 순서대로 중간 발화·보고를 엮는다(앞뒤 뒤바뀜/순간이동 방지).
+    const branchStatusMap = new Map<string, { readonly status: FlowNodeStatus; readonly meta: string; readonly ledgerObjectiveId: string | null }>();
+    const branchReports: FlowBranchReport[] = [];
+    for (let index = 0; index < branchList.length; index += 1) {
+      const acc = branchList[index]!;
+      const live = isLatest && (acc.streaming || workingKeys.has(speakerKey(acc.speaker)));
+      const status: FlowNodeStatus = acc.errorText !== null || acc.outgoingFailed !== null || acc.returnFailed !== null
+        ? "error"
+        : live
+          ? "live"
+          : "done";
+      const meta = formatDuration(acc.startedAt, acc.endedAt, options.language)
+        || formatClock(acc.endedAt, options.language)
+        || t(acc.kind === "consult" ? "group.flow.consultDone" : "group.flow.memberDone");
+      const ledgerId = ledgerTarget(acc.speaker, snapshot.participants);
+      branchStatusMap.set(acc.key, { status, meta, ledgerObjectiveId: ledgerId });
+
+      if (!acc.hasReturn) continue;
+      if (outcome && acc.latestMessage === outcome) continue;
+      const body = acc.reportedText.trim();
+      if (body.length === 0) continue;
+      branchReports.push({
+        id: `${bucket.id}:rep:${index}`,
+        speaker: acc.speaker,
+        kind: acc.kind,
+        status,
+        summary: conciseLine(body, 96),
+        body,
+        meta,
+        ledgerObjectiveId: ledgerId,
+      });
+    }
+
+    type ChronoPostEvent =
+      | { readonly kind: "note"; readonly index: number; readonly entry: FlowMessageEntry }
+      | { readonly kind: "report"; readonly index: number; readonly report: FlowBranchReport; readonly speakerKey: string };
+
+    const chronoEvents: ChronoPostEvent[] = [];
+    for (const item of postCommanderEntries) {
+      chronoEvents.push({ kind: "note", index: item.index, entry: item.entry });
+    }
+    for (const ev of reportEvents) {
+      if (outcome && ev.sourceMessage === outcome) continue;
+      const bKey = ev.kind === "consult" ? "consult:commodore" : speakerKey(ev.speaker);
+      const info = branchStatusMap.get(bKey);
+      chronoEvents.push({
+        kind: "report",
+        index: ev.index,
+        speakerKey: bKey,
+        report: {
+          id: ev.id,
+          speaker: ev.speaker,
+          kind: ev.kind,
+          status: info?.status ?? "done",
+          summary: conciseLine(ev.body, 96),
+          body: ev.body,
+          meta: formatClock(ev.at, options.language) || info?.meta || t(ev.kind === "consult" ? "group.flow.consultDone" : "group.flow.memberDone"),
+          ledgerObjectiveId: info?.ledgerObjectiveId ?? ledgerTarget(ev.speaker, snapshot.participants),
+        },
+      });
+    }
+    chronoEvents.sort((a, b) => a.index - b.index);
+
+    const postStages: FlowPostStageItem[] = [];
+    let pendingReports: { readonly speakerKey: string; readonly report: FlowBranchReport }[] = [];
+    const flushPendingReports = () => {
+      if (pendingReports.length === 0) return;
+      // 같은 연속 보고 묶음 안에서 동일 구성원이 여러 번 보낸 경우 최신 보고로 합쳐 중복을 막는다.
+      const deduped: FlowBranchReport[] = [];
+      const seenIdx = new Map<string, number>();
+      for (const item of pendingReports) {
+        const prevIdx = seenIdx.get(item.speakerKey);
+        if (prevIdx !== undefined) {
+          deduped[prevIdx] = item.report;
+        } else {
+          seenIdx.set(item.speakerKey, deduped.length);
+          deduped.push(item.report);
+        }
+      }
+      postStages.push({
+        kind: "reports",
+        id: `reports:${deduped.map((r) => r.id).join(",")}`,
+        reports: deduped,
+      });
+      pendingReports = [];
+    };
+
+    for (const ev of chronoEvents) {
+      if (ev.kind === "report") {
+        pendingReports.push({ speakerKey: ev.speakerKey, report: ev.report });
+      } else {
+        flushPendingReports();
+        postStages.push({
+          kind: "note",
+          id: `note:${ev.entry.id}`,
+          entry: ev.entry,
+        });
+      }
+    }
+    flushPendingReports();
 
     const commanderPreSummary = commanderMessages.length > 0
-      ? conciseLine(commanderMessages[0]!.text, 44)
+      ? conciseLine(commanderMessages[0]!.entry.text, 44)
       : "";
 
     const loopStatus: FlowLoop["status"] = cliBlocked || errors.some((e) => e.severity === "error")
@@ -803,7 +1028,6 @@ export function buildCommanderFlow(
     const nodes: FlowNode[] = [];
     const edges: FlowEdge[] = [];
 
-    const hasBranches = branchList.length > 0;
     const branchCount = branchList.length;
     const branchesBlockH = branchCount > 0 ? branchCount * BRANCH_H + (branchCount - 1) * BRANCH_GAP_Y : NODE_H;
     const totalH = Math.max(NODE_H + PAD_Y * 2, branchesBlockH + PAD_Y * 2);
@@ -994,13 +1218,13 @@ export function buildCommanderFlow(
         }
         lastColRight = tailX + CHECKPOINT_W;
       } else {
-        const mergeWaiting = anyBranchLive;
+        const mergeWaiting = anyBranchLive || (commanderLive && !outcome);
         const mergeHalted = !mergeWaiting && errors.some((e) => e.severity === "error") && !outcome;
         const mergeStatus: FlowNodeStatus = mergeWaiting || mergeHalted
           ? "dim"
           : outcome
             ? (outcome.streaming ? "live" : "done")
-            : "done";
+            : "dim";
         const mergeNode: FlowNode = {
           id: `${bucket.id}:merge`,
           role: "merge",
@@ -1123,6 +1347,10 @@ export function buildCommanderFlow(
       miniActors,
       steps,
       errors,
+      preDelegationNotes,
+      postStages,
+      commanderNotes,
+      branchReports,
       outcome,
       ...(checkpointPassedText ? { checkpointPassedText } : {}),
     };

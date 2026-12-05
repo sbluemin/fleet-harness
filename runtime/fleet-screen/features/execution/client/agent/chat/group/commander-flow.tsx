@@ -14,10 +14,13 @@ import { useCodeBlockCopy } from "../code-block-copy.js";
 import type { ConversationParticipant, ConversationSpeaker, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import {
   buildCommanderFlow,
+  type FlowBranchReport,
   type FlowEdge,
   type FlowErrorItem,
   type FlowLoop,
+  type FlowMessageEntry,
   type FlowNode,
+  type FlowPostStageItem,
 } from "./commander-flow-model.js";
 import { FlowPacket } from "./commander-flow-packet.js";
 import {
@@ -26,6 +29,8 @@ import {
   computeAnchorScrollAdjustment,
   computeSelectionLoopRange,
   estimateLoopHeight,
+  isLongFlowRecord,
+  resolveCollapsedLoopMessage,
   resolveLoopModes,
   stripMarkdownToPlainText,
 } from "./commander-flow-virtual.js";
@@ -533,7 +538,7 @@ export function CommanderFlowConversation({
               if (measured !== undefined) {
                 plateHeight = measured;
               } else {
-                const outcomeText = loop.outcome?.text ?? null;
+                const outcomeText = resolveCollapsedLoopMessage(loop)?.text ?? null;
                 const errorCount = loop.errors.length;
                 const hasAttachments = Boolean(loop.triggerMessage?.attachments?.length);
                 const cached = estimatedHeightsRef.current.get(loop.id);
@@ -566,6 +571,7 @@ export function CommanderFlowConversation({
                 loop={loop}
                 variant={variant}
                 isReal={isReal}
+                isLast={isLast}
                 plateHeight={plateHeight}
                 isOpen={isOpen}
                 canCollapse={!forcedOpen}
@@ -614,6 +620,7 @@ interface FlowLoopSectionProps {
   readonly loop: FlowLoop;
   readonly variant: "canvas" | "thread";
   readonly isReal: boolean;
+  readonly isLast: boolean;
   readonly plateHeight: number | null;
   readonly isOpen: boolean;
   readonly canCollapse: boolean;
@@ -667,6 +674,7 @@ function sameOutcome(a: FlowLoop["outcome"], b: FlowLoop["outcome"]): boolean {
 function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSectionProps): boolean {
   if (
     prev.isReal !== next.isReal
+    || prev.isLast !== next.isLast
     || prev.plateHeight !== next.plateHeight
     || prev.isOpen !== next.isOpen
     || prev.canCollapse !== next.canCollapse
@@ -691,8 +699,12 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
       && prev.loop.prompt === next.loop.prompt
       && prev.loop.durationLabel === next.loop.durationLabel
       && prev.loop.steps.length === next.loop.steps.length
+      && prev.loop.preDelegationNotes.length === next.loop.preDelegationNotes.length
+      && prev.loop.postStages.length === next.loop.postStages.length
+      && prev.loop.commanderNotes.length === next.loop.commanderNotes.length
+      && prev.loop.branchReports.length === next.loop.branchReports.length
       && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
-      && sameOutcome(prev.loop.outcome, next.loop.outcome)
+      && sameOutcome(resolveCollapsedLoopMessage(prev.loop), resolveCollapsedLoopMessage(next.loop))
     );
   }
   if (
@@ -709,17 +721,34 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
       && prev.loop.status === next.loop.status
       && prev.loop.prompt === next.loop.prompt
       && prev.loop.durationLabel === next.loop.durationLabel
+      && prev.loop.postStages.length === next.loop.postStages.length
+      && prev.loop.branchReports.length === next.loop.branchReports.length
       && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
-      && sameOutcome(prev.loop.outcome, next.loop.outcome)
+      && sameOutcome(resolveCollapsedLoopMessage(prev.loop), resolveCollapsedLoopMessage(next.loop))
     );
   }
   return false;
+}
+
+function hasRenderableMessage(entry: FlowMessageEntry | null): entry is FlowMessageEntry {
+  if (!entry) return false;
+  return entry.streaming || entry.text.trim().length > 0 || Boolean(entry.attachments?.length);
+}
+
+function formatStageClock(at: number | null, language: ConsoleLocale | undefined): string {
+  if (at === null || !Number.isFinite(at)) return "";
+  return new Date(at).toLocaleTimeString(language === "ko" ? "ko-KR" : "en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
 }
 
 const FlowLoopSection = React.memo(function FlowLoopSection({
   loop,
   variant,
   isReal,
+  isLast,
   plateHeight,
   isOpen,
   canCollapse,
@@ -736,13 +765,170 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   onOpenUIDraft,
 }: FlowLoopSectionProps) {
   const t = getGroupT(language);
+  const articleRef = React.useRef<HTMLElement | null>(null);
+  const spineTrackRef = React.useRef<HTMLDivElement | null>(null);
+  const spineFillRef = React.useRef<HTMLDivElement | null>(null);
+  const prevStageCountRef = React.useRef<number | null>(null);
+  const advanceTimerRef = React.useRef<number | null>(null);
+
+  const [reportsOpenMap, setReportsOpenMap] = React.useState<Readonly<Record<string, boolean>>>({});
+  const [foldedOverrides, setFoldedOverrides] = React.useState<Readonly<Record<string, boolean>>>({});
+
   const bindArticleRef = React.useCallback(
-    (el: HTMLElement | null) => onRegisterElement(loop.id, el),
+    (el: HTMLElement | null) => {
+      articleRef.current = el;
+      onRegisterElement(loop.id, el);
+    },
     [loop.id, onRegisterElement],
   );
   const handleToggle = React.useCallback(() => onToggle(loop.id, isOpen), [loop.id, isOpen, onToggle]);
   const handleNode = React.useCallback((node: FlowNode) => onNodeClick(loop.id, node), [loop.id, onNodeClick]);
   const handleEdge = React.useCallback((edge: FlowEdge) => onEdgeClick(loop.id, edge), [loop.id, onEdgeClick]);
+
+  const toggleReports = React.useCallback((key: string) => {
+    setReportsOpenMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+  const toggleRecordFold = React.useCallback((key: string, currentlyFolded: boolean) => {
+    setFoldedOverrides((prev) => ({ ...prev, [key]: !currentlyFolded }));
+  }, []);
+
+  const hasBranches = loop.nodes.some((node) => node.role === "branch");
+  const showTriggerStage = variant === "canvas" && isOpen && hasBranches;
+  const visiblePreNotes = React.useMemo(
+    () => (showTriggerStage ? loop.preDelegationNotes.filter((entry) => hasRenderableMessage(entry)) : []),
+    [showTriggerStage, loop.preDelegationNotes],
+  );
+  const visiblePostStages = React.useMemo<readonly FlowPostStageItem[]>(() => {
+    if (variant !== "canvas") {
+      // 모바일(thread)에서는 보고 카드 대신 기존 QuietThreadLoop가 스텝을 그리므로 중간 지휘관 본문만 보존한다.
+      return loop.commanderNotes
+        .filter((entry) => hasRenderableMessage(entry))
+        .map((entry) => ({ kind: "note" as const, id: `note:${entry.id}`, entry }));
+    }
+    if (!isOpen) return [];
+    const items: FlowPostStageItem[] = [];
+    for (const item of loop.postStages) {
+      if (item.kind === "reports") {
+        if (item.reports.length > 0) items.push(item);
+      } else if (hasRenderableMessage(item.entry)) {
+        items.push(item);
+      }
+    }
+    return items;
+  }, [variant, isOpen, loop.commanderNotes, loop.postStages]);
+
+  const visibleOutcome = hasRenderableMessage(loop.outcome) ? loop.outcome : null;
+  // 접힌 데스크톱(canvas) 루프에서 최종 착지(outcome)가 아직 없고 지휘관 발화가 노트에만 남아 있다면 마지막 발화를 보존한다.
+  // 모바일(thread)에서는 visiblePostStages가 이미 commanderNotes를 그리므로 중복 렌더링하지 않는다.
+  const collapsedFallbackNote = variant === "canvas" && !isOpen && !visibleOutcome
+    ? [...loop.commanderNotes].reverse().find((entry) => hasRenderableMessage(entry)) ?? null
+    : null;
+
+  const activeStageKey = visibleOutcome
+    ? "outcome"
+    : !isOpen && collapsedFallbackNote
+      ? `note:${collapsedFallbackNote.id}`
+      : visiblePostStages.length > 0
+        ? visiblePostStages[visiblePostStages.length - 1]!.id
+        : "orchestration";
+  const stageCount = (showTriggerStage ? 1 : 0)
+    + visiblePreNotes.length
+    + 1
+    + visiblePostStages.length
+    + (visibleOutcome || collapsedFallbackNote ? 1 : 0);
+
+  const syncSpineGeometry = React.useCallback((animateAdvance: boolean) => {
+    const article = articleRef.current;
+    const track = spineTrackRef.current;
+    const fill = spineFillRef.current;
+    if (!article || !track || !fill || !article.isConnected || article.closest("[inert]")) return;
+    const anchors = article.querySelectorAll<HTMLElement>("[data-flow-waypoint-anchor]");
+    if (anchors.length === 0) {
+      track.style.display = "none";
+      return;
+    }
+    const first = anchors[0]!;
+    const last = anchors[anchors.length - 1]!;
+    const rootRect = article.getBoundingClientRect();
+    const firstRect = first.getBoundingClientRect();
+    const lastRect = last.getBoundingClientRect();
+    if (rootRect.height === 0 && firstRect.height === 0) return;
+
+    const x = firstRect.left + firstRect.width / 2 - rootRect.left;
+    const top = firstRect.top + firstRect.height / 2 - rootRect.top;
+    const endY = lastRect.top + lastRect.height / 2 - rootRect.top;
+    const height = Math.max(0, endY - top);
+
+    track.style.display = "";
+    track.style.left = `${x}px`;
+    track.style.top = `${top}px`;
+    track.style.height = `${height}px`;
+
+    if (animateAdvance) {
+      fill.classList.add("is-advancing");
+      if (advanceTimerRef.current !== null) window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = window.setTimeout(() => {
+        advanceTimerRef.current = null;
+        fill.classList.remove("is-advancing");
+      }, 320);
+    } else {
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+      fill.classList.remove("is-advancing");
+    }
+    fill.style.height = `${height}px`;
+  }, []);
+
+  React.useLayoutEffect(() => {
+    if (!isReal || variant !== "canvas") {
+      prevStageCountRef.current = null;
+      return;
+    }
+    const prevCount = prevStageCountRef.current;
+    prevStageCountRef.current = stageCount;
+    const advanced = prevCount !== null && stageCount > prevCount;
+    syncSpineGeometry(advanced);
+  }, [
+    isReal,
+    variant,
+    stageCount,
+    activeStageKey,
+    isOpen,
+    reportsOpenMap,
+    foldedOverrides,
+    inspector,
+    visiblePreNotes,
+    visiblePostStages,
+    visibleOutcome?.text,
+    visibleOutcome?.streaming,
+    collapsedFallbackNote?.text,
+    loop.errors.length,
+    syncSpineGeometry,
+  ]);
+
+  React.useEffect(() => {
+    if (!isReal || variant !== "canvas") return;
+    const article = articleRef.current;
+    if (!article || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      syncSpineGeometry(false);
+    });
+    ro.observe(article);
+    for (const child of Array.from(article.children)) {
+      if (child instanceof HTMLElement && !child.hasAttribute("data-flow-spine-track")) {
+        ro.observe(child);
+      }
+    }
+    return () => {
+      ro.disconnect();
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+    };
+  }, [isReal, variant, stageCount, isOpen, reportsOpenMap, loop.errors.length, syncSpineGeometry]);
 
   if (!isReal) {
     const expandLabel = t("group.flow.expand");
@@ -752,7 +938,8 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     const plateAriaLabel = variant === "canvas"
       ? buildRibbonAccessibleName(loop, expandLabel)
       : `${t("group.flow.stepCount", { count: loop.steps.length })}${threadActorNames ? ` · ${threadActorNames}` : ""}`;
-    const outcomeText = loop.outcome ? `${loop.outcome.speaker.name}\n${stripMarkdownToPlainText(loop.outcome.text)}` : null;
+    const plateMessage = resolveCollapsedLoopMessage(loop);
+    const outcomeText = plateMessage ? `${plateMessage.speaker.name}\n${stripMarkdownToPlainText(plateMessage.text)}` : null;
     return (
       <article
         ref={bindArticleRef}
@@ -776,8 +963,8 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             {ribbonText}
           </div>
         )}
-        {loop.outcome && outcomeText !== null ? (
-          <div className="commander-flow-plate-outcome" data-entry-id={loop.outcome.id}>
+        {plateMessage && outcomeText !== null ? (
+          <div className="commander-flow-plate-outcome" data-entry-id={plateMessage.id}>
             {outcomeText}
           </div>
         ) : null}
@@ -786,14 +973,105 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   }
 
   return (
-    <article ref={bindArticleRef} className="commander-flow-loop" data-flow-loop={loop.id} data-flow-status={loop.status}>
+    <article
+      ref={bindArticleRef}
+      className={`commander-flow-loop${variant === "canvas" ? " is-spined" : ""}`}
+      data-flow-loop={loop.id}
+      data-flow-status={loop.status}
+    >
+      {variant === "canvas" ? (
+        <div ref={spineTrackRef} className="commander-flow-spine" aria-hidden="true" data-flow-spine-track="">
+          <div
+            ref={spineFillRef}
+            className={`commander-flow-spine-fill is-${loop.status}`}
+            data-flow-spine-fill=""
+            data-flow-spine-stage={activeStageKey}
+          />
+        </div>
+      ) : null}
+
+      {showTriggerStage ? (
+        <div className="commander-flow-stage is-trigger" data-flow-stage="trigger">
+          <div className="commander-flow-waypoint-rail">
+            <span
+              className="commander-flow-waypoint-dot is-done"
+              data-flow-waypoint-anchor="trigger"
+              aria-hidden="true"
+            >
+              <span className="commander-flow-waypoint-core" aria-hidden="true" />
+            </span>
+          </div>
+          <div className="commander-flow-stage-content">
+            <div className="commander-flow-stage-head">
+              <span className="commander-flow-stage-who">
+                {loop.triggerSpeaker && loop.triggerSpeaker.kind !== "human" ? (
+                  <SpeakerMark speaker={loop.triggerSpeaker} size="sm" state="idle" />
+                ) : (
+                  <span className="commander-flow-human-mark" aria-hidden="true">
+                    {Array.from(t("group.you"))[0] ?? "Y"}
+                  </span>
+                )}
+                <span className="commander-flow-stage-speaker">
+                  {loop.triggerSpeaker?.name ?? t("group.flow.trigger")}
+                </span>
+              </span>
+              <span className="commander-flow-stage-kind">{t("group.flow.stage.trigger")}</span>
+              {loop.startedAt !== null ? (
+                <span className="commander-flow-stage-meta">{formatStageClock(loop.startedAt, language)}</span>
+              ) : null}
+            </div>
+            <p className="commander-flow-directive">{loop.prompt}</p>
+            {loop.triggerMessage?.attachments?.length ? (
+              <div className="commander-flow-trigger-attachments">
+                <ChatDispatchAttachments attachments={loop.triggerMessage.attachments} language={language ?? "en"} />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {visiblePreNotes.map((note) => {
+        const noteKey = `note:${note.id}`;
+        const foldable = !note.streaming && isLongFlowRecord(note.text);
+        const folded = foldable ? (foldedOverrides[noteKey] ?? true) : false;
+        return (
+          <FlowStageMessage
+            key={note.id}
+            entry={note}
+            stageKind="note"
+            recordKey={noteKey}
+            stageLabel={t("group.flow.stage.note")}
+            variant={variant}
+            isActiveWaypoint={false}
+            loopStatus={loop.status}
+            foldable={foldable}
+            folded={folded}
+            onToggleFold={() => toggleRecordFold(noteKey, folded)}
+            showMark={showOutcomeMark}
+            language={language}
+            onOpenLedger={onOpenLedger}
+            onOpenUISend={onOpenUISend}
+            onOpenUIDraft={onOpenUIDraft}
+          />
+        );
+      })}
+
       {variant === "canvas" ? (
         isOpen ? (
-          <div className="commander-flow-shell">
+          <div className="commander-flow-shell" data-flow-stage="orchestration">
             <div className="commander-flow-head">
               <div className="commander-flow-head-left">
-                <span className={`commander-flow-status-dot is-${loop.status}`} aria-hidden="true" />
-                <span className="commander-flow-head-prompt" title={loop.prompt}>{loop.prompt}</span>
+                <span
+                  className={`commander-flow-status-dot is-${loop.status}`}
+                  aria-hidden="true"
+                  data-flow-waypoint-anchor="orchestration"
+                  data-flow-waypoint-active={activeStageKey === "orchestration" ? "true" : undefined}
+                />
+                <span className="commander-flow-head-prompt" title={loop.prompt}>
+                  {showTriggerStage
+                    ? `${t("group.flow.card.orchestration")} · ${loop.miniActors.map((actor) => actor.name).join(" → ")}`
+                    : loop.prompt}
+                </span>
               </div>
               <div className="commander-flow-head-right">
                 {loop.durationLabel ? (
@@ -848,9 +1126,17 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             type="button"
             className="commander-flow-ribbon"
             aria-expanded={false}
+            data-flow-stage="orchestration"
             onClick={handleToggle}
           >
-            <span className="commander-flow-ribbon-check" aria-hidden="true">✓</span>
+            <span
+              className="commander-flow-ribbon-check"
+              aria-hidden="true"
+              data-flow-waypoint-anchor="orchestration"
+              data-flow-waypoint-active={activeStageKey === "orchestration" ? "true" : undefined}
+            >
+              ✓
+            </span>
             <span className="commander-flow-ribbon-prompt">{loop.prompt}</span>
             <span className="commander-flow-ribbon-chain" aria-hidden="true">
               {loop.miniActors.slice(0, 4).map((actor, idx) => (
@@ -880,30 +1166,113 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         />
       )}
 
-      {loop.triggerMessage?.attachments?.length ? (
-        <div className="commander-flow-trigger-attachments">
+      {!showTriggerStage && loop.triggerMessage?.attachments?.length ? (
+        <div className={`commander-flow-trigger-attachments${variant === "canvas" ? " is-spined" : ""}`}>
           <ChatDispatchAttachments attachments={loop.triggerMessage.attachments} language={language ?? "en"} />
         </div>
       ) : null}
 
+      {visiblePostStages.map((stage) => {
+        if (stage.kind === "reports") {
+          const isReportsOpen = Boolean(reportsOpenMap[stage.id]);
+          return (
+            <FlowBranchReportsStage
+              key={stage.id}
+              stageKey={stage.id}
+              reports={stage.reports}
+              open={isReportsOpen}
+              isActiveWaypoint={activeStageKey === stage.id}
+              loopStatus={loop.status}
+              language={language}
+              onToggle={() => toggleReports(stage.id)}
+              onOpenLedger={onOpenLedger}
+            />
+          );
+        }
+        const note = stage.entry;
+        const noteKey = stage.id;
+        const isCurrentNote = activeStageKey === noteKey;
+        const foldable = !note.streaming && isLongFlowRecord(note.text);
+        const defaultFolded = !(isLast && isCurrentNote);
+        const folded = foldable ? (foldedOverrides[noteKey] ?? defaultFolded) : false;
+        return (
+          <FlowStageMessage
+            key={note.id}
+            entry={note}
+            stageKind="note"
+            recordKey={noteKey}
+            stageLabel={t("group.flow.stage.note")}
+            variant={variant}
+            isActiveWaypoint={isCurrentNote}
+            loopStatus={loop.status}
+            foldable={foldable}
+            folded={folded}
+            onToggleFold={() => toggleRecordFold(noteKey, folded)}
+            showMark={showOutcomeMark}
+            language={language}
+            onOpenLedger={onOpenLedger}
+            onOpenUISend={onOpenUISend}
+            onOpenUIDraft={onOpenUIDraft}
+          />
+        );
+      })}
+
       {loop.errors.length > 0 ? (
-        <div className="commander-flow-errors">
+        <div className={`commander-flow-errors${variant === "canvas" ? " is-spined" : ""}`}>
           {loop.errors.map((err) => (
             <FlowErrorCard key={err.id} error={err} language={language} onOpenLedger={onOpenLedger} />
           ))}
         </div>
       ) : null}
 
-      {loop.outcome ? (
-        <FlowOutcomeBlock
-          entry={loop.outcome}
-          showMark={showOutcomeMark}
-          language={language}
-          onOpenLedger={onOpenLedger}
-          onOpenUISend={onOpenUISend}
-          onOpenUIDraft={onOpenUIDraft}
-        />
-      ) : null}
+      {visibleOutcome ? (() => {
+        const outcomeFoldable = !visibleOutcome.streaming && isLongFlowRecord(visibleOutcome.text);
+        const defaultOutcomeFolded = !isLast;
+        const outcomeFolded = outcomeFoldable ? (foldedOverrides.outcome ?? defaultOutcomeFolded) : false;
+        const isLandingOutcome = hasBranches && loop.status !== "await";
+        return (
+          <FlowStageMessage
+            entry={visibleOutcome}
+            stageKind="outcome"
+            recordKey="outcome"
+            stageLabel={t(isLandingOutcome ? "group.flow.stage.landing" : "group.flow.stage.reply")}
+            variant={variant}
+            isActiveWaypoint={activeStageKey === "outcome"}
+            loopStatus={loop.status}
+            foldable={outcomeFoldable}
+            folded={outcomeFolded}
+            onToggleFold={() => toggleRecordFold("outcome", outcomeFolded)}
+            showMark={showOutcomeMark}
+            language={language}
+            onOpenLedger={onOpenLedger}
+            onOpenUISend={onOpenUISend}
+            onOpenUIDraft={onOpenUIDraft}
+          />
+        );
+      })() : collapsedFallbackNote ? (() => {
+        const noteKey = `note:${collapsedFallbackNote.id}`;
+        const foldable = !collapsedFallbackNote.streaming && isLongFlowRecord(collapsedFallbackNote.text);
+        const folded = foldable ? (foldedOverrides[noteKey] ?? !isLast) : false;
+        return (
+          <FlowStageMessage
+            entry={collapsedFallbackNote}
+            stageKind="note"
+            recordKey={noteKey}
+            stageLabel={t("group.flow.stage.note")}
+            variant={variant}
+            isActiveWaypoint={activeStageKey === noteKey}
+            loopStatus={loop.status}
+            foldable={foldable}
+            folded={folded}
+            onToggleFold={() => toggleRecordFold(noteKey, folded)}
+            showMark={showOutcomeMark}
+            language={language}
+            onOpenLedger={onOpenLedger}
+            onOpenUISend={onOpenUISend}
+            onOpenUIDraft={onOpenUIDraft}
+          />
+        );
+      })() : null}
     </article>
   );
 }, areFlowLoopPropsEqual);
@@ -1121,15 +1490,142 @@ function showsSpeakerMarks(participants: readonly ConversationParticipant[]): bo
   return false;
 }
 
-function FlowOutcomeBlock({
+function FlowBranchReportsStage({
+  stageKey,
+  reports,
+  open,
+  isActiveWaypoint,
+  loopStatus,
+  language,
+  onToggle,
+  onOpenLedger,
+}: {
+  readonly stageKey: string;
+  readonly reports: readonly FlowBranchReport[];
+  readonly open: boolean;
+  readonly isActiveWaypoint: boolean;
+  readonly loopStatus: FlowLoop["status"];
+  readonly language: ConsoleLocale | undefined;
+  readonly onToggle: () => void;
+  readonly onOpenLedger?: (objectiveId: string) => void;
+}) {
+  const t = getGroupT(language);
+  const title = reports.length === 1
+    ? t("group.flow.stage.reportOne")
+    : t("group.flow.stage.reports", { count: reports.length });
+  const toggleLabel = open ? t("group.flow.reports.collapse") : t("group.flow.reports.expand");
+  const dotStatus = isActiveWaypoint ? loopStatus : "done";
+
+  return (
+    <div
+      className={`commander-flow-stage is-reports${isActiveWaypoint ? " is-active" : ""}`}
+      data-flow-stage="reports"
+    >
+      <div className="commander-flow-waypoint-rail">
+        <button
+          type="button"
+          className={`commander-flow-waypoint-dot is-interactive is-${dotStatus}`}
+          data-flow-waypoint-anchor="reports"
+          data-flow-waypoint-active={isActiveWaypoint ? "true" : undefined}
+          aria-expanded={open}
+          aria-label={`${title} · ${toggleLabel}`}
+          onClick={onToggle}
+        >
+          <span className="commander-flow-waypoint-core" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="commander-flow-stage-content">
+        <div className="commander-flow-stage-head">
+          <button
+            type="button"
+            className="commander-flow-stage-title-btn"
+            aria-expanded={open}
+            onClick={onToggle}
+          >
+            {title}
+          </button>
+          <span className="commander-flow-stage-actors">
+            {reports.map((rep) => rep.speaker.name).join(" · ")}
+          </span>
+          <button
+            type="button"
+            className="commander-flow-record-btn"
+            data-flow-record-toggle={stageKey}
+            aria-expanded={open}
+            onClick={onToggle}
+          >
+            <span>{toggleLabel}</span>
+            <ChevronGlyph direction={open ? "up" : "down"} />
+          </button>
+        </div>
+
+        {open ? (
+          <div className="commander-flow-reports-grid" data-flow-record-body={stageKey}>
+            {reports.map((rep) => {
+              const ledger = rep.ledgerObjectiveId && onOpenLedger ? () => onOpenLedger(rep.ledgerObjectiveId!) : undefined;
+              return (
+                <div key={rep.id} className={`commander-flow-report-card is-${rep.status}`}>
+                  <div className="commander-flow-report-head">
+                    <span className="commander-flow-report-who">
+                      <SpeakerMark speaker={rep.speaker} size="sm" state={rep.status === "live" ? "running" : "idle"} />
+                      {ledger ? (
+                        <button
+                          type="button"
+                          className="group-chat-speaker-hit is-name commander-flow-stage-speaker"
+                          aria-label={t("group.speaker.openLedger", { name: rep.speaker.name })}
+                          onClick={ledger}
+                        >
+                          <SpeakerName speaker={rep.speaker} avatarTone />
+                        </button>
+                      ) : (
+                        <SpeakerName speaker={rep.speaker} className="commander-flow-stage-speaker" avatarTone />
+                      )}
+                    </span>
+                    <span className="commander-flow-stage-meta">{rep.meta}</span>
+                  </div>
+                  <div className="commander-flow-report-body">{rep.body}</div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="commander-flow-reports-preview">
+            {reports.map((rep) => `${rep.speaker.name}: ${rep.summary}`).join(" · ")}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FlowStageMessage({
   entry,
+  stageKind,
+  recordKey,
+  stageLabel,
+  variant,
+  isActiveWaypoint,
+  loopStatus,
+  foldable,
+  folded,
+  onToggleFold,
   showMark,
   language,
   onOpenLedger,
   onOpenUISend,
   onOpenUIDraft,
 }: {
-  readonly entry: Extract<GroupTimelineSnapshot["entries"][number], { kind: "message" }>;
+  readonly entry: FlowMessageEntry;
+  readonly stageKind: "note" | "outcome";
+  readonly recordKey: string;
+  readonly stageLabel: string;
+  readonly variant: "canvas" | "thread";
+  readonly isActiveWaypoint: boolean;
+  readonly loopStatus: FlowLoop["status"];
+  readonly foldable: boolean;
+  readonly folded: boolean;
+  readonly onToggleFold: () => void;
   readonly showMark: boolean;
   readonly language: ConsoleLocale | undefined;
   readonly onOpenLedger?: (objectiveId: string) => void;
@@ -1144,11 +1640,14 @@ function FlowOutcomeBlock({
   const rowTone = speakerTone(speaker);
   const open = speaker.objectiveId && onOpenLedger ? () => onOpenLedger(speaker.objectiveId!) : undefined;
   const label = open ? t("group.speaker.openLedger", { name: speaker.name }) : undefined;
-  const mark = <SpeakerMark speaker={speaker} state={entry.streaming ? "running" : "idle"} />;
-  const name = open ? (
+  const clock = formatStageClock(entry.at, language);
+  const dotStatus = entry.streaming ? "live" : (isActiveWaypoint ? loopStatus : "done");
+  const toggleLabel = folded ? t("group.flow.record.expand") : t("group.flow.record.collapse");
+
+  const nameEl = open ? (
     <button
       type="button"
-      className="group-chat-speaker-hit is-name group-chat-agent-name"
+      className="group-chat-speaker-hit is-name commander-flow-stage-speaker"
       data-ledger-speaker={speaker.kind}
       aria-label={label}
       title={label}
@@ -1157,53 +1656,95 @@ function FlowOutcomeBlock({
       <SpeakerName speaker={speaker} avatarTone />
     </button>
   ) : (
-    <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone />
+    <SpeakerName speaker={speaker} className="commander-flow-stage-speaker" avatarTone />
   );
+
+  const dotGlyph = stageKind === "outcome" && !entry.streaming && dotStatus === "done"
+    ? <span className="commander-flow-waypoint-check" aria-hidden="true">✓</span>
+    : <span className="commander-flow-waypoint-core" aria-hidden="true" />;
 
   return (
     <div
-      className={`group-chat-agent commander-flow-outcome${showMark ? "" : " is-solo"}`}
+      className={`commander-flow-stage is-${stageKind}${variant === "thread" ? " is-thread" : ""}${isActiveWaypoint ? " is-active" : ""}`}
+      data-flow-stage={stageKind}
       data-entry-id={entry.id}
       data-speaker-tone={rowTone ?? undefined}
       style={speakerNameStyle(rowTone)}
     >
-      {showMark ? (
-        <span className="group-chat-agent-mark">
-          {open ? (
+      {variant === "canvas" ? (
+        <div className="commander-flow-waypoint-rail">
+          {foldable ? (
             <button
               type="button"
-              className="group-chat-speaker-hit is-mark"
-              tabIndex={-1}
-              aria-hidden="true"
-              title={label}
-              onClick={open}
+              className={`commander-flow-waypoint-dot is-interactive is-${dotStatus}`}
+              data-flow-waypoint-anchor={stageKind}
+              data-flow-waypoint-active={isActiveWaypoint ? "true" : undefined}
+              aria-expanded={!folded}
+              aria-label={`${speaker.name} ${stageLabel} · ${toggleLabel}`}
+              onClick={onToggleFold}
             >
-              {mark}
+              {dotGlyph}
             </button>
-          ) : mark}
-        </span>
+          ) : (
+            <span
+              className={`commander-flow-waypoint-dot is-${dotStatus}`}
+              data-flow-waypoint-anchor={stageKind}
+              data-flow-waypoint-active={isActiveWaypoint ? "true" : undefined}
+              aria-hidden="true"
+            >
+              {dotGlyph}
+            </span>
+          )}
+        </div>
       ) : null}
-      <div className="group-chat-agent-box">
-        {name}
-        <div className="group-chat-bubble is-agent is-markdown">
-          <div className="group-chat-bubble-body">
-            {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
-            {entry.text.trim().length === 0
-              ? (entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null)
-              : (
-                <StreamedMarkdown
-                  text={entry.text}
-                  streaming={entry.streaming}
-                  preserveStreamingDom
-                  className="agent-chat-answer-body markdown-body group-chat-md"
-                  language={language}
-                  siteLinks
-                  openui={openui}
-                  {...(openui && reply ? { onOpenUISend: reply } : {})}
-                  {...(openui && draft ? { onOpenUIDraft: draft } : {})}
-                />
-              )}
-          </div>
+
+      <div className="commander-flow-stage-content">
+        <div className="commander-flow-stage-head">
+          <span className="commander-flow-stage-who">
+            {showMark ? (
+              <SpeakerMark speaker={speaker} size="sm" state={entry.streaming ? "running" : "idle"} acting={entry.streaming} />
+            ) : null}
+            {nameEl}
+          </span>
+          <span className={`commander-flow-stage-kind${entry.streaming ? " is-live agent-chat-live-text" : ""}`}>
+            {entry.streaming ? t("group.streaming") : stageLabel}
+          </span>
+          {clock ? <span className="commander-flow-stage-meta">{clock}</span> : null}
+          {foldable ? (
+            <button
+              type="button"
+              className="commander-flow-record-btn"
+              data-flow-record-toggle={recordKey}
+              aria-expanded={!folded}
+              onClick={onToggleFold}
+            >
+              <span>{toggleLabel}</span>
+              <ChevronGlyph direction={folded ? "down" : "up"} />
+            </button>
+          ) : null}
+        </div>
+
+        <div
+          className={`commander-flow-stage-body${folded ? " is-folded" : ""}`}
+          data-flow-record-body={recordKey}
+          data-flow-record-folded={folded ? "true" : "false"}
+        >
+          {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
+          {entry.text.trim().length === 0
+            ? (entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null)
+            : (
+              <StreamedMarkdown
+                text={entry.text}
+                streaming={entry.streaming}
+                preserveStreamingDom
+                className="agent-chat-answer-body markdown-body group-chat-md commander-flow-md"
+                language={language}
+                siteLinks
+                openui={openui}
+                {...(openui && reply ? { onOpenUISend: reply } : {})}
+                {...(openui && draft ? { onOpenUIDraft: draft } : {})}
+              />
+            )}
         </div>
       </div>
     </div>

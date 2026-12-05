@@ -40,7 +40,18 @@
 @keyframes commander-flow-enter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes commander-flow-stage-descend {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
   }
   to {
     opacity: 1;
@@ -64,12 +75,58 @@
 }
 
 .commander-flow-loop {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   /* forwards(both)를 쓰면 완료된 루프 1,000개에 CSSAnimation과 identity transform이 영구 잔류한다.
      종료 상태(opacity: 1, translateY(0))는 요소 기본 스타일과 같으므로 backwards만 유지한다. */
   animation: commander-flow-enter var(--duration-base) var(--ease-spring) backwards;
+}
+
+/* ── 세로 진행선 (실측 지점 중심 좌표 기반, 고정 비율 없음) ─────────────── */
+
+.commander-flow-spine {
+  position: absolute;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  background: var(--hairline);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.commander-flow-spine-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--positive) 45%, var(--hairline-strong)) 0%,
+    var(--positive) 100%
+  );
+}
+
+.commander-flow-spine-fill.is-await {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--aurora) 45%, var(--hairline-strong)) 0%,
+    var(--aurora) 100%
+  );
+}
+
+.commander-flow-spine-fill.is-error {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--coral) 45%, var(--hairline-strong)) 0%,
+    var(--coral) 100%
+  );
+}
+
+.commander-flow-spine-fill.is-advancing {
+  transition: height var(--duration-base) var(--ease-glide);
 }
 
 /* 화면 밖 접힌 루프용 가벼운 글자판 — 네이티브 찾기·드래그 복사·바로 가기 표식을 유지하면서 DOM·레이아웃 비용을 줄인다. */
@@ -115,11 +172,13 @@
 /* ── 과거 완료 루프 1줄 미니 노드 리본 ─────────────────────────────────── */
 
 .commander-flow-ribbon {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) 11px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--hairline-column);
   background: var(--surface-panel);
@@ -142,6 +201,8 @@
 
 .commander-flow-ribbon-check {
   flex: none;
+  width: 12px;
+  text-align: center;
   color: var(--positive-ink);
   font-size: var(--t-sm);
   line-height: 1;
@@ -202,11 +263,14 @@
 /* ── n8n 도트 그리드 플로우 캔버스 ─────────────────────────────────────── */
 
 .commander-flow-shell {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg);
   border: 1px solid var(--hairline-column);
-  background-color: color-mix(in oklab, var(--surface-panel) 62%, transparent);
+  /* 진행선이 카드 뒤로 비치지 않도록 --canvas-abyss 와 불투명 합성해 라이트·다크에서 같은 톤을 유지한다. */
+  background-color: color-mix(in oklab, var(--surface-panel) 62%, var(--canvas-abyss));
   background-image: radial-gradient(circle, color-mix(in oklab, var(--text-primary) 10%, transparent) 1px, transparent 1px);
   background-size: 18px 18px;
   overflow: hidden;
@@ -217,9 +281,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) 13px;
   border-bottom: 1px solid var(--hairline-column);
-  background: color-mix(in oklab, var(--surface-panel) 84%, transparent);
+  background: color-mix(in oklab, var(--surface-panel) 84%, var(--canvas-abyss));
 }
 
 .commander-flow-head-left {
@@ -231,8 +295,8 @@
 }
 
 .commander-flow-status-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: var(--radius-pill);
   flex: none;
   background: var(--positive);
@@ -639,9 +703,15 @@
 /* ── 승격 오류·경고 카드 (균일 1px 전체 둘레, 절대 접히지 않음) ────────── */
 
 .commander-flow-errors {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.commander-flow-errors.is-spined {
+  padding-left: 36px;
 }
 
 .commander-flow-alert {
@@ -731,24 +801,335 @@
   color: var(--coral-ink);
 }
 
-/* ── 최종 응답 말풍선 (기존 말풍선 형태 + 사령관 채팅과 동일한 가로폭 Fit) ─ */
+/* ── 세로 진행선 단계 본문 (말풍선 없이 지점 옆으로 흐르는 지휘관·보고 본문) ─ */
 
 .commander-flow-trigger-attachments {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
 
-.commander-flow-outcome > .group-chat-agent-box {
-  align-items: flex-start;
+.commander-flow-trigger-attachments.is-spined {
+  padding-left: 36px;
 }
 
-.commander-flow-outcome .group-chat-bubble {
-  width: fit-content;
+.commander-flow-stage {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: start;
 }
 
-.commander-flow-outcome .group-chat-bubble:has(.markdown-body table, .openui) {
+.commander-flow-stage.is-thread {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.commander-flow-waypoint-rail {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+  width: 36px;
+}
+
+.commander-flow-waypoint-dot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--hairline-strong);
+  background: var(--canvas-abyss);
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  flex: none;
+  transition: border-color var(--duration-fast) ease, background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.commander-flow-waypoint-dot.is-interactive {
+  cursor: pointer;
+}
+
+.commander-flow-waypoint-dot.is-interactive::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: transparent;
+  transition: background var(--duration-fast) ease;
+}
+
+.commander-flow-waypoint-dot.is-interactive:hover::after {
+  background: var(--wash-hover);
+}
+
+.commander-flow-waypoint-dot.is-interactive:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.commander-flow-waypoint-dot.is-done {
+  border-color: color-mix(in oklab, var(--positive) 48%, var(--hairline-strong));
+  background: color-mix(in oklab, var(--positive) 12%, var(--canvas-abyss));
+  color: var(--positive-ink);
+}
+
+.commander-flow-waypoint-dot.is-live {
+  border-color: var(--positive);
+  background: color-mix(in oklab, var(--positive) 16%, var(--canvas-abyss));
+  color: var(--positive-ink);
+  box-shadow: 0 0 0 3px var(--positive-glow);
+  animation: commander-flow-pulse 1.5s ease-in-out infinite;
+}
+
+.commander-flow-waypoint-dot.is-await {
+  border-color: var(--aurora);
+  background: color-mix(in oklab, var(--aurora) 14%, var(--canvas-abyss));
+  color: var(--aurora-ink);
+  box-shadow: 0 0 0 3px var(--aurora-glow);
+}
+
+.commander-flow-waypoint-dot.is-error {
+  border-color: var(--coral);
+  background: color-mix(in oklab, var(--coral) 14%, var(--canvas-abyss));
+  color: var(--coral-ink);
+  box-shadow: 0 0 0 3px var(--coral-glow);
+}
+
+.commander-flow-waypoint-core {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+.commander-flow-waypoint-check {
+  line-height: 1;
+}
+
+.commander-flow-stage-content {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-left: var(--space-1);
+  animation: commander-flow-stage-descend var(--duration-base) var(--ease-glide) backwards;
+}
+
+.commander-flow-stage.is-thread .commander-flow-stage-content {
+  padding-left: 0;
+}
+
+.commander-flow-stage-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-height: 24px;
+}
+
+.commander-flow-stage-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.commander-flow-stage-speaker {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+
+.commander-flow-stage-title-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+
+.commander-flow-stage-title-btn:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.commander-flow-stage-title-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.commander-flow-stage-kind {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.commander-flow-stage-kind.is-live {
+  color: var(--positive-ink);
+}
+
+.commander-flow-stage-actors {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commander-flow-stage-meta {
+  font-family: var(--font-code);
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.commander-flow-record-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  flex: none;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.commander-flow-record-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.commander-flow-record-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.commander-flow-directive {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-column);
+  background: color-mix(in oklab, var(--surface-panel) 54%, var(--canvas-abyss));
+  color: var(--text-primary);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.commander-flow-stage-body {
+  position: relative;
+  max-width: 72ch;
+  color: var(--text-primary);
+  font-size: var(--t-md);
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+
+.commander-flow-stage-body:has(.markdown-body table, .openui) {
+  max-width: 100%;
   width: 100%;
+}
+
+.commander-flow-stage-body.is-folded {
+  max-height: 5.2em;
+  overflow: hidden;
+}
+
+.commander-flow-stage-body.is-folded::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.2em;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, var(--canvas-abyss) 100%);
+}
+
+.commander-flow-md > :first-child {
+  margin-top: 0;
+}
+
+.commander-flow-md > :last-child {
+  margin-bottom: 0;
+}
+
+.commander-flow-reports-preview {
+  margin: 0;
+  max-width: 72ch;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commander-flow-reports-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+.commander-flow-report-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline-column);
+  background: var(--surface-panel);
+}
+
+.commander-flow-report-card.is-error {
+  border-color: color-mix(in oklab, var(--coral) 54%, var(--hairline));
+}
+
+.commander-flow-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.commander-flow-report-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.commander-flow-report-body {
+  font-size: var(--t-sm);
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
 }
 
 /* ── 모바일 폴백: Quiet Thread (수직 1px 척추선, 왼쪽 띠 없음) ─────────── */
@@ -918,7 +1299,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .commander-flow-loop,
+  .commander-flow-stage-content,
   .commander-flow-status-dot.is-live,
+  .commander-flow-waypoint-dot.is-live,
   .commander-flow-wire-flow {
     animation: none;
   }
@@ -926,7 +1309,11 @@
     display: none;
   }
   .commander-flow-node,
-  .commander-flow-ribbon {
+  .commander-flow-ribbon,
+  .commander-flow-spine-fill,
+  .commander-flow-waypoint-dot,
+  .commander-flow-waypoint-dot.is-interactive::after,
+  .commander-flow-record-btn {
     transition: none;
   }
 }
@@ -935,12 +1322,18 @@
   .commander-flow-node,
   .commander-flow-ribbon,
   .commander-flow-alert,
-  .commander-flow-action-btn {
+  .commander-flow-action-btn,
+  .commander-flow-record-btn,
+  .commander-flow-report-card,
+  .commander-flow-waypoint-dot {
     border: 1px solid ButtonText;
   }
   .commander-flow-node:focus-visible,
   .commander-flow-ribbon:focus-visible,
-  .commander-flow-action-btn:focus-visible {
+  .commander-flow-action-btn:focus-visible,
+  .commander-flow-record-btn:focus-visible,
+  .commander-flow-stage-title-btn:focus-visible,
+  .commander-flow-waypoint-dot:focus-visible {
     outline: 2px solid CanvasText;
   }
 }
