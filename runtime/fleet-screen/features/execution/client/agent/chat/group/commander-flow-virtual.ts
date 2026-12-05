@@ -42,9 +42,18 @@ export function buildRibbonAccessibleName(loop: FlowLoop, expandLabel: string): 
   return parts.join(" ");
 }
 
+/** 마크다운 본문이 진행선 지점 옆에서 접고 펼칠 만큼 긴 기록인지 판별한다(스트리밍·OpenUI 제외). */
+export function isLongFlowRecord(text: string): boolean {
+  if (!text || text.includes("```openui")) return false;
+  const plain = stripMarkdownToPlainText(text);
+  if (plain.length >= 240) return true;
+  const nonEmptyLines = plain.split("\n").filter((line) => line.trim().length > 0);
+  return nonEmptyLines.length >= 4;
+}
+
 /**
  * 미측정 접힌 루프의 예상 높이(px). 실측 전 글자판 초기 높이에 쓰며,
- * 요소 폭(`containerWidth`)이 좁아지면 결과 말풍선의 줄바꿈 예상 줄 수를 늘린다.
+ * 요소 폭(`containerWidth`)이 좁아지면 결과 본문의 줄바꿈 예상 줄 수를 늘린다.
  */
 export function estimateLoopHeight(
   loop: FlowLoop,

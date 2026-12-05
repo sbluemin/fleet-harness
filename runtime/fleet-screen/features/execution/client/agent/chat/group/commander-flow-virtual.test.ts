@@ -12,6 +12,7 @@ import {
   computeAnchorScrollAdjustment,
   computeSelectionLoopRange,
   estimateLoopHeight,
+  isLongFlowRecord,
   resolveLoopModes,
   stripMarkdownToPlainText,
 } from "./commander-flow-virtual.js";
@@ -33,6 +34,8 @@ function makeLoop(id: string, overrides: Partial<FlowLoop> = {}): FlowLoop {
     miniActors: [{ kind: "commander", name: "지휘관" }],
     steps: [],
     errors: [],
+    commanderNotes: [],
+    branchReports: [],
     outcome: null,
     ...overrides,
   };
@@ -229,5 +232,106 @@ describe("buildCommanderFlow closed-loop WeakMap cache & locale clock cache", ()
     const afterRename = buildCommanderFlow(compose(renamedParticipants), { language: "ko" });
     expect(afterRename.loops[0]).not.toBe(afterLateInsert.loops[0]);
     expect(afterRename.loops[0]!.miniActors[0]!.name).toBe("새지휘관");
+  });
+
+  it("실제 중간 지휘관 기록과 도착한 분기 보고만 중복 없이 투영하고 긴 기록 접힘 기준을 판별한다", () => {
+    const rootId = "obj-root-2";
+    const m1Id = "obj-m1";
+    const m2Id = "obj-m2";
+    const baseAt = Date.UTC(2026, 4, 15, 10, 0, 0);
+    const participants = [
+      { speaker: { kind: "commander" as const, name: "지휘관", objectiveId: rootId }, activity: "idle" as const },
+      { speaker: { kind: "member" as const, name: "사이드바 실측", objectiveId: m1Id }, activity: "idle" as const },
+      { speaker: { kind: "member" as const, name: "목표 목록 점검", objectiveId: m2Id }, activity: "idle" as const },
+    ];
+
+    let rootJournal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: 1,
+      at: baseAt,
+      event: { kind: "dispatch", text: "사이드바에서 지휘관과 목표를 쉽게 구분할 수 있는지 확인해 주세요." },
+    }, rootId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 2,
+      at: baseAt + 500,
+      event: { kind: "text", text: "두 구성원에게 나눠 배정합니다." },
+    }, rootId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 3,
+      at: baseAt + 600,
+      event: {
+        kind: "tool",
+        id: "call-m1",
+        name: "mcp__fleet-commander__member_message",
+        detail: "",
+        toolDetail: { sections: [{ kind: "message", text: "→ 사이드바 실측\n행 간격 실측" }] },
+      },
+    }, rootId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 4,
+      at: baseAt + 650,
+      event: {
+        kind: "tool",
+        id: "call-m2",
+        name: "mcp__fleet-commander__member_message",
+        detail: "",
+        toolDetail: { sections: [{ kind: "message", text: "→ 목표 목록 점검\n줄바꿈 점검" }] },
+      },
+    }, rootId);
+
+    // 아직 구성원 보고가 도착하지 않은 진행 중 상태에서는 branchReports를 미리 만들지 않는다.
+    const liveSnap = composeGroupTimeline({
+      rootObjectiveId: rootId,
+      participants: [
+        participants[0]!,
+        { ...participants[1]!, activity: "running" },
+        { ...participants[2]!, activity: "running" },
+      ],
+      journals: new Map([[rootId, rootJournal], [m1Id, EMPTY_CONVERSATION_JOURNAL], [m2Id, EMPTY_CONVERSATION_JOURNAL]]),
+    });
+    const liveFlow = buildCommanderFlow(liveSnap, { language: "ko" });
+    expect(liveFlow.loops).toHaveLength(1);
+    expect(liveFlow.loops[0]!.branchReports).toHaveLength(0);
+    expect(liveFlow.loops[0]!.outcome).toBeNull();
+    expect(liveFlow.loops[0]!.commanderNotes.map((n) => n.text)).toEqual(["두 구성원에게 나눠 배정합니다."]);
+
+    // 두 구성원 보고와 최종 지휘관 응답이 도착하면 중복 없이 각각 투영된다.
+    const m1Journal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: 1,
+      at: baseAt + 1_200,
+      event: { kind: "text", text: "들여쓰기 +10px 실측 완료" },
+    }, m1Id);
+    const m2Journal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
+      seq: 1,
+      at: baseAt + 1_300,
+      event: { kind: "text", text: "긴 목표명 14~22자 잘림 확인" },
+    }, m2Id);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 5,
+      at: baseAt + 2_000,
+      event: { kind: "text", text: "긴 목표명은 두 줄로, 지휘관 이름은 한 줄로 유지합니다." },
+    }, rootId);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 6,
+      at: baseAt + 2_100,
+      event: { kind: "turn-end", ok: true },
+    }, rootId);
+
+    const doneSnap = composeGroupTimeline({
+      rootObjectiveId: rootId,
+      participants,
+      journals: new Map([[rootId, rootJournal], [m1Id, m1Journal], [m2Id, m2Journal]]),
+    });
+    const doneFlow = buildCommanderFlow(doneSnap, { language: "ko" });
+    const doneLoop = doneFlow.loops[0]!;
+    expect(doneLoop.branchReports.map((r) => r.speaker.name)).toEqual(["사이드바 실측", "목표 목록 점검"]);
+    expect(doneLoop.outcome?.text).toBe("긴 목표명은 두 줄로, 지휘관 이름은 한 줄로 유지합니다.");
+    expect(doneLoop.commanderNotes.map((n) => n.text)).toEqual(["두 구성원에게 나눠 배정합니다."]);
+    expect(doneLoop.commanderNotes.some((n) => n.id === doneLoop.outcome?.id)).toBe(false);
+
+    // 긴 기록 판별 계약
+    expect(isLongFlowRecord("짧은 한 줄 응답입니다.")).toBe(false);
+    expect(isLongFlowRecord("첫 줄\n둘째 줄\n셋째 줄\n넷째 줄")).toBe(true);
+    expect(isLongFlowRecord("가".repeat(260))).toBe(true);
+    expect(isLongFlowRecord("```openui\n" + "가".repeat(300) + "\n```")).toBe(false);
   });
 });

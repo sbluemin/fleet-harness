@@ -82,6 +82,17 @@ export interface FlowThreadStep {
 
 export type FlowMessageEntry = Extract<GroupTimelineEntry, { kind: "message" }>;
 
+export interface FlowBranchReport {
+  readonly id: string;
+  readonly speaker: ConversationSpeaker;
+  readonly kind: "member" | "consult" | "missing";
+  readonly status: FlowNodeStatus;
+  readonly summary: string;
+  readonly body: string;
+  readonly meta: string;
+  readonly ledgerObjectiveId: string | null;
+}
+
 export interface FlowLoop {
   readonly id: string;
   readonly triggerEntryId?: string;
@@ -100,6 +111,10 @@ export interface FlowLoop {
   readonly miniActors: readonly ConversationSpeaker[];
   readonly steps: readonly FlowThreadStep[];
   readonly errors: readonly FlowErrorItem[];
+  /** 최종 `outcome` 외에 루프 중간에 지휘관이 남긴 실제 진행·배정 본문(중복 없음). */
+  readonly commanderNotes: readonly FlowMessageEntry[];
+  /** 실제로 보고·회신이 도착한 분기의 요약·원문 목록(진행 중 미도착 분기나 directMemberOutcome은 제외). */
+  readonly branchReports: readonly FlowBranchReport[];
   readonly outcome: FlowMessageEntry | null;
   readonly checkpointPassedText?: string;
 }
@@ -787,6 +802,35 @@ export function buildCommanderFlow(
           : lastCommanderMsg)
       : directMemberOutcome;
 
+    const commanderNotes: FlowMessageEntry[] = commanderMessages.filter((msg) => msg !== outcome);
+
+    const branchReports: FlowBranchReport[] = [];
+    for (let index = 0; index < branchList.length; index += 1) {
+      const acc = branchList[index]!;
+      if (!acc.hasReturn) continue;
+      if (outcome && acc.latestMessage === outcome) continue;
+      const body = acc.reportedText.trim();
+      if (body.length === 0) continue;
+      const live = isLatest && (acc.streaming || workingKeys.has(speakerKey(acc.speaker)));
+      const status: FlowNodeStatus = acc.errorText !== null || acc.outgoingFailed !== null || acc.returnFailed !== null
+        ? "error"
+        : live
+          ? "live"
+          : "done";
+      branchReports.push({
+        id: `${bucket.id}:rep:${index}`,
+        speaker: acc.speaker,
+        kind: acc.kind,
+        status,
+        summary: conciseLine(body, 96),
+        body,
+        meta: formatDuration(acc.startedAt, acc.endedAt, options.language)
+          || formatClock(acc.endedAt, options.language)
+          || t(acc.kind === "consult" ? "group.flow.consultDone" : "group.flow.memberDone"),
+        ledgerObjectiveId: ledgerTarget(acc.speaker, snapshot.participants),
+      });
+    }
+
     const commanderPreSummary = commanderMessages.length > 0
       ? conciseLine(commanderMessages[0]!.text, 44)
       : "";
@@ -1123,6 +1167,8 @@ export function buildCommanderFlow(
       miniActors,
       steps,
       errors,
+      commanderNotes,
+      branchReports,
       outcome,
       ...(checkpointPassedText ? { checkpointPassedText } : {}),
     };
