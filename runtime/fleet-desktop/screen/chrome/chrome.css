@@ -1866,6 +1866,7 @@
 .fc-guard-fx {
   position: absolute;
   inset: 0;
+  container-type: size;
   pointer-events: none;
   animation: fc-guard-in 500ms ease both;
 }
@@ -1963,7 +1964,17 @@
   --fc-from: 390px;
   --fc-to: 0px;
   opacity: 0.8;
-  background: radial-gradient(circle, var(--fc-guard-line) 0 1px, transparent 1.5px) 0 0 / 8px 8px fixed;
+  background: radial-gradient(circle, var(--fc-guard-line) 0 1px, transparent 1.5px) 0 0 / 8px 8px;
+}
+
+/* Keep one grid origin even under the popup root's transform. Align the last
+   tile to the band's far edge, then shift it back by the full guard size. */
+.fc-guard-spectrum.b.bottom {
+  background-position-y: calc(100% - 100cqh);
+}
+
+.fc-guard-spectrum.b.right {
+  background-position-x: calc(100% - 100cqw);
 }
 
 .fc-guard-spectrum.top,
