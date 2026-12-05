@@ -272,6 +272,15 @@ body,
   filter: brightness(1.08);
 }
 
+.companion-harness-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.companion-harness-btn:disabled:hover {
+  filter: none;
+}
+
 .companion-harness-btn[data-active="true"],
 .companion-harness-btn-primary {
   background: var(--ch-accent);
