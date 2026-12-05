@@ -2,6 +2,14 @@
 
 Data a run needs before the first navigation (commodores, theaters, objectives) is seeded by [Seed an owned Console](seed.md).
 
+## Plan visual evidence by affected scene
+
+For a theme or presentation change, start with what the user must be able to read or see. For each affected criterion, record the theme, UI state, content to seed or reveal, rendering branch, and the text or controls that must be legible. Name the planned capture for each selected scene and link the actual capture to that criterion after the run. For example, to judge question-card contrast in the light theme, plan a populated card with its title and choices visible; an empty standup only shows the empty state.
+
+Group variants that share the relevant rendering and styling. If approval types use different affected renderers, layouts, or styles, select a representative of each affected branch; a capture of one type does not establish the others. Select only combinations that could change the verdict, not every theme × state combination.
+
+If parallel changes can affect the same scene when combined, plan to inspect the affected combination in a capture from the integrated build containing those changes, following [Final-build evidence](setup.md#final-build-evidence). Separate branch captures do not show the interaction. This is a targeted integrated check, not a new sweep after every squash.
+
 ## Observe, act, observe
 
 1. Capture the target route, accessibility snapshot, console/errors, and relevant network evidence before acting: `snapshot -i`, `errors`, and `console` on agent-browser/CDP; `read_page`, `read_console_messages`, and `read_network_requests` on Fleet Browser.
