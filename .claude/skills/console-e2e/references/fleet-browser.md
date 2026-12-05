@@ -10,9 +10,23 @@ Use `mcp__fleet-browser__*` only when [agent-browser](agent-browser.md) cannot r
 
 ## Coordinate viewport changes
 
-A task-owned tab does not isolate its viewport: changing the width affects every tab in the same Fleet Browser space. Keep the current width unless the check needs a different one. If it does, agree on a turn with the other people or agents using the space, then resize, do the input and capture, and restore the previous viewport setting before yielding the turn.
+Keep the current width unless the check needs a different one. Before using `resize_window`, check the schema exposed by the connected tool, not just the source revision or PR status:
+
+- **Space scope:** If that schema does not explicitly support tab-scoped resizing, or if you omit `tabId`, a resize applies to the space, not just the selected tab. Opening a new task-owned tab does not isolate its viewport. Agree on a turn with the other people or agents using the space, then resize, do the input and capture, and restore the previous viewport setting before yielding the turn.
+- **Tab scope:** Only when the exposed schema explicitly supports tab scope, pass the recorded `tabId` of your own test tab when changing and restoring its viewport. Do not assume that selecting a tab scopes the call, and do not resize a tab you do not own.
+
+[#2928](https://github.com/sbluemin/fleet-harness/pull/2928) documented the space-wide contract available at the time. The Fleet Browser objective `0bffbc22` (an objective reference, not a build revision) led to [#2950](https://github.com/sbluemin/fleet-harness/pull/2950), whose merged source adds a tab-scoped option. That merge does not establish which schema a connected session exposes.
 
 After any actual width change, including restoration, observe the page again before using coordinates or capturing evidence. Layout and target positions can shift, so do not reuse earlier coordinates or treat an earlier screenshot as evidence of the new layout.
+
+### Plan viewport checks on owned fixtures
+
+Use an isolated test space with task-owned tabs only, and run the tab-scoped cases only if the connected schema supports them. Record the build revision, tool schema, and baseline pane content size and page viewport size in CSS pixels (for example, `window.innerWidth` and `window.innerHeight` via read-only inspection of each owned test tab). Re-measure the pane and pages after setting and clearing each override, and after each pane resize. Response `preset` is not evidence of the effective size.
+
+- **[Color scheme only](https://github.com/sbluemin/fleet-harness/pull/2950#discussion_r4813079595):** With the target following the pane, set only its color scheme and resize the isolated pane. Check that the page width still tracks the pane; clear the color override and repeat the size check with another pane width.
+- **[Desktop restore in a mobile space](https://github.com/sbluemin/fleet-harness/pull/2950#discussion_r4813079601):** In the isolated fixture, set the space to mobile and record the resulting viewport sizes of the target and an owned sibling. Request `desktop` for the target alone. Check that the target's actual width and height follow the pane and that the sibling's actual dimensions stay at the mobile baseline. Observe the sibling only; do not change it individually. Restore the fixture to its original settings and re-measure.
+
+These are review hypotheses, not VM reproduction results. If the fixture is unavailable, the tab scope is not exposed, or the measured result disagrees with the expected one, record that as such; do not substitute a resize of a person's space or tabs.
 
 ## Observe and interact
 
