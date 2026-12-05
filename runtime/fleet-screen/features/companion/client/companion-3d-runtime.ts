@@ -452,6 +452,7 @@ export function createCompanion3dRuntime(
 
   let pointerPassthrough = true;
   let lastPointerPos: { readonly x: number; readonly y: number } | null = null;
+  let externalPointerInside = false;
   let activeGesture: ActivePointerGesture | null = null;
 
   const isEffectivelyVisible = (): boolean =>
@@ -941,7 +942,9 @@ export function createCompanion3dRuntime(
 
     handlePointerLeave() {
       // 드래그·누름 중에는 포인터가 캔버스 가장자리를 스쳐도 포인터 통과를 풀지 않는다.
-      if (activeGesture !== null) return;
+      // 호스트 외부 커서 동기화(macOS)가 오버레이 내부 좌표를 유지 중이면 DOM mouseleave/blur가
+      // lastPointerPos·호버·통과 상태를 지우지 않게 하고, 이탈 판정은 syncExternalPointer(null) 한 권위로 일원화한다.
+      if (activeGesture !== null || externalPointerInside) return;
       lastPointerPos = null;
       if (simulation.setHoveredCommodore(null)) {
         dirty = true;
@@ -951,14 +954,18 @@ export function createCompanion3dRuntime(
     },
 
     syncExternalPointer(pointer) {
+      if (disposed) return;
+      if (pointer !== null && (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y))) return;
+      const nextPointer = pointer !== null ? { x: pointer.x, y: pointer.y } : null;
+      externalPointerInside = nextPointer !== null;
       // 네이티브 누름·드래그 제스처가 진행 중이면 외부 커서 위치 갱신이 간섭하지 않는다.
-      if (disposed || activeGesture !== null) return;
+      if (activeGesture !== null) return;
       if (!isEffectivelyVisible()) {
-        lastPointerPos = null;
+        lastPointerPos = nextPointer;
         setPassthrough(true);
         return;
       }
-      if (pointer === null) {
+      if (nextPointer === null) {
         if (lastPointerPos === null && pointerPassthrough) return;
         lastPointerPos = null;
         if (simulation.setHoveredCommodore(null)) {
@@ -968,9 +975,8 @@ export function createCompanion3dRuntime(
         setPassthrough(true);
         return;
       }
-      if (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) return;
-      lastPointerPos = { x: pointer.x, y: pointer.y };
-      updatePointerHitAt(pointer.x, pointer.y, true);
+      lastPointerPos = nextPointer;
+      updatePointerHitAt(nextPointer.x, nextPointer.y, true);
     },
 
     handlePointerClick(clientX, clientY) {
@@ -1063,6 +1069,7 @@ export function createCompanion3dRuntime(
     dispose() {
       if (disposed) return;
       disposed = true;
+      externalPointerInside = false;
       activeGesture = null;
       stopRaf();
       clearRoamTimer();

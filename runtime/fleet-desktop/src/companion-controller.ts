@@ -54,6 +54,7 @@ export interface CompanionOverlayWindowLike {
   isDestroyed(): boolean;
   isVisible(): boolean;
   getBounds?(): CompanionBounds;
+  getContentBounds?(): CompanionBounds;
   setBounds(bounds: CompanionBounds): void;
   setIgnoreMouseEvents(ignore: boolean, options?: { readonly forward?: boolean }): void;
   setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
@@ -328,7 +329,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) return;
 
-    const overlayBounds = overlayWindow.getBounds?.() ?? workArea;
+    const overlayBounds = overlayWindow.getContentBounds?.() ?? overlayWindow.getBounds?.() ?? workArea;
     const coveredByChat =
       chatOpen
       && chatWindow !== null

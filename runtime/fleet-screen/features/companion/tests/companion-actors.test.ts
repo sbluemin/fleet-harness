@@ -1179,4 +1179,73 @@ describe("desktop companion 3D actors", () => {
     source.dispose();
     runtime.dispose();
   });
+
+  it("keeps hover and click unlocked across DOM mouseleave/blur while external cursor remains inside overlay, and restores click-through on empty move or external exit", () => {
+    const clock = createFakeClock();
+    const { adapter } = createMockRendererAdapter();
+    const passthroughLog: boolean[] = [];
+    const selections: CompanionActorSelection[] = [];
+
+    const runtime = createCompanion3dRuntime({
+      canvas: makeFakeCanvas(),
+      workArea: { x: 0, y: 30, width: 2560, height: 1284, scaleFactor: 2 },
+      visible: true,
+      initialRoamDelayMs: 60_000,
+      createRendererAdapter: () => adapter,
+      requestAnimationFrameImpl: clock.requestAnimationFrameImpl,
+      cancelAnimationFrameImpl: clock.cancelAnimationFrameImpl,
+      setTimeoutImpl: clock.setTimeoutImpl,
+      clearTimeoutImpl: clock.clearTimeoutImpl,
+      nowImpl: clock.nowImpl,
+      exposeWindowPerf: false,
+      callbacks: {
+        onPointerPassthroughChange: (passthrough) => passthroughLog.push(passthrough),
+        onSelectCommodore: (selection) => selections.push(selection),
+      },
+    });
+
+    runtime.syncActors([makeActorSpec({ commodoreId: "cmd-dwell", name: "실클릭 확인" })]);
+    clock.flushRaf(16);
+    const actor = runtime.getPerfStats().actors[0]!;
+
+    // 1. 호스트 외부 커서 동기화가 몸통 위에 진입해 클릭 통과를 해제한다.
+    runtime.syncExternalPointer({ x: actor.hitX, y: actor.hitY });
+    expect(runtime.getPerfStats().hoveredCommodoreId).toBe("cmd-dwell");
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+
+    // 2. 커서가 정지해 추가 companion.pointerChanged가 오지 않는 동안 DOM mouseleave/blur가 들어와도
+    //    외부 커서가 오버레이 안에 있는 한 hover·passthrough=false가 무너지지 않아 네이티브 클릭이 성립한다.
+    passthroughLog.length = 0;
+    runtime.handlePointerLeave();
+    runtime.handlePointerCancel();
+    runtime.handlePointerLeave();
+    clock.flushRaf(16);
+    expect(runtime.getPerfStats().hoveredCommodoreId).toBe("cmd-dwell");
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+    expect(passthroughLog).toEqual([]);
+
+    expect(runtime.handlePointerDown(actor.hitX, actor.hitY, 1)).toBe("cmd-dwell");
+    expect(runtime.handlePointerUp(actor.hitX, actor.hitY, 1)?.commodoreId).toBe("cmd-dwell");
+    expect(selections).toHaveLength(1);
+
+    // 3. 빈 곳으로의 DOM 이동은 즉시 클릭 통과를 복원한다.
+    runtime.handlePointerMove(20, 20, 1);
+    expect(runtime.getPerfStats().hoveredCommodoreId).toBeNull();
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+
+    // 4. 호스트 외부 커서가 오버레이 밖으로 나가면(null) 통과가 복원되고, 이후 DOM 단독 경로의 mouseleave도 정상 동작한다.
+    runtime.syncExternalPointer({ x: actor.hitX, y: actor.hitY });
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+    runtime.syncExternalPointer(null);
+    expect(runtime.getPerfStats().hoveredCommodoreId).toBeNull();
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+
+    runtime.handlePointerMove(actor.hitX, actor.hitY, 2);
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+    runtime.handlePointerLeave();
+    expect(runtime.getPerfStats().hoveredCommodoreId).toBeNull();
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+
+    runtime.dispose();
+  });
 });
