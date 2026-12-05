@@ -22,6 +22,7 @@ import {
 import {
   computeCompanionChatBounds,
   createCompanionController,
+  createElectronCompanionDisplaySource,
   type CompanionBounds,
   type CompanionChatWindowLike,
   type CompanionDisplaySource,
@@ -55,7 +56,10 @@ interface FakeWebContents extends CompanionWebContentsLike {
   destroy(): void;
 }
 
-function createFakeWebContents(url: string): FakeWebContents {
+function createFakeWebContents(
+  url: string,
+  onSend?: (channel: string, envelope: { readonly topic: string; readonly payload: unknown }) => void,
+): FakeWebContents {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const sent: Array<{ readonly channel: string; readonly envelope: { readonly topic: string; readonly payload: unknown } }> = [];
   let destroyed = false;
@@ -63,7 +67,9 @@ function createFakeWebContents(url: string): FakeWebContents {
     url,
     origin: DESKTOP_APP_ORIGIN,
     send(channel, ...args) {
-      sent.push({ channel, envelope: args[0] as { readonly topic: string; readonly payload: unknown } });
+      const envelope = args[0] as { readonly topic: string; readonly payload: unknown };
+      sent.push({ channel, envelope });
+      onSend?.(channel, envelope);
     },
   };
   return {
@@ -94,8 +100,11 @@ function createFakeWebContents(url: string): FakeWebContents {
   };
 }
 
-function createFakeOverlayWindow(initialWorkArea: CompanionWorkArea) {
-  const webContents = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL);
+function createFakeOverlayWindow(
+  initialWorkArea: CompanionWorkArea,
+  onSend?: (channel: string, envelope: { readonly topic: string; readonly payload: unknown }) => void,
+) {
+  const webContents = createFakeWebContents(DESKTOP_COMPANION_OVERLAY_URL, onSend);
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   let destroyed = false;
   let visible = false;
@@ -697,6 +706,175 @@ describe("companion controller: default off, overlay visibility, click-through, 
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(small.x + small.width);
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(small.y + small.height);
   });
+
+  it("unlocks clicks only over a commodore body on inactive macOS overlays without OS pointermove events, restores click-through elsewhere, and stops polling on close", async () => {
+    vi.useFakeTimers();
+    try {
+      const overlays: ReturnType<typeof createFakeOverlayWindow>[] = [];
+      const chats: ReturnType<typeof createFakeChatWindow>[] = [];
+      const ipc = createFakeIpcMain();
+      let bridge: ScreenBridge | null = null;
+      const overlayEventListeners: Array<(_event: unknown, envelope: unknown) => void> = [];
+
+      let cursorPoint = { x: workArea.x + 80, y: workArea.y + 80 };
+      const getCursorScreenPoint = vi.fn(() => ({ ...cursorPoint }));
+      const fakeScreen = {
+        getPrimaryDisplay: () => ({ workArea: { ...workArea }, scaleFactor: workArea.scaleFactor }),
+        getCursorScreenPoint,
+        on: vi.fn(),
+        removeListener: vi.fn(),
+      };
+      const displays = createElectronCompanionDisplaySource(fakeScreen as never);
+
+      const controller = createCompanionController({
+        platform: "darwin",
+        store: createInMemoryCompanionStore({ enabled: true }),
+        initialLocale: "ko",
+        initialTheme: "dark",
+        initialHomeConnectionId: "home",
+        displays,
+        createOverlayWindow: (area) => {
+          const fake = createFakeOverlayWindow(area, (_channel, envelope) => {
+            for (const listener of [...overlayEventListeners]) {
+              listener(undefined, envelope);
+            }
+          });
+          overlays.push(fake);
+          return fake.win;
+        },
+        createChatWindow: (bounds) => {
+          const fake = createFakeChatWindow(bounds);
+          chats.push(fake);
+          return fake.win;
+        },
+        hideMainWindow: vi.fn(),
+        showMainWindow: vi.fn(),
+        getBridge: () => bridge,
+      });
+
+      const stubChrome: OwnScreenChromePorts = {
+        byActionName: Object.fromEntries(
+          Object.values(CHROME_BRIDGE_ACTIONS).map((spec) => [spec.name, () => ({ ok: true })]),
+        ) as unknown as OwnScreenChromePorts["byActionName"],
+      };
+      const ownScreen = createOwnScreenController({
+        platform: "darwin",
+        appVersion: "1.0.0",
+        initialLocale: "ko",
+        deviceStorage: createDeviceStorage("/nonexistent/device-storage.json"),
+        desktopState: { locale: { load: () => "ko", save: () => undefined } },
+        openExternal: async () => undefined,
+        getWindow: () => null,
+        companion: controller,
+        chrome: stubChrome,
+      });
+      bridge = createScreenBridge({
+        ipcMain: ipc.ipcMain,
+        getBootstrap: (role, caller) => {
+          if (role === "detached") return ownScreen.getDetachedBootstrapData(caller);
+          if (role === "companion-overlay") return ownScreen.getCompanionOverlayBootstrapData();
+          if (role === "companion-chat") return ownScreen.getCompanionChatBootstrapData();
+          return ownScreen.getBootstrapData();
+        },
+        handlers: ownScreen.handlers,
+      });
+
+      controller.enter();
+      const overlay = overlays[0]!;
+      const overlayApi = createScreenPreloadApi({
+        sendSync: () => ipc.sendSyncBootstrap(overlay.webContents),
+        invoke: (_channel, action, args) => ipc.invokeCall(overlay.webContents, action, args),
+        on: (_channel, listener) => { overlayEventListeners.push(listener); },
+      }) as unknown as {
+        readonly companion: {
+          setPointerPassthrough(args: { readonly passthrough: boolean }): Promise<{ readonly ok: true }>;
+          selectCommodore(args: {
+            readonly commodoreId: string;
+            readonly anchor: { readonly x: number; readonly y: number };
+            readonly displayLabel?: string;
+          }): Promise<{ readonly ok: true }>;
+        };
+        readonly on: Record<string, ((listener: (payload: unknown) => void) => () => void) | undefined>;
+      };
+
+      // Simulate overlay hit-testing against a single rendered commodore body without any OS pointermove event.
+      const actor = { commodoreId: "comm-alpha-1", hitX: 400, hitY: 300, hitRadius: 26, displayLabel: "Bori" };
+      let rendererPassthrough = true;
+      const syncOverlayHit = (localX: number | null, localY: number | null): void => {
+        const hit = localX !== null && localY !== null
+          && Math.hypot(localX - actor.hitX, localY - actor.hitY) <= actor.hitRadius;
+        const nextPassthrough = !hit;
+        if (rendererPassthrough === nextPassthrough) return;
+        rendererPassthrough = nextPassthrough;
+        void overlayApi.companion.setPointerPassthrough({ passthrough: nextPassthrough });
+      };
+      overlayApi.on.companionPointerChanged?.((raw) => {
+        const payload = raw as { readonly inside?: boolean; readonly x?: number; readonly y?: number };
+        if (payload?.inside === true && typeof payload.x === "number" && typeof payload.y === "number") {
+          syncOverlayHit(payload.x, payload.y);
+        } else {
+          syncOverlayHit(null, null);
+        }
+      });
+
+      const isOverlayIgnoringMouse = (): boolean => overlay.ignoreCalls.at(-1)?.ignore ?? true;
+      const tryOsClickAt = async (localX: number, localY: number): Promise<boolean> => {
+        // Real macOS WindowServer passes clicks through whenever ignoresMouseEvents === true.
+        if (isOverlayIgnoringMouse()) return false;
+        if (Math.hypot(localX - actor.hitX, localY - actor.hitY) > actor.hitRadius) return false;
+        await overlayApi.companion.selectCommodore({
+          commodoreId: actor.commodoreId,
+          anchor: { x: localX, y: localY },
+          displayLabel: actor.displayLabel,
+        });
+        return true;
+      };
+
+      overlay.webContents.emit("did-finish-load");
+      await vi.advanceTimersByTimeAsync(120);
+
+      // 1) Cursor over empty space stays click-through and emits no duplicate pointer updates while stationary.
+      expect(isOverlayIgnoringMouse()).toBe(true);
+      expect(await tryOsClickAt(80, 80)).toBe(false);
+      expect(controller.getState().chatOpen).toBe(false);
+      const pointerMsgsBeforeIdle = overlay.webContents.sent.filter((m) => m.envelope.topic === "companion.pointerChanged").length;
+      await vi.advanceTimersByTimeAsync(300);
+      expect(overlay.webContents.sent.filter((m) => m.envelope.topic === "companion.pointerChanged").length).toBe(pointerMsgsBeforeIdle);
+
+      // 2) Moving the OS cursor onto the commodore body (with ZERO DOM pointermove events) turns passthrough off so a native click opens chat.
+      cursorPoint = { x: workArea.x + actor.hitX, y: workArea.y + actor.hitY };
+      await vi.advanceTimersByTimeAsync(120);
+      expect(isOverlayIgnoringMouse()).toBe(false);
+      expect(await tryOsClickAt(actor.hitX, actor.hitY)).toBe(true);
+      expect(controller.getState().chatOpen).toBe(true);
+      expect(controller.getState().selectedCommodoreId).toBe(actor.commodoreId);
+      expect(chats).toHaveLength(1);
+
+      // 3) Moving cursor inside the open chat window restores overlay click-through; closing chat and moving to empty space stays click-through.
+      const chatBounds = chats[0]!.getBounds();
+      cursorPoint = { x: chatBounds.x + 20, y: chatBounds.y + 20 };
+      await vi.advanceTimersByTimeAsync(120);
+      expect(isOverlayIgnoringMouse()).toBe(true);
+
+      controller.closeChat();
+      cursorPoint = { x: workArea.x + 60, y: workArea.y + 60 };
+      await vi.advanceTimersByTimeAsync(120);
+      expect(isOverlayIgnoringMouse()).toBe(true);
+      expect(await tryOsClickAt(60, 60)).toBe(false);
+
+      // 4) Returning to the main window tears down the overlay and stops all cursor polling.
+      controller.setMainWindowVisible(true);
+      const pollsAfterClose = getCursorScreenPoint.mock.calls.length;
+      cursorPoint = { x: workArea.x + actor.hitX, y: workArea.y + actor.hitY };
+      await vi.advanceTimersByTimeAsync(500);
+      expect(getCursorScreenPoint.mock.calls.length).toBe(pollsAfterClose);
+
+      bridge.dispose();
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("companion least-privilege preload, cross-role bridge rejection, and session permission isolation", () => {
@@ -753,6 +931,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionCommodoreGiftsChanged",
       "companionDisplayChanged",
       "companionLocaleChanged",
+      "companionPointerChanged",
       "companionStateChanged",
       "companionThemeChanged",
     ]);
@@ -826,10 +1005,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     bridge.emit("companion.displayChanged", { workArea: overlayBootstrap.workArea });
     bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
     bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
+    bridge.emit("companion.pointerChanged", { inside: true, x: 400, y: 300 });
     expect(overlayDoc.sent.map((m) => m.envelope.topic)).toEqual([
       "companion.displayChanged",
       "companion.commodoreGiftsChanged",
       "companion.appearanceInvalidated",
+      "companion.pointerChanged",
     ]);
     expect(chatDoc.sent).toHaveLength(0);
     expect(mainDoc.sent).toHaveLength(0);
@@ -840,12 +1021,14 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companion.displayChanged",
       "companion.commodoreGiftsChanged",
       "companion.appearanceInvalidated",
+      "companion.pointerChanged",
     ]);
     expect(chatDoc.sent).toHaveLength(0);
 
     expect(DESKTOP_BRIDGE_EVENTS["companion.stateChanged"].audience).toEqual(["main", "companion-overlay", "companion-chat"]);
     expect(DESKTOP_BRIDGE_EVENTS["companion.commodoreGiftsChanged"].audience).toEqual(["companion-overlay"]);
     expect(DESKTOP_BRIDGE_EVENTS["companion.appearanceInvalidated"].audience).toEqual(["companion-overlay"]);
+    expect(DESKTOP_BRIDGE_EVENTS["companion.pointerChanged"].audience).toEqual(["companion-overlay"]);
     bridge.dispose();
   });
 

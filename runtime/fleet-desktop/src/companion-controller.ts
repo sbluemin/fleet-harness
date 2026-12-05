@@ -9,6 +9,7 @@ import {
   type CompanionChatTarget,
   type CompanionOpenMainWindowInput,
   type CompanionOverlayBootstrapData,
+  type CompanionOverlayPointerState,
   type CompanionSelectCommodoreInput,
   type CompanionStateSnapshot,
   type CompanionWorkArea,
@@ -34,6 +35,7 @@ export const COMPANION_CHAT_DEFAULT_HEIGHT = 620;
 export const COMPANION_CHAT_MIN_WIDTH = 320;
 export const COMPANION_CHAT_MIN_HEIGHT = 360;
 const COMPANION_CHAT_EDGE_MARGIN = 12;
+const MACOS_OVERLAY_POINTER_POLL_MS = 50;
 
 export interface CompanionBounds {
   readonly x: number;
@@ -51,6 +53,7 @@ export interface CompanionOverlayWindowLike {
   readonly webContents: CompanionWebContentsLike;
   isDestroyed(): boolean;
   isVisible(): boolean;
+  getBounds?(): CompanionBounds;
   setBounds(bounds: CompanionBounds): void;
   setIgnoreMouseEvents(ignore: boolean, options?: { readonly forward?: boolean }): void;
   setAlwaysOnTop(flag: boolean, level?: "floating" | "screen-saver"): void;
@@ -90,6 +93,7 @@ export interface CompanionChatWindowLike {
 
 export interface CompanionDisplaySource {
   getPrimaryWorkArea(): CompanionWorkArea;
+  getCursorScreenPoint?(): { readonly x: number; readonly y: number };
   subscribe(listener: () => void): () => void;
 }
 
@@ -108,6 +112,7 @@ export interface CompanionControllerDeps {
   readonly hideMainWindow: () => void;
   readonly showMainWindow: (commodoreId?: string) => void | Promise<unknown>;
   readonly getBridge: () => ScreenBridge | null;
+  readonly pointerPollIntervalMs?: number;
   readonly log?: (message: string) => void;
 }
 
@@ -231,6 +236,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let detachOverlayBridge: (() => void) | null = null;
   let overlayPassthrough = true;
   let overlayVisible = false;
+  let overlayPointerTimer: ReturnType<typeof setInterval> | null = null;
+  let lastEmittedPointer: CompanionOverlayPointerState | null = null;
 
   let chatWindow: CompanionChatWindowLike | null = null;
   let detachChatBridge: (() => void) | null = null;
@@ -273,6 +280,96 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     deps.getBridge()?.emit("companion.displayChanged", { workArea });
   };
 
+  const isPointInBounds = (x: number, y: number, bounds: CompanionBounds): boolean =>
+    x >= bounds.x
+    && x < bounds.x + bounds.width
+    && y >= bounds.y
+    && y < bounds.y + bounds.height;
+
+  const samePointerState = (
+    a: CompanionOverlayPointerState | null,
+    b: CompanionOverlayPointerState,
+  ): boolean => {
+    if (!a || a.inside !== b.inside) return false;
+    if (!a.inside || !b.inside) return true;
+    return a.x === b.x && a.y === b.y;
+  };
+
+  const stopOverlayPointerSync = (): void => {
+    if (overlayPointerTimer !== null) {
+      clearInterval(overlayPointerTimer);
+      overlayPointerTimer = null;
+    }
+    lastEmittedPointer = null;
+  };
+
+  // macOS에서는 Electron `setIgnoreMouseEvents(true, { forward: true })`가 비포커스·비활성 패널 창으로
+  // OS 마우스 이동 이벤트를 전달하지 않는다. 오버레이 창이 보이는 동안만 가벼운 주기로 커서 위치를
+  // 조회하고 변화가 있을 때만 로컬 DIP 좌표를 전달해 렌더러가 기존 hit 판정으로 passthrough를 전환하게 한다.
+  const pollOverlayPointer = (): void => {
+    if (
+      platform !== "darwin"
+      || !sessionActive
+      || !overlayVisible
+      || quitting
+      || disposed
+      || !overlayWindow
+      || overlayWindow.isDestroyed()
+      || !deps.displays.getCursorScreenPoint
+    ) {
+      stopOverlayPointerSync();
+      return;
+    }
+    let cursor: { readonly x: number; readonly y: number };
+    try {
+      cursor = deps.displays.getCursorScreenPoint();
+    } catch {
+      return;
+    }
+    if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) return;
+
+    const overlayBounds = overlayWindow.getBounds?.() ?? workArea;
+    const coveredByChat =
+      chatOpen
+      && chatWindow !== null
+      && !chatWindow.isDestroyed()
+      && chatWindow.isVisible()
+      && isPointInBounds(cursor.x, cursor.y, chatWindow.getBounds());
+
+    const next: CompanionOverlayPointerState =
+      !coveredByChat && isPointInBounds(cursor.x, cursor.y, overlayBounds)
+        ? {
+            inside: true,
+            x: Math.round(cursor.x - overlayBounds.x),
+            y: Math.round(cursor.y - overlayBounds.y),
+          }
+        : { inside: false };
+
+    if (samePointerState(lastEmittedPointer, next)) return;
+    lastEmittedPointer = next;
+    deps.getBridge()?.emit("companion.pointerChanged", next);
+  };
+
+  const startOverlayPointerSync = (): void => {
+    if (
+      platform !== "darwin"
+      || !deps.displays.getCursorScreenPoint
+      || !sessionActive
+      || !overlayVisible
+      || quitting
+      || disposed
+      || !overlayWindow
+      || overlayWindow.isDestroyed()
+    ) {
+      return;
+    }
+    lastEmittedPointer = null;
+    pollOverlayPointer();
+    if (overlayPointerTimer !== null) return;
+    const intervalMs = Math.max(16, Math.round(deps.pointerPollIntervalMs ?? MACOS_OVERLAY_POINTER_POLL_MS));
+    overlayPointerTimer = setInterval(pollOverlayPointer, intervalMs);
+  };
+
   const applyOverlayPassthrough = (passthrough: boolean, force = false): void => {
     if (!overlayWindow || overlayWindow.isDestroyed()) {
       overlayPassthrough = true;
@@ -305,6 +402,10 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       chatWindow.setBounds(bounds);
     }
     emitDisplayChanged();
+    if (overlayPointerTimer !== null) {
+      lastEmittedPointer = null;
+      pollOverlayPointer();
+    }
   };
 
   const ensureDisplaySubscription = (): void => {
@@ -333,6 +434,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   };
 
   const destroyOverlayWindow = (): void => {
+    stopOverlayPointerSync();
     const target = overlayWindow;
     overlayWindow = null;
     overlayVisible = false;
@@ -376,6 +478,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         applyOverlayPassthrough(true, true);
         overlayWindow.showInactive();
         overlayVisible = true;
+        startOverlayPointerSync();
       }
       return;
     }
@@ -411,10 +514,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       emitStateChanged();
       emitDisplayChanged();
       emitChatTargetChanged();
+      startOverlayPointerSync();
     });
 
     created.once("closed", () => {
       if (overlayWindow === created) {
+        stopOverlayPointerSync();
         sessionActive = false;
         stopDisplaySubscription();
         closeChatInternal(false);
@@ -456,6 +561,12 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
     // 대화를 닫으면 오버레이도 기본 클릭 통과로 되돌려 아래 앱 클릭·입력을 방해하지 않는다.
     applyOverlayPassthrough(true, true);
+    if (overlayPointerTimer !== null) {
+      if (lastEmittedPointer?.inside) {
+        deps.getBridge()?.emit("companion.pointerChanged", { inside: false });
+      }
+      lastEmittedPointer = null;
+    }
     if (emit && wasOpen) {
       emitChatTargetChanged();
       emitStateChanged();
@@ -743,7 +854,8 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 }
 
 export function createElectronCompanionDisplaySource(
-  screenApi: Pick<Screen, "getPrimaryDisplay" | "on" | "removeListener">,
+  screenApi: Pick<Screen, "getPrimaryDisplay" | "on" | "removeListener">
+    & Partial<Pick<Screen, "getCursorScreenPoint">>,
 ): CompanionDisplaySource {
   const readPrimary = (): CompanionWorkArea => {
     const display: Display = screenApi.getPrimaryDisplay();
@@ -757,6 +869,14 @@ export function createElectronCompanionDisplaySource(
   };
   return {
     getPrimaryWorkArea: readPrimary,
+    ...(typeof screenApi.getCursorScreenPoint === "function"
+      ? {
+          getCursorScreenPoint: () => {
+            const point = screenApi.getCursorScreenPoint!();
+            return { x: point.x, y: point.y };
+          },
+        }
+      : {}),
     subscribe(listener: () => void): () => void {
       const onChange = (): void => listener();
       screenApi.on("display-metrics-changed", onChange);

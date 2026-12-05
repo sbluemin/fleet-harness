@@ -49,6 +49,10 @@ export interface CompanionChatTargetChangedPayload {
   readonly displayLabel?: string | null | undefined;
 }
 
+export type CompanionPointerChangedPayload =
+  | { readonly inside: true; readonly x: number; readonly y: number }
+  | { readonly inside: false };
+
 export interface CompanionOverlayBridgeApi {
   readonly bootstrap: CompanionOverlayBootstrapData;
   readonly companion: {
@@ -67,6 +71,7 @@ export interface CompanionOverlayBridgeApi {
     readonly companionLocaleChanged?: ((listener: (payload: { readonly locale: string } | string) => void) => () => void) | undefined;
     readonly companionCommodoreGiftsChanged?: ((listener: (payload: { readonly commodoreGifts: WorldCommodoreGifts }) => void) => () => void) | undefined;
     readonly companionAppearanceInvalidated?: ((listener: (payload: { readonly kind: CompanionAppearanceInvalidationKind }) => void) => () => void) | undefined;
+    readonly companionPointerChanged?: ((listener: (payload: CompanionPointerChangedPayload) => void) => () => void) | undefined;
   };
 }
 
@@ -275,6 +280,23 @@ export function mountCompanionOverlayDocument(
       bridge.on.companionAppearanceInvalidated((payload) => {
         if (!isRecord(payload) || !isCompanionAppearanceInvalidationKind(payload.kind)) return;
         mount.invalidateAppearance(payload.kind);
+      }),
+    );
+  }
+
+  if (typeof bridge.on.companionPointerChanged === "function") {
+    cleanups.push(
+      bridge.on.companionPointerChanged((payload) => {
+        if (
+          isRecord(payload)
+          && payload.inside === true
+          && typeof payload.x === "number"
+          && typeof payload.y === "number"
+        ) {
+          mount.syncExternalPointer({ x: payload.x, y: payload.y });
+        } else {
+          mount.syncExternalPointer(null);
+        }
       }),
     );
   }

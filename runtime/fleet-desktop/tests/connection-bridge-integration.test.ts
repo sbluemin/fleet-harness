@@ -661,6 +661,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "companion.commodoreGiftsChanged",
       "companion.displayChanged",
       "companion.localeChanged",
+      "companion.pointerChanged",
       "companion.stateChanged",
       "companion.themeChanged",
       "connections.changed",
@@ -1401,6 +1402,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     bridge.emit("companion.localeChanged", { locale: "ko" });
     bridge.emit("companion.commodoreGiftsChanged", { commodoreGifts: { "comm-1": "crown" } });
     bridge.emit("companion.appearanceInvalidated", { kind: "avatarFuzz" });
+    bridge.emit("companion.pointerChanged", { inside: true, x: 240, y: 180 });
 
     // Trigger remaining shell push topics: shell.insetsChanged, shell.windowStateChanged, shell.titleBarCutoutsChanged, connections.wake(resume).
     bridge.emit("shell.insetsChanged", { top: 0, right: 0, bottom: 0, left: 0 });

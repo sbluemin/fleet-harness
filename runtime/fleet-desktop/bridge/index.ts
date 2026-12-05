@@ -267,7 +267,8 @@ type NonMainEventTopic =
   | "companion.themeChanged"
   | "companion.localeChanged"
   | "companion.commodoreGiftsChanged"
-  | "companion.appearanceInvalidated";
+  | "companion.appearanceInvalidated"
+  | "companion.pointerChanged";
 
 type MainDomainClientMethods<TCatalog extends BridgeActionCatalog> = {
   readonly [M in keyof TCatalog as TCatalog[M]["name"] extends NonMainActionName ? never : M]:

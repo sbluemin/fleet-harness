@@ -139,6 +139,7 @@ export interface Companion3dRuntimeHandle {
   handlePointerUp(clientX: number, clientY: number, pointerId?: number): CompanionActorSelection | null;
   handlePointerCancel(pointerId?: number): void;
   handlePointerLeave(): void;
+  syncExternalPointer(pointer: { readonly x: number; readonly y: number } | null): void;
   handlePointerClick(clientX: number, clientY: number): CompanionActorSelection | null;
   handleContextMenu(clientX: number, clientY: number): string | null;
   pickActorAt(clientX: number, clientY: number): string | null;
@@ -947,6 +948,29 @@ export function createCompanion3dRuntime(
         ensureFrameScheduled();
       }
       setPassthrough(true);
+    },
+
+    syncExternalPointer(pointer) {
+      // 네이티브 누름·드래그 제스처가 진행 중이면 외부 커서 위치 갱신이 간섭하지 않는다.
+      if (disposed || activeGesture !== null) return;
+      if (!isEffectivelyVisible()) {
+        lastPointerPos = null;
+        setPassthrough(true);
+        return;
+      }
+      if (pointer === null) {
+        if (lastPointerPos === null && pointerPassthrough) return;
+        lastPointerPos = null;
+        if (simulation.setHoveredCommodore(null)) {
+          dirty = true;
+          ensureFrameScheduled();
+        }
+        setPassthrough(true);
+        return;
+      }
+      if (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) return;
+      lastPointerPos = { x: pointer.x, y: pointer.y };
+      updatePointerHitAt(pointer.x, pointer.y, true);
     },
 
     handlePointerClick(clientX, clientY) {

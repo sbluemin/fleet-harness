@@ -814,8 +814,10 @@ describe("desktop companion 3D actors", () => {
     expect(runtime.getPerfStats().draggingCommodoreId).toBe("cmd-drag");
     expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
 
-    // 드래그 중 mouseleave가 들어와도 통과가 true로 풀리지 않는다.
+    // 드래그 중 mouseleave나 외부 커서 동기화가 들어와도 통과가 true로 풀리지 않는다.
     runtime.handlePointerLeave();
+    runtime.syncExternalPointer(null);
+    runtime.syncExternalPointer({ x: 10, y: 10 });
     expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
     expect(passthroughLog.every((v) => v === false)).toBe(true);
 
@@ -841,6 +843,42 @@ describe("desktop companion 3D actors", () => {
     expect(afterAside.snappedEdge).not.toBeNull();
     expect(runtime.getPerfStats().rafActive).toBe(true);
     expect(runtime.getPerfStats().renderState).toBe("idle-animating");
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+
+    // 4. 외부 커서 동기화(macOS 비활성 오버레이): 빈 곳은 통과 유지, 몸통 위에서 통과 해제,
+    //    정지 커서에서 몽글이 벗어나거나 반대로 정지 커서 위로 몽글이 걸어와도 같은 hit 판정으로 전환된다.
+    runtime.syncExternalPointer({ x: 20, y: 20 });
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+    runtime.syncExternalPointer({ x: afterAside.hitX, y: afterAside.hitY });
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(false);
+    expect(runtime.getPerfStats().hoveredCommodoreId).toBe("cmd-drag");
+    // 정지 커서 상태에서 몽글이 비켜 이동하면 추가 커서 이벤트 없이도 통과가 복원된다.
+    expect(runtime.stepAsideActor("cmd-drag", afterAside.hitX, afterAside.hitY)).toBe(true);
+    advanceUntilRest(clock, runtime);
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+    // 걷기 시작 뒤 진행 방향 앞 빈 곳에 정지 커서를 두면 추가 커서 이벤트 없이도 몽글 도착 시 통과가 해제된다.
+    expect(runtime.startRoamNow()).toBe(true);
+    clock.flushRaf(16);
+    const stepA = runtime.getPerfStats().actors[0]!;
+    clock.flushRaf(80);
+    const stepB = runtime.getPerfStats().actors[0]!;
+    const moveLen = Math.hypot(stepB.hitX - stepA.hitX, stepB.hitY - stepA.hitY);
+    expect(moveLen).toBeGreaterThan(0);
+    const aheadDist = stepB.hitRadius + 14;
+    const aheadX = stepB.hitX + ((stepB.hitX - stepA.hitX) / moveLen) * aheadDist;
+    const aheadY = stepB.hitY + ((stepB.hitY - stepA.hitY) / moveLen) * aheadDist;
+    runtime.syncExternalPointer({ x: aheadX, y: aheadY });
+    expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
+    let hitWhileStationary = false;
+    for (let i = 0; i < 40; i += 1) {
+      clock.flushRaf(40);
+      if (!runtime.getPerfStats().pointerPassthrough) {
+        hitWhileStationary = true;
+        break;
+      }
+    }
+    expect(hitWhileStationary).toBe(true);
+    runtime.syncExternalPointer(null);
     expect(runtime.getPerfStats().pointerPassthrough).toBe(true);
 
     runtime.dispose();
