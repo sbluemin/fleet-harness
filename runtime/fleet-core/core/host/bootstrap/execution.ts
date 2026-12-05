@@ -9,6 +9,8 @@ import { registerExperimentRoutes } from "../../../features/execution/host/agent
 import { registerAgentRoutes } from "../../../features/execution/host/agent/routes.js";
 import { registerStandaloneCliRoutes } from "../../../features/execution/host/standalone-cli/routes.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../features/execution/host/agent/agent-cli-paths.js";
+import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { antigravityRuntimeHost, locateAgy, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
 import { createTerminalRuntime } from "../../../features/execution/host/terminal/index.js";
 import { registerTerminalSettingsRoutes } from "../../../features/settings/host/execution-settings-routes.js";
@@ -38,24 +40,21 @@ export async function startConsoleExecution(
     const resolution = resolveAgentCliBinary({ cliCommand: "claude", env: process.env, userPaths: (await agentCliPaths.read()).paths });
     return resolution.resolved && resolution.resolved.prefixArgs.length === 0 ? resolution.resolved.bin : undefined;
   };
-  /**
-   * 사령관 채팅의 CLI 문 — 세션을 여는 바로 그 실행 파일과 같은 자식 환경에서 `claude auth status --json`을 읽는다.
-   * 자격 증명은 읽기만 한다. 판정 자체를 읽지 못하면 `ready`다(근거 없이 보내기를 막지 않는다).
-   */
-  const readCliStatus = async (): Promise<{ readonly status: "missing" | "signedout" | "ready" }> => {
-    const executable = await resolveClaudeExecutable();
-    if (!executable) return { status: "missing" };
-    return { status: await probeClaudeAuth(executable) };
-  };
-  /**
-   * 지휘관(Objective) 채팅의 CLI 문 — 지휘관 채팅 자식처럼 상속된 공유 Claude 홈을 그대로 두고 읽기 전용으로 확인한다.
-   * Linux/WSL처럼 `.credentials.json`에 로그인을 두는 환경에서도 빈 임시 홈으로 오판하지 않고, macOS에서도 홈 경로를
-   * 명시로 세워 keychain 항목이 갈리는 일이 없다.
-   */
-  const readAgentCliStatus = async (): Promise<{ readonly status: "missing" | "signedout" | "ready" }> => {
-    const executable = await resolveClaudeExecutable();
-    if (!executable) return { status: "missing" };
-    return { status: await probeClaudeAuth(executable, { home: "shared" }) };
+  const agy = antigravityRuntimeHost(ctx);
+  const probes = new Map<"shared" | "isolated", Promise<CommodoreCliStatusView>>();
+  const readCliStatus = async (model: string, home: "isolated" | "shared" = "isolated"): Promise<CommodoreCliStatusView> => {
+    if (runtimeOfModel(model) === "antigravity") {
+      // agy에는 읽기 전용 인증 상태 명령이 없다. 설치 여부만 보고, 인증을 추측하거나 턴을 열지 않는다.
+      return { cli: "agy", status: locateAgy(agy) ? "ready" : "missing" };
+    }
+    // 여러 입력창이 함께 열려도 같은 홈의 Claude 인증 프로세스는 하나만 띄운다. 결과는 캐시하지 않는다.
+    const active = probes.get(home);
+    if (active) return active;
+    const probe = resolveClaudeExecutable().then(async (exe): Promise<CommodoreCliStatusView> => ({
+      status: exe ? await probeClaudeAuth(exe, { home }) : "missing",
+    })).finally(() => probes.delete(home));
+    probes.set(home, probe);
+    return probe;
   };
   const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startAiGateway({
     ...ctx,
@@ -109,7 +108,7 @@ export async function startConsoleExecution(
     ...(commodoreAutoMemoryEnabled ? { commodoreAutoMemoryEnabled } : {}),
     readAiGatewaySettings: aiGatewayStore.read,
     readProviderStatuses,
-    readCliStatus: readAgentCliStatus,
+    readCliStatus: (model) => readCliStatus(model, "shared"),
     // 지휘관 채팅은 사령관과 같은 별칭 고정을 쓴다.
     ...(models.pinClaudeVersion ? { pinClaudeVersion: models.pinClaudeVersion } : {}),
     aiGateway: {

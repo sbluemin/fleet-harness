@@ -1039,6 +1039,35 @@ describe("console static and terminal ticket boundary", () => {
     expect(serialized).not.toContain("providerTitle");
   });
 
+  it("opens Neon chat without a Claude CLI", async () => {
+    const neon = "antigravity--gemini-4-neon";
+    const fixture = await startFixture({ beforeCreateServer: ({ fleetDataDir }) => {
+      const cwd = fs.realpathSync.native(path.dirname(fleetDataDir));
+      const id = workspaceHash(cwd);
+      const at = "2026-01-01T00:00:00.000Z";
+      seedDurableObjectives(fleetDataDir, { id, path: cwd, realpath: cwd, label: "Gate", registeredAt: at, lastOpenedAt: at },
+        [neon, "sonnet"].map((model, i) => ({ id: `gate-${i}`, theaterId: id, cwd, title: model, session: { harness: "claude-code", model }, ts: { createdAt: 1, updatedAt: 1 } })));
+    } });
+    const origin = new URL(fixture.endpoint).origin;
+    const post = async (route: string, body: unknown) => {
+      const res = await fetch(`${origin}/api/v1/commodore/${route}`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    vi.stubEnv("CLAUDE_BIN", path.join(fixture.dir, "absent"));
+    vi.stubEnv("AGY_BIN", process.execPath);
+    try {
+      const { commodoreId } = await post("create", { alias: "Neon" }) as { commodoreId: string };
+      await post("coordinates", { commodoreId, model: neon, effort: "medium" });
+      expect(await post("cli-status", { commodoreId })).toMatchObject({ status: "ready" });
+      const commander = (id: string) => getJson(`${origin}/api/v1/agent/cli-status?objectiveId=${id}`);
+      expect(await commander("gate-0")).toMatchObject({ status: "ready", cli: "agy" });
+      expect(await commander("gate-1")).toMatchObject({ status: "missing" });
+      vi.stubEnv("AGY_BIN", path.join(fixture.dir, "absent"));
+      expect(await post("cli-status", { commodoreId })).toMatchObject({ status: "missing", cli: "agy" });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("applies only the Commodore opt-in to restored Commander launches and keeps members blocked", async () => {
     const requests: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySessionRequest[] = [];
     (globalThis as { __fleetAgentChatSdkFactory?: unknown }).__fleetAgentChatSdkFactory = async (options: import("@fleet-console/agent-runtime/claude").ClaudeGatewaySdkOptions) => {

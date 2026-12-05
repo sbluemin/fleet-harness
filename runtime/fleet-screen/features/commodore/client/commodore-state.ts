@@ -15,7 +15,7 @@ import { useModelRoster } from "../../ai-gateway/client/use-model-roster.js";
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreStateView } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
-import type { CommodoreCliStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
+import { chatCliGateStatus, type ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { post } from "./request.js";
 import { publishCommodoreLifecycle, wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { readCommodoreList, refreshCommodoreList, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
@@ -953,11 +953,11 @@ export function openCommodoreMobile(tab: CommodoreMobileTab, commodoreId: string
  * 사령관 채팅이 답할 수 있는가 — 호스트가 사령관 세션과 같은 리졸버·실행 환경으로 읽기 전용 판정한다.
  * 「다시 확인」은 이 경로를 다시 부른다. 판정을 읽지 못하면 보내기를 막지 않는다(`ready`).
  */
-export async function readCommodoreCliStatus(commodoreId: string): Promise<CommodoreCliStatus> {
+export async function readCommodoreCliStatus(commodoreId: string): Promise<ChatCliGateStatus> {
   const client = api();
   if (!client || !commodoreId) throw new Error("not_installed");
   const result = await post<{ readonly status?: unknown }>(client, "/commodore/cli-status", { commodoreId });
-  return result.status === "missing" || result.status === "signedout" ? result.status : "ready";
+  return chatCliGateStatus(result);
 }
 
 async function write(commodoreId: string, path: string, body: Record<string, unknown>): Promise<void> {

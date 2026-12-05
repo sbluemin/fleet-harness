@@ -1,3 +1,4 @@
+import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { useConversationDockHeight } from "../../../../workspace/client/conversation/conversation-dock-height.js";
 import { revealContextCard } from "../../../../workspace/client/conversation/context-rail/store.js";
 import * as React from "react";
@@ -214,10 +215,10 @@ export function AgentChatComposer({
   const activeServer = useOptionalActiveServerStore();
   const cliScopeKey = activeServer ? `${activeServer.id}:${context.objectiveId}` : context.objectiveId;
   const readCliStatus = React.useCallback(
-    () => fetchAgentCliStatus(undefined, activeServer ?? getActiveServer()),
-    [activeServer],
+    () => fetchAgentCliStatus(context.objectiveId, activeServer ?? getActiveServer()),
+    [activeServer, context.objectiveId],
   );
-  const cli = useCliStatusProbe(cliScopeKey, !disabled, cliFailure, readCliStatus);
+  const cli = useCliStatusProbe(`${cliScopeKey}:${readObjectiveLaunch(context.objectiveRecord).model ?? ""}`, !disabled, cliFailure, readCliStatus);
   const cliBlocked = !disabled && cliGateBlocks(cli.status);
   /* 채팅 폭 — 대화 컬럼과 입력창이 함께 따르는 하나의 값이고, 이 글리프가 그 유일한 문이다
      (설정에도 같은 값을 고르는 Select가 선다). 글리프가 현재 값을 그리고, 누르면 다음 단으로

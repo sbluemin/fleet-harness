@@ -480,7 +480,7 @@ function makeMutableFakeServer(
         }
         return new Response(JSON.stringify({ avatars }), { status: 200 });
       }
-      if (reqPath === "/api/v1/agent/cli-status") {
+      if (reqPath.startsWith("/api/v1/agent/cli-status?")) {
         return new Response(JSON.stringify({ status: "ready" }), { status: 200 });
       }
       if (reqPath === "/api/v1/agent/state") {
@@ -1309,7 +1309,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(countAvatarPuts(serverA.requests, alphaCreateSwitchStart)).toBe(1);
   });
 
-  it("switch freshness — execution:agent coalesces concurrent GET /api/v1/agent/cli-status across mobile pooled composers to one request per switch", async () => {
+  it("switch freshness — execution:agent checks each pooled composer against its own session on server switch", async () => {
     const BETA_OBJECTIVE_2_ID = "f2222222-2222-4222-8222-222222222222";
     const { serverA, serverB, bundle, shell } = await mountTwoServers(
       {
@@ -1347,13 +1347,13 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     const selectServer = (id: string) => {
       act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });
     };
-    const countCliStatus = (requests: ReadonlyArray<{ readonly method: string; readonly path: string }>, from: number) =>
-      requests.slice(from).filter((r) => r.method === "GET" && r.path === "/api/v1/agent/cli-status").length;
+    const cliTargets = (requests: ReadonlyArray<{ readonly method: string; readonly path: string }>, from: number) =>
+      requests.slice(from).filter((r) => r.method === "GET" && r.path.startsWith("/api/v1/agent/cli-status?")).map((r) => new URL(r.path, "http://localhost").searchParams.get("objectiveId"));
 
     // Hold GET /api/v1/agent/cli-status in flight while mobile ObjectiveBodyPool mounts 2 pooled composers on B
     const betaResolvers: Array<() => void> = [];
     serverB.state.interceptRequest = (reqPath) => {
-      if (reqPath !== "/api/v1/agent/cli-status") return null;
+      if (!reqPath.startsWith("/api/v1/agent/cli-status?")) return null;
       return new Promise<Response>((resolve) => {
         betaResolvers.push(() => resolve(new Response(JSON.stringify({ status: "ready" }), { status: 200 })));
       });
@@ -1365,12 +1365,12 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverB.state.interceptRequest = undefined;
     for (const release of betaResolvers.splice(0)) release();
     await flushUi(300);
-    expect(countCliStatus(serverB.requests, betaStart)).toBe(1);
+    expect(new Set(cliTargets(serverB.requests, betaStart))).toEqual(new Set([BETA_OBJECTIVE_ID, BETA_OBJECTIVE_2_ID]));
 
-    // Return switch B -> A with 2 pooled composers on A: also 1 request
+    // Return switch B -> A with 2 pooled composers on A: each session gets its own status
     const alphaResolvers: Array<() => void> = [];
     serverA.state.interceptRequest = (reqPath) => {
-      if (reqPath !== "/api/v1/agent/cli-status") return null;
+      if (!reqPath.startsWith("/api/v1/agent/cli-status?")) return null;
       return new Promise<Response>((resolve) => {
         alphaResolvers.push(() => resolve(new Response(JSON.stringify({ status: "ready" }), { status: 200 })));
       });
@@ -1382,12 +1382,12 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     serverA.state.interceptRequest = undefined;
     for (const release of alphaResolvers.splice(0)) release();
     await flushUi(300);
-    expect(countCliStatus(serverA.requests, alphaStart)).toBe(1);
+    expect(new Set(cliTargets(serverA.requests, alphaStart))).toEqual(new Set([ALPHA_OBJECTIVE_ID, ALPHA_OBJECTIVE_NEW_ID]));
 
     // After in-flight completes, explicit subsequent recheck still queries the server
     const recheckStart = serverA.requests.length;
-    expect(await fetchAgentCliStatus()).toBe("ready");
-    expect(countCliStatus(serverA.requests, recheckStart)).toBe(1);
+    expect(await fetchAgentCliStatus(ALPHA_OBJECTIVE_ID)).toBe("ready");
+    expect(cliTargets(serverA.requests, recheckStart)).toEqual([ALPHA_OBJECTIVE_ID]);
   });
 
   it("switch freshness — workspace:workbench loads Beta saved layout on first switch and refreshes mutated Alpha layout on return", async () => {
