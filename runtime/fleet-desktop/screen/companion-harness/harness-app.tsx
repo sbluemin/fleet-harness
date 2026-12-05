@@ -284,7 +284,6 @@ export function HarnessApp() {
         restMaxMs: HARNESS_LONG_DELAY_MS,
         random: seededRandom,
       },
-      lockWorkAreaToProps: true,
       onRuntimeReady(rt) {
         runtimeRef.current = rt;
       },

@@ -37,7 +37,6 @@ export interface CompanionOverlayStageProps {
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
-  readonly lockWorkAreaToProps?: boolean | undefined;
   readonly onSourceReady?: ((source: CompanionCommodoreSource | null) => void) | undefined;
   readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
@@ -54,7 +53,6 @@ export function CompanionOverlayStage({
   callbacks,
   initialRoamDelayMs,
   roamConfig,
-  lockWorkAreaToProps = false,
   onSourceReady,
   onRuntimeReady,
 }: CompanionOverlayStageProps) {
@@ -70,8 +68,6 @@ export function CompanionOverlayStage({
   onRuntimeReadyRef.current = onRuntimeReady;
   const workAreaRef = useRef<CompanionWorkArea>(workArea);
   workAreaRef.current = workArea;
-  const lockWorkAreaRef = useRef<boolean>(lockWorkAreaToProps);
-  lockWorkAreaRef.current = lockWorkAreaToProps;
 
   const initialPropsRef = useRef({
     homeConnectionId,
@@ -159,8 +155,8 @@ export function CompanionOverlayStage({
       const rect = canvas.getBoundingClientRect();
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
-      // 고정 작업 영역을 축소해서 표시해도 히트 테스트는 원래 DIP 좌표로 한다.
-      if (!lockWorkAreaRef.current || !rect.width || !rect.height) return [x, y];
+      // 줌 배율이나 축소 미리보기로 캔버스 CSS 크기가 달라도 히트·제스처·앵커는 항상 작업 영역 OS DIP 좌표로 통일한다.
+      if (!rect.width || !rect.height) return [x, y];
       return [x * workAreaRef.current.width / rect.width, y * workAreaRef.current.height / rect.height];
     };
 
@@ -207,25 +203,10 @@ export function CompanionOverlayStage({
       runtime.handleContextMenu(...localPoint(event));
     };
 
-    const onWindowResize = (): void => {
-      if (lockWorkAreaRef.current) return;
-      const width = Math.max(120, Math.round(window.innerWidth));
-      const height = Math.max(120, Math.round(window.innerHeight));
-      const dpr = window.devicePixelRatio || workAreaRef.current.scaleFactor || 1;
-      runtime.setWorkArea({
-        x: workAreaRef.current.x,
-        y: workAreaRef.current.y,
-        width,
-        height,
-        scaleFactor: dpr,
-      });
-    };
-
     window.addEventListener("pointermove", onWindowPointerMove, { passive: true });
     window.addEventListener("pointerup", onWindowPointerUp);
     window.addEventListener("pointercancel", onWindowPointerCancel);
     window.addEventListener("blur", onWindowBlur);
-    window.addEventListener("resize", onWindowResize);
     document.documentElement.addEventListener("mouseleave", onDocumentLeave);
     canvas.addEventListener("pointerdown", onCanvasPointerDown);
     canvas.addEventListener("contextmenu", onCanvasContextMenu);
@@ -235,7 +216,6 @@ export function CompanionOverlayStage({
       window.removeEventListener("pointerup", onWindowPointerUp);
       window.removeEventListener("pointercancel", onWindowPointerCancel);
       window.removeEventListener("blur", onWindowBlur);
-      window.removeEventListener("resize", onWindowResize);
       document.documentElement.removeEventListener("mouseleave", onDocumentLeave);
       canvas.removeEventListener("pointerdown", onCanvasPointerDown);
       canvas.removeEventListener("contextmenu", onCanvasContextMenu);
@@ -310,7 +290,6 @@ export interface CompanionOverlayMountOptions {
   readonly callbacks?: CompanionOverlayHostCallbacks | undefined;
   readonly initialRoamDelayMs?: number | undefined;
   readonly roamConfig?: CompanionRoamConfig | undefined;
-  readonly lockWorkAreaToProps?: boolean | undefined;
   readonly onRuntimeReady?: ((runtime: Companion3dRuntimeHandle | null) => void) | undefined;
 }
 
@@ -370,7 +349,6 @@ export function mountCompanionOverlay(
         callbacks={options.callbacks}
         initialRoamDelayMs={options.initialRoamDelayMs}
         roamConfig={options.roamConfig}
-        lockWorkAreaToProps={options.lockWorkAreaToProps}
         onSourceReady={handleSourceReady}
         onRuntimeReady={handleRuntimeReady}
       />,
