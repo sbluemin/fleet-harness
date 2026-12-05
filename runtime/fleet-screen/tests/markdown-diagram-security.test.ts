@@ -821,7 +821,9 @@ it("renders only the approved brief markdown subset and strips unsafe or disallo
     "",
     "- **굵게**와 `runtime/fleet-screen/foundation/markdown/core.ts` 경로",
     "- [문서](https://example.com/guide)와 https://example.com/bare",
-    "1. 첫 번째 순서 항목",
+    "",
+    "4. 네 번째 단계",
+    "5. 다섯 번째 단계",
     "",
     "> 인용 문구",
     "",
@@ -846,7 +848,8 @@ it("renders only the approved brief markdown subset and strips unsafe or disallo
   expect(container.querySelector("h2")?.textContent).toBe("요청 요약");
   expect(container.querySelector("ul li strong")?.textContent).toBe("굵게");
   expect(container.querySelector("ul li code")?.textContent).toBe("runtime/fleet-screen/foundation/markdown/core.ts");
-  expect(container.querySelector("ol li")?.textContent).toBe("첫 번째 순서 항목");
+  expect(container.querySelector("ol")?.start).toBe(4);
+  expect([...container.querySelectorAll("ol li")].map((li) => li.textContent)).toEqual(["네 번째 단계", "다섯 번째 단계"]);
   expect(container.querySelector("blockquote")?.textContent?.trim()).toBe("인용 문구");
 
   const links = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")];

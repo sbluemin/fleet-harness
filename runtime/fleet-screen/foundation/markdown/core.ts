@@ -135,9 +135,9 @@ const BRIEF_SANITIZE_CONFIG = {
     "code",
     "a",
   ],
-  ALLOWED_ATTR: ["href", "target", "rel"],
+  ALLOWED_ATTR: ["href", "target", "rel", "start"],
   ADD_ATTR: ["target", "rel"],
-  ADD_URI_SAFE_ATTR: ["target", "rel"],
+  ADD_URI_SAFE_ATTR: ["target", "rel", "start"],
   ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i,
 };
 // `src/x.ts:10:9`처럼 콜론 좌표가 붙은 파일 참조는 URL 스킴(`x.ts:`)처럼 보여 기본 허용식에서 지워진다.
