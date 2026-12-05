@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type MouseEvent as ReactMouseEvent } from "react";
 import { gestureFromEvent, type OpenLinkHandler } from "@fleet-console/link/core";
 
 import { linkParts } from "./http-links.js";
@@ -17,6 +17,13 @@ export function ObjectiveLinkOpenProvider({ value, children }: { readonly value:
 
 export function useObjectiveLinkOpen(): OpenLinkHandler | null {
   return useContext(ObjectiveLinkOpenContext);
+}
+
+/** BriefMarkdown의 앵커 클릭을 호스트 링크 열기 길로 잇는다. */
+export function useObjectiveBriefOpenLink(): ((href: string, event: ReactMouseEvent<HTMLElement>) => boolean | Promise<boolean> | void) | undefined {
+  const openLink = useObjectiveLinkOpen();
+  if (!openLink) return undefined;
+  return (href, event) => openLink(href, { gesture: gestureFromEvent(event) });
 }
 
 /**

@@ -9,6 +9,11 @@
       "import": "./core.ts",
       "default": "./core.ts"
     },
+    "./brief": {
+      "types": "./brief.tsx",
+      "import": "./brief.tsx",
+      "default": "./brief.tsx"
+    },
     "./diff": {
       "types": "./diff.ts",
       "import": "./diff.ts",

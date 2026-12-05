@@ -18,7 +18,9 @@ import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./obje
 import { CoordinationGraph, MissionNodeIcon, graphMissionStates, setGraphOrientation, useGraphOrientation, type MissionDetailActions, type MissionState } from "./graph.js";
 import { actorDid, criterionApproval } from "./actors.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
-import { LinkText } from "./link-text.js";
+import { BriefMarkdown } from "@fleet-console/markdown/brief";
+import "@fleet-console/markdown/styles.css";
+import { LinkText, useObjectiveBriefOpenLink } from "./link-text.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberLaunched, memberNotes, memberStatus, launchReason, useLaunchRows, type CommanderLaunchChoice, type MemberLaunchChoice } from "./launch-control.js";
 import { canOpenLedger, toggleLedger, useLedgerObjective, focusObjective, loadBoard, post, useObjectiveSummaries, objectivesApi, findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 import { goToObjective } from "./fresh-conversation.js";
@@ -674,6 +676,46 @@ function placeCaret(field: HTMLTextAreaElement, offset: number | null): void {
   field.setSelectionRange(at, at);
 }
 
+/** 렌더링된 브리프 DOM의 클릭 지점을 원문 텍스트의 문자 오프셋으로 옮긴다. 못 찾으면 null(끝에 둔다). */
+function readBriefCaretOffset(root: HTMLElement, raw: string, x: number, y: number): number | null {
+  const legacy = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+  const position = document.caretPositionFromPoint?.(x, y);
+  const hit = position ? null : legacy.caretRangeFromPoint?.(x, y);
+  const node = position?.offsetNode ?? hit?.startContainer ?? null;
+  const offset = position ? position.offset : hit?.startOffset;
+  if (!node || offset === undefined || !root.contains(node)) return null;
+  const host = node instanceof Element ? node : node.parentElement;
+  if (host?.closest("button")) return null;
+  if (node.nodeType !== Node.TEXT_NODE) return null;
+  const text = node.textContent ?? "";
+  if (!text.trim()) return null;
+
+  const range = document.createRange();
+  try {
+    range.setStart(root, 0);
+    range.setEnd(node, 0);
+  } catch {
+    return null;
+  }
+  const before = range.toString();
+  let occurrence = 0;
+  let searchFrom = 0;
+  while (true) {
+    const found = before.indexOf(text, searchFrom);
+    if (found === -1) break;
+    occurrence += 1;
+    searchFrom = found + text.length;
+  }
+  let rawPos = -1;
+  let rawFrom = 0;
+  for (let i = 0; i <= occurrence; i++) {
+    rawPos = raw.indexOf(text, rawFrom);
+    if (rawPos === -1) return null;
+    rawFrom = rawPos + text.length;
+  }
+  return rawPos + Math.min(offset, text.length);
+}
+
 /**
  * 임무·달성 기준·구성원 설명의 문구 — 한 줄 입력칸이 아니라 줄바꿈하는 글상자라 길어도 전문이 그 자리에서 보인다(제목·근거 줄과
  * 같은 문법). 편집은 그대로: Enter 는 확정이고(줄바꿈이 아니다) 떠나면 저장한다. Esc 는 되돌리고 칸만 떠난다(상세는 닫지 않는다).
@@ -945,6 +987,7 @@ const BRIEF_LINES = 3;
 // React가 defaultValue를 다시 쓰면 문서의 :has() 무효화가 맵 전체의 스타일을 다시 계산한다).
 /** 브리핑 — 후속으로 태어난 목표면 원본 한 줄(origin)이 머리 바로 아래, 브리핑의 일부로 선다. */
 function BriefSection({ objective, t, language, touchable, readOnly = false, call, origin }: { objective: Objective; t: T; language: DetailProps["language"]; touchable: boolean; readOnly?: boolean; call: DetailProps["call"]; origin: ReactNode }) {
+  const openBriefLink = useObjectiveBriefOpenLink();
   const [note, setNote] = useState(objective.note);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => { setNote(objective.note); }, [objective.note]);
@@ -985,18 +1028,13 @@ function BriefSection({ objective, t, language, touchable, readOnly = false, cal
   const fitRead = useCallback(() => {
     const element = readRef.current;
     if (!element) return;
-    const style = getComputedStyle(element);
-    const line = parseFloat(style.lineHeight) || 20;
-    const pad = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-    const clampAt = line * BRIEF_LINES + pad;
-    const clamped = !noteOpen;
-    element.style.maxHeight = "none";
-    element.style.overflow = "visible";
-    const full = element.scrollHeight;
-    element.style.maxHeight = clamped ? `${Math.ceil(Math.min(full, clampAt))}px` : "none";
-    element.style.overflow = clamped ? "hidden" : "visible";
-    setNoteOverflow(full > clampAt + 1);
-  }, [noteOpen]);
+    // Measure the actual three-line preview, including the spacing between Markdown blocks.
+    const alreadyClamped = element.classList.contains("is-clamped");
+    if (!alreadyClamped) element.classList.add("is-clamped");
+    const overflows = element.scrollHeight > element.clientHeight + 1;
+    if (!alreadyClamped) element.classList.remove("is-clamped");
+    setNoteOverflow(overflows);
+  }, []);
   useLayoutEffect(() => {
     if (briefEditing) {
       const field = noteRef.current;
@@ -1047,13 +1085,17 @@ function BriefSection({ objective, t, language, touchable, readOnly = false, cal
             onFocus={() => setNoteFocus(true)} onBlur={() => { setNoteFocus(false); setBriefEditing(false); }}
             onPaste={(event) => { const files = imageFiles(event.clipboardData.files); if (files.length) { event.preventDefault(); void attachments.upload(files); } }} />
         ) : note.trim() ? (
-          <div ref={readRef} className={`objectives-note is-read${noteClamped ? " is-clamped" : ""}`} onClick={(event) => {
-            if (!touchable) return;
-            const target = event.target;
-            if (target instanceof Element && target.closest("a")) return;
-            if (window.getSelection()?.toString()) return;
-            startBrief(readCaretOffset(event.currentTarget, event.clientX, event.clientY));
-          }}><LinkText text={note} /></div>
+          <BriefMarkdown
+            ref={readRef}
+            text={note}
+            className={`objectives-note is-read${noteClamped ? " is-clamped" : ""}`}
+            onOpenLink={openBriefLink}
+            onClick={(event) => {
+              if (!touchable) return;
+              if (window.getSelection()?.toString()) return;
+              startBrief(readBriefCaretOffset(event.currentTarget, note, event.clientX, event.clientY));
+            }}
+          />
         ) : readOnly ? null : touchable ? (
           <button type="button" className="objectives-note is-read is-placeholder" onFocus={() => startBrief()} onClick={() => startBrief()}>{t("objectives.objective.memoPlaceholder")}</button>
         ) : (

@@ -17,7 +17,9 @@ import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultWindow } from "./result-window.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
-import { LinkText } from "./link-text.js";
+import { BriefMarkdown } from "@fleet-console/markdown/brief";
+import "@fleet-console/markdown/styles.css";
+import { LinkText, useObjectiveBriefOpenLink } from "./link-text.js";
 import { NoteAttachments } from "./attachments.js";
 import { clearSelection, discardedFollowups, followupHoldRoute, isFollowupSelectable, newBatchId, openFollowups, pruneSelection, readBatches, readHistory, readSelectionRevs, steeredEdits, toggleFollowupSelection, useFollowupSelection } from "./followups.js";
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
@@ -979,9 +981,10 @@ function CrewSection({ objective, objectiveRecords, t, crew }: { readonly object
  * 지우기도 데스크톱과 같은 뜻이다(끝나지 않은 목표에서만). 폰에는 붙이는 입구를 두지 않는다.
  */
 function BriefCard({ objective, t, language, api, say }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void }) {
+  const openBriefLink = useObjectiveBriefOpenLink();
   const [open, setOpen] = useState(false);
   const [overflows, setOverflows] = useState(false);
-  const textRef = useRef<HTMLParagraphElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
   const brief = objective.note.trim();
   useLayoutEffect(() => {
     const element = textRef.current;
@@ -999,7 +1002,7 @@ function BriefCard({ objective, t, language, api, say }: { readonly objective: O
         onRemove={(attachment) => { void post(api, "/attachment/remove", { objectiveId: objective.id, attachmentId: attachment.id, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }} />
       {brief ? (
         <>
-          <p ref={textRef} className={`objectives-m-brief${open ? "" : " is-clamped"}`}><LinkText text={brief} /></p>
+          <BriefMarkdown ref={textRef} text={brief} className={`objectives-m-brief${open ? "" : " is-clamped"}`} onOpenLink={openBriefLink} />
           {overflows || open ? <button type="button" data-press="r1" className="objectives-m-more" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{t(open ? "objectives.mobile.brief.less" : "objectives.mobile.brief.more")}</button> : null}
         </>
       ) : null}

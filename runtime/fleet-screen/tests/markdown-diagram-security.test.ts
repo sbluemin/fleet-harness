@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { encodeMermaidSource, renderMarkdown } from "@fleet-console/markdown/core";
+import { encodeMermaidSource, renderBriefMarkdown, renderMarkdown } from "@fleet-console/markdown/core";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { bindMarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
 import { createChatFileLinkPorts } from "../features/execution/client/agent/chat-file-links.js";
@@ -813,4 +813,60 @@ describe("openui hydrator containment", () => {
     // 합이 0이거나 음수 세그먼트를 담은 Breakdown 은 거부되어 블록이 숨겨진다.
     expect(zeroBreakdown!.dataset.openuiState).toBe("hidden");
   });
+});
+
+it("renders only the approved brief markdown subset and strips unsafe or disallowed constructs", () => {
+  const sample = [
+    "## 요청 요약",
+    "",
+    "- **굵게**와 `runtime/fleet-screen/foundation/markdown/core.ts` 경로",
+    "- [문서](https://example.com/guide)와 https://example.com/bare",
+    "",
+    "4. 네 번째 단계",
+    "5. 다섯 번째 단계",
+    "",
+    "> 인용 문구",
+    "",
+    "| 열1 | 열2 |",
+    "| --- | --- |",
+    "| 값1 | 값2 |",
+    "",
+    "![그림](https://example.com/pic.png)",
+    "",
+    "```ts",
+    "const highlighted = 1;",
+    "```",
+    "",
+    "*기울임* ~~취소~~ [js](javascript:alert(1)) [relay](/s/home/api/v1/status) [ctrl](/_multi/diagnostics)",
+    "",
+    '<img src="https://example.com/raw.png" onerror="alert(1)"><script>alert(1)</script><table><tr><td>raw</td></tr></table>',
+  ].join("\n");
+
+  const container = document.createElement("div");
+  container.innerHTML = renderBriefMarkdown(sample);
+
+  expect(container.querySelector("h2")?.textContent).toBe("요청 요약");
+  expect(container.querySelector("ul li strong")?.textContent).toBe("굵게");
+  expect(container.querySelector("ul li code")?.textContent).toBe("runtime/fleet-screen/foundation/markdown/core.ts");
+  expect(container.querySelector("ol")?.start).toBe(4);
+  expect([...container.querySelectorAll("ol li")].map((li) => li.textContent)).toEqual(["네 번째 단계", "다섯 번째 단계"]);
+  expect(container.querySelector("blockquote")?.textContent?.trim()).toBe("인용 문구");
+
+  const links = [...container.querySelectorAll<HTMLAnchorElement>("a[href]")];
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([
+    "https://example.com/guide",
+    "https://example.com/bare",
+  ]);
+  for (const link of links) {
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  }
+
+  // 표·이미지·코드 블록 색칠·기울임·취소선·원시 HTML은 서식화하거나 주입하지 않는다.
+  expect(container.querySelector("table, thead, tbody, tr, th, td, img, pre, .hljs, .code-block, em, del, hr, script, style, input, button")).toBeNull();
+  expect(container.textContent).toContain("| 열1 | 열2 |");
+  expect(container.textContent).toContain("![그림](https://example.com/pic.png)");
+  expect(container.textContent).toContain("const highlighted = 1;");
+  expect(container.textContent).toContain("*기울임*");
+  expect(container.textContent).toContain("~~취소~~");
 });

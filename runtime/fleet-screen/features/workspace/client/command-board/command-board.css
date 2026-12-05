@@ -1445,7 +1445,6 @@
   font-size: var(--t-sm);
   color: var(--text-secondary);
   line-height: 1.5;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

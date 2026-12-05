@@ -1361,3 +1361,99 @@ code.hljs {
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body .openui table.openui-table,
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body .openui table.openui-table { border: 0; background: none; }
 .markdown-body .openui .openui-table :is(th, td), .markdown-body .openui .openui-table :is(th, td) + :is(th, td) { border-left: 0; border-bottom: 0; }
+
+/* 브리프 전용 마크다운 — 소제목·목록·인용·굵게·인라인 코드·링크만 차분하게 그린다.
+   표면의 글꼴·크기·줄간격·색을 이어받고, 소제목은 큰 제목 대신 살짝 굵은 작은 소제목으로 둔다. */
+.brief-markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.brief-markdown :where(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) {
+  margin: 0;
+}
+
+.brief-markdown > * + * {
+  margin-top: 0.45em;
+}
+
+.brief-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-family: inherit;
+  font-size: 1.04em;
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+  color: var(--text-primary);
+}
+
+.brief-markdown > :is(h1, h2, h3, h4, h5, h6):not(:first-child) {
+  margin-top: 0.85em;
+}
+
+.brief-markdown > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: 0.25em;
+}
+
+.brief-markdown ul,
+.brief-markdown ol {
+  padding-left: 1.35em;
+}
+
+.brief-markdown li + li,
+.brief-markdown li > :is(ul, ol) {
+  margin-top: 0.18em;
+}
+
+.brief-markdown ul li::marker {
+  color: var(--quiet-decor-ink);
+}
+
+.brief-markdown ol li::marker {
+  color: var(--text-tertiary);
+}
+
+.brief-markdown blockquote {
+  padding: 0.05em 0 0.05em 0.75em;
+  border: 0;
+  border-left: 2px solid var(--hairline-strong);
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
+.brief-markdown blockquote > * + * {
+  margin-top: 0.35em;
+}
+
+.brief-markdown strong {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.brief-markdown code {
+  font-family: var(--font-code);
+  font-size: 0.9em;
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.brief-markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--text-tertiary);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.brief-markdown a:hover,
+.brief-markdown a:focus-visible {
+  color: var(--text-primary);
+  text-decoration-color: currentColor;
+  outline: none;
+}
+
+.brief-markdown a:focus-visible {
+  color: var(--brass-ink);
+  text-decoration-color: var(--brass);
+}
