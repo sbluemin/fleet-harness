@@ -139,11 +139,11 @@ Before reproducing a user-reported defect, record the user's installed Fleet ver
 
 ### First-load commissioning state
 
-A fresh slot shows the commissioning card, followed automatically by the "Fleet at a glance" popup once the card is dismissed, and they can race the scenario's first input. (Feature tours and entry hints are removed.) Prepare that state **before the first navigation** instead of dismissing the layers mid-scenario. Once the lock exists, run [`scripts/seed-onboarding.mts`](../scripts/seed-onboarding.mts) with the Console package's `tsx`:
+A fresh slot shows the commissioning card, followed automatically by the "Fleet at a glance" popup once the card is dismissed, and they can race the scenario's first input. (Feature tours and entry hints are removed.) Prepare that state **before the first navigation** instead of dismissing the layers mid-scenario. Once the lock exists, run [`scripts/seed-onboarding.mts`](../scripts/seed-onboarding.mts) with the `fleet-core` workspace's `tsx`:
 
 ```bash
 node <worktree>/.claude/skills/console-e2e/scripts/isolated-env.mjs --run-dir "$E2E_DIR" --bin pnpm \
-  -- pnpm --dir <worktree>/runtime/fleet-screen exec tsx \
+  -- pnpm --dir <worktree>/runtime/fleet-core exec tsx \
   <worktree>/.claude/skills/console-e2e/scripts/seed-onboarding.mts \
   --console-dir "$E2E_DIR/console"
 ```
