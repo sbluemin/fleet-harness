@@ -444,7 +444,9 @@ describe("launch controller", () => {
                   const prefix = args[args.indexOf("--prefix") + 1]!;
                   const pkgDir = path.join(prefix, "node_modules", "@dotobokuri", "fleet-console");
                   await fs.promises.mkdir(path.join(pkgDir, "dist"), { recursive: true });
-                  await fs.promises.mkdir(path.join(prefix, "node_modules", "node-pty"), { recursive: true });
+                  const spawnHelperDir = path.join(prefix, "node_modules", "node-pty", "prebuilds", `darwin-${process.arch}`);
+                  await fs.promises.mkdir(spawnHelperDir, { recursive: true });
+                  await fs.promises.writeFile(path.join(spawnHelperDir, "spawn-helper"), "#!/bin/sh\n");
                   await fs.promises.mkdir(path.join(prefix, "node_modules", "ws"), { recursive: true });
                   await fs.promises.writeFile(
                     path.join(pkgDir, "package.json"),
