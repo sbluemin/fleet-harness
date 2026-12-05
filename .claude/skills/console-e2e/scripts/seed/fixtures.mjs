@@ -8,7 +8,7 @@ const objectives = {
 
 /** Sidebar section created by the `activity` profile. Local `commodore/sidebar` only — not a remote host. */
 export const ACTIVITY_SECTION = "Seed section";
-/** Commodore transcript line produced by the live fake-claude turn (`reply.md`), not a restored file. */
+/** Commodore transcript line produced by the live fake-claude turn (`reply-<sessionId>.md`), not a restored file. */
 export const ACTIVITY_REPLY = "Synthetic commodore reply (no provider).";
 
 /**

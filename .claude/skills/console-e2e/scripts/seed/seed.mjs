@@ -12,12 +12,13 @@
  * Prints one JSON object (the ids) on stdout and writes it to <dir>/seed-ids.json; progress goes to stderr.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { ADVANCED_STATES, ACTIVITY_REPLY, ACTIVITY_SECTION, PROFILES, TASKFORCE_NAME, TASKFORCE_TOPIC } from "./fixtures.mjs";
+import { addSeedObjectives, prepareSeedCommodore } from "./commodore.mjs";
 import { seedDetails } from "./details.mjs";
 import { seedInbox } from "./inbox.mjs";
 import { seedLedger } from "./ledger.mjs";
@@ -45,6 +46,8 @@ for (const key of ["commodores", "theaters", "objectives"]) if (!Number.isIntege
 const fakeDir = args.get("fake-claude-dir");
 if ((spec.objectives > 0 || spec.inbox || spec.taskforce || spec.ledger) && typeof fakeDir !== "string") fail("objectives, inbox, taskforce, and ledger need --fake-claude-dir (the owned fake agent)");
 if (spec.activity && spec.objectives < 1) fail("activity needs at least one objective (do not combine it with --objectives 0)");
+const needsBoard = spec.objectives > 0 || spec.inbox || spec.ledger;
+if (needsBoard && spec.theaters < 1) fail("objective seeds need at least one owned Theater per Commodore");
 if (spec.advanced && spec.commodores > ADVANCED_STATES.length) fail(`advanced defines ${ADVANCED_STATES.length} states; --commodores must be <= ${ADVANCED_STATES.length}`);
 if (spec.inbox && spec.objectives !== 0) fail("inbox does not take --objectives");
 if (spec.inbox && (spec.theaters < 1 || spec.commodores < 1)) fail("inbox needs a commodore and a theater");
@@ -89,27 +92,18 @@ try {
       mkdirSync(folder, { recursive: true });
       entry.theaters.push({ theaterId: await make.theater(commodoreId, folder), path: folder });
     }
-    if (spec.inbox) entry.inbox = await seedInbox({ api, make, commodoreId, theaterId: entry.theaters[0].theaterId, fakeDir });
-    if (spec.ledger) entry.objectives = await seedLedger({ api, make, commodoreId, theater: entry.theaters[0], fakeDir, configDir, consoleDir: dir });
+    const turn = needsBoard ? await prepareSeedCommodore({ api, consoleDir: dir, fakeDir, commodoreId }) : undefined;
+    if (spec.inbox) entry.inbox = await seedInbox({ api, make, commodoreId, theaterId: entry.theaters[0].theaterId, fakeDir, turn });
+    if (spec.ledger) entry.objectives = await seedLedger({ make, commodoreId, theater: entry.theaters[0], fakeDir, configDir, consoleDir: dir, turn });
     for (let o = 1; o <= spec.objectives; o += 1) {
       const title = `Seed objective ${c}.${o}`;
-      // Only the Commodore can create an objective, through `objective_run` (action `add`): queue one in-process call for the fake agent's next turn, then wake it.
-      mkdirSync(fakeDir, { recursive: true });
-      writeFileSync(path.join(fakeDir, "sdk-calls"), JSON.stringify({ calls: [{ server: "fleet-commodore", tool: "objective_run", args: { action: "add", title, theaterId: entry.theaters[0].theaterId } }] }));
-      await api("POST", "/api/v1/commodore/message", { commodoreId, text: `Create ${title}` });
-      const found = await until(async () => (await make.objectives(commodoreId)).find((item) => item.title === title), 60_000, `objective "${title}"`);
+      const [found] = await addSeedObjectives(turn, make, commodoreId, entry.theaters[0].theaterId, [title]);
       for (const member of spec.members ?? []) await make.member(found.id, member);
       for (const mission of spec.missions ?? []) await make.mission(found.id, mission);
       entry.objectives.push({ objectiveId: found.id, title });
     }
     if (spec.activity) {
-      // The create turns do not stream text. A one-shot reply.md is the fake agent's own control file; the next message streams it.
-      await until(async () => {
-        const row = await make.commodoreRow(commodoreId);
-        return row && row.run?.phase !== "turn" && row.run?.phase !== "retrying" ? row : null;
-      }, 60_000, "commodore idle before synthetic reply");
-      writeFileSync(path.join(fakeDir, "reply.md"), ACTIVITY_REPLY);
-      await api("POST", "/api/v1/commodore/message", { commodoreId, text: "Seed recent response" });
+      await turn.reply(ACTIVITY_REPLY, "Seed recent response");
       const reply = await until(async () => {
         const row = await make.commodoreRow(commodoreId);
         return row?.run?.phase !== "turn" && row?.lastResponse?.text === ACTIVITY_REPLY ? row.lastResponse : null;
