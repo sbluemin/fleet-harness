@@ -170,6 +170,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         syncSelectedCommodoreInConsole: bridge.syncSelectedCommodoreInConsole,
         useWorldCommandBoardCounts: bridge.useWorldCommandBoardCounts,
         openCommandBoardInConsole: bridge.openCommandBoardInConsole,
+        useWorldObjectiveSnapshots: bridge.useWorldObjectiveSnapshots,
         renderActorConversation: bridge.renderActorConversation,
         renderCommodorePanel: bridge.renderCommodorePanel,
         renderCommodoreAsks: bridge.renderCommodoreAsks,

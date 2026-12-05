@@ -1832,11 +1832,47 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         return bestYaw;
       };
 
+      // 우측 드로어 2샷 프레이밍 전용 시야 검증: 우측 오프셋(latShift) 적용 후의 실제 카메라 좌표에서
+      // 타깃 중심뿐만 아니라 좌측에 서는 대상 사령관(focusActorPos)까지의 직선 시선이 건물 지붕·수목에 가리지 않는지 측정한다.
+      const measureDrawerActorClearance = (
+        candYaw: number,
+        desiredD: number,
+        desiredP: number,
+        latShift: number,
+        midX: number,
+        midY: number,
+        midZ: number,
+        focusX: number,
+        focusY: number,
+        focusZ: number,
+      ): number => {
+        const shiftedTx = midX + Math.cos(candYaw) * latShift;
+        const shiftedTz = midZ - Math.sin(candYaw) * latShift;
+        const targetClear = measureYawClearance(candYaw, desiredP, shiftedTx, midY, shiftedTz, desiredD, undefined, true);
+        const cp = Math.cos(desiredP);
+        const camX = shiftedTx + Math.sin(candYaw) * cp * desiredD;
+        const camY = midY + Math.sin(desiredP) * desiredD;
+        const camZ = shiftedTz + Math.cos(candYaw) * cp * desiredD;
+        const adx = camX - focusX;
+        const ady = camY - focusY;
+        const adz = camZ - focusZ;
+        const aDist = Math.hypot(adx, ady, adz);
+        if (aDist <= 0.4) return targetClear;
+        const aYaw = Math.atan2(adx, adz);
+        const aPitch = Math.asin(Math.max(-0.98, Math.min(0.98, ady / aDist)));
+        const actorClear = measureYawClearance(aYaw, aPitch, focusX, focusY, focusZ, aDist, undefined, true);
+        const normalizedActorClear = (actorClear / aDist) * desiredD;
+        return Math.min(targetClear, normalizedActorClear);
+      };
+
       const resolveDrawerTwoShotView = (
         midX: number,
         midY: number,
         midZ: number,
         preferredYaw: number,
+        focusX: number,
+        focusY: number,
+        focusZ: number,
       ): { readonly yaw: number; readonly dist: number; readonly pitch: number } => {
         let bestYaw = preferredYaw;
         let bestDist = 7.4;
@@ -1849,9 +1885,18 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           for (let oi = 0; oi < FOCUS_YAW_OFFSETS_DIALOGUE.length; oi += 1) {
             const offset = FOCUS_YAW_OFFSETS_DIALOGUE[oi]!;
             const candYaw = normalizeAngle(preferredYaw + offset);
-            const tx = midX + Math.cos(candYaw) * latShift;
-            const tz = midZ - Math.sin(candYaw) * latShift;
-            const clear = measureYawClearance(candYaw, passPitch, tx, midY, tz, passDist);
+            const clear = measureDrawerActorClearance(
+              candYaw,
+              passDist,
+              passPitch,
+              latShift,
+              midX,
+              midY,
+              midZ,
+              focusX,
+              focusY,
+              focusZ,
+            );
             const behindActorPenalty = Math.abs(offset) > 1.9 ? 0.72 : 1.0;
             if (clear >= clearThreshold && behindActorPenalty === 1.0) {
               return { yaw: candYaw, dist: passDist, pitch: passPitch };
@@ -1957,10 +2002,24 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
           const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
           const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
-          const resolved = resolveDrawerTwoShotView(midX, midY, midZ, baseYaw);
-          autoDialogueYaw = resolved.yaw;
+          const focusGy = Math.max(-0.05, opts.getGroundHeight(opts.focusActorPos.x, opts.focusActorPos.z));
+          const resolved = resolveDrawerTwoShotView(
+            midX,
+            midY,
+            midZ,
+            baseYaw,
+            opts.focusActorPos.x,
+            focusGy + 1.15,
+            opts.focusActorPos.z,
+          );
           drawerResolvedDist = resolved.dist;
           drawerResolvedPitch = resolved.pitch;
+          if (snapSpringArmOnNextFrame || reduceMotion) {
+            camYaw = resolved.yaw;
+            autoDialogueYaw = null;
+          } else {
+            autoDialogueYaw = resolved.yaw;
+          }
           focusManualOrbitTimer = 0;
           autoWarpCam = null;
           autoLandingCamYaw = null;
@@ -2693,11 +2752,36 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
               true,
             ),
           ) < effDist * 0.88;
+        const drawerActorBlocked =
+          drawerFraming
+          && opts.focusActorPos !== null
+          && focusManualOrbitTimer <= 0
+          && autoDialogueYaw === null
+          && (() => {
+            const blendT = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0 ? 0.50 : 1.0;
+            const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
+            const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
+            const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
+            const focusGy = Math.max(-0.05, opts.getGroundHeight(opts.focusActorPos.x, opts.focusActorPos.z));
+            const drawerLatShift = Math.min(1.85, Math.max(0.95, effDist * 0.195));
+            return measureDrawerActorClearance(
+              effYaw,
+              effDist,
+              effPitch,
+              drawerLatShift,
+              midX,
+              midY,
+              midZ,
+              opts.focusActorPos.x,
+              focusGy + 1.15,
+              opts.focusActorPos.z,
+            ) < effDist * 0.85;
+          })();
         if (
           (drawerFraming || customizerFraming)
           && focusManualOrbitTimer <= 0
           && autoDialogueYaw === null
-          && (minAllowedDist < effDist * 0.78 || customizerFoliageBlocked)
+          && (minAllowedDist < effDist * 0.78 || customizerFoliageBlocked || drawerActorBlocked)
         ) {
           if (drawerFraming && opts.focusActorPos) {
             const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
@@ -2708,7 +2792,16 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
             const midZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
             const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
-            const resolved = resolveDrawerTwoShotView(midX, midY, midZ, baseYaw);
+            const focusGy = Math.max(-0.05, opts.getGroundHeight(opts.focusActorPos.x, opts.focusActorPos.z));
+            const resolved = resolveDrawerTwoShotView(
+              midX,
+              midY,
+              midZ,
+              baseYaw,
+              opts.focusActorPos.x,
+              focusGy + 1.15,
+              opts.focusActorPos.z,
+            );
             if (Math.abs(normalizeAngle(resolved.yaw - effYaw)) > 0.12 || Math.abs(resolved.dist - drawerResolvedDist) > 0.4) {
               autoDialogueYaw = resolved.yaw;
               drawerResolvedDist = resolved.dist;

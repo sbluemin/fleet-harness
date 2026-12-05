@@ -98,9 +98,13 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const t = getWorldT(deps.commodore.language());
   const store = useWorldStore();
   const isCompanion = store.companionActorIds.includes(actor.id);
-  const [subObjectiveTab, setSubObjectiveTab] = useState<"goal" | "crew">("goal");
+  const [subObjectiveTab, setSubObjectiveTab] = useState<"live" | "goal" | "crew">("live");
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
+
+  useEffect(() => {
+    setSubObjectiveTab("live");
+  }, [inspectedObjectiveId]);
 
   const handleCloseDrawer = () => {
     const worldRoot = drawerRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
@@ -191,10 +195,10 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     : t(STATE_LABEL_KEY[actor.state]);
 
   const tabs = isCommodore ? COMMODORE_TABS : OBJECTIVE_ACTOR_TABS;
-  const effectiveObjectiveTab: "goal" | "crew" = mode === "info" ? "crew" : "goal";
+  const effectiveObjectiveTab: "live" | "goal" | "crew" = mode === "info" ? "crew" : subObjectiveTab;
 
   const handleOpenObjectiveFromChat = (objectiveId: string) => {
-    setSubObjectiveTab("goal");
+    setSubObjectiveTab("live");
     openActorPanel(actor.id, "goals", objectiveId);
   };
 
@@ -429,7 +433,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               commodoreId: actor.commodoreId,
               tab: mode,
               onOpenObjective: (objectiveId) => {
-                setSubObjectiveTab("goal");
+                setSubObjectiveTab("live");
                 setInspectedObjectiveId(objectiveId);
               },
               onRequestRoutine: () => openActorPanel(actor.id, "chat", null),
@@ -442,11 +446,14 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             commodoreId: actor.commodoreId,
             objectiveId: activeObjectiveId,
             tab: effectiveObjectiveTab,
-            onSwitchTab: (nextTab) => openActorPanel(
-              actor.id,
-              nextTab === "crew" ? "info" : "goals",
-              activeObjectiveId,
-            ),
+            onSwitchTab: (nextTab) => {
+              setSubObjectiveTab(nextTab);
+              openActorPanel(
+                actor.id,
+                nextTab === "crew" ? "info" : "goals",
+                activeObjectiveId,
+              );
+            },
             onOpenObjective: (nextId) => setInspectedObjectiveId(nextId),
           })
         ) : (

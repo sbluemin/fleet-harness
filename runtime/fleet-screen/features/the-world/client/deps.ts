@@ -61,6 +61,13 @@ export interface TheWorldCoreDeps {
   } | null | undefined;
 }
 
+export interface WorldObjectiveLiveSummary {
+  readonly status: "criteria" | "review" | "active" | "fresh" | "done";
+  readonly doneMissions: number;
+  readonly totalMissions: number;
+  readonly pendingCriteria: number;
+}
+
 export interface TheWorldBridgeDeps {
   readonly ensureCommodoreTranscript: (commodoreId: string) => void;
   readonly ensureObjectiveTimeline: (rootObjectiveId: string) => void;
@@ -124,6 +131,7 @@ export interface TheWorldBridgeDeps {
   readonly syncSelectedCommodoreInConsole?: ((commodoreId: string) => void) | undefined;
   readonly useWorldCommandBoardCounts?: (() => WorldCommandBoardSummary) | undefined;
   readonly openCommandBoardInConsole?: ((commodoreId?: string) => void) | undefined;
+  readonly useWorldObjectiveSnapshots?: (() => Readonly<Record<string, WorldObjectiveLiveSummary>>) | undefined;
   readonly renderActorConversation: (props: {
     readonly actor: WorldActorSpec;
     readonly onOpenObjective: (objectiveId: string) => void;
@@ -141,8 +149,8 @@ export interface TheWorldBridgeDeps {
   readonly renderObjectivePanel: (props: {
     readonly commodoreId: string;
     readonly objectiveId: string;
-    readonly tab: "goal" | "crew";
-    readonly onSwitchTab: (tab: "goal" | "crew") => void;
+    readonly tab: "live" | "goal" | "crew";
+    readonly onSwitchTab: (tab: "live" | "goal" | "crew") => void;
     readonly onOpenObjective: (objectiveId: string) => void;
   }) => ReactNode;
 }

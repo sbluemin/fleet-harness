@@ -55,11 +55,27 @@ import { answerApproval, approvalItems, approvalTick, openApprovalList, subscrib
 import { getState as getConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
 import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
+import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { bandReason, objectiveBoardActions } from "../../../../features/objectives/client/board-actions.js";
-import { HandedInboxDetail } from "../../../../features/objectives/client/handed-inbox.js";
+import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "../../../../features/objectives/client/followups.js";
+import { FollowupCandidateList, FollowupDiscardedTrace } from "../../../../features/objectives/client/followups-view.js";
 import { getT as getObjectivesT } from "../../../../features/objectives/client/i18n/index.js";
+import { LinkText } from "../../../../features/objectives/client/link-text.js";
 import { CommanderRowPanel } from "../../../../features/objectives/client/objectives-panel.js";
-import { findAnyObjective, loadObjective, subscribeObjectiveOrFinished } from "../../../../features/objectives/client/objectives-state.js";
+import {
+  applyObjectiveResponse,
+  extendObjective,
+  findAnyObjective,
+  listedObjectiveSummaries,
+  loadObjective,
+  objectivesApi,
+  post,
+  readAllObjectives,
+  returnPersonHold,
+  subscribeObjective,
+  subscribeObjectiveOrFinished,
+} from "../../../../features/objectives/client/objectives-state.js";
+import type { WorldObjectiveLiveSummary } from "../../../../features/the-world/client/deps.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import {
@@ -1457,151 +1473,580 @@ export function renderCommodoreAsks(commodoreId: string): ReactNode {
   return <WorldCommodoreAsksView commodoreId={commodoreId} />;
 }
 
-function WorldObjectiveReviewBar({
-  objectiveId,
-  language,
-}: {
-  readonly objectiveId: string;
-  readonly language: ConsoleLocale;
-}) {
-  const objective = useSyncExternalStore(
-    subscribeObjectiveOrFinished,
-    () => findAnyObjective(objectiveId),
-    () => null,
+type LiveObjectiveStatusTone = "done" | "review" | "criteria" | "attention" | "running" | "fresh";
+
+function normalizeActivity(activity: string | undefined): string {
+  if (!activity) return "closed";
+  return activity === "background" ? "running" : activity;
+}
+
+function resolveObjectiveLiveStatus(
+  objective: Objective,
+  summaryById: ReadonlyMap<string, { readonly activity?: string; readonly ownActivity?: string }>,
+  wt: ReturnType<typeof getWorldT>,
+): {
+  readonly tone: LiveObjectiveStatusTone;
+  readonly label: string;
+  readonly working: boolean;
+} {
+  const commanderSummary = summaryById.get(objective.id);
+  const commanderAct = normalizeActivity(commanderSummary ? (commanderSummary.ownActivity ?? commanderSummary.activity) : undefined);
+  const commanderStep = getSessionWorkStep(objective.id);
+  const memberActs = objective.members.map((member) => {
+    const act = member.sessionName !== null ? normalizeActivity(summaryById.get(member.id)?.activity) : "closed";
+    const step = member.sessionName !== null ? getSessionWorkStep(member.id) : { working: false, step: null, detail: null };
+    return { act, working: act === "running" || step.working };
+  });
+  const working = !objective.done && (
+    commanderAct === "running"
+    || commanderStep.working
+    || memberActs.some((entry) => entry.working)
   );
+  const awaiting = !objective.done && (
+    commanderAct === "awaiting"
+    || memberActs.some((entry) => entry.act === "awaiting")
+  );
+  if (objective.done) {
+    return { tone: "done", label: wt("theWorld.ops.statusDone"), working: false };
+  }
+  if (objective.awaitingReview || livePersonHold(objective, "review")) {
+    return { tone: "review", label: wt("theWorld.ops.statusReview"), working };
+  }
+  if (objective.criteriaProposals.length > 0 || livePersonHold(objective, "criteria")) {
+    return { tone: "criteria", label: wt("theWorld.ops.statusCriteria"), working };
+  }
+  if (objective.awaitingHandoff) {
+    return { tone: "review", label: wt("theWorld.ops.statusHandoff"), working };
+  }
+  if (awaiting) {
+    return { tone: "attention", label: wt("theWorld.ops.statusAttention"), working };
+  }
+  const hasLiveSession = Boolean(commanderSummary) || objective.commander.started || objective.hasSession === true || working;
+  if (hasLiveSession) {
+    return { tone: "running", label: wt("theWorld.ops.statusRunning"), working };
+  }
+  return { tone: "fresh", label: wt("theWorld.ops.statusFresh"), working: false };
+}
+
+export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjectiveLiveSummary>> {
+  const objectives = useSyncExternalStore(
+    subscribeObjectiveOrFinished,
+    () => readAllObjectives(),
+    () => readAllObjectives(),
+  );
+  const summaries = useSyncExternalStore(
+    subscribeObjective,
+    listedObjectiveSummaries,
+    listedObjectiveSummaries,
+  );
+  return useMemo(() => {
+    const byId = new Map(summaries.map((item) => [item.id, item]));
+    const out: Record<string, WorldObjectiveLiveSummary> = {};
+    for (const objective of objectives) {
+      if (objective.removed) continue;
+      const doneMissions = objective.missions.filter((m) => m.done).length;
+      const totalMissions = objective.missions.length;
+      const pendingCriteria = objective.criteriaProposals.length;
+      const hasSession = objective.commander.started || objective.hasSession === true || byId.has(objective.id);
+      const status: WorldObjectiveLiveSummary["status"] = objective.done
+        ? "done"
+        : objective.awaitingReview || livePersonHold(objective, "review")
+          ? "review"
+          : pendingCriteria > 0 || livePersonHold(objective, "criteria")
+            ? "criteria"
+            : hasSession
+              ? "active"
+              : "fresh";
+      out[objective.id] = { status, doneMissions, totalMissions, pendingCriteria };
+    }
+    return out;
+  }, [objectives, summaries]);
+}
+
+async function postObjectiveAction(
+  objectiveId: string,
+  language: ConsoleLocale,
+  path: string,
+  body: Record<string, unknown> = {},
+): Promise<void> {
+  const api = objectivesApi();
+  if (!api) throw new Error("objectives_unavailable");
+  const result = await post<{ objective?: Objective }>(api, path, { objectiveId, language, ...body });
+  if (result?.objective) applyObjectiveResponse(result.objective);
+  else void loadObjective(objectiveId).catch(() => undefined);
+}
+
+function WorldObjectiveActionBar({
+  objective,
+  language,
+  working,
+}: {
+  readonly objective: Objective;
+  readonly language: ConsoleLocale;
+  readonly working: boolean;
+}) {
   const t = getObjectivesT(language);
+  const wt = getWorldT(language);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedActionId, setExpandedActionId] = useState<string | null>(null);
   const [contextText, setContextText] = useState("");
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectText, setRejectText] = useState("");
+  const [noteProposalId, setNoteProposalId] = useState<string | null>(null);
+  const [followupPicks, setFollowupPicks] = useState<ReadonlyMap<string, number>>(new Map());
+  const [followupOpenId, setFollowupOpenId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setBusyId(null);
     setExpandedActionId(null);
     setContextText("");
+    setRejectOpen(false);
+    setRejectText("");
+    setNoteProposalId(null);
+    setFollowupPicks(new Map());
+    setFollowupOpenId(null);
     setNotice(null);
-  }, [objectiveId]);
+  }, [objective.id]);
 
-  if (!objective || objective.removed || objective.done) return null;
+  if (objective.removed) return null;
 
-  const hasReviewHold = livePersonHold(objective, "review");
-  const hasCriteriaHold = livePersonHold(objective, "criteria");
+  const reviewHold = livePersonHold(objective, "review");
+  const criteriaHold = livePersonHold(objective, "criteria");
+  const proposals = objective.criteriaProposals;
+  const showCriteriaCard = !objective.done && (proposals.length > 0 || Boolean(criteriaHold));
+  const showReviewCard = !objective.done && (objective.awaitingReview || Boolean(reviewHold));
 
-  if (hasReviewHold || hasCriteriaHold) {
-    return (
-      <div className="the-world-objective-review-slot">
-        {hasReviewHold ? (
-          <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} phone={false} />
-        ) : null}
-        {hasCriteriaHold ? (
-          <HandedInboxDetail objectiveId={objective.id} kind="criteria" language={language} phone={false} />
-        ) : null}
-      </div>
-    );
-  }
-
-  if (!objective.awaitingReview) return null;
-
-  const board = objectiveBoardActions(objective);
-  const actions = [...board.suggestions, ...(board.more ?? [])];
-  if (actions.length === 0) return null;
-
-  const expandedAction = expandedActionId
-    ? actions.find((item) => item.id === expandedActionId) ?? null
-    : null;
-
-  const runBoardAction = async (actionId: string, context = "") => {
+  const runGuarded = async (actionKey: string, task: () => Promise<void>) => {
     if (busyId) return;
-    setBusyId(actionId);
+    setBusyId(actionKey);
     setNotice(null);
     try {
-      const result = await board.run(actionId, context);
-      if (result.outcome === "failed") {
-        setNotice(result.notice ? readLocalized(result.notice.text, language) : t("objectives.band.failedAction", { reason: "unknown" }));
-      } else {
-        setExpandedActionId(null);
-        setContextText("");
-      }
+      await task();
     } catch (error) {
-      setNotice(t("objectives.band.failedAction", { reason: bandReason(t, error) }));
+      setNotice(wt("theWorld.ops.actionError", { reason: bandReason(t, error) }));
     } finally {
       setBusyId(null);
     }
   };
 
+  const board = objectiveBoardActions(objective);
+  const boardActions = [...board.suggestions, ...(board.more ?? [])];
+  const expandedAction = expandedActionId
+    ? boardActions.find((item) => item.id === expandedActionId) ?? null
+    : null;
+
+  const runBoardAction = async (actionId: string, context = "") => {
+    await runGuarded(`board:${actionId}`, async () => {
+      const result = await board.run(actionId, context);
+      if (result.outcome === "failed") {
+        setNotice(result.notice ? readLocalized(result.notice.text, language) : wt("theWorld.ops.actionError", { reason: "unknown" }));
+      } else {
+        setExpandedActionId(null);
+        setContextText("");
+        void loadObjective(objective.id).catch(() => undefined);
+      }
+    });
+  };
+
+  const candidates = openFollowups(objective);
+  const followupSelectable = isFollowupSelectable(objective);
+  const chosenFollowups = candidates.filter((candidate) => followupPicks.get(candidate.id) === candidate.rev);
+  const reviewBlocked = proposals.length > 0 || steeredEdits(objective);
+
+  const showBoardBar = !showReviewCard && (boardActions.length > 0 || working || Boolean(board.note));
+  if (!showCriteriaCard && !showReviewCard && !showBoardBar && !notice) return null;
+
   return (
-    <div className="the-world-objective-review-slot">
-      <div className="the-world-objective-review-bar">
-        <span className="the-world-objective-review-sub">
-          {objective.criteria.length > 0 ? t("objectives.review.subCriteria") : t("objectives.review.sub")}
-        </span>
-        <div className="the-world-objective-review-actions">
-          {actions.map((action) => {
-            const label = readLocalized(action.label, language);
-            const isPrimary = action.emphasis === "review" || action.emphasis === "primary";
-            const needsInput = Boolean(action.context?.required);
-            return (
+    <div className="the-world-objective-review-slot" data-testid="world-ops-action-bar">
+      {showCriteriaCard ? (
+        <section className="the-world-ops-action-card is-criteria" data-testid="world-ops-criteria-card">
+          <div className="the-world-ops-action-card-head">
+            <span className="the-world-ops-action-card-title">
+              <WorldIcon name="inspect" size={13} tone="amber" />
+              <span>{wt("theWorld.ops.criteriaPendingHeading", { count: proposals.length })}</span>
+            </span>
+            {proposals.length > 1 ? (
               <button
-                key={action.id}
                 type="button"
-                className={`the-world-objective-review-btn${isPrimary ? " is-primary" : ""}`}
-                disabled={busyId !== null || Boolean(action.unavailable)}
-                aria-busy={busyId === action.id || undefined}
-                title={action.unavailable ? readLocalized(action.unavailable, language) : undefined}
+                className="the-world-objective-review-btn is-primary"
+                data-world-ops-action="criteria-approve-all"
+                disabled={busyId !== null}
+                aria-busy={busyId === "criteria:approve-all" || undefined}
                 onClick={() => {
-                  if (needsInput) {
-                    setExpandedActionId((cur) => (cur === action.id ? null : action.id));
-                    return;
-                  }
-                  void runBoardAction(action.id);
+                  void runGuarded("criteria:approve-all", () =>
+                    postObjectiveAction(objective.id, language, "/criterion/approve-all"),
+                  );
                 }}
               >
-                {label}
+                {t("objectives.criteria.approveAll")}
               </button>
-            );
-          })}
-        </div>
-      </div>
-      {expandedAction?.context ? (
-        <form
-          className="the-world-objective-review-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const trimmed = contextText.trim();
-            if (expandedAction.context?.required && !trimmed) return;
-            void runBoardAction(expandedAction.id, trimmed);
-          }}
-        >
-          <textarea
-            className="the-world-objective-review-input"
-            rows={2}
-            maxLength={expandedAction.context.maxLength}
-            value={contextText}
-            placeholder={readLocalized(expandedAction.context.placeholder, language)}
-            onChange={(event) => setContextText(event.target.value)}
-          />
-          <div className="the-world-objective-review-form-foot">
+            ) : null}
+          </div>
+          {criteriaHold?.reason ? (
+            <p className="the-world-ops-action-card-sub">{criteriaHold.reason}</p>
+          ) : null}
+          <div className="the-world-ops-proposal-list">
+            {proposals.map((proposal) => {
+              const targetIdx = proposal.target
+                ? objective.criteria.findIndex((criterion) => criterion.id === proposal.target)
+                : -1;
+              const target = targetIdx >= 0 ? objective.criteria[targetIdx]! : null;
+              const n = targetIdx + 1;
+              const kindLabel = proposal.kind === "add"
+                ? t("objectives.proposal.add")
+                : t(
+                  proposal.kind === "revise"
+                    ? "objectives.proposal.revise"
+                    : proposal.kind === "recheck"
+                      ? "objectives.proposal.recheck"
+                      : "objectives.proposal.retire",
+                  { n },
+                );
+              return (
+                <div
+                  key={proposal.id}
+                  className="the-world-ops-proposal-row"
+                  data-proposal-id={proposal.id}
+                  role="group"
+                  aria-label={kindLabel}
+                >
+                  <div className="the-world-ops-proposal-body">
+                    <span className="the-world-ops-proposal-kind">{kindLabel}</span>
+                    {proposal.kind === "revise" && target ? (
+                      <del className="the-world-ops-proposal-del"><LinkText text={target.text} /></del>
+                    ) : null}
+                    <p className="the-world-ops-proposal-text">
+                      {proposal.kind === "retire" ? (
+                        <del><LinkText text={target?.text ?? ""} /></del>
+                      ) : proposal.kind === "recheck" ? (
+                        <LinkText text={target?.text ?? ""} />
+                      ) : (
+                        <LinkText text={proposal.text ?? ""} />
+                      )}
+                    </p>
+                    {proposal.reason && (proposal.kind === "retire" || proposal.kind === "recheck") ? (
+                      <p className="the-world-ops-proposal-reason">
+                        <LinkText text={t("objectives.proposal.reason", { reason: proposal.reason })} />
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="the-world-ops-proposal-acts">
+                    <button
+                      type="button"
+                      className="the-world-objective-review-btn is-primary"
+                      data-world-ops-action="criteria-approve"
+                      disabled={busyId !== null}
+                      aria-busy={busyId === `criteria:approve:${proposal.id}` || undefined}
+                      onClick={() => {
+                        void runGuarded(`criteria:approve:${proposal.id}`, () =>
+                          postObjectiveAction(objective.id, language, "/criterion/approve", { proposalId: proposal.id }),
+                        );
+                      }}
+                    >
+                      {t("objectives.proposal.approve")}
+                    </button>
+                    <button
+                      type="button"
+                      className="the-world-objective-review-btn"
+                      data-world-ops-action="criteria-reject"
+                      disabled={busyId !== null}
+                      aria-busy={busyId === `criteria:reject:${proposal.id}` || undefined}
+                      onClick={() => {
+                        void runGuarded(`criteria:reject:${proposal.id}`, () =>
+                          postObjectiveAction(objective.id, language, "/criterion/reject", { proposalId: proposal.id }),
+                        );
+                      }}
+                    >
+                      {t("objectives.proposal.reject")}
+                    </button>
+                    <button
+                      type="button"
+                      className="the-world-objective-review-btn"
+                      disabled={busyId !== null}
+                      aria-expanded={noteProposalId === proposal.id}
+                      onClick={() => setNoteProposalId((cur) => (cur === proposal.id ? null : proposal.id))}
+                    >
+                      {t(proposal.annotation ? "objectives.proposal.annotateEdit" : "objectives.proposal.annotate")}
+                    </button>
+                  </div>
+                  {noteProposalId === proposal.id ? (
+                    <textarea
+                      className="the-world-objective-review-input"
+                      rows={2}
+                      maxLength={300}
+                      defaultValue={proposal.annotation ?? ""}
+                      aria-label={t("objectives.proposal.annotationAria")}
+                      onKeyDown={(event) => event.stopPropagation()}
+                      onBlur={(event) => {
+                        const value = event.target.value.trim();
+                        if (value !== (proposal.annotation ?? "")) {
+                          void runGuarded(`criteria:annotate:${proposal.id}`, () =>
+                            postObjectiveAction(objective.id, language, "/criterion/annotate", {
+                              proposalId: proposal.id,
+                              annotation: value,
+                            }),
+                          );
+                        }
+                      }}
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          {criteriaHold ? (
+            <div className="the-world-ops-action-card-foot">
+              <button
+                type="button"
+                className="the-world-objective-review-btn"
+                data-world-ops-action="criteria-return"
+                disabled={busyId !== null}
+                onClick={() => {
+                  void runGuarded("criteria:return", () => returnPersonHold(objective.id, "criteria"));
+                }}
+              >
+                {t("objectives.decision.giveBack")}
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {showReviewCard ? (
+        <section className="the-world-ops-action-card is-review" data-testid="world-ops-review-card">
+          <div className="the-world-ops-action-card-head">
+            <span className="the-world-ops-action-card-title">
+              <WorldIcon name="trophy" size={13} tone="moss" />
+              <span>{wt("theWorld.ops.reviewHeading")}</span>
+            </span>
+          </div>
+          <p className="the-world-ops-action-card-sub">
+            {reviewBlocked
+              ? t(proposals.length > 0 ? "objectives.followup.bodyGated" : "objectives.followup.bodyEdited")
+              : reviewHold?.reason
+                ? reviewHold.reason
+                : objective.criteria.length > 0
+                  ? t("objectives.review.subCriteria")
+                  : t("objectives.review.sub")}
+          </p>
+          {followupSelectable && candidates.length > 0 ? (
+            <div className="the-world-ops-followups">
+              <FollowupCandidateList
+                candidates={candidates}
+                selectable
+                rowDiscard={false}
+                selection={new Set(chosenFollowups.map((candidate) => candidate.id))}
+                t={t}
+                idPrefix={`world-ops-review-${objective.id}`}
+                openId={followupOpenId}
+                onOpenChange={setFollowupOpenId}
+                onToggleCheck={(candidateId, checked) => {
+                  const rev = candidates.find((candidate) => candidate.id === candidateId)?.rev ?? 1;
+                  setFollowupPicks((current) => {
+                    const next = new Map(current);
+                    if (checked) next.set(candidateId, rev);
+                    else next.delete(candidateId);
+                    return next;
+                  });
+                }}
+              />
+              <FollowupDiscardedTrace discarded={discardedFollowups(objective)} t={t} />
+            </div>
+          ) : null}
+          <div className="the-world-objective-review-actions">
             <button
               type="button"
-              className="the-world-objective-review-btn"
-              disabled={busyId !== null}
+              className="the-world-objective-review-btn is-primary"
+              data-world-ops-action="review-accept"
+              disabled={busyId !== null || reviewBlocked}
+              aria-busy={busyId === "review:accept" || undefined}
               onClick={() => {
-                setExpandedActionId(null);
-                setContextText("");
+                if (reviewBlocked) return;
+                void runGuarded("review:accept", async () => {
+                  if (!followupSelectable || chosenFollowups.length === 0) {
+                    await postObjectiveAction(objective.id, language, "/objective/complete");
+                  } else {
+                    await postObjectiveAction(objective.id, language, "/objective/complete", {
+                      batchId: newBatchId(),
+                      followups: chosenFollowups.map(({ id, rev }) => ({ id, rev })),
+                    });
+                  }
+                  setFollowupPicks(new Map());
+                });
               }}
             >
-              {t("objectives.panel.close")}
+              {wt("theWorld.ops.reviewAccept")}
             </button>
             <button
-              type="submit"
-              className="the-world-objective-review-btn is-primary"
-              disabled={busyId !== null || (expandedAction.context.required && !contextText.trim())}
+              type="button"
+              className={`the-world-objective-review-btn is-reject${rejectOpen ? " is-active" : ""}`}
+              data-world-ops-action="review-reject"
+              aria-expanded={rejectOpen}
+              disabled={busyId !== null}
+              onClick={() => setRejectOpen((prev) => !prev)}
             >
-              {readLocalized(expandedAction.label, language)}
+              {wt("theWorld.ops.reviewReject")}
             </button>
+            {reviewHold ? (
+              <button
+                type="button"
+                className="the-world-objective-review-btn"
+                data-world-ops-action="review-return"
+                disabled={busyId !== null}
+                onClick={() => {
+                  void runGuarded("review:return", () => returnPersonHold(objective.id, "review"));
+                }}
+              >
+                {t("objectives.decision.giveBack")}
+              </button>
+            ) : null}
           </div>
-        </form>
+          {rejectOpen ? (
+            <form
+              className="the-world-objective-review-form"
+              data-testid="world-ops-reject-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const trimmed = rejectText.trim();
+                if (!trimmed) return;
+                void runGuarded("review:reject", async () => {
+                  await extendObjective(objective.id, language, trimmed);
+                  setRejectOpen(false);
+                  setRejectText("");
+                });
+              }}
+            >
+              <textarea
+                className="the-world-objective-review-input"
+                data-testid="world-ops-reject-input"
+                rows={2}
+                maxLength={2000}
+                value={rejectText}
+                placeholder={wt("theWorld.ops.reviewRejectPlaceholder")}
+                onKeyDown={(event) => event.stopPropagation()}
+                onChange={(event) => setRejectText(event.target.value)}
+              />
+              <div className="the-world-objective-review-form-foot">
+                <button
+                  type="button"
+                  className="the-world-objective-review-btn"
+                  disabled={busyId !== null}
+                  onClick={() => {
+                    setRejectOpen(false);
+                    setRejectText("");
+                  }}
+                >
+                  {t("objectives.panel.close")}
+                </button>
+                <button
+                  type="submit"
+                  className="the-world-objective-review-btn is-primary"
+                  data-testid="world-ops-reject-submit"
+                  disabled={busyId !== null || !rejectText.trim()}
+                >
+                  {wt("theWorld.ops.reviewRejectSubmit")}
+                </button>
+              </div>
+            </form>
+          ) : null}
+        </section>
       ) : null}
+
+      {showBoardBar ? (
+        <div className="the-world-objective-review-bar" data-testid="world-ops-board-bar">
+          {board.note ? (
+            <span className="the-world-objective-review-sub">
+              {readLocalized(board.note.text, language)}
+            </span>
+          ) : null}
+          <div className="the-world-objective-review-actions">
+            {boardActions.map((action) => {
+              const label = readLocalized(action.label, language);
+              const isPrimary = action.emphasis === "review" || action.emphasis === "primary";
+              const needsInput = Boolean(action.context?.required);
+              return (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`the-world-objective-review-btn${isPrimary ? " is-primary" : ""}`}
+                  data-world-ops-action={`board-${action.id}`}
+                  disabled={busyId !== null || Boolean(action.unavailable)}
+                  aria-busy={busyId === `board:${action.id}` || undefined}
+                  title={action.unavailable ? readLocalized(action.unavailable, language) : undefined}
+                  onClick={() => {
+                    if (needsInput) {
+                      setExpandedActionId((cur) => (cur === action.id ? null : action.id));
+                      return;
+                    }
+                    void runBoardAction(action.id);
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+            {working ? (
+              <button
+                type="button"
+                className="the-world-objective-review-btn is-reject"
+                data-world-ops-action="board-stop"
+                disabled={busyId !== null}
+                aria-busy={busyId === "board:stop" || undefined}
+                onClick={() => {
+                  void runGuarded("board:stop", () =>
+                    postObjectiveAction(objective.id, language, "/commander/stop"),
+                  );
+                }}
+              >
+                {wt("theWorld.ops.stopBtn")}
+              </button>
+            ) : null}
+          </div>
+          {expandedAction?.context ? (
+            <form
+              className="the-world-objective-review-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const trimmed = contextText.trim();
+                if (expandedAction.context?.required && !trimmed) return;
+                void runBoardAction(expandedAction.id, trimmed);
+              }}
+            >
+              <textarea
+                className="the-world-objective-review-input"
+                rows={2}
+                maxLength={expandedAction.context.maxLength}
+                value={contextText}
+                placeholder={readLocalized(expandedAction.context.placeholder, language)}
+                onKeyDown={(event) => event.stopPropagation()}
+                onChange={(event) => setContextText(event.target.value)}
+              />
+              <div className="the-world-objective-review-form-foot">
+                <button
+                  type="button"
+                  className="the-world-objective-review-btn"
+                  disabled={busyId !== null}
+                  onClick={() => {
+                    setExpandedActionId(null);
+                    setContextText("");
+                  }}
+                >
+                  {t("objectives.panel.close")}
+                </button>
+                <button
+                  type="submit"
+                  className="the-world-objective-review-btn is-primary"
+                  disabled={busyId !== null || (expandedAction.context.required && !contextText.trim())}
+                >
+                  {readLocalized(expandedAction.label, language)}
+                </button>
+              </div>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
+
       {notice ? (
         <p className="the-world-objective-review-error" role="alert">
           {notice}
@@ -1611,51 +2056,313 @@ function WorldObjectiveReviewBar({
   );
 }
 
+function WorldObjectiveLiveOverview({
+  objective,
+  language,
+  summaryById,
+}: {
+  readonly objective: Objective;
+  readonly language: ConsoleLocale;
+  readonly summaryById: ReadonlyMap<string, { readonly activity?: string; readonly ownActivity?: string }>;
+}) {
+  const wt = getWorldT(language);
+  const t = getObjectivesT(language);
+  const doneMissions = objective.missions.filter((m) => m.done).length;
+  const totalMissions = objective.missions.length;
+  const pct = totalMissions > 0
+    ? Math.round((doneMissions / totalMissions) * 100)
+    : objective.done ? 100 : 0;
+  const metCriteria = objective.criteria.filter((c) => Boolean(c.met)).length;
+  const totalCriteria = objective.criteria.length;
+  const memberRoleById = useMemo(
+    () => new Map(objective.members.map((m) => [m.id, m.role])),
+    [objective.members],
+  );
+  const missionDoneById = useMemo(
+    () => new Set(objective.missions.filter((m) => m.done).map((m) => m.id)),
+    [objective.missions],
+  );
+
+  const crewRows = useMemo(() => {
+    const resolveMemberStatus = (
+      id: string,
+      hasSession: boolean,
+      ownOnly: boolean,
+    ): { readonly tone: "working" | "awaiting" | "idle" | "ended" | "standby"; readonly label: string; readonly detail: string | null } => {
+      const rec = summaryById.get(id);
+      const act = normalizeActivity(rec ? (ownOnly ? (rec.ownActivity ?? rec.activity) : rec.activity) : undefined);
+      const step = getSessionWorkStep(id);
+      if (act === "running" || step.working) {
+        return {
+          tone: "working",
+          label: wt("theWorld.ops.crewWorking"),
+          detail: step.detail ?? (step.step ? formatCommodoreStepLabel(step.step, language) : null),
+        };
+      }
+      if (act === "awaiting") {
+        return { tone: "awaiting", label: wt("theWorld.ops.crewAwaiting"), detail: null };
+      }
+      if (act === "idle") {
+        return { tone: "idle", label: wt("theWorld.ops.crewIdle"), detail: null };
+      }
+      if (act === "ended" || (hasSession && act === "closed")) {
+        return { tone: "ended", label: wt("theWorld.ops.crewEnded"), detail: null };
+      }
+      return { tone: "standby", label: wt("theWorld.ops.crewUnstarted"), detail: null };
+    };
+
+    const commanderHasSession = objective.commander.started || objective.hasSession === true || summaryById.has(objective.id);
+    const list: Array<{
+      readonly id: string;
+      readonly role: string;
+      readonly isCommander: boolean;
+      readonly tone: "working" | "awaiting" | "idle" | "ended" | "standby";
+      readonly label: string;
+      readonly detail: string | null;
+    }> = [
+      {
+        id: objective.id,
+        role: wt("theWorld.ops.commanderRole"),
+        isCommander: true,
+        ...resolveMemberStatus(objective.id, commanderHasSession, true),
+      },
+      ...objective.members.map((member) => ({
+        id: member.id,
+        role: member.role,
+        isCommander: false,
+        ...resolveMemberStatus(member.id, member.sessionName !== null, false),
+      })),
+    ];
+    return list;
+  }, [language, objective, summaryById, wt]);
+
+  const activeCrewCount = crewRows.filter((row) => row.tone === "working").length;
+
+  return (
+    <div className="the-world-ops-overview" data-testid="world-ops-live-overview">
+      {/* 1. 실시간 진행률 및 핵심 지표 */}
+      <section className="the-world-ops-summary-card">
+        <div className="the-world-ops-progress-head">
+          <span className="the-world-ops-section-title">{wt("theWorld.ops.progressLabel")}</span>
+          <span className="the-world-ops-progress-val">
+            {doneMissions}/{totalMissions} ({pct}%)
+          </span>
+        </div>
+        <div className="the-world-ops-progress-track" aria-hidden="true">
+          <span className="the-world-ops-progress-fill" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="the-world-ops-stat-row">
+          <span className="the-world-ops-stat-chip">
+            <span>{wt("theWorld.ops.criteriaStat")}</span>
+            <strong>
+              {objective.criteriaProposals.length > 0
+                ? `${metCriteria}/${totalCriteria} (+${objective.criteriaProposals.length})`
+                : `${metCriteria}/${totalCriteria}`}
+            </strong>
+          </span>
+          <span className="the-world-ops-stat-chip">
+            <span>{wt("theWorld.ops.crewStat")}</span>
+            <strong>{activeCrewCount > 0 ? `${activeCrewCount}/${crewRows.length}` : `${crewRows.length}`}</strong>
+          </span>
+        </div>
+      </section>
+
+      {/* 2. 미션 체크리스트 */}
+      <section className="the-world-ops-section" data-testid="world-ops-missions">
+        <div className="the-world-ops-section-head">
+          <h4 className="the-world-ops-section-title">{wt("theWorld.ops.missionsHeading")}</h4>
+          <span className="the-world-ops-section-count">{doneMissions}/{totalMissions}</span>
+        </div>
+        {objective.missions.length === 0 ? (
+          <p className="the-world-ops-empty">{wt("theWorld.ops.missionsEmpty")}</p>
+        ) : (
+          <ul className="the-world-ops-mission-list">
+            {objective.missions.map((mission, idx) => {
+              const ownerId = mission.member ?? objective.id;
+              const ownerRole = mission.member
+                ? (memberRoleById.get(mission.member) ?? wt("theWorld.ops.commanderRole"))
+                : wt("theWorld.ops.commanderRole");
+              const ownerRec = summaryById.get(ownerId);
+              const ownerRunning = !mission.done && (
+                normalizeActivity(ownerRec?.activity) === "running" || getSessionWorkStep(ownerId).working
+              );
+              const blocked = !mission.done && (
+                Boolean(mission.unplaced)
+                || mission.prerequisites.some((preId) => !missionDoneById.has(preId))
+              );
+              const stateKind = mission.done
+                ? "done"
+                : blocked
+                  ? "blocked"
+                  : ownerRunning
+                    ? "running"
+                    : "ready";
+              const stateText = stateKind === "done"
+                ? wt("theWorld.ops.missionDone")
+                : stateKind === "blocked"
+                  ? wt("theWorld.ops.missionBlocked")
+                  : stateKind === "running"
+                    ? wt("theWorld.ops.missionRunning")
+                    : wt("theWorld.ops.missionReady");
+              const lastLine = mission.records?.at(-1)?.lines?.[0] ?? null;
+              return (
+                <li key={mission.id} className={`the-world-ops-mission-item is-${stateKind}`}>
+                  <span className="the-world-ops-mission-num" aria-hidden="true">
+                    {mission.done ? "✓" : idx + 1}
+                  </span>
+                  <div className="the-world-ops-mission-body">
+                    <div className="the-world-ops-mission-top">
+                      <span className="the-world-ops-mission-title">{missionTitle(mission)}</span>
+                      <span className={`the-world-ops-mission-badge is-${stateKind}`}>{stateText}</span>
+                    </div>
+                    <div className="the-world-ops-mission-meta">
+                      <span className="the-world-ops-mission-owner">{ownerRole}</span>
+                      {lastLine ? <span className="the-world-ops-mission-record">{lastLine}</span> : null}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {/* 3. 구성원 실시간 작업 상태 */}
+      <section className="the-world-ops-section" data-testid="world-ops-crew">
+        <div className="the-world-ops-section-head">
+          <h4 className="the-world-ops-section-title">{wt("theWorld.ops.crewHeading")}</h4>
+          <span className="the-world-ops-section-count">{crewRows.length}</span>
+        </div>
+        <ul className="the-world-ops-crew-list">
+          {crewRows.map((row) => (
+            <li key={row.id} className={`the-world-ops-crew-item is-${row.tone}`}>
+              <div className="the-world-ops-crew-top">
+                <span className="the-world-ops-crew-role">{row.role}</span>
+                <span className={`the-world-ops-crew-badge is-${row.tone}`}>
+                  <span className="the-world-ops-crew-dot" aria-hidden="true" />
+                  <span>{row.label}</span>
+                </span>
+              </div>
+              {row.detail ? (
+                <p className="the-world-ops-crew-detail">{row.detail}</p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {/* 4. 성공 기준 */}
+      <section className="the-world-ops-section" data-testid="world-ops-criteria">
+        <div className="the-world-ops-section-head">
+          <h4 className="the-world-ops-section-title">{wt("theWorld.ops.criteriaHeading")}</h4>
+          <span className="the-world-ops-section-count">{metCriteria}/{totalCriteria}</span>
+        </div>
+        {objective.criteria.length === 0 ? (
+          <p className="the-world-ops-empty">{wt("theWorld.ops.criteriaEmpty")}</p>
+        ) : (
+          <ul className="the-world-ops-criteria-list">
+            {objective.criteria.map((criterion, idx) => (
+              <li key={criterion.id} className={`the-world-ops-criterion-item${criterion.met ? " is-met" : ""}`}>
+                <span className="the-world-ops-criterion-num" aria-hidden="true">
+                  {criterion.met ? "✓" : idx + 1}
+                </span>
+                <div className="the-world-ops-criterion-body">
+                  <span className="the-world-ops-criterion-text">{criterion.text}</span>
+                  {criterion.met ? (
+                    <span className="the-world-ops-criterion-evidence">{criterion.met}</span>
+                  ) : null}
+                </div>
+                <span className={`the-world-ops-criterion-state${criterion.met ? " is-met" : ""}`}>
+                  {t(criterion.met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* 5. 브리핑 요약 (내용이 있을 때만 은은하게 표시) */}
+      {objective.note.trim().length > 0 ? (
+        <section className="the-world-ops-section" data-testid="world-ops-brief">
+          <div className="the-world-ops-section-head">
+            <h4 className="the-world-ops-section-title">{wt("theWorld.ops.briefHeading")}</h4>
+          </div>
+          <p className="the-world-ops-brief-text">{objective.note.trim()}</p>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
 function WorldObjectiveDetailView(props: {
   readonly commodoreId: string;
   readonly objectiveId: string;
-  readonly tab: "goal" | "crew";
-  readonly onSwitchTab: (tab: "goal" | "crew") => void;
+  readonly tab: "live" | "goal" | "crew";
+  readonly onSwitchTab: (tab: "live" | "goal" | "crew") => void;
   readonly onOpenObjective: (objectiveId: string) => void;
 }) {
   const locale = activeLocale();
   const t = getObjectivesT(locale);
+  const wt = getWorldT(locale);
   const objective = useSyncExternalStore(
     subscribeObjectiveOrFinished,
     () => findAnyObjective(props.objectiveId),
     () => null,
   );
+  const summaries = useSyncExternalStore(
+    subscribeObjective,
+    listedObjectiveSummaries,
+    listedObjectiveSummaries,
+  );
+  // 지휘관·구성원 실시간 도구 작업 단계 변화 구독
+  useSyncExternalStore(
+    subscribeSessionWorkSteps,
+    () => {
+      const ids = objective ? [objective.id, ...objective.members.map((m) => m.id)] : [props.objectiveId];
+      return ids
+        .map((id) => {
+          const step = getSessionWorkStep(id);
+          return `${id}:${step.working ? 1 : 0}:${step.step ?? ""}:${step.detail ?? ""}`;
+        })
+        .join("|");
+    },
+    () => "",
+  );
 
   useEffect(() => {
-    if (!findAnyObjective(props.objectiveId)) {
-      void loadObjective(props.objectiveId).catch(() => undefined);
-    }
+    void loadObjective(props.objectiveId).catch(() => undefined);
   }, [props.objectiveId]);
 
-  const statusTone = objective?.done
-    ? "done"
-    : objective?.awaitingReview
-      ? "review"
-      : objective?.commander.started
-        ? "running"
-        : "fresh";
-  const statusText = objective?.done
-    ? t("objectives.review.complete")
-    : objective?.awaitingReview
-      ? t("objectives.review.sub").split("·")[0]?.trim() ?? t("objectives.review.complete")
-      : objective?.commander.started
-        ? t("objectives.state.running")
-        : t("objectives.state.fresh");
+  const summaryById = useMemo(
+    () => new Map(summaries.map((item) => [item.id, item])),
+    [summaries],
+  );
+  const liveStatus = objective ? resolveObjectiveLiveStatus(objective, summaryById, wt) : null;
 
   return (
-    <div className="the-world-console-host the-world-objective-detail-host">
-      {objective ? (
+    <div className="the-world-console-host the-world-objective-detail-host" data-testid="world-ops-drawer">
+      {objective && liveStatus ? (
         <header className="the-world-objective-header">
           <div className="the-world-objective-title-row">
             <h3 className="the-world-objective-title">{objective.title}</h3>
-            <span className={`the-world-objective-status-pill is-${statusTone}`}>{statusText}</span>
+            <span
+              className={`the-world-objective-status-pill is-${liveStatus.tone}`}
+              data-testid="world-ops-status-pill"
+              data-status-tone={liveStatus.tone}
+            >
+              {liveStatus.label}
+            </span>
           </div>
           <div className="the-world-objective-subtabs" role="tablist" aria-label={t("objectives.tabs.aria")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={props.tab === "live"}
+              className={`the-world-objective-subtab${props.tab === "live" ? " is-active" : ""}`}
+              onClick={() => props.onSwitchTab("live")}
+            >
+              {wt("theWorld.ops.tabLive")}
+            </button>
             <button
               type="button"
               role="tab"
@@ -1677,15 +2384,29 @@ function WorldObjectiveDetailView(props: {
           </div>
         </header>
       ) : null}
-      <WorldObjectiveReviewBar objectiveId={props.objectiveId} language={locale} />
-      <CommanderRowPanel
-        commodoreId={props.commodoreId}
-        objectiveId={props.objectiveId}
-        language={locale}
-        tab={props.tab}
-        onGlyphTab={props.onSwitchTab}
-        onOpenObjective={props.onOpenObjective}
-      />
+      {objective && liveStatus ? (
+        <WorldObjectiveActionBar
+          objective={objective}
+          language={locale}
+          working={liveStatus.working}
+        />
+      ) : null}
+      {props.tab === "live" && objective ? (
+        <WorldObjectiveLiveOverview
+          objective={objective}
+          language={locale}
+          summaryById={summaryById}
+        />
+      ) : (
+        <CommanderRowPanel
+          commodoreId={props.commodoreId}
+          objectiveId={props.objectiveId}
+          language={locale}
+          tab={props.tab === "crew" ? "crew" : "goal"}
+          onGlyphTab={(nextTab) => props.onSwitchTab(nextTab)}
+          onOpenObjective={props.onOpenObjective}
+        />
+      )}
     </div>
   );
 }
@@ -1693,8 +2414,8 @@ function WorldObjectiveDetailView(props: {
 export function renderObjectivePanel(props: {
   readonly commodoreId: string;
   readonly objectiveId: string;
-  readonly tab: "goal" | "crew";
-  readonly onSwitchTab: (tab: "goal" | "crew") => void;
+  readonly tab: "live" | "goal" | "crew";
+  readonly onSwitchTab: (tab: "live" | "goal" | "crew") => void;
   readonly onOpenObjective: (objectiveId: string) => void;
 }): ReactNode {
   return <WorldObjectiveDetailView {...props} />;

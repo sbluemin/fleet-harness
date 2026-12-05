@@ -153,7 +153,7 @@ import { WorldApprovalCard } from "./world-approval-card.js";
 import { WorldApprovalDrawer } from "./world-approval-drawer.js";
 import { WorldChatLog, WorldSpeechSync } from "./world-chat-log.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
-import { WorldDistrictInspector, type WorldDistrictLinkedObjective } from "./world-district-inspector.js";
+import { WorldDistrictInspector, type WorldDistrictLinkedObjective, type WorldDistrictOrderInput } from "./world-district-inspector.js";
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
 import { WorldFocusTimer } from "./world-focus-timer.js";
 import {
@@ -260,6 +260,11 @@ const BIOME_LABEL_KEYS: Readonly<Record<WorldVillageBiome, TheWorldMessageKey>> 
 const EMPTY_TASKFORCES: readonly WorldTaskforceSummary[] = [];
 function useFallbackTaskforces(): readonly WorldTaskforceSummary[] {
   return EMPTY_TASKFORCES;
+}
+
+const EMPTY_OBJECTIVE_SNAPSHOTS: Readonly<Record<string, import("../deps.js").WorldObjectiveLiveSummary>> = {};
+function useFallbackObjectiveSnapshots(): Readonly<Record<string, import("../deps.js").WorldObjectiveLiveSummary>> {
+  return EMPTY_OBJECTIVE_SNAPSHOTS;
 }
 
 const WARP_STREAK_RAYS = Array.from({ length: 16 }, (_, idx) => {
@@ -435,6 +440,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const questBoardData = deps.useWorldQuestBoard(snapshot.actors);
   const readTaskforces = deps.useWorldTaskforces ?? useFallbackTaskforces;
   const taskforces = readTaskforces();
+  const readObjectiveSnapshots = deps.useWorldObjectiveSnapshots ?? useFallbackObjectiveSnapshots;
+  const objectiveSnapshots = readObjectiveSnapshots();
   const [mailboxReports, setMailboxReports] = useState<readonly WorldMailboxItem[]>([]);
   const mailboxCounts = useMemo(
     () => computeMailboxCounts(questBoardData, mailboxReadKeys, mailboxReports),
@@ -3094,8 +3101,59 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleOpenDistrictObjective = useCallback((commodoreActorId: string, objectiveId: string) => {
+    clearPendingDiveArrival();
+    const snap = getWorldStoreSnapshot();
+    if (snap.cinemaMode) setCinemaMode(false);
+    if (snap.overviewMode) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
+    }
+    if (snap.sittingAtCampfire) setSittingAtCampfire(false);
+    // 퀘스트 게시판·구역 인스펙터에서 목표 상세를 열 때 대상 사령관 앞 광장으로 시점을 정렬해 건물 지붕 가림을 방지한다.
+    const rt = runtimeRef.current;
+    if (rt) {
+      const targetActor = actorsRef.current.find((a) => a.id === commodoreActorId);
+      if (targetActor) {
+        rt.approachActor(targetActor.id);
+      }
+    }
+    playDistrictSelect();
     openActorPanel(commodoreActorId, "goals", objectiveId);
-  }, []);
+  }, [clearPendingDiveArrival]);
+
+  const handleOrderDistrictObjective = useCallback(async (
+    input: WorldDistrictOrderInput,
+  ): Promise<{ readonly ok: boolean; readonly error?: string | undefined }> => {
+    const lang = deps.commodore.language();
+    const tNow = getWorldT(lang);
+    const modeLine = lang === "en"
+      ? (input.autoStart
+          ? "Create this objective bound to the theater below and start/plan it right away."
+          : "Register this objective bound to the theater below (do not start yet).")
+      : (input.autoStart
+          ? "아래 극장을 지정해 새 목표를 만들고 바로 구상·착수해 줘."
+          : "아래 극장을 지정해 새 목표만 등록해 줘(아직 착수하지 말고 대기).");
+    const lines = [
+      lang === "en"
+        ? `[District Quick Order] ${input.districtLabel} (theaterId: ${input.theaterId})`
+        : `[구역 빠른 목표 발주] ${input.districtLabel} (theaterId: ${input.theaterId})`,
+      lang === "en" ? `Title: ${input.title}` : `제목: ${input.title}`,
+      ...(input.brief ? [lang === "en" ? `Brief: ${input.brief}` : `내용: ${input.brief}`] : []),
+      modeLine,
+    ];
+    const result = await deps.sendMessageToCommodore(input.commodoreId, lines.join("\n"));
+    if (result.ok) {
+      playDistrictSelect();
+      pushToast(
+        tNow("theWorld.district.orderSentBanner", {
+          name: input.commodoreName,
+          district: input.districtLabel,
+          title: input.title,
+        }),
+      );
+    }
+    return result;
+  }, [deps, pushToast]);
 
   const handleSelectWeather = useCallback((mode: WorldWeatherMode) => {
     setWeatherMode(mode);
@@ -3392,6 +3450,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       const rec = byId.get(rawId) ?? byId.get(normalizedId);
       const cluster = clusterById.get(rawId) ?? clusterById.get(normalizedId);
       const resolvedId = rec?.id ?? cluster?.root ?? cluster?.avatarObjectiveId ?? normalizedId;
+      const live = objectiveSnapshots[resolvedId] ?? objectiveSnapshots[normalizedId];
       const clusterStatus = cluster?.row?.glyph === "done"
         ? "done"
         : cluster?.row?.glyph === "review" || cluster?.row?.personTurnAt !== undefined
@@ -3404,12 +3463,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return {
         id: resolvedId,
         title: rec?.title ?? cluster?.title ?? normalizedId.slice(0, 8),
-        status: typeof rec?.status === "string" ? rec.status : clusterStatus,
+        status: live?.status ?? (typeof rec?.status === "string" ? rec.status : clusterStatus),
         commodoreId: selectedDistrict.commodoreId,
         commodoreName: selectedDistrict.commodoreName,
+        ...(live ? {
+          progressDone: live.doneMissions,
+          progressTotal: live.totalMissions,
+          pendingCriteria: live.pendingCriteria,
+        } : {}),
       };
     });
-  }, [deps, selectedDistrict]);
+  }, [deps, objectiveSnapshots, selectedDistrict]);
 
   const sharedDistrictLinkedObjectives = useMemo<readonly WorldDistrictLinkedObjective[]>(() => {
     if (!selectedSharedTheater || selectedSharedTheater.linkedObjectives.length === 0) return [];
@@ -3427,6 +3491,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       const rec = byId.get(ref.objectiveId);
       const cluster = clusterById.get(ref.objectiveId) ?? clusterById.get(`objective:${ref.objectiveId}`);
       const resolvedId = rec?.id ?? cluster?.root ?? cluster?.avatarObjectiveId ?? ref.objectiveId;
+      const live = objectiveSnapshots[resolvedId] ?? objectiveSnapshots[ref.objectiveId];
       const clusterStatus = cluster?.row?.glyph === "done"
         ? "done"
         : cluster?.row?.glyph === "review" || cluster?.row?.personTurnAt !== undefined
@@ -3439,12 +3504,17 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       return {
         id: resolvedId,
         title: rec?.title ?? cluster?.title ?? ref.objectiveId.slice(0, 8),
-        status: typeof rec?.status === "string" ? rec.status : clusterStatus,
+        status: live?.status ?? (typeof rec?.status === "string" ? rec.status : clusterStatus),
         commodoreId: ref.commodoreId,
         commodoreName: ref.commodoreName,
+        ...(live ? {
+          progressDone: live.doneMissions,
+          progressTotal: live.totalMissions,
+          pendingCriteria: live.pendingCriteria,
+        } : {}),
       };
     });
-  }, [deps, selectedSharedTheater]);
+  }, [deps, objectiveSnapshots, selectedSharedTheater]);
 
   const locale = deps.commodore.language();
   const t = getWorldT(locale);
@@ -5476,6 +5546,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenDialogue={handleOpenDistrictDialogue}
               onFocusCommodore={handleFocusDistrictCommodore}
               onOpenObjective={handleOpenDistrictObjective}
+              onOrderObjective={handleOrderDistrictObjective}
               onSelectVillageBiome={handleSelectVillageBiome}
               onChangeNote={handleChangeDistrictNote}
               operationFlag={store.operationFlag}
