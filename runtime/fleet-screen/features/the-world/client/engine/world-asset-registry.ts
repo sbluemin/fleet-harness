@@ -189,6 +189,8 @@ export interface WorldAssetRegistry {
   loadFirstMeshGeometry(slot: WorldModelSlot, options?: LoadSlotGeometryOptions): Promise<BufferGeometry | null>;
   /** 로드된 모든 GLB의 `WindowGlow` 머티리얼 야간 발광 강도를 동기화한다. */
   setNightFactor(nightFactor: number): void;
+  /** 눈 날씨 강도(`0..1`)를 GLB 지붕·수관/상단 서리 셰이더에 동기화한다. */
+  setSnowFactor(snowFactor: number): void;
   update(dt: number): void;
   clearActiveMixers(): void;
   dispose(): void;
@@ -254,13 +256,13 @@ function isRoofTintMaterial(mat: Material | null | undefined): mat is MeshStanda
   return Boolean(mat instanceof MeshStandardMaterial && mat.name.toLowerCase().includes("rooftint"));
 }
 
-function isRoofSurfaceMaterial(mat: Material | null | undefined): mat is MeshStandardMaterial {
+function isRoofSurfaceMaterial(mat: Material | null | undefined): boolean {
   if (!(mat instanceof MeshStandardMaterial)) return false;
   const lower = mat.name.toLowerCase();
   return lower.includes("roof");
 }
 
-function isWindowGlowMaterial(mat: Material | null | undefined): mat is MeshStandardMaterial {
+function isWindowGlowMaterial(mat: Material | null | undefined): boolean {
   if (!(mat instanceof MeshStandardMaterial)) return false;
   const lower = mat.name.toLowerCase();
   return lower.includes("windowglow") || lower.includes("lanternglass");
@@ -356,6 +358,11 @@ const GLB_WORLD_VERTEX_INJECT = /* glsl */ `
 }
 `;
 
+interface GlbWeatherUniforms {
+  readonly uNight: { value: number };
+  readonly uSnow: { value: number };
+}
+
 /**
  * 회화풍 자연물 소품(이끼 바위·전경 들꽃) 전용 무광 수채화 셰이더.
  * 높은 거칠기(`roughness = 0.93`)로 번들거림을 차단하고, `aSway` 속성으로 들꽃만 잔잔하게 흔들며
@@ -433,14 +440,16 @@ function applyOrganicPropShader(
  * GLB 정적 무광(벽체·석재·목재) 머티리얼에 UV 없이 동작하는 월드 좌표 미세 질감·음영을 주입한다.
  * 드로우콜 추가 없이 단색 플라스틱 느낌을 없애고 동화풍 회반죽·석조 입체감을 살린다.
  */
-function applyMatteSurfaceShader(mat: MeshStandardMaterial): void {
-  mat.customProgramCacheKey = () => "the-world-glb-matte-surface-v1";
+function applyMatteSurfaceShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
+  mat.customProgramCacheKey = () => "the-world-glb-matte-surface-v2";
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = weather.uNight;
+    shader.uniforms["uSnow"] = weather.uSnow;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPosDetail;\nvarying vec3 vWorldNormDetail;")
       .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace("#include <common>", `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${GLB_WORLD_NOISE_GLSL}`)
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -454,6 +463,11 @@ function applyMatteSurfaceShader(mat: MeshStandardMaterial): void {
           float course = (sin(vWorldPosDetail.y * 13.5 + nCoarse * 1.4) * 0.5 + 0.5) * 0.024 * wallMask;
           float hemi = mix(0.91, 1.05, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= (1.0 + grain - course) * hemi;
+          if (uSnow > 0.005) {
+            float topFrost = smoothstep(0.55, 0.90, wn.y) * (0.76 + 0.24 * nCoarse);
+            vec3 frostCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.32, 0.44, 0.62), uNight);
+            diffuseColor.rgb = mix(diffuseColor.rgb, frostCol, topFrost * uSnow * 0.36);
+          }
         }
         `,
       );
@@ -518,14 +532,16 @@ function applyCitadelStoneShader(mat: MeshStandardMaterial): void {
  * Tier 4~5 성채 경사 지붕·원뿔 첨탑 전용 월드 좌표 스캘럽 기와(슬레이트) 셰이더.
  * 가파른 원뿔 첨탑에서도 기와 단과 능선 입체감이 살아나도록 경사 마스크와 겹침 음영을 강화한다(드로우콜 0 증가).
  */
-function applyCitadelRoofTileShader(mat: MeshStandardMaterial): void {
-  mat.customProgramCacheKey = () => "the-world-glb-citadel-roof-tile-v1";
+function applyCitadelRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
+  mat.customProgramCacheKey = () => "the-world-glb-citadel-roof-tile-v2";
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = weather.uNight;
+    shader.uniforms["uSnow"] = weather.uSnow;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPosDetail;\nvarying vec3 vWorldNormDetail;")
       .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace("#include <common>", `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${GLB_WORLD_NOISE_GLSL}`)
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -553,6 +569,12 @@ function applyCitadelRoofTileShader(mat: MeshStandardMaterial): void {
           float tileFactor = mix(1.0, lipShadow * colSeam * (1.0 + tileVar) + fineGrain, slopeMask);
           float roofHemi = mix(0.90, 1.07, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= tileFactor * roofHemi;
+          if (uSnow > 0.005) {
+            float roofUp = smoothstep(0.20, 0.78, wn.y);
+            float drift = 0.76 + 0.24 * twValueNoise3D(vWorldPosDetail * 1.45);
+            vec3 roofSnowCol = mix(vec3(0.89, 0.94, 0.98), vec3(0.30, 0.42, 0.60), uNight);
+            diffuseColor.rgb = mix(diffuseColor.rgb, roofSnowCol, roofUp * drift * uSnow * 0.50);
+          }
         }
         `,
       );
@@ -564,14 +586,16 @@ function applyCitadelRoofTileShader(mat: MeshStandardMaterial): void {
  * `RoofTint` 지붕 머티리얼에 경사면·돔 전용 월드 좌표 기와/널판지 겹침 음영을 주입한다.
  * 드로우콜 0 증가로 모든 Tier 1~5 지붕과 돔에 입체 기와 결을 부여한다.
  */
-function applyRoofShingleShader(mat: MeshStandardMaterial): void {
-  mat.customProgramCacheKey = () => "the-world-glb-roof-shingle-v1";
+function applyRoofShingleShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
+  mat.customProgramCacheKey = () => "the-world-glb-roof-shingle-v2";
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = weather.uNight;
+    shader.uniforms["uSnow"] = weather.uSnow;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPosDetail;\nvarying vec3 vWorldNormDetail;")
       .replace("#include <begin_vertex>", GLB_WORLD_VERTEX_INJECT);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace("#include <common>", `#include <common>\nuniform float uNight;\nuniform float uSnow;\n${GLB_WORLD_NOISE_GLSL}`)
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -594,6 +618,12 @@ function applyRoofShingleShader(mat: MeshStandardMaterial): void {
           float shingleFactor = mix(1.0, lipShadow * colSeam * (1.0 + tileVar), slopeMask);
           float roofHemi = mix(0.91, 1.06, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= shingleFactor * roofHemi;
+          if (uSnow > 0.005) {
+            float roofUp = smoothstep(0.22, 0.78, wn.y);
+            float drift = 0.76 + 0.24 * twValueNoise3D(vWorldPosDetail * 1.45);
+            vec3 roofSnowCol = mix(vec3(0.89, 0.94, 0.98), vec3(0.30, 0.42, 0.60), uNight);
+            diffuseColor.rgb = mix(diffuseColor.rgb, roofSnowCol, roofUp * drift * uSnow * 0.52);
+          }
         }
         `,
       );
@@ -705,6 +735,10 @@ export function createWorldAssetRegistry(
   const activeMixers = new Set<AnimationMixer>();
   const mergedGeometries: BufferGeometry[] = [];
   const clothTimeUniform = { value: 0 };
+  const glbWeatherUniforms: GlbWeatherUniforms = {
+    uNight: { value: 0 },
+    uSnow: { value: 0 },
+  };
   const mergedOrganicPropMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -722,7 +756,7 @@ export function createWorldAssetRegistry(
     metalness: 0.02,
     envMapIntensity: 0.78,
   });
-  applyMatteSurfaceShader(mergedMatteMaterial);
+  applyMatteSurfaceShader(mergedMatteMaterial, glbWeatherUniforms);
   markSharedMaterial(mergedMatteMaterial);
   const mergedCitadelStoneMaterial = new MeshStandardMaterial({
     color: 0xffffff,
@@ -983,9 +1017,9 @@ export function createWorldAssetRegistry(
       } else {
         cached.envMapIntensity = Math.max(cached.envMapIntensity, 0.75);
         if (roofStyle === "citadel") {
-          applyCitadelRoofTileShader(cached);
+          applyCitadelRoofTileShader(cached, glbWeatherUniforms);
         } else {
-          applyRoofShingleShader(cached);
+          applyRoofShingleShader(cached, glbWeatherUniforms);
         }
       }
       markSharedMaterial(cached);
@@ -1224,9 +1258,9 @@ export function createWorldAssetRegistry(
             } else {
               mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
               if (roofStyle === "citadel") {
-                applyCitadelRoofTileShader(mat);
+                applyCitadelRoofTileShader(mat, glbWeatherUniforms);
               } else {
-                applyRoofShingleShader(mat);
+                applyRoofShingleShader(mat, glbWeatherUniforms);
               }
             }
           } else if (mat !== mergedOrganicPropMaterial) {
@@ -1722,9 +1756,14 @@ export function createWorldAssetRegistry(
     setNightFactor(nightFactor) {
       if (Math.abs(nightFactor - lastNightFactor) < 0.004) return;
       lastNightFactor = nightFactor;
+      glbWeatherUniforms.uNight.value = nightFactor;
       for (const mat of windowGlowMaterials) {
         applyWindowGlowState(mat, nightFactor);
       }
+    },
+    setSnowFactor(snowFactor) {
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(snowFactor) ? snowFactor : 0));
+      glbWeatherUniforms.uSnow.value = clamped;
     },
     update(dt) {
       clothTimeUniform.value += dt;

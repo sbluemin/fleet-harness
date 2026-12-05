@@ -1203,6 +1203,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     warmLightDir: warmLightDirScratch,
     warmLightStrength: 0,
     rainUmbrella: 0,
+    snowWeather: 0,
   };
   const commanderPosPool: Vector3[] = Array.from({ length: 16 }, () => new Vector3());
   const commanderPositions: Vector3[] = [];
@@ -1501,6 +1502,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let playerEmoteHop = 0;
   let playerEmoteKind: "wave" | "cheer" | "spin" | "clap" | "twirl" | null = null;
   let rainUmbrellaLevel = 0;
+  let snowWeatherLevel = 0;
   let customizerOpen = false;
   let customizerFocusActorId: string | null = null;
   const customizerTargetScratch = { id: "", x: 0, z: 0, yaw: 0 };
@@ -2381,11 +2383,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       updateSpatialAmbience(spatialAmbienceScratch);
     }
 
-    // 우천 연잎 우산 부드러운 0↔1 개폐 보간
+    // 우천 연잎 우산 · 설경 입김/서리 부드러운 0↔1 보간
     const rainTarget = currentWeather === "rain" ? 1 : 0;
     rainUmbrellaLevel += (rainTarget - rainUmbrellaLevel) * Math.min(1, dt * 4.2);
     if (rainUmbrellaLevel < 0.005) rainUmbrellaLevel = 0;
     else if (rainUmbrellaLevel > 0.995) rainUmbrellaLevel = 1;
+
+    const snowTarget = currentWeather === "snow" ? 1 : 0;
+    snowWeatherLevel += (snowTarget - snowWeatherLevel) * Math.min(1, dt * 3.0);
+    if (snowWeatherLevel < 0.005) snowWeatherLevel = 0;
+    else if (snowWeatherLevel > 0.995) snowWeatherLevel = 1;
 
     // 살아 움직이는 공방 FX 에미터 주기 방출 (0 할당, 단일 InstancedMesh 풀)
     workshopFxAccum += dt;
@@ -2803,6 +2810,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     poseScratch.warmLightDir = warmLightDirScratch;
     poseScratch.warmLightStrength = playerWarmStrength;
     poseScratch.rainUmbrella = 0;
+    poseScratch.snowWeather = p.flightAlt < 0.6 ? snowWeatherLevel : 0;
     playerRig.updatePose(poseScratch);
 
     // 사령관·지휘관·구성원 포즈 갱신 · 원거리 프록시 AO · Direct-DOM 투영 계산
@@ -3022,6 +3030,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           && effAnim !== "takeoff-ascend"
             ? rainUmbrellaLevel
             : 0;
+        const actorSnowWeather =
+          m.flightAlt < 0.6
+          && effAnim !== "fly"
+          && effAnim !== "dive"
+          && effAnim !== "takeoff-ascend"
+            ? snowWeatherLevel
+            : 0;
 
         const runFullPoseThisFrame =
           !isMidLod || !entry.poseInitialized || (shadowFrameCounter + idx) % 3 === 0;
@@ -3060,6 +3075,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           poseScratch.warmLightDir = warmLightDirScratch;
           poseScratch.warmLightStrength = actorWarmStrength;
           poseScratch.rainUmbrella = actorRainUmbrella;
+          poseScratch.snowWeather = actorSnowWeather;
           entry.rig.updatePose(poseScratch);
           entry.poseInitialized = true;
         }

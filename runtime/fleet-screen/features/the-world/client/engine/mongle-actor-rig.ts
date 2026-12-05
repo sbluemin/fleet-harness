@@ -94,6 +94,7 @@ uniform float uMoveSpeed;
 uniform float uJumpVel;
 uniform float uBlush;
 uniform float uRainUmbrella;
+uniform float uSnowWeather;
 uniform float uNightGlow;
 uniform float uSceneNight;
 uniform float uHover;
@@ -864,25 +865,39 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
 }
 #endif
 
-vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float hb, float sMin, float t) {
+vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float stemClearX, float hb, float sMin, float t) {
   if (uRainUmbrella <= 0.02 || uWorldAnim == 16 || uWorldAnim == 17 || uWorldAnim == 21) return res;
   float pop = smoothstep(0.0, 1.0, clamp(uRainUmbrella, 0.0, 1.0));
   float sway = sin(t * 2.5 + 0.6) * 0.055;
-  vec3 up = q - vec3(0.0, topY + 0.12 + hb * 0.42, -0.03);
+  bool hasHatClearance = stemClearX > 0.01;
+  float liftY = hasHatClearance ? 0.14 : 0.12;
+  vec3 up = q - vec3(0.0, topY + liftY + hb * 0.42, -0.03);
   up.xy = rot2(0.09 + sway) * up.xy;
   up.yz = rot2(-0.14) * up.yz;
   vec3 ls = up / max(pop, 0.04);
 
   // 지브리 토토로풍 초록 연잎 돔 캐노피 (mId == 12): 완만한 아치 곡면 + 6갈래 잎맥 물결
+  float radX = hasHatClearance ? max(0.54, min(0.62, stemClearX * 0.92)) : 0.54;
+  float radZ = hasHatClearance ? max(0.52, min(0.58, stemClearX * 0.86)) : 0.52;
   float ang = atan(ls.z, ls.x);
-  float r2 = dot(ls.xz, ls.xz);
-  float archY = ls.y - 0.34 + 0.25 * r2 + 0.016 * sin(ang * 6.0) * smoothstep(0.08, 0.45, length(ls.xz));
-  float canopy = sdEllipsoid(vec3(ls.x, archY, ls.z), vec3(0.54, 0.064, 0.52)) * 0.76;
+  float r2 = dot(ls.xz / vec2(radX / 0.54, radZ / 0.52), ls.xz / vec2(radX / 0.54, radZ / 0.52));
+  float archY = ls.y - 0.34 + 0.24 * r2 + 0.016 * sin(ang * 6.0) * smoothstep(0.08, 0.45, length(ls.xz));
+  float canopy = sdEllipsoid(vec3(ls.x, archY, ls.z), vec3(radX, 0.064, radZ)) * 0.76;
   float tipBud = sdSphere(ls - vec3(0.0, 0.415, 0.0), 0.042);
   res = opU(res, vec2(min(canopy, tipBud) * pop * sMin, 12.0));
 
-  // 가늘고 자연스러운 잎사귀 줄기 (mId == 13): 캐릭터 오른쪽 옆으로 깔끔하게 연결
-  float stem = sdCapsule(ls, vec3(0.0, 0.33, 0.0), vec3(0.24, -0.22, -0.04), 0.024);
+  // 가늘고 자연스러운 잎사귀 줄기 (mId == 13):
+  // 모자·안테나 착용 시에는 모자 상단 위로 먼저 꺾어 바깥쪽(stemClearX)으로 우회해 내려가므로 모자 챙·크라운을 관통하지 않는다.
+  float stem;
+  if (hasHatClearance) {
+    vec3 elbow = vec3(stemClearX, 0.14, -0.02);
+    vec3 grip = vec3(stemClearX + 0.04, -0.44, 0.04);
+    float stemUpper = sdCapsule(ls, vec3(0.0, 0.33, 0.0), elbow, 0.023);
+    float stemLower = sdCapsule(ls, elbow, grip, 0.023);
+    stem = smin(stemUpper, stemLower, 0.055);
+  } else {
+    stem = sdCapsule(ls, vec3(0.0, 0.33, 0.0), vec3(0.24, -0.22, -0.04), 0.024);
+  }
   res = opU(res, vec2(stem * pop * sMin, 13.0));
   return res;
 }
@@ -914,8 +929,9 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     res = mapAdmiralHats(res, q - vec3(0.0, hatY, 0.0), hb, sMin, uHat);
   }
   if (uRainUmbrella > 0.02) {
-    float umbTop = (uHat == 3 || uHat == 4) ? 0.58 : 0.72;
-    res = mapRainLeafUmbrella(res, q, umbTop, hb, sMin, t);
+    float umbTop = (uHat == 3) ? 0.58 : ((uHat == 4) ? 0.62 : ((uHat == 2) ? 0.74 : 0.72));
+    float stemClearX = (uHat == 3) ? 0.0 : ((uHat == 2) ? 0.74 : ((uHat == 0) ? 0.62 : 0.48));
+    res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, hb, sMin, t);
   }
   return res;
 #elif ACTOR_KIND == 1
@@ -943,8 +959,15 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     res = mapAdmiralHats(res, pq - vec3(0.0, 0.41, 0.0), rig.hatBounce, sMin, uHat);
   }
   if (uRainUmbrella > 0.02) {
-    float umbTop = (uHat == 3 || uHat == 4) ? 0.56 : ((uHat == 5) ? 0.65 : 0.70);
-    res = mapRainLeafUmbrella(res, q, umbTop, rig.hatBounce, sMin, t);
+    float umbTop = (uHat == 3) ? 0.56
+      : ((uHat == 4) ? 0.62
+      : ((uHat == 5) ? 0.68
+      : ((uHat == 2) ? 0.74 : 0.72)));
+    float stemClearX = (uHat == 3) ? 0.0
+      : ((uHat == 5) ? 0.44
+      : ((uHat == 2) ? 0.74
+      : ((uHat == 0) ? 0.62 : 0.48)));
+    res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, rig.hatBounce, sMin, t);
   }
   return res;
 #else
@@ -985,10 +1008,14 @@ vec2 mapScene(vec3 p, AnimRig rig) {
 
   if (uRainUmbrella > 0.02) {
     float topY = shapeCrownY(uShape);
-    float umbTop = (uGiftHat >= 0 && uGiftHat != 3)
-      ? (topY + 0.22)
-      : ((uRole == 1) ? (topY + 0.24) : (topY + 0.06));
-    res = mapRainLeafUmbrella(res, q, umbTop, rig.hatBounce, sMin, t);
+    bool hasGiftHat = (uGiftHat >= 0 && uGiftHat != 3);
+    float umbTop = hasGiftHat
+      ? ((uGiftHat == 4) ? (topY + 0.14) : ((uGiftHat == 2) ? min(topY + 0.26, 0.74) : min(topY + 0.24, 0.72)))
+      : ((uRole == 1) ? min(topY + 0.24, 0.72) : (topY + 0.06));
+    float stemClearX = hasGiftHat
+      ? ((uGiftHat == 2) ? 0.74 : ((uGiftHat == 0) ? 0.62 : 0.48))
+      : ((uRole == 1) ? 0.28 : 0.0);
+    res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, rig.hatBounce, sMin, t);
   }
   return res;
 #endif
@@ -1150,6 +1177,7 @@ void main() {
   vec3 V = -rd;
   float nightAmt = clamp(uSceneNight, 0.0, 1.0);
   float warmAmt = clamp(uWarmLightStrength, 0.0, 1.0);
+  float snowAmt = clamp(uSnowWeather, 0.0, 1.0);
   vec3 amberRimCol = vec3(1.0, 0.64, 0.24);
   vec3 coreCol = vec3(0.0);
   vec3 emissiveCol = vec3(0.0);
@@ -1266,6 +1294,17 @@ void main() {
         float warmRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.15) * smoothstep(-0.22, 0.68, warmDot);
         coreCol += baseLin * amberRimCol * warmWrap * 0.34 * warmAmt * (1.0 - eyeMask);
         emissiveCol += amberRimCol * warmRim * 0.32 * warmAmt * (1.0 - eyeMask);
+      }
+      if (snowAmt > 0.01) {
+        // 눈 날씨 상단 솜결 은은한 서리 베일 + 미세 서리 결정 반짝임 (블룸 임계치 미만)
+        float frostUp = smoothstep(0.26, 0.88, N.y) * snowAmt * (1.0 - eyeMask);
+        vec3 frostVeil = mix(vec3(0.76, 0.85, 0.96), vec3(0.28, 0.42, 0.64), nightAmt);
+        coreCol = mix(coreCol, frostVeil, frostUp * 0.16);
+        if (camDist < 24.0 && frostUp > 0.02) {
+          float fGrain = smoothstep(0.75, 0.95, noise3(q * 36.0));
+          float fTwinkle = 0.42 + 0.58 * (sin(tAnim * 3.1 + noise3(q * 24.0) * 16.0) * 0.5 + 0.5);
+          emissiveCol += vec3(0.78, 0.90, 1.0) * fGrain * fTwinkle * frostUp * (0.45 + 0.55 * velvet) * mix(0.36, 0.32, nightAmt);
+        }
       }
       if (rig.auraBoost > 0.001) {
         // 별빛 비행 · 화이팅 충전 · 회오리 상승 · 유성 급강하 황금 에너지 림/오라 글로우
@@ -1445,6 +1484,17 @@ void main() {
         float warmRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1) * smoothstep(-0.22, 0.68, warmDot);
         coreCol += baseLin * amberRimCol * warmWrap * 0.38 * warmAmt * (1.0 - eyeMask);
         emissiveCol += amberRimCol * warmRim * 0.36 * warmAmt * (1.0 - eyeMask);
+      }
+      if (snowAmt > 0.01) {
+        // 눈 날씨 상단 솜결 은은한 서리 베일 + 미세 서리 결정 반짝임 (블룸 임계치 미만)
+        float frostUp = smoothstep(0.24, 0.88, N.y) * snowAmt * (1.0 - eyeMask);
+        vec3 frostVeil = mix(vec3(0.76, 0.86, 0.96), vec3(0.26, 0.40, 0.62), nightAmt);
+        coreCol = mix(coreCol, frostVeil, frostUp * 0.18);
+        if (camDist < 24.0 && frostUp > 0.02) {
+          float fGrain = smoothstep(0.74, 0.94, noise3(q * 36.0));
+          float fTwinkle = 0.42 + 0.58 * (sin(tAnim * 3.2 + noise3(q * 24.0) * 16.0) * 0.5 + 0.5);
+          emissiveCol += vec3(0.80, 0.91, 1.0) * fGrain * fTwinkle * frostUp * (0.45 + 0.55 * velvet) * mix(0.40, 0.34, nightAmt);
+        }
       }
 
       if (eyeMask > 0.001) {
@@ -1701,6 +1751,12 @@ void main() {
           coreCol += coreCol * amberRimCol * warmWrapA * 0.34 * warmAmt;
           emissiveCol += amberRimCol * warmRimA * 0.22 * warmAmt;
         }
+        if (snowAmt > 0.01 && (mId == 3 || mId == 8 || mId == 15)) {
+          // 모자 상단에도 눈 날씨 은은한 서리 기운을 살짝 얹어 솜결·주변 설경과 통일
+          float hatFrost = smoothstep(0.35, 0.90, N.y) * snowAmt;
+          vec3 hatFrostCol = mix(vec3(0.82, 0.89, 0.97), vec3(0.28, 0.41, 0.62), nightAmt);
+          coreCol = mix(coreCol, hatFrostCol, hatFrost * 0.18);
+        }
       }
     }
     coreAlpha = 1.0;
@@ -1821,15 +1877,76 @@ void main() {
   }
 
   float haloA = outlineAlpha * (1.0 - bodyA);
-  float outA = bodyA + haloA;
+  float baseA = bodyA + haloA;
+
+  // 눈 날씨(uSnowWeather > 0) 입가 앞 은은한 하얀 입김 (추가 드로우콜 0 · 근접~중거리에서 주기적 피어오름)
+  float breathAlpha = 0.0;
+  float breathT = tEnd;
+  if (snowAmt > 0.02 && camDist < 22.0 && uWorldAnim != 16 && uWorldAnim != 17 && uWorldAnim != 21) {
+    float bCyc = fract(tAnim * 0.30 + uPhase * 0.19);
+    if (bCyc > 0.06 && bCyc < 0.70) {
+      float uB = (bCyc - 0.06) / 0.64;
+      float envB = smoothstep(0.0, 0.20, uB) * (1.0 - smoothstep(0.44, 1.0, uB));
+      if (envB > 0.01) {
+#if ACTOR_KIND == 1
+        vec3 mouthQ = vec3(0.0, -0.09, 0.58);
+#elif ACTOR_KIND == 2
+        vec3 mouthQ = vec3(0.0, -0.07, 0.44);
+#else
+        vec3 mouthQ = vec3(0.0, -0.09, 0.49);
+#endif
+        float driftX = sin(tAnim * 2.1 + uPhase) * 0.042 * uB;
+        vec3 qP1 = mouthQ + vec3(driftX, 0.04 + uB * 0.26, 0.11 + uB * 0.34);
+        vec3 qP2 = mouthQ + vec3(-driftX * 0.65, 0.01 + uB * 0.15, 0.05 + uB * 0.19);
+        vec3 c1 = qP1 * rig.scale;
+        c1.xz = rot2(rig.yawAdd) * c1.xz;
+        c1 += rig.offset;
+        vec3 c2 = qP2 * rig.scale;
+        c2.xz = rot2(rig.yawAdd) * c2.xz;
+        c2 += rig.offset;
+
+        float r1 = mix(0.058, 0.165, uB);
+        float r2 = mix(0.046, 0.122, uB);
+        float dens = 0.0;
+
+        float tP1 = dot(c1 - ro, rd);
+        if (tP1 > tStart && tP1 < tEnd && (hitMat < 0.0 || tP1 < tHit + 0.06)) {
+          vec3 hit1 = ro + rd * tP1;
+          float d1 = length(hit1 - c1) / r1;
+          if (d1 < 1.35) {
+            float wisp1 = 0.74 + 0.26 * noise3(hit1 * 8.5 - vec3(0.0, uB * 2.4, 0.0));
+            dens += exp(-d1 * d1 * 2.35) * wisp1;
+            breathT = min(breathT, tP1);
+          }
+        }
+        float tP2 = dot(c2 - ro, rd);
+        if (tP2 > tStart && tP2 < tEnd && (hitMat < 0.0 || tP2 < tHit + 0.06)) {
+          vec3 hit2 = ro + rd * tP2;
+          float d2 = length(hit2 - c2) / r2;
+          if (d2 < 1.35) {
+            float wisp2 = 0.74 + 0.26 * noise3(hit2 * 9.5 - vec3(0.0, uB * 2.0, 1.3));
+            dens += exp(-d2 * d2 * 2.45) * wisp2 * 0.85;
+            breathT = min(breathT, tP2);
+          }
+        }
+        float lodFade = 1.0 - smoothstep(15.0, 22.0, camDist);
+        breathAlpha = clamp(dens * envB * snowAmt * lodFade * mix(0.46, 0.42, nightAmt), 0.0, 0.48);
+      }
+    }
+  }
+
+  float outA = breathAlpha + baseA * (1.0 - breathAlpha);
   if (outA < 0.02) discard;
 
   vec3 bodyPre = (furAccum + coreCol * coreAlpha * (1.0 - furAlpha)) * uWorldTint
     + emissiveCol * coreAlpha * (1.0 - furAlpha);
-  vec3 pre = bodyPre + outlineColLin * haloA;
+  vec3 basePre = bodyPre + outlineColLin * haloA;
+  vec3 breathColLin = mix(vec3(0.86, 0.92, 0.98), vec3(0.46, 0.60, 0.82), nightAmt);
+  vec3 pre = breathColLin * breathAlpha + basePre * (1.0 - breathAlpha);
   vec3 outLin = pre / outA;
 
-  float depthT = (hitMat >= 0.0) ? tHit : ((furAlpha > 0.01) ? minPlushT : minOutlineT);
+  float bodyDepthT = (hitMat >= 0.0) ? tHit : ((furAlpha > 0.01) ? minPlushT : minOutlineT);
+  float depthT = (baseA > 0.02) ? bodyDepthT : breathT;
   vec3 worldHit = localToWorldPos(ro + rd * depthT);
   vec4 clip = uViewProj * vec4(worldHit, 1.0);
   gl_FragDepth = (clip.z / clip.w) * 0.5 + 0.5;
@@ -1890,6 +2007,8 @@ export interface MongleActorRig {
   setHat(hat: WorldAdmiralHat | null): void;
   /** 우천 시 초록 연잎 우산 전개 강도(`0..1`)를 실시간 설정한다. */
   setRainUmbrella(v: number): void;
+  /** 눈 날씨 아바타 하얀 입김·은은한 서리 반짝임 강도(`0..1`)를 실시간 설정한다. */
+  setSnowWeather(v: number): void;
   /** 야간 별빛 제독 자체 발광 황금 림 오라 강도(`0..1`)를 실시간 설정한다. */
   setNightGlow(v: number): void;
   updatePose(options: {
@@ -1923,6 +2042,7 @@ export interface MongleActorRig {
     readonly flightRoll?: number | undefined;
     readonly flightPitch?: number | undefined;
     readonly rainUmbrella?: number | undefined;
+    readonly snowWeather?: number | undefined;
     readonly nightGlow?: number | undefined;
     /** 현재 장면의 밤 가중치(`0` 낮 .. `1` 밤, 야간 쿨 앰비언트·접지 음영·호버 외곽선 보정용). */
     readonly sceneNight?: number | undefined;
@@ -2829,6 +2949,7 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       uJumpVel: { value: 0 },
       uBlush: { value: 0 },
       uRainUmbrella: { value: 0 },
+      uSnowWeather: { value: 0 },
       uNightGlow: { value: 0 },
       uSceneNight: { value: 0 },
       uHover: { value: 0 },
@@ -2979,6 +3100,9 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     },
     setRainUmbrella(v) {
       mat.uniforms["uRainUmbrella"]!.value = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    },
+    setSnowWeather(v) {
+      mat.uniforms["uSnowWeather"]!.value = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
     },
     setNightGlow(v) {
       mat.uniforms["uNightGlow"]!.value = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
@@ -3206,6 +3330,9 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       mat.uniforms["uRigExprMode"]!.value = rigCurr.exprMode;
       if (opts.rainUmbrella !== undefined) {
         mat.uniforms["uRainUmbrella"]!.value = Math.max(0, Math.min(1, opts.rainUmbrella));
+      }
+      if (opts.snowWeather !== undefined) {
+        mat.uniforms["uSnowWeather"]!.value = Math.max(0, Math.min(1, Number.isFinite(opts.snowWeather) ? opts.snowWeather : 0));
       }
       if (opts.nightGlow !== undefined) {
         mat.uniforms["uNightGlow"]!.value = Math.max(0, Math.min(1, opts.nightGlow));

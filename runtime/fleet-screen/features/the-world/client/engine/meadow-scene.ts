@@ -365,6 +365,7 @@ export function createMeadowScene(
   // 공통 PBR 머티리얼 팔레트 — 전부 markSharedMaterial 등록해 rebuildWorld 시 보존, dispose 시 일괄 해제
   const windTimeUniform = { value: 0 };
   const meadowNightUniform = { value: 0 };
+  const meadowSnowUniform = { value: 0 };
   const meadowAtmoColorUniform = { value: new Color(0xcce6f2) };
   const sharedMaterials: (MeshStandardMaterial | MeshBasicMaterial)[] = [];
   const ownMat = <T extends MeshStandardMaterial | MeshBasicMaterial>(mat: T): T => {
@@ -484,6 +485,41 @@ export function createMeadowScene(
     bumpScale: 0.068,
     roughness: 0.74,
   }));
+  matRoofBase.customProgramCacheKey = () => "the-world-roof-snow-v1";
+  matRoofBase.onBeforeCompile = (shader) => {
+    shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
+    shader.vertexShader = `varying vec3 vRoofWorldPos;\nvarying float vRoofNormalY;\n` + shader.vertexShader
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 rwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          vec3 rwNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+        #else
+          vec4 rwPos = modelMatrix * vec4(transformed, 1.0);
+          vec3 rwNorm = normalize(mat3(modelMatrix) * objectNormal);
+        #endif
+        vRoofWorldPos = rwPos.xyz;
+        vRoofNormalY = rwNorm.y;
+        `,
+      );
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying vec3 vRoofWorldPos;\nvarying float vRoofNormalY;\n` + shader.fragmentShader
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        // 눈 날씨 지붕 상단 은은한 서리/설경 틴트 (지붕 고유 색감을 가리지 않고 경사 상단에 얇게 얹힘)
+        if (uSnow > 0.005) {
+          float roofUp = smoothstep(0.24, 0.80, vRoofNormalY);
+          float rDrift = 0.78 + 0.22 * (sin(vRoofWorldPos.x * 1.35 + cos(vRoofWorldPos.z * 1.25)) * 0.5 + 0.5);
+          vec3 roofSnowCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.30, 0.42, 0.60), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, roofSnowCol, roofUp * rDrift * uSnow * 0.50);
+        }
+        `,
+      );
+  };
   const matFoliageBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     map: textures.foliageMap,
@@ -492,10 +528,11 @@ export function createMeadowScene(
     roughness: 0.88,
     metalness: 0.0,
   }));
-  matFoliageBase.customProgramCacheKey = () => "the-world-foliage-v1";
+  matFoliageBase.customProgramCacheKey = () => "the-world-foliage-v2";
   matFoliageBase.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.vertexShader = `uniform float uWindTime;\nvarying vec3 vFoliageWorldPos;\nvarying float vFoliageNormalY;\n` + shader.vertexShader
       .replace(
         "#include <begin_vertex>",
@@ -516,7 +553,7 @@ export function createMeadowScene(
         vFoliageNormalY = fwNorm.y;
         `,
       );
-    shader.fragmentShader = `uniform float uNight;\nvarying vec3 vFoliageWorldPos;\nvarying float vFoliageNormalY;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying vec3 vFoliageWorldPos;\nvarying float vFoliageNormalY;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -531,6 +568,12 @@ export function createMeadowScene(
         float fLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         vec3 nightFoliage = mix(vec3(0.11, 0.17, 0.28), diffuseColor.rgb * vec3(0.36, 0.44, 0.64), 0.58) * max(0.45, fLuma * 1.15);
         diffuseColor.rgb = mix(diffuseColor.rgb, nightFoliage, uNight * 0.66);
+        // 눈 날씨 수관 상단 은은한 서리/설경 틴트 (잎 덩어리 위쪽만 부드럽게 감쌈)
+        if (uSnow > 0.005) {
+          float snowCap = smoothstep(0.22, 0.84, vFoliageNormalY) * (0.80 + 0.20 * (dapple * 0.5 + 0.5));
+          vec3 snowCanopyCol = mix(vec3(0.86, 0.92, 0.97), vec3(0.30, 0.43, 0.62), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowCanopyCol, snowCap * uSnow * 0.54);
+        }
         `,
       );
   };
@@ -539,9 +582,10 @@ export function createMeadowScene(
     roughness: 0.78,
     metalness: 0.0,
   }));
-  matBlossomBase.customProgramCacheKey = () => "the-world-blossom-v2";
+  matBlossomBase.customProgramCacheKey = () => "the-world-blossom-v3";
   matBlossomBase.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.vertexShader = `varying float vBlossomNormalY;\n` + shader.vertexShader
       .replace(
         "#include <begin_vertex>",
@@ -554,7 +598,7 @@ export function createMeadowScene(
         #endif
         `,
       );
-    shader.fragmentShader = `uniform float uNight;\nvarying float vBlossomNormalY;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying float vBlossomNormalY;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -563,6 +607,12 @@ export function createMeadowScene(
         diffuseColor.rgb *= mix(0.86, 1.08, smoothstep(-0.3, 0.85, vBlossomNormalY));
         // 야간 꽃송이 감광: 원색 사탕 구슬처럼 튀거나 자체 발광하지 않도록 달빛 파스텔 톤으로 자연 감쇠
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.32, 0.40, 0.60), uNight * 0.72);
+        // 눈 날씨 꽃송이 상단 은은한 슈거 서리 틴트
+        if (uSnow > 0.005) {
+          float bFrost = smoothstep(0.30, 0.88, vBlossomNormalY) * uSnow;
+          vec3 bSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.36, 0.48, 0.66), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, bSnowCol, bFrost * 0.34);
+        }
         `,
       );
   };
@@ -909,9 +959,10 @@ export function createMeadowScene(
     roughness: 0.90,
     metalness: 0.02,
   });
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v1";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v2";
   terrainMat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uAtmoColor"] = meadowAtmoColorUniform;
     shader.vertexShader = `varying vec3 vTerrainWorldPos;\n` + shader.vertexShader
       .replace(
@@ -921,7 +972,7 @@ export function createMeadowScene(
         vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
         `,
       );
-    shader.fragmentShader = `uniform float uNight;\nuniform vec3 uAtmoColor;\nvarying vec3 vTerrainWorldPos;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform vec3 uAtmoColor;\nvarying vec3 vTerrainWorldPos;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -933,6 +984,25 @@ export function createMeadowScene(
           float hPatch2 = cos((vTerrainWorldPos.x - vTerrainWorldPos.z) * 0.085) * 0.5 + 0.5;
           float hGrain = (hPatch1 * 0.65 + hPatch2 * 0.35) * 2.0 - 1.0;
           diffuseColor.rgb *= 1.0 + hGrain * 0.085 * hillMask;
+        }
+        // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
+        if (uSnow > 0.005) {
+          float sDrift1 = sin(vTerrainWorldPos.x * 0.11 + cos(vTerrainWorldPos.z * 0.095) * 1.6) * 0.5 + 0.5;
+          float sDrift2 = cos((vTerrainWorldPos.x * 0.24 - vTerrainWorldPos.z * 0.19) + sin(vTerrainWorldPos.x * 0.07)) * 0.5 + 0.5;
+          float sMicro = sin(vTerrainWorldPos.x * 0.92 + vTerrainWorldPos.z * 0.78) * 0.5 + 0.5;
+          float snowPatch = clamp(sDrift1 * 0.54 + sDrift2 * 0.32 + sMicro * 0.14, 0.0, 1.0);
+          float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
+          // 광장 돌바닥·시냇물 바닥 경계는 얇게 서리만 얹혀 보행 동선과 물가를 선명히 유지
+          float plazaSoft = smoothstep(2.4, 6.2, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
+          float bankMask = smoothstep(-0.08, 0.28, vTerrainWorldPos.y);
+          float snowCov = clamp((mix(0.28, 0.56, snowPatch) + elevBoost) * mix(0.62, 1.0, plazaSoft) * bankMask, 0.0, 0.64);
+          vec3 snowGroundDay = mix(vec3(0.80, 0.87, 0.92), vec3(0.90, 0.94, 0.98), snowPatch);
+          vec3 snowGroundNight = mix(vec3(0.24, 0.35, 0.52), vec3(0.36, 0.48, 0.66), snowPatch);
+          vec3 snowTint = mix(snowGroundDay, snowGroundNight, uNight);
+          // 짙은 여름 초록의 과채도를 먼저 살짝 가라앉힌 뒤 은은한 설경 베일을 합성
+          float tLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 cooledBase = mix(diffuseColor.rgb, vec3(tLuma) * mix(vec3(0.92, 0.97, 1.02), vec3(0.68, 0.80, 0.98), uNight), uSnow * 0.34);
+          diffuseColor.rgb = mix(cooledBase, snowTint, snowCov * uSnow);
         }
         `,
       )
@@ -966,6 +1036,8 @@ export function createMeadowScene(
   const atmoSunsetColor = new Color(0xe3a586);
   const atmoNightColor = new Color(0x162540);
   const atmoRainColor = new Color(0x8fa6ba);
+  const atmoSnowDayColor = new Color(0xdceaf5);
+  const atmoSnowNightColor = new Color(0x1d314f);
   const brookMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
@@ -1530,6 +1602,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   // 살아있는 초원 생태계: 파스텔 나비 16마리(butterfly.glb) + 시냇물 비단잉어 10마리(koi-fish.glb)
   let currentWeather: WorldWeatherMode = "clear";
   let rainStrength = 0;
+  let snowStrength = 0;
 
   const ecosystemButterflyGroup = new Group();
   const ecosystemKoiGroup = new Group();
@@ -2442,11 +2515,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     metalness: 0.0,
     side: DoubleSide,
   });
-  grassMat.customProgramCacheKey = () => "the-world-grass-v1";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v2";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uGrassMaxH"] = grassMaxHeightUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.vertexShader = `uniform float uWindTime;\nuniform float uGrassMaxH;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.vertexShader
       .replace(
         "#include <beginnormal_vertex>",
@@ -2478,7 +2552,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       #endif
       `,
     );
-    shader.fragmentShader = `uniform float uNight;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
@@ -2491,6 +2565,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         float gLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.24, 0.38, 0.56), vBladeH) * max(0.35, gLuma * 1.45);
         diffuseColor.rgb = mix(diffuseColor.rgb, midnightBlade, uNight * 0.72);
+        // 눈 날씨 풀잎 끝 은은한 서리 틴트 (지면 설경과 자연스럽게 조화)
+        if (uSnow > 0.005) {
+          float tipFrost = smoothstep(0.20, 1.0, vBladeH);
+          vec3 frostBlade = mix(vec3(0.84, 0.91, 0.96), vec3(0.32, 0.46, 0.65), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, frostBlade, (0.18 + tipFrost * 0.44) * uSnow);
+        }
         `,
       )
       .replace(
@@ -2945,6 +3025,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const horizonTrunkNightTint = new Color(0x273245);
   const horizonCanopyDayTint = new Color(0xdcece2);
   const horizonCanopyRainTint = new Color(0x9fb5be);
+  const horizonCanopySnowTint = new Color(0xc7dae8);
   const horizonCanopyNightTint = new Color(0x476186);
 
   const horizonTrunkMat = ownMat(new MeshStandardMaterial({
@@ -2957,9 +3038,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     roughness: 0.92,
     metalness: 0.0,
   }));
-  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v1";
+  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v2";
   horizonCanopyMat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uAtmoColor"] = meadowAtmoColorUniform;
     shader.vertexShader = `varying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n` + shader.vertexShader
       .replace(
@@ -2977,12 +3059,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         vHorizonNormalY = hwNorm.y;
         `,
       );
-    shader.fragmentShader = `uniform float uNight;\nuniform vec3 uAtmoColor;\nvarying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform vec3 uAtmoColor;\nvarying vec3 vHorizonWorldPos;\nvarying float vHorizonNormalY;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
         diffuseColor.rgb *= mix(0.80, 1.08, smoothstep(-0.25, 0.85, vHorizonNormalY));
+        if (uSnow > 0.005) {
+          float hSnowCap = smoothstep(0.24, 0.86, vHorizonNormalY) * uSnow;
+          vec3 hSnowCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.32, 0.45, 0.64), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, hSnowCol, hSnowCap * 0.48);
+        }
         `,
       )
       .replace(
@@ -3063,13 +3150,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   lighthouseBeamPivot.visible = false;
   root.add(lighthouseBeamPivot);
 
-  // 중앙 광장 「별빛 연못」 전용 유기적 수면·카우스틱·별빛 반짝임 셰이더 메시 (0/8 방생 상태에서도 입체 수면감 유지)
+  // 중앙 광장 「별빛 연못」 전용 유기적 수면·카우스틱·별빛 반짝임·우천 빗방울 파문 셰이더 메시 (0/8 방생 상태에서도 입체 수면감 유지)
   const pondWaterGeo = new CylinderGeometry(1.56, 1.56, 0.04, 36);
   const pondWaterMat = new ShaderMaterial({
     glslVersion: GLSL3,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
+      uRain: { value: 0 },
     },
     vertexShader: /* glsl */ `
       out vec3 vLocalPos;
@@ -3081,8 +3169,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uNight;
+      uniform float uRain;
       in vec3 vLocalPos;
       out vec4 fragColor;
+      vec2 pondHash22(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.xx + p3.yz) * p3.zy);
+      }
       void main() {
         vec2 p = vLocalPos.xz;
         float r = length(p) / 1.56;
@@ -3113,6 +3207,41 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         float sp = sin(p.x * 19.0 + uTime * 2.1) * cos(p.y * 21.0 - uTime * 1.7);
         float sparkle = smoothstep(0.92, 0.995, sp) * smoothstep(0.95, 0.15, r);
         baseCol += vec3(1.0, 0.98, 0.88) * sparkle * mix(0.24, 0.65, uNight);
+
+        // 비 날씨(uRain > 0): 시냇물과 결을 맞춘 잔잔한 동심원 빗방울 파문 (명암 골+마루 대비로 낮에도 또렷하되 은은하게)
+        if (uRain > 0.01) {
+          // 흐린 비 하늘 반사를 반영해 낮 수면의 과도한 밝기를 살짝 눌러 빗방울 파문 가독성 확보
+          baseCol *= mix(1.0, 0.80, uRain * (1.0 - uNight * 0.65));
+          float rimMask = smoothstep(0.98, 0.64, r);
+
+          vec2 rp1 = p * 1.40;
+          vec2 c1Cell = floor(rp1);
+          vec2 c1Loc = fract(rp1) - 0.5;
+          vec2 rnd1 = pondHash22(c1Cell);
+          float ph1 = fract(uTime * 1.12 + rnd1.x * 3.7 + rnd1.y * 5.3);
+          float d1 = length(c1Loc - (rnd1 - 0.5) * 0.42);
+          float fade1 = (1.0 - ph1) * (1.0 - ph1 * 0.65);
+          float crest1 = smoothstep(0.078, 0.012, abs(d1 - ph1 * 0.44)) * fade1;
+          float trough1 = smoothstep(0.070, 0.010, abs(d1 - max(0.0, ph1 - 0.08) * 0.44)) * fade1;
+          float inner1 = smoothstep(0.056, 0.008, abs(d1 - max(0.0, ph1 - 0.16) * 0.44)) * fade1 * 0.52;
+
+          vec2 rp2 = p * 2.05 + vec2(3.7, 2.1);
+          vec2 c2Cell = floor(rp2);
+          vec2 c2Loc = fract(rp2) - 0.5;
+          vec2 rnd2 = pondHash22(c2Cell);
+          float ph2 = fract(uTime * 1.38 + rnd2.x * 4.1 + rnd2.y * 2.9);
+          float d2 = length(c2Loc - (rnd2 - 0.5) * 0.40);
+          float fade2 = (1.0 - ph2) * (1.0 - ph2 * 0.65);
+          float crest2 = smoothstep(0.072, 0.012, abs(d2 - ph2 * 0.42)) * fade2;
+          float trough2 = smoothstep(0.064, 0.010, abs(d2 - max(0.0, ph2 - 0.08) * 0.42)) * fade2;
+
+          float troughMask = clamp((trough1 + trough2 * 0.75) * uRain * rimMask, 0.0, 0.85);
+          float crestMask = clamp((crest1 + inner1 + crest2 * 0.82) * uRain * rimMask, 0.0, 0.95);
+          vec3 troughCol = mix(vec3(0.08, 0.30, 0.42), vec3(0.04, 0.12, 0.24), uNight);
+          vec3 rippleCol = mix(vec3(0.96, 0.99, 1.0), vec3(0.66, 0.84, 1.0), uNight);
+          baseCol = mix(baseCol, troughCol, troughMask * 0.34);
+          baseCol = mix(baseCol, rippleCol, crestMask * 0.78);
+        }
 
         fragColor = vec4(baseCol, 1.0);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
@@ -8821,14 +8950,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       const targetRain = currentWeather === "rain" ? 1 : 0;
       rainStrength += (targetRain - rainStrength) * Math.min(1, dt * 3.2);
+      const targetSnow = currentWeather === "snow" ? 1 : 0;
+      snowStrength += (targetSnow - snowStrength) * Math.min(1, dt * 2.4);
+      if (snowStrength < 0.004 && targetSnow === 0) snowStrength = 0;
+      else if (snowStrength > 0.996 && targetSnow === 1) snowStrength = 1;
+      meadowSnowUniform.value = snowStrength;
+
       terrainMat.color.copy(terrainDayTint).lerp(terrainNightTint, nightFactor * 0.72);
       if (rainStrength > 0.004) {
         // 비 올 때 촉촉하게 젖은 초원·흙바닥 색감 및 미세 광택 보정
         terrainMat.color.multiplyScalar(1 - rainStrength * 0.16);
       }
-      terrainMat.roughness = 0.90 - rainStrength * 0.34;
+      terrainMat.roughness = 0.90 - rainStrength * 0.34 + snowStrength * 0.06;
       terrainMat.metalness = 0.02 + rainStrength * 0.07;
-      // 176m 외곽 언덕·원경 수목 대기 원근 안개 색상을 낮·노을·밤·비 시간대와 은은하게 동기화
+      // 176m 외곽 언덕·원경 수목 대기 원근 안개 색상을 낮·노을·밤·비·눈 시간대와 은은하게 동기화
       const sunsetWeight = Math.max(0, 1 - Math.abs(nightFactor - 0.38) * 2.6);
       meadowAtmoColorUniform.value
         .copy(atmoDayColor)
@@ -8837,9 +8972,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (rainStrength > 0.004) {
         meadowAtmoColorUniform.value.lerp(atmoRainColor, rainStrength * 0.48 * (1 - nightFactor * 0.65));
       }
+      if (snowStrength > 0.004) {
+        meadowAtmoColorUniform.value.lerp(
+          nightFactor > 0.5 ? atmoSnowNightColor : atmoSnowDayColor,
+          snowStrength * 0.38,
+        );
+      }
       horizonCanopyMat.color
         .copy(horizonCanopyDayTint)
         .lerp(horizonCanopyRainTint, rainStrength * 0.65)
+        .lerp(horizonCanopySnowTint, snowStrength * 0.36)
         .lerp(horizonCanopyNightTint, nightFactor * 0.78);
       horizonTrunkMat.color.copy(horizonTrunkDayTint).lerp(horizonTrunkNightTint, nightFactor * 0.78);
       matSmoke.color.copy(smokeDayTint).lerp(smokeNightTint, nightFactor * 0.78);
@@ -8848,9 +8990,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       matCloud.color.copy(cloudDayTint).lerp(cloudNightTint, nightFactor * 0.72);
       matCloud.emissive.copy(cloudNightEmissive);
       matCloud.emissiveIntensity = nightFactor * 0.42;
-      // 중앙 광장 「별빛 연못」 수면 카우스틱 & 야간 반사 갱신
+      // 중앙 광장 「별빛 연못」 수면 카우스틱 · 야간 반사 · 우천 빗방울 파문 갱신
       pondWaterMat.uniforms["uTime"]!.value = elapsed;
       pondWaterMat.uniforms["uNight"]!.value = nightFactor;
+      pondWaterMat.uniforms["uRain"]!.value = rainStrength;
       // 서쪽 언덕 「별빛 등대」 야간·노을 회전 볼류메트릭 빔 콘
       const lhBeamFade = smoothstep(0.16, 0.72, nightFactor);
       lighthouseBeamPivot.visible = lhBeamFade > 0.01;
@@ -8865,6 +9008,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       assetRegistry.update(dt);
       assetRegistry.setNightFactor(nightFactor);
+      assetRegistry.setSnowFactor(snowStrength);
 
       // 구역 호버 부드러운 페이드 인/아웃 링 & 은은한 수직 아우라 + 선택 링 셰이더 갱신 (0-GC)
       const hoverActive = Boolean(
