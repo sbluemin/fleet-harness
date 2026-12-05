@@ -1,19 +1,23 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { memo, useEffect } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import type { TheWorldClientDeps } from "../deps.js";
 import { getWorldT } from "../i18n/index.js";
-import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
+import type { StandupCommodoreEntry, StandupFilterMode } from "../standup/standup-status-adapter.js";
 import { WorldIcon } from "./world-icons.js";
 
 export interface WorldStandupOverlayProps {
   readonly open: boolean;
   readonly entries: readonly StandupCommodoreEntry[];
+  readonly filterMode: StandupFilterMode;
+  readonly agendaCount: number;
+  readonly totalCommodoreCount: number;
   readonly focusedCommodoreId: string | null;
   readonly clearedIds: ReadonlySet<string>;
   readonly celebratedCommodoreId: string | null;
   readonly deps: Pick<TheWorldClientDeps, "renderCommodoreAsks" | "openCreateCommodore">;
   readonly locale: ConsoleLocale | undefined;
+  readonly onChangeFilter: (mode: StandupFilterMode) => void;
   readonly onSelectCommodore: (commodoreId: string) => void;
   readonly onStepCommodore: (delta: -1 | 1) => void;
   readonly onCheckOffCommodore: (commodoreId: string) => void;
@@ -28,16 +32,22 @@ export interface WorldStandupOverlayProps {
  *
  * - 광장에 모인 사령관들의 머리 위 요약 카드(`WorldLabelsOverlay`)와 쌍을 이루어
  *   열린 질문(`renderCommodoreAsks`)·검토 목표·브리핑을 사령관별로 순차 처리한다.
+ * - 안건 있음(확인 필요·진행 중) 우선 필터와 전체 사령관 토글, 로스터 자동 스크롤 및
+ *   좌우 스크롤 힌트로 소규모(3명)부터 대규모(18명+)까지 빠르게 순차 확인한다.
  * - 기존 개별 드로어·채팅 흐름은 `대화창 열기`로 그대로 유지하며, `Esc` 또는 닫기 버튼으로 언제든 종료할 수 있다.
  */
 export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   open,
   entries,
+  filterMode,
+  agendaCount,
+  totalCommodoreCount,
   focusedCommodoreId,
   clearedIds,
   celebratedCommodoreId,
   deps,
   locale,
+  onChangeFilter,
   onSelectCommodore,
   onStepCommodore,
   onCheckOffCommodore,
@@ -47,6 +57,40 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   onClose,
 }: WorldStandupOverlayProps) {
   const t = getWorldT(locale);
+  const rosterRef = useRef<HTMLDivElement | null>(null);
+  const pillRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const [scrollHints, setScrollHints] = useState<{ readonly left: boolean; readonly right: boolean }>({
+    left: false,
+    right: false,
+  });
+
+  const syncScrollHints = useCallback(() => {
+    const el = rosterRef.current;
+    if (!el) {
+      setScrollHints((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const nextLeft = el.scrollLeft > 4;
+    const nextRight = maxScroll > 4 && el.scrollLeft < maxScroll - 4;
+    setScrollHints((prev) =>
+      prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight },
+    );
+  }, []);
+
+  const handleNudgeRoster = useCallback((direction: -1 | 1) => {
+    const el = rosterRef.current;
+    if (!el) return;
+    const step = Math.max(180, Math.round(el.clientWidth * 0.52));
+    const prefersReduced =
+      typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollBy({
+      left: direction * step,
+      behavior: prefersReduced ? "auto" : "smooth",
+    });
+  }, []);
 
   useEffect(() => {
     if (!open || entries.length <= 1) return;
@@ -71,15 +115,110 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [entries.length, onStepCommodore, open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const el = rosterRef.current;
+    if (!el) return;
+    syncScrollHints();
+    const rafId = window.requestAnimationFrame(syncScrollHints);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncScrollHints);
+      ro.observe(el);
+    }
+    el.addEventListener("scroll", syncScrollHints, { passive: true });
+    window.addEventListener("resize", syncScrollHints);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      el.removeEventListener("scroll", syncScrollHints);
+      window.removeEventListener("resize", syncScrollHints);
+    };
+  }, [entries.length, filterMode, open, syncScrollHints]);
+
+  const focusedIndexForEffect = Math.max(
+    0,
+    entries.findIndex((e) => e.commodoreId === focusedCommodoreId),
+  );
+  const activeCommodoreId = entries[focusedIndexForEffect]?.commodoreId ?? entries[0]?.commodoreId ?? null;
+
+  const scrollFocusedTabIntoView = useCallback(
+    (instant = false) => {
+      if (!open || !activeCommodoreId) return;
+      const rosterEl = rosterRef.current;
+      const btn = pillRefs.current.get(activeCommodoreId);
+      if (!btn) return;
+      const prefersReduced =
+        instant
+        || (typeof window !== "undefined"
+          && typeof window.matchMedia === "function"
+          && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      const behavior: ScrollBehavior = prefersReduced ? "auto" : "smooth";
+      if (rosterEl && focusedIndexForEffect === 0) {
+        rosterEl.scrollTo({ left: 0, behavior });
+      } else if (rosterEl && focusedIndexForEffect === entries.length - 1) {
+        rosterEl.scrollTo({ left: rosterEl.scrollWidth, behavior });
+      } else if (typeof btn.scrollIntoView === "function") {
+        btn.scrollIntoView({
+          behavior,
+          inline: "nearest",
+          block: "nearest",
+        });
+      }
+    },
+    [activeCommodoreId, entries.length, focusedIndexForEffect, open],
+  );
+
+  useEffect(() => {
+    if (!open || !activeCommodoreId) return;
+    scrollFocusedTabIntoView(false);
+    const rafId = window.requestAnimationFrame(syncScrollHints);
+    const timerId = window.setTimeout(syncScrollHints, 320);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [activeCommodoreId, entries.length, filterMode, open, scrollFocusedTabIntoView, syncScrollHints]);
+
+  // 좌·우 스크롤 버튼(flex 형제) 마운트/언마운트로 로스터 가용 폭이 변했을 때 끝 탭이 페이드에 걸리지 않도록 즉시 재정렬한다.
+  useEffect(() => {
+    if (!open || !activeCommodoreId) return;
+    const rosterEl = rosterRef.current;
+    const btn = pillRefs.current.get(activeCommodoreId);
+    if (!rosterEl || !btn) return;
+    if (focusedIndexForEffect === entries.length - 1 && scrollHints.right) {
+      rosterEl.scrollLeft = rosterEl.scrollWidth;
+      syncScrollHints();
+      return;
+    }
+    if (focusedIndexForEffect === 0 && scrollHints.left) {
+      rosterEl.scrollLeft = 0;
+      syncScrollHints();
+      return;
+    }
+    const rosterRect = rosterEl.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    if (btnRect.left < rosterRect.left + 8 || btnRect.right > rosterRect.right - 8) {
+      scrollFocusedTabIntoView(true);
+      syncScrollHints();
+    }
+  }, [
+    activeCommodoreId,
+    entries.length,
+    focusedIndexForEffect,
+    open,
+    scrollFocusedTabIntoView,
+    scrollHints.left,
+    scrollHints.right,
+    syncScrollHints,
+  ]);
+
   if (!open) return null;
 
   const totalCount = entries.length;
   const clearedCount = entries.filter((e) => clearedIds.has(e.commodoreId)).length;
   const allCleared = totalCount > 0 && clearedCount >= totalCount;
-  const focusedIndex = Math.max(
-    0,
-    entries.findIndex((e) => e.commodoreId === focusedCommodoreId),
-  );
+  const focusedIndex = focusedIndexForEffect;
   const focused = entries[focusedIndex] ?? entries[0] ?? null;
   const focusedCleared = focused ? clearedIds.has(focused.commodoreId) : false;
   const focusedCelebrated = focused !== null && focused.commodoreId === celebratedCommodoreId;
@@ -87,6 +226,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     (e) => e.commodoreId !== focused?.commodoreId && !clearedIds.has(e.commodoreId),
   ).length;
   const progressPct = totalCount > 0 ? Math.round((clearedCount / totalCount) * 100) : 0;
+  const showFilterToggle = agendaCount > 0 && agendaCount < totalCommodoreCount;
 
   return (
     <section
@@ -105,6 +245,30 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
             <span className="the-world-standup-progress-pill">
               {t("theWorld.standup.progressCount", { done: clearedCount, total: totalCount })}
             </span>
+          ) : null}
+          {showFilterToggle ? (
+            <div
+              className="the-world-standup-filter-group"
+              role="group"
+              aria-label={t("theWorld.standup.filterGroupAria")}
+            >
+              <button
+                type="button"
+                className={`the-world-standup-filter-btn${filterMode === "agenda" ? " is-active" : ""}`}
+                aria-pressed={filterMode === "agenda"}
+                onClick={() => onChangeFilter("agenda")}
+              >
+                {t("theWorld.standup.filterAgenda", { count: agendaCount })}
+              </button>
+              <button
+                type="button"
+                className={`the-world-standup-filter-btn${filterMode === "all" ? " is-active" : ""}`}
+                aria-pressed={filterMode === "all"}
+                onClick={() => onChangeFilter("all")}
+              >
+                {t("theWorld.standup.filterAll", { count: totalCommodoreCount })}
+              </button>
+            </div>
           ) : null}
         </div>
 
@@ -150,30 +314,68 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
       ) : null}
 
       {totalCount > 0 ? (
-        <div className="the-world-standup-roster" role="tablist" aria-label={t("theWorld.standup.rosterAria")}>
-          {entries.map((entry) => {
-            const isSelected = focused?.commodoreId === entry.commodoreId;
-            const isCleared = clearedIds.has(entry.commodoreId);
-            const isCelebrated = entry.commodoreId === celebratedCommodoreId;
-            return (
-              <button
-                key={entry.commodoreId}
-                type="button"
-                role="tab"
-                aria-selected={isSelected}
-                className={`the-world-standup-roster-pill${isSelected ? " is-active" : ""}${isCleared ? " is-cleared" : ""}${entry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isCelebrated ? " is-celebrated" : ""}`}
-                onClick={() => onSelectCommodore(entry.commodoreId)}
-              >
-                <span className="the-world-tone-dot" data-tone={entry.tone} />
-                <span className="the-world-standup-roster-name">{entry.name}</span>
-                {isCleared ? (
-                  <span className="the-world-standup-roster-check" aria-hidden="true">✓</span>
-                ) : entry.attentionCount > 0 ? (
-                  <span className="the-world-standup-roster-count">{entry.attentionCount}</span>
-                ) : null}
-              </button>
-            );
-          })}
+        <div
+          className={`the-world-standup-roster-wrap${scrollHints.left ? " has-left-overflow" : ""}${scrollHints.right ? " has-right-overflow" : ""}`}
+        >
+          {scrollHints.left ? (
+            <button
+              type="button"
+              className="the-world-standup-roster-scroll-btn is-left"
+              aria-label={t("theWorld.standup.rosterScrollLeftAria")}
+              title={t("theWorld.standup.rosterScrollLeftAria")}
+              onClick={() => handleNudgeRoster(-1)}
+            >
+              <span aria-hidden="true">‹</span>
+            </button>
+          ) : null}
+          <div
+            ref={rosterRef}
+            className="the-world-standup-roster"
+            role="tablist"
+            aria-label={t("theWorld.standup.rosterAria")}
+          >
+            {entries.map((entry) => {
+              const isSelected = focused?.commodoreId === entry.commodoreId;
+              const isCleared = clearedIds.has(entry.commodoreId);
+              const isCelebrated = entry.commodoreId === celebratedCommodoreId;
+              return (
+                <button
+                  key={entry.commodoreId}
+                  ref={(node) => {
+                    if (node) {
+                      pillRefs.current.set(entry.commodoreId, node);
+                    } else {
+                      pillRefs.current.delete(entry.commodoreId);
+                    }
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`the-world-standup-roster-pill${isSelected ? " is-active" : ""}${isCleared ? " is-cleared" : ""}${entry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                  onClick={() => onSelectCommodore(entry.commodoreId)}
+                >
+                  <span className="the-world-tone-dot" data-tone={entry.tone} />
+                  <span className="the-world-standup-roster-name">{entry.name}</span>
+                  {isCleared ? (
+                    <span className="the-world-standup-roster-check" aria-hidden="true">✓</span>
+                  ) : entry.attentionCount > 0 ? (
+                    <span className="the-world-standup-roster-count">{entry.attentionCount}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+          {scrollHints.right ? (
+            <button
+              type="button"
+              className="the-world-standup-roster-scroll-btn is-right"
+              aria-label={t("theWorld.standup.rosterScrollRightAria")}
+              title={t("theWorld.standup.rosterScrollRightAria")}
+              onClick={() => handleNudgeRoster(1)}
+            >
+              <span aria-hidden="true">›</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -204,6 +406,15 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
             </div>
           </div>
           <div className="the-world-standup-finale-actions">
+            {filterMode === "agenda" && totalCommodoreCount > totalCount ? (
+              <button
+                type="button"
+                className="the-world-standup-secondary-btn"
+                onClick={() => onChangeFilter("all")}
+              >
+                {t("theWorld.standup.viewAllBtn", { count: totalCommodoreCount })}
+              </button>
+            ) : null}
             <button
               type="button"
               className="the-world-standup-secondary-btn"

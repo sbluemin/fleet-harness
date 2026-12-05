@@ -18,6 +18,7 @@ import {
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
 import {
+  WORLD_NOTICE_BOARD_POS,
   WORLD_ROUNDTABLE_POS,
   type WorldActorEmote,
   type WorldActorSpec,
@@ -1399,20 +1400,41 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       baseRadius + 2.85,
       Math.max(2.6, baseRadius - 1.15),
       baseRadius + 4.2,
+      baseRadius + 5.6,
+      baseRadius + 7.0,
+      baseRadius + 8.4,
     ];
     const picked: Array<{ x: number; z: number; az: number }> = [];
 
-    const tryPickPass = (minClearance: number, minSlotDist: number, minPlayerDist: number, anglePad: number): void => {
-      const minSlotD2 = minSlotDist * minSlotDist;
+    const isFarFromPicked = (x: number, z: number, minDist: number): boolean => {
+      const minD2 = minDist * minDist;
+      for (let pi = 0; pi < picked.length; pi += 1) {
+        const p = picked[pi]!;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        if (dx * dx + dz * dz < minD2) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const tryPickPass = (
+      minClearance: number,
+      minSlotDist: number,
+      minPlayerDist: number,
+      anglePad: number,
+      fullCircle = false,
+    ): void => {
       const minPlayerD2 = minPlayerDist * minPlayerDist;
-      const angStart = -anglePad;
-      const angSpan = Math.PI + anglePad * 2;
-      const samplesPerRing = Math.max(18, count * 4);
+      const angStart = fullCircle ? 0 : -anglePad;
+      const angSpan = fullCircle ? Math.PI * 2 : Math.PI + anglePad * 2;
+      const samplesPerRing = Math.max(20, count * 4);
 
       for (let ri = 0; ri < ringRadii.length && picked.length < count; ri += 1) {
         const r = ringRadii[ri]!;
         for (let si = 0; si <= samplesPerRing && picked.length < count; si += 1) {
-          const u = si / samplesPerRing;
+          const u = fullCircle ? si / (samplesPerRing + 1) : si / samplesPerRing;
           const ang = angStart + u * angSpan;
           const cx = centerX + Math.cos(ang) * r;
           const cz = centerZ + Math.sin(ang) * (r * zScale);
@@ -1420,18 +1442,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           const pdx = cx - lastPlayerX;
           const pdz = cz - lastPlayerZ;
           if (pdx * pdx + pdz * pdz < minPlayerD2) continue;
-
-          let tooClose = false;
-          for (let pi = 0; pi < picked.length; pi += 1) {
-            const p = picked[pi]!;
-            const dx = cx - p.x;
-            const dz = cz - p.z;
-            if (dx * dx + dz * dz < minSlotD2) {
-              tooClose = true;
-              break;
-            }
-          }
-          if (!tooClose) {
+          if (isFarFromPicked(cx, cz, minSlotDist)) {
             picked.push({ x: cx, z: cz, az: wrapRallyAzimuth(cx, cz, centerX, centerZ) });
           }
         }
@@ -1442,15 +1453,32 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     tryPickPass(2, 2.15, 1.85, arcPadRad);
     // 2차: 인원이 많거나 광장이 혼잡할 때 측면 각도 확장 및 간격 소폭 완화
     if (picked.length < count) tryPickPass(2, 1.92, 1.5, arcPadRad + 0.45);
-    if (picked.length < count) tryPickPass(1, 1.80, 1.2, arcPadRad + 0.75);
-    // 최후 폴백: 남은 인원도 최소한 열린 셀에 분산 배치
+    if (picked.length < count) tryPickPass(1, 1.76, 1.2, arcPadRad + 0.75);
+    if (picked.length < count) tryPickPass(1, 1.66, 1.0, 0, true);
+    // 최후 폴백: snapToOpen 결과를 포함해 모든 후보에 기존 슬롯 최소 간격(minSlotDist)을 검사한다.
+    let fallbackStep = 0;
+    const maxFallbackSteps = Math.max(160, count * 16);
+    while (picked.length < count && fallbackStep < maxFallbackSteps) {
+      const ringOffset = Math.floor(fallbackStep / 18);
+      const radius = baseRadius + 2.2 + ringOffset * 1.65;
+      const ang = (fallbackStep % 18) * ((Math.PI * 2) / 18) + ringOffset * 0.23;
+      const rawX = centerX + Math.cos(ang) * radius;
+      const rawZ = centerZ + Math.sin(ang) * (radius * zScale);
+      const s = navGrid ? navGrid.snapToOpen(rawX, rawZ, false) : { x: rawX, z: rawZ };
+      const minFallbackDist = ringOffset < 4 ? 1.62 : 1.44;
+      if (isFarFromPicked(s.x, s.z, minFallbackDist)) {
+        picked.push({ x: s.x, z: s.z, az: wrapRallyAzimuth(s.x, s.z, centerX, centerZ) });
+      }
+      fallbackStep += 1;
+    }
+    // 극단적 혼잡 시에도 동일 좌표 중복을 방지하기 위해 외곽 비겹침 좌표로 보충한다.
     while (picked.length < count) {
       const idx = picked.length;
-      const ang = -arcPadRad + (idx / Math.max(1, count - 1)) * (Math.PI + arcPadRad * 2);
-      const rawX = centerX + Math.cos(ang) * (baseRadius + 2.2);
-      const rawZ = centerZ + Math.sin(ang) * ((baseRadius + 2.2) * zScale);
-      const s = navGrid ? navGrid.snapToOpen(rawX, rawZ, false) : { x: rawX, z: rawZ };
-      picked.push({ x: s.x, z: s.z, az: wrapRallyAzimuth(s.x, s.z, centerX, centerZ) });
+      const ang = idx * 2.399963229728653; // golden angle
+      const radius = baseRadius + 4.5 + Math.sqrt(idx + 1) * 1.45;
+      const rawX = centerX + Math.cos(ang) * radius;
+      const rawZ = centerZ + Math.sin(ang) * (radius * zScale);
+      picked.push({ x: rawX, z: rawZ, az: wrapRallyAzimuth(rawX, rawZ, centerX, centerZ) });
     }
 
     picked.sort((a, b) => a.az - b.az);
@@ -1962,6 +1990,226 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     }
   }
 
+  function allocateExclusiveStandupSlots(
+    commodores: readonly LiveActorMotion[],
+    viewerX: number,
+    viewerZ: number,
+  ): Map<string, { readonly x: number; readonly z: number }> {
+    const count = commodores.length;
+    const allocated = new Map<string, { readonly x: number; readonly z: number }>();
+    if (count === 0) return allocated;
+
+    const arcCenterX = -0.15;
+    const arcCenterZ = 0.65;
+    const picked: Array<{ x: number; z: number; row: number }> = [];
+
+    const isClearOfPlazaProps = (x: number, z: number): boolean => {
+      if (Math.hypot(x - PLAZA_LAYOUT.campfire.x, z - PLAZA_LAYOUT.campfire.z) < 2.25) return false;
+      if (Math.hypot(x - PLAZA_LAYOUT.well.x, z - PLAZA_LAYOUT.well.z) < 1.92) return false;
+      if (Math.hypot(x - MAILBOX_POS.x, z - MAILBOX_POS.z) < 1.48) return false;
+      if (Math.hypot(x - PARADE_BELL_POS.x, z - PARADE_BELL_POS.z) < 2.45) return false;
+      // 소집 종루(x=-5.4, z=2.3) 정면 시야 뒤쪽 음영 구역 회피
+      if (x < -4.4 && z > -0.35 && z < 3.0) return false;
+      if (Math.hypot(x - WORLD_NOTICE_BOARD_POS.x, z - WORLD_NOTICE_BOARD_POS.z) < 1.85) return false;
+      if (Math.hypot(x - PLAZA_LAYOUT.guildHall.x, z - (PLAZA_LAYOUT.guildHall.z + 0.15)) < 3.58) return false;
+      if (Math.hypot(x - PLAZA_LAYOUT.windmill.x, z - PLAZA_LAYOUT.windmill.z) < 2.25) return false;
+      if (Math.hypot(x - viewerX, z - viewerZ) < 2.15) return false;
+      return true;
+    };
+
+    const isFarFromPicked = (x: number, z: number, minSlotDist: number): boolean => {
+      const minD2 = minSlotDist * minSlotDist;
+      for (let i = 0; i < picked.length; i += 1) {
+        const p = picked[i]!;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        if (dx * dx + dz * dz < minD2) return false;
+      }
+      return true;
+    };
+
+    const tryAcceptSlot = (
+      rawX: number,
+      rawZ: number,
+      row: number,
+      minClearance: number,
+      minSlotDist: number,
+      allowSnap: boolean,
+    ): boolean => {
+      let x = rawX;
+      let z = rawZ;
+      if (navGrid && !navGrid.isOpen(x, z, minClearance)) {
+        if (!allowSnap) return false;
+        const snapped = navGrid.snapToOpen(x, z, minClearance >= 2);
+        x = snapped.x;
+        z = snapped.z;
+        if (!navGrid.isOpen(x, z, minClearance)) return false;
+      }
+      if (!isClearOfPlazaProps(x, z)) return false;
+      if (!isFarFromPicked(x, z, minSlotDist)) return false;
+      picked.push({ x, z, row });
+      return true;
+    };
+
+    if (count <= 4) {
+      // 소규모(1~4명): 기존 길드 회관 정면 단일 아치 구도를 그대로 유지하되 배타 간격(minSlotDist)을 강제한다.
+      const arcRadius = count <= 3 ? 3.70 : 3.95;
+      const startAngle = (-122 * Math.PI) / 180;
+      const endAngle = (-58 * Math.PI) / 180;
+      for (let i = 0; i < count; i += 1) {
+        const t = count === 1 ? 0.5 : i / (count - 1);
+        const angle = startAngle + (endAngle - startAngle) * t;
+        const rawX = arcCenterX + Math.cos(angle) * arcRadius;
+        const rawZ = arcCenterZ + Math.sin(angle) * arcRadius;
+        if (!tryAcceptSlot(rawX, rawZ, 0, 2, 1.65, true)) {
+          tryAcceptSlot(rawX, rawZ, 0, 1, 1.55, true);
+        }
+      }
+    }
+
+    // 중·대규모(5명+, 예: 18명) 및 소규모 보충:
+    // 점호 도크 상단 가시 구역(z ∈ [-4.8, +0.25], x ∈ [-6.8, +6.8]) 안에서
+    // 앞·중·뒤 엇갈린 완만한 원형극장 다열 대형으로 겹침 없이 배치한다.
+    const rowSpecs: ReadonlyArray<{
+      readonly zBase: number;
+      readonly curve: number;
+      readonly stagger: number;
+      readonly maxHalfX: number;
+      readonly minAbsX?: number;
+    }> = [
+      { zBase: -0.55, curve: 0.032, stagger: 0, maxHalfX: 5.8 },
+      { zBase: -2.18, curve: 0.030, stagger: 0.5, maxHalfX: 6.4 },
+      { zBase: -3.78, curve: 0.022, stagger: 0, maxHalfX: 6.8 },
+      { zBase: -5.25, curve: 0.014, stagger: 0.5, maxHalfX: 7.4, minAbsX: 2.8 },
+      { zBase: 0.85, curve: 0.024, stagger: 0.5, maxHalfX: 7.4, minAbsX: 3.6 },
+    ];
+
+    const fillAmphitheaterPass = (
+      minClearance: number,
+      minSlotDist: number,
+      xStep: number,
+      extraWidth: number,
+    ): void => {
+      for (let ri = 0; ri < rowSpecs.length && picked.length < count; ri += 1) {
+        const spec = rowSpecs[ri]!;
+        const limitX = spec.maxHalfX + extraWidth;
+        const minAbsX = spec.minAbsX ?? 0;
+        const offsets: number[] = [];
+        if (spec.stagger === 0) {
+          if (minAbsX <= 0.01) offsets.push(0);
+          for (let step = 1; step * xStep <= limitX + 0.05; step += 1) {
+            const dx = step * xStep;
+            if (dx >= minAbsX) {
+              offsets.push(-dx, dx);
+            }
+          }
+        } else {
+          for (let step = 0; (step + 0.5) * xStep <= limitX + 0.05; step += 1) {
+            const dx = (step + 0.5) * xStep;
+            if (dx >= minAbsX) {
+              offsets.push(-dx, dx);
+            }
+          }
+        }
+
+        for (let oi = 0; oi < offsets.length && picked.length < count; oi += 1) {
+          const dx = offsets[oi]!;
+          const cx = arcCenterX + dx;
+          const cz = spec.zBase - spec.curve * dx * dx;
+          if (!tryAcceptSlot(cx, cz, ri, minClearance, minSlotDist, false)) {
+            // 소품 가장자리에서 미세 보정(±0.45m)으로 자연스러운 열 정렬 유지
+            const nudges: readonly [number, number][] = [
+              [0, 0.35],
+              [0, -0.35],
+              [dx >= 0 ? 0.38 : -0.38, 0],
+              [dx >= 0 ? -0.38 : 0.38, 0.25],
+            ];
+            for (const [nx, nz] of nudges) {
+              if (tryAcceptSlot(cx + nx, cz + nz, ri, minClearance, minSlotDist, false)) {
+                break;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    if (picked.length < count) fillAmphitheaterPass(2, 1.72, 1.82, 0);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.62, 1.68, 0.8);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.52, 1.56, 2.2);
+
+    // 최후 폴백: navGrid.snapToOpen 결과를 반드시 기존 슬롯 최소 간격과 대조해 중복 배치 차단
+    let fallbackIdx = 0;
+    const maxFallback = Math.max(180, count * 18);
+    while (picked.length < count && fallbackIdx < maxFallback) {
+      const ring = Math.floor(fallbackIdx / 16);
+      const ang = -Math.PI + ((fallbackIdx % 16) / 15) * Math.PI + ring * 0.19;
+      const radius = 5.4 + ring * 1.55;
+      const rawX = arcCenterX + Math.cos(ang) * radius;
+      const rawZ = -0.4 + Math.sin(ang) * (radius * 0.72);
+      const minDist = ring < 4 ? 1.52 : 1.38;
+      tryAcceptSlot(rawX, rawZ, rowSpecs.length + ring, 1, minDist, true);
+      fallbackIdx += 1;
+    }
+    while (picked.length < count) {
+      const idx = picked.length;
+      const ang = -Math.PI * 0.92 + ((idx % 12) / 11) * (Math.PI * 0.84);
+      const radius = 8.4 + Math.floor(idx / 12) * 1.65;
+      picked.push({
+        x: arcCenterX + Math.cos(ang) * radius,
+        z: -0.6 + Math.sin(ang) * (radius * 0.72),
+        row: rowSpecs.length + 6,
+      });
+    }
+
+    if (count <= 4) {
+      picked.sort((a, b) => a.x - b.x);
+      const ordered = [...commodores].sort((a, b) => a.x - b.x);
+      for (let i = 0; i < count; i += 1) {
+        const actor = ordered[i]!;
+        const slot = picked[i]!;
+        allocated.set(actor.spec.id, { x: slot.x, z: slot.z });
+      }
+      return allocated;
+    }
+
+    // 5명+: 안건(포커스·확인 필요·진행 중) 사령관을 앞열 중앙에 배치하고, 나머지는 좌우 대칭으로 정리한다.
+    const standupPriority = (m: LiveActorMotion): number => {
+      const entry = standupParticipants.get(m.spec.id)?.state;
+      if (entry?.isFocused) return 4;
+      if ((entry?.attentionCount ?? 0) > 0 || entry?.status === "decision" || m.spec.needsAttention) return 3;
+      if (entry?.status === "running" || entry?.status === "queued" || entry?.status === "error" || m.spec.state === "running") {
+        return 2;
+      }
+      return 1;
+    };
+
+    const priorityActors = commodores
+      .filter((m) => standupPriority(m) >= 2)
+      .sort((a, b) => standupPriority(b) - standupPriority(a) || a.spec.name.localeCompare(b.spec.name));
+    const idleActors = commodores
+      .filter((m) => standupPriority(m) < 2)
+      .sort((a, b) => a.x - b.x || a.spec.name.localeCompare(b.spec.name));
+
+    const slotsByCenterPriority = [...picked].sort(
+      (a, b) => a.row - b.row || Math.abs(a.x - arcCenterX) - Math.abs(b.x - arcCenterX) || a.x - b.x,
+    );
+    const frontSlots = slotsByCenterPriority.slice(0, priorityActors.length).sort((a, b) => a.x - b.x);
+    const remainingSlots = slotsByCenterPriority.slice(priorityActors.length).sort((a, b) => a.x - b.x);
+
+    for (let i = 0; i < priorityActors.length; i += 1) {
+      const actor = priorityActors[i]!;
+      const slot = frontSlots[i]!;
+      allocated.set(actor.spec.id, { x: slot.x, z: slot.z });
+    }
+    for (let i = 0; i < idleActors.length; i += 1) {
+      const actor = idleActors[i]!;
+      const slot = remainingSlots[i]!;
+      allocated.set(actor.spec.id, { x: slot.x, z: slot.z });
+    }
+    return allocated;
+  }
+
   function rallyForStandup(viewerX = -0.15, viewerZ = 4.1): void {
     const commodores = motionList.filter((m) => m.spec.role === "commodore");
     if (commodores.length === 0) return;
@@ -1969,48 +2217,11 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     standupViewerX = viewerX;
     standupViewerZ = viewerZ;
 
-    // 중앙 길드 회관(0, -7.2) 앞 열린 석판 구역 북쪽 아치에 배치
-    // (우물(-3.8, -1.4)·모닥불(2.8, 1.0) 완전 회피 + 인접 사령관 약 2m 여유 간격 확보)
-    const count = commodores.length;
-    const arcCenterX = -0.15;
-    const arcCenterZ = 0.65;
-    const arcRadius =
-      count <= 3
-        ? 3.70
-        : count <= 4
-          ? 3.95
-          : Math.min(4.35, 3.95 + (count - 4) * 0.22);
-    const startAngle = (-122 * Math.PI) / 180;
-    const endAngle = (-58 * Math.PI) / 180;
+    const slotMap = allocateExclusiveStandupSlots(commodores, viewerX, viewerZ);
 
-    // 기존 X 좌표 순으로 정렬해 사령관끼리 동선 교차 없이 매끄럽게 자리 잡도록 한다.
-    const ordered = [...commodores].sort((a, b) => a.x - b.x);
-    for (let i = 0; i < count; i += 1) {
-      const m = ordered[i]!;
-      const t = count === 1 ? 0.5 : i / (count - 1);
-      const angle = startAngle + (endAngle - startAngle) * t;
-      const rawX = arcCenterX + Math.cos(angle) * arcRadius;
-      const rawZ = arcCenterZ + Math.sin(angle) * arcRadius;
-      let slot = navGrid ? navGrid.snapToOpen(rawX, rawZ, true) : { x: rawX, z: rawZ };
-      // 모닥불(2.8, 1.0) · 우물(-3.8, -1.4) 안전 거리 강제 확보
-      const fireDx = slot.x - PLAZA_LAYOUT.campfire.x;
-      const fireDz = slot.z - PLAZA_LAYOUT.campfire.z;
-      const fireDist = Math.hypot(fireDx, fireDz);
-      if (fireDist < 2.85) {
-        const pushScale = fireDist > 0.01 ? 2.95 / fireDist : 1;
-        const safeX = fireDist > 0.01 ? PLAZA_LAYOUT.campfire.x + fireDx * pushScale : arcCenterX;
-        const safeZ = fireDist > 0.01 ? PLAZA_LAYOUT.campfire.z + fireDz * pushScale : -2.4;
-        slot = navGrid ? navGrid.snapToOpen(safeX, safeZ, true) : { x: safeX, z: safeZ };
-      }
-      const wellDx = slot.x - PLAZA_LAYOUT.well.x;
-      const wellDz = slot.z - PLAZA_LAYOUT.well.z;
-      const wellDist = Math.hypot(wellDx, wellDz);
-      if (wellDist < 1.95) {
-        const pushScale = wellDist > 0.01 ? 2.05 / wellDist : 1;
-        const safeX = wellDist > 0.01 ? PLAZA_LAYOUT.well.x + wellDx * pushScale : arcCenterX;
-        const safeZ = wellDist > 0.01 ? PLAZA_LAYOUT.well.z + wellDz * pushScale : -2.4;
-        slot = navGrid ? navGrid.snapToOpen(safeX, safeZ, true) : { x: safeX, z: safeZ };
-      }
+    for (let i = 0; i < commodores.length; i += 1) {
+      const m = commodores[i]!;
+      const slot = slotMap.get(m.spec.id) ?? { x: -0.15, z: -2.4 };
 
       const distToSlot = Math.hypot(m.x - slot.x, m.z - slot.z);
       const faceViewerYaw = Math.atan2(viewerX - slot.x, viewerZ - slot.z);
@@ -2030,7 +2241,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       ps.faceX = viewerX;
       ps.faceZ = viewerZ;
       if (distToSlot > 9.0) {
-        // 원거리 사령관은 길드 회관 충돌을 피하고 열린 점호 아치 슬롯으로 별빛 버스트와 함께 즉시 합류해 제독 정면을 바라본다.
+        // 원거리 사령관은 길드 회관 충돌을 피하고 열린 점호 대형 슬롯으로 별빛 버스트와 함께 즉시 합류해 제독 정면을 바라본다.
         m.x = slot.x;
         m.z = slot.z;
         m.tx = slot.x;
@@ -2050,8 +2261,26 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
         ps.rallyArrived = false;
         ps.progressCheckX = m.x;
         ps.progressCheckZ = m.z;
-        m.tx = slot.x;
-        m.tz = slot.z;
+        if (navGrid && !navGrid.hasLineOfSight(m.x, m.z, slot.x, slot.z, true)) {
+          const path = navGrid.findPath(m.x, m.z, slot.x, slot.z);
+          if (path.length > 0) {
+            const first = path.shift()!;
+            m.tx = first.x;
+            m.tz = first.z;
+            ps.route = path.map((pt) => ({
+              x: pt.x,
+              z: pt.z,
+              faceX: viewerX,
+              faceZ: viewerZ,
+            }));
+          } else {
+            m.tx = slot.x;
+            m.tz = slot.z;
+          }
+        } else {
+          m.tx = slot.x;
+          m.tz = slot.z;
+        }
       }
     }
   }

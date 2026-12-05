@@ -33,7 +33,21 @@ import { getWorldT } from "../i18n/index.js";
 
 export type StandupCommodoreStatus = CommodoreStatusKind;
 
+export type StandupFilterMode = "agenda" | "all";
+
 export type StandupStatusTone = "amber" | "teal" | "cerulean" | "warn";
+
+/** 확인 필요·진행 중·대기열·오류 등 당장 확인할 안건이 있는 사령관인지 판별한다. */
+export function hasStandupAgenda(entry: StandupCommodoreEntry): boolean {
+  return (
+    entry.attentionCount > 0
+    || entry.inProgressCount > 0
+    || entry.status === "decision"
+    || entry.status === "running"
+    || entry.status === "queued"
+    || entry.status === "error"
+  );
+}
 
 export interface StandupStatusPresentation {
   readonly status: StandupCommodoreStatus;

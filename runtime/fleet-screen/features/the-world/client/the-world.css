@@ -13403,8 +13403,85 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: 6;
 }
 
+.the-world-standup-anchor.is-full-card {
+  z-index: 9;
+}
+
+.the-world-standup-anchor.is-compact-pill {
+  z-index: 6;
+}
+
 .the-world-standup-anchor.is-focused {
   z-index: 12;
+}
+
+.the-world-standup-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 112px;
+  padding: 0 8px 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 0 / 22%);
+  background: oklch(16% 0.022 258 / 88%);
+  color: oklch(95% 0.006 85);
+  box-shadow: 0 6px 16px -8px oklch(0% 0 0 / 56%), inset 0 1px 0 oklch(100% 0 0 / 10%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    background var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-standup-pill:hover {
+  transform: translateY(-1px);
+  border-color: oklch(100% 0 0 / 36%);
+}
+
+.the-world-standup-pill.is-attention {
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, oklch(100% 0 0 / 18%));
+}
+
+.the-world-standup-pill.is-cleared {
+  border-color: color-mix(in oklch, var(--mongle-teal) 46%, oklch(100% 0 0 / 16%));
+}
+
+.the-world-standup-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-standup-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.the-world-standup-pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--mongle-amber) 24%, oklch(18% 0.02 258));
+  color: color-mix(in oklch, var(--mongle-amber) 86%, oklch(98% 0.005 85));
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-standup-pill-check {
+  color: var(--mongle-teal);
+  font-weight: var(--weight-bold);
 }
 
 .the-world-standup-card {
@@ -13727,16 +13804,110 @@ html[data-window-drag="true"] .the-world-root :is(
   transition: width var(--duration-fast) var(--ease-soft);
 }
 
+.the-world-standup-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: oklch(100% 0 0 / 6%);
+  border: 1px solid oklch(100% 0 0 / 12%);
+  flex-shrink: 0;
+}
+
+.the-world-standup-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: oklch(84% 0.01 255);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-standup-filter-btn:hover {
+  color: oklch(98% 0.006 85);
+}
+
+.the-world-standup-filter-btn.is-active {
+  background: color-mix(in oklch, var(--mongle-amber) 20%, oklch(22% 0.022 258 / 92%));
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, transparent);
+  color: oklch(99% 0.004 85);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-standup-filter-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-standup-roster-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid oklch(100% 0 0 / 10%);
+  background: oklch(13% 0.02 258 / 65%);
+  flex-shrink: 0;
+}
+
+.the-world-standup-roster-wrap.has-left-overflow .the-world-standup-roster {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
+}
+
+.the-world-standup-roster-wrap.has-right-overflow .the-world-standup-roster {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
+}
+
+.the-world-standup-roster-wrap.has-left-overflow.has-right-overflow .the-world-standup-roster {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
+}
+
+.the-world-standup-roster-scroll-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid oklch(100% 0 0 / 18%);
+  background: oklch(20% 0.022 258 / 92%);
+  color: oklch(94% 0.008 255);
+  box-shadow: 0 2px 8px -4px oklch(0% 0 0 / 45%);
+  font-size: var(--t-sm);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-standup-roster-scroll-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
 .the-world-standup-roster {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 12px;
-  border-bottom: 1px solid oklch(100% 0 0 / 10%);
-  background: oklch(13% 0.02 258 / 65%);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 4px;
   overflow-x: auto;
   scrollbar-width: none;
-  flex-shrink: 0;
 }
 
 .the-world-standup-roster::-webkit-scrollbar {
@@ -13749,6 +13920,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 5px;
   height: 24px;
   padding: 0 9px 0 7px;
+  scroll-margin-inline: 20px;
   border-radius: var(--radius-pill);
   border: 1px solid oklch(100% 0 0 / 14%);
   background: oklch(21% 0.02 258 / 88%);
@@ -15825,6 +15997,33 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-cerulean);
 }
 
+.the-world-root .the-world-standup-pill {
+  border-color: var(--world-read-border);
+  background: var(--world-read-glass);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-pill:hover {
+  border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--world-read-border));
+  background: var(--world-hud-glass-hover);
+}
+
+.the-world-root .the-world-standup-pill.is-attention {
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-read-border));
+}
+
+.the-world-root .the-world-standup-pill-count {
+  background: color-mix(in oklch, var(--mongle-amber) 20%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-standup-pill-check {
+  color: var(--world-ink-teal);
+}
+
 .the-world-root .the-world-standup-card {
   border-color: var(--world-read-border);
   background: var(--world-read-glass);
@@ -16518,10 +16717,46 @@ html[data-window-drag="true"] .the-world-root :is(
   background: var(--world-read-chip);
 }
 
-.the-world-root .the-world-standup-roster,
+.the-world-root .the-world-standup-filter-group {
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-standup-filter-btn {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-standup-filter-btn:hover {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-filter-btn.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-roster-wrap,
 .the-world-root .the-world-standup-footer {
   background: var(--world-read-glass-sub);
   border-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-standup-roster {
+  background: transparent;
+  border-color: transparent;
+}
+
+.the-world-root .the-world-standup-roster-scroll-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-glass-strong);
+  color: var(--world-hud-ink-strong);
+  box-shadow: var(--world-read-shadow);
+}
+
+.the-world-root .the-world-standup-roster-scroll-btn:hover {
+  background: var(--world-read-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-read-border));
 }
 
 .the-world-root .the-world-standup-icon-btn,

@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
 } from "react";
 
@@ -85,12 +86,47 @@ const MINIMAP_CLEARANCE_W_PX = 196;
 const MINIMAP_CLEARANCE_H_PX = 196;
 const EXPANDED_CHAT_HALF_W_PX = 285;
 const EXPANDED_CHAT_HEIGHT_PX = 340;
-const STANDUP_CARD_BOX_WIDTH_PX = 184;
+const STANDUP_CARD_BOX_WIDTH_PX = 180;
 const STANDUP_CARD_BOX_HEIGHT_PX = 76;
-const STANDUP_CARD_GAP_X_PX = 14;
+const STANDUP_PILL_BOX_WIDTH_PX = 96;
+const STANDUP_PILL_BOX_HEIGHT_PX = 26;
 const STANDUP_CARD_MAX_SHIFT_PX = 108;
+const STANDUP_MAX_FULL_CARDS = 4;
 const STANDUP_DOCK_CLEARANCE_H_PX = 296;
 const STANDUP_DOCK_HALF_W_PX = 390;
+const STANDUP_FULL_OFFSETS: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [0, -34],
+  [-56, 0],
+  [56, 0],
+  [-96, -24],
+  [96, -24],
+  [0, -84],
+  [0, 84],
+  [-116, 0],
+  [116, 0],
+  [-84, -84],
+  [84, -84],
+];
+const STANDUP_PILL_OFFSETS: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [0, -28],
+  [0, 26],
+  [34, -14],
+  [-34, -14],
+  [28, -42],
+  [-28, -42],
+  [0, -54],
+  [48, -32],
+  [-48, -32],
+  [64, 0],
+  [-64, 0],
+  [58, -40],
+  [-58, -40],
+  [0, -82],
+  [44, 0],
+  [-44, 0],
+];
 
 interface DeclutterSlot {
   key: string;
@@ -334,6 +370,30 @@ export const WorldLabelsOverlay = memo(
     standupEntriesByActorIdRef.current = standupEntriesByActorId;
     const standupFocusedCommodoreIdRef = useRef(standupFocusedCommodoreId);
     standupFocusedCommodoreIdRef.current = standupFocusedCommodoreId;
+    const standupFullCardIds = useMemo(() => {
+      const ids = new Set<string>();
+      if (!standupOpen || !standupEntriesByActorId) return ids;
+      if (standupFocusedCommodoreId) {
+        ids.add(standupFocusedCommodoreId);
+      }
+      const attentionCandidates: StandupCommodoreEntry[] = [];
+      for (const entry of standupEntriesByActorId.values()) {
+        if (ids.has(entry.commodoreId)) continue;
+        if (entry.attentionCount > 0 && standupClearedIds?.has(entry.commodoreId) !== true) {
+          attentionCandidates.push(entry);
+        }
+      }
+      attentionCandidates.sort(
+        (a, b) => b.attentionCount - a.attentionCount || a.name.localeCompare(b.name),
+      );
+      for (const candidate of attentionCandidates) {
+        if (ids.size >= STANDUP_MAX_FULL_CARDS) break;
+        ids.add(candidate.commodoreId);
+      }
+      return ids;
+    }, [standupClearedIds, standupEntriesByActorId, standupFocusedCommodoreId, standupOpen]);
+    const standupFullCardIdsRef = useRef<ReadonlySet<string>>(standupFullCardIds);
+    standupFullCardIdsRef.current = standupFullCardIds;
     const minimapVisibleRef = useRef(minimapVisible);
     minimapVisibleRef.current = minimapVisible;
     const chatActiveRef = useRef(chatActive);
@@ -762,6 +822,7 @@ export const WorldLabelsOverlay = memo(
         const isStandup = standupOpenRef.current;
         const standupMap = standupEntriesByActorIdRef.current;
         const focusedStandupCid = standupFocusedCommodoreIdRef.current;
+        const fullCardIds = standupFullCardIdsRef.current;
         for (let i = 0; i < positions.actorCount; i += 1) {
           const p = positions.actors[i]!;
           distMap.set(p.actorId, p.distance);
@@ -777,20 +838,22 @@ export const WorldLabelsOverlay = memo(
               continue;
             }
             const isFocusedStandup = standupEntry.commodoreId === focusedStandupCid;
+            const isFullStandupCard = fullCardIds.has(standupEntry.commodoreId);
+            const hasAgenda = standupEntry.attentionCount > 0 || standupEntry.inProgressCount > 0;
             pushSlot(
               `actor:${p.actorId}`,
               el,
               p.x,
               p.y,
-              STANDUP_CARD_BOX_WIDTH_PX,
-              STANDUP_CARD_BOX_HEIGHT_PX,
+              isFullStandupCard ? STANDUP_CARD_BOX_WIDTH_PX : STANDUP_PILL_BOX_WIDTH_PX,
+              isFullStandupCard ? STANDUP_CARD_BOX_HEIGHT_PX : STANDUP_PILL_BOX_HEIGHT_PX,
               STANDUP_CARD_MAX_SHIFT_PX,
-              isFocusedStandup ? 0 : 1,
+              isFocusedStandup ? 0 : isFullStandupCard ? 1 : hasAgenda ? 2 : 3,
               isFocusedStandup ? 0 : p.distance,
               false,
               true,
+              isFullStandupCard ? 1 : hasAgenda ? 0.96 : 0.88,
               1,
-              isFocusedStandup ? 1 : 0.96,
               0,
             );
             continue;
@@ -980,147 +1043,114 @@ export const WorldLabelsOverlay = memo(
         }
 
         if (isStandup && slotCount > 0) {
-          // 점호 요약 카드 전용 2D 비겹침 배치:
-          // 1) 화면 x 오름차순 정렬 후 인접 카드 중심 간격 >= boxWidth + 14px 확보 (좌→우 / 우→좌 안전 영역 수용)
-          // 2) 모든 카드의 y를 상단 HUD 아래 ~ 하단 점호 도크 위로 클램프
-          // 3) 5명 이상으로 수평 간격이 좁을 때만 수직 리펠 추가 적용
-          // 4) 모든 점호 카드 불투명도(opacity = 1)·스케일(scale = 1) 통일 고정
+          // 점호 3D 요약 카드(포커스·확인 필요 소수) + 콤팩트 이름표(나머지) 2D 근접 비겹침 배치:
+          // 각 아바타 투영 좌표 근처에만 국소 보정해 허공 부유(종·우물·풍차 위)와 우측 경계 중첩을 원천 차단한다.
           for (let i = 1; i < slotCount; i += 1) {
             const current = pool[i]!;
             let j = i - 1;
-            while (j >= 0 && pool[j]!.x > current.x) {
+            while (
+              j >= 0
+              && (pool[j]!.priority > current.priority
+                || (pool[j]!.priority === current.priority && pool[j]!.x > current.x))
+            ) {
               pool[j + 1] = pool[j]!;
               j -= 1;
             }
             pool[j + 1] = current;
           }
 
-          const halfW = STANDUP_CARD_BOX_WIDTH_PX * 0.5;
-          const minSafeX = EDGE_SAFE_PADDING_PX + halfW;
-          const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
-          const minStepX = STANDUP_CARD_BOX_WIDTH_PX + STANDUP_CARD_GAP_X_PX;
-
-          let origSumX = 0;
-          for (let i = 0; i < slotCount; i += 1) {
-            const s = pool[i]!;
-            s.x = Math.max(minSafeX, Math.min(maxSafeX, s.x));
-            origSumX += s.x;
-          }
-
-          // 좌 → 우 최소 간격 확보
-          for (let i = 1; i < slotCount; i += 1) {
-            const prev = pool[i - 1]!;
-            const curr = pool[i]!;
-            if (curr.x - prev.x < minStepX) {
-              curr.x = prev.x + minStepX;
-            }
-          }
-
-          // 우측 경계 초과 시 우 → 좌 되밀기
-          const lastSlot = pool[slotCount - 1]!;
-          if (lastSlot.x > maxSafeX) {
-            lastSlot.x = maxSafeX;
-            for (let i = slotCount - 2; i >= 0; i -= 1) {
-              const next = pool[i + 1]!;
-              const curr = pool[i]!;
-              if (next.x - curr.x < minStepX) {
-                curr.x = next.x - minStepX;
-              }
-            }
-          }
-
-          // 좌측 경계 보정 (5명 이상 등 가용 폭 초과 시 안전 범위 내 균등 배치)
-          if (pool[0]!.x < minSafeX) {
-            pool[0]!.x = minSafeX;
-            for (let i = 1; i < slotCount; i += 1) {
-              const prev = pool[i - 1]!;
-              const curr = pool[i]!;
-              if (curr.x - prev.x < minStepX) {
-                curr.x = Math.min(maxSafeX, prev.x + minStepX);
-              }
-            }
-          } else if (slotCount > 1 && (slotCount - 1) * minStepX <= maxSafeX - minSafeX) {
-            // 수평 여유가 충분하면 원래 중심 평균 쪽으로 전체 그룹을 부드럽게 되돌려 캐릭터 위 정렬감 유지
-            let newSumX = 0;
-            for (let i = 0; i < slotCount; i += 1) {
-              newSumX += pool[i]!.x;
-            }
-            const desiredShift = (origSumX - newSumX) / slotCount;
-            const minAllowedShift = minSafeX - pool[0]!.x;
-            const maxAllowedShift = maxSafeX - pool[slotCount - 1]!.x;
-            const clampedShift = Math.max(minAllowedShift, Math.min(maxAllowedShift, desiredShift));
-            if (Math.abs(clampedShift) > 0.5) {
-              for (let i = 0; i < slotCount; i += 1) {
-                pool[i]!.x += clampedShift;
-              }
-            }
-          }
-
-          // 상단 HUD 아래 ~ 하단 점호 도크 위 수직 안전 영역 클램프
-          for (let i = 0; i < slotCount; i += 1) {
-            const slot = pool[i]!;
-            const inTopRightHud = slot.x + halfW > vw - TOP_HUD_RIGHT_WIDTH_PX;
-            const inTopLeftHud = slot.x - halfW < TOP_HUD_LEFT_WIDTH_PX;
+          const computeStandupHudCeiling = (cx: number, halfW: number): number => {
+            const inTopRightHud = cx + halfW > vw - TOP_HUD_RIGHT_WIDTH_PX;
+            const inTopLeftHud = cx - halfW < TOP_HUD_LEFT_WIDTH_PX;
             const topLeftHasHint = inTopLeftHud && onboardingHintVisibleRef.current;
-            const hudCeiling = inTopRightHud
+            return inTopRightHud
               ? TOP_HUD_CLEARANCE_PX + 6
               : topLeftHasHint
                 ? ONBOARDING_HINT_CLEARANCE_PX
                 : inTopLeftHud
                   ? TOP_HUD_CLEARANCE_PX
                   : TOP_HUD_CLEARANCE_PX - 4;
-            const minStandupY = hudCeiling + slot.boxHeight + 4;
-            const maxStandupY = Math.max(minStandupY, vh - standupDockClearanceRef.current - 16);
-            slot.y = Math.max(minStandupY, Math.min(maxStandupY, slot.y));
-            slot.baseY = slot.y;
-          }
+          };
 
-          // 5명 이상으로 수평 간격이 좁아진 경우에만 수직 리펠 추가 적용
-          for (let i = 1; i < slotCount; i += 1) {
-            const curr = pool[i]!;
-            const inTopRightHud = curr.x + halfW > vw - TOP_HUD_RIGHT_WIDTH_PX;
-            const inTopLeftHud = curr.x - halfW < TOP_HUD_LEFT_WIDTH_PX;
-            const topLeftHasHint = inTopLeftHud && onboardingHintVisibleRef.current;
-            const hudCeiling = inTopRightHud
-              ? TOP_HUD_CLEARANCE_PX + 6
-              : topLeftHasHint
-                ? ONBOARDING_HINT_CLEARANCE_PX
-                : inTopLeftHud
-                  ? TOP_HUD_CLEARANCE_PX
-                  : TOP_HUD_CLEARANCE_PX - 4;
-            const minStandupY = hudCeiling + curr.boxHeight + 4;
-            const maxStandupY = Math.max(minStandupY, vh - standupDockClearanceRef.current - 16);
-            for (let j = 0; j < i; j += 1) {
-              const other = pool[j]!;
-              if (Math.abs(curr.x - other.x) >= STANDUP_CARD_BOX_WIDTH_PX + 4) continue;
-              const currTop = curr.y - curr.boxHeight;
+          const placed: DeclutterSlot[] = [];
+          const overlapsPlaced = (cx: number, cy: number, boxW: number, boxH: number): number => {
+            const padX = 8;
+            const padY = 6;
+            const halfW = boxW * 0.5;
+            const top = cy - boxH;
+            let overlapArea = 0;
+            for (let pi = 0; pi < placed.length; pi += 1) {
+              const other = placed[pi]!;
+              const otherHalfW = other.boxWidth * 0.5;
+              const ox = Math.min(cx + halfW + padX, other.x + otherHalfW) - Math.max(cx - halfW - padX, other.x - otherHalfW);
+              if (ox <= 0) continue;
               const otherTop = other.y - other.boxHeight;
-              if (currTop >= other.y + 6 || otherTop >= curr.y + 6) continue;
-              const upY = otherTop - 8;
-              const downY = other.y + curr.boxHeight + 8;
-              if (upY >= minStandupY) {
-                curr.y = upY;
-              } else if (downY <= maxStandupY) {
-                curr.y = downY;
-              }
+              const oy = Math.min(cy + padY, other.y) - Math.max(top - padY, otherTop);
+              if (oy <= 0) continue;
+              overlapArea += ox * oy;
             }
-          }
+            return overlapArea;
+          };
 
-          // 점호 요약 카드 4장 모두 동일한 불투명도(opacity = 1)·스케일(scale = 1) 고정 적용
           for (let i = 0; i < slotCount; i += 1) {
             const slot = pool[i]!;
-            applyAnchorPosition(
-              slot.key,
-              slot.el,
-              slot.x,
-              slot.y,
-              true,
-              false,
-              1,
-              1,
-              0,
-              true,
-            );
+            const isFull = slot.priority <= 1;
+            const halfW = slot.boxWidth * 0.5;
+            const minSafeX = EDGE_SAFE_PADDING_PX + halfW;
+            const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
+            const anchorX = Math.max(minSafeX, Math.min(maxSafeX, slot.x));
+            const baseCeiling = computeStandupHudCeiling(anchorX, halfW);
+            const baseMinY = baseCeiling + slot.boxHeight + 4;
+            const baseMaxY = Math.max(baseMinY, vh - standupDockClearanceRef.current - 14);
+            const anchorY = Math.max(baseMinY, Math.min(baseMaxY, slot.y));
+            const offsets = isFull ? STANDUP_FULL_OFFSETS : STANDUP_PILL_OFFSETS;
+
+            let chosenX = anchorX;
+            let chosenY = anchorY;
+            let foundClean = false;
+            let bestOverlap = Infinity;
+
+            for (let oi = 0; oi < offsets.length; oi += 1) {
+              const [ox, oy] = offsets[oi]!;
+              const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
+              const candCeiling = computeStandupHudCeiling(candX, halfW);
+              const candMinY = candCeiling + slot.boxHeight + 4;
+              const candMaxY = Math.max(candMinY, vh - standupDockClearanceRef.current - 14);
+              const candY = Math.max(candMinY, Math.min(candMaxY, anchorY + oy));
+              const overlap = overlapsPlaced(candX, candY, slot.boxWidth, slot.boxHeight);
+              if (overlap === 0) {
+                chosenX = candX;
+                chosenY = candY;
+                foundClean = true;
+                break;
+              }
+              if (overlap < bestOverlap) {
+                bestOverlap = overlap;
+                chosenX = candX;
+                chosenY = candY;
+              }
+            }
+
+            if (foundClean || isFull) {
+              slot.x = chosenX;
+              slot.y = chosenY;
+              placed.push(slot);
+              applyAnchorPosition(
+                slot.key,
+                slot.el,
+                slot.x,
+                slot.y,
+                true,
+                false,
+                slot.opacity,
+                1,
+                0,
+                true,
+              );
+            } else {
+              // 포커스 풀 카드 바로 뒤에 가려진 유휴 콤팩트 이름표는 허공이나 경계로 밀지 않고 조용히 숨긴다.
+              applyAnchorPosition(slot.key, slot.el, anchorX, anchorY, false);
+            }
           }
           return;
         }
@@ -1593,49 +1623,74 @@ export const WorldLabelsOverlay = memo(
             const isFocused = standupEntry.commodoreId === standupFocusedCommodoreId;
             const isCleared = standupClearedIds?.has(standupEntry.commodoreId) === true;
             const isCelebrated = standupEntry.commodoreId === standupCelebratedId;
+            const isFullCard = standupFullCardIds.has(standupEntry.commodoreId);
             return (
               <div
                 key={lbl.actorId}
                 ref={getActorAnchorRef(lbl.actorId)}
-                className={`the-world-actor-anchor the-world-standup-anchor${isFocused ? " is-focused" : ""}`}
+                className={`the-world-actor-anchor the-world-standup-anchor${isFocused ? " is-focused" : ""}${isFullCard ? " is-full-card" : " is-compact-pill"}`}
               >
-                <button
-                  type="button"
-                  className={`the-world-standup-card${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
-                  aria-pressed={isFocused}
-                  aria-label={t("theWorld.standup.overheadCardAria", {
-                    name: standupEntry.name,
-                    done: standupEntry.doneCount,
-                    inProgress: standupEntry.inProgressCount,
-                    attention: standupEntry.attentionCount,
-                  })}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
-                >
-                  <div className="the-world-standup-card-head">
+                {isFullCard ? (
+                  <button
+                    type="button"
+                    className={`the-world-standup-card${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                    aria-pressed={isFocused}
+                    aria-label={t("theWorld.standup.overheadCardAria", {
+                      name: standupEntry.name,
+                      done: standupEntry.doneCount,
+                      inProgress: standupEntry.inProgressCount,
+                      attention: standupEntry.attentionCount,
+                    })}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
+                  >
+                    <div className="the-world-standup-card-head">
+                      <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
+                      <span className="the-world-standup-card-name">{standupEntry.name}</span>
+                      <span
+                        className={`the-world-standup-status-pill is-${standupEntry.status}${isCleared ? " is-cleared" : ""}`}
+                      >
+                        {isCleared ? t("theWorld.standup.clearedBadge") : standupEntry.statusLabel}
+                      </span>
+                    </div>
+                    <div className="the-world-standup-card-metrics">
+                      <span className="the-world-standup-metric is-done">
+                        <span className="the-world-standup-metric-label">{t("theWorld.standup.metricDone")}</span>
+                        <strong className="the-world-standup-metric-val">{standupEntry.doneCount}</strong>
+                      </span>
+                      <span className="the-world-standup-metric is-progress">
+                        <span className="the-world-standup-metric-label">{t("theWorld.standup.metricInProgress")}</span>
+                        <strong className="the-world-standup-metric-val">{standupEntry.inProgressCount}</strong>
+                      </span>
+                      <span className={`the-world-standup-metric is-attention${standupEntry.attentionCount > 0 ? " has-count" : ""}`}>
+                        <span className="the-world-standup-metric-label">{t("theWorld.standup.metricAttention")}</span>
+                        <strong className="the-world-standup-metric-val">{standupEntry.attentionCount}</strong>
+                      </span>
+                    </div>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`the-world-standup-pill${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                    aria-pressed={false}
+                    aria-label={t("theWorld.standup.overheadCardAria", {
+                      name: standupEntry.name,
+                      done: standupEntry.doneCount,
+                      inProgress: standupEntry.inProgressCount,
+                      attention: standupEntry.attentionCount,
+                    })}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onSelectStandupCommodore?.(standupEntry.commodoreId)}
+                  >
                     <span className="the-world-tone-dot" data-tone={standupEntry.tone} />
-                    <span className="the-world-standup-card-name">{standupEntry.name}</span>
-                    <span
-                      className={`the-world-standup-status-pill is-${standupEntry.status}${isCleared ? " is-cleared" : ""}`}
-                    >
-                      {isCleared ? t("theWorld.standup.clearedBadge") : standupEntry.statusLabel}
-                    </span>
-                  </div>
-                  <div className="the-world-standup-card-metrics">
-                    <span className="the-world-standup-metric is-done">
-                      <span className="the-world-standup-metric-label">{t("theWorld.standup.metricDone")}</span>
-                      <strong className="the-world-standup-metric-val">{standupEntry.doneCount}</strong>
-                    </span>
-                    <span className="the-world-standup-metric is-progress">
-                      <span className="the-world-standup-metric-label">{t("theWorld.standup.metricInProgress")}</span>
-                      <strong className="the-world-standup-metric-val">{standupEntry.inProgressCount}</strong>
-                    </span>
-                    <span className={`the-world-standup-metric is-attention${standupEntry.attentionCount > 0 ? " has-count" : ""}`}>
-                      <span className="the-world-standup-metric-label">{t("theWorld.standup.metricAttention")}</span>
-                      <strong className="the-world-standup-metric-val">{standupEntry.attentionCount}</strong>
-                    </span>
-                  </div>
-                </button>
+                    <span className="the-world-standup-pill-name">{standupEntry.name}</span>
+                    {isCleared ? (
+                      <span className="the-world-standup-pill-check" aria-hidden="true">✓</span>
+                    ) : standupEntry.attentionCount > 0 ? (
+                      <span className="the-world-standup-pill-count">{standupEntry.attentionCount}</span>
+                    ) : null}
+                  </button>
+                )}
               </div>
             );
           }

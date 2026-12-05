@@ -187,7 +187,9 @@ import {
 } from "../standup/standup-choreography-hook.js";
 import {
   buildStandupEntries,
+  hasStandupAgenda,
   type StandupCommodoreEntry,
+  type StandupFilterMode,
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
@@ -1773,6 +1775,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeMailbox();
   }, []);
 
+  const [standupFilterMode, setStandupFilterMode] = useState<StandupFilterMode>("agenda");
   const [standupClearedIds, setStandupClearedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [standupCelebratedId, setStandupCelebratedId] = useState<string | null>(null);
   const standupCelebrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1790,8 +1793,22 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }),
     [deps, questBoardData, snapshot],
   );
+  const standupAgendaEntries = useMemo(
+    () => standupEntries.filter(hasStandupAgenda),
+    [standupEntries],
+  );
+  const effectiveStandupFilterMode: StandupFilterMode =
+    standupFilterMode === "agenda" && standupAgendaEntries.length > 0 ? "agenda" : "all";
+  const visibleStandupEntries =
+    effectiveStandupFilterMode === "agenda" ? standupAgendaEntries : standupEntries;
   const standupEntriesRef = useRef(standupEntries);
   standupEntriesRef.current = standupEntries;
+  const standupAgendaEntriesRef = useRef(standupAgendaEntries);
+  standupAgendaEntriesRef.current = standupAgendaEntries;
+  const visibleStandupEntriesRef = useRef(visibleStandupEntries);
+  visibleStandupEntriesRef.current = visibleStandupEntries;
+  const standupFilterModeRef = useRef(effectiveStandupFilterMode);
+  standupFilterModeRef.current = effectiveStandupFilterMode;
   const standupClearedIdsRef = useRef(standupClearedIds);
   standupClearedIdsRef.current = standupClearedIds;
   const standupEntriesByActorId = useMemo(() => {
@@ -1888,8 +1905,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           nextCleared.add(entry.commodoreId);
           setStandupClearedIds(nextCleared);
         }
+        const activeList = visibleStandupEntriesRef.current;
         const allClearedNow =
-          standupEntries.length > 0 && standupEntries.every((e) => nextCleared.has(e.commodoreId));
+          activeList.length > 0 && activeList.every((e) => nextCleared.has(e.commodoreId));
         standupHookRef.current?.onItemCleared(
           toStandupPresentationState(entry, store.standupFocusedCommodoreId, nextCleared),
           {
@@ -1901,7 +1919,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         );
         pulseStandupCelebration(entry.commodoreId);
         if (autoClear && !allClearedNow) {
-          const nextPending = standupEntries.find(
+          const nextPending = activeList.find(
             (e) => e.commodoreId !== entry.commodoreId && !nextCleared.has(e.commodoreId),
           );
           if (nextPending) {
@@ -1927,8 +1945,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     const tNow = getWorldT(deps.commodore.language());
     const entries = standupEntriesRef.current;
-    const firstId = entries[0]?.commodoreId ?? null;
+    const agendaEntries = standupAgendaEntriesRef.current;
+    const initialMode: StandupFilterMode = agendaEntries.length > 0 ? "agenda" : "all";
+    const initialList = initialMode === "agenda" ? agendaEntries : entries;
+    const firstId = initialList[0]?.commodoreId ?? null;
     const emptyCleared = new Set<string>();
+    setStandupFilterMode(initialMode);
     setStandupClearedIds(emptyCleared);
     setStandupCelebratedId(null);
     prevStandupAskCountsRef.current = new Map(
@@ -2075,6 +2097,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleSelectStandupCommodore = useCallback(
     (commodoreId: string) => {
       playDistrictSelect();
+      if (
+        standupFilterModeRef.current === "agenda"
+        && !standupAgendaEntriesRef.current.some((e) => e.commodoreId === commodoreId)
+      ) {
+        setStandupFilterMode("all");
+      }
       setStandupFocusedCommodore(commodoreId);
       const entry = standupEntriesRef.current.find((e) => e.commodoreId === commodoreId);
       if (entry) {
@@ -2086,9 +2114,29 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     [toStandupPresentationState],
   );
 
+  const handleChangeStandupFilter = useCallback(
+    (mode: StandupFilterMode) => {
+      playDistrictSelect();
+      const agendaEntries = standupAgendaEntriesRef.current;
+      const nextMode: StandupFilterMode = mode === "agenda" && agendaEntries.length > 0 ? "agenda" : "all";
+      setStandupFilterMode(nextMode);
+      const nextList = nextMode === "agenda" ? agendaEntries : standupEntriesRef.current;
+      const currentId = getWorldStoreSnapshot().standupFocusedCommodoreId;
+      if (nextList.length > 0 && !nextList.some((e) => e.commodoreId === currentId)) {
+        const nextFocus =
+          nextList.find((e) => !standupClearedIdsRef.current.has(e.commodoreId)) ?? nextList[0]!;
+        setStandupFocusedCommodore(nextFocus.commodoreId);
+        standupHookRef.current?.onFocusActor(
+          toStandupPresentationState(nextFocus, nextFocus.commodoreId, standupClearedIdsRef.current),
+        );
+      }
+    },
+    [toStandupPresentationState],
+  );
+
   const handleStepStandupCommodore = useCallback(
     (delta: -1 | 1) => {
-      const entries = standupEntriesRef.current;
+      const entries = visibleStandupEntriesRef.current;
       if (entries.length === 0) return;
       const currentId = getWorldStoreSnapshot().standupFocusedCommodoreId;
       const currentIdx = Math.max(
@@ -2106,8 +2154,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleCheckOffStandupCommodore = useCallback(
     (commodoreId: string) => {
-      const entries = standupEntriesRef.current;
-      const entry = entries.find((e) => e.commodoreId === commodoreId);
+      const entries = visibleStandupEntriesRef.current;
+      const entry = entries.find((e) => e.commodoreId === commodoreId)
+        ?? standupEntriesRef.current.find((e) => e.commodoreId === commodoreId);
       if (!entry) return;
       const tNow = getWorldT(deps.commodore.language());
       const alreadyCleared = standupClearedIdsRef.current.has(commodoreId);
@@ -2130,7 +2179,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
 
       if (!allClearedNow) {
-        const currentIdx = entries.findIndex((e) => e.commodoreId === commodoreId);
+        const currentIdx = Math.max(0, entries.findIndex((e) => e.commodoreId === commodoreId));
         let nextTarget: StandupCommodoreEntry | null = null;
         for (let offset = 1; offset <= entries.length; offset += 1) {
           const candidate = entries[(currentIdx + offset) % entries.length];
@@ -2166,7 +2215,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleResetStandupCleared = useCallback(() => {
     playDistrictSelect();
     setStandupClearedIds(new Set());
-    const firstId = standupEntriesRef.current[0]?.commodoreId ?? null;
+    const firstId = visibleStandupEntriesRef.current[0]?.commodoreId ?? null;
     if (firstId) {
       setStandupFocusedCommodore(firstId);
     }
@@ -4831,12 +4880,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && !approvalDrawerOpen
               && store.interactionMode === "closed"
             }
-            entries={standupEntries}
+            entries={visibleStandupEntries}
+            filterMode={effectiveStandupFilterMode}
+            agendaCount={standupAgendaEntries.length}
+            totalCommodoreCount={standupEntries.length}
             focusedCommodoreId={store.standupFocusedCommodoreId}
             clearedIds={standupClearedIds}
             celebratedCommodoreId={standupCelebratedId}
             deps={deps}
             locale={locale}
+            onChangeFilter={handleChangeStandupFilter}
             onSelectCommodore={handleSelectStandupCommodore}
             onStepCommodore={handleStepStandupCommodore}
             onCheckOffCommodore={handleCheckOffStandupCommodore}
