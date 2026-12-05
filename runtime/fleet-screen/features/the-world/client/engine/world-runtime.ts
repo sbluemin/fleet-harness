@@ -1863,19 +1863,20 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
             const backZ = -Math.cos(pCur.yaw);
             const sideX = Math.cos(pCur.yaw);
             const sideZ = -Math.sin(pCur.yaw);
-            const jitter = ((stardustStep % 5) - 2) * (isFlyingNow || isDivingNow ? 0.16 : 0.11);
-            const trailDist = isDivingNow ? 0.55 : isFlyingNow ? 0.52 : isSprintingNow ? 0.44 : 0.30;
+            const jitter = ((stardustStep % 5) - 2) * (isFlyingNow || isDivingNow ? 0.22 : 0.11);
+            // 비행·급강하 시에는 별빛 망토 뒤·발끝 아래로 궤적을 띄워 망토 중앙과 겹치지 않게 한다.
+            const trailDist = isDivingNow ? 1.05 : isFlyingNow ? 1.05 : isSprintingNow ? 0.44 : 0.30;
             const sx = pCur.x + backX * trailDist + sideX * jitter;
             const sz = pCur.z + backZ * trailDist + sideZ * jitter;
-            const sy = pCur.y + (isDivingNow ? 0.62 : isFlyingNow ? 0.48 : isAirborne ? 0.38 : isSprintingNow ? 0.32 + (stardustStep % 2) * 0.22 : 0.26);
+            const sy = pCur.y + (isDivingNow ? 0.12 : isFlyingNow ? -0.06 : isAirborne ? 0.38 : isSprintingNow ? 0.32 + (stardustStep % 2) * 0.22 : 0.26);
             if (colorHex !== null) {
-              const driftUp = trailTheme !== "sakura";
-              const scale = isDivingNow ? 0.94 : isFlyingNow ? (pCur.boosting ? 0.88 : 0.74) : isSprintingNow ? 0.78 : isAirborne ? 0.72 : 0.64;
+              const driftUp = trailTheme !== "sakura" && !isFlyingNow && !isDivingNow;
+              const scale = isDivingNow ? 0.72 : isFlyingNow ? (pCur.boosting ? 0.62 : 0.48) : isSprintingNow ? 0.78 : isAirborne ? 0.72 : 0.64;
               director.spawnTrailSparkle(sx, sy, sz, colorHex, scale, driftUp);
               if ((isSprintingNow || isDivingNow || (isFlyingNow && pCur.boosting)) && stardustStep % 2 === 0) {
                 const color2 = resolveTrailColor(trailTheme, stardustStep + 1);
                 if (color2 !== null) {
-                  director.spawnTrailSparkle(sx - sideX * 0.18, sy + 0.12, sz - sideZ * 0.18, color2, scale * 0.82, driftUp);
+                  director.spawnTrailSparkle(sx - sideX * 0.20, sy + (isFlyingNow || isDivingNow ? -0.06 : 0.12), sz - sideZ * 0.20, color2, scale * 0.82, driftUp);
                 }
               }
             }
