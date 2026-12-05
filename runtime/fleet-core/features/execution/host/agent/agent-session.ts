@@ -285,14 +285,15 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     };
     sessions.add(session);
     try {
-      /** 이 세션이 돌고 있고 이 턴이 끊기지 않았을 때만 도구가 일한다. 어느 런타임이 부르든 같은 가드다. */
+      const isAntigravity = runtimeOfModel(options.model) === "antigravity";
+      /** 이 세션이 돌고 있고 이 턴이 끊기지 않았을 때만 도구가 일한다. Claude 수명 신호는 그대로 유지하고 agy에만 호출별 신호를 합친다. */
       const guarded = (group: AgentToolGroup): AgentToolGroup => ({
         ...group,
         tools: group.tools.map((tool) => ({
           ...tool,
           execute: async (args, context) => {
-            if (closed || !active || lifetime.signal.aborted || turnController?.signal.aborted || context.signal?.aborted) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
-            const signal = AbortSignal.any([lifetime.signal, ...(turnController ? [turnController.signal] : []), ...(context.signal ? [context.signal] : [])]);
+            if (closed || !active || lifetime.signal.aborted || turnController?.signal.aborted || (isAntigravity && context.signal?.aborted)) return { content: [{ type: "text", text: "Agent session is unavailable" }], isError: true };
+            const signal = AbortSignal.any([lifetime.signal, ...(turnController ? [turnController.signal] : []), ...(isAntigravity && context.signal ? [context.signal] : [])]);
             return await tool.execute(args, { ...context, cwd, signal });
           },
         })),

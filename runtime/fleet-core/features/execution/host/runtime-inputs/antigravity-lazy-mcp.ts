@@ -244,6 +244,7 @@ export async function createAntigravityLazyFleetMcp(
       cwd: options.cwd,
       signal: lifetime,
       inputSchema: "antigravity",
+      abortOnCallDisconnect: true,
       ...(options.onFailure ? { onFailure: options.onFailure } : {}),
     });
     servedDispose = mounted.dispose;

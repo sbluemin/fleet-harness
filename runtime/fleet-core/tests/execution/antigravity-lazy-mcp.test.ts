@@ -445,13 +445,21 @@ describe("Antigravity Fleet MCP lazy loading", () => {
     const { transport } = await startTransport();
     let stillAdmitted = true;
     let execCount = 0;
-    let cancelSignalAborted = false;
-    let releaseSlow!: () => void;
-    let markSlowStarted!: () => void;
-    const slowStarted = new Promise<void>((resolve) => { markSlowStarted = resolve; });
+    const slowRuns = new Map<string, { aborted: boolean; release: () => void; markStarted: () => void; started: Promise<void> }>();
+    const registerSlowRun = (tag: string) => {
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => { markStarted = resolve; });
+      const entry = { aborted: false, release: () => undefined, markStarted, started };
+      slowRuns.set(tag, entry);
+      return entry;
+    };
+    const claudeSlow = registerSlowRun("claude");
+    const agySlow = registerSlowRun("agy");
 
     const admiral = createAdmiralMcpHost(transport, {
-      resolveCaller: (label) => (label === "chat:c1" ? { kind: "objectiveRecord", objectiveId: "c1" } : null),
+      resolveCaller: (label) => (label === "chat:c1" || label === "chat:claude-1"
+        ? { kind: "objectiveRecord", objectiveId: label.slice(5) }
+        : null),
     });
     admiral.registerReserved(FLEET_COMMANDER_MCP_SERVER, [
       {
@@ -481,15 +489,17 @@ describe("Antigravity Fleet MCP lazy loading", () => {
         description: "Slow cancellable call.",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
         execute: async (_args, ctx) => {
-          markSlowStarted();
+          const tag = ctx.caller?.kind === "objectiveRecord" && ctx.caller.objectiveId === "claude-1" ? "claude" : "agy";
+          const run = slowRuns.get(tag)!;
+          run.markStarted();
           await new Promise<void>((resolve) => {
-            releaseSlow = resolve;
+            run.release = resolve;
             ctx.signal?.addEventListener("abort", () => {
-              cancelSignalAborted = true;
+              run.aborted = true;
               resolve();
             }, { once: true });
           });
-          return { content: [{ type: "text", text: cancelSignalAborted ? "aborted" : "done" }], isError: cancelSignalAborted };
+          return { content: [{ type: "text", text: run.aborted ? "aborted" : "done" }], isError: run.aborted };
         },
       },
     ], {
@@ -503,7 +513,9 @@ describe("Antigravity Fleet MCP lazy loading", () => {
       await admiral.dispose();
     });
     const endpoint = await session.getEndpoint();
-    const token = session.issueSessionToken({ label: "chat:c1", cwd: root, inputSchema: "antigravity" })[0]!.token;
+    // Claude token is issued WITHOUT abortOnCallDisconnect; agy token opts in explicitly via trusted session issuance.
+    const claudeToken = session.issueSessionToken({ label: "chat:claude-1", cwd: root })[0]!.token;
+    const token = session.issueSessionToken({ label: "chat:c1", cwd: root, inputSchema: "antigravity", abortOnCallDisconnect: true })[0]!.token;
     const built = await buildAntigravityRuntimeInputs({
       servedMcpServers: [{ name: FLEET_COMMANDER_MCP_SERVER, url: endpoint.servers[0]!.url, headers: [{ name: "Authorization", value: `Bearer ${token}` }] }],
     }, {
@@ -565,7 +577,27 @@ describe("Antigravity Fleet MCP lazy loading", () => {
     expect(deliveryFail.content[0]?.text).toMatch(/may already have run/);
     expect(execCount).toBe(1);
 
-    // 3. Per-call cancellation propagates from client HTTP abort through use_tool to upstream tool AbortSignal.
+    // 3a. Claude token disconnect preserves existing behavior: tool is NOT aborted on HTTP disconnect!
+    const claudeAbort = new AbortController();
+    const claudeInflight = fetch(endpoint.servers[0]!.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${claudeToken}` },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "claude-disconnect-test",
+        method: "tools/call",
+        params: { name: "member_muster", arguments: {} },
+      }),
+      signal: claudeAbort.signal,
+    }).catch(() => null);
+    await claudeSlow.started;
+    claudeAbort.abort();
+    await claudeInflight;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(claudeSlow.aborted).toBe(false);
+    claudeSlow.release();
+
+    // 3b. Opt-in agy token disconnect propagates through use_tool to upstream tool AbortSignal!
     if (lazy.transport !== "http") throw new Error("expected http");
     const abortController = new AbortController();
     const inflight = fetch(lazy.url, {
@@ -579,14 +611,14 @@ describe("Antigravity Fleet MCP lazy loading", () => {
       }),
       signal: abortController.signal,
     }).catch(() => null);
-    await slowStarted;
+    await agySlow.started;
     abortController.abort();
     await inflight;
-    for (let i = 0; i < 40 && !cancelSignalAborted; i += 1) {
+    for (let i = 0; i < 40 && !agySlow.aborted; i += 1) {
       await new Promise((r) => setTimeout(r, 15));
     }
-    releaseSlow?.();
-    expect(cancelSignalAborted).toBe(true);
+    agySlow.release();
+    expect(agySlow.aborted).toBe(true);
 
     // 4. Runtime authorization re-check fires on every use_tool call (even after token was issued),
     // and permission refusal does NOT attach the empty-arguments retry hint even on a tool with required params!
@@ -849,6 +881,7 @@ describe("Antigravity Fleet MCP lazy loading", () => {
     vi.stubEnv("CLAUDE_CONFIG_DIR", claudeHome);
 
     let capturedRequest: Record<string, unknown> | undefined;
+    let capturedInputsTarget: Record<string, unknown> | undefined;
     const policy = await prepareClaudeSession({ cliId: "claude", cwd: root, origin: { kind: "new" } });
     const session = await openChatRuntime({
       createSdk: async () => ({
@@ -872,18 +905,22 @@ describe("Antigravity Fleet MCP lazy loading", () => {
       model: "sonnet",
       cwd: root,
       policy,
-      inputs: async () => ({
-        servedMcpServers: [
-          { name: FLEET_COMMANDER_MCP_SERVER, url: "http://127.0.0.1:4321/cmdr", headers: [{ name: "Authorization", value: "Bearer tok" }], alwaysLoad: true },
-          { name: FLEET_BROWSER_MCP_SERVER, url: "http://127.0.0.1:4321/browser", headers: [{ name: "Authorization", value: "Bearer tok2" }] },
-        ],
-      }),
+      inputs: async (target) => {
+        capturedInputsTarget = target as Record<string, unknown>;
+        return {
+          servedMcpServers: [
+            { name: FLEET_COMMANDER_MCP_SERVER, url: "http://127.0.0.1:4321/cmdr", headers: [{ name: "Authorization", value: "Bearer tok" }], alwaysLoad: true },
+            { name: FLEET_BROWSER_MCP_SERVER, url: "http://127.0.0.1:4321/browser", headers: [{ name: "Authorization", value: "Bearer tok2" }] },
+          ],
+        };
+      },
       historyShown: false,
       label: "chat:obj-claude-unchanged",
       signal: new AbortController().signal,
     });
     await session.close();
 
+    expect(capturedInputsTarget).toEqual({});
     const served = capturedRequest?.servedMcpServers as { name: string; url: string }[] | undefined;
     expect(served?.map((s) => s.name)).toEqual([FLEET_COMMANDER_MCP_SERVER, FLEET_BROWSER_MCP_SERVER]);
     expect(served?.some((s) => s.name === FLEET_LAZY_MCP_SERVER)).toBe(false);

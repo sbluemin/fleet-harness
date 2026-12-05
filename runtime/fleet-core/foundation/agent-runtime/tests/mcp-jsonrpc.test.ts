@@ -259,6 +259,75 @@ describe("executor session manager", () => {
     manager.cleanup();
   });
 
+  it("propagates per-call disconnect abort only to opt-in tokens and leaves default Claude tokens untouched", async () => {
+    const registry = createMcpToolRegistry();
+    const snapshotStore = createMcpToolSnapshotStore();
+    const server = createServedMcpEndpoint({ toolSnapshotStore: snapshotStore });
+    activeServers.push(server);
+    const runtime: McpRouterRuntime = { registry, server, snapshotStore };
+    const calls = new Map<string, { aborted: boolean; release: () => void; started: Promise<void> }>();
+    const makeGate = (key: string) => {
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => { markStarted = resolve; });
+      const state = { aborted: false, release: () => undefined, started };
+      calls.set(key, state);
+      return { state, markStarted };
+    };
+    const defaultGate = makeGate("default");
+    const optInGate = makeGate("optin");
+    registry.registerAgentTool({
+      ...makeToolSpec("slow_op"),
+      async execute(args, ctx) {
+        const key = (args as { key: string }).key;
+        const gate = key === "default" ? defaultGate : optInGate;
+        gate.markStarted();
+        await new Promise<void>((resolve) => {
+          gate.state.release = resolve;
+          ctx.signal?.addEventListener("abort", () => {
+            gate.state.aborted = true;
+            resolve();
+          }, { once: true });
+        });
+        return gate.state.aborted ? "aborted" : "completed";
+      },
+    });
+    const manager = createExecutorSessionManager({ runtimes: [{ name: "tools", runtime }] });
+    const defaultToken = manager.issueSessionToken({ label: "claude-session", cwd: process.cwd() })[0]!.token;
+    const optInToken = manager.issueSessionToken({ label: "agy-session", cwd: process.cwd(), abortOnCallDisconnect: true })[0]!.token;
+    const url = await server.start();
+
+    // 1. Default (Claude) token: HTTP client disconnect must NOT abort the in-flight tool.
+    const defaultAbort = new AbortController();
+    const defaultReq = fetch(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${defaultToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "c1", method: "tools/call", params: { name: "slow_op", arguments: { key: "default" } } }),
+      signal: defaultAbort.signal,
+    }).catch(() => null);
+    await defaultGate.state.started;
+    defaultAbort.abort();
+    await defaultReq;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(defaultGate.state.aborted).toBe(false);
+    defaultGate.state.release();
+
+    // 2. Opt-in (agy) token: HTTP client disconnect MUST abort the in-flight tool.
+    const optInAbort = new AbortController();
+    const optInReq = fetch(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${optInToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "a1", method: "tools/call", params: { name: "slow_op", arguments: { key: "optin" } } }),
+      signal: optInAbort.signal,
+    }).catch(() => null);
+    await optInGate.state.started;
+    optInAbort.abort();
+    await optInReq;
+    await waitFor(() => optInGate.state.aborted);
+    expect(optInGate.state.aborted).toBe(true);
+    optInGate.state.release();
+    manager.cleanup();
+  });
+
 });
 
 function makeToolSpec(id: string): AgentToolSpec {

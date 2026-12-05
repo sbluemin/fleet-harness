@@ -84,9 +84,11 @@ export function antigravityRuntimeHost(ctx: {
   };
 }
 
-/** 런타임이 이 세션의 Fleet MCP 도구 정의를 어떤 스키마 계열로 받는가 — 발급 측(served 토큰)이 읽는다. */
+/** 런타임이 이 세션의 Fleet MCP 도구 정의를 어떤 스키마 계열과 취소 경계로 받는가 — 발급 측(served 토큰)이 읽는다. */
 export interface RuntimeInputsTarget {
   readonly inputSchema?: "antigravity";
+  /** agy 세션에 한해 개별 tools/call 단절·타임아웃·세션 종료를 호출별 AbortSignal로 전파한다. */
+  readonly abortOnCallDisconnect?: boolean;
 }
 
 /** 이 모델을 돌리는 런타임 — 모델의 카탈로그 공급자가 정한다. */
@@ -607,7 +609,7 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
     host.onUnavailable("chat_cli_unavailable");
     throw new Error("chat_cli_unavailable");
   }
-  const inputs = await request.inputs({ inputSchema: "antigravity" });
+  const inputs = await request.inputs({ inputSchema: "antigravity", abortOnCallDisconnect: true });
   const prompt = request.policy.sdk?.request?.systemPrompt;
   const saved = request.saved?.runtime === "antigravity" ? request.saved : undefined;
   return await openAntigravity({ ...agy, geminiDir: userAntigravityHome() }, executable, {

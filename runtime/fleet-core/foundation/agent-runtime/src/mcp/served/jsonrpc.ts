@@ -33,10 +33,15 @@ export type ToolCallArrivedCallback = (
   signal?: AbortSignal,
 ) => string;
 
+export interface ToolCallArrivalOptions {
+  /** true면 개별 tools/call HTTP 단절·타임아웃·세션 종료를 호출별 AbortSignal로 전파한다(agy opt-in). */
+  readonly abortOnCallDisconnect?: boolean;
+}
+
 export interface ServedMcpEndpoint {
   start(): Promise<string>;
   stop(): Promise<void>;
-  setOnToolCallArrived(token: string, cb: ToolCallArrivedCallback | null): void;
+  setOnToolCallArrived(token: string, cb: ToolCallArrivedCallback | null, options?: ToolCallArrivalOptions): void;
   resolveToolCall(token: string, toolCallId: string, result: McpCallToolResult): void;
   /** Ends a pending call whose result could not be delivered; never re-runs the tool. */
   failToolCall(token: string, toolCallId: string): boolean;
@@ -92,6 +97,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
   const callQueues = new Map<string, PendingToolCall[]>();
   const arrivingResults = new Map<string, PendingToolResult[]>();
   const arrivalCallbacks = new Map<string, ToolCallArrivedCallback>();
+  const abortOnDisconnectTokens = new Set<string>();
   let hosted: ReturnType<McpHttpTransport["mount"]> | null = null;
   let activeServer: http.Server | null = null;
   let activeServerUrl: string | null = null;
@@ -121,6 +127,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
     }
     arrivingResults.clear();
     arrivalCallbacks.clear();
+    abortOnDisconnectTokens.clear();
     snapshotStore.clearAllTools();
   }
 
@@ -262,10 +269,11 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
     const previousResults = arrivingResults.get(token);
     const synchronousResults: PendingToolResult[] = [];
     arrivingResults.set(token, synchronousResults);
-    const callAbort = new AbortController();
+    const optInAbort = abortOnDisconnectTokens.has(token);
+    const callAbort = optInAbort ? new AbortController() : null;
     let toolCallId: string;
     try {
-      toolCallId = cb(toolName, p.arguments ?? {}, callAbort.signal);
+      toolCallId = callAbort ? cb(toolName, p.arguments ?? {}, callAbort.signal) : cb(toolName, p.arguments ?? {});
     } finally {
       if (arrivingResults.get(token) === synchronousResults) {
         if (previousResults) arrivingResults.set(token, previousResults);
@@ -297,7 +305,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
         toolCallId,
         timeout: setTimeout(() => {
           if (settled) return;
-          callAbort.abort();
+          callAbort?.abort();
           removePendingToolCall(token, pending);
           const payload = makeResult(id, {
             content: [{ type: "text", text: "Tool call timed out" }],
@@ -306,7 +314,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
           settle(payload, JSON.stringify(payload));
         }, MCP_TOOL_CALL_TIMEOUT_MS),
         response: options?.response,
-        abort: () => { callAbort.abort(); },
+        ...(callAbort ? { abort: () => { callAbort.abort(); } } : {}),
         resolve: (result) => {
           if (settled) return;
           const payload = { ...result, id: id ?? null };
@@ -332,7 +340,7 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
       if (options?.response) {
         pending.onResponseClose = () => {
           if (settled || options.response?.writableEnded) return;
-          callAbort.abort();
+          callAbort?.abort();
           removePendingToolCall(token, pending);
           options.stopKeepalive?.();
           settle(makeResult(id, {
@@ -407,11 +415,14 @@ export function createServedMcpEndpoint(deps: CreateServedMcpEndpointDeps = {}):
         activeStopPromise = null;
       }
     },
-    setOnToolCallArrived(token, cb) {
+    setOnToolCallArrived(token, cb, options) {
       if (cb) {
         arrivalCallbacks.set(token, cb);
+        if (options?.abortOnCallDisconnect) abortOnDisconnectTokens.add(token);
+        else abortOnDisconnectTokens.delete(token);
       } else {
         arrivalCallbacks.delete(token);
+        abortOnDisconnectTokens.delete(token);
       }
     },
     resolveToolCall(token, toolCallId, result) {

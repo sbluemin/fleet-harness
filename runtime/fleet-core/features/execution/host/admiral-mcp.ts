@@ -218,6 +218,8 @@ export async function serveToolGroups(options: {
   /** 세션 수명 — 걸리면 진행 중 호출이 끊긴다. */
   readonly signal?: AbortSignal;
   readonly inputSchema?: "antigravity";
+  /** true면 이 그룹의 세션 토큰에만 개별 tools/call 단절·타임아웃·세션 종료를 호출별 AbortSignal로 전파한다(agy opt-in). */
+  readonly abortOnCallDisconnect?: boolean;
   readonly onFailure?: (kind: string, error: unknown) => void;
 }): Promise<{ readonly servers: readonly ServedToolGroup[]; dispose(): Promise<void> }> {
   const controller = new AbortController();
@@ -257,7 +259,13 @@ export async function serveToolGroups(options: {
       const manager = createExecutorSessionManager({ runtimes: [{ name: group.name, runtime: { registry, snapshotStore, server, onFailure: options.onFailure } }] });
       opened.push({ manager, server });
       const url = (await manager.getEndpoint()).servers[0]?.url;
-      const token = manager.issueSessionToken({ label: options.label, cwd: options.cwd, signal: lifetime, ...(options.inputSchema ? { inputSchema: options.inputSchema } : {}) })[0]?.token;
+      const token = manager.issueSessionToken({
+        label: options.label,
+        cwd: options.cwd,
+        signal: lifetime,
+        ...(options.inputSchema ? { inputSchema: options.inputSchema } : {}),
+        ...(options.abortOnCallDisconnect ? { abortOnCallDisconnect: true } : {}),
+      })[0]?.token;
       if (!url || !token) throw new Error(`Served tool group unavailable: ${group.name}`);
       servers.push({ name: group.name, url, headers: { Authorization: `Bearer ${token}` } });
     }
