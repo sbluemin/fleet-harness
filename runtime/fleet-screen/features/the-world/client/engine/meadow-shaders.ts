@@ -30,13 +30,13 @@ out vec3 vWaveNorm;
 
 void main() {
   vec3 lp = position;
-  float w1 = sin(lp.x * 0.62 - uTime * 1.85) * cos(lp.z * 0.58 + uTime * 1.45) * 0.020;
-  float w2 = sin((lp.x * 1.18 - lp.z * 0.88) - uTime * 2.45) * 0.010;
+  float w1 = sin(lp.x * 0.62 - uTime * 1.85) * cos(lp.z * 0.58 + uTime * 1.45) * 0.011;
+  float w2 = sin((lp.x * 1.18 - lp.z * 0.88) - uTime * 2.45) * 0.005;
   lp.y += w1 + w2;
   vWaveNorm = normalize(vec3(
-    -0.032 * cos(lp.x * 0.62 - uTime * 1.85),
+    -0.022 * cos(lp.x * 0.62 - uTime * 1.85),
     1.0,
-    -0.032 * sin(lp.z * 0.58 + uTime * 1.45)
+    -0.022 * sin(lp.z * 0.58 + uTime * 1.45)
   ));
   vec4 wp = modelMatrix * vec4(lp, 1.0);
   vWorldPos = wp.xyz;
@@ -116,8 +116,8 @@ void main() {
   // 완만한 자연 강변 굴곡(모래톱·잔자갈 굽이)을 더해 직선 리본 느낌 해소
   float bankOrganic = (vnoise(vWorldPos.xz * 0.42) - 0.5) * 0.13 + (vnoise(vWorldPos.xz * 1.15) - 0.5) * 0.05;
   float rawShore = abs(wz - centerZ) / halfWidth;
-  // 시냇물 양끝(±156..170.5m) 수로 폭 자연 테이퍼링
-  float endNarrow = smoothstep(156.0, 170.5, abs(wx)) * 0.74;
+  // 시냇물 양끝(±164.5..171.6m) 수로 폭 자연 테이퍼링 — 샘물 바위(±170.8m) 안쪽까지 자연 유입
+  float endNarrow = smoothstep(164.5, 171.6, abs(wx)) * 0.56;
   float effShore = rawShore + endNarrow + bankOrganic;
 
   // 목교 6기 교각 부근 부드러운 물결 근접도
@@ -193,8 +193,10 @@ void main() {
 
   vec3 H = normalize(L + V);
   float specBase = pow(max(dot(N, H), 0.0), mix(64.0, 88.0, uNight));
-  float sparkleNoise = sin(wx * 6.4 - uTime * 3.6) * cos(wz * 5.8 + uTime * 2.9);
-  float glint = smoothstep(0.72, 0.98, sparkleNoise) * (0.18 + specBase * 1.45) * (1.0 - foamMask * 0.7) * (1.0 - shallowClarity * 0.5);
+  // 비주기 유기적 물결 햇살 반짝임 (규칙 격자 흰 점묘 방지)
+  float spN1 = vnoise(vWorldPos.xz * 2.35 + vec2(-uTime * 0.42, uTime * 0.16));
+  float spN2 = vnoise(vWorldPos.xz * 5.10 + vec2(-uTime * 0.68, -uTime * 0.24) + vec2(7.4, 3.1));
+  float glint = smoothstep(0.62, 0.88, spN1 * spN2) * (0.14 + specBase * 1.35) * (1.0 - foamMask * 0.7) * (1.0 - shallowClarity * 0.5);
 
   // 야간 달빛 수면 은은한 반사 경로 + 비주기 유기적 별빛 반짝임 (규칙 격자 점묘 방지)
   vec3 moonDir = normalize(vec3(-0.46, 0.72, -0.46));
@@ -204,13 +206,15 @@ void main() {
   float stN2 = vnoise(vWorldPos.xz * 6.40 - vec2(uTime * 0.24, uTime * 0.17) + vec2(11.3, 4.7));
   float starGlint = smoothstep(0.68, 0.90, stN1 * stN2) * uNight * (1.0 - foamMask) * (1.0 - shallowClarity * 0.55);
   vec3 glintCol = mix(vec3(1.0, 0.97, 0.88), vec3(0.72, 0.84, 0.98), uNight);
-  col += glintCol * (specBase * mix(0.55, 0.22, uNight) + glint * mix(0.32, 0.14, uNight) + moonSpec * 0.34 + starGlint * 0.28);
+  col += glintCol * (specBase * mix(0.55, 0.22, uNight) + glint * mix(0.28, 0.12, uNight) + moonSpec * 0.34 + starGlint * 0.28);
 
-  // 야간·노을 근처 가로등 & 모닥불 호박빛 수면 반사 (물결에 따라 길게 일렁이는 따뜻한 금빛 톤)
+  // 야간·노을 근처 가로등 & 모닥불 호박빛 수면 반사 (유기적 물결 일렁임, 규칙 줄무늬 방지)
   float warmReflGate = smoothstep(0.12, 0.52, uNight);
   if (warmReflGate > 0.01 && uWarmLightCount > 0) {
     vec3 warmAccum = vec3(0.0);
-    float rippleShimmer = 0.72 + 0.28 * sin(wx * 5.2 - uTime * 3.1 + wz * 4.4);
+    float wrN1 = vnoise(vWorldPos.xz * 1.65 + vec2(-uTime * 0.36, uTime * 0.14));
+    float wrN2 = vnoise(vWorldPos.xz * 3.40 + vec2(-uTime * 0.52, -uTime * 0.22) + vec2(4.2, 9.1));
+    float rippleShimmer = 0.76 + 0.24 * (wrN1 * 0.65 + wrN2 * 0.35);
     for (int li = 0; li < ${BROOK_MAX_WARM_LIGHTS}; li++) {
       if (li >= uWarmLightCount) break;
       vec4 wl = uWarmLights[li];
@@ -246,8 +250,8 @@ void main() {
     col = mix(col, rippleCol, rainRipple * 0.56);
   }
 
-  float bankAlpha = 1.0 - smoothstep(0.74, 0.97, effShore);
-  float channelFade = 1.0 - smoothstep(156.0, 170.5, abs(wx));
+  float bankAlpha = 1.0 - smoothstep(0.76, 1.02, effShore);
+  float channelFade = 1.0 - smoothstep(167.5, 171.8, abs(wx));
   float waterAlpha = mix(0.84, 0.93, 1.0 - shallowClarity * 0.55) * bankAlpha * channelFade;
   if (waterAlpha < 0.02) discard;
 

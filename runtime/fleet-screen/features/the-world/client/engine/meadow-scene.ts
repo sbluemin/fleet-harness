@@ -48,6 +48,7 @@ import {
   BROOK_BRIDGES,
   BROOK_SPAN_HALF_X,
   brookProfile,
+  brookSlope,
   distanceToBrookEdge,
   type BrookBridgeSpec,
 } from "./brook-geometry.js";
@@ -434,6 +435,17 @@ export function createMeadowScene(
     bumpScale: 0.08,
     roughness: 0.88,
   }));
+  // 시냇물 징검돌 전용 자연 강돌 재질 (벽돌 타일 텍스처 없이 매끈한 수변 자갈 톤 + 수면 아래 젖은 어두운 기단)
+  const matSteppingStone = ownMat(new MeshStandardMaterial({
+    color: 0xb2b7b1,
+    roughness: 0.86,
+    metalness: 0.02,
+  }));
+  const matSteppingWet = ownMat(new MeshStandardMaterial({
+    color: 0x6f7c7b,
+    roughness: 0.52,
+    metalness: 0.04,
+  }));
   const matMarble = ownMat(new MeshStandardMaterial({
     color: 0xe6edf5,
     map: textures.stoneMap,
@@ -801,13 +813,89 @@ export function createMeadowScene(
     return mat;
   }
 
-  // 1. 초원 지형 메쉬 (760m x 760m 연속 지형, 이동 반경 176m + 정점 컬러 포장도로/마을 테라스/원경 산맥)
+  // 1. 초원 지형 메쉬 (760m x 760m 비균일 적응형 격자 — 시냇물 회랑 x∈[-176,176], z∈[-10,30]에서 0.95×0.62m 고해상도, 1 draw call)
   const TERRAIN_SIZE = 760;
-  const TERRAIN_SEG = 192;
-  const terrainGeo = new PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEG, TERRAIN_SEG);
-  terrainGeo.rotateX(-Math.PI * 0.5);
-  const terrainColorAttr = new BufferAttribute(new Float32Array((TERRAIN_SEG + 1) * (TERRAIN_SEG + 1) * 3), 3);
-  terrainGeo.setAttribute("color", terrainColorAttr);
+  const BROOK_WATER_Y = -0.045;
+  const BROOK_STEPPING_STONE_XS: readonly number[] = [-142.0, -98.0, -52.0, -26.0, 18.5, 50.0, 96.0, 140.0];
+
+  function buildAdaptiveAxis(minVal: number, zones: readonly (readonly [number, number])[]): number[] {
+    const coords = [minVal];
+    let cur = minVal;
+    for (const [endVal, step] of zones) {
+      const count = Math.max(1, Math.round((endVal - cur) / step));
+      for (let i = 1; i <= count; i += 1) {
+        coords.push(cur + ((endVal - cur) * i) / count);
+      }
+      cur = endVal;
+    }
+    return coords;
+  }
+
+  function createAdaptiveTerrainGeometry(): { geometry: BufferGeometry; colorAttr: BufferAttribute } {
+    const half = TERRAIN_SIZE * 0.5;
+    const xs = buildAdaptiveAxis(-half, [
+      [-176, 6.8],
+      [176, 0.95],
+      [half, 6.8],
+    ]);
+    const zs = buildAdaptiveAxis(-half, [
+      [-10, 6.0],
+      [30, 0.62],
+      [half, 5.8],
+    ]);
+    const cols = xs.length;
+    const rows = zs.length;
+    const vertCount = cols * rows;
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const colors = new Float32Array(vertCount * 3);
+
+    for (let iz = 0; iz < rows; iz += 1) {
+      const vz = zs[iz]!;
+      const v = 1 - (vz + half) / TERRAIN_SIZE;
+      const rowBase = iz * cols;
+      for (let ix = 0; ix < cols; ix += 1) {
+        const vx = xs[ix]!;
+        const idx = rowBase + ix;
+        positions[idx * 3] = vx;
+        positions[idx * 3 + 1] = 0;
+        positions[idx * 3 + 2] = vz;
+        uvs[idx * 2] = (vx + half) / TERRAIN_SIZE;
+        uvs[idx * 2 + 1] = v;
+      }
+    }
+
+    const quadCols = cols - 1;
+    const quadRows = rows - 1;
+    const indices = new Uint32Array(quadCols * quadRows * 6);
+    let ptr = 0;
+    for (let iz = 0; iz < quadRows; iz += 1) {
+      const r0 = iz * cols;
+      const r1 = (iz + 1) * cols;
+      for (let ix = 0; ix < quadCols; ix += 1) {
+        const a = r0 + ix;
+        const b = r0 + ix + 1;
+        const c = r1 + ix;
+        const d = r1 + ix + 1;
+        indices[ptr++] = a;
+        indices[ptr++] = c;
+        indices[ptr++] = b;
+        indices[ptr++] = b;
+        indices[ptr++] = c;
+        indices[ptr++] = d;
+      }
+    }
+
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(positions, 3));
+    geometry.setAttribute("uv", new BufferAttribute(uvs, 2));
+    const colorAttr = new BufferAttribute(colors, 3);
+    geometry.setAttribute("color", colorAttr);
+    geometry.setIndex(new BufferAttribute(indices, 1));
+    return { geometry, colorAttr };
+  }
+
+  const { geometry: terrainGeo, colorAttr: terrainColorAttr } = createAdaptiveTerrainGeometry();
   const terrainMat = new MeshStandardMaterial({
     vertexColors: true,
     map: textures.terrainMap,
@@ -863,7 +951,7 @@ export function createMeadowScene(
   root.add(terrainMesh);
 
   // 2. 시냇물 & 연못 수면 메쉬 (|x| <= 172, S자 곡류 전체 커버 · 픽셀 단위 해석 수변 블렌딩)
-  const brookGeo = new PlaneGeometry(368, 56, 160, 20);
+  const brookGeo = new PlaneGeometry(368, 56, 180, 28);
   brookGeo.rotateX(-Math.PI * 0.5);
   const brookWarmLightUniforms = Array.from({ length: BROOK_MAX_WARM_LIGHTS }, () => new Vector4(0, 0, 1, 0));
   const brookWarmLightCandidates: { readonly x: number; readonly z: number; readonly radius: number; readonly strength: number }[] = [];
@@ -888,7 +976,7 @@ export function createMeadowScene(
     fragmentShader: BROOK_FRAGMENT,
   });
   const brookMesh = new Mesh(brookGeo, brookMat);
-  brookMesh.position.set(0, -0.045, 14.5);
+  brookMesh.position.set(0, BROOK_WATER_Y, 14.5);
   root.add(brookMesh);
 
   // 2b. 연속 곡선 흙길 리본 공유 머티리얼 (1 draw call 병합 BufferGeometry용, 지형 위 자연 페더링)
@@ -2756,14 +2844,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 시냇물 & 연못 수로 조각 (x 범위 -86..86 내)
-    if (Math.abs(x) < BROOK_SPAN_HALF_X + 2) {
+    // 시냇물 & 연못 수로 조각 (±BROOK_SPAN_HALF_X 전역, 양단 샘물 바위 안쪽까지 연속 굴착 + 수변 침수 쉘프 보장)
+    if (Math.abs(x) < BROOK_SPAN_HALF_X + 2.5) {
       const { centerZ, halfWidth } = brookProfile(x);
       const bd = Math.abs(z - centerZ);
       if (bd < halfWidth + 2.2) {
-        const bankFactor = 1 - smoothstep(halfWidth * 0.55, halfWidth + 2.0, bd);
-        const edgeFade = 1 - smoothstep(BROOK_SPAN_HALF_X - 10, BROOK_SPAN_HALF_X, Math.abs(x));
-        h = h * (1 - bankFactor * edgeFade) + (-0.54) * (bankFactor * edgeFade);
+        const bankFactor = 1 - smoothstep(halfWidth * 0.72, halfWidth + 1.85, bd);
+        const waterSubmerge = 1 - smoothstep(halfWidth * 0.98, halfWidth + 0.72, bd);
+        const edgeFade = 1 - smoothstep(BROOK_SPAN_HALF_X - 2.5, BROOK_SPAN_HALF_X + 1.5, Math.abs(x));
+        const carveW = bankFactor * edgeFade;
+        let carved = h * (1 - carveW) + (-0.58) * carveW;
+        const subW = waterSubmerge * edgeFade;
+        if (subW > 0.001) {
+          const shelfCap = -0.14 * subW + carved * (1 - subW);
+          carved = Math.min(carved, shelfCap);
+        }
+        h = carved;
       }
     }
 
@@ -4600,8 +4696,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     for (let px = -brookMaxFloraX; px <= brookMaxFloraX; px += 6.8) {
       const jitterX = px + (hash2(px * 0.7, 3.1) - 0.5) * 2.8;
       if (BRIDGES.some((br) => Math.abs(jitterX - br.x) < 3.4)) continue;
+      if (BROOK_STEPPING_STONE_XS.some((sx) => Math.abs(jitterX - sx) < 2.4)) continue;
       const bp = brookProfile(jitterX);
-      const lat = (hash2(jitterX, 7.9) - 0.5) * Math.max(0.7, bp.halfWidth * 0.72);
+      const lat = (hash2(jitterX, 7.9) - 0.5) * Math.max(0.7, bp.halfWidth * 0.66);
       const hasFlower = hash2(jitterX * 1.3, 19.7) > 0.34;
       padCoords.push([jitterX, bp.centerZ + lat, hasFlower]);
     }
@@ -4610,22 +4707,50 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (hasCustomLilypad) {
         queueInstancedSlot("lilypad", {
           x: px,
-          y: -0.085,
+          y: BROOK_WATER_Y + 0.015,
           z: pz,
           rotationY: hash2(px, pz) * Math.PI * 2,
           scale: 0.88 + hash2(pz, px) * 0.38,
         });
       } else {
-        b.addCylinder(matPad, [px, -0.07, pz], [0.72, 0.03, 0.72]);
+        b.addCylinder(matPad, [px, BROOK_WATER_Y + 0.015, pz], [0.72, 0.03, 0.72]);
         if (hasFlower) {
-          b.addCone(matLotus, [px, 0.01, pz], [0.28, 0.16, 0.28], [Math.PI, 0, 0]);
+          b.addCone(matLotus, [px, BROOK_WATER_Y + 0.09, pz], [0.28, 0.16, 0.28], [Math.PI, 0, 0]);
         }
+      }
+    }
+
+    // 시냇물 양쪽 강변 이끼 낀 강돌 클러스터 (river-rock.glb — 낚시터·징검다리·목교 회피 후 기록해 부들 관통 방지)
+    const placedBankRocks: { readonly x: number; readonly z: number }[] = [];
+    if (assetRegistry.hasCustomModel("river-rock")) {
+      const rockSpots: [number, number][] = [];
+      for (let rx = -(BROOK_SPAN_HALF_X - 4.5); rx <= BROOK_SPAN_HALF_X - 4.5; rx += 5.4) {
+        const jx = rx + (hash2(rx * 1.7, 5.2) - 0.5) * 2.1;
+        const bankSide = hash2(rx * 0.9, 8.4) > 0.5 ? 1 : -1;
+        rockSpots.push([jx, bankSide]);
+      }
+      for (const [rx, bankSide] of rockSpots) {
+        if (BRIDGES.some((br) => Math.abs(rx - br.x) < 2.8)) continue;
+        if (BROOK_STEPPING_STONE_XS.some((sx) => Math.abs(rx - sx) < 2.2)) continue;
+        const bp = brookProfile(rx);
+        const rz = bp.centerZ + bankSide * (bp.halfWidth + 0.42);
+        if (fishingSpotAnchors.some((fa) => Math.hypot(rx - fa.x, rz - fa.z) < 2.6)) continue;
+        const gy = getTerrainBaseHeight(rx, rz);
+        if (gy < -0.15) continue;
+        queueInstancedSlot("river-rock", {
+          x: rx,
+          y: gy - 0.06,
+          z: rz,
+          rotationY: hash2(rx * 1.7, rz) * Math.PI * 2,
+          scale: 0.78 + hash2(rz * 1.3, rx) * 0.48,
+        });
+        placedBankRocks.push({ x: rx, z: rz });
       }
     }
 
     const reedSpots: [number, number][] = [];
     const reedStep = 4.6;
-    for (let rx = -(BROOK_SPAN_HALF_X - 4); rx <= BROOK_SPAN_HALF_X - 4; rx += reedStep) {
+    for (let rx = -(BROOK_SPAN_HALF_X - 4.5); rx <= BROOK_SPAN_HALF_X - 4.5; rx += reedStep) {
       const jx = rx + (hash2(rx * 1.1, 4.3) - 0.5) * 1.8;
       const bankSide = hash2(rx * 2.3, 9.1) > 0.5 ? 1 : -1;
       reedSpots.push([jx, bankSide]);
@@ -4635,9 +4760,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
     const hasCustomReeds = assetRegistry.hasCustomModel("reeds");
     for (const [rx, bankSide] of reedSpots) {
-      if (BRIDGES.some((br) => Math.abs(rx - br.x) < 2.4)) continue;
+      if (BRIDGES.some((br) => Math.abs(rx - br.x) < 2.6)) continue;
+      if (BROOK_STEPPING_STONE_XS.some((sx) => Math.abs(rx - sx) < 2.1)) continue;
       const bp = brookProfile(rx);
-      const rz = bp.centerZ + bankSide * (bp.halfWidth + 0.18);
+      const rz = bp.centerZ + bankSide * (bp.halfWidth + 0.34);
+      if (fishingSpotAnchors.some((fa) => Math.hypot(rx - fa.x, rz - fa.z) < 2.5)) continue;
+      if (placedBankRocks.some((rk) => Math.hypot(rx - rk.x, rz - rk.z) < 1.35)) continue;
       const reedScale = 0.85 + hash2(rz, rx) * 0.40;
       if (hasCustomReeds) {
         const gy = Math.max(-0.08, getTerrainBaseHeight(rx, rz));
@@ -4656,53 +4784,31 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 시냇물 양쪽 강변 이끼 낀 강돌 클러스터 (river-rock.glb, ±BROOK_SPAN_HALF_X 전역 유기 분포)
-    if (assetRegistry.hasCustomModel("river-rock")) {
-      const rockSpots: [number, number][] = [];
-      for (let rx = -(BROOK_SPAN_HALF_X - 4.5); rx <= BROOK_SPAN_HALF_X - 4.5; rx += 5.4) {
-        const jx = rx + (hash2(rx * 1.7, 5.2) - 0.5) * 2.1;
-        const bankSide = hash2(rx * 0.9, 8.4) > 0.5 ? 1 : -1;
-        rockSpots.push([jx, bankSide]);
-      }
-      for (const [rx, bankSide] of rockSpots) {
-        if (BRIDGES.some((br) => Math.abs(rx - br.x) < 2.8)) continue;
-        const bp = brookProfile(rx);
-        const rz = bp.centerZ + bankSide * (bp.halfWidth + 0.36);
-        const gy = getTerrainBaseHeight(rx, rz);
-        if (gy < -0.15) continue;
-        queueInstancedSlot("river-rock", {
-          x: rx,
-          y: gy - 0.04,
-          z: rz,
-          rotationY: hash2(rx * 1.7, rz) * Math.PI * 2,
-          scale: 0.78 + hash2(rz * 1.3, rx) * 0.48,
-        });
-      }
-    }
-
-    // 시냇물 양끝(±BROOK_SPAN_HALF_X) 이끼 바위 샘물 클러스터 + 갈대 마감 (직사각형 수면 절단 제거)
+    // 시냇물 양끝(±BROOK_SPAN_HALF_X) 이끼 바위 샘물 클러스터 + 바위 외곽 갈대 마감 (샘물 바위 안쪽까지 물길 연속 연결)
     const hasCustomRock = assetRegistry.hasCustomModel("river-rock");
     for (const endSign of [-1, 1] as const) {
-      const endX = endSign * (BROOK_SPAN_HALF_X - 1.2);
+      const endX = endSign * (BROOK_SPAN_HALF_X - 0.8);
       const bpEnd = brookProfile(endX);
+      const springRocks: { readonly x: number; readonly z: number }[] = [];
       const rockOffsets: readonly [number, number, number][] = [
-        [0, 0, 1.85],
-        [-0.85 * endSign, -1.25, 1.35],
-        [-0.75 * endSign, 1.28, 1.42],
-        [0.95 * endSign, -0.72, 1.55],
-        [0.88 * endSign, 0.78, 1.48],
-        [-1.85 * endSign, -1.65, 1.05],
-        [-1.75 * endSign, 1.65, 1.10],
+        [0.45 * endSign, 0, 1.95],
+        [-0.45 * endSign, -1.35, 1.42],
+        [-0.40 * endSign, 1.38, 1.48],
+        [1.15 * endSign, -0.78, 1.62],
+        [1.08 * endSign, 0.84, 1.54],
+        [-1.85 * endSign, -1.78, 1.08],
+        [-1.75 * endSign, 1.78, 1.12],
       ];
       for (let ri = 0; ri < rockOffsets.length; ri += 1) {
         const [ox, oz, sc] = rockOffsets[ri]!;
         const rx = endX + ox;
         const rz = bpEnd.centerZ + oz;
-        const ry = Math.max(-0.18, getTerrainBaseHeight(rx, rz));
+        const ry = Math.max(-0.22, getTerrainBaseHeight(rx, rz));
+        springRocks.push({ x: rx, z: rz });
         if (hasCustomRock) {
           queueInstancedSlot("river-rock", {
             x: rx,
-            y: ry - 0.05,
+            y: ry - 0.07,
             z: rz,
             rotationY: hash2(rx, rz) * Math.PI * 2,
             scale: sc * 1.12,
@@ -4717,10 +4823,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           );
         }
       }
-      // 샘물 바위 주변 갈대 다발 4기
-      for (const reedOff of [[-2.4, -1.5], [-2.2, 1.5], [-0.4, -1.9], [-0.5, 1.9]] as const) {
+      // 샘물 바위 외곽 갈대 다발 4기 (바위 중심 관통 회피)
+      for (const reedOff of [[-3.1, -1.9], [-2.9, 1.9], [-0.2, -2.65], [-0.3, 2.65]] as const) {
         const rx = endX + reedOff[0] * endSign;
         const rz = bpEnd.centerZ + reedOff[1];
+        if (springRocks.some((sr) => Math.hypot(rx - sr.x, rz - sr.z) < 1.35)) continue;
         const ry = Math.max(-0.08, getTerrainBaseHeight(rx, rz));
         const endReedScale = 1.05 + hash2(rz, rx) * 0.35;
         if (hasCustomReeds) {
@@ -4804,8 +4911,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       mountTexturedPlaque(parent, matFishingSign, px + nX, fy + 1.38, pz + nZ, 0.68, 0.42, signYaw);
       mountTexturedPlaque(parent, matFishingSign, px - nX, fy + 1.38, pz - nZ, 0.68, 0.42, signYaw + Math.PI);
 
-      addContactShadow(b, fx, fz - 0.35, 0.95, 0.78, signYaw);
-      addGrassClearZone(fx, fz - 0.35, 1.25);
+      addContactShadow(b, fx, fz - 0.35 * bankSide, 0.95, 0.78, signYaw);
+      addGrassClearZone(fx, fz, 1.65);
       colliders.push({ x: fx, z: fz + 0.05, r: 0.36 });
       fishingSpotAnchors.push({ x: fx, z: fz, yaw: signYaw });
     }
@@ -6850,8 +6957,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     buildGrandGuildHall(bucketBuilder, worldEpochGroup);
     buildPlazaCommons(bucketBuilder, worldEpochGroup);
     buildOuterHilltopLandmarks(bucketBuilder, worldEpochGroup);
-    buildBrookBridgesAndFlora(bucketBuilder);
     buildFishingSpotMarkers(bucketBuilder, worldEpochGroup);
+    buildBrookBridgesAndFlora(bucketBuilder);
 
     for (const v of villages) {
       buildVillage(bucketBuilder, worldEpochGroup, v);
@@ -7494,25 +7601,61 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    if (assetRegistry.hasCustomModel("stepping-stones")) {
-      const stepXs = [-142.0, -98.0, -52.0, -26.0, 18.5, 50.0, 96.0, 140.0];
-      for (let i = 0; i < stepXs.length; i += 1) {
-        const sx = stepXs[i]!;
-        if (Math.abs(sx) > BROOK_SPAN_HALF_X - 8) continue;
-        if (BRIDGES.some((br) => Math.abs(sx - br.x) < 6.5)) continue;
-        const bp = brookProfile(sx);
-        const slope = (brookProfile(sx + 0.5).centerZ - brookProfile(sx - 0.5).centerZ);
-        // 시냇물 수로 중심선을 횡단하도록 강 수직 방향으로 배치하고, 수면(y=-0.09) 위로 윗면이 +0.20m 이상 선명히 드러나게 정렬
-        const stoneYaw = -Math.atan(slope) + Math.PI * 0.5;
-        queueInstancedSlot("stepping-stones", {
-          x: sx,
-          y: -0.05,
-          z: bp.centerZ,
-          rotationY: stoneYaw,
-          scale: Math.max(1.12, Math.min(1.55, (bp.halfWidth * 1.45) / 2.6)),
+    // 수변 징검다리 — 강바닥까지 부드럽게 뿌리 내린 자연 둥근 강돌 열 (벽돌 기둥·공중 부양·저폴리 초록 다면체 없음, 0 추가 draw call)
+    for (let i = 0; i < BROOK_STEPPING_STONE_XS.length; i += 1) {
+      const sx = BROOK_STEPPING_STONE_XS[i]!;
+      if (Math.abs(sx) > BROOK_SPAN_HALF_X - 8) continue;
+      if (BRIDGES.some((br) => Math.abs(sx - br.x) < 6.5)) continue;
+      const bp = brookProfile(sx);
+      const slope = brookSlope(sx);
+      const invLen = 1 / Math.hypot(1, slope);
+      const tanX = invLen;
+      const tanZ = slope * invLen;
+      const perpX = -tanZ;
+      const perpZ = tanX;
+      const spanHalf = Math.max(0.88, bp.halfWidth * 0.72);
+      const stoneCount = Math.max(4, Math.min(7, Math.round(bp.halfWidth * 1.95)));
+      for (let si = 0; si < stoneCount; si += 1) {
+        const u = stoneCount === 1 ? 0 : (si / (stoneCount - 1)) * 2 - 1;
+        const along = u * spanHalf;
+        const sway = (hash2(sx * 1.7 + si * 3.1, bp.centerZ + si) - 0.5) * 0.30;
+        const px = sx + perpX * along + tanX * sway;
+        const pz = bp.centerZ + perpZ * along + tanZ * sway;
+        const rx = 0.36 + hash2(px, pz * 1.3) * 0.13;
+        const rz = 0.28 + hash2(pz, px * 1.7) * 0.11;
+        const yaw = hash2(px * 0.9, pz * 1.1) * Math.PI;
+        const topY = BROOK_WATER_Y + 0.065 + hash2(px * 2.1, pz) * 0.022;
+        const bedY = Math.min(-0.44, getTerrainBaseHeight(px, pz) - 0.05);
+        const wetH = Math.max(0.24, BROOK_WATER_Y + 0.008 - bedY);
+        bucketBuilder.withFrame(px, 0, pz, yaw, 1, () => {
+          // 수면 아래 젖은 강돌 하부 (강바닥에 넓게 안착해 떠 보이지 않으며 기둥처럼 솟지 않음)
+          bucketBuilder.addSphere(
+            matSteppingWet,
+            [0, bedY + wetH * 0.48, 0],
+            [rx * 2.38, wetH * 1.15, rz * 2.38],
+            undefined,
+            { receiveShadow: true },
+          );
+          // 수면 위로 은은하게 드러나는 매끈하고 납작한 자연 강돌 본체
+          const stoneMat = si % 3 === 1 ? matSteppingWet : matSteppingStone;
+          bucketBuilder.addSphere(
+            stoneMat,
+            [0, topY - 0.105, 0],
+            [rx * 2.12, 0.21, rz * 2.12],
+            undefined,
+            { receiveShadow: true },
+          );
+          // 햇살 받는 평탄한 윗면 하이라이트 캡
+          bucketBuilder.addSphere(
+            matSteppingStone,
+            [0, topY - 0.024, 0],
+            [rx * 1.66, 0.052, rz * 1.66],
+            undefined,
+            { receiveShadow: true },
+          );
         });
-        addGrassClearZone(sx, bp.centerZ, bp.halfWidth + 1.4);
       }
+      addGrassClearZone(sx, bp.centerZ, bp.halfWidth + 1.4);
     }
 
     // (d) 3D 들꽃 군락 (wildflower-cluster.glb — 광장 잔디·쉼터·숲 공터·최외곽 초원 풍성하게 산포)
