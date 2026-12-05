@@ -5,6 +5,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  DoubleSide,
   Euler,
   Group,
   InstancedMesh,
@@ -23,6 +24,13 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 import { disposeObjectTree as disposeNonSharedTree, markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
+import {
+  applyPainterlyClothShader,
+  buildMarketAwningGeometry,
+  buildSmoothMossyBoulderGeometry,
+  buildSmoothWildflowerClusterGeometry,
+  ensurePlanarClothAttributes,
+} from "./world-prop-geometry.js";
 
 /**
  * Blender `.glb` 드롭인 3D 에셋 레지스트리 (인스탠싱 · 지붕 틴팅 · 야간 창문 발광 · 지오메트리 추출).
@@ -230,6 +238,18 @@ function isCitadelDistrictSlot(slot: WorldModelSlot): boolean {
   );
 }
 
+function isAwningDistrictSlot(slot: WorldModelSlot): boolean {
+  return slot === "district-tier1" || slot === "district-tier1-b" || slot === "district-tier1-c";
+}
+
+type RoofShaderStyle = "std" | "citadel" | "awning";
+
+function resolveRoofShaderStyle(slot: WorldModelSlot): RoofShaderStyle {
+  if (isCitadelDistrictSlot(slot)) return "citadel";
+  if (isAwningDistrictSlot(slot)) return "awning";
+  return "std";
+}
+
 function isRoofTintMaterial(mat: Material | null | undefined): mat is MeshStandardMaterial {
   return Boolean(mat instanceof MeshStandardMaterial && mat.name.toLowerCase().includes("rooftint"));
 }
@@ -335,6 +355,79 @@ const GLB_WORLD_VERTEX_INJECT = /* glsl */ `
   vWorldNormDetail = normalize( mat3( modelMatrix ) * wnDetail );
 }
 `;
+
+/**
+ * 회화풍 자연물 소품(이끼 바위·전경 들꽃) 전용 무광 수채화 셰이더.
+ * 높은 거칠기(`roughness = 0.93`)로 번들거림을 차단하고, `aSway` 속성으로 들꽃만 잔잔하게 흔들며
+ * 이끼 바위(`aSway = 0`)와 단일 WebGL 프로그램(`the-world-glb-organic-prop-v1`)을 공유한다.
+ */
+function applyOrganicPropShader(
+  mat: MeshStandardMaterial,
+  timeUniform: { value: number },
+): void {
+  mat.customProgramCacheKey = () => "the-world-glb-organic-prop-v1";
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms["uOrganicTime"] = timeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        /* glsl */ `
+        #include <common>
+        attribute float aSway;
+        uniform float uOrganicTime;
+        varying vec3 vWorldPosDetail;
+        varying vec3 vWorldNormDetail;
+        `,
+      )
+      .replace(
+        "#include <begin_vertex>",
+        /* glsl */ `
+        #include <begin_vertex>
+        if (aSway > 0.001) {
+          vec3 propOrigin = vec3(modelMatrix[3][0], modelMatrix[3][1], modelMatrix[3][2]);
+          #ifdef USE_INSTANCING
+            vec4 instO = modelMatrix * vec4(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2], 1.0);
+            propOrigin = instO.xyz;
+          #endif
+          float breeze = sin(uOrganicTime * 1.85 + propOrigin.x * 0.48 + propOrigin.z * 0.37) * 0.026 * aSway;
+          float crossBreeze = cos(uOrganicTime * 1.42 + propOrigin.z * 0.52 - propOrigin.x * 0.29) * 0.014 * aSway;
+          transformed.x += breeze;
+          transformed.z += crossBreeze;
+        }
+        {
+          vec4 wpDetail = vec4( transformed, 1.0 );
+          #ifdef USE_INSTANCING
+            wpDetail = instanceMatrix * wpDetail;
+          #endif
+          wpDetail = modelMatrix * wpDetail;
+          vWorldPosDetail = wpDetail.xyz;
+          vec3 wnDetail = objectNormal;
+          #ifdef USE_INSTANCING
+            wnDetail = mat3( instanceMatrix ) * wnDetail;
+          #endif
+          vWorldNormDetail = normalize( mat3( modelMatrix ) * wnDetail );
+        }
+        `,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\n${GLB_WORLD_NOISE_GLSL}`)
+      .replace(
+        "#include <color_fragment>",
+        /* glsl */ `
+        #include <color_fragment>
+        {
+          vec3 wn = normalize(vWorldNormDetail);
+          float nCoarse = twValueNoise3D(vWorldPosDetail * 2.6);
+          float nFine = twValueNoise3D(vWorldPosDetail * 8.2);
+          float wash = (nCoarse * 0.68 + nFine * 0.32 - 0.5) * 0.105;
+          vec3 hemiTint = mix(vec3(0.90, 0.92, 0.96), vec3(1.04, 1.03, 0.99), smoothstep(-0.35, 0.78, wn.y));
+          diffuseColor.rgb *= hemiTint * (1.0 + wash);
+        }
+        `,
+      );
+  };
+  mat.needsUpdate = true;
+}
 
 /**
  * GLB 정적 무광(벽체·석재·목재) 머티리얼에 UV 없이 동작하는 월드 좌표 미세 질감·음영을 주입한다.
@@ -611,6 +704,17 @@ export function createWorldAssetRegistry(
   const windowGlowMaterials = new Set<MeshStandardMaterial>();
   const activeMixers = new Set<AnimationMixer>();
   const mergedGeometries: BufferGeometry[] = [];
+  const clothTimeUniform = { value: 0 };
+  const mergedOrganicPropMaterial = new MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.93,
+    metalness: 0.0,
+    envMapIntensity: 0.46,
+    side: DoubleSide,
+  });
+  applyOrganicPropShader(mergedOrganicPropMaterial, clothTimeUniform);
+  markSharedMaterial(mergedOrganicPropMaterial);
   const mergedMatteMaterial = new MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -867,18 +971,22 @@ export function createWorldAssetRegistry(
   function getTintedRoofMaterial(
     baseMat: MeshStandardMaterial,
     hex: number,
-    citadelTile = false,
+    roofStyle: RoofShaderStyle = "std",
   ): MeshStandardMaterial {
-    const key = `${baseMat.uuid}:${hex}:${citadelTile ? "citadel" : "std"}`;
+    const key = `${baseMat.uuid}:${hex}:${roofStyle}`;
     let cached = tintedMaterialCache.get(key);
     if (!cached) {
       cached = baseMat.clone();
       cached.color.setHex(hex);
-      cached.envMapIntensity = Math.max(cached.envMapIntensity, 0.75);
-      if (citadelTile) {
-        applyCitadelRoofTileShader(cached);
+      if (roofStyle === "awning") {
+        applyPainterlyClothShader(cached, { mode: "awning", timeUniform: clothTimeUniform });
       } else {
-        applyRoofShingleShader(cached);
+        cached.envMapIntensity = Math.max(cached.envMapIntensity, 0.75);
+        if (roofStyle === "citadel") {
+          applyCitadelRoofTileShader(cached);
+        } else {
+          applyRoofShingleShader(cached);
+        }
       }
       markSharedMaterial(cached);
       tintedMaterialCache.set(key, cached);
@@ -887,8 +995,25 @@ export function createWorldAssetRegistry(
   }
 
   function applySlotGeometryPolish(slot: WorldModelSlot, root: Object3D): void {
+    if (slot === "mossy-boulder" || slot === "wildflower-cluster") {
+      // V2: 각진 flat-shaded 로우폴리 GLB를 부드러운 회화풍 곡면 + 수채화 그라데이션 단일 메시로 교체한다(드로우콜 +0).
+      const prevChildren = [...root.children];
+      for (const ch of prevChildren) {
+        root.remove(ch);
+        disposeFullTemplate(ch);
+      }
+      const smoothGeo =
+        slot === "mossy-boulder"
+          ? buildSmoothMossyBoulderGeometry()
+          : buildSmoothWildflowerClusterGeometry();
+      const smoothMesh = new Mesh(smoothGeo, mergedOrganicPropMaterial);
+      smoothMesh.name = `${slot}_painterly`;
+      root.add(smoothMesh);
+      return;
+    }
+
     if (slot === "district-tier1") {
-      // Tier 1 캠프 텐트 주변 모닥불·통나무 벤치 파고듦 보정 + 하얀 팔각 바닥판(CampPad) 제거로 자연 자갈 지면에 직접 안착
+      // Tier 1 캠프 텐트 주변 모닥불·통나무 벤치 파고듦 보정 + 하얀 팔각 바닥판(CampPad) 제거 + 천막 셰이더용 UV/유연도 보강
       const campfireNodes = new Set(["EmberCore", "Part_BarkDark", "Part_StoneDark", "Part_StoneMid"]);
       root.traverse((child) => {
         if (campfireNodes.has(child.name)) {
@@ -900,13 +1025,19 @@ export function createWorldAssetRegistry(
           child.position.z += 0.44;
         } else if (child.name === "CampPad") {
           child.visible = false;
+        } else if (child instanceof Mesh && child.geometry) {
+          const primaryMat = Array.isArray(child.material) ? child.material[0] : child.material;
+          if (isRoofTintMaterial(primaryMat)) {
+            ensurePlanarClothAttributes(child.geometry);
+          }
         }
       });
       return;
     }
 
     if (slot === "district-tier1-b" || slot === "district-tier1-c") {
-      // Tier 1 노점·포장마차의 하얀 팔각 판(StoneLight/StoneMid)을 완전 제거하고 기둥·바퀴·상자를 자연 자갈·판석 마당에 직접 안착시킨다.
+      // Tier 1 노점·포장마차의 하얀 팔각 판(StoneLight/StoneMid)을 제거하고 시장 천막을 회화풍 천 곡면으로 정비한다.
+      root.updateMatrixWorld(true);
       root.traverse((child) => {
         if (child.name.endsWith("_StoneLight") || child.name.endsWith("_StoneMid")) {
           child.visible = false;
@@ -914,6 +1045,20 @@ export function createWorldAssetRegistry(
         }
         if (child !== root && child instanceof Mesh) {
           child.position.y -= 0.055;
+        }
+      });
+      root.updateMatrixWorld(true);
+      root.traverse((child) => {
+        if (!(child instanceof Mesh) || !child.geometry) return;
+        const primaryMat = Array.isArray(child.material) ? child.material[0] : child.material;
+        if (!isRoofTintMaterial(primaryMat)) return;
+        if (slot === "district-tier1-b") {
+          const invMat = child.matrixWorld.clone().invert();
+          const nextGeo = buildMarketAwningGeometry(invMat);
+          child.geometry.dispose();
+          child.geometry = nextGeo;
+        } else {
+          ensurePlanarClothAttributes(child.geometry);
         }
       });
       return;
@@ -1068,16 +1213,24 @@ export function createWorldAssetRegistry(
         if (!mat) continue;
         markSharedMaterial(mat);
         if (mat instanceof MeshStandardMaterial) {
-          mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
           if (isWindowGlowMaterial(mat)) {
+            mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
             windowGlowMaterials.add(mat);
             applyWindowGlowState(mat, lastNightFactor);
           } else if (isRoofSurfaceMaterial(mat)) {
-            if (isCitadelDistrictSlot(slot)) {
-              applyCitadelRoofTileShader(mat);
+            const roofStyle = resolveRoofShaderStyle(slot);
+            if (roofStyle === "awning") {
+              applyPainterlyClothShader(mat, { mode: "awning", timeUniform: clothTimeUniform });
             } else {
-              applyRoofShingleShader(mat);
+              mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
+              if (roofStyle === "citadel") {
+                applyCitadelRoofTileShader(mat);
+              } else {
+                applyRoofShingleShader(mat);
+              }
             }
+          } else if (mat !== mergedOrganicPropMaterial) {
+            mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
           }
         }
       }
@@ -1279,6 +1432,7 @@ export function createWorldAssetRegistry(
   function prepareClonedInstance(
     template: LoadedTemplate,
     opts: {
+      readonly slot: WorldModelSlot;
       readonly targetHeight?: number | undefined;
       readonly scale: number;
       readonly roofTintHex?: number | undefined;
@@ -1305,6 +1459,7 @@ export function createWorldAssetRegistry(
 
     const anchors: Record<string, Vector3> = {};
     let bladePivot: Object3D | null = null;
+    const roofStyle = resolveRoofShaderStyle(opts.slot);
 
     cloned.traverse((child) => {
       if (child instanceof Mesh) {
@@ -1313,10 +1468,10 @@ export function createWorldAssetRegistry(
         if (opts.roofTintHex !== undefined) {
           if (Array.isArray(child.material)) {
             child.material = child.material.map((m) =>
-              isRoofTintMaterial(m) ? getTintedRoofMaterial(m, opts.roofTintHex!) : m,
+              isRoofTintMaterial(m) ? getTintedRoofMaterial(m, opts.roofTintHex!, roofStyle) : m,
             );
           } else if (isRoofTintMaterial(child.material)) {
-            child.material = getTintedRoofMaterial(child.material, opts.roofTintHex);
+            child.material = getTintedRoofMaterial(child.material, opts.roofTintHex, roofStyle);
           }
         }
       }
@@ -1414,13 +1569,13 @@ export function createWorldAssetRegistry(
         let mat: Material = sub.material;
         let useInstanceColor = false;
         if (sub.isRoofTint && sub.material instanceof MeshStandardMaterial) {
-          const citadelTile = isCitadelDistrictSlot(opts.slot);
-          if (hasPerInstanceTint) {
-            // instanceColor와 곱해지도록 중립 화이트 베이스(0xffffff)를 캐시해 사용한다.
-            mat = getTintedRoofMaterial(sub.material, 0xffffff, citadelTile);
+          const roofStyle = resolveRoofShaderStyle(opts.slot);
+          if (hasPerInstanceTint || roofStyle === "awning") {
+            // instanceColor와 곱해지도록 중립 화이트 베이스(0xffffff)를 캐시해 사용한다(천막·깃발 단일 WebGL 프로그램 공유).
+            mat = getTintedRoofMaterial(sub.material, 0xffffff, roofStyle);
             useInstanceColor = true;
           } else if (opts.colorTintHex !== undefined) {
-            mat = getTintedRoofMaterial(sub.material, opts.colorTintHex, citadelTile);
+            mat = getTintedRoofMaterial(sub.material, opts.colorTintHex, roofStyle);
           }
         }
 
@@ -1518,6 +1673,7 @@ export function createWorldAssetRegistry(
           container.remove(fallbackGroup);
           disposeNonSharedTree(fallbackGroup);
           const instance = prepareClonedInstance(template, {
+            slot,
             targetHeight,
             scale,
             roofTintHex,
@@ -1571,6 +1727,7 @@ export function createWorldAssetRegistry(
       }
     },
     update(dt) {
+      clothTimeUniform.value += dt;
       for (const mixer of activeMixers) {
         mixer.update(dt);
       }
@@ -1601,6 +1758,7 @@ export function createWorldAssetRegistry(
         geo.dispose();
       }
       mergedGeometries.length = 0;
+      mergedOrganicPropMaterial.dispose();
       mergedMatteMaterial.dispose();
       mergedCitadelStoneMaterial.dispose();
       mergedMetallicMaterial.dispose();

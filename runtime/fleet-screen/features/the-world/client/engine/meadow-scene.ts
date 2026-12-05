@@ -53,6 +53,7 @@ import {
   type BrookBridgeSpec,
 } from "./brook-geometry.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
+import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
 import {
   createInstancedBucketBuilder,
   disposeObjectTree,
@@ -597,11 +598,15 @@ export function createMeadowScene(
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   }));
+  const bannerClothTimeUniform = { value: 0 };
   const matBannerBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.65,
+    roughness: 0.90,
+    metalness: 0.0,
+    envMapIntensity: 0.42,
     side: DoubleSide,
   }));
+  applyPainterlyClothShader(matBannerBase, { mode: "flag", timeUniform: bannerClothTimeUniform });
   const matCrystal = ownMat(new MeshStandardMaterial({
     color: 0xf4ead8,
     emissive: 0xe6b45c,
@@ -1200,10 +1205,10 @@ export function createMeadowScene(
   const MAX_ROUTINE_WINDMILLS = 24;
   const MAX_STATUS_BEACONS = 64;
 
-  const bannerInstGeo = markSharedGeometry(new BoxGeometry(1, 1, 0.035));
-  // 깃대 쪽(-X)이 회전축이 되도록 X +0.5 오프셋
-  bannerInstGeo.translate(0.5, 0, 0);
+  // V-추가1: 경량 분할 천 메시(48 tris, 깃대 x=0 고정) + 공유 회화풍 천 셰이더(추가 draw call 0, 천막과 동일 프로그램 공유)
+  const bannerInstGeo = markSharedGeometry(createFlagClothGeometry());
   const bannerInstanced = new InstancedMesh(bannerInstGeo, matBannerBase, MAX_ANIM_BANNERS);
+  bannerInstanced.receiveShadow = true;
   bannerInstanced.instanceMatrix.setUsage(DynamicDrawUsage);
   bannerInstanced.frustumCulled = false;
   bannerInstanced.count = 0;
@@ -8953,12 +8958,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         flameEmberInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 깃발 바람 물결 (InstancedMesh)
+      // 깃발 바람 물결 (InstancedMesh — 버텍스 천 파동 + 잔잔한 깃대 선회)
+      bannerClothTimeUniform.value = elapsed;
       if (animatedBanners.length > 0) {
         for (let i = 0; i < animatedBanners.length; i += 1) {
           const bm = animatedBanners[i]!;
           animPos.set(bm.x, bm.y, bm.z);
-          animEuler.set(0, bm.baseRotY + Math.sin(elapsed * 3.4 + bm.phase) * 0.22, 0);
+          animEuler.set(0, bm.baseRotY + Math.sin(elapsed * 2.3 + bm.phase) * 0.09, 0);
           animQuat.setFromEuler(animEuler);
           animScale.set(bm.width, bm.height, 1);
           animMat.compose(animPos, animQuat, animScale);
