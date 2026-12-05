@@ -9,11 +9,13 @@ import {
   CylinderGeometry,
   DoubleSide,
   DynamicDrawUsage,
+  EqualDepth,
   Euler,
   GLSL3,
   Group,
   InstancedMesh,
   type Intersection,
+  LessEqualDepth,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -75,6 +77,7 @@ import {
   GLSL3_TONEMAP_AND_COLORSPACE,
   HIGHLIGHT_VERTEX,
   HOLO_TABLE_RING_VERTEX,
+  ROAD_RIBBON_DEPTH_FRAGMENT,
   ROAD_RIBBON_FRAGMENT,
   ROAD_RIBBON_VERTEX,
 } from "./meadow-shaders.js";
@@ -1056,15 +1059,31 @@ export function createMeadowScene(
   brookMesh.position.set(0, BROOK_WATER_Y, 14.5);
   root.add(brookMesh);
 
-  // 2b. 연속 곡선 흙길 리본 공유 머티리얼 (1 draw call 병합 BufferGeometry용, 지형 위 자연 페더링)
+  // 2b. 연속 곡선 흙길 리본 공유 머티리얼 (동일 합집합 마스크 깊이 선패스 + EqualDepth 색 패스 → 교차로 이중 블렌딩 0)
+  const roadDepthPrepassMat = markSharedMaterial(new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    colorWrite: false,
+    depthWrite: true,
+    depthTest: true,
+    depthFunc: LessEqualDepth,
+    side: DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    vertexShader: ROAD_RIBBON_VERTEX,
+    fragmentShader: ROAD_RIBBON_DEPTH_FRAGMENT,
+  }));
   const roadRibbonMat = markSharedMaterial(new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
+    depthTest: true,
+    depthFunc: EqualDepth,
     side: DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     uniforms: {
       uNight: { value: 0 },
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
@@ -6646,36 +6665,143 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   /**
-   * 모든 비-교량 오솔길 세그먼트를 지형 높이(+0.045m)에 밀착하는 단일 병합 BufferGeometry 리본 메쉬(1 draw call)로 생성한다.
-   * 3점 횡단면(좌·중·우)으로 경사면 파고듦 없이 끊김 없는 연속 흙길을 보장한다.
+   * 모든 비-교량 오솔길 세그먼트를 지형 표면에 밀착하는 단일 병합 BufferGeometry 리본(깊이 선패스 + 색 패스)으로 생성한다.
+   * - 5점 횡단면(0..1)과 전체 도로 합집합 정규 거리(`aRoadEdge`)로 교차로 내부 어두운 경계 띠를 없애고,
+   *   정적 가로등/모닥불 온기(`aLampWarm`)를 정점에 베이킹해 야간 가로등 아래만 은은한 호박빛이 스미게 한다.
    */
-  function buildRoadRibbonMesh(segments: readonly RoadSegment[]): Mesh | null {
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const endFades: number[] = [];
-    const indices: number[] = [];
-    let vertOffset = 0;
+  function buildRoadRibbonMesh(segments: readonly RoadSegment[]): Group | null {
+    interface RoadPolylineCache {
+      readonly halfW: number;
+      readonly minX: number;
+      readonly maxX: number;
+      readonly minZ: number;
+      readonly maxZ: number;
+      readonly xs: Float32Array;
+      readonly zs: Float32Array;
+      readonly seg: RoadSegment;
+      readonly segLen: number;
+    }
 
+    const caches: RoadPolylineCache[] = [];
     for (const seg of segments) {
       if (seg.isBridgeDeck) continue;
       const segLen = Math.hypot(seg.bx - seg.ax, seg.bz - seg.az);
       if (segLen < 0.4) continue;
       const halfW = Math.max(1.52, seg.width * 1.16);
-      const steps = Math.max(4, Math.ceil(segLen / 1.05));
-      // 교차점/정문 접합부 틈새 방지를 위해 양끝을 0.45m 소폭 오버랩 후 끝단만 부드럽게 페이드
-      const extT = Math.min(0.12, 0.45 / segLen);
+      const samples = Math.max(4, Math.ceil(segLen / 0.90));
+      const xs = new Float32Array(samples + 1);
+      const zs = new Float32Array(samples + 1);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let i = 0; i <= samples; i += 1) {
+        const pt = sampleRoadPoint(seg, i / samples);
+        xs[i] = pt.x;
+        zs[i] = pt.z;
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.z < minZ) minZ = pt.z;
+        if (pt.z > maxZ) maxZ = pt.z;
+      }
+      const pad = halfW + 1.2;
+      caches.push({
+        halfW,
+        minX: minX - pad,
+        maxX: maxX + pad,
+        minZ: minZ - pad,
+        maxZ: maxZ + pad,
+        xs,
+        zs,
+        seg,
+        segLen,
+      });
+    }
+
+    if (caches.length === 0) return null;
+
+    // 모든 비-교량 도로 합집합 기준 정규 거리 (0=중앙선/교차로 내부, 1=최외곽 풀밭 경계)
+    const evalUnionRoadEdge = (x: number, z: number): number => {
+      let best = 1.6;
+      for (let ci = 0; ci < caches.length; ci += 1) {
+        const c = caches[ci]!;
+        if (x < c.minX || x > c.maxX || z < c.minZ || z > c.maxZ) continue;
+        const xs = c.xs;
+        const zs = c.zs;
+        let minD2 = Infinity;
+        for (let i = 0; i < xs.length - 1; i += 1) {
+          const ax = xs[i]!;
+          const az = zs[i]!;
+          const bx = xs[i + 1]!;
+          const bz = zs[i + 1]!;
+          const abx = bx - ax;
+          const abz = bz - az;
+          const ab2 = abx * abx + abz * abz;
+          let t = ab2 > 1e-6 ? ((x - ax) * abx + (z - az) * abz) / ab2 : 0;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          const dx = x - (ax + abx * t);
+          const dz = z - (az + abz * t);
+          const d2 = dx * dx + dz * dz;
+          if (d2 < minD2) minD2 = d2;
+        }
+        const norm = Math.sqrt(minD2) / c.halfW;
+        if (norm < best) best = norm;
+      }
+      return best;
+    };
+
+    const evalLampWarmth = (x: number, z: number): number => {
+      let warm = 0;
+      for (let i = 0; i < lampGroundAnchors.length; i += 1) {
+        const la = lampGroundAnchors[i]!;
+        const dx = x - la.x;
+        const dz = z - la.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < 34.0) {
+          warm += Math.exp(-d2 / 8.0);
+        }
+      }
+      for (let i = 0; i < campfireGroundAnchors.length; i += 1) {
+        const ca = campfireGroundAnchors[i]!;
+        const dx = x - ca.x;
+        const dz = z - ca.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < 56.0) {
+          warm += Math.exp(-d2 / 14.0) * 1.1;
+        }
+      }
+      return Math.min(1.0, warm);
+    };
+
+    const positions: number[] = [];
+    const roadEdges: number[] = [];
+    const lampWarms: number[] = [];
+    const indices: number[] = [];
+    const COLS = 5;
+    let vertOffset = 0;
+
+    for (let si = 0; si < caches.length; si += 1) {
+      const cache = caches[si]!;
+      const seg = cache.seg;
+      const segLen = cache.segLen;
+      const halfW = cache.halfW;
+      const steps = Math.max(4, Math.ceil(segLen / 0.80));
+      // 교차점/정문 접합부 틈새를 막고 단독 끝단은 합집합 거리로 자연 원형 페이드되도록 양끝 소폭 연장
+      const extT = Math.min(0.22, (halfW * 0.92) / segLen);
+      // 세그먼트별 미세 고도 오프셋(0..0.0085m)으로 평지 교차점에서도 깊이 선패스 단일 승자 확정
+      // (최대 yLift 0.0285m < 캐릭터 AO 블롭 0.032m < 가로등 헤일로 0.068m)
+      const yLift = 0.020 + (si % 48) * 0.00018;
 
       for (let i = 0; i <= steps; i += 1) {
         const uStep = i / steps;
         const tRaw = -extT + uStep * (1 + extT * 2);
         const t = Math.max(0, Math.min(1, tRaw));
         const pt = sampleRoadPoint(seg, t);
-        // tRaw가 0..1 범위 밖이면 접선 방향으로 소폭 연장해 분기점 틈새 0
         const extraAlong = (tRaw - t) * segLen;
         const cx = pt.x + pt.dirX * extraAlong;
         const cz = pt.z + pt.dirZ * extraAlong;
 
-        // 실제 접선 직교 벡터 계산 (곡선 구간 폭 왜곡 방지)
         const tNext = Math.min(1, t + 0.015);
         const tPrev = Math.max(0, t - 0.015);
         const pN = sampleRoadPoint(seg, tNext);
@@ -6686,48 +6812,53 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const sideX = -tz / tLen;
         const sideZ = tx / tLen;
 
-        const distFromEdge = Math.min(uStep, 1 - uStep) * (segLen + 0.9);
-        const fade = smoothstep(0.0, 0.55, distFromEdge);
-
-        const lx = cx - sideX * halfW;
-        const lz = cz - sideZ * halfW;
-        const rx = cx + sideX * halfW;
-        const rz = cz + sideZ * halfW;
-
-        const yLift = 0.048;
-        const ly = Math.max(0.12, getTerrainBaseHeight(lx, lz)) + yLift;
-        const cy = Math.max(0.12, getTerrainBaseHeight(cx, cz)) + yLift + 0.012;
-        const ry = Math.max(0.12, getTerrainBaseHeight(rx, rz)) + yLift;
-
-        const vCoord = uStep * segLen * 0.25;
-        positions.push(lx, ly, lz, cx, cy, cz, rx, ry, rz);
-        uvs.push(0, vCoord, 0.5, vCoord, 1, vCoord);
-        endFades.push(fade, fade, fade);
+        for (let ci = 0; ci < COLS; ci += 1) {
+          const offsetFrac = (ci / (COLS - 1)) * 2 - 1; // -1, -0.5, 0, 0.5, 1
+          const vx = cx + sideX * halfW * offsetFrac;
+          const vz = cz + sideZ * halfW * offsetFrac;
+          const vy = Math.max(0.12, getTerrainBaseHeight(vx, vz)) + yLift;
+          positions.push(vx, vy, vz);
+          roadEdges.push(evalUnionRoadEdge(vx, vz));
+          lampWarms.push(evalLampWarmth(vx, vz));
+        }
 
         if (i < steps) {
-          const row0 = vertOffset + i * 3;
-          const row1 = row0 + 3;
-          // 좌측 반폭 쿼드 (위에서 내려다볼 때 CCW: FrontSide)
-          indices.push(row0, row0 + 1, row1, row0 + 1, row1 + 1, row1);
-          // 우측 반폭 쿼드
-          indices.push(row0 + 1, row0 + 2, row1 + 1, row0 + 2, row1 + 2, row1 + 1);
+          const row0 = vertOffset + i * COLS;
+          const row1 = row0 + COLS;
+          for (let ci = 0; ci < COLS - 1; ci += 1) {
+            const a = row0 + ci;
+            const b = a + 1;
+            const c = row1 + ci;
+            const d = c + 1;
+            indices.push(a, b, c, b, d, c);
+          }
         }
       }
-      vertOffset += (steps + 1) * 3;
+      vertOffset += (steps + 1) * COLS;
     }
 
     if (positions.length === 0) return null;
     const geo = new BufferGeometry();
     geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-    geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
-    geo.setAttribute("aEndFade", new BufferAttribute(new Float32Array(endFades), 1));
+    geo.setAttribute("aRoadEdge", new BufferAttribute(new Float32Array(roadEdges), 1));
+    geo.setAttribute("aLampWarm", new BufferAttribute(new Float32Array(lampWarms), 1));
     geo.setIndex(indices);
     geo.computeBoundingSphere();
 
-    const mesh = new Mesh(geo, roadRibbonMat);
-    mesh.renderOrder = 1;
-    mesh.frustumCulled = false;
-    return mesh;
+    const group = new Group();
+    group.name = "meadow-road-ribbon-group";
+
+    const depthMesh = new Mesh(geo, roadDepthPrepassMat);
+    depthMesh.renderOrder = 0.5;
+    depthMesh.frustumCulled = false;
+    group.add(depthMesh);
+
+    const colorMesh = new Mesh(geo, roadRibbonMat);
+    colorMesh.renderOrder = 1;
+    colorMesh.frustumCulled = false;
+    group.add(colorMesh);
+
+    return group;
   }
 
   /** 지형 정점 좌표/컬러 갱신, InstancedMesh 구조물/마을/구역 배칭, 풀잎·들꽃 인스탄싱 */
@@ -7079,13 +7210,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     terrainColorAttr.needsUpdate = true;
     terrainGeo.computeVertexNormals();
 
-    // 2b. 끊김 없는 연속 곡선 오솔길 리본 메쉬 (단일 병합 BufferGeometry, 1 draw call)
-    const roadRibbonMesh = buildRoadRibbonMesh(roadSegments);
-    if (roadRibbonMesh) {
-      worldEpochGroup.add(roadRibbonMesh);
-    }
-
-    // 3. InstancedBucketBuilder로 모든 정적 건물·마을·구역·자연물 배칭
+    // 3. InstancedBucketBuilder로 모든 정적 건물·마을·구역·자연물 배칭 (오솔길 리본은 가로등 앵커 수집 직후 생성)
     const bucketBuilder = createInstancedBucketBuilder();
 
     buildGrandGuildHall(bucketBuilder, worldEpochGroup);
@@ -8053,6 +8178,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     worldEpochGroup.add(bucketBuilder.build("meadow-instanced-world"));
+
+    // 4a. 끊김 없는 연속 곡선 오솔길 리본 메쉬 (가로등·모닥불 앵커 수집 완료 후 정점 온기 베이킹 + 교차로 깊이 선패스)
+    const roadRibbonMesh = buildRoadRibbonMesh(roadSegments);
+    if (roadRibbonMesh) {
+      worldEpochGroup.add(roadRibbonMesh);
+    }
 
     // 시냇물 수면 야간·노을 등불/모닥불 호박빛 반사용 근접 광원 후보 수집 (강변 18m 이내)
     brookWarmLightCandidates.length = 0;
@@ -9878,6 +10009,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       terrainMat.dispose();
       brookGeo.dispose();
       brookMat.dispose();
+      roadDepthPrepassMat.dispose();
       roadRibbonMat.dispose();
       matWaterTile.dispose();
       for (let ci = 0; ci < grassChunks.length; ci += 1) {
