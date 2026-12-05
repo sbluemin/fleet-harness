@@ -40,10 +40,14 @@ await codesignWithFallback("Fleet Computer Use helper", await resolveDevCodesign
   execFileSync("/usr/bin/codesign", ["--force", "--sign", identity, "--timestamp=none", app], { stdio: "inherit", env: signingEnv() });
 }, (message) => process.stdout.write(`${message}\n`), { advice: false });
 
-/** Windows 헬퍼: self-contained single-file .NET 실행 파일 + 플랫폼 ABI marker. 사용자 설치에 .NET이 필요 없다. */
+const WINDOWS_HELPER_TARGETS = [
+  { runtimeIdentifier: "win-x64", directoryName: "fleet-computer-use" },
+  { runtimeIdentifier: "win-arm64", directoryName: "fleet-computer-use-arm64" },
+];
+
+/** Windows 헬퍼: x64·arm64 self-contained single-file .NET 실행 파일 + 각 폴더의 플랫폼 ABI marker. 사용자 설치에 .NET이 필요 없다. */
 function buildWindowsHelper() {
   const project = fileURLToPath(new URL("../native/computer-use-windows/Helper/FleetComputerUse.Helper.csproj", import.meta.url));
-  const output = fileURLToPath(new URL("../dist/helpers/fleet-computer-use", import.meta.url));
   // 릴리스 패키징(FLEET_REQUIRE_COMPUTER_USE_HELPER=1)만 헬퍼 없이 진행하지 못한다. 개발자 빌드와 다른 CI 잡은 경고 후 건너뛴다.
   const required = process.env.FLEET_REQUIRE_COMPUTER_USE_HELPER === "1";
   const skip = (reason) => {
@@ -54,9 +58,12 @@ function buildWindowsHelper() {
     return skip("The .NET SDK (10.x) is required to build the Windows Computer Use helper, but `dotnet` was not found on PATH. Install it from https://dotnet.microsoft.com/download/dotnet/10.0");
   }
   if (!existsSync(project)) return skip(`Windows Computer Use helper project is missing: ${project}`);
-  rmSync(output, { recursive: true, force: true });
-  mkdirSync(output, { recursive: true });
-  execFileSync("dotnet", ["publish", project, "-c", "Release", "-r", "win-x64", "--self-contained", "true", "-p:PublishSingleFile=true", "-p:DebugType=None", "-o", output], { stdio: "inherit" });
-  if (!existsSync(join(output, "fleet-computer-use.exe"))) throw new Error(`dotnet publish did not produce fleet-computer-use.exe in ${output}`);
-  writeFileSync(join(output, "computer-use-platform-version"), "1\n");
+  for (const target of WINDOWS_HELPER_TARGETS) {
+    const output = fileURLToPath(new URL(`../dist/helpers/${target.directoryName}`, import.meta.url));
+    rmSync(output, { recursive: true, force: true });
+    mkdirSync(output, { recursive: true });
+    execFileSync("dotnet", ["publish", project, "-c", "Release", "-r", target.runtimeIdentifier, "--self-contained", "true", "-p:PublishSingleFile=true", "-p:DebugType=None", "-o", output], { stdio: "inherit" });
+    if (!existsSync(join(output, "fleet-computer-use.exe"))) throw new Error(`dotnet publish (${target.runtimeIdentifier}) did not produce fleet-computer-use.exe in ${output}`);
+    writeFileSync(join(output, "computer-use-platform-version"), "1\n");
+  }
 }

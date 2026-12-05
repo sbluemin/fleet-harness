@@ -46,12 +46,14 @@ win:
   extraFiles:
     - from: dist/helpers/fleet-computer-use
       to: helpers/fleet-computer-use
+    - from: dist/helpers/fleet-computer-use-arm64
+      to: helpers/fleet-computer-use-arm64
   signExts:
     - .exe
     - .dll
     - .node
-  # Windows는 x64만 지원한다(arm64 nsis는 electron-builder 결함으로 malformed 설치본을 만든다).
-  # arm64 Windows 사용자는 x64 빌드를 에뮬레이션으로 실행한다. arm64 호스트에서 빌드해도 x64가 나오도록 고정.
+  # Windows Desktop/설치본은 x64만 지원한다(arm64 nsis는 electron-builder 결함으로 malformed 설치본을 만든다).
+  # arm64 Windows에서는 x64 Desktop이 에뮬레이션으로 돌며 동봉된 네이티브 arm64 Computer Use 헬퍼를 사용한다. arm64 호스트에서 빌드해도 x64가 나오도록 고정.
   target:
     - target: nsis
       arch:
