@@ -2,8 +2,10 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
+import { isCommodoreActivelyWorking } from "../../shared/commodore-status-projection.js";
 import {
   WORLD_ROUNDTABLE_POS,
+  type WorldActorSpec,
   type WorldDevelopmentTier,
   type WorldTaskforceSummary,
   type WorldVillageSpec,
@@ -216,6 +218,7 @@ export interface WorldMinimapProps {
   readonly visible: boolean;
   readonly mode: WorldMinimapMode;
   readonly villages: readonly WorldVillageSpec[];
+  readonly actors?: readonly WorldActorSpec[] | undefined;
   readonly taskforces: readonly WorldTaskforceSummary[];
   readonly pinnedDestinations?: readonly string[] | undefined;
   readonly operationFlag?: WorldOperationFlag | null | undefined;
@@ -233,6 +236,7 @@ export const WorldMinimap = memo(
       visible,
       mode,
       villages,
+      actors,
       taskforces,
       pinnedDestinations = [],
       operationFlag = null,
@@ -387,11 +391,26 @@ export const WorldMinimap = memo(
       return set;
     }, [pinnedDestinations, villages]);
 
+    const actorByCommodoreId = useMemo(() => {
+      const map = new Map<string, WorldActorSpec>();
+      if (!actors) return map;
+      for (const actor of actors) {
+        if (actor.role === "commodore" && actor.commodoreId) {
+          map.set(actor.commodoreId, actor);
+        }
+      }
+      return map;
+    }, [actors]);
+
     const mappedVillages = useMemo(() => {
       return villages.map((v) => {
         const pt = projectToMap(v.x, v.z, metrics);
         const isAttention = v.needsAttention || v.openAsksCount > 0;
-        const isWorking = Boolean(v.workStep) || v.activeObjectiveCount > 0;
+        const isWorking = isCommodoreActivelyWorking({
+          actor: actorByCommodoreId.get(v.commodoreId),
+          villageWorkStep: v.workStep,
+          districtActiveWorkSteps: v.districts.map((d) => d.activeWorkStep),
+        });
         const isPinned = pinnedCommodoreIds.has(v.commodoreId);
         const dotR = resolveVillageDotRadius(v.overallTier, expanded, villages.length);
         return {
@@ -404,7 +423,7 @@ export const WorldMinimap = memo(
           dotR,
         };
       });
-    }, [villages, metrics, pinnedCommodoreIds, expanded]);
+    }, [villages, actorByCommodoreId, metrics, pinnedCommodoreIds, expanded]);
 
     const {
       sharedLinks,

@@ -6,6 +6,8 @@ import type { IdentityTone } from "@fleet-console/protocol/features/workspace/sh
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import {
   formatCommodoreStatusLabel,
+  formatCommodoreStepLabel,
+  isCommodoreActivelyWorking,
   resolveCommodoreStatusFromActor,
 } from "../../shared/commodore-status-projection.js";
 import {
@@ -484,9 +486,24 @@ export const WorldHud = memo(function WorldHud({
     }
     return map;
   }, [snapshot.actors]);
+  const villageByCommodoreId = useMemo(() => {
+    const map = new Map<string, WorldVillageSpec>();
+    for (const village of effectiveVillages) {
+      map.set(village.commodoreId, village);
+    }
+    return map;
+  }, [effectiveVillages]);
   const workingActors = useMemo(
-    () => snapshot.actors.filter((a) => a.role === "commodore" && a.state === "running"),
-    [snapshot.actors],
+    () => snapshot.actors.filter((a) => {
+      if (a.role !== "commodore") return false;
+      const village = a.commodoreId ? villageByCommodoreId.get(a.commodoreId) : undefined;
+      return isCommodoreActivelyWorking({
+        actor: a,
+        villageWorkStep: village?.workStep,
+        districtActiveWorkSteps: village?.districts.map((d) => d.activeWorkStep),
+      });
+    }),
+    [snapshot.actors, villageByCommodoreId],
   );
 
   const activeWeather = weatherModeProp ?? store.weatherMode;
@@ -651,9 +668,11 @@ export const WorldHud = memo(function WorldHud({
         attentionCount += 1;
       }
       if (
-        actorStatus?.isRunning
-        || Boolean(village.workStep)
-        || village.districts.some((d) => Boolean(d.activeWorkStep))
+        isCommodoreActivelyWorking({
+          actor,
+          villageWorkStep: village.workStep,
+          districtActiveWorkSteps: village.districts.map((d) => d.activeWorkStep),
+        })
       ) {
         workingCount += 1;
       }
@@ -700,10 +719,11 @@ export const WorldHud = memo(function WorldHud({
         || village.needsAttention
         || village.openAsksCount > 0
         || village.districts.some((d) => d.needsAttention);
-      const villageWorking =
-        actorStatus?.isRunning === true
-        || Boolean(village.workStep)
-        || village.districts.some((d) => Boolean(d.activeWorkStep));
+      const villageWorking = isCommodoreActivelyWorking({
+        actor,
+        villageWorkStep: village.workStep,
+        districtActiveWorkSteps: village.districts.map((d) => d.activeWorkStep),
+      });
 
       if (fastTravelFilter === "pinned" && !villagePinned && !hasPinnedDistrict) continue;
       if (fastTravelFilter === "attention" && !villageAttention) continue;
@@ -2096,7 +2116,15 @@ export const WorldHud = memo(function WorldHud({
                   <span className="the-world-working-dot" aria-hidden="true" />
                   <span>
                     {workingActors.length === 1
-                      ? `${workingActors[0]!.name} · ${formatCommodoreStatusLabel(resolveCommodoreStatusFromActor(workingActors[0]!), locale)}`
+                      ? (() => {
+                          const sole = workingActors[0]!;
+                          const status = resolveCommodoreStatusFromActor(sole);
+                          const village = sole.commodoreId ? villageByCommodoreId.get(sole.commodoreId) : undefined;
+                          const label = status.kind === "running"
+                            ? formatCommodoreStatusLabel(status, locale)
+                            : formatCommodoreStepLabel(village?.workStep ?? sole.workStep, locale);
+                          return `${sole.name} · ${label}`;
+                        })()
                       : t("theWorld.hud.workingMulti", { count: workingActors.length })}
                   </span>
                 </button>

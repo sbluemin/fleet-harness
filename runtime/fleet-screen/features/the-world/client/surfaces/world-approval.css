@@ -7,16 +7,16 @@
 
 .the-world-approval-card {
   position: absolute;
-  top: calc(var(--space-3) + 50px);
   right: var(--space-3);
-  /* 상단 HUD(.the-world-hud-top: 9)의 도구·날씨 팝오버 아래, 일반 드로어(8)와 같은 계층에 배치 */
+  bottom: 184px;
+  /* 우상단 사령관 말풍선·상태 배지, 중앙 하단 앰비언트 채팅 피드, 우하단 원형 미니맵과 겹치지 않게 미니맵 위 우측 여백에 배치 */
   z-index: 8;
-  width: min(378px, calc(100vw - 24px));
-  max-height: min(440px, calc(100vh - 140px));
+  width: min(336px, calc(100vw - 24px));
+  max-height: min(320px, calc(100dvh - 250px));
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 11px 13px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--world-read-border, var(--surface-rim));
   box-shadow:
@@ -29,6 +29,13 @@
   overflow: hidden;
   pointer-events: auto;
   -webkit-app-region: no-drag;
+}
+
+.the-world-root.is-chat-active .the-world-approval-card {
+  top: calc(var(--space-3) + 50px);
+  right: var(--space-3);
+  bottom: auto;
+  left: auto;
 }
 
 .the-world-approval-card-header {
@@ -234,7 +241,7 @@
 }
 
 .the-world-approval-diff-wrap {
-  max-height: 156px;
+  max-height: 128px;
   overflow-y: auto;
   border-radius: var(--radius-md);
   border: 1px solid var(--world-hud-border, var(--surface-rim));

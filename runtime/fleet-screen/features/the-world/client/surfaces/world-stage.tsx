@@ -2143,7 +2143,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
   }, [approvalCardAutoCollapsed, approvalCardManualCollapsed, questBoardData.pendingApprovalsCount]);
 
-  // U2: 확장 전술 지도(M)를 펼치면 우상단 승인 카드를 자동 일시 접힘하고, 콤팩트/접힘으로 돌아갈 때 수동 접힘이 아니면 복원한다.
+  // U2: 확장 전술 지도(M)를 펼치면 플로팅 승인 카드를 자동 일시 접힘하고, 콤팩트/접힘으로 돌아갈 때 수동 접힘이 아니면 복원한다.
   useEffect(() => {
     const prevMode = prevMinimapModeRef.current;
     const prevCount = prevPendingApprovalsCountRef.current;
@@ -4456,6 +4456,19 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !roundtableMeetingOpen
     && selectedDistrict === null;
   const tacticalMapOpen = minimapVisible && store.minimapMode === "expanded";
+  const approvalCardVisible =
+    questBoardData.pendingApprovals.length > 0
+    && !approvalCardCollapsed
+    && !approvalDrawerOpen
+    && !anyModalOpen
+    && !store.quickJumpOpen
+    && panelMode === null
+    && !roundtableMeetingOpen
+    && selectedDistrict === null
+    && !store.photoMode
+    && !store.cinemaMode
+    && !store.standupOpen
+    && !pondViewOpen;
 
   return (
     <div
@@ -4465,6 +4478,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       data-flying={store.overviewMode ? "true" : undefined}
       data-quality={store.graphicsQuality}
       data-tactical-map-open={tacticalMapOpen ? "true" : undefined}
+      data-approval-card-open={approvalCardVisible ? "true" : undefined}
       data-motion-scope="independent"
       role="region"
       aria-label={t("theWorld.stage.aria")}
@@ -5199,17 +5213,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onDismiss={handleDismissRecap}
             />
           ) : null}
-          {questBoardData.pendingApprovals.length > 0
-            && !approvalCardCollapsed
-            && !approvalDrawerOpen
-            && !anyModalOpen
-            && panelMode === null
-            && !roundtableMeetingOpen
-            && selectedDistrict === null
-            && !store.photoMode
-            && !store.cinemaMode
-            && !store.standupOpen
-            && !pondViewOpen ? (
+          {approvalCardVisible ? (
             <WorldApprovalCard
               approvals={questBoardData.pendingApprovals}
               deps={deps}
@@ -5400,6 +5404,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             visible={minimapVisible}
             mode={store.minimapMode}
             villages={snapshot.villages}
+            actors={snapshot.actors}
             taskforces={taskforces}
             pinnedDestinations={store.pinnedDestinations}
             operationFlag={store.operationFlag}

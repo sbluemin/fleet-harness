@@ -80,7 +80,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     [data.activeMissions, data.dormantMissions],
   );
   const totalOpenOpsCount = runningMissions.length + dormantMissions.length;
-  const [tab, setTab] = useState<QuestBoardTab>("active");
+  const [tab, setTab] = useState<QuestBoardTab>(() => (data.totalUrgentCount > 0 ? "urgent" : "active"));
 
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);

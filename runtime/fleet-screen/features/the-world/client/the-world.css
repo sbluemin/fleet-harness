@@ -2198,6 +2198,18 @@ html[data-window-drag="true"] .the-world-root :is(
   transform: translateY(10px);
 }
 
+/* 고칠 것 12: 미니맵 위 우측 플로팅 승인 카드(336px + 12px) 오픈 시 앰비언트 채팅 피드를 좌측으로 비켜 우측 정렬 말풍선 겹침 차단 */
+.the-world-root[data-approval-card-open="true"]:not([data-tactical-map-open="true"]) .the-world-chat-shell:not(.is-active) {
+  left: auto;
+  right: 364px;
+  transform: none;
+  width: min(500px, max(240px, calc(100% - 380px)));
+}
+
+.the-world-root[data-approval-card-open="true"]:not([data-tactical-map-open="true"]) .the-world-chat-shell.is-hidden:not(.is-active) {
+  transform: translateY(10px);
+}
+
 /* 기본 비활성(앰비언트) 상태: 게임 화면 위 떠 있는 미니 말풍선 + 하단 중앙 Enter 트리거 */
 .the-world-chat-ambient {
   width: 100%;
@@ -4284,6 +4296,47 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+.the-world-drawer-switcher {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--world-read-border-subtle, oklch(100% 0 0 / 16%));
+  background: var(--world-read-chip, oklch(100% 0 0 / 6%));
+  overflow: hidden;
+}
+
+.the-world-drawer-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--world-hud-ink-muted, oklch(80% 0.012 255));
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-drawer-switch-btn + .the-world-drawer-switch-btn {
+  border-left: 1px solid var(--world-read-border-subtle, oklch(100% 0 0 / 12%));
+}
+
+.the-world-drawer-switch-btn:hover {
+  background: var(--world-hud-glass-hover, oklch(100% 0 0 / 12%));
+  color: var(--world-hud-ink-strong, oklch(98% 0.006 85));
+}
+
+.the-world-drawer-switch-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--mongle-amber) 68%, transparent);
+  color: var(--world-hud-ink-strong, oklch(98% 0.006 85));
 }
 
 .the-world-drawer-tabs {
@@ -10442,7 +10495,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   flex-direction: column;
   width: min(378px, calc(100 * var(--console-vw) - 24px));
-  max-height: calc(100dvh - 76px);
+  max-height: calc(100dvh - 120px);
 }
 
 .the-world-root.is-chat-active .the-world-fast-travel-popover {
@@ -10528,7 +10581,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px 8px;
   flex: 1 1 auto;
   min-height: 0;
-  max-height: calc(100dvh - 196px);
+  max-height: calc(100dvh - 240px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: oklch(54% 0.018 258 / 60%) transparent;
@@ -21044,6 +21097,12 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklch, var(--mongle-teal) 46%, transparent);
   background: color-mix(in oklch, var(--mongle-teal) 15%, var(--world-read-card));
   color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-ops-mission-badge.is-unplaced {
+  border-color: color-mix(in oklch, var(--mongle-amber) 38%, transparent);
+  background: color-mix(in oklch, var(--mongle-amber) 11%, var(--world-read-card));
+  color: var(--world-ink-amber);
 }
 
 .the-world-root .the-world-ops-crew-badge.is-awaiting {

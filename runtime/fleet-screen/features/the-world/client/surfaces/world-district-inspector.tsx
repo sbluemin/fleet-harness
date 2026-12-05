@@ -257,6 +257,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
   const [orderAutoStart, setOrderAutoStart] = useState(true);
   const [orderBusy, setOrderBusy] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const orderFormRef = useRef<HTMLFormElement | null>(null);
   const orderTitleRef = useRef<HTMLInputElement | null>(null);
   const [biomeExpanded, setBiomeExpanded] = useState(false);
   const biomeSectionRef = useRef<HTMLDivElement | null>(null);
@@ -266,6 +267,15 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
     if (!biomeExpanded) return;
     biomeSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [biomeExpanded]);
+
+  useEffect(() => {
+    if (!orderFormOpen) return;
+    const rafId = window.requestAnimationFrame(() => {
+      orderFormRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      orderTitleRef.current?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [orderFormOpen]);
 
   useEffect(() => {
     setNoteDraft(districtNote);
@@ -973,7 +983,6 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
                   playDistrictSelect();
                   setOrderFormOpen(true);
                   setOrderError(null);
-                  requestAnimationFrame(() => orderTitleRef.current?.focus());
                 }}
               >
                 <WorldIcon name="sparkle" size={13} tone="amber" />
@@ -982,6 +991,7 @@ export const WorldDistrictInspector = memo(function WorldDistrictInspector({
               </button>
             ) : (
               <form
+                ref={orderFormRef}
                 className="the-world-district-order-form"
                 data-testid="world-district-order-form"
                 onSubmit={(event) => { void handleOrderSubmit(event); }}

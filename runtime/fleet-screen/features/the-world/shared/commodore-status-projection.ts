@@ -168,6 +168,19 @@ export interface CommodoreActorStatusLike {
   readonly askCount?: number | undefined;
 }
 
+export function isCommodoreActivelyWorking(input: {
+  readonly actor?: CommodoreActorStatusLike | null | undefined;
+  readonly villageWorkStep?: string | null | undefined;
+  readonly districtActiveWorkSteps?: readonly (string | null | undefined)[] | undefined;
+}): boolean {
+  return (
+    input.actor?.state === "running"
+    || Boolean(input.actor?.workStep)
+    || Boolean(input.villageWorkStep)
+    || (input.districtActiveWorkSteps?.some((step) => Boolean(step)) ?? false)
+  );
+}
+
 /**
  * 이미 투영된 사령관 액터(`WorldActorSpec` 등)에서 동일한 상태 계약을 복원한다.
  */

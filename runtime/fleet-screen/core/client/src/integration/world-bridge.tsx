@@ -7,7 +7,10 @@ import type { ServerStore } from "../runtime/server-store.js";
 
 import { CommodoreAskCard } from "../../../../features/commodore/client/commodore-ask.js";
 import { actionWord, errorWord, failureWord, reasonWord } from "../../../../features/commodore/client/commodore-chat.js";
-import { commodoreConversationSurface, commodoreHomeTheater, openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
+import { CommodoreChatPane } from "../../../../features/commodore/client/commodore-chat-pane.js";
+import { CommodoreComposerSettings } from "../../../../features/commodore/client/commodore-composer-settings.js";
+import { openCommodoreConversation } from "../../../../features/commodore/client/commodore-conversation.js";
+import type { AgentConversationProps } from "../../../../features/execution/shared/chat-renderer.js";
 import { readCommodoreList, setZoneCommodore, subscribeCommodoreList } from "../../../../features/commodore/client/commodore-list.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { requestCommodoreCreate } from "../../../../features/commodore/client/commodore-create-modal.js";
@@ -77,7 +80,6 @@ import {
 } from "../../../../features/objectives/client/objectives-state.js";
 import type { WorldObjectiveLiveSummary } from "../../../../features/the-world/client/deps.js";
 import type { ObjectiveClusterSource } from "../../../../features/objectives/shared/objective-clusters.js";
-import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import {
   THE_WORLD_METRICS_PATH,
   type WorldMetricsResponse,
@@ -980,33 +982,66 @@ function WorldCommodoreAsksView({ commodoreId }: { readonly commodoreId: string 
 
 function WorldCommodoreConversationHost({
   commodoreId,
+  onOpenObjective,
   onClose,
 }: {
   readonly commodoreId: string;
+  readonly onOpenObjective: (objectiveId: string) => void;
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
-  // `.the-world-real-chat-host`는 콘솔 테마와 무관하게 다크 별빛 유리 표면을 사용하므로 JS 계산 색도 다크로 정렬한다.
-  const theme: ConsoleTheme = "dark";
+  const ct = getCommodoreT(locale);
+  const { view } = useCommodore(commodoreId);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
 
   useEffect(() => {
     ensureCommodoreTranscript(commodoreId);
     setCommodoreMapMode(commodoreId, "chat");
+    setSettingsOpen(false);
+    setFailure(null);
+    setLedgerOpen(false);
   }, [commodoreId]);
 
-  const theaterId = commodoreHomeTheater(commodoreId) ?? commodoreId;
+  const openUIOpen = useCommodoreOpenUIPort(commodoreId, onOpenObjective);
+  const openBoardAction = useMemo<AgentConversationProps["openBoardAction"]>(() => ({
+    label: ct("commodore.trail.open"),
+    open: (entry) => {
+      if (entry.objectiveId && !entry.objectiveId.startsWith("commodore:")) {
+        onOpenObjective(entry.objectiveId);
+      }
+    },
+  }), [ct, onOpenObjective]);
+
+  const topSettings = view ? (
+    <CommodoreComposerSettings
+      t={ct}
+      commodoreId={commodoreId}
+      view={view}
+      onFail={(error) => setFailure(errorWord(ct, error instanceof Error ? error.message : String(error)))}
+      onClear={() => setFailure(null)}
+      onOpenChange={setSettingsOpen}
+    />
+  ) : null;
+
   return (
     <div className="the-world-real-chat-host" data-role="commodore">
-      {commodoreConversationSurface.render({
-        params: {
-          commodoreId,
-          theaterId,
-          readOnly: false,
-        },
-        language: locale,
-        theme,
-        close: onClose,
-      })}
+      <CommodoreChatPane
+        commodoreId={commodoreId}
+        language={locale}
+        readOnly={false}
+        onBack={onClose}
+        openBoardAction={openBoardAction}
+        openUIOpen={openUIOpen}
+        composerTopEnd={topSettings}
+        composerTopEntries
+        ledgerOpen={ledgerOpen}
+        onLedgerOpenChange={setLedgerOpen}
+        failure={failure}
+        onFailureChange={setFailure}
+        dataSettingsOpen={settingsOpen}
+      />
     </div>
   );
 }
@@ -1099,6 +1134,7 @@ export function renderActorConversation(props: {
       <WorldCommodoreConversationHost
         key={props.actor.commodoreId}
         commodoreId={props.actor.commodoreId}
+        onOpenObjective={props.onOpenObjective}
         onClose={props.onClose}
       />
     );
@@ -2186,24 +2222,27 @@ function WorldObjectiveLiveOverview({
               const ownerRunning = !mission.done && (
                 normalizeActivity(ownerRec?.activity) === "running" || getSessionWorkStep(ownerId).working
               );
-              const blocked = !mission.done && (
-                Boolean(mission.unplaced)
-                || mission.prerequisites.some((preId) => !missionDoneById.has(preId))
-              );
+              const hasIncompletePrereq = !mission.done
+                && mission.prerequisites.some((preId) => !missionDoneById.has(preId));
+              const isUnplacedOnly = !mission.done && Boolean(mission.unplaced) && !hasIncompletePrereq;
               const stateKind = mission.done
                 ? "done"
-                : blocked
+                : hasIncompletePrereq
                   ? "blocked"
-                  : ownerRunning
-                    ? "running"
-                    : "ready";
+                  : isUnplacedOnly
+                    ? "unplaced"
+                    : ownerRunning
+                      ? "running"
+                      : "ready";
               const stateText = stateKind === "done"
                 ? wt("theWorld.ops.missionDone")
                 : stateKind === "blocked"
                   ? wt("theWorld.ops.missionBlocked")
-                  : stateKind === "running"
-                    ? wt("theWorld.ops.missionRunning")
-                    : wt("theWorld.ops.missionReady");
+                  : stateKind === "unplaced"
+                    ? wt("theWorld.ops.missionUnplaced")
+                    : stateKind === "running"
+                      ? wt("theWorld.ops.missionRunning")
+                      : wt("theWorld.ops.missionReady");
               const lastLine = mission.records?.at(-1)?.lines?.[0] ?? null;
               return (
                 <li key={mission.id} className={`the-world-ops-mission-item is-${stateKind}`}>

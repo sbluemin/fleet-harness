@@ -388,7 +388,7 @@ export function useWorldShortcuts({
         }
       }
 
-      // M: 원형 플릿 레이더 미니맵 접기/펼치기
+      // M: 원형 플릿 레이더 미니맵 접기/펼치기 (사령관/지휘관 드로어 오픈 중에는 백그라운드 순환 차단)
       if (
         event.code === "KeyM"
         && !event.isComposing
@@ -397,7 +397,14 @@ export function useWorldShortcuts({
         && !event.altKey
         && !event.shiftKey
       ) {
-        if (onToggleMinimap && !anyModalOpen && !snap.chatActive && !snap.photoMode && !snap.cinemaMode) {
+        if (
+          onToggleMinimap
+          && !anyModalOpen
+          && snap.interactionMode === "closed"
+          && !snap.chatActive
+          && !snap.photoMode
+          && !snap.cinemaMode
+        ) {
           event.preventDefault();
           playDistrictSelect();
           onToggleMinimap();

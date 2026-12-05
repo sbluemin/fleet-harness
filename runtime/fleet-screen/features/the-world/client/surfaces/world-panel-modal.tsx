@@ -1,6 +1,7 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -140,7 +141,18 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     () => (actors ?? []).filter((a) => a.role === "commodore" && Boolean(a.commodoreId)),
     [actors],
   );
-  const showQuickSwitch = commodoreActors.length >= 2;
+  const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
+  const showQuickSwitch = isCommodore && commodoreActors.length >= 2;
+
+  const handleStepCommodore = useCallback((delta: -1 | 1) => {
+    if (!showQuickSwitch) return;
+    const idx = commodoreActors.findIndex((a) => a.id === actor.id);
+    if (idx < 0) return;
+    const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
+    playDistrictHover();
+    if (onSwitchActor) onSwitchActor(next, mode);
+    else openActorPanel(next.id, mode, null);
+  }, [actor.id, commodoreActors, mode, onSwitchActor, showQuickSwitch]);
 
   useEffect(() => {
     if (!showQuickSwitch) return;
@@ -159,17 +171,12 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       if (idx < 0) return;
       event.preventDefault();
       event.stopPropagation();
-      const delta = event.key === "ArrowRight" ? 1 : -1;
-      const next = commodoreActors[(idx + delta + commodoreActors.length) % commodoreActors.length]!;
-      playDistrictHover();
-      if (onSwitchActor) onSwitchActor(next, mode);
-      else openActorPanel(next.id, mode, null);
+      handleStepCommodore(event.key === "ArrowRight" ? 1 : -1);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [actor.id, commodoreActors, mode, onSwitchActor, showQuickSwitch]);
+  }, [actor.id, commodoreActors, handleStepCommodore, showQuickSwitch]);
 
-  const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
   const activeObjectiveId = inspectedObjectiveId
     ?? (!isCommodore ? (actor.rootObjectiveId ?? actor.objectiveId ?? null) : null);
 
@@ -284,6 +291,35 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         </div>
 
         <div className="the-world-drawer-controls">
+          {showQuickSwitch ? (
+            <div
+              className="the-world-drawer-switcher"
+              role="group"
+              aria-label={t("theWorld.drawer.switchStripAria")}
+              data-testid="world-drawer-commodore-switcher"
+            >
+              <button
+                type="button"
+                className="the-world-drawer-switch-btn"
+                data-testid="world-drawer-prev-commodore"
+                aria-label={t("theWorld.drawer.prevCommodoreAria")}
+                title={t("theWorld.drawer.prevCommodoreAria")}
+                onClick={() => handleStepCommodore(-1)}
+              >
+                <span aria-hidden="true">‹</span>
+              </button>
+              <button
+                type="button"
+                className="the-world-drawer-switch-btn"
+                data-testid="world-drawer-next-commodore"
+                aria-label={t("theWorld.drawer.nextCommodoreAria")}
+                title={t("theWorld.drawer.nextCommodoreAria")}
+                onClick={() => handleStepCommodore(1)}
+              >
+                <span aria-hidden="true">›</span>
+              </button>
+            </div>
+          ) : null}
           {isCommodore ? (
             <button
               type="button"
