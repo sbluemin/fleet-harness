@@ -4,7 +4,7 @@ import { commanderObjectiveId } from "../objective-clusters.js";
 import { CommodoreCommanderList } from "./commander-list.js";
 import { openCommanderConversation } from "./commander-navigation.js";
 import { useCommanderPopups } from "./commander-popups.js";
-import { useCommanderRows } from "./commander-rows.js";
+import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 
 /**
  * 좌측 사이드바의 지휘관 목록 — 우측 작업 탭과 같은 행 조작을 쓴다. 아바타는 목표 팝업, 임무 게이지는 임무 팝업을 열고,
@@ -16,9 +16,11 @@ export function SidebarCommanderList({ commodoreId, selectedId }: { readonly com
   const { theWorld } = useFeatureRegistry();
   const listed = useCommanderRows(commodoreId, selectedId);
   const { rowPopups, openTab, dialogs } = useCommanderPopups(commodoreId);
-  if (listed.sorted.length === 0) return null;
+  const activeRows = listed.sorted.filter((item) => isActiveSidebarRow(item.row));
+  if (activeRows.length === 0) return null;
   return <>
     <CommodoreCommanderList
+      activeOnly
       showBar={false}
       commodoreId={commodoreId}
       selectedId={selectedId}

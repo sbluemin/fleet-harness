@@ -46,9 +46,20 @@ it("keeps remote title and alias edits in the requesting document across fresh s
     members: [], missions: [], criteria: [], criteriaProposals: [], attachments: [], results: [], extensions: [], extensionActive: false,
     followups: [], followupBatches: [], followupHistory: null, origin: null,
     consultations: [], decisions: [], personHolds: [], addedBy: null, requestSource: null, merged: [] } as Objective;
+  const notStarted = { ...source, id: "fresh-idle", title: "Not started remote", commander: { sessionName: null, started: false }, hasSession: false } as Objective;
+  const finished = { ...source, id: "done-obj", title: "Done remote", done: { at: 9, summary: "done" } } as unknown as Objective;
+  const review = { ...source, id: "review-obj", title: "Review remote", commander: { sessionName: null, started: false }, hasSession: false, awaitingReview: true } as Objective;
+  const planningTurn = { ...source, id: "fresh-turn", title: "Planning remote", commander: { sessionName: null, started: false }, hasSession: false,
+    criteriaProposals: [{ id: "p1", text: "ok" }], personHolds: [{ target: "criteria", at: 5, reason: "confirm", settled: null }] } as unknown as Objective;
   const face = { state: "idle" as const, activity: null, look: null };
   let page: SidebarRemotePage = { v: 1, at: 1, writable: true, autonomous: false, taskforceEnabled: false, next: null, commodores: [],
-    objectives: [{ objective: source, ownWorking: false, faces: { objective: face }, tool: null }] };
+    objectives: [
+      { objective: source, ownWorking: false, faces: { objective: face }, tool: null },
+      { objective: notStarted, ownWorking: false, faces: { "fresh-idle": face }, tool: null },
+      { objective: finished, ownWorking: false, faces: { "done-obj": face }, tool: null },
+      { objective: review, ownWorking: false, faces: { "review-obj": face }, tool: null },
+      { objective: planningTurn, ownWorking: false, faces: { "fresh-turn": face }, tool: null },
+    ] };
   const read = vi.spyOn(store, "useRemoteSidebar").mockImplementation(() => ({ page, error: null }));
   const refresh = vi.spyOn(store, "refreshRemoteSidebar").mockImplementation(() => {});
   const write = vi.spyOn(transport, "sidebarJson").mockResolvedValue({ ok: true });
@@ -65,12 +76,15 @@ it("keeps remote title and alias edits in the requesting document across fresh s
   };
   try {
     await act(async () => render());
-    await doubleClick(node.querySelector<HTMLElement>(".side-bar-cluster-row-title")!, 250);
+    const renderedTitles = () => Array.from(node.querySelectorAll<HTMLElement>(".side-bar-cluster-row-title"), (el) => el.textContent);
+    expect(renderedTitles()).toEqual(["Planning remote", "Remote goal", "Review remote"]);
+    const remoteGoalTitle = () => Array.from(node.querySelectorAll<HTMLElement>(".side-bar-cluster-row-title")).find((el) => el.textContent === "Remote goal")!;
+    await doubleClick(remoteGoalTitle(), 250);
     await act(async () => { vi.advanceTimersByTime(700); });
     expect(node.querySelector(".side-bar-cluster-row-rename-input")).toBeNull();
     expect(onOpen).toHaveBeenCalledOnce();
     onOpen.mockClear();
-    await doubleClick(node.querySelector<HTMLElement>(".side-bar-cluster-row-title")!);
+    await doubleClick(remoteGoalTitle());
     const title = node.querySelector<HTMLInputElement>(".side-bar-cluster-row-rename-input")!;
     expect(title).not.toBeNull();
     await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!; setter.call(title, "Edited goal"); title.dispatchEvent(new Event("input", { bubbles: true })); });

@@ -12,7 +12,7 @@ import { commodoreSectionLabel, useCommodoreList } from "../../../commodore/clie
 import { useCommodore } from "../../../commodore/client/commodore-state.js";
 import { commodoreMongleState } from "../../../commodore/client/commodore-header.js";
 import { useObjectiveTheater } from "../../../commodore/client/board.js";
-import { useCommanderRows } from "./commander-rows.js";
+import { isActiveSidebarRow, useCommanderRows } from "./commander-rows.js";
 import { CommanderRowGlyphs, type CommanderRowGlyphTab } from "./commander-row-glyphs.js";
 import "./commander-list.css";
 
@@ -23,7 +23,7 @@ import "./commander-list.css";
  */
 export type CommanderGlyphOpen = (objectiveId: string, tab: CommanderRowGlyphTab, item: SideBarRowItem, opener: HTMLElement) => void;
 
-export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, heading, popups, onGlyphTab }: {
+export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, heading, popups, onGlyphTab }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
@@ -34,6 +34,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly flat?: boolean;
   /** 섹션 머리 막대를 그린다. */
   readonly showBar?: boolean;
+  /** 좌측 사이드바처럼 시작 전(사람 차례 제외)·완료를 제외하고 진행 중 행만 그린다. */
+  readonly activeOnly?: boolean;
   /** 목록 막대 앞에 서는 섹션 머리 — 개수와 함께 부른다. */
   readonly heading?: ReactNode;
   /** 작업 탭 카드의 행 단추(아바타 대화 열기·임무 게이지 팝업) — 목표 행에만 건넨다. 없으면 지금 행 그대로다. */
@@ -44,6 +46,7 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   const t = useT();
   const desktop = useViewMode().effective !== "mobile";
   const { sorted } = useCommanderRows(commodoreId, selectedId);
+  const rows = activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted;
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     const selected = objectiveId !== null && selectedId === objectiveId;
@@ -63,8 +66,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
       {showBar && heading ? <div className="commander-tab-bar">
         <span className="commander-tab-heading">{heading}</span>
       </div> : null}
-      {sorted.length === 0 ? null : (
-        <CommanderSidebarRows rows={sorted} renderItems={renderItems} />
+      {rows.length === 0 ? null : (
+        <CommanderSidebarRows rows={rows} renderItems={renderItems} />
       )}
     </section>
   );

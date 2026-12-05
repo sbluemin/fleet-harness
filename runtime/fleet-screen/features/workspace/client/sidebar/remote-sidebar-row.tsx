@@ -15,6 +15,7 @@ import { sidebarJson } from "../../../remote-access/client/sidebar-transport.js"
 import { objectiveSidebarRow } from "../../../objectives/client/clusters.js";
 import { indexClusters } from "../objective-clusters.js";
 import { sortCommanderRows } from "../commander-tab/commander-sort.js";
+import { isActiveSidebarRow } from "../commander-tab/commander-rows.js";
 import { CommanderSidebarRows } from "../commander-tab/commander-list.js";
 import { MongleAvatar } from "../components/mongle-avatar.js";
 import { fallbackMongleBase, objectiveRecordAvatarKey, commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -104,8 +105,9 @@ export function RemoteSidebarRow({ row, console, summary, directory, compact, fr
       onRenameBegin={cancelOpen} onFocus={(_id, element) => { if (element) openFromClick(id, element); }}
       onContextMenu={(item, anchor, opener, focus = false) => { cancelOpen(); setMenu({ kind: "objective", source, item, anchor, opener, focus }); }} />;
   };
-  const entryByItem = new Map(items.map((entry) => [entry.item, entry]));
-  const rows = items.map(({ item }) => item);
+  const active = items.filter(({ item }) => isActiveSidebarRow(item.row));
+  const entryByItem = new Map(active.map((entry) => [entry.item, entry]));
+  const rows = active.map(({ item }) => item);
   const header = useRef<HTMLDivElement | null>(null);
   const taskforceAvatar = summary.taskforce ? <span className="side-bar-theater-anchor is-avatar" aria-hidden="true"><span className="taskforce-stack" data-count={Math.min(4, summary.taskforce.members.length)}>
     {summary.taskforce.members.slice(0, 4).map((id) => { const member = directory.commodores.find((row) => row.id === id); return <MongleAvatar key={id} role="commodore" base={member?.look?.base ?? fallbackMongleBase(commodoreAvatarKey(id))} tone={member?.look?.tone} state="idle" size={18} label="" decorative hideBadge />; })}

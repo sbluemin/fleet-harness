@@ -13,6 +13,11 @@ export function isNotStartedRow(row: { readonly glyph?: string; readonly personT
   return row?.glyph === "fresh" && row.personTurnAt === undefined;
 }
 
+/** 좌측 사이드바(로컬·원격)에 남길 진행 중 행 — 시작 전(사람 차례 제외)과 완료는 뺀다. */
+export function isActiveSidebarRow(row: { readonly glyph?: string; readonly personTurnAt?: number } | undefined): boolean {
+  return !isNotStartedRow(row) && row?.glyph !== "done";
+}
+
 /**
  * 가운데 objectiveId가 이 사령관의 지휘관인가 — 시작 전(avatarObjectiveId)·완료 포함.
  * 작업 탭의 행 펼치기와 레일 유지가 함께 읽는 판정이다. 묶음 선언이 없는 Objective 은 지휘관이 아니다.
