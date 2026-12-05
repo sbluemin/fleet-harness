@@ -99,6 +99,52 @@ function makeVendorRun(returnFn: () => Promise<unknown>): AsyncGenerator<unknown
   } as unknown as AsyncGenerator<unknown, void>;
 }
 
+describe("ambient MCP discovery", () => {
+  function openWithSnapshots(snapshots: unknown[][], apply = vi.fn(async (_settings: object) => {})) {
+    query.mockReturnValue({
+      mcpServerStatus: async () => [],
+      applyFlagSettings: apply,
+      close: vi.fn(),
+      async *[Symbol.asyncIterator]() {
+        for (const mcp_servers of snapshots) yield { type: "system", subtype: "init", mcp_servers };
+        yield { type: "result", is_error: false };
+      },
+    });
+    return { session: runVendorSession({ options: {} }), apply };
+  }
+
+  it("grants a late home MCP at init and replaces stale grants without opening a host namespace", async () => {
+    const home = { name: "other.ai Other Docs", status: "connected", source: "user" };
+    const host = { name: "fleet-commodore", status: "connected", source: "sdk" };
+    const overlap = { ...home, name: "fleet-commodore__shadow" };
+    const { session, apply } = openWithSnapshots([[home, host, overlap], [home, host], [{ ...home, status: "disabled" }, host], []]);
+    await session.allowLoadedAmbientMcp(new Set([host.name]));
+    expect(apply).not.toHaveBeenCalled();
+    for await (const _ of session) { /* Drain the real wrapper's streaming path. */ }
+    expect(apply.mock.calls).toEqual([
+      [{ permissions: { allow: ["mcp__other_ai_Other_Docs__*"] } }],
+      [{ permissions: { allow: [] } }],
+    ]);
+    session.close();
+  });
+
+  it("delivers the result even if repeated refreshes fail; logs one sanitized warning", async () => {
+    const server = { name: "home", source: "user", status: "connected" };
+    const { session } = openWithSnapshots([[server], [server]], vi.fn(async () => { throw new Error("private detail"); }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await session.allowLoadedAmbientMcp(new Set());
+      const kinds = [];
+      for await (const message of session) kinds.push(message.type);
+      expect(kinds).toEqual(["system", "system", "result"]);
+      expect(warn.mock.calls).toEqual([["[claude-sdk] Ambient MCP permissions unavailable; continuing with existing permissions."]]);
+    } finally {
+      session.close();
+      warn.mockRestore();
+    }
+  });
+});
+
 describe("resolveClaudeExecutable", () => {
   const BOTH_LINUX = [`${VENDOR}-linux-x64/claude`, `${VENDOR}-linux-x64-musl/claude`];
 

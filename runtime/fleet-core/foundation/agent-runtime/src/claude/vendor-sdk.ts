@@ -417,7 +417,47 @@ function readVendorAgents(response: unknown): readonly ClaudeGatewayAgent[] | nu
   });
 }
 
-export function runVendorSession(input: VendorSessionInput): ClaudeGatewaySession {
+const AMBIENT_MCP_WARN = "[claude-sdk] Ambient MCP permissions unavailable; continuing with existing permissions.";
+
+/**
+ * CLI가 보고한 MCP 서버 상태 목록에서 flag-tier `permissions.allow`에 올릴 비-SDK 서버 규칙만 계산한다.
+ * 호스트가 등록한 SDK 서버(`excludeServerNames` 및 `source === "sdk"`)와 정규화 도구 접두가 겹치는
+ * 서버·`disabled` 서버는 제외한다.
+ */
+export function computeAmbientMcpRules(
+  statuses: readonly unknown[],
+  excludeServerNames: ReadonlySet<string>,
+): string[] {
+  const prefixOf = (name: string) => `mcp__${name.replace(/[^a-zA-Z0-9_-]/g, "_")}__`;
+  const hostPrefixes = new Set([...excludeServerNames].map(prefixOf));
+  const ambientPrefixes = new Set<string>();
+  for (const entry of statuses) {
+    if (!entry || typeof entry !== "object") continue;
+    const { name, status, source } = entry as { name?: unknown; status?: unknown; source?: unknown };
+    if (typeof name !== "string" || !name) continue;
+    if (source === "sdk") hostPrefixes.add(prefixOf(name));
+    else if (status !== "disabled") ambientPrefixes.add(prefixOf(name));
+  }
+  const rules: string[] = [];
+  for (const prefix of ambientPrefixes) {
+    // An overlapping server stays loaded under normal CLI policy. Do not broaden its
+    // permissions when the rule could also match a host-registered tool.
+    if ([...hostPrefixes].some((host) => host.startsWith(prefix) || prefix.startsWith(host))) continue;
+    rules.push(`${prefix}*`);
+  }
+  return rules.sort();
+}
+
+export interface VendorSession extends ClaudeGatewaySession {
+  /**
+   * `dontAsk` 세션에서 CLI가 실제로 활성화해 연 비-SDK(사용자·플러그인·계정) MCP 서버만 flag-tier
+   * allow(`mcp__<server>__*`)로 등록한다. 초기 `t=0` 스냅샷 이후 각 턴의 `system/init`에서 보고되는
+   * `mcp_servers` 변화(늦게 도착한 계정 커넥터·비활성화/제거된 서버)도 같은 경계로 동기화한다.
+   */
+  allowLoadedAmbientMcp(excludeServerNames: ReadonlySet<string>): Promise<void>;
+}
+
+export function runVendorSession(input: VendorSessionInput): VendorSession {
   const queue = new VendorInputQueue();
   const run = vendorQuery({
     prompt: queue,
@@ -434,10 +474,48 @@ export function runVendorSession(input: VendorSessionInput): ClaudeGatewaySessio
     reloadSkills?: () => Promise<unknown>;
     setModel?: (model?: string) => Promise<void>;
     applyFlagSettings?: (settings: Record<string, unknown>) => Promise<void>;
+    mcpServerStatus?: () => Promise<unknown>;
   };
 
   let closed = false;
+  let ambientExclude: ReadonlySet<string> | null = null;
+  let appliedAmbientRulesKey: string | null = null;
+  let warnedAmbientFailure = false;
+
+  const syncAmbientStatuses = async (statuses: readonly unknown[]): Promise<void> => {
+    if (closed || ambientExclude === null) return;
+    if (typeof run.applyFlagSettings !== "function") {
+      throw new TypeError("This Claude Agent SDK build cannot apply ambient MCP permissions in dontAsk mode.");
+    }
+    const nextRules = computeAmbientMcpRules(statuses, ambientExclude);
+    const nextKey = JSON.stringify(nextRules);
+    // 아직 아무 flag grant도 올리지 않았고 새 규칙도 비어 있으면 불필요한 RPC를 보내지 않는다.
+    if (appliedAmbientRulesKey === null && nextRules.length === 0) return;
+    if (appliedAmbientRulesKey === nextKey) return;
+    await run.applyFlagSettings({ permissions: { allow: nextRules } });
+    appliedAmbientRulesKey = nextKey;
+  };
+
   return {
+    async allowLoadedAmbientMcp(excludeServerNames: ReadonlySet<string>): Promise<void> {
+      if (closed) return;
+      ambientExclude = excludeServerNames;
+      try {
+        if (typeof run.mcpServerStatus !== "function" || typeof run.applyFlagSettings !== "function") {
+          throw new TypeError("This Claude Agent SDK build cannot apply ambient MCP permissions in dontAsk mode.");
+        }
+        const statuses = await run.mcpServerStatus();
+        if (closed) return;
+        if (!Array.isArray(statuses)) {
+          throw new TypeError("Unexpected mcpServerStatus response from Claude Agent SDK.");
+        }
+        await syncAmbientStatuses(statuses);
+      } catch (error) {
+        // 호출자(sdk.ts)가 경고를 1회 남기고 세션을 유지한다 — 이후 system/init에서 중복 경고를 막는다.
+        warnedAmbientFailure = true;
+        throw error;
+      }
+    },
     async setModel(model: string): Promise<void> {
       if (closed) throw new Error("This Claude session is closed.");
       if (typeof run.setModel !== "function") {
@@ -519,9 +597,25 @@ export function runVendorSession(input: VendorSessionInput): ClaudeGatewaySessio
       return {
         async next(): Promise<IteratorResult<ClaudeGatewayMessage>> {
           const result = await iterator.next();
-          return result.done === true
-            ? { done: true, value: undefined }
-            : { done: false, value: result.value as ClaudeGatewayMessage };
+          if (result.done === true) return { done: true, value: undefined };
+          const message = result.value as ClaudeGatewayMessage;
+          if (
+            !closed
+            && ambientExclude !== null
+            && message.type === "system"
+            && message.subtype === "init"
+            && Array.isArray(message.mcp_servers)
+          ) {
+            try {
+              await syncAmbientStatuses(message.mcp_servers);
+            } catch {
+              if (!closed && !warnedAmbientFailure) {
+                warnedAmbientFailure = true;
+                console.warn(AMBIENT_MCP_WARN);
+              }
+            }
+          }
+          return { done: false, value: message };
         },
       };
     },

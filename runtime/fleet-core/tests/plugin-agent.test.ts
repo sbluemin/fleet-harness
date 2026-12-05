@@ -120,7 +120,8 @@ describe("Console-owned plugin Agent", () => {
             const { id, method, params } = JSON.parse(line);
             if (method === "session/new") {
               const profile = path.join(params.additionalDirectories.at(-1), ".agents", "agents", process.argv[1] + ".md");
-              if (!fs.readFileSync(profile, "utf8").includes('tools: ["read_file","run_command"]')) process.exit(2);
+              const text = fs.readFileSync(profile, "utf8");
+              if (!text.includes('tools: ["read_file","run_command"]') || !text.includes("inheritMcp: true")) process.exit(2);
               fs.writeFileSync(process.argv[2], profile);
             }
             const result = method === "initialize" ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { additionalDirectories: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } }
@@ -199,7 +200,7 @@ describe("Console-owned plugin Agent", () => {
     expect(events.filter((event) => event.kind === "result")).toEqual([expect.objectContaining({ isError: false, usage: expect.objectContaining({ inputTokens: 30, outputTokens: 3, costUsd: 0.25 }) })]);
     expect(events.findIndex((event) => event.kind === "input-started" && event.id === "m1")).toBeLessThan(events.findIndex((event) => event.kind === "text" && event.text === "and that"));
     expect(settingSources[0]).toEqual(["user"]);
-    expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }] });
+    expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], permissionMode: "dontAsk" });
     expect(JSON.stringify(events)).not.toContain(dataRoot);
     expect(events).toContainEqual({ kind: "text", text: "on first at [workspace] with [workspace]" });
 

@@ -991,9 +991,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     if (typeof entry.version === "string") manifest.version = entry.version;
     if (typeof entry.description === "string") manifest.description = entry.description;
     for (const key of COMPONENT_KEYS) if (entry[key] !== undefined) manifest[key] = entry[key];
-    fs.mkdirSync(path.join(target, ".claude-plugin"), { recursive: true });
-    fs.rmSync(path.join(target, ".claude-plugin", "marketplace.json"), { force: true });
-    fs.writeFileSync(path.join(target, ".claude-plugin", "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    const metaDir = path.join(target, ".claude-plugin");
+    if (fs.lstatSync(metaDir, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(metaDir);
+    fs.mkdirSync(metaDir, { recursive: true });
+    fs.rmSync(path.join(metaDir, "marketplace.json"), { force: true });
+    fs.writeFileSync(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
     return target;
   };
 

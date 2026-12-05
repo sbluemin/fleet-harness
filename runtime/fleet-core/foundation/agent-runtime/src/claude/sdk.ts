@@ -256,7 +256,22 @@ export async function createClaudeGatewaySdk(
           session.close();
           throw new Error("This Claude gateway SDK instance has been disposed.");
         }
+        // 제어 RPC를 기다리는 동안에도 dispose가 살아 있는 자식을 즉시 접을 수 있게 먼저 슬롯을 넘긴다.
         active = tracked;
+        if (options.allowAmbientMcpServers === true && request.permissionMode === "dontAsk") {
+          const sdkServerNames = new Set(Object.keys(request.mcpServers ?? {}));
+          try {
+            await session.allowLoadedAmbientMcp(sdkServerNames);
+          } catch {
+            // Older CLIs may not support this control. Keep their normal dontAsk policy;
+            // do not report raw errors that could contain an MCP URL or its configuration.
+            if (!disposed) console.warn("[claude-sdk] Ambient MCP permissions unavailable; continuing with existing permissions.");
+          }
+          if (disposed || active !== tracked) {
+            tracked.close();
+            throw new Error("This Claude gateway SDK instance has been disposed.");
+          }
+        }
         return tracked;
       } catch (error) {
         if (active === reservation) active = null;
