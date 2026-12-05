@@ -110,8 +110,9 @@ foreach ($query in @('--absolute-git-dir','--path-format=absolute --git-common-d
     if ($actual -ine $expected) { throw "Not a standalone clone at $root ($query)" }
 }
 $tracked = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-foreach ($line in (Split-Nul (Invoke-Git 'ls-files --stage -z'))) {
-    if ($line -cnotmatch '^(100644|100755) [0-9a-f]+ 0\t(.+)$') { throw "Unsupported index entry: $line" }
+# Only H is an ordinary cached entry. Lowercase marks assume-unchanged; S marks skip-worktree.
+foreach ($line in (Split-Nul (Invoke-Git 'ls-files -v --stage -z'))) {
+    if ($line -cnotmatch '^H (100644|100755) [0-9a-f]+ 0\t(.+)$') { throw "Unsupported index entry: $line" }
     $name = $Matches[2]
     if (-not $tracked.Add($name)) { throw "Duplicate index entry: $name" }
     for ($at=$name; $at; $at=$at -replace '(^[^/]+$|/[^/]+$)','') {
