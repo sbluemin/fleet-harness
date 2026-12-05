@@ -168,7 +168,6 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
   const doneMissions = objective.missions.filter((mission) => mission.done).length;
   const review = objective.awaitingReview;
   return {
-    groupId: objective.groupId,
     order,
     fold,
     // 「시작 전」은 세션이 없는 목표에만 — Objective 이 서 있으면 개시 전이라도 호스트가 칩과 같은 활동 상태로 그린다.
@@ -185,7 +184,7 @@ export function objectiveSidebarRow(objective: Objective, order: number, fold: r
     ...rowNotes(objective, board, stalled),
     ...(selected ? { selected: true } : {}),
     ...(review ? { review: (language: "en" | "ko") => reviewObjective(objective, language) } : {}),
-    ...(done ? {} : { moveToGroup: (groupId: string | null) => moveObjective(objective, groupId), rename: (title: string) => renameObjective(objective, title) }),
+    ...(done ? {} : { rename: (title: string) => renameObjective(objective, title) }),
     // Objective 이 아직 없는 목표도 우클릭 「보관」으로 보관함에 보낸다 — 뿌리가 선 줄은 호스트가 그 Objective 을 보관한다.
     ...(objective.hasSession ? {} : { archive: () => archiveObjective(objective) }),
   };
@@ -226,12 +225,6 @@ function reviewObjective(objective: Objective, language: "en" | "ko"): void {
   }
   const api = objectivesApi();
   if (api) void post(api, "/objective/complete", { objectiveId: objective.id, language }).catch(() => undefined);
-}
-
-/** 뿌리 없는 줄을 다른 그룹에 놓았을 때 — 뿌리가 있으면 호스트가 지휘관 Objective 의 그룹을 직접 바꾼다. */
-function moveObjective(objective: Objective, groupId: string | null): void {
-  const api = objectivesApi();
-  if (api && groupId !== objective.groupId) void post(api, "/objective/patch", { objectiveId: objective.id, patch: { groupId } }).catch(() => undefined);
 }
 
 export function clustersOf(objectives: readonly Objective[], activity: Map<string, string>, selectedOf: (objective: Objective) => boolean = () => false, boardOf: (theaterId: string) => CommodoreBoard = () => NO_COMMODORE, observe: BoardObserver = () => null, now = Date.now()): ObjectiveCluster[] {
@@ -324,7 +317,7 @@ export function clustersOf(objectives: readonly Objective[], activity: Map<strin
   return out;
 }
 
-const rowSignature = (row: ObjectiveClusterRow | undefined) => (row ? [row.groupId, row.order, row.fold, row.glyph ?? "", row.today === true, row.due ?? null, row.personTurnAt ?? 0, row.personItems ?? 0, row.personNote ? resolveText(row.personNote) : "", row.commodore === true, row.progress ?? null, row.followup ?? null, row.notes?.map((note) => NOTE_KEYS.get(note) ?? "") ?? [], row.selected === true,
+const rowSignature = (row: ObjectiveClusterRow | undefined) => (row ? [row.order, row.fold, row.glyph ?? "", row.today === true, row.due ?? null, row.personTurnAt ?? 0, row.personItems ?? 0, row.personNote ? resolveText(row.personNote) : "", row.commodore === true, row.progress ?? null, row.followup ?? null, row.notes?.map((note) => NOTE_KEYS.get(note) ?? "") ?? [], row.selected === true,
   // 출처 글은 영어로 풀어 비교한다 — 손·행위·경과 칸이 바뀌면 글이 바뀐다(로케일 전환은 호스트가 다시 그린다).
   row.provenance?.map((part) => [resolveText(part.text), part.tone ?? ""]) ?? [], row.mark ? [row.mark.square, row.mark.emphasized === true, resolveText(row.mark.label), row.mark.toggle?.pressed ?? null, row.mark.toggle ? resolveText(row.mark.toggle.label) : ""] : null] : null);
 const resolveText = (text: LocalizedText): string => (typeof text === "string" ? text : text("en"));

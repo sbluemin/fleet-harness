@@ -89,11 +89,10 @@ const toolTitle = z.string().trim().min(1).superRefine((value, ctx) => {
   }
 }).describe("Max 20 chars.");
 const scope = { commodoreId: ids.optional() };
-const rows = { ...scope, groupId: ids.optional(), offset: z.number().int().min(0).optional().describe(offsetPages), limit: z.number().int().min(1).max(100).optional() };
+const rows = { ...scope, offset: z.number().int().min(0).optional().describe(offsetPages), limit: z.number().int().min(1).max(100).optional() };
 const tidyIds = z.array(ids).min(1).max(MAX_TIDY_IDS).describe("Objective IDs the action applies to.");
 /** 목록 화면의 action — `console_objectives`와 사령관 보드가 같은 정의를 쓴다. */
 const listActions = {
-    groups: { kind: "read", input: z.object(scope) },
     list: { kind: "read", input: z.object({ ...rows, filter: z.enum(["today", "due", "all"]).optional().describe("all adds completed objectives here; archived lists the archive.") }) },
     inbox: { kind: "read", input: z.object(rows) },
     fleet: { kind: "read", input: z.object(rows) },
@@ -110,7 +109,7 @@ const listActions = {
 } as const;
 const listTool = defineConsoleTool({
   name: "console_objectives",
-  description: "Objective lists, groups, inbox, fleet, history, archive, search; add/tidy. archive/remove: restorable. purge: archived only, irreversible after 10s undo grace; restart cancels pending purges.",
+  description: "Objective lists, inbox, fleet, history, archive, search; add/tidy. archive/remove: restorable. purge: archived only, irreversible after 10s undo grace; restart cancels pending purges.",
   actions: listActions,
 });
 
@@ -178,7 +177,6 @@ const detailTool = defineConsoleTool({
  * 지휘관 모델은 세션이 있으면 후보로 확인한 뒤 고친다(휴면·유휴는 즉시, 실행 중은 다음 턴 예약; 사람 지정 모델도 변경 가능). 세션이 없으면 plan·commence 가 고른다.
  */
 const sessionListInput = z.object({
-  groupId: ids.optional(),
   offset: z.number().int().min(0).optional().describe(offsetPages),
   limit: z.number().int().min(1).max(100).optional(),
   view: z.enum(["today", "due", "all", "inbox", "fleet", "history", "archived"]).optional().describe("Omitted: default list. all adds completed objectives; archived reads the archive."),
@@ -200,7 +198,7 @@ function boardGroup(name: string, description: string, keys: readonly (keyof typ
   return { name, spec: defineConsoleTool({ name: `console_${name}`, description, actions }) };
 }
 const sessionGroups = [
-  boardGroup(BOARD_VIEW_TOOL, "Browse and search your objectives, their evidence and session transcripts.", ["list", "groups", "search", "read", "evidence", "transcript"]),
+  boardGroup(BOARD_VIEW_TOOL, "Browse and search your objectives, their evidence and session transcripts.", ["list", "search", "read", "evidence", "transcript"]),
   boardGroup(BOARD_MANAGE_TOOL, "Edit or tidy objectives. Archive/remove are restorable; purge is archived only, irreversible after 10s (restart cancels pending purges).", ["edit", "archive", "remove", "restore", "purge", "merge"]),
   boardGroup(BOARD_RUN_TOOL, "Create an objective or direct the Commander's work. hand_off: all-idle stalls only.", ["add", "plan", "commence", "steer", "stop", "compact", "extend", "hand_off"]),
   boardGroup(BOARD_REVIEW_TOOL, "Judge criteria and completed work. Judge follow-ups together at review.", ["criteria_approve", "criteria_reject", "complete", "reopen", "hand_to_person", "followup_retry", "followup_abandon", "followup_discard"]),
@@ -285,10 +283,10 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
   // 호스트는 연결의 필터로 이미 검증한 호출을 넘긴다. 실행은 호출자 종류로 한 번 더 같은 검증을 지난다 — 직접 부른 호출과 사령관 묶음도 같은 길이다.
   const filterOf = (caller: BoardCaller | undefined): ConsoleToolFilter | undefined => boundFilter ?? (caller ? { caller: caller.kind } : undefined);
   const short = (value: string) => (value.length > 32 ? `${value.slice(0, 31)}…` : value);
-  // 사이드바 자리 — 목표 하나면 그 목표 줄, 줄 하나로 좁혀지지 않는 목록·생성·지움은 그 Theater(groupId 가 있으면 그 그룹)의 묶음 머리.
+  // 사이드바 자리 — 목표 하나면 그 목표 줄, 줄 하나로 좁혀지지 않는 목록·생성·지움은 그 Theater의 묶음 머리.
   // 레일 아이콘은 호스트가 따로 감싼다. 인자로 Theater 를 모르면 비워 두고, 호스트가 호출자 Objective 의 Theater 로 채운다.
   const rowAt = (id: string | undefined, rowTheaterId: string): { readonly target?: ConsoleUseCallTarget } => (id ? { target: { kind: "cluster", clusterId: id, theaterId: rowTheaterId } } : {});
-  const listAt = (listTheaterId: string, groupId: unknown): { readonly target?: ConsoleUseCallTarget } => ({ target: { kind: "clusters", theaterId: listTheaterId, ...(typeof groupId === "string" ? { groupId } : {}) } });
+  const listAt = (listTheaterId: string): { readonly target?: ConsoleUseCallTarget } => ({ target: { kind: "clusters", theaterId: listTheaterId } });
   const titleOf = (id: string) => short(store.find(id)?.title ?? "");
   const stringIds = (value: unknown): string[] => Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
   const titleTooBig = (issues: readonly unknown[] | undefined) => Array.isArray(issues) && issues.some((issue) =>
@@ -310,13 +308,13 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         const argTheater = typeof args.theaterId === "string" ? args.theaterId : undefined;
         const theaterId = argTheater ?? "";
         const theaterOf = (id: string | undefined) => argTheater ?? (id ? store.find(id)?.theaterId : undefined) ?? "";
-        if (action === "add") return { theaterId, summary: `목표 추가 「${short(typeof args.title === "string" ? args.title : "")}」`, view: "objectives", gesture: "create", ...listAt(theaterId, args.groupId) };
-        if (action === "remove" || action === "archive") { const removeIds = stringIds(args.objectiveIds); const removeTheaterId = theaterOf(removeIds[0]); return { theaterId: removeTheaterId, summary: removeIds.length === 1 ? `목표 보관·정리 「${titleOf(removeIds[0]!)}」` : `목표 ${removeIds.length}개 보관·정리`, view: "objectives", gesture: "press", ...listAt(removeTheaterId, undefined) }; }
-        if (action === "purge") { const purgeIds = stringIds(args.objectiveIds); const purgeTheaterId = theaterOf(purgeIds[0]); return { theaterId: purgeTheaterId, summary: purgeIds.length === 1 ? `보관 목표 영구 삭제 예약 「${titleOf(purgeIds[0]!)}」` : `보관 목표 ${purgeIds.length}개 영구 삭제 예약`, view: "objectives", gesture: "press", ...listAt(purgeTheaterId, undefined) }; }
+        if (action === "add") return { theaterId, summary: `목표 추가 「${short(typeof args.title === "string" ? args.title : "")}」`, view: "objectives", gesture: "create", ...listAt(theaterId) };
+        if (action === "remove" || action === "archive") { const removeIds = stringIds(args.objectiveIds); const removeTheaterId = theaterOf(removeIds[0]); return { theaterId: removeTheaterId, summary: removeIds.length === 1 ? `목표 보관·정리 「${titleOf(removeIds[0]!)}」` : `목표 ${removeIds.length}개 보관·정리`, view: "objectives", gesture: "press", ...listAt(removeTheaterId) }; }
+        if (action === "purge") { const purgeIds = stringIds(args.objectiveIds); const purgeTheaterId = theaterOf(purgeIds[0]); return { theaterId: purgeTheaterId, summary: purgeIds.length === 1 ? `보관 목표 영구 삭제 예약 「${titleOf(purgeIds[0]!)}」` : `보관 목표 ${purgeIds.length}개 영구 삭제 예약`, view: "objectives", gesture: "press", ...listAt(purgeTheaterId) }; }
         if (action === "merge") { const into = typeof args.into === "string" ? args.into : ""; const mergeTheaterId = theaterOf(into); return { theaterId: mergeTheaterId, summary: `목표 ${stringIds(args.from).length}개를 「${titleOf(into)}」에 합침`, view: "objective", path: into, gesture: "press", ...rowAt(into || undefined, mergeTheaterId) }; }
-        if (action === "restore") { const restoreIds = stringIds(args.objectiveIds); const restoreTheaterId = theaterOf(restoreIds[0]); return { theaterId: restoreTheaterId, summary: restoreIds.length === 1 ? `목표 되돌림 「${titleOf(restoreIds[0]!)}」` : `목표 ${restoreIds.length}개 되돌림`, view: "objectives", gesture: "press", ...(restoreIds.length === 1 ? rowAt(restoreIds[0], restoreTheaterId) : listAt(restoreTheaterId, undefined)) }; }
-        // 읽기 — 목표 목록류(목록·그룹·확인 필요·진행 중·이력)면 묶음 머리.
-        return { theaterId, summary: action === "groups" ? "그룹 봄" : action === "search" ? `보드 검색 「${short(typeof args.query === "string" ? args.query : "")}」` : "목표 목록 봄", view: "objectives", ...listAt(theaterId, args.groupId) };
+        if (action === "restore") { const restoreIds = stringIds(args.objectiveIds); const restoreTheaterId = theaterOf(restoreIds[0]); return { theaterId: restoreTheaterId, summary: restoreIds.length === 1 ? `목표 되돌림 「${titleOf(restoreIds[0]!)}」` : `목표 ${restoreIds.length}개 되돌림`, view: "objectives", gesture: "press", ...(restoreIds.length === 1 ? rowAt(restoreIds[0], restoreTheaterId) : listAt(restoreTheaterId)) }; }
+        // 읽기 — 목표 목록류(목록·확인 필요·진행 중·이력)면 묶음 머리.
+        return { theaterId, summary: action === "search" ? `보드 검색 「${short(typeof args.query === "string" ? args.query : "")}」` : "목표 목록 봄", view: "objectives", ...listAt(theaterId) };
       },
     },
     execute: async (raw, context) => {
@@ -365,13 +363,11 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
         }
         if (!commodoreId) return refuse("commodore_required");
         if (caller?.kind === "objectiveRecord" && !spend(addBudget, callerKey(caller), MAX_ADD_PER_TURN)) return refuse("budget_exceeded", { limit: MAX_ADD_PER_TURN, hint: hints.budget_exceeded });
-        // 그룹은 입력으로 받지 않는다 — 호출 Objective 의 그룹을 그대로 따른다.
-        const groupId = caller?.kind === "objectiveRecord" ? ctx.objectiveRecords.get(caller.objectiveId)?.groupId ?? null : null;
         // 목표는 제목과 브리핑, 선택 기한으로 태어난다 — 달성 기준·임무·구성원은 지휘관의 구상이 제안한다. AI 생성 표시는 목표의 addedBy 로 남는다.
         const inherited = caller?.kind === "objectiveRecord" ? ctx.objectiveRecords.get(caller.objectiveId)?.theaterId : undefined;
         const specified = call.theaterId !== undefined;
         const objective = await launch.create({
-          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, groupId, title: call.title, requestSource: call.requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
+          commodoreId, theaterId: call.theaterId ?? inherited ?? "", theaterIdSpecified: specified, title: call.title, requestSource: call.requestSource, attachments: briefAttachments(call.attachmentIds), ...(call.note ? { note: call.note } : {}), ...(call.dueDate !== undefined ? { dueDate: call.dueDate } : {}),
           ...(caller?.kind === "objectiveRecord" ? { addedBy: caller.objectiveId } : caller?.kind === "commodore" ? { addedBy: caller } : {}),
         }, { language: language(caller), ...(actorOf(caller) ? { actor: actorOf(caller)! } : {}) });
         const kept = store.find(objective.id) ?? objective;
@@ -579,7 +575,7 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     return { objectiveId: objective.id, session, source: page.source, latest: !args.cursor, entries: page.entries, nextCursor: page.nextCursor, truncated: page.truncated };
   }
 
-  function read(args: Extract<ListCall, { action: "groups" | "list" | "inbox" | "fleet" | "history" | "archived" | "search" }>, commodoreId: string, caller: BoardCaller | undefined) {
+  function read(args: Extract<ListCall, { action: "list" | "inbox" | "fleet" | "history" | "archived" | "search" }>, commodoreId: string, caller: BoardCaller | undefined) {
     if (args.action === "search") return searchObjectives(store.records(commodoreId), args);
     if (args.action === "archived") {
       if (!ctx.objectiveRecords.listArchived) throw new ObjectiveStoreError("objectiveRecord_lifecycle_unavailable");
@@ -587,15 +583,14 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       const objectives = snapshot.entries.flatMap(({ objectiveRecord, location, archivedAt }) => {
         if (location !== "archived" || archivedAt === null || (args.archivedBefore !== undefined && archivedAt >= args.archivedBefore)) return [];
         const found = store.find(objectiveRecord.id);
-        if (!found || found.commodoreId !== commodoreId || (args.groupId && found.groupId !== args.groupId)) return [];
+        if (!found || found.commodoreId !== commodoreId) return [];
         return [{ id: found.id, objectiveId: found.id, title: found.title, archivedAt }];
       }).sort((a, b) => b.archivedAt - a.archivedAt || a.id.localeCompare(b.id));
       return consoleObjectivePage(objectives, { commodoreId, offset: args.offset, limit: args.limit });
     }
-    if (args.action === "groups") { const objectives = store.list(commodoreId); return { commodoreId, groups: (ctx.objectiveRecords.groups?.list(commodoreId) ?? []).map((group) => ({ id: group.id, name: group.name, color: group.color, open: objectives.filter((objective) => !objective.done && !objective.removed && objective.groupId === group.id).length })) }; }
     const page = (rows: readonly ReturnType<typeof rowView>[], today?: string) => consoleObjectivePage(rows, { commodoreId, offset: args.offset, limit: args.limit, today });
     const supply = args.action === "history" ? store.all().filter((objective) => objective.commodoreId === commodoreId) : store.list(commodoreId);
-    const board = supply.filter((objective) => !objective.removed && (!args.groupId || objective.groupId === args.groupId));
+    const board = supply.filter((objective) => !objective.removed);
     if (args.action === "inbox") {
       const now = Date.now();
       return page(board.flatMap((objective) => {
@@ -618,7 +613,6 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
       .sort((a, b) => (b.boardUpdatedAt ?? b.createdAt) - (a.boardUpdatedAt ?? a.createdAt)).map(historyView));
     const today = new Date().toISOString().slice(0, 10);
     const objectives = store.list(commodoreId).filter((objective) => {
-      if (args.groupId && objective.groupId !== args.groupId) return false;
       const filter = args.action === "list" ? args.filter : undefined;
       if (filter !== "all" && objective.removed) return false;
       if (filter === "today") return objective.today && !objective.done;
@@ -671,8 +665,8 @@ function createBoardTools(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, lau
     const caller: BoardCaller | undefined = bound ?? context.caller;
     const commodoreId = bound?.commodoreId ?? ownerOfCaller(caller);
     if (!commodoreId) return refuse("commodore_required");
-    const { groupId, offset, limit, archivedBefore } = call;
-    const base = { ...(groupId !== undefined ? { groupId } : {}), ...(offset !== undefined ? { offset } : {}), ...(limit !== undefined ? { limit } : {}) };
+    const { offset, limit, archivedBefore } = call;
+    const base = { ...(offset !== undefined ? { offset } : {}), ...(limit !== undefined ? { limit } : {}) };
     const view = call.view;
     const mapped = view === undefined ? { action: "list" as const, ...base }
       : view === "archived" ? { action: "archived" as const, ...base, ...(archivedBefore !== undefined ? { archivedBefore } : {}) }

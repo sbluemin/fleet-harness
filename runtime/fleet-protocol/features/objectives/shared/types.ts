@@ -431,8 +431,8 @@ export interface StoredFollowupBatch {
   readonly by?: ObjectiveActor;
   readonly id: string;
   readonly at: number;
-  /** 고른 순간 동결한 기동 조건 — 원본의 그룹·알림 언어. 재시도도 이 값을 쓴다. */
-  readonly launch: { readonly groupId: string | null; readonly language: "en" | "ko" };
+  /** 고른 순간 동결한 기동 조건 — 알림 언어. 재시도도 이 값을 쓴다. */
+  readonly launch: { readonly language: "en" | "ko" };
   readonly items: readonly StoredFollowupItem[];
 }
 
@@ -623,7 +623,6 @@ export interface PendingCommander {
   readonly theaterId: string;
   readonly theaterIdExplicit?: true;
   readonly title: string;
-  readonly groupId: string | null;
   readonly createdAt: number;
   readonly sessionName: string;
   readonly model?: string;
@@ -641,7 +640,6 @@ export interface StoredObjective {
   readonly placementTheaterId?: string;
   /** 메모리 전용. 문서·API·레코드로 나가지 않는다. */
   readonly theaterIdExplicit?: true;
-  readonly groupId?: string | null;
   readonly ts?: { readonly createdAt: number; readonly updatedAt: number };
   readonly session?: Readonly<Record<string, unknown>>;
   /** 목표 id — 지휘관이 태어나면 그 Objective id 이기도 하다. */
@@ -844,7 +842,6 @@ export interface Objective {
   /** 지휘관 Objective id. */
   readonly id: string;
   readonly theaterId: string;
-  readonly groupId: string | null;
   readonly title: string;
   readonly createdAt: number;
   /** 지휘관 세션 — 이름·모델·강도·한 번이라도 깨었는지는 지휘관 Objective 에서 읽는다. */
@@ -1186,7 +1183,6 @@ export interface PatchObjectiveInput {
   planRequest?: string | undefined;
   dueDate?: string | null | undefined;
   today?: boolean | undefined;
-  groupId?: string | null | undefined;
   /** 지휘관 모델·강도 — 지휘관 Objective 에 쓴다. */
   launch?: { model?: string | undefined; effort?: string | undefined } | undefined;
 }

@@ -116,7 +116,7 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
     id: objective.id, commodoreId: objective.commodoreId, theaterId: objective.theaterId, title: objective.title, archived: objective.archived === true,
     ...withoutEmpty({
       // 사람이 쓴 목표 설명 — 도구 설명이 부르는 이름(brief)으로 싣는다.
-      groupId: objective.groupId, brief: objective.note,
+      brief: objective.note,
       // 메모에 붙인 이미지 — 이미지 자체는 싣지 않고 이 기계의 절대 경로만. 필요할 때 Read 로 연다(브라우저에는 이 경로가 가지 않는다).
       attachments: (objective.attachments ?? []).map((attachment) => ({ n: attachment.n, name: attachment.name, type: attachment.type, bytes: attachment.bytes, ...(attachment.width ? { width: attachment.width, height: attachment.height } : {}), path: store.attachmentPath(objective, attachment) })),
       results: objective.results.map(resultView),
@@ -188,7 +188,7 @@ export function createBoardViews(ctx: ObjectivesFeatureDeps, store: ObjectiveSto
    * 브리핑은 앞부분만 싣고, 잘렸으면 briefTruncated 로 알린다. 전문은 목표 하나를 읽는다.
    */
   const rowView = (objective: Objective) => ({
-    id: objective.id, groupId: objective.groupId, title: objective.title, requestSource: objective.requestSource,
+    id: objective.id, title: objective.title, requestSource: objective.requestSource,
     objectiveRecord: objective.hasSession ?? !store.pending(objective.id), archived: objective.archived === true,
     done: !!objective.done, completedBy: objective.done?.by, awaitingHandoff: objective.awaitingHandoff, awaitingReview: objective.awaitingReview, dueDate: objective.dueDate, today: objective.today, missions: `${objective.missions.filter((mission) => mission.done).length}/${objective.missions.length}`, mode: commanderMode(objective.missions), addedBy: objective.addedBy && "objectiveId" in objective.addedBy ? objective.addedBy.objectiveId : objective.addedBy,
     ...withoutEmpty({

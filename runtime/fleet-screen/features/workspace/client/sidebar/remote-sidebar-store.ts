@@ -34,7 +34,7 @@ async function readPages(console: string, owner: string | undefined, signal: Abo
     const page: SidebarRemotePage = await sidebarJson(console, "runtime", undefined,
       { offset: String(offset), ...(owner ? { commodoreId: owner } : {}) }, signal);
     if (page.v !== 1 || !Array.isArray(page.commodores) || !Array.isArray(page.objectives)
-      || !page.preferences || !Number.isFinite(page.at) || typeof page.writable !== "boolean"
+      || !Number.isFinite(page.at) || typeof page.writable !== "boolean"
       || (page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset))) throw new Error("sidebar_invalid_page");
     result = result ? { ...page, commodores: [...result.commodores, ...page.commodores], objectives: [...result.objectives, ...page.objectives] } : page;
     offset = page.next;

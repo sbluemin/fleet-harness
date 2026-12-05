@@ -23,7 +23,7 @@ const ROSTER: ModelRoster = [{
 
 function objectiveWith(commander: Objective["commander"]): Objective {
   return {
-    id: "obj-1", commodoreId: "cmd-1", theaterId: "th-1", groupId: null, title: "Objective", createdAt: 1,
+    id: "obj-1", commodoreId: "cmd-1", theaterId: "th-1", title: "Objective", createdAt: 1,
     hasSession: true, commander, note: "", attachments: [], results: [], planning: false, criteriaOpen: false,
     stoppedAt: null, dueDate: null, today: false, addedBy: null, requestSource: { kind: "direct" }, done: null,
     awaitingHandoff: false, awaitingReview: false, handoff: null, extensions: [], extensionActive: false,

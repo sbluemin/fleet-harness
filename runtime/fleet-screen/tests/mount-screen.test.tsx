@@ -374,7 +374,6 @@ describe("mountScreen thin vertical slice", () => {
       label: "Storage Server",
       status: "open",
       onRequest: (path) => {
-        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 404 });
       },
@@ -430,7 +429,6 @@ describe("mountScreen thin vertical slice", () => {
       label: "Fast Server",
       status: "connecting",
       onRequest: (path) => {
-        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 404 });
       },
@@ -482,7 +480,6 @@ describe("mountScreen thin vertical slice", () => {
       label: "Route Server",
       status: "open",
       onRequest: (path) => {
-        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 404 });
       },
@@ -551,9 +548,6 @@ describe("mountScreen thin vertical slice", () => {
             status: 403,
             headers: { "Content-Type": "application/json" },
           });
-        }
-        if (path.startsWith("/api/v1/objectives/records/groups")) {
-          return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         }
         if (path.startsWith("/api/v1/objectives/records")) {
           return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
@@ -706,7 +700,6 @@ describe("mountScreen thin vertical slice", () => {
       label,
       status: "open",
       onRequest: (path) => {
-        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 404 });
       },
@@ -772,7 +765,6 @@ describe("mountScreen thin vertical slice", () => {
       status: "open",
       autoOpenOnReopen: false,
       onRequest: (path) => {
-        if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 404 });
       },
@@ -862,7 +854,6 @@ describe("mountScreen thin vertical slice", () => {
         label: `Wake ${layout}`,
         status: "open",
         onRequest: (path) => {
-          if (path.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
           if (path.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
           return new Response(JSON.stringify({}), { status: 404 });
         },
@@ -962,9 +953,6 @@ describe("mountScreen thin vertical slice", () => {
             stale: false,
           }), { status: 200 });
         }
-        if (path.startsWith("/api/v1/objectives/records/groups")) {
-          return new Response(JSON.stringify({ groups: [] }), { status: 200 });
-        }
         if (path.startsWith("/api/v1/objectives/records")) {
           return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         }
@@ -1052,7 +1040,6 @@ describe("mountScreen thin vertical slice", () => {
     expect([...new Set(releaseNotesCalls)]).toEqual(["/api/v1/updates/release-notes?locale=ko"]);
     expect(requestedPaths).toContain("/api/v1/settings/global");
     expect(requestedPaths).toContain("/api/v1/objectives/records");
-    expect(requestedPaths).toContain("/api/v1/objectives/records/groups");
     expect(requestedPaths).toContain("/api/v1/status");
     expect(requestedPaths).toContain("/api/v1/updates/progress");
     expect(requestedPaths).toContain("/api/v1/commodore/list");
@@ -1227,7 +1214,6 @@ describe("mountScreen thin vertical slice", () => {
       label,
       status: "open",
       onRequest: (reqPath) => {
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 404 });
       },
@@ -1313,7 +1299,6 @@ describe("mountScreen thin vertical slice", () => {
       status: "open",
       autoOpenOnReopen: false,
       onRequest: (reqPath) => {
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (reqPath.startsWith("/api/v1/objectives/records")) {
           return new Response(JSON.stringify({
             objectiveRecords: [{
@@ -1334,7 +1319,6 @@ describe("mountScreen thin vertical slice", () => {
       label: "Beta",
       status: "open",
       onRequest: (reqPath) => {
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         return new Response(JSON.stringify({}), { status: 200 });
       },
@@ -1477,7 +1461,6 @@ describe("mountScreen thin vertical slice", () => {
             order: [`${id}-comm`],
           }), { status: 200 });
         }
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         if (reqPath.startsWith("/api/v1/objectives/records")) return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
         if (reqPath.startsWith("/api/v1/status")) {
           return new Response(JSON.stringify({

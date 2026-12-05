@@ -149,9 +149,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         if (reqPath === "/api/v1/commodore/list") {
           return new Response(JSON.stringify({ commodores: [], order: [] }), { status: 200 });
         }
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) {
-          return new Response(JSON.stringify({ groups: [] }), { status: 200 });
-        }
         if (reqPath.startsWith("/api/v1/objectives/records")) {
           return new Response(JSON.stringify({
             objectiveRecords: [{
@@ -310,7 +307,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     vi.useFakeTimers();
 
     let resolveAlphaRecords!: (response: Response) => void;
-    let resolveAlphaGroups!: (response: Response) => void;
     let resolveAlphaOriginating!: (response: Response) => void;
 
     const connA = createFakeServerConnection({
@@ -327,9 +323,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
             theme: "dark",
             language: "en",
           }), { status: 200 });
-        }
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) {
-          return new Promise<Response>((resolve) => { resolveAlphaGroups = resolve; });
         }
         if (reqPath.startsWith("/api/v1/objectives/records") && !reqPath.includes("/archive")) {
           return new Promise<Response>((resolve) => { resolveAlphaRecords = resolve; });
@@ -354,9 +347,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
             theme: "dark",
             language: "en",
           }), { status: 200 });
-        }
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) {
-          return new Response(JSON.stringify({ groups: [] }), { status: 200 });
         }
         if (reqPath.startsWith("/api/v1/objectives/records") && !reqPath.includes("/archive")) {
           return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200 });
@@ -403,7 +393,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       const storeA = getActiveServer()!;
       expect(storeA.id).toBe("srv-late-a");
       expect(resolveAlphaRecords).toBeTypeOf("function");
-      expect(resolveAlphaGroups).toBeTypeOf("function");
 
       const originatingPromise = requestServer("/api/v1/originating-in-flight-test", undefined, storeA);
       expect(resolveAlphaOriginating).toBeTypeOf("function");
@@ -428,28 +417,14 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
           ts: { createdAt: 1, updatedAt: 1 },
         }],
       }), { status: 200 }));
-      resolveAlphaGroups(new Response(JSON.stringify({
-        groups: [{
-          id: "late-alpha-grp",
-          commodoreId: "c-a",
-          theaterId: "t-a",
-          name: "Alpha Group",
-          color: "teal",
-          order: 0,
-          createdAt: 1,
-        }],
-      }), { status: 200 }));
       resolveAlphaOriginating(new Response(JSON.stringify({ from: "alpha" }), { status: 200 }));
 
       await act(async () => { await vi.advanceTimersByTimeAsync(50); });
 
       // 3) Alpha's late boot responses landed strictly in Alpha's bucket; Beta's bucket and active state are untouched
       expect(getServerConsoleState(storeA).objectiveRecords.map((r) => r.id)).toEqual(["late-alpha-obj"]);
-      expect(getServerConsoleState(storeA).groups.map((g) => g.id)).toEqual(["late-alpha-grp"]);
       expect(getServerConsoleState(storeB).objectiveRecords).toEqual([]);
-      expect(getServerConsoleState(storeB).groups).toEqual([]);
       expect(getState().objectiveRecords).toEqual([]);
-      expect(getState().groups).toEqual([]);
 
       // 4) Originating-server request completes cleanly for Alpha while new requestServer() routes to active Beta
       expect(await (await originatingPromise).json()).toEqual({ from: "alpha" });
@@ -487,7 +462,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         }
         return new Response(JSON.stringify({
           objectiveRecords: [],
-          groups: [],
           commodores: [],
           order: [],
           notes: [],
@@ -765,9 +739,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
             }],
           }), { status: 200 });
         }
-        if (reqPath.startsWith("/api/v1/objectives/groups")) {
-          return new Response(JSON.stringify({ groups: [] }), { status: 200 });
-        }
         if (reqPath.startsWith("/api/v1/commodores")) {
           return new Response(JSON.stringify({
             commodores: [{
@@ -1032,7 +1003,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
           });
         }
         if (reqPath === "/api/v1/commodore/list") return okJson({ commodores: [], order: [] });
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return okJson({ groups: [] });
         if (reqPath.startsWith("/api/v1/objectives/records")) return okJson({ objectiveRecords: [] });
         return okJson({ entries: [], hasMore: false, requests: [], plugins: [], marketplaces: [], providers: {} });
       },
@@ -1234,7 +1204,6 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
           return okJson({ consolePortMode: "dynamic", consoleStaticPort: null, seenFeatureTours: ["commissioning"], theme: "dark", language: "ko" });
         }
         if (reqPath === "/api/v1/commodore/list") return okJson({ commodores: [], order: [] });
-        if (reqPath.startsWith("/api/v1/objectives/records/groups")) return okJson({ groups: [] });
         if (reqPath.startsWith("/api/v1/objectives/records")) return okJson({ objectiveRecords: [] });
         return okJson({ entries: [], hasMore: false, requests: [], plugins: [], marketplaces: [], providers: {} });
       },

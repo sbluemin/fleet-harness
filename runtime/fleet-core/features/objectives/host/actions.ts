@@ -84,9 +84,8 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     patch: steerable(({ patch }: Ref & { patch: PatchObjectiveInput }) => only(patch, ["title", "note", "launch"]), ({ objectiveId, patch }) => edited(objectiveId, [
       ...(patch.title !== undefined ? ["title" as const] : []), ...(patch.note !== undefined ? ["note" as const] : []),
     ], async () => {
-      const { title, groupId, launch: preset, ...own } = patch;
+      const { title, launch: preset, ...own } = patch;
       if (title !== undefined) await launch.rename(objectiveId, title);
-      if (groupId !== undefined) await launch.regroup(objectiveId, groupId);
       if (preset) await launch.setPreset(objectiveId, preset);
       if (Object.keys(own).length) return store.patch(objectiveId, { ...own, ...(own.planRequest !== undefined ? { planRequestBy: actor } : {}) });
       const found = store.find(objectiveId);

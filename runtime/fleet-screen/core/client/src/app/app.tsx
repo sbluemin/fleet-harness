@@ -4,7 +4,7 @@ import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-
 
 
 import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
-import { fetchGroups, fetchObjectiveRecords, restoreDeletion, type DeferredDeletionReceipt } from "../integration/api.js";
+import { fetchObjectiveRecords, restoreDeletion, type DeferredDeletionReceipt } from "../integration/api.js";
 import { afterBootLane, bootLanePending, openBootLane, startBootSnapshots } from "../integration/boot-schedule.js";
 import { CommissioningOverlay } from "../chrome/components/commissioning-overlay.js";
 import { KeyboardShortcutsDialog, isKeyboardShortcutsModalOpen } from "../chrome/components/keyboard-shortcuts-dialog.js";
@@ -56,11 +56,9 @@ import {
   closeObjectiveSearch,
   getServerConsoleState,
   getState,
-  hydrateGroups,
   hydrateInitialObjectiveRecords,
   hydrateInitialServerObjectiveRecords,
   hydrateObjectiveRecords,
-  hydrateServerGroups,
   hydrateServerObjectiveRecords,
   openObjectiveSearch,
   resolveOnboardingOnBootstrap,
@@ -367,18 +365,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
         if (!cancelled) openBootLane();
       });
     }
-    if (!snapshots.groupsHydrated) {
-      void snapshots.groups.then((groups) => {
-        if (snapshots.groupsHydrated || groups === null) return;
-        if (bootServer) {
-          snapshots.groupsHydrated = true;
-          hydrateServerGroups(bootServer, groups);
-        } else if (!cancelled) {
-          snapshots.groupsHydrated = true;
-          hydrateGroups(groups);
-        }
-      });
-    }
     refreshObserverStatus(bootServer);
     // 단독 App 마운트(ScreenRuntimeProvider 밖)에서는 여기서 직접 업데이트 진행을 수화하고,
     // mountScreen 아래에서는 `core:boot` 등록 훅(`updates:progress`)이 서버당 1회 실행한다.
@@ -489,10 +475,6 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
           fetchObjectiveRecords(null, undefined, originServer).then((records) => {
             if (originServer) hydrateServerObjectiveRecords(originServer, records);
             else hydrateObjectiveRecords(records);
-          }),
-          fetchGroups(null, undefined, originServer).then((groups) => {
-            if (originServer) hydrateServerGroups(originServer, groups);
-            else hydrateGroups(groups);
           }),
         ]));
     void request

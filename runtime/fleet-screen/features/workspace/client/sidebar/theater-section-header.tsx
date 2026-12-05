@@ -7,7 +7,6 @@ import { ComputerUseStopButton, useCommodoreBrowserUse, useCommodoreComputerOper
 import { AnchoredAvatarEditor, KeyedAvatar } from "../avatars.js";
 import { useLongPress } from "../long-press.js";
 import { useTheaterContributionMark, useTheaterHeaderLive, useTheaterHeaderSelected } from "../theater-contributions.js";
-import { CommodoreHoverDock } from "./commodore-hover-dock.js";
 import { RowToolUse } from "./side-bar-cluster-row.js";
 
 /**
@@ -35,12 +34,10 @@ export interface TheaterAvatarEditing {
 export interface TheaterSectionHeaderProps extends TheaterAliasEditing, TheaterAvatarEditing {
   readonly accessory?: ReactNode;
   /** 원격 사실은 지역 기여/도구 스토어를 사용하지 않는다. 행 문법과 입력 처리는 공유한다. */
-  readonly presentation?: { readonly live: boolean; readonly mark: ReactNode; readonly browsing: boolean; readonly dock: ReactNode };
+  readonly presentation?: { readonly live: boolean; readonly mark: ReactNode; readonly browsing: boolean };
   readonly theater: SideBarHead;
   readonly active: boolean;
   readonly lastResponse: string | undefined;
-  /** 사령관 머리에 호버 독(⋯ → 정렬·목록 위치·펼침 유지)이 선다. TaskForce 행에는 서지 않는다. */
-  readonly dock: boolean;
   /** 표식(아바타) 단추가 직접 대화를 열 때도 「활성 사령관을 다시 골랐다」를 알린다 — 이름 쪽 활성화는 `onOpenInbox` 가 알린다. */
   readonly onReselect?: () => void;
   /** 표식(아바타) 단추로 사령관 대화를 열 때(첫 선택·전환 포함) 부른다. */
@@ -74,7 +71,6 @@ export function TheaterSectionHeader({
   theater,
   active,
   lastResponse,
-  dock,
   onReselect,
   onMarkSelect,
   editingAlias,
@@ -149,8 +145,8 @@ export function TheaterSectionHeader({
   ].filter(Boolean).join(" ");
   const headerStyle = dragging ? ({ "--drag-dy": `${Math.round(dragOffsetY)}px` } as CSSProperties) : undefined;
 
-  // Theater 동작(별칭·시스템 프롬프트·플러그인 항목·새 그룹·Theater 잊기)은 머리에서 연다 — 우클릭은 커서 자리에, 키(ContextMenu·
-  // Shift+F10)와 터치·펜 길게 누르기는 머리 아래에. 두 배치(기존·대화 중심) 모두 같다. 머리 오른쪽 끝의 ⋯ 호버 독은 이 메뉴가 아니라 정렬·목록 위치·펼침 유지만 연다.
+  // Theater 동작(별칭·시스템 프롬프트·플러그인 항목·Theater 잊기)은 머리에서 연다 — 우클릭은 커서 자리에, 키(ContextMenu·
+  // Shift+F10)와 터치·펜 길게 누르기는 머리 아래에. 두 배치(기존·대화 중심) 모두 같다.
   const longPress = useLongPress<HTMLDivElement>((header) => {
     onContextMenu(header.getBoundingClientRect(), activateRef.current, false);
   });
@@ -179,10 +175,10 @@ export function TheaterSectionHeader({
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // 표식 안의 단추(자율 운영 끄기)와 별칭 입력·호버 독에서 시작한 포인터는 드래그가 아니다. 활성화 버튼은
+    // 표식 안의 단추(자율 운영 끄기)와 별칭 입력에서 시작한 포인터는 드래그가 아니다. 활성화 버튼은
     // 행의 본문이므로 배제하지 않는다 — 배제하면 행을 잡아 옮길 수 없다.
     // 길게 누르기도 같은 자리만 받는다 — 단추 위 길게 누르기는 그 단추의 것이다.
-    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".commodore-dock") || event.target.closest(".unified-machine-chip") || event.target.closest(".computer-use-stop-button"))) return;
+    if (event.target instanceof Element && (event.target.closest(".side-bar-theater-mark button") || event.target.closest(".side-bar-theater-alias-input") || event.target.closest(".unified-machine-chip") || event.target.closest(".computer-use-stop-button"))) return;
     longPress.onPointerDown(event);
     onPointerDragStart(event, theater.id);
   };
@@ -292,8 +288,6 @@ export function TheaterSectionHeader({
           ) : null}
         </>
       )}
-      {/* 호버 독 — 머리에 호버하거나 초점이 오면 ⋯ 글리프가 나오고, 거기서 정렬·목록 위치·펼침 유지가 펼쳐진다. 머리를 누르는 활성화와는 따로 논다. */}
-      {dock ? presentation?.dock ?? <CommodoreHoverDock name={displayName} /> : null}
     </div>
   );
 }

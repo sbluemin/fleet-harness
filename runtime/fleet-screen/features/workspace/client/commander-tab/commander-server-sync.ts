@@ -8,14 +8,14 @@ import {
 } from "../../../settings/client/global-settings-store.js";
 
 /**
- * commander-tab 상태(정렬·접힘·펼침 유지)의 서버 동기화.
+ * 대화 화면 설정(`conversationView`)의 서버 동기화.
  * 서버별 캐시(`server.storage`)는 첫 그리기 캐시로만 쓰고, 서버 값을 받으면 그 값이 이긴다.
  * 서버 키가 null이고 캐시가 기본값과 다르면 세션당 한 번 옮기고, 서버 값이 오기 전에 사람이
  * 먼저 골랐으면 그 선택을 앞세운다. 저장은 하나씩 순서대로 보내 마지막 의도를 보낸다.
  * 실패하면 서버의 마지막 값으로 되돌린다(서버 값을 받은 적 없으면 화면 값 유지, 자동 재전송 없음).
  */
 export interface ServerSyncedValueOptions<T> {
-  /** settings store 필드 — `"commanderSort"`나 `"commanderFolds"`. */
+  /** settings store 필드 — `"conversationView"` 등. */
   readonly field: GlobalSettingsField;
   /** 이 인스턴스가 속한 서버(없으면 미바인딩 단일 버킷). 모든 읽기·저장은 이 서버로만 나간다. */
   readonly server?: ServerStore | null;

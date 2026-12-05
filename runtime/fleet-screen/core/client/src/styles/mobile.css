@@ -1568,15 +1568,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-commander-line .side-bar-cluster-row-fraction { font-size: var(--m-fs-small); color: var(--m-text-faint); }
 .mobile-commander-detail { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 0 12px 12px 60px; }
 .mobile-commander-detail > .mobile-pill { min-height: 44px; font-size: var(--m-fs-meta); }
-.mobile-commander-sort .mobile-sheet-row { min-height: 48px; }
-.mobile-commander-sort hr { margin: 8px 16px; border: 0; border-top: 1px solid var(--m-hairline-strong); }
-.mobile-commander-sort-option { gap: 4px; }
-.mobile-commander-sort-name { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.mobile-commander-sort-name > span:first-child { flex: 1; min-width: 0; }
-.mobile-commander-sort-name:focus-visible, .mobile-commander-sort-direction:focus-visible { box-shadow: var(--focus-face); }
-.mobile-commander-sort-direction { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: transparent; color: var(--m-text); cursor: pointer; }
-.mobile-commander-sort-direction[aria-pressed="true"] { background: var(--m-chip); }
-.mobile-commander-sort-check { display: grid; place-items: center; flex: none; width: 24px; color: var(--m-text); }
 
 .mobile-conv-searchfield { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 44px; padding: 0 14px; color: var(--m-text-muted); background: var(--m-surface); border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); }
 .mobile-conv-searchfield input { flex: 1; min-width: 0; color: var(--m-text); font-size: var(--m-fs-list); background: none; border: 0; outline: 0; }

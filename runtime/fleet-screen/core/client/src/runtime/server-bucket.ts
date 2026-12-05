@@ -358,7 +358,7 @@ export function getBoundActiveServerAccess(): ActiveServerAccess {
 }
 
 export interface CreateServerBucketOptions<T> {
-  /** `ServerStore.retain` 키(예: `"workspace:commander-folds"`). */
+  /** `ServerStore.retain` 키(예: `"workspace:commander-expansion"`). */
   readonly key: string;
   /** 서버별 버킷 생성 함수. `server === null`이면 단독 시험용 `unbound` 버킷 생성. */
   readonly create: (server: ServerStore | null) => T;

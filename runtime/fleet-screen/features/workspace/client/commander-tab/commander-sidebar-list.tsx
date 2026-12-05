@@ -16,11 +16,9 @@ export function SidebarCommanderList({ commodoreId, selectedId }: { readonly com
   const { theWorld } = useFeatureRegistry();
   const listed = useCommanderRows(commodoreId, selectedId);
   const { rowPopups, openTab, dialogs } = useCommanderPopups(commodoreId);
-  const sections = listed.listSections.filter((group) => group.settled !== true);
-  if (!sections.some((group) => group.rows.length > 0)) return null;
+  if (listed.sorted.length === 0) return null;
   return <>
     <CommodoreCommanderList
-      sortNameOnly
       showBar={false}
       commodoreId={commodoreId}
       selectedId={selectedId}

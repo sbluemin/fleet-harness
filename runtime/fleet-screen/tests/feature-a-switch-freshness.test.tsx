@@ -39,8 +39,7 @@ import {
 } from "../features/objectives/client/objectives-state.js";
 import { getQuotaSummarySnapshot } from "../features/quota/client/summary-store.js";
 import { getQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
-import { readFolds } from "../features/workspace/client/commander-tab/commander-folds.js";
-import { readSort } from "../features/workspace/client/commander-tab/commander-sort.js";
+import { readGroupConversationView } from "../features/execution/client/agent/chat/group/conversation-view.js";
 import { setContextRailEnabled } from "../features/workspace/client/conversation/context-rail/store.js";
 import { getWorkbenchKey, isWorkbenchEntryShown } from "../features/workspace/client/conversation/workbench/workbench-store.js";
 
@@ -54,7 +53,6 @@ const ALPHA_OBJECTIVE_DEL_ID = "c1111111-1111-4111-8111-111111111111";
 const ALPHA_OBJECTIVE_NEW_ID = "c2222222-2222-4222-8222-222222222222";
 const ALPHA_FINISHED_1_ID = "c3333333-3333-4333-8333-333333333333";
 const ALPHA_FINISHED_2_ID = "c4444444-4444-4444-8444-444444444444";
-const ALPHA_GROUP_ID = "g1111111-1111-4111-8111-111111111111";
 
 const BETA_COMMODORE_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const BETA_THEATER_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
@@ -64,13 +62,6 @@ interface MutableObjectiveSeed {
   id: string;
   title: string;
   updatedAt?: number;
-}
-
-interface MutableGroupSeed {
-  id: string;
-  name: string;
-  color: string;
-  order: number;
 }
 
 interface MutableApprovalSeed {
@@ -97,7 +88,6 @@ interface MutableServerState {
   readonly theaterId: string;
   objectives: MutableObjectiveSeed[];
   finishedObjectives: MutableObjectiveSeed[];
-  groups: MutableGroupSeed[];
   records: MutableObjectiveSeed[];
   modelRosterLabel: string;
   modelAuthSignedIn: boolean;
@@ -112,8 +102,7 @@ interface MutableServerState {
   chatHistoryTexts: Record<string, string[]>;
   standaloneCliLive: boolean;
   standaloneCliPlacement: { commodoreId: string; theaterId: string } | null;
-  commanderSortKey: "activity" | "name";
-  commanderFoldDone: boolean;
+  conversationView: "chat" | "ledger";
   workbenchEntryId: string | null;
   exposeConsoleRoster?: boolean;
   interceptRequest?: ((reqPath: string, body: string) => Promise<Response> | null) | undefined;
@@ -124,7 +113,6 @@ function makeObjectiveBoardItem(state: MutableServerState, seed: MutableObjectiv
     id: seed.id,
     commodoreId: state.commodoreId,
     theaterId: state.theaterId,
-    groupId: null,
     title: seed.title,
     note: `Note for ${seed.title}`,
     recorded: true,
@@ -245,17 +233,7 @@ function makeMutableFakeServer(
           seenFeatureTours: ["commissioning", "taskforce"],
           theme: "dark",
           language: "en",
-          commanderSort: {
-            key: state.commanderSortKey,
-            direction: state.commanderSortKey === "name" ? "asc" : "desc",
-            answerFirst: true,
-            grouped: false,
-          },
-          commanderFolds: {
-            fresh: false,
-            done: state.commanderFoldDone,
-            settled: false,
-          },
+          conversationView: state.conversationView,
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/settings/quota") {
@@ -335,7 +313,6 @@ function makeMutableFakeServer(
           || parsed.theaterId === state.theaterId;
         return new Response(JSON.stringify({
           objectives: matched ? state.objectives.map((seed) => makeObjectiveBoardItem(state, seed)) : [],
-          groups: matched ? state.groups.map((group) => ({ ...group, commodoreId: state.commodoreId })) : [],
           launch: { available: true },
         }), { status: 200 });
       }
@@ -381,16 +358,6 @@ function makeMutableFakeServer(
           }
           : {};
         return new Response(JSON.stringify({ version: 1, layouts }), { status: 200 });
-      }
-      if (reqPath === "/api/v1/objectives/records/groups") {
-        return new Response(JSON.stringify({
-          groups: state.groups.map((group) => ({
-            ...group,
-            commodoreId: state.commodoreId,
-            theaterId: state.theaterId,
-            createdAt: 1,
-          })),
-        }), { status: 200 });
       }
       if (reqPath === "/api/v1/objectives/records/archive") {
         return new Response(JSON.stringify({ entries: [] }), { status: 200 });
@@ -575,7 +542,6 @@ function createDefaultAlphaState(overrides: Partial<MutableServerState> = {}): M
     theaterId: ALPHA_THEATER_ID,
     objectives: [{ id: ALPHA_OBJECTIVE_ID, title: "Alpha Objective v1" }],
     finishedObjectives: [{ id: ALPHA_FINISHED_1_ID, title: "Alpha Finished v1" }],
-    groups: [{ id: ALPHA_GROUP_ID, name: "Alpha Group v1", color: "teal", order: 0 }],
     records: [{ id: ALPHA_OBJECTIVE_ID, title: "Alpha Objective v1" }],
     modelRosterLabel: "Alpha Model v1",
     modelAuthSignedIn: false,
@@ -590,8 +556,7 @@ function createDefaultAlphaState(overrides: Partial<MutableServerState> = {}): M
     chatHistoryTexts: { [ALPHA_OBJECTIVE_ID]: ["Alpha timeline v1"] },
     standaloneCliLive: false,
     standaloneCliPlacement: null,
-    commanderSortKey: "activity",
-    commanderFoldDone: false,
+    conversationView: "chat",
     workbenchEntryId: "alpha-tool-v1",
     ...overrides,
   };
@@ -607,7 +572,6 @@ function createDefaultBetaState(overrides: Partial<MutableServerState> = {}): Mu
     theaterId: BETA_THEATER_ID,
     objectives: [{ id: BETA_OBJECTIVE_ID, title: "Beta Objective v1" }],
     finishedObjectives: [],
-    groups: [],
     records: [{ id: BETA_OBJECTIVE_ID, title: "Beta Objective v1" }],
     modelRosterLabel: "Beta Model v1",
     modelAuthSignedIn: false,
@@ -622,8 +586,7 @@ function createDefaultBetaState(overrides: Partial<MutableServerState> = {}): Mu
     chatHistoryTexts: { [BETA_OBJECTIVE_ID]: ["Beta timeline v1"] },
     standaloneCliLive: false,
     standaloneCliPlacement: null,
-    commanderSortKey: "activity",
-    commanderFoldDone: false,
+    conversationView: "chat",
     workbenchEntryId: "beta-tool-v1",
     ...overrides,
   };
@@ -748,10 +711,9 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     return { serverA, serverB, bundle, shell };
   }
 
-  it("switch freshness — objectives:state refreshes objective board, list, and groups mutated while inactive", async () => {
+  it("switch freshness — objectives:state refreshes objective board and list mutated while inactive", async () => {
     const { serverA, shell } = await mountTwoServers();
     expect(readBoard(ALPHA_COMMODORE_ID).objectives.map((o) => o.title)).toEqual(["Alpha Objective v1"]);
-    expect(readBoard(ALPHA_COMMODORE_ID).groups.map((g) => g.name)).toEqual(["Alpha Group v1"]);
 
     // Switch A -> B
     selectConsole(activeHandle, { label: "Beta Server" });
@@ -763,7 +725,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     const created = { id: ALPHA_OBJECTIVE_NEW_ID, title: "Alpha Created While Inactive" };
     serverA.state.objectives = [renamed, created];
     serverA.state.records = [renamed];
-    serverA.state.groups = [{ id: ALPHA_GROUP_ID, name: "Alpha Group v2", color: "crimson", order: 0 }];
     const streamA = serverA.connection.openStreams.get("/api/v1/objectives/events");
     expect(streamA).toBeDefined();
     act(() => {
@@ -783,9 +744,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
         commodoreId: ALPHA_COMMODORE_ID,
         objective: makeObjectiveBoardItem(serverA.state, created),
       }));
-      streamA!.emit("group:changed", JSON.stringify({
-        group: { id: ALPHA_GROUP_ID, name: "Alpha Group v2", color: "crimson", order: 0, commodoreId: ALPHA_COMMODORE_ID },
-      }));
     });
 
     // Switch B -> A without remounting App
@@ -797,7 +755,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       "Alpha Objective v2",
       "Alpha Created While Inactive",
     ]);
-    expect(readBoard(ALPHA_COMMODORE_ID).groups.map((g) => g.name)).toEqual(["Alpha Group v2"]);
     expect(readAllObjectives().map((o) => o.title)).toEqual([
       "Alpha Objective v2",
       "Alpha Created While Inactive",
@@ -1633,7 +1590,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
         return new Promise<Response>((resolve) => {
           releaseObjectivesState = () => resolve(new Response(JSON.stringify({
             objectives: serverB.state.objectives.map((seed) => makeObjectiveBoardItem(serverB.state, seed)),
-            groups: [],
             launch: { available: true },
           }), { status: 200 }));
         });
@@ -1721,7 +1677,6 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       return new Promise<Response>((resolve) => {
         releaseObjectivesState = () => resolve(new Response(JSON.stringify({
           objectives: [],
-          groups: [],
           launch: { available: true },
         }), { status: 200 }));
       });
@@ -1852,10 +1807,9 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(getModelAuthStoreState().state?.providers[0]?.signedIn).toBe(true);
   });
 
-  it("switch freshness — workspace:commander-sort and commander-folds follow refreshed global settings on switch (ratchet)", async () => {
+  it("switch freshness — execution:conversation-view follows refreshed global settings on switch (ratchet)", async () => {
     const { serverA, shell } = await mountTwoServers();
-    expect(readSort().key).toBe("activity");
-    expect(readFolds().done).toBe(false);
+    expect(readGroupConversationView()).toBe("chat");
 
     // Switch A -> B
     selectConsole(activeHandle, { label: "Beta Server" });
@@ -1863,15 +1817,13 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(root.querySelector(".console-shell")).toBe(shell);
 
     // Mutate Server A global settings while inactive
-    serverA.state.commanderSortKey = "name";
-    serverA.state.commanderFoldDone = true;
+    serverA.state.conversationView = "ledger";
 
     // Switch B -> A
     selectConsole(activeHandle, { label: "Alpha Server" });
     await flushUi(500);
     expect(root.querySelector(".console-shell")).toBe(shell);
 
-    expect(readSort().key).toBe("name");
-    expect(readFolds().done).toBe(true);
+    expect(readGroupConversationView()).toBe("ledger");
   });
 });

@@ -77,8 +77,6 @@ export type ObjectiveClusterRowGlyph = "fresh" | "review" | "done";
 
 
 export interface ObjectiveClusterRow {
-  /** 줄이 서는 사이드바 그룹. null 이면 미분류. */
-  readonly groupId: string | null;
   /** 같은 Theater 안에서의 순서 — 뿌리가 없는 줄이 뿌리 있는 줄 사이에 끼는 자리를 정한다. */
   readonly order: number;
   /** 이 줄로 접혀 따로 서지 않는 Objective id(뿌리 포함). */
@@ -133,8 +131,6 @@ export interface ObjectiveClusterRow {
   readonly selected?: boolean;
   /** `glyph: "review"` 를 눌렀을 때 — 글리프가 버튼이 되는 유일한 경우다. */
   readonly review?: (language: "en" | "ko") => void;
-  /** 뿌리가 없는 줄을 다른 그룹으로 끌어 놓았을 때. 뿌리가 있으면 호스트가 뿌리 Objective 의 그룹을 바꾼다. */
-  readonly moveToGroup?: (groupId: string | null) => void;
   /** 줄 제목을 그 자리에서 고쳤을 때 — 있으면 호스트가 메뉴 「이름 변경」·F2·제목 더블클릭으로 줄 제목 자리에 인라인 편집을 연다. 제목은 플러그인의 것이라 확정도 플러그인이 한다. */
   readonly rename?: (title: string) => void;
   /**

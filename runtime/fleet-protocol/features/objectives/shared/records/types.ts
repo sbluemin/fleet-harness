@@ -29,8 +29,6 @@ export interface ObjectiveRecord {
   readonly theaterId: string;
   /** null은 Console core 소유이며, 문자열은 플러그인의 이름공간이다. */
   readonly title: string;
-  /** 사이드바 그룹 — 없거나 null 이면 그룹 밖. */
-  readonly groupId?: string | null;
   /** 자식 조회·화면용 파생 뷰에만 있다. state.json의 최상위 Objective에는 저장하지 않는다. */
   readonly parentObjectiveId?: string;
   readonly ts: ObjectiveTimestamps;
@@ -124,34 +122,6 @@ export interface ObjectiveRecordCreateInput {
 export interface ObjectiveRecordPatchInput {
   [key: string]: unknown;
   readonly title?: string;
-  /** 사이드바 그룹 — null 은 그룹 밖. 사람이 옮기는 것과 같은 저장 경로라 `objectiveRecord:grouped` 가 난다. */
-  readonly groupId?: string | null;
-}
-
-/**
- * 서버 안 이벤트 채널 — Objective 의 그룹이 실제로 바뀌면 한 번 난다. 사이드바 끌기·메뉴, 플러그인의
- * patch, 그룹 삭제(멤버가 그룹 밖으로)가 모두 같은 저장 쓰기를 지나므로 이 채널 하나로 전부 들린다. 브라우저로는 나가지 않는다.
- */
-export const OBJECTIVE_GROUPED_EVENT_CHANNEL = "objective:grouped";
-
-export interface ObjectiveGroupedEvent {
-  readonly commodoreId: string;
-  readonly objectiveId: string;
-  readonly theaterId: string;
-  readonly groupId: string | null;
-  readonly previousGroupId: string | null;
-}
-
-/**
- * 서버 안 이벤트 채널 — 사이드바 그룹 하나가 지워진 뒤 한 번 난다(사이드바 DELETE·플러그인 groups.delete 가 모두
- * 같은 저장 쓰기를 지난다). 멤버 Objective 의 이동은 `objectiveRecord:grouped` 가 따로 알린다. 그룹 id 를 따로 쥔 플러그인이 비울 때 쓴다.
- */
-export const OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL = "objective:group-removed";
-
-export interface ObjectiveGroupRemovedEvent {
-  readonly commodoreId: string;
-  readonly groupId: string;
-  readonly theaterId: string;
 }
 
 /**

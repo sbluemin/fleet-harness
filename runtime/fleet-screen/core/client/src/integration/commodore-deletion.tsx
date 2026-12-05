@@ -5,7 +5,6 @@ import { forgetObjectiveOwner, objectiveIdsForRemovedOwner } from "../../../../f
 import { clearConversationStage, closeConversationSurface, getConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { forgetWorkbenchConversation } from "../../../../features/workspace/client/conversation/workbench/workbench-store.js";
 import { closeTheaterInbox, readTheaterInbox } from "../../../../features/workspace/client/theater-inbox/store.js";
-import { forgetTheaterGroupCollapse } from "../../../../features/workspace/client/sidebar/group-collapse-store.js";
 import { refreshAvatarBook } from "../../../../features/workspace/client/avatar-events.js";
 import { getExpandedSurfaceState, closeExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { closePane, getPaneStoreSnapshot } from "../chrome/pane/pane-store.js";
@@ -71,7 +70,6 @@ function removeCommodoreViews(id: string, done: () => void = () => {}) {
     for (const surface of getExpandedSurfaceState().instances) if (surface.params.commodoreId === id || surface.params.workspaceId === id || surface.params.theaterId === id || objectiveIds.has(surface.params.objectiveId ?? "")) closeExpandedSurface(surface.instanceId);
     forgetWorkbenchConversation(`session:commodore:commodore:${id}`);
     for (const objectiveId of objectiveIds) forgetWorkbenchConversation(`operation:${objectiveId}`);
-    forgetTheaterGroupCollapse(id);
     if (readZoneCommodore() === id) setZoneCommodore(null);
     if (readMobileCommodoreId() === id) selectMobileCommodore(null);
     if (destinationOwned) { setMobileDestination({ kind: "home" }); syncMobileDestinationUrl(); }

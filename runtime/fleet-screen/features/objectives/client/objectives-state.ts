@@ -30,17 +30,8 @@ import type { Objective, ObjectiveEvent, PersonHoldTarget } from "@fleet-console
 
 export const OBJECTIVES_STATE_RETAIN_KEY = "objectives:state";
 
-export interface ObjectiveGroup {
-  readonly id: string;
-  readonly name: string;
-  readonly color: string;
-  readonly order: number;
-  readonly commodoreId: string;
-}
-
 interface OwnerState {
   readonly objectives: readonly Objective[];
-  readonly groups: readonly ObjectiveGroup[];
   readonly loaded: boolean;
   readonly launchAvailable: boolean;
 }
@@ -130,7 +121,7 @@ interface ObjectivesStateBucket {
   lastConnection: string;
 }
 
-const EMPTY: OwnerState = { objectives: [], groups: [], loaded: false, launchAvailable: false };
+const EMPTY: OwnerState = { objectives: [], loaded: false, launchAvailable: false };
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 const VIEW_DEFAULT: ObjectiveViewState = {};
 
@@ -633,16 +624,6 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       })
       .catch(() => {});
   });
-  const offGroup = ctx.consoleEvents.subscribe("group:changed", (payload) => {
-    const activeStore = resolveStore();
-    const bucket = getBucket(activeStore);
-    noteAlive(activeStore);
-    const group = (payload as { group?: ObjectiveGroup } | null)?.group;
-    if (!group || typeof group.id !== "string" || typeof group.commodoreId !== "string") return;
-    const current = bucket.boards.get(group.commodoreId) ?? EMPTY;
-    const exists = current.groups.some((candidate) => candidate.id === group.id);
-    setBoard(group.commodoreId, { groups: (exists ? current.groups.map((candidate) => (candidate.id === group.id ? group : candidate)) : [...current.groups, group]).slice().sort((a, b) => a.order - b.order) }, activeStore);
-  });
   // 영구 삭제된 Objective 의 목표는 되살아날 수 없다 — 서버도 같은 때 remove 를 보내지만, 받는 순서와 무관하게 거둔다.
   const offPurged = ctx.consoleEvents.subscribe(OBJECTIVE_PURGED_EVENT, (payload) => {
     const objectiveId = (payload as { objectiveId?: unknown } | null)?.objectiveId;
@@ -654,14 +635,6 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     bucket.described.set(objectiveId, null);
     bucket.describedRevision += 1;
     removeObjectiveLocally(objectiveId, activeStore);
-  });
-  const offRemoved = ctx.consoleEvents.subscribe("group:removed", (payload) => {
-    const activeStore = resolveStore();
-    const bucket = getBucket(activeStore);
-    noteAlive(activeStore);
-    const data = payload as { groupId?: string; commodoreId?: string } | null;
-    if (!data || typeof data.groupId !== "string") return;
-    for (const [commodoreId, state] of bucket.boards) if (state.groups.some((group) => group.id === data.groupId)) setBoard(commodoreId, { groups: state.groups.filter((group) => group.id !== data.groupId) }, activeStore);
   });
   /**
    * 스트림이 다시 붙었다 — 단절 중의 목표·그룹 사건은 다시 오지 않는다. 이미 읽은 Theater 를 표시해 스냅숏 경로에 맡긴다.
@@ -747,7 +720,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     describeMissingObjectiveRecords(activeStore);
   });
   return () => {
-    offOwnerRemoved(); offItem(); offArchived(); offRestored(); offGroup(); offPurged(); offRemoved(); offReconnect?.(); offOwners?.(); offConsole();
+    offOwnerRemoved(); offItem(); offArchived(); offRestored(); offPurged(); offReconnect?.(); offOwners?.(); offConsole();
     if (installed === ctx) {
       installed = null;
       installedCommodore = null;
@@ -896,14 +869,14 @@ export function loadBoard(api: ClientApiCapability, commodoreId: string, force =
   };
   const capturedGeneration = bucket.generation;
   const isCurrent = () => capturedGeneration === bucket.generation && resolveStore() === originatingStore;
-  const task = post<{ objectives: Objective[]; groups: ObjectiveGroup[]; launch: { available: boolean } }>(api, "/state", { commodoreId })
+  const task = post<{ objectives: Objective[]; launch: { available: boolean } }>(api, "/state", { commodoreId })
     .then((state) => {
       if (!isCurrent() || bucket.removedOwners.has(commodoreId) || bucket.prunedOwners.has(commodoreId)) return;
       // 200 인데 모양이 다르면 확정 실패다 — 다시 물어도 같은 답이 온다.
-      if (!Array.isArray(state?.objectives) || !Array.isArray(state.groups) || typeof state.launch !== "object" || state.launch === null) { fail(true); return; }
+      if (!Array.isArray(state?.objectives) || typeof state.launch !== "object" || state.launch === null) { fail(true); return; }
       bucket.loadRetries.delete(commodoreId);
       bucket.refreshAfterReconnect.delete(commodoreId);
-      setBoard(commodoreId, { objectives: state.objectives.filter((objective) => !objective.archived && !isClosedObjective(bucket, objective.id)), groups: [...state.groups].sort((a, b) => a.order - b.order), loaded: true, launchAvailable: state.launch.available }, originatingStore);
+      setBoard(commodoreId, { objectives: state.objectives.filter((objective) => !objective.archived && !isClosedObjective(bucket, objective.id)), loaded: true, launchAvailable: state.launch.available }, originatingStore);
       // 읽는 사이 생긴 Objective 도 목표로 — 스냅숏 기준으로 한 번 맞춘다.
       if (installed) {
         bucket.objectiveRecordsSnapshot = installed.consoleState.getObjectiveRecords({ nested: true });

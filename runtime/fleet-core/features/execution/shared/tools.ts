@@ -33,15 +33,14 @@ export type { ConsoleCaller, ConsoleActionInput, ConsoleActionKind, ConsoleHuman
 export type ConsoleUseCallTarget =
   | { readonly kind: "theater"; readonly theaterId: string }
   | { readonly kind: "objectiveRecord"; readonly objectiveId: string }
-  | { readonly kind: "group"; readonly groupId: string; readonly theaterId: string }
   | { readonly kind: "panel"; readonly panelId: string; readonly theaterId: string; readonly view?: string; readonly path?: string }
   /** 플러그인이 `objectiveRecordClusters` 로 낸 사이드바 묶음 줄 하나. 도구는 자기 묶음 id(Objectives 는 목표 id)를 주고, 호스트가 `<pluginId>:` 를 붙여 낸다. */
   | { readonly kind: "cluster"; readonly clusterId: string; readonly theaterId: string }
   /**
-   * 한 Theater(또는 그 그룹 하나)의 묶음 줄 목록 — 목록 읽기처럼 줄 하나로 좁혀지지 않는 호출. 줄들이 모인 머리가 감싸인다.
+   * 한 Theater의 묶음 줄 목록 — 목록 읽기처럼 줄 하나로 좁혀지지 않는 호출. 줄들이 모인 머리가 감싸인다.
    * 묶음 자리의 theaterId 를 비워 두면 호스트가 호출자 Objective 의 Theater 로 채운다.
    */
-  | { readonly kind: "clusters"; readonly theaterId: string; readonly groupId?: string };
+  | { readonly kind: "clusters"; readonly theaterId: string };
 
 export interface ConsoleUseCallEvent {
   readonly caller: ConsoleCaller;

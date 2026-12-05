@@ -50,7 +50,6 @@ type ObjectiveRenamedEvent = {
 };
 export interface AgentOrganizeActions {
   rename?(objectiveId: string, title: string): boolean;
-  group?(input: { readonly commodoreId: string; readonly mode: "create" | "assign" | "remove"; readonly theaterId: string; readonly name?: string; readonly color?: string; readonly groupId?: string; readonly objectiveIds: readonly string[] }): { readonly group: { readonly id: string; readonly name: string; readonly color: string } | null; readonly members: readonly string[] };
 }
 
 export interface AgentExecutionActions {
@@ -726,9 +725,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, terminalRuntime: Termi
         const launchedId = response.value.sessionId as string;
         // 제목은 사람의 이름 바꾸기와 같은 길로 — 그래야 관측 세션이 사용자 소유 라벨로 기록해 자동 이름이 덮지 않는다.
         // 제목은 태어날 때 붙였다(createSession) — 여기서 rename 사건을 내면 PTY 에 `/rename` 이 쳐진다.
-        // 태어날 때부터 그룹에 — 사람이 그룹 헤더의 + 로 여는 것과 같은 자리. 그룹은 호스트 저장소 필드라 표면을 지난다.
-        // 그룹이 그 사이 지워졌어도 시작은 성공이다 — 실패로 돌려주면 재시도가 같은 Objective 을 하나 더 만든다.
-        if (!input.childSessionId && input.groupId && input.theaterId && deps.organize?.group) { try { deps.organize.group({ commodoreId: input.commodoreId, mode: "assign", theaterId: input.theaterId, groupId: input.groupId, objectiveIds: [launchedId] }); } catch { /* 미분류로 남는다 */ } }
         return { objectiveId: launchedId, delivery: "queued" };
       }
       const objectiveId = input.objectiveId!;

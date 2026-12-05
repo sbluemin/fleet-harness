@@ -76,6 +76,4 @@ export interface CommodoreTasksListProps {
 }
 export interface CommodoreTasksList {
   readonly List: ComponentType<CommodoreTasksListProps>;
-  /** 플라이아웃 머리 등 목록 바깥에 놓는 정렬 단추. */
-  readonly SortButton?: ComponentType;
 }

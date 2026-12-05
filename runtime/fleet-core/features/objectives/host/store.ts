@@ -374,11 +374,6 @@ export interface ObjectiveStore {
   /** 이 id 에 목표 레코드가 있는가 — 후속 재시도의 중복 생성을 막는다. */
   recorded(objectiveId: string): boolean;
   /**
-   * 개시 전 목표의 그룹과 후속 배치의 기동 그룹 가운데 지워진(또는 다른 Theater 의) 그룹을 가리키는 것을 미분류로 비우고 저장한다.
-   * scope 를 주면 그 그룹만 — 그룹 삭제 사건이 부른다. 비운 목표 수.
-   */
-  releaseGroups(scope?: { readonly commodoreId: string; readonly groupId: string }): number;
-  /**
    * 사령관의 보드 결정. decisionId 가 없으면 새로 남기고, 있으면 그 항목의 질문·답을 고친다.
    * 자문·기준·권한은 바꾸지 않는다. 지휘관은 편집 표식과 행위 기록으로 다시 읽는다.
    */
@@ -443,12 +438,12 @@ function pendingPreset(stored: StoredObjective): PendingCommander | null {
   if (!stored.pending) return null;
   const session = stored.session ?? {};
   // 시작 전 목표는 모델을 갖지 않는다. 파일에 남은 옛 model·effort·modelSpeed 는 읽지 않는다.
-  return { commodoreId: stored.commodoreId ?? "", theaterId: stored.theaterId ?? "", ...(stored.theaterIdExplicit ? { theaterIdExplicit: true as const } : {}), cwd: stored.cwd ?? "", title: stored.title ?? stored.id, groupId: stored.groupId ?? null,
+  return { commodoreId: stored.commodoreId ?? "", theaterId: stored.theaterId ?? "", ...(stored.theaterIdExplicit ? { theaterIdExplicit: true as const } : {}), cwd: stored.cwd ?? "", title: stored.title ?? stored.id,
     createdAt: stored.ts?.createdAt ?? 0, sessionName: typeof session.sessionName === "string" ? session.sessionName : stored.id,
     ...(typeof session.disableAutoMemory === "boolean" ? { disableAutoMemory: session.disableAutoMemory } : {}) };
 }
 function draftFields(preset: PendingCommander) {
-  return { pending: true as const, commodoreId: preset.commodoreId, theaterId: preset.theaterId, ...(preset.theaterIdExplicit ? { theaterIdExplicit: true as const } : {}), cwd: preset.cwd, title: preset.title, groupId: preset.groupId,
+  return { pending: true as const, commodoreId: preset.commodoreId, theaterId: preset.theaterId, ...(preset.theaterIdExplicit ? { theaterIdExplicit: true as const } : {}), cwd: preset.cwd, title: preset.title,
     ts: { createdAt: preset.createdAt, updatedAt: preset.createdAt }, session: { sessionName: preset.sessionName, ...(preset.disableAutoMemory !== undefined ? { disableAutoMemory: preset.disableAutoMemory } : {}) } };
 }
 const bareRecord = (objectiveId: string): StoredObjective => ({ id: objectiveId, rank: 0, note: "", enlisted: true, missions: [] });
@@ -718,14 +713,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     return hold && !hold.settled && heldItemStands(holdSubject(stored), hold) ? hold : null;
   };
   const withHold = (stored: StoredObjective, hold: StoredPersonHold): StoredObjective => ({ ...stored, personHolds: [...(stored.personHolds ?? []).filter((entry) => entry.target !== hold.target), hold] });
-  /**
-   * 그룹 id 가 이 Theater 의 살아 있는 그룹인가 — 아니면 미분류(null). 그룹을 모르는 호스트(구버전·테스트 스텁)에서는 그대로 둔다.
-   * 개시 전 목표의 그룹은 저장 레코드에만 있어 코어의 그룹 삭제가 옮겨 주지 않는다.
-   */
-  const liveGroup = (commodoreId: string, groupId: string | null): string | null => {
-    if (!groupId || !options.objectiveRecords.groups) return groupId;
-    return options.objectiveRecords.groups.get(groupId)?.commodoreId === commodoreId ? groupId : null;
-  };
   /** Theater 마다 목표 id → 레코드. 폴더를 처음 볼 때 한 번 읽어 올리고, 그 뒤로는 이 캐시가 저장소의 모양이다. */
   const cache = new Map<string, Map<string, StoredObjective>>();
 
@@ -851,7 +838,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
       id: stored.id,
       commodoreId: node?.commodoreId ?? pending!.commodoreId,
       theaterId: stored.theaterIdExplicit && stored.theaterId ? stored.theaterId : (node?.theaterId ?? pending!.theaterId),
-      groupId: node ? node.groupId ?? null : liveGroup(pending!.commodoreId, pending!.groupId),
       title: node?.title ?? pending!.title,
       createdAt: node?.ts.createdAt ?? pending!.createdAt,
       commander: { sessionName: launch.sessionName, ...(launch.model ? { model: canonicalModelId(launch.model) } : {}), ...(launch.effort ? { effort: launch.effort } : {}), started: launch.started, ...(commanderOutcome ? { outcome: commanderOutcome } : {}), ...(commanderNext ? { next: commanderNext } : {}) },
@@ -1325,7 +1311,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         id: objectiveId,
         // 새 목표는 저장된 자리의 맨 아래(양수 밴드)에 선다 — 레코드 없는 목표들 밑이다.
         rank: bottomRank(commodoreId),
-        ...(pending ? draftFields({ ...pending, groupId: liveGroup(commodoreId, pending.groupId) }) : {}),
+        ...(pending ? draftFields(pending) : {}),
         note: init.note ?? "",
         ...(init.dueDate ? { dueDate: init.dueDate } : {}),
         ...(init.today ? { today: true as const } : {}),
@@ -1340,25 +1326,6 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         const complete = attachments.length ? { ...stored, attachments: [...attachments] } : stored;
         return commit(commodoreId, complete, true) ?? project(complete, node);
       });
-    },
-
-    releaseGroups(scope) {
-      let released = 0;
-      for (const commodoreId of scope ? [scope.commodoreId] : commodoreIds()) {
-        const stale = (groupId: string | null | undefined): boolean => !!groupId && (scope ? groupId === scope.groupId : liveGroup(commodoreId, groupId) === null);
-        for (const stored of [...load(commodoreId).values()]) {
-          const batches = stored.followupBatches ?? [];
-          const pendingStale = stored.pending && stale(stored.groupId);
-          if (!pendingStale && !batches.some((batch) => stale(batch.launch.groupId))) continue;
-          commit(commodoreId, {
-            ...stored,
-            ...(pendingStale ? { groupId: null } : {}),
-            ...(batches.length ? { followupBatches: batches.map((batch) => (stale(batch.launch.groupId) ? { ...batch, launch: { ...batch.launch, groupId: null } } : batch)) } : {}),
-          });
-          released += 1;
-        }
-      }
-      return released;
     },
 
     pending(objectiveId) { try { return pendingPreset(locate(objectiveId).stored); } catch { return null; } },

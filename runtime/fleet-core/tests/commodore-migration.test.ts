@@ -319,7 +319,7 @@ it("moves recovered registration aliases to their UUID owners and resumes cleanu
       createStore: ((deps: Parameters<typeof createDurableJsonStore>[0]) => {
         const store = createDurableJsonStore(deps);
         return { ...store, save: (value: unknown) => {
-          if (failOwnerApply && deps.filePath === path.join(directory, "commodore", ownerId, "objectives", "groups.json")) throw new Error("owner_apply_interrupted");
+          if (failOwnerApply && deps.filePath === path.join(directory, "commodore", ownerId, "objectives", "archive.json") && !(value as { transaction?: unknown }).transaction) throw new Error("owner_apply_interrupted");
           store.save(value);
         } };
       }) as typeof createDurableJsonStore,

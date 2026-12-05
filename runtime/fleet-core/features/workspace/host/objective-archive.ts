@@ -128,12 +128,10 @@ export function createObjectiveArchiveCoordinator(deps: ObjectiveArchiveDeps) {
   });
   function dormant(root: ObjectiveRecord): ObjectiveRecord {
     if (!deps.canAccessObjective(root)) throw new ObjectiveArchiveError(409, "restore_parent_missing");
-    const groups = new Set(deps.objectiveRecords.listGroups(root.commodoreId).map((group) => group.id));
     return {
       ...root,
-      ...(root.groupId && !groups.has(root.groupId) ? { groupId: null } : {}),
-      ...({ ...root, restoredDormant: true }),
-      ...(root.sessions ? { sessions: root.sessions.map((child) => ({ ...child, ...({ ...child, restoredDormant: true }) })) } : {}),
+      restoredDormant: true,
+      ...(root.sessions ? { sessions: root.sessions.map((child) => ({ ...child, restoredDormant: true })) } : {}),
     };
   }
   async function accessNow(id: string, intent: ObjectiveAccessIntent): Promise<ObjectiveAccessResult> {

@@ -9,8 +9,8 @@ import { migrateCommodoreAliases, prepareTheaterRegistryRetirement, createCommod
 import { resolveConsoleFonts } from "../../../features/settings/host/settings-domain.js";
 import { withoutSidebarCommodore } from "@fleet-console/protocol/features/commodore/shared/contracts/sidebar-layout";
 import { CONSOLE_ROSTER_PATH, UNIFIED_SIDEBAR_PATH, isUnifiedSidebarLayout } from "@fleet-console/protocol/desktop/console-section";
-import { isExactLegacyRosterPath, lookupFrozenSidebarRoute } from "../../../features/remote-access/host/frozen-sidebar-routes.js";
-import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded, ROSTER_SORT_DEFAULT, type RosterSort } from "../../../features/commodore/host/roster.js";
+import { isExactLegacyRosterPath, LEGACY_SIDEBAR_RETIRED_STATUS, legacySidebarRetiredBody, lookupFrozenSidebarRoute, withLegacySidebarRuntimeCompat } from "../../../features/remote-access/host/frozen-sidebar-routes.js";
+import { consoleRosterCommanders, consoleRosterRun, rosterCommanderIncluded } from "../../../features/commodore/host/roster.js";
 import { isCommodoreWaiting, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { COMMODORE_CHANNEL, type CommodoreEvent } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -21,7 +21,7 @@ import { createObjectiveArchiveCoordinator } from "../../../features/workspace/h
 import { createObjectiveArchiveRouter, OBJECTIVE_ARCHIVE_API_CATALOG } from "../../../features/workspace/host/objective-archive-routes.js";
 import { createAvatarRouter, createAvatarStore } from "../../../features/workspace/host/avatars.js";
 import { createSidebarMotionJournal } from "../../../features/workspace/host/sidebar-motion.js";
-import { sidebarRemotePage, parseSidebarPreferences } from "../../../features/workspace/host/sidebar-remote.js";
+import { sidebarRemotePage } from "../../../features/workspace/host/sidebar-remote.js";
 import type { SidebarRemoteCommodore, SidebarRemoteFace } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 import { commodoreAvatarKey, commodoreIdOfAvatarKey, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { createConversationWorkbenchRouter, createConversationWorkbenchStore } from "../../../features/workspace/host/conversation-workbench.js";
@@ -54,7 +54,7 @@ import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
 import { createLaunchPromptNamespace } from "../../../features/execution/host/agent/launch-prompt-namespace.js";
 import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
-import { OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, OBJECTIVE_GROUPED_EVENT_CHANNEL, OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { readConsoleQuotaSnapshot } from "../../../features/ai-gateway/host/gateway-loadout.js";
 import { COMMANDER_MODELS_INSTRUCTIONS, createGatewayModelsTool, FLEET_AI_GATEWAY_MCP_SERVER } from "../../../features/ai-gateway/host/models-tool.js";
@@ -445,14 +445,6 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     gate: "origin-write",
     transport: "http",
   },
-  {
-    method: "POST",
-    path: "/api/v1/console-roster/preferences",
-    summary: "Persist extended Desktop sidebar sort, fold, keep-expanded, or settled display preferences.",
-    category: "Desktop",
-    gate: "origin-write",
-    transport: "http",
-  },
   { method: "GET", path: "/api/v1/computer-use", summary: "Read local Computer Use status.", category: "Settings", gate: "loopback", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/permission-request", summary: "Request missing Computer Use permissions from macOS, or open Privacy & Security when they were requested recently.", category: "Settings", gate: "origin-strict", transport: "http" },
   { method: "POST", path: "/api/v1/computer-use/stop", summary: "Stop Computer Use and revoke session access.", category: "Settings", gate: "origin-strict", transport: "http" },
@@ -533,15 +525,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const resumePort = takeConsoleResumePort(process.env);
   const lock = createConsoleLock({ hostname: () => host });
   const releaseNotes = deps.releaseNotes ?? createConsoleReleaseNotesService();
-  // 그룹 이동·삭제는 서버 안 플러그인에도 사건이다 — 목표 같은 플러그인이 연결 항목을 따라 옮기거나 비운다.
   const objectiveRecords = createObjectiveRecordsStore({
     assertOwnerMutable: (id) => ownership?.assertWritable(id),
-    resolveGroupCreation: (commodoreId) => {
-      const dir = ownership?.entities.dirOf(commodoreId);
-      if (!dir) throw new Error("objective_owner_unavailable");
-      if (archiveStorage.ownerRecoveryRequired(commodoreId)) throw new ObjectiveArchiveError(409, "objective_owner_recovery_required");
-      return workspaceHash(path.join(dir, "objectives"));
-    },
     resolveCreation: (input) => {
       if (!ownership) throw new Error("objective_owner_unavailable");
       if (!ownership.entities.dirOf(input.commodoreId)) throw new Error("objective_owner_unavailable");
@@ -561,8 +546,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       if (input.cwd !== undefined && input.cwd !== location.cwd) throw new Error("objective_location_mismatch");
       return location;
     },
-    onGroupChanged: (event) => publishPluginEvent(OBJECTIVE_GROUPED_EVENT_CHANNEL, event),
-    onGroupRemoved: (event) => publishPluginEvent(OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, event),
     // 전역 브라우저와 브라우저 묶음(사령관·일반 세션)의 예약 id 는 Objective 으로 만들 수 없다.
     isReserved: (id) => id === GLOBAL_BROWSER_OWNER_ID || id.startsWith(SESSION_BROWSER_OWNER_PREFIX) || id.startsWith(DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX) || archiveStorage.isReserved(id) || archiveStorage.entries().some((entry) => entry.objectiveRecord.id === id || entry.objectiveRecord.sessions?.some((child) => child.id === id)) || deletionCoordinator.hasPendingObjective(id),
     assertRelationMutable: (id) => objectiveRecordArchive.assertMutable(id),
@@ -1080,7 +1063,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const computerCommodore = owner && experiments.computerUse ? computerUseMcp.commodoreIdForOwner(owner) : null;
     return { computer: computerObjective, computerActor, computerCommodore, browser: browserObjectiveRecords, browserCommodores };
   };
-  const consoleActions = createWorkspaceActions({ objectiveRecords, deletionCoordinator, archive: objectiveRecordArchive.archive, listObjectiveUse, patchObjective: (id, input) => consoleFeaturePorts.objectiveRecords.patch(id, input), publishPluginEvent, persistDurableState, broadcastGroupRemoved, broadcastGroupChanged, broadcastObjectiveChanged });
+  const consoleActions = createWorkspaceActions({ objectiveRecords, deletionCoordinator, archive: objectiveRecordArchive.archive, listObjectiveUse, patchObjective: (id, input) => consoleFeaturePorts.objectiveRecords.patch(id, input), publishPluginEvent });
   // 플러그인 MCP 도구의 호출자 — 세션 라벨(`<objectiveId>` 또는 `chat:<objectiveId>`)을 Objective 으로 푼다.
   const pluginMcp = createAdmiralMcpHost(mcpHttp.transport, {
     onFailure: recordFailure,
@@ -1246,21 +1229,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       },
       delete: deleteObjectiveForPlugin,
       deleteChild: deleteChildForPlugin,
-      reorder: (input) => consoleActions.reorder!(input),
-      // 그룹 — 사이드바가 Objective 을 묶는 그 그룹을 플러그인 목록으로 연다. 사람의 PATCH 와 같은 길(영속 + 방송).
-      groups: {
-        list: (commodoreId) => objectiveRecords.listAllGroups().filter((group) => !commodoreId || group.commodoreId === commodoreId),
-        get: (id) => objectiveRecords.listAllGroups().find((group) => group.id === id) ?? null,
-        create: (input) => { const group = objectiveRecords.createGroup(input); persistDurableState(); broadcastGroupChanged(group); return group; },
-        patch: (id, input) => { const group = objectiveRecords.updateGroup(id, input); if (group) { persistDurableState(); broadcastGroupChanged(group); } return group; },
-        delete: (id) => {
-          const existing = objectiveRecords.listAllGroups().find((group) => group.id === id);
-          if (!existing || objectiveRecords.list().some((node) => node.groupId === id)) return false;
-          const deleted = objectiveRecords.deleteGroup(id);
-          if (deleted) { persistDurableState(); broadcastGroupRemoved(id, existing.theaterId); }
-          return deleted;
-        },
-      },
       registerLaunchCatalog: (pluginId, provider) => {
         const providers = pluginLaunchCatalogProviders.get(pluginId) ?? [];
         providers.push(provider);
@@ -1598,8 +1566,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     resolveLaunchCatalog: resolveObjectiveCatalog,
     publishRenameEvent: (event) => consoleFeaturePorts.events.publish(OBJECTIVE_RENAMED_EVENT_CHANNEL, event),
     broadcastObjectiveChanged,
-    broadcastGroupChanged,
-    broadcastGroupRemoved,
     subscribeObjectiveSse: (req, res) => {
       const listener = listenerForRequest(req);
       const audience: AccessAudience = listener?.audience ?? "local";
@@ -1815,14 +1781,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     return true;
   });
-  routeRegistry.register("/api/v1/console-roster/preferences", async ({ req, res, pathname }) => {
-    if (pathname !== "/api/v1/console-roster/preferences") return false;
-    if (req.method !== "POST" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
-    const patch = parseSidebarPreferences(await readJsonBody(req));
-    if (!patch) { writeJson(res, 400, { error: "invalid_request" }); return true; }
-    consoleSettingsStore.update((settings) => ({ ...settings, general: { ...settings.general, ...patch } }));
-    writeJson(res, 200, { ok: true }); return true;
-  });
+  const legacySidebarRuntimeRequests = new WeakSet<http.IncomingMessage>();
   routeRegistry.register("/api/v1/console-roster/runtime", ({ req, res, pathname }) => {
     if (pathname !== "/api/v1/console-roster/runtime") return false;
     if (req.method !== "GET" || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "unauthorized" }); return true; }
@@ -1832,7 +1791,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const listener = listenerForRequest(req);
     const paired = listener && listener.audience !== "local" ? pairedDeviceStore.peek(readPairingCookie(req.headers, listener.port), listener.audience) : null;
     const boards = objectives?.listAll() ?? [];
-    const settings = consoleSettingsStore.load();
     const enabled = readExperimentSettings(consoleSettingsStore).commodore;
     const avatars = avatarStore.load().avatars;
     const using = listObjectiveUse();
@@ -1857,13 +1815,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const page = sidebarRemotePage({ at: Date.now(), offset, autonomous: enabled, taskforceEnabled, writable: listener?.audience === "local" || paired?.access === "full",
       commodoreId: params.get("commodoreId"), commodores, objectives: boards, avatars, faceOf,
       ownWorkingOf: (id) => ownWorking.has(id),
-      groups: objectiveRecords.listAllGroups(), preferences: { sort: settings.general?.commanderSort ?? ROSTER_SORT_DEFAULT,
-        folds: settings.general?.commanderFolds ?? { fresh: false, done: false, settled: false },
-        keepExpanded: settings.general?.commanderKeepExpanded === true, showSettled: settings.general?.commanderShowSettled !== false },
       personWaiting: (objective) => rosterPersonWaiting(objective, enabled),
       toolOf: (ids) => using.computer && ids.includes(using.computer) ? { tool: "computer", actor: using.computerActor }
         : using.browser.find((id) => ids.includes(id)) ? { tool: "browser", actor: using.browser.find((id) => ids.includes(id))! } : null });
-    res.setHeader("Cache-Control", "no-store"); writeJson(res, 200, page); return true;
+    res.setHeader("Cache-Control", "no-store");
+    writeJson(res, 200, legacySidebarRuntimeRequests.has(req) ? withLegacySidebarRuntimeCompat(page) : page);
+    return true;
   });
 
   // 요청과 업그레이드가 같은 Host 경계를 쓰도록 판정을 한 곳에 둔다.
@@ -2003,6 +1960,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const sidebar = lookupFrozenSidebarRoute(req.url, pathname);
     if (sidebar !== null) {
       if (req.method !== sidebar.method || !isTerminalAuthorized(req)) { writeJson(res, 403, { error: "sidebar_operation_denied" }); return; }
+      if (sidebar.retired) { writeJson(res, LEGACY_SIDEBAR_RETIRED_STATUS, legacySidebarRetiredBody(sidebar.operation)); return; }
+      if (sidebar.operation === "runtime") legacySidebarRuntimeRequests.add(req);
       const query = readUrl(req).search;
       // 입장 판정과 동일한 고정 18개 정확 일치 맵으로만 내부 기능 라우트를 재사용한다.
       pathname = sidebar.targetPath;
@@ -2426,7 +2385,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       commodoreSystemPrompts.migrate(owners);
     }
     objectiveRecords.replace(state.objectiveRecords);
-    objectiveRecords.replaceGroups(state.groups ?? []);
     consoleControl.migrateLegacyAutomations();
     deletionCoordinator.load(state.deletionTombstones ?? []);
     // 퇴역한 Carrier 스토어 파일(carriers.json·carrier-subagent.json·carriers.json.lock)은
@@ -2536,17 +2494,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     subscriber.res.write(data);
   }
 
-  /** 그룹 사건 — 이름·색·순서뿐이라 민감 필드가 없다. 원격 세션에도 그대로 흐른다. */
-  function broadcastGroupChanged(group: { readonly id: string; readonly name: string; readonly color: string; readonly order: number; readonly theaterId: string; readonly createdAt: number }): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData("group:changed", { group });
-    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
-  }
-  function broadcastGroupRemoved(groupId: string, theaterId: string): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData("group:removed", { groupId, theaterId });
-    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
-  }
   function broadcastObjectiveRemoved(objectiveId: string): void {
     if (objectiveRecordSseSubscribers.size === 0) return;
     const data = encodeSseData(OBJECTIVE_REMOVED_SSE_EVENT, { objectiveId });
@@ -3000,7 +2947,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function snapshotDurableState(deletionTombstones: ReturnType<typeof deletionCoordinator.list>): DurableConsoleState {
-    return { version: STATE_VERSION, objectiveRecords: objectiveRecords.list(), groups: objectiveRecords.listAllGroups(), deletionTombstones };
+    return { version: STATE_VERSION, objectiveRecords: objectiveRecords.list(), deletionTombstones };
   }
 
   function saveDurableState(deletionTombstones: ReturnType<typeof deletionCoordinator.list>, archives = archiveStorage.entries()): void {
@@ -3154,18 +3101,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         // 사령관 호스트는 아바타 책을 직접 읽지 않는다 — 사령관 키의 모습에서 말투만 건넨다.
         voiceOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? mongleVoiceOf(look.base) : null; },
         rosterLookOf: (commodoreId) => { const look = avatarStore.load().avatars[commodoreAvatarKey(commodoreId)]; return look ? { base: look.base, tone: look.tone } : null; },
-        // 진행 중 지휘관 — 목표 목록·세션 관측·사이드바 정렬은 조립만 읽고, 계약 모양은 명부 도우미가 접는다.
+        // 진행 중 지휘관 — 목표 목록·세션 관측은 조립만 읽고, 계약 모양과 고정 정렬은 명부 도우미가 접는다.
         rosterCommandersOf: (commodoreId) => {
           const boards = objectives?.listAll().filter((objective) => objective.commodoreId === commodoreId) ?? [];
           const commodoreOn = consoleFeaturePorts.experiments?.read().commodore ?? true;
-          const storedSort = consoleSettingsStore.load().general?.commanderSort;
-          const sort: RosterSort = storedSort ?? ROSTER_SORT_DEFAULT;
-          const orderIn = new Map<string, number>();
           const sources = [];
           for (const objective of boards) {
             if (objective.archived === true || objective.removed) continue;
-            const order = orderIn.get(objective.theaterId) ?? 0;
-            orderIn.set(objective.theaterId, order + 1);
             const personWaiting = rosterPersonWaiting(objective, commodoreOn);
             const fresh = !objective.done && !objective.awaitingReview && !objective.commander.started && objective.hasSession !== true;
             if (!rosterCommanderIncluded({ removed: false, archived: false, done: objective.done !== null, fresh, personWaiting })) continue;
@@ -3176,14 +3118,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             const activities = [objective.id, ...objective.members.map((member) => member.id)].map((id) => consoleControl.observe(id)?.activity);
             const face = avatarStore.load().avatars[objectiveRecordAvatarKey(objective.id)];
             sources.push({
-              id: objective.id, title: objective.title, createdAt: objective.createdAt, activityAt: Math.max(...times),
-              dueDate: objective.dueDate, order, groupId: objective.groupId,
+              id: objective.id, title: objective.title, activityAt: Math.max(...times),
               done: objective.missions.filter((mission) => mission.done).length, total: objective.missions.length,
               run: consoleRosterRun(personWaiting, activities), waiting: personWaiting || activities.some((activity) => activity === "awaiting"),
               look: face ? { base: face.base, tone: face.tone } : null,
             });
           }
-          return consoleRosterCommanders(sources, objectiveRecords.listAllGroups().filter((group) => group.commodoreId === commodoreId).map((group) => ({ id: group.id, order: group.order, createdAt: group.createdAt })), sort);
+          return consoleRosterCommanders(sources);
         },
         gatewayTools: { name: FLEET_AI_GATEWAY_MCP_SERVER, tools: [gatewayModelsTool], alwaysLoad: true },
         ownership,
@@ -3206,22 +3147,21 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             await browserService.closeSpace(commodoreBrowserSpaceId(id));
           },
           detachObjectives: (id) => {
-            const previous = objectiveRecords.list(), groups = objectiveRecords.listAllGroups(), tombstones = deletionCoordinator.list();
+            const previous = objectiveRecords.list(), tombstones = deletionCoordinator.list();
             const records = ownerRecords(id);
             const boards = objectives?.listAll().filter((objective) => objective.commodoreId === id) ?? [];
             const ids = new Set([...boards.map((board) => board.id), ...records.map((node) => node.id)]);
             const avatarIds = new Set([...records.flatMap((node) => archiveSessionNodes(node).map((session) => session.id)), ...boards.flatMap((board) => [board.id, ...board.members.map((member) => member.id)])]);
             const nextTombstones = tombstones.flatMap<(typeof tombstones)[number]>((tombstone) => {
               if (tombstone.kind === "objectiveRecord") return tombstone.objectiveRecord.commodoreId === id ? [] : [tombstone];
-              return [{ ...tombstone, objectiveRecords: tombstone.objectiveRecords.filter((node) => node.commodoreId !== id), groups: tombstone.groups.filter((group) => group.commodoreId !== id), archived: Object.fromEntries(Object.entries(tombstone.archived ?? {}).filter(([key]) => !ids.has(key))) }];
+              return [{ ...tombstone, objectiveRecords: tombstone.objectiveRecords.filter((node) => node.commodoreId !== id), archived: Object.fromEntries(Object.entries(tombstone.archived ?? {}).filter(([key]) => !ids.has(key))) }];
             });
             objectiveRecords.replace(previous.filter((node) => node.commodoreId !== id));
-            objectiveRecords.replaceGroups(groups.filter((group) => group.commodoreId !== id));
             deletionCoordinator.load(nextTombstones);
             const restoreScope = archiveStorage.dropOwner(id);
             deletedOwnerKeys.set(id, { objectives: ids, avatars: avatarIds });
             return { removedObjectives: ids.size,
-              rollback: () => { restoreScope(); objectiveRecords.replace(previous); objectiveRecords.replaceGroups(groups); deletionCoordinator.load(tombstones); deletedOwnerKeys.delete(id); },
+              rollback: () => { restoreScope(); objectiveRecords.replace(previous); deletionCoordinator.load(tombstones); deletedOwnerKeys.delete(id); },
               committed: () => {
                 objectives?.forgetOwner(id);
                 objectiveRecordArchive.forgetOwner(id);
@@ -3229,10 +3169,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
                   purgeCoreObjective?.(objectiveId);
                   publishPluginEvent(OBJECTIVE_DELETED_EVENT_CHANNEL, { objectiveId, pluginId: null, type: "agent" }, true);
                   broadcastObjectiveRemoved(objectiveId);
-                }
-                for (const group of groups.filter((group) => group.commodoreId === id)) {
-                  publishPluginEvent(OBJECTIVE_GROUP_REMOVED_EVENT_CHANNEL, { groupId: group.id, commodoreId: id, theaterId: group.theaterId }, true);
-                  broadcastGroupRemoved(group.id, group.theaterId);
                 }
                 persistDurableState();
               },

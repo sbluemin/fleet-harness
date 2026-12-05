@@ -1,4 +1,4 @@
-/* 고스트 목록과 폰 시트 — 줄 문법은 사이드바 묶음 줄을 그대로 쓰고 정렬 메뉴도 같은 토큰을 쓴다. */
+/* 고스트 목록과 폰 시트는 사이드바의 지휘관 행 스타일을 공유한다. */
 .commander-tab {
   display: flex;
   flex-direction: column;
@@ -14,37 +14,6 @@
   padding: 2px 4px;
 }
 
-.commander-tab-sort { position: relative; display: inline-flex; }
-
-.commander-tab-sort-button,
-.commander-tab-direction {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.commander-tab-sort-button { padding: 0 4px; }
-.commander-tab-sort-button.is-header {
-  height: 24px;
-  gap: 4px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  font-size: var(--t-2xs);
-}
-.commander-tab-sort-button.is-header svg {
-  width: 13px;
-  height: 13px;
-  flex: none;
-}
-.commander-tab-direction { width: 26px; padding: 0; }
 /* 사이드바만 상·하단을 조인다. 채팅 레일·폰 시트의 .commander-tab 여백(10px 10px 16px)은 그대로다.
    높이 상한과 안쪽 스크롤은 없다 — 줄은 사이드바 목록(objective-records-side-bar-chips)이 스크롤한다. */
 .side-bar-commander-list {
@@ -55,96 +24,6 @@
 }
 .side-bar-commander-list .commander-tab { min-height: 0; padding: 0 10px 0; gap: 2px; }
 .side-bar-commander-list .commander-tab-groups { min-height: 0; }
-.commander-tab-direction svg { width: 15px; height: 15px; }
-
-.commander-tab-sort-button:hover,
-.commander-tab-direction:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.commander-tab-sort-button[aria-expanded="true"] {
-  color: var(--text-primary);
-  background: var(--wash-selected);
-  border-color: var(--hairline);
-}
-
-.commander-tab-sort-button:focus-visible,
-.commander-tab-direction:focus-visible { box-shadow: var(--focus-face); }
-
-.commander-tab-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  z-index: 5;
-  min-width: var(--popover-min-width);
-  display: flex;
-  flex-direction: column;
-  padding: var(--popover-pad);
-  border: 0;
-  border-radius: var(--popover-radius);
-  background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow);
-  width: var(--popover-width);
-  gap: var(--popover-list-gap);
-  --focus-face: inset 0 0 0 100vmax var(--wash-hover);
-}
-
-.commander-tab-menu-item {
-  display: flex;
-  align-items: center;
-  gap: var(--popover-row-gap);
-  min-height: var(--popover-row);
-  padding: 0 var(--popover-row-inline);
-  border: 0;
-  border-radius: var(--popover-row-radius);
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--popover-font-size);
-  text-align: left;
-  cursor: pointer;
-  font-weight: var(--weight-regular);
-  line-height: var(--popover-line-height);
-  letter-spacing: 0;
-}
-
-.commander-tab-menu-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.commander-tab-menu-row .commander-tab-menu-item { flex: 1; min-width: 0; }
-.commander-tab-menu-direction {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--text-tertiary);
-  cursor: pointer;
-}
-.commander-tab-menu-direction svg { width: 14px; height: 14px; }
-.commander-tab-menu-direction:hover { background: var(--wash-hover); color: var(--text-primary); }
-.commander-tab-menu-direction[aria-checked="true"] { color: var(--text-primary); background: var(--wash-selected); }
-.commander-tab-menu-direction:focus-visible { box-shadow: none; background: var(--wash-hover); }
-:root[data-view-mode="mobile"] .commander-tab-menu-direction,
-:root[data-view-mode="mobile"] .commander-tab-direction { width: 44px; height: 44px; }
-.commander-tab-menu-item:hover { background: var(--wash-hover); }
-.commander-tab-menu-item:focus-visible { box-shadow: none; background: var(--wash-hover); }
-
-.commander-tab-menu-check {
-  width: 12px;
-  flex: none;
-  color: var(--text-secondary);
-}
-
-.commander-tab-menu-rule {
-  height: var(--popover-divider-width);
-  margin: var(--popover-divider-space);
-  background: var(--popover-divider);
-  flex: none;
-}
 
 /* 목록 막대 앞의 섹션 머리 — 정보·설정 탭의 섹션 제목과 같은 모양이다. */
 .commander-tab-heading {
@@ -157,18 +36,7 @@
   white-space: nowrap;
 }
 
-/* 좁은 자리(작업 탭 카드)의 정렬 칩은 사이드바처럼 현재 이름만 한 줄로 보인다. 폰은 접두어를 유지한다. */
-.commander-tab--card .commander-tab-bar,
-.commander-tab--card .commander-tab-sort { min-width: 0; }
-.commander-tab--card .commander-tab-sort-button {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-}
-.commander-tab--card .commander-tab-sort-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 카드에서는 메뉴를 막대 오른쪽 끝에 붙인다 — 좁은 패널에서 프레임에 잘리지 않게. */
-.commander-tab--card .commander-tab-sort { position: static; }
-.commander-tab--card .commander-tab-menu { max-width: 100%; }
+.commander-tab--card .commander-tab-bar { min-width: 0; }
 
 /* 작업 탭 목표 카드 — 루틴 목록과 같은 테두리 카드 안에 행이 선다. 카드 자체에는 여백을 두지 않아
    루틴 카드와 가장자리가 맞고, 첫 섹션 간격도 정보·설정 탭과 같은 리듬이 된다. 뒤의 .commander-tab
@@ -250,51 +118,19 @@
 .side-bar-cluster-row-progress:hover { background: var(--wash-hover); }
 .side-bar-cluster-row-progress:hover .side-bar-cluster-row-fraction { color: var(--text-primary); }
 .side-bar-cluster-row-progress:focus-visible { outline: none; box-shadow: var(--focus-face); }
-/* 글리프·위임 토글은 같은 칸의 정상 흐름에 둔다. 좁아지면 제목 열이 먼저 줄고 도구 폭은 보존한다.
-   시작 전·완료 한 줄 행은 이전 크기와 높이를 그대로 둔다. */
-.commander-tab--card .side-bar-cluster-row:not(.side-bar-cluster-row--settled) { grid-template-columns: 30px minmax(0, 1fr) auto; }
-.commander-tab--card .side-bar-cluster-row:not(.side-bar-cluster-row--settled):has(.side-bar-cluster-row-mark-toggle) { padding-right: 10px; }
+/* 글리프·위임 토글은 같은 칸의 정상 흐름에 둔다. 좁아지면 제목 열이 먼저 줄고 도구 폭은 보존한다. */
+.commander-tab--card .side-bar-cluster-row { grid-template-columns: 30px minmax(0, 1fr) auto; }
+.commander-tab--card .side-bar-cluster-row:has(.side-bar-cluster-row-mark-toggle) { padding-right: 10px; }
 /* 위임 토글을 행 끝으로 — 행 전체 세로 가운데. 좌측 목록의 제목 줄 중심 규칙보다 구체성을 올려 카드에서만 덮는다. */
-.commander-tab--card .side-bar-cluster-row:not(.side-bar-cluster-row--settled).side-bar-cluster-row--conversation .side-bar-cluster-row-aside,
-.side-bar-commander-list .side-bar-cluster-row:not(.side-bar-cluster-row--settled).side-bar-cluster-row--conversation .side-bar-cluster-row-aside { grid-row: 1; align-self: center; height: auto; }
-.commander-tab--card .side-bar-cluster-row:not(.side-bar-cluster-row--settled) .side-bar-cluster-row-mark-toggle { width: 30px; height: 30px; margin: 0; }
-.commander-tab--card .side-bar-cluster-row:not(.side-bar-cluster-row--settled) .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark { width: 18px; height: 18px; border-radius: 5px; }
-.commander-tab--card .side-bar-cluster-row:not(.side-bar-cluster-row--settled) .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark.has-glyph { border-radius: 4px; }
-.commander-tab--card .side-bar-cluster-row:not(.side-bar-cluster-row--settled) .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark.has-glyph.is-hollow { border-width: 2px; }
+.commander-tab--card .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-aside,
+.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--conversation .side-bar-cluster-row-aside { grid-row: 1; align-self: center; height: auto; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle { width: 30px; height: 30px; margin: 0; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark { width: 18px; height: 18px; border-radius: 5px; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark.has-glyph { border-radius: 4px; }
+.commander-tab--card .side-bar-cluster-row .side-bar-cluster-row-mark-toggle .side-bar-cluster-row-mark.has-glyph.is-hollow { border-width: 2px; }
 
 .commander-tab { padding: 10px 10px 16px; }
 .commander-tab-list.side-bar-group-chips { gap: 2px; }
-.commander-tab-group-title { display: flex; gap: 6px; align-items: baseline; margin: 0; padding: 8px 8px 2px; font-size: var(--t-xs); font-weight: var(--weight-medium); color: var(--text-secondary); }
-.commander-tab-group-title > span { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-/* 작업 탭 카드 밖 — 시작 전·완료 구역. 머리 전체가 토글이고, › 는 펼치면 90° 돈다. */
-.commander-tab--card .commander-tab-outside { margin-top: 10px; }
-.commander-tab-outside-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 6px 4px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--text-tertiary);
-  font: inherit;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  text-align: left;
-  cursor: pointer;
-}
-.commander-tab-outside-head:hover { color: var(--text-primary); }
-.commander-tab-outside-head:focus-visible { box-shadow: var(--focus-face); }
-.commander-tab-outside-count { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-.commander-tab-outside-rule { flex: 1; min-width: 12px; height: 1px; background: var(--hairline); }
-.commander-tab-outside-chev { flex: none; transition: transform var(--duration-fast) ease; }
-.commander-tab-outside-head[aria-expanded="true"] .commander-tab-outside-chev { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) {
-  .commander-tab-outside-chev { transition: none; }
-}
 .commander-list-owner { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px; border: 0; border-radius: var(--radius-lg); background: none; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
 .commander-list-owner:hover, .commander-list-owner[aria-current="true"] { background: var(--wash-hover); }
 .commander-list-owner:focus-visible { box-shadow: var(--focus-face); }
@@ -304,53 +140,6 @@
 .commander-list-owner small { font-size: var(--t-xs); color: var(--text-tertiary); }
 .commander-list-rule { flex: none; height: 1px; margin: 0 10px; background: var(--hairline); }
 
-/* 시작 전·완료 통합 목록 — 구분 머리(접기 단추) 아래에 선다. 줄은 제목 한 줄이고, 아바타 자리(30px)에 시작 전은
-   두 줄 날짜, 완료는 꽉 찬 원 글리프가 서서 제목은 진행 중 줄과 같은 세로선에 선다. 완료 줄은 글리프와 제목이 한 단계 흐리다. */
-.commander-tab-settled-rule { height: 1px; margin: 6px 12px; background: var(--hairline); }
-/* 구분 머리 — 라벨 없이 hairline과 끝의 펼침 글리프만 있는 한 줄 단추. 접근 이름이 뜻을 말한다. */
-.commander-tab-settled-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  height: 20px;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--text-tertiary);
-  font-size: var(--t-sm);
-  cursor: pointer;
-}
-.commander-tab-settled-head:hover { color: var(--text-primary); }
-.commander-tab-settled-head:focus-visible { box-shadow: var(--focus-face); }
-.commander-tab-settled-head .commander-tab-settled-rule { flex: 1; min-width: 0; margin: 0; }
-.commander-tab-settled-mobile-label { flex: none; font-size: var(--t-xs); font-weight: var(--weight-medium); color: var(--text-secondary); white-space: nowrap; }
-:root[data-view-mode="mobile"] .commander-tab-settled-head { height: 36px; padding: 0 8px; }
-/* 접힌 동안만 보이는 분리 개수 — 행 글리프와 같은 뜻의 작은 표시 + 숫자라 좁은 사이드바에 들어간다. 펼치면 글리프만 남는다. */
-.commander-tab-settled-count { display: inline-flex; align-items: center; gap: 6px; color: var(--text-tertiary); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
-.commander-tab-settled-part { display: inline-flex; align-items: center; gap: 3px; }
-.commander-tab-settled-part > svg { width: 12px; height: 12px; }
-/* ol이 줄 컨테이너(display: flex)라 hidden만으로는 숨지 않는다. */
-.commander-tab-list[hidden] { display: none; }
-.side-bar-cluster-row--conversation.side-bar-cluster-row--settled { min-height: 36px; padding-block: 6px; }
-.side-bar-cluster-row--conversation.side-bar-cluster-row--settled .side-bar-cluster-row-aside { align-self: center; }
-.side-bar-cluster-row--conversation.side-bar-cluster-row--settled.is-done .side-bar-cluster-row-title { color: var(--text-tertiary); }
-.side-bar-cluster-row-date {
-  display: grid;
-  justify-items: center;
-  width: 30px;
-  font-family: var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  color: var(--text-secondary);
-}
-.side-bar-cluster-row-date-month { font-size: var(--t-2xs); font-weight: var(--weight-medium); color: var(--text-tertiary); }
-.side-bar-cluster-row-date-day { margin-top: 2px; font-size: var(--t-md); font-weight: var(--weight-bold); }
-.side-bar-cluster-row-date.is-late .side-bar-cluster-row-date-day { color: var(--coral); }
-.side-bar-cluster-row-date.is-glyph.is-done { color: color-mix(in oklch, var(--text-tertiary) 72%, transparent); }
-.side-bar-cluster-row-date.is-glyph { place-items: center; height: 26px; color: color-mix(in oklch, var(--text-tertiary) 80%, transparent); }
-.side-bar-cluster-row-date.is-glyph > svg { width: 15px; height: 15px; }
-
 /* 행 글리프(우측 카드·좌측 사이드바 지휘관 목록) — 쉬는 행에서는 세 글리프를 숨기고(자리도 차지하지 않는다) 가리키기·행 안 초점에서만 함께 나타난다. */
 .commander-tab--card .commander-row-glyphs,
 .side-bar-commander-list .commander-row-glyphs { display: none; flex: none; align-items: center; gap: 1px; }
@@ -358,10 +147,6 @@
 .side-bar-commander-list .side-bar-cluster-row:hover .commander-row-glyphs,
 .commander-tab--card .side-bar-cluster-row:focus-within .commander-row-glyphs,
 .side-bar-commander-list .side-bar-cluster-row:focus-within .commander-row-glyphs { display: inline-flex; }
-.commander-tab--card .side-bar-cluster-row--settled .commander-row-glyphs,
-.side-bar-commander-list .side-bar-cluster-row--settled .commander-row-glyphs { gap: 0; }
-.commander-tab--card .side-bar-cluster-row--settled .commander-row-glyph,
-.side-bar-commander-list .side-bar-cluster-row--settled .commander-row-glyph { width: 22px; height: 22px; }
 .commander-row-glyph { position: relative; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-tertiary); cursor: pointer; }
 .commander-row-glyph svg { width: 14px; height: 14px; }
 .commander-row-glyph:hover { background: var(--wash-hover); color: var(--text-primary); }

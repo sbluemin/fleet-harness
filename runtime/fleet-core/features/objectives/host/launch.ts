@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation } from "@fleet-console/protocol/features/execution/shared/control";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset, type ObjectiveGroupedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
 import { commanderRestFacts, restClock } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -40,7 +40,7 @@ export interface CompactTarget {
 export interface LaunchService {
   describe(): { readonly available: boolean };
   /** 목표 레코드만 만든다. 후속 후보는 안정적인 objectiveId 를 지정할 수 있다. */
-  create(input: { readonly commodoreId: string; readonly cwd?: string; readonly theaterId: string; readonly theaterIdSpecified?: boolean; readonly title: string; readonly groupId: string | null; readonly objectiveId?: string } & ObjectiveInit, options?: LaunchOptions): Promise<Objective>;
+  create(input: { readonly commodoreId: string; readonly cwd?: string; readonly theaterId: string; readonly theaterIdSpecified?: boolean; readonly title: string; readonly objectiveId?: string } & ObjectiveInit, options?: LaunchOptions): Promise<Objective>;
   /**
    * 고른 후속 후보와 함께 완료한다 — 완료·배치 기록을 한 번에 쓴 뒤 Core에 보관을 요청하고 후속 목표 레코드를
    * 뒤에서 만든다. 같은 배치로 다시 부르면 그대로 돌려준다.
@@ -84,7 +84,6 @@ export interface LaunchService {
   /** 재시작 때 미완료 Core 요청만 재접수한다. 완료 상태만 보고 다시 보관하지 않는다. */
   resumeObjectiveIntents(): Promise<void>;
   rename(objectiveId: string, title: string): Promise<Objective>;
-  regroup(objectiveId: string, groupId: string | null): Promise<Objective>;
   /** 지휘관의 모델·강도 — 미기동·휴면·유휴면 곧바로, 턴이 도는 동안은 구성원과 같은 예약 경로로 다음 턴에 바꾼다. */
   setPreset(objectiveId: string, preset: { readonly model?: string; readonly effort?: string }): Promise<Objective>;
   /** 지휘관의 「이번 턴 뒤」 예약을 거둔다 — 세션은 실행값 그대로이고, 실패 표시도 같은 길로 닫는다. */
@@ -143,8 +142,6 @@ export interface LaunchService {
   objectiveRecordDeleted(sessionId: string): void;
   /** Objective 이 복원 불가로 사라졌다 — 목표 레코드(지휘관)나 임무 연결(담당)을 거둔다. */
   objectiveRecordPurged(sessionId: string): void;
-  /** 호스트의 `objectiveRecord:grouped` — 지휘관이 옮겨지면 담당이 따라가고, 목표 화면을 다시 방송한다. */
-  objectiveRecordGrouped(event: ObjectiveGroupedEvent): void;
   /** 제목 등 Objective 쪽 값이 바뀌었다 — 목표 화면을 다시 방송한다. */
   objectiveRecordChanged(sessionId: string): void;
   /**
@@ -420,14 +417,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     const code = error instanceof Error ? error.message : "";
     throw new ObjectiveStoreError(/^[a-z_]{1,64}$/.test(code) ? code : "launch_failed");
   };
-  // 지워졌거나 다른 Theater 의 그룹은 미분류로 연다 — 거절하면 옛 그룹을 쥔 개시가 실패한다. 그룹을 모르는 호스트에서는 그대로 둔다.
-  const liveGroupId = (commodoreId: string, groupId: string | null | undefined): string | null => {
-    const groups = ctx.objectiveRecords.groups;
-    if (!groupId || !groups) return groupId ?? null;
-    return groups.get(groupId)?.commodoreId === commodoreId ? groupId : null;
-  };
-  const launch = async (input: { objectiveId: string; newObjectiveId?: string; commodoreId: string; cwd?: string; theaterId: string; title?: string; sessionName: string; model?: string; effort?: string; modelSpeed?: ObjectiveModelSpeed; groupId?: string | null; dormant?: boolean; disableAutoMemory?: boolean; parentObjectiveId?: string; childSessionId?: string }): Promise<string> => {
-    const groupId = liveGroupId(input.commodoreId, input.groupId);
+  const launch = async (input: { objectiveId: string; newObjectiveId?: string; commodoreId: string; cwd?: string; theaterId: string; title?: string; sessionName: string; model?: string; effort?: string; modelSpeed?: ObjectiveModelSpeed; dormant?: boolean; disableAutoMemory?: boolean; parentObjectiveId?: string; childSessionId?: string }): Promise<string> => {
     const result = await control().request({
       kind: "launch",
       commodoreId: input.commodoreId,
@@ -440,7 +430,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       ...(input.model && input.model !== "default" ? { model: input.model } : {}),
       ...(input.effort && input.effort !== "auto" ? { effort: input.effort } : {}),
       ...(input.modelSpeed && input.model === input.modelSpeed.model ? { modelSpeed: input.modelSpeed } : {}),
-      ...(groupId ? { groupId } : {}),
       // 구성원은 태어날 때부터 지휘관 아래 선다 — 코어가 목록 표면에서 빼고 지휘관이 대표한다.
       ...(input.parentObjectiveId && input.childSessionId ? { parentObjectiveId: input.parentObjectiveId, childSessionId: input.childSessionId } : {}),
       ...(input.newObjectiveId ? { newObjectiveId: input.newObjectiveId } : {}),
@@ -689,10 +678,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       } catch (error) { asStoreError(error); }
       existing = referenceNode(id);
       if (!existing || existing.commodoreId !== current.commodoreId) throw new ObjectiveStoreError("objectiveRecord_id_taken");
-    }
-    if (config && ctx.objectiveRecords.get(id)) {
-      const groupId = liveGroupId(config.commodoreId, config.groupId);
-      if ((existing.groupId ?? null) !== groupId) patchObjective(id, { groupId });
     }
     // removed/pending와 첨부는 보관 확정 전 건드리지 않는다. 응답을 잃어도 같은 ID·Theater·세션 이름으로 재시도한다.
     await ctx.objectiveRecords.archive(id).catch(asStoreError);
@@ -1087,7 +1072,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (existing && (existing.origin?.objectiveId !== objectiveId || existing.origin.candidateId !== candidateId)) throw new ObjectiveStoreError("objective_id_taken");
         // 후보·배치 스냅샷에 옛 criteria 가 남아 있어도 새 목표로 옮기지 않는다. 기준은 그 목표의 지휘관이 계획 때 제안한다.
         const created = existing ?? await service.create({
-          commodoreId: source.commodoreId, cwd: ctx.paths.resolveObjectivePath?.(source.id) ?? store.pending(source.id)?.cwd, theaterId: source.theaterId, title: entry.snapshot.title, groupId: batch.launch.groupId,
+          commodoreId: source.commodoreId, cwd: ctx.paths.resolveObjectivePath?.(source.id) ?? store.pending(source.id)?.cwd, theaterId: source.theaterId, title: entry.snapshot.title,
           note: entry.snapshot.brief, addedBy: objectiveId,
           origin: { objectiveId, candidateId, batchId, userImpact: entry.snapshot.userImpact, evidence: entry.snapshot.evidence }, objectiveId: id,
         }, { language: batch.launch.language, actor: batch.by });
@@ -1620,7 +1605,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         commodoreId: input.commodoreId,
         theaterId: bound ? requested : ctx.paths.workspaceHash(cwd),
         ...(bound ? { theaterIdExplicit: true as const } : {}),
-        cwd, title: input.title, groupId: input.groupId, createdAt: Date.now(),
+        cwd, title: input.title, createdAt: Date.now(),
         disableAutoMemory: !(serviceOptions.commodoreAutoMemoryEnabled?.(input.commodoreId) ?? true),
         sessionName: commanderSession(),
       });
@@ -1632,17 +1617,17 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       // 완료는 지휘관 Objective 을 보관하지 않는다 — 보관은 사람이 따로 한다.
       store.completeWithFollowups(objectiveId, {
         ...selection,
-        launch: { groupId: current.groupId, language: languageOf(options) },
+        launch: { language: languageOf(options) },
       }, options?.actor);
       service.resumeFollowups(objectiveId);
       return objective(objectiveId);
     }),
 
     adoptFollowups: (objectiveId, selection, options) => orderedObjectiveRequest(objectiveId, async () => {
-      const current = objective(objectiveId);
+      objective(objectiveId);
       store.followupAdopt(objectiveId, {
         ...selection,
-        launch: { groupId: current.groupId, language: languageOf(options) },
+        launch: { language: languageOf(options) },
       }, options?.actor);
       service.resumeFollowups(objectiveId);
       return objective(objectiveId);
@@ -1798,18 +1783,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       await accessObjective(objectiveId);
       editableObjective(objectiveId);
       patchObjective(objectiveId, { title });
-      return objective(objectiveId);
-    }),
-
-    regroup: (objectiveId, groupId) => orderedObjectiveRequest(objectiveId, async () => {
-      const current = editableObjective(objectiveId);
-      // 없는 그룹이나 다른 Theater 의 그룹으로 옮기지 않는다. 잘못된 편집은 복원도 일으키지 않는다.
-      if (groupId !== null && ctx.objectiveRecords.groups?.get(groupId)?.commodoreId !== current.commodoreId) throw new ObjectiveStoreError("unknown_group");
-      if (store.pending(objectiveId)) return store.patchPending(objectiveId, { groupId });
-      await accessObjective(objectiveId);
-      editableObjective(objectiveId);
-      patchObjective(objectiveId, { groupId });
-      // 담당 이동과 방송은 호스트의 objectiveRecord:grouped 가 맡는다(objectiveRecordGrouped).
       return objective(objectiveId);
     }),
 
@@ -2182,11 +2155,6 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       unwatchObjective(sessionId);
       forgetOutcome(sessionId);
       store.forget(sessionId);
-    },
-
-    objectiveRecordGrouped(event) {
-      const current = store.find(event.objectiveId);
-      if (current) store.refresh(event.objectiveId);
     },
 
     watchLiveOutcomes() { scanLiveOutcomes(); },

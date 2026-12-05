@@ -1,29 +1,7 @@
 import { sidebarDisplayJson } from "@fleet-console/protocol/desktop/console-section";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { mongleStateOf, objectiveRecordAvatarKey, type AvatarBook } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { SidebarSort, SidebarRemoteCommodore, SidebarRemoteFace, SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
-
-export function parseSidebarPreferences(value: unknown): { commanderSort?: SidebarSort; commanderFolds?: SidebarRemotePage["preferences"]["folds"]; commanderKeepExpanded?: boolean; commanderShowSettled?: boolean } | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const data = value as Record<string, unknown>;
-  if (Object.keys(data).some((key) => !["commanderSort", "commanderFolds", "commanderKeepExpanded", "commanderShowSettled"].includes(key))) return null;
-  for (const key of ["commanderKeepExpanded", "commanderShowSettled"]) if (data[key] !== undefined && typeof data[key] !== "boolean") return null;
-  if (data.commanderSort !== undefined) {
-    const sort = data.commanderSort as Partial<SidebarSort> | null;
-    if (!sort || typeof sort !== "object" || Array.isArray(sort) || Object.keys(sort).some((key) => !["key", "direction", "answerFirst", "grouped"].includes(key))
-      || !["activity", "progress", "remaining", "due", "created", "name", "manual"].includes(sort.key ?? "")
-      || !["asc", "desc"].includes(sort.direction ?? "") || typeof sort.answerFirst !== "boolean" || typeof sort.grouped !== "boolean") return null;
-  }
-  if (data.commanderFolds !== undefined) {
-    const folds = data.commanderFolds as Partial<SidebarRemotePage["preferences"]["folds"]> | null;
-    if (!folds || typeof folds !== "object" || Array.isArray(folds) || Object.keys(folds).some((key) => !["fresh", "done", "settled"].includes(key))
-      || typeof folds.fresh !== "boolean" || typeof folds.done !== "boolean" || typeof folds.settled !== "boolean") return null;
-  }
-  return { ...(data.commanderSort !== undefined ? { commanderSort: data.commanderSort as SidebarSort } : {}),
-    ...(data.commanderFolds !== undefined ? { commanderFolds: data.commanderFolds as SidebarRemotePage["preferences"]["folds"] } : {}),
-    ...(typeof data.commanderKeepExpanded === "boolean" ? { commanderKeepExpanded: data.commanderKeepExpanded } : {}),
-    ...(typeof data.commanderShowSettled === "boolean" ? { commanderShowSettled: data.commanderShowSettled } : {}) };
-}
+import type { SidebarRemoteCommodore, SidebarRemoteFace, SidebarRemotePage } from "@fleet-console/protocol/features/workspace/shared/sidebar-remote";
 
 /** 페이지마다 표시 facts만 보낸다. session/provider 좌표는 상태 읽기와도 분리한다. */
 export function sidebarSafeObjective(objective: Objective): Objective {
@@ -40,8 +18,6 @@ export function sidebarRemotePage(input: {
   readonly commodoreId: string | null;
   readonly commodores: readonly SidebarRemoteCommodore[];
   readonly objectives: readonly Objective[];
-  readonly groups: SidebarRemotePage["groups"];
-  readonly preferences: SidebarRemotePage["preferences"];
   readonly avatars: AvatarBook;
   readonly faceOf: (id: string) => Omit<SidebarRemoteFace, "look">;
   readonly toolOf: (ids: readonly string[]) => { readonly tool: "browser" | "computer"; readonly actor: string | null } | null;
@@ -70,5 +46,5 @@ export function sidebarRemotePage(input: {
     return { objective: safe, faces, tool: input.toolOf(ids), ownWorking: input.ownWorkingOf(objective.id) };
   }) : [];
   return { v: 1, at: input.at, writable: input.writable, autonomous: input.autonomous, taskforceEnabled: input.taskforceEnabled, next: input.offset + page.length < source.length ? input.offset + page.length : null,
-    commodores: input.commodoreId ? [] : page as readonly SidebarRemoteCommodore[], objectives, groups: input.groups, preferences: input.preferences };
+    commodores: input.commodoreId ? [] : page as readonly SidebarRemoteCommodore[], objectives };
 }

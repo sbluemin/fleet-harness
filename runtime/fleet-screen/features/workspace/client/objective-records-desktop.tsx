@@ -6,14 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { usePopupLayer } from "@fleet-console/ui/popup-layer";
 
-import { createGroup, fetchGroups, fetchObjectiveRecords, patchObjective } from "../../../core/client/src/integration/api.js";
 import { clearActiveObjective, shouldReleaseActiveObjective } from "../../../core/client/src/integration/active-objective-surface.js";
 import { blocksObjectiveRecordsShortcutWhileEditing, isBlockingDialogOpen, resolveObjectiveRecordsArrowShortcutAction } from "../../../core/client/src/integration/shortcuts.js";
 import { addCommodoreTheaterFromPath } from "../../commodore/client/theaters-api.js";
 import { refreshCommodoreList, readCommodoreList } from "../../commodore/client/commodore-list.js";
 import { GroupContextMenu, type GroupContextMenuAlign } from "./sidebar/group-context-menu.js";
 import { CommanderRowMenuLayer } from "./commander-tab/commander-row-menu.js";
-import { getTheaterGroupCollapse } from "./sidebar/group-collapse-store.js";
 import { createHostCapabilities } from "../../../core/client/src/integration/feature-capabilities.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
 import { useRailPanelContext } from "../../../core/client/src/chrome/rail/right-rail.js";
@@ -24,7 +22,7 @@ import { sideBarOccupiedWidth, useSideBarState } from "./sidebar/objective-recor
 import { useRailSettledPx } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { shouldHandleObjectiveRecordsKeyboardShortcut } from "../../../core/client/src/chrome/components/keyboard-shortcuts-dialog.js";
 import { isShortcutRecording } from "../../../core/client/src/integration/shortcut-bindings.js";
-import { focusCycleObjectiveIds, hydrateGroups, hydrateObjectiveRecords, nextObjectiveId, objectiveRecordOrderFromNodes, requestObjectiveKeyboardFocus, revealObjectiveStage, setActiveObjective } from "../../../core/client/src/integration/store.js";
+import { focusCycleObjectiveIds, nextObjectiveId, objectiveRecordOrderFromNodes, requestObjectiveKeyboardFocus, revealObjectiveStage, setActiveObjective } from "../../../core/client/src/integration/store.js";
 import type { ConsoleState, ObjectiveRecord } from "../../../core/client/src/integration/types.js";
 import { CONVERSATION_RESERVED_ARENA_WIDTH, ConversationRightRail, ConversationPanelHeader, ConversationShellHost, ConversationSideBarActions, ConversationSideBarBottom, ConversationStage } from "./conversation/conversation-shell.js";
 import { setArenaInsets, type ArenaInsets } from "./conversation/arena-insets.js";
@@ -127,7 +125,7 @@ export function ObjectiveRecordsDesktop({
       const theaters = [...new Map(readCommodoreList().flatMap((owner) => owner.theaters.filter((theater) => theater.status === "available")).map((theater) => [theater.theaterId, theater])).values()];
       const order = theaters.flatMap((theater) => {
         const objectiveRecords = snapshot.objectiveRecords.filter((objectiveRecord) => objectiveRecord.theaterId === theater.theaterId);
-        return focusCycleObjectiveIds(objectiveRecords, snapshot.groups.filter((group) => group.theaterId === theater.theaterId), objectiveRecordOrderFromNodes(objectiveRecords), getTheaterGroupCollapse(theater.theaterId).collapsedGroups);
+        return focusCycleObjectiveIds(objectiveRecords, objectiveRecordOrderFromNodes(objectiveRecords));
       });
       if (order.length === 0) return;
       const nextId = nextObjectiveId(order, snapshot.activeObjectiveId, arrowAction === "focus-next" ? 1 : -1);
@@ -153,37 +151,6 @@ export function ObjectiveRecordsDesktop({
   }, []);
 
   const toolsContext = useRailPanelContext(viewedTheaterId, STABLE_RAIL_API);
-
-  const refreshGroups = useCallback(
-    () => fetchGroups(null).then(hydrateGroups),
-    [],
-  );
-  const refreshObjectiveRecordsAndGroups = useCallback(
-    () => Promise.all([refreshObjectiveRecords(), refreshGroups()]).then(() => undefined),
-    [refreshGroups, refreshObjectiveRecords],
-  );
-
-  const handleSetGroupId = useCallback((objectiveId: string, groupId: string | null) => {
-    runMutation(
-      () => patchObjective(objectiveId, { groupId }).then(refreshObjectiveRecords),
-      refreshObjectiveRecords,
-    );
-  }, [refreshObjectiveRecords, runMutation]);
-
-  const handleCreateGroup = useCallback((commodoreId: string, name: string, objectiveId?: string) => {
-    let createdGroupId: string | null = null;
-    runMutation(
-      async () => {
-        const group = createdGroupId
-          ? { id: createdGroupId }
-          : await createGroup({ commodoreId, name, color: "blue" } as unknown as Parameters<typeof createGroup>[0]);
-        createdGroupId = group.id;
-        if (objectiveId) await patchObjective(objectiveId, { groupId: group.id });
-        await refreshObjectiveRecordsAndGroups();
-      },
-      refreshObjectiveRecordsAndGroups,
-    );
-  }, [refreshObjectiveRecordsAndGroups, runMutation]);
 
   const popup = usePopupLayer();
   const closeObjectiveMenu = useCallback(() => {
@@ -237,12 +204,9 @@ export function ObjectiveRecordsDesktop({
     <GroupContextMenu
       kind="chip"
       objectiveRecord={menuObjective}
-      groups={state.groups.filter((group) => group.commodoreId === menuObjective.commodoreId)}
       anchor={objectiveRecordMenu.anchor}
       align={objectiveRecordMenu.align}
       actions={{
-        onSetGroupId: (groupId) => handleSetGroupId(menuObjective.id, groupId),
-        onCreateGroup: (name) => handleCreateGroup(menuObjective.commodoreId, name, menuObjective.id),
         onCloseObjective: () => onClose(menuObjective.id),
       }}
       onClose={closeObjectiveMenu}
@@ -266,8 +230,6 @@ export function ObjectiveRecordsDesktop({
       <ConversationRightRail theaterId={viewedTheaterId} api={STABLE_RAIL_API} header={<ConversationPanelHeader context={toolsContext} />} reservedArenaWidth={CONVERSATION_RESERVED_ARENA_WIDTH} />
       {objectiveRecordMenuLayer}
       <CommanderRowMenuLayer
-        onSetGroupId={handleSetGroupId}
-        onCreateGroup={handleCreateGroup}
         onArchiveObjective={onClose}
       />
     </div>

@@ -4,7 +4,7 @@ import path from "node:path";
 import { NOFOLLOW_FLAG, writeAtomicSync } from "@fleet-console/infra/fs-store";
 import { isDeepStrictEqual } from "node:util";
 import { workspaceDirectoryNames } from "@fleet-console/infra/workspace-dir";
-import { sanitizeObjectiveRecord, type DurableObjectiveGroup } from "../../workspace/host/durable-state.js";
+import { sanitizeObjectiveRecord } from "../../workspace/host/durable-state.js";
 import { documentFromBoard, documentFromObjective, object, type ObjectiveDocument, type ObjectiveDocumentContext } from "./storage-codec.js";
 import type { StoredObjective } from "@fleet-console/protocol/features/objectives/shared/types";
 
@@ -17,15 +17,12 @@ export interface LegacyQuarantine {
 }
 export interface LegacyImportResult {
   documents: readonly ObjectiveDocument[];
-  groups: readonly Omit<DurableObjectiveGroup, "commodoreId">[];
   entries: readonly { archiveId: string; archivedAt: number; objectiveId: string }[];
-  deletions: readonly { deletionId: string; targetId: string; deletedAt: number; expiresAt: number; kind: "objective" | "theater"; objectiveIds: readonly string[]; groups?: readonly object[] }[];
+  deletions: readonly { deletionId: string; targetId: string; deletedAt: number; expiresAt: number; kind: "objective" | "theater"; objectiveIds: readonly string[] }[];
   events: readonly { eventId: string; channel: "objective:archived" | "objective:restored" | "objective:deleted" | "objective:purged"; objectiveId: string; sessionIds: readonly string[] }[];
   quarantine: readonly LegacyQuarantine[];
   /** 옛 원본에서 이 owner로 귀속된 id. 다시 수입하지 않도록 원장에 남긴다. */
   touched: readonly string[];
-  /** 이 owner로 귀속된 옛 그룹 id. 지운 뒤에도 다음 기동에 다시 넣지 않도록 원장에 남긴다. */
-  groupIds: readonly string[];
 }
 const ledgerFile = (dir: string) => path.join(dir, ".archive-migration", "imported.json");
 export function readImportedIds(dir: string): { readonly ok: true; readonly ids: Set<string> } | { readonly ok: false } {
@@ -36,29 +33,15 @@ export function readImportedIds(dir: string): { readonly ok: true; readonly ids:
     return { ok: true, ids: new Set(Array.isArray(raw.ids) ? raw.ids.filter((id): id is string => typeof id === "string" && segment(id)) : []) };
   } catch { return { ok: false }; }
 }
-function readLedger(dir: string): { readonly ok: true; readonly ids: Set<string>; readonly groupIds: Set<string> } | { readonly ok: false } {
-  const ids = readImportedIds(dir);
-  if (!ids.ok) return ids;
-  try {
-    if (!exists(ledgerFile(dir))) return { ok: true, ids: ids.ids, groupIds: new Set() };
-    const raw = JSON.parse(fs.readFileSync(ledgerFile(dir), "utf8")) as { groupIds?: unknown };
-    const groupIds = new Set(Array.isArray(raw.groupIds) ? raw.groupIds.filter((id): id is string => typeof id === "string" && segment(id)) : []);
-    return { ok: true, ids: ids.ids, groupIds };
-  } catch { return { ok: false }; }
-}
-export function rememberImported(dir: string, ids: readonly string[], groupIds: readonly string[] = []): void {
-  const prior = readLedger(dir);
+export function rememberImported(dir: string, ids: readonly string[]): void {
+  const prior = readImportedIds(dir);
   const next = prior.ok ? prior.ids : new Set<string>();
-  const nextGroups = prior.ok ? prior.groupIds : new Set<string>();
   const before = [...next].sort().join("\n");
-  const beforeGroups = [...nextGroups].sort().join("\n");
   for (const id of ids) if (segment(id)) next.add(id);
-  for (const id of groupIds) if (segment(id)) nextGroups.add(id);
   const sorted = [...next].sort();
-  const sortedGroups = [...nextGroups].sort();
-  if (prior.ok && exists(ledgerFile(dir)) && before === sorted.join("\n") && beforeGroups === sortedGroups.join("\n")) return;
+  if (prior.ok && exists(ledgerFile(dir)) && before === sorted.join("\n")) return;
   fs.mkdirSync(path.dirname(ledgerFile(dir)), { recursive: true, mode: 0o700 });
-  writeAtomicSync(ledgerFile(dir), JSON.stringify({ ids: sorted, ...(sortedGroups.length ? { groupIds: sortedGroups } : {}) }));
+  writeAtomicSync(ledgerFile(dir), JSON.stringify({ ids: sorted }));
 }
 const pendingFile = (dir: string) => path.join(dir, ".archive-migration", "pending-index.json");
 export function readPendingIndex(dir: string): Set<string> {
@@ -134,7 +117,6 @@ function expandPendingDraft(raw: Record<string, unknown>): Record<string, unknow
   };
   return { ...raw, pending: true,
     ...(typeof draft.title === "string" ? { title: draft.title } : {}),
-    ...(draft.groupId === null || typeof draft.groupId === "string" ? { groupId: draft.groupId } : {}),
     ...(Number.isFinite(createdAt) ? { ts: { createdAt, updatedAt: createdAt } } : {}),
     ...(Object.keys(session).length ? { session } : {}),
   };
@@ -184,7 +166,7 @@ function copyTree(source: string, target: string): void {
   throw new Error("unsupported_file");
 }
 
-interface RecordHit { node: ReturnType<typeof sanitizeObjectiveRecord>; archived?: { archiveId: string; archivedAt: number }; deleted?: { deletionId: string; targetId: string; deletedAt: number; expiresAt: number; kind: "objective" | "theater"; groups?: readonly object[] }; purged?: { eventId: string; sessionIds: readonly string[] } }
+interface RecordHit { node: ReturnType<typeof sanitizeObjectiveRecord>; archived?: { archiveId: string; archivedAt: number }; deleted?: { deletionId: string; targetId: string; deletedAt: number; expiresAt: number; kind: "objective" | "theater" }; purged?: { eventId: string; sessionIds: readonly string[] } }
 
 export function readLegacyObjectiveRecord(value: unknown): ReturnType<typeof sanitizeObjectiveRecord> {
   const renamed = renameKeys(value);
@@ -206,7 +188,7 @@ function collect(previousRaw: Record<string, unknown>, archive: unknown, theater
     if (!object(row) || typeof row.deletionId !== "string" || !Number.isFinite(row.deletedAt) || !Number.isFinite(row.expiresAt)) continue;
     const kind = row.kind === "theater" ? "theater" as const : "objective" as const;
     for (const body of [row.operation, row.objectiveRecord, ...(Array.isArray(row.operations) ? row.operations : []), ...(Array.isArray(row.objectiveRecords) ? row.objectiveRecords : []), ...(Array.isArray(row.descendants) ? row.descendants : [])]) {
-      take(body, { deleted: { deletionId: row.deletionId, targetId: kind === "theater" && object(row.theater) && typeof row.theater.id === "string" ? row.theater.id : "", deletedAt: row.deletedAt as number, expiresAt: row.expiresAt as number, kind, ...(Array.isArray(row.groups) ? { groups: row.groups } : {}) } });
+      take(body, { deleted: { deletionId: row.deletionId, targetId: kind === "theater" && object(row.theater) && typeof row.theater.id === "string" ? row.theater.id : "", deletedAt: row.deletedAt as number, expiresAt: row.expiresAt as number, kind } });
     }
   }
   const visit = (raw: unknown) => {
@@ -219,7 +201,7 @@ function collect(previousRaw: Record<string, unknown>, archive: unknown, theater
       if (!object(row) || typeof row.deletionId !== "string" || !Number.isFinite(row.deletedAt) || !Number.isFinite(row.expiresAt)) continue;
       const kind = row.kind === "theater" ? "theater" as const : "objective" as const;
       const bodies = [row.operation, row.objective, ...(Array.isArray(row.operations) ? row.operations : []), ...(Array.isArray(row.objectives) ? row.objectives : []), ...(Array.isArray(row.descendants) ? row.descendants : [])];
-      for (const body of bodies) take(body, { deleted: { deletionId: row.deletionId, targetId: typeof row.targetId === "string" ? row.targetId : "", deletedAt: row.deletedAt as number, expiresAt: row.expiresAt as number, kind, ...(Array.isArray(row.groups) ? { groups: row.groups } : {}) } });
+      for (const body of bodies) take(body, { deleted: { deletionId: row.deletionId, targetId: typeof row.targetId === "string" ? row.targetId : "", deletedAt: row.deletedAt as number, expiresAt: row.expiresAt as number, kind } });
     }
     for (const row of Array.isArray(raw.events) ? raw.events : []) {
       if (!object(row) || typeof row.eventId !== "string") continue;
@@ -249,8 +231,8 @@ export function importMissingObjectives(deps: {
   accept: (value: unknown) => ObjectiveDocument;
   warn: (message: string) => void;
 }): LegacyImportResult {
-  const empty = { documents: [], groups: [], entries: [], deletions: [], events: [], quarantine: [], touched: [], groupIds: [] };
-  const ledger = readLedger(deps.owner.directory);
+  const empty = { documents: [], entries: [], deletions: [], events: [], quarantine: [], touched: [] };
+  const ledger = readImportedIds(deps.owner.directory);
   if (!ledger.ok) {
     deps.warn(`[objectives] owner ${deps.owner.commodoreId}: imported.json unreadable; import skipped`);
     return empty;
@@ -259,7 +241,7 @@ export function importMissingObjectives(deps: {
   const touched = new Set<string>(ledger.ids);
   const documents: ObjectiveDocument[] = [];
   const entries: LegacyImportResult["entries"][number][] = [];
-  const deletions: { deletionId: string; targetId: string; deletedAt: number; expiresAt: number; kind: "objective" | "theater"; objectiveIds: string[]; groups?: readonly object[] }[] = [];
+  const deletions: { deletionId: string; targetId: string; deletedAt: number; expiresAt: number; kind: "objective" | "theater"; objectiveIds: string[] }[] = [];
   const events: LegacyImportResult["events"][number][] = [];
   const quarantine: LegacyQuarantine[] = [];
   const noteIndex = (id: string, hit?: RecordHit) => {
@@ -268,7 +250,7 @@ export function importMissingObjectives(deps: {
     if (hit?.deleted) {
       const prior = deletions.find((row) => row.deletionId === hit.deleted!.deletionId);
       if (prior) { if (!prior.objectiveIds.includes(id)) prior.objectiveIds.push(id); }
-      else deletions.push({ ...hit.deleted, targetId: hit.deleted.kind === "objective" ? id : hit.deleted.targetId || deps.owner.legacyTheaterId, objectiveIds: [id], ...(hit.deleted.kind === "theater" ? { groups: hit.deleted.groups ?? [] } : {}) });
+      else deletions.push({ ...hit.deleted, targetId: hit.deleted.kind === "objective" ? id : hit.deleted.targetId || deps.owner.legacyTheaterId, objectiveIds: [id] });
     }
   };
   const warnOnce = (key: string, message: string) => { if (!quarantine.some((row) => row.location === key)) deps.warn(message); };
@@ -403,7 +385,7 @@ export function importMissingObjectives(deps: {
       if (hit?.deleted) {
         const prior = deletions.find((row) => row.deletionId === hit.deleted!.deletionId);
         if (prior) prior.objectiveIds = [...prior.objectiveIds, id];
-        else deletions.push({ ...hit.deleted, targetId: hit.deleted.kind === "objective" ? id : hit.deleted.targetId || deps.owner.legacyTheaterId, objectiveIds: [id], ...(hit.deleted.kind === "theater" ? { groups: hit.deleted.groups ?? [] } : {}) });
+        else deletions.push({ ...hit.deleted, targetId: hit.deleted.kind === "objective" ? id : hit.deleted.targetId || deps.owner.legacyTheaterId, objectiveIds: [id] });
       }
       if (hit?.purged) events.push({ eventId: hit.purged.eventId, channel: "objective:purged", objectiveId: id, sessionIds: hit.purged.sessionIds });
     } catch (error) {
@@ -413,13 +395,5 @@ export function importMissingObjectives(deps: {
       deps.warn(`[objectives] ${id}: ${error instanceof Error ? error.message : "legacy_unreadable"}; original preserved`);
     }
   }
-  const attributedGroups = Array.isArray(deps.previousRaw.groups) ? deps.previousRaw.groups.flatMap((row) => {
-    if (!object(row) || typeof row.theaterId !== "string" || !theaterIds.has(row.theaterId) || typeof row.id !== "string" || !segment(row.id)) return [];
-    if (!belongs(row.id, row.theaterId, typeof row.commodoreId === "string" ? row.commodoreId : undefined)) return [];
-    const { commodoreId: _owner, ...group } = row;
-    return [group as Omit<DurableObjectiveGroup, "commodoreId">];
-  }) : [];
-  const groupIds = attributedGroups.map((group) => group.id);
-  const groups = attributedGroups.filter((group) => !ledger.groupIds.has(group.id));
-  return { documents, groups, entries, deletions, events, quarantine, touched: [...touched], groupIds };
+  return { documents, entries, deletions, events, quarantine, touched: [...touched] };
 }

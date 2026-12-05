@@ -33,7 +33,6 @@ import { connectQuotaSummaryApi } from "../features/quota/client/summary-store.j
 import { connectQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
 import { QuotaSignInHost } from "../features/quota/client/sign-in-host.js";
 import { QUOTA_PANEL_OPEN_EVENT, QuotaToolbarSummary } from "../features/quota/client/toolbar-summary.js";
-import { SortMenu } from "../features/workspace/client/commander-tab/commander-list.js";
 import { CommodoreSectionMoveMenu, SectionMenu } from "../features/workspace/client/sidebar/commodore-sidebar-sections.js";
 import { GroupContextMenu, ObjectiveScheduleMenu } from "../features/workspace/client/sidebar/group-context-menu.js";
 
@@ -1485,80 +1484,40 @@ describe.each(["without-provider", "with-cross-doc-provider"] as const)(
       expect(patched).toHaveLength(0);
     });
 
-    it("cancels GroupContextMenu inline input on 1st Escape and routes SortMenu glyph keyboard across documents", () => {
+    it("mounts GroupContextMenu chip menu without group controls and closes on Escape", () => {
       ensureSidebarTestEnv();
       const anchor = new DOMRect(40, 40, 120, 28);
 
-      function GroupAndSortHarness() {
+      function ChipMenuHarness() {
         const [menuOpen, setMenuOpen] = useState(true);
-        return (
-          <>
-            {menuOpen ? (
-              <GroupContextMenu
-                kind="chip"
-                anchor={anchor}
-                objectiveRecord={{
-                  id: "obj-1",
-                  title: "목표",
-                  theaterId: "th-1",
-                  commodoreId: "cmd-1",
-                  groupId: null,
-                  createdAt: "",
-                  updatedAt: "",
-                  status: "open",
-                  kind: "agent-chat",
-                } as never}
-                groups={[]}
-                actions={{
-                  onSetGroupId: () => undefined,
-                  onCreateGroup: () => undefined,
-                  onCloseObjective: () => undefined,
-                }}
-                onClose={() => setMenuOpen(false)}
-              />
-            ) : null}
-            <SortMenu
-              glyph
-              preference={{ key: "activity", direction: "desc", answerFirst: false, grouped: false }}
-              onChange={() => undefined}
-            />
-          </>
-        );
+        return menuOpen ? (
+          <GroupContextMenu
+            kind="chip"
+            anchor={anchor}
+            objectiveRecord={{
+              id: "obj-1",
+              title: "목표",
+              theaterId: "th-1",
+              commodoreId: "cmd-1",
+              createdAt: "",
+              updatedAt: "",
+              status: "open",
+              kind: "agent-chat",
+            } as never}
+            actions={{
+              onCloseObjective: () => undefined,
+            }}
+            onClose={() => setMenuOpen(false)}
+          />
+        ) : null;
       }
 
-      const { harness, popupDoc, popupRoot } = mountWithMode(() => <GroupAndSortHarness />);
+      const { popupDoc, popupRoot } = mountWithMode(() => <ChipMenuHarness />);
       expect(popupRoot.querySelector(".group-context-menu-card")).not.toBeNull();
-
-      // Open inline "New group" input -> 1st Escape cancels input only, 2nd Escape closes menu.
-      const newGroupBtn = popupRoot.querySelector<HTMLButtonElement>(".group-context-menu-item--new")!;
-      act(() => { newGroupBtn.click(); });
-      expect(popupRoot.querySelector(".group-context-menu-new-input")).not.toBeNull();
-
-      fireKey(popupDoc, "Escape");
-      expect(popupRoot.querySelector(".group-context-menu-new-input")).toBeNull();
-      expect(popupRoot.querySelector(".group-context-menu-card")).not.toBeNull();
+      expect(popupRoot.querySelector(".group-context-menu-item--new")).toBeNull();
 
       fireKey(popupDoc, "Escape");
       expect(popupRoot.querySelector(".group-context-menu-card")).toBeNull();
-
-      // Open SortMenu glyph -> mounts in popupRoot, focuses checked item, Escape closes & restores focus to sort button.
-      const sortBtn = harness.screenContainer.querySelector<HTMLButtonElement>(".commodore-dock-button")!;
-      sortBtn.focus();
-      act(() => { sortBtn.click(); });
-      const sortMenu = popupRoot.querySelector<HTMLElement>(".commander-tab-menu");
-      expect(sortMenu).not.toBeNull();
-      const firstChecked = sortMenu!.querySelector<HTMLElement>('[aria-checked="true"]');
-      expect(firstChecked).not.toBeNull();
-      expect(popupDoc.activeElement).toBe(firstChecked);
-
-      // ArrowDown navigates rows using popupDoc.activeElement (cross-document safe).
-      fireKey(firstChecked!, "ArrowDown");
-      expect(popupDoc.activeElement).not.toBe(firstChecked);
-      expect(sortMenu!.contains(popupDoc.activeElement)).toBe(true);
-
-      fireKey(popupDoc, "Escape");
-      expect(popupRoot.querySelector(".commander-tab-menu")).toBeNull();
-      expect(document.activeElement).toBe(sortBtn);
     });
   },
 );
