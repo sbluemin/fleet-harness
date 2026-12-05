@@ -546,8 +546,8 @@ button.objectives-followup-meta:focus-visible { border-radius: var(--radius-xs);
 .objectives-followup-detail { padding: 2px 10px 10px 33px; display: flex; flex-direction: column; gap: 9px; }
 .objectives-followup-row.is-readonly + .objectives-followup-detail { padding-left: 10px; }
 .objectives-followup-lab { font-family: var(--font-ui); font-size: var(--t-2xs); letter-spacing: 0.05em; color: var(--text-tertiary); margin-bottom: 3px; }
-.objectives-followup-brief { margin: 0; color: var(--text-secondary); font-family: var(--font-content); font-size: calc(var(--font-content-size) * 12 / 14); line-height: 1.55; overflow-wrap: anywhere; max-height: calc(1.55em * 4); overflow: hidden; }
-.objectives-followup-brief.is-all { max-height: none; overflow: visible; }
+.objectives-followup-brief { margin: 0; color: var(--text-secondary); font-family: var(--font-content); font-size: calc(var(--font-content-size) * 12 / 14); line-height: 1.55; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.objectives-followup-brief.is-all { display: block; overflow: visible; }
 .objectives-followup-more { align-self: flex-start; border: 0; background: transparent; color: var(--brass-ink); padding: 0; cursor: pointer; font: inherit; font-size: var(--t-xs); }
 .objectives-followup-more:focus-visible { box-shadow: var(--focus-face); }
 .objectives-followup-ev { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; }

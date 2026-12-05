@@ -105,7 +105,18 @@ function FollowupCandidateItem({ candidate, selectable, checked, open, t, idPref
   useLayoutEffect(() => {
     const element = briefRef.current;
     if (!open || !element || briefAll) return;
-    setBriefOverflow(element.scrollHeight > element.clientHeight + 1);
+    const measure = () => setBriefOverflow(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth !== width) {
+        width = element.clientWidth;
+        measure();
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
   }, [open, candidate.brief, briefAll]);
   const detailId = `${idPrefix}-det-${candidate.id}`;
   const summaryId = `${idPrefix}-sum-${candidate.id}`;

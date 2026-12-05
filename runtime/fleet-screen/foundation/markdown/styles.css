@@ -1369,12 +1369,8 @@ code.hljs {
   overflow-wrap: anywhere;
 }
 
-.brief-markdown > :first-child {
-  margin-top: 0;
-}
-
-.brief-markdown > :last-child {
-  margin-bottom: 0;
+.brief-markdown :where(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) {
+  margin: 0;
 }
 
 .brief-markdown > * + * {
@@ -1382,7 +1378,6 @@ code.hljs {
 }
 
 .brief-markdown :is(h1, h2, h3, h4, h5, h6) {
-  margin: 0;
   font-family: inherit;
   font-size: 1.04em;
   font-weight: var(--weight-medium);
@@ -1398,13 +1393,8 @@ code.hljs {
   margin-top: 0.25em;
 }
 
-.brief-markdown p {
-  margin: 0;
-}
-
 .brief-markdown ul,
 .brief-markdown ol {
-  margin: 0;
   padding-left: 1.35em;
 }
 
@@ -1422,7 +1412,6 @@ code.hljs {
 }
 
 .brief-markdown blockquote {
-  margin: 0;
   padding: 0.05em 0 0.05em 0.75em;
   border: 0;
   border-left: 2px solid var(--hairline-strong);
