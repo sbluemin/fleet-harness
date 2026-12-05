@@ -17,7 +17,8 @@ import {
 } from "@fleet-console/ui/popup-layer";
 
 import "./approval.css";
-import { ApprovalActions, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
+import { useBrowserHandoffs } from "../../../browser/client/browser-surface.js";
+import { ApprovalActions, ApprovalBrowserHandoffCard, ApprovalCardFrame, ApprovalComputerCard, ApprovalDiff, DescriptionGlyph, HOLD_SECONDS, LOW_SECONDS, LifeRing, announceText, approvalSecondsLeft, formatApprovalTime, toastText, useApprovalAnswer } from "./cards.js";
 import { approvalAnnounce, approvalArrival, approvalItems, approvalOpen, approvalToasts, closeApprovalList, installApprovals, openApprovalList, subscribeApprovals, toggleApprovalList, type ApprovalItem } from "./store.js";
 
 const COMPACT_RING_PERIM = 148;
@@ -33,11 +34,20 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   const state = useConsoleState();
   const open = useSyncExternalStore(subscribeApprovals, approvalOpen, approvalOpen);
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
-  const pending = items.length;
-  const clock = useClock(items.some((item) => item.expiresAt !== undefined));
-  const urgent = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!)[0];
-  const waiting = items.filter((item) => item.type !== "computer.use").sort((a, b) => a.createdAt - b.createdAt);
-  const left = urgent ? approvalSecondsLeft(urgent.expiresAt, clock) : undefined;
+  const handoffs = useBrowserHandoffs();
+  const pending = items.length + handoffs.length;
+  const hasTimed = items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined);
+  const clock = useClock(hasTimed);
+  const urgentComputer = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!)[0];
+  const urgentHandoff = [...handoffs].sort((a, b) => (a.expiresAt ?? Number.POSITIVE_INFINITY) - (b.expiresAt ?? Number.POSITIVE_INFINITY))[0];
+  const pickBrowserUrgent =
+    urgentHandoff !== undefined
+    && (urgentComputer === undefined
+      || (urgentHandoff.expiresAt ?? Number.POSITIVE_INFINITY) <= (urgentComputer.expiresAt ?? Number.POSITIVE_INFINITY));
+  const urgent = pickBrowserUrgent ? undefined : urgentComputer;
+  const hasUrgent = pickBrowserUrgent || urgent !== undefined;
+  const urgentExpiresAt = pickBrowserUrgent ? urgentHandoff?.expiresAt : urgent?.expiresAt;
+  const left = urgentExpiresAt !== undefined ? approvalSecondsLeft(urgentExpiresAt, clock) : undefined;
   const low = left !== undefined && left <= LOW_SECONDS;
   const portion = left !== undefined ? Math.max(0, Math.min(1, left / HOLD_SECONDS)) : 1;
   const arrive = useArrivalSwing(items);
@@ -51,7 +61,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   const className = [
     "approval-entry",
     compact ? "is-compact" : "is-expanded",
-    pending === 0 ? "is-idle" : urgent ? "is-urgent" : "is-waiting",
+    pending === 0 ? "is-idle" : hasUrgent ? "is-urgent" : "is-waiting",
     low ? "is-low" : "",
     arrive ? "is-arrive" : "",
     open ? "is-active" : "",
@@ -68,7 +78,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
         title={ariaLabel}
         onClick={() => toggleApprovalList()}
       >
-        {urgent && left !== undefined ? (
+        {hasUrgent && left !== undefined ? (
           <svg className="approval-compact-ring" viewBox="0 0 42 42" aria-hidden="true">
             <rect
               className="approval-compact-ring-arc"
@@ -91,7 +101,13 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
   }
 
   let summary = "";
-  if (urgent && left !== undefined) {
+  if (pickBrowserUrgent && urgentHandoff) {
+    const label = urgentHandoff.actor || urgentHandoff.spaceLabel || urgentHandoff.tabTitle;
+    const base = label
+      ? t("approval.sidebarUrgentBrowserWithTitle", { title: label })
+      : t("approval.capsuleUrgentBrowser");
+    summary = pending > 1 ? t("approval.sidebarMore", { first: base, count: String(pending - 1) }) : base;
+  } else if (urgent && left !== undefined) {
     const objectiveId = text(urgent.payload.objectiveId);
     const objectiveTitle = objectiveId ? state.objectiveRecords.find((record) => record.id === objectiveId)?.title : undefined;
     const base = objectiveTitle ? t("approval.sidebarUrgentWithTitle", { title: objectiveTitle }) : t("approval.capsuleUrgent");
@@ -116,7 +132,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
         <span className="approval-entry-label">{t("approval.title")}</span>
         {pending > 0 ? <span className="approval-count num">{pending}</span> : null}
       </span>
-      {urgent && left !== undefined ? (
+      {hasUrgent && left !== undefined ? (
         <>
           <span className="approval-entry-sub">
             <span className="approval-entry-summary">{summary}</span>
@@ -254,7 +270,9 @@ function ApprovalList() {
   const t = useT();
   const layerId = usePopupLayerId();
   const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
-  const now = useClock(items.some((item) => item.expiresAt !== undefined));
+  const handoffs = useBrowserHandoffs();
+  const totalCount = items.length + handoffs.length;
+  const now = useClock(items.some((item) => item.expiresAt !== undefined) || handoffs.some((h) => h.expiresAt !== undefined));
   const urgent = items.filter((item) => item.type === "computer.use" && item.expiresAt !== undefined).sort((a, b) => a.expiresAt! - b.expiresAt!);
   const waiting = items.filter((item) => item.type !== "computer.use").sort((a, b) => a.createdAt - b.createdAt);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -284,15 +302,25 @@ function ApprovalList() {
         <span ref={nibRef} className="approval-nib" aria-hidden="true" />
         <header className="approval-surface-head">
           <h2 id="approval-surface-title">{t("approval.title")}</h2>
-          {items.length > 0 ? <p className="approval-surface-sub">{t("approval.headCount", { count: String(items.length) })}</p> : null}
+          {totalCount > 0 ? <p className="approval-surface-sub">{t("approval.headCount", { count: String(totalCount) })}</p> : null}
           <button type="button" className="approval-close" aria-label={t("approval.close")} onClick={() => closeApprovalList()}>✕</button>
         </header>
         <div className="approval-surface-scroll">
-          {urgent.length === 0 && waiting.length === 0 ? <div className="approval-empty"><strong>{t("approval.empty")}</strong><p>{t("approval.emptyMore")}</p></div> : null}
-          {urgent.length > 0 ? (
+          {urgent.length === 0 && handoffs.length === 0 && waiting.length === 0 ? <div className="approval-empty"><strong>{t("approval.empty")}</strong><p>{t("approval.emptyMore")}</p></div> : null}
+          {urgent.length > 0 || handoffs.length > 0 ? (
             <section>
               <h3 className="approval-group">{t("approval.now")}<span>{t("approval.nowNote")}</span></h3>
-              <div className="approval-stack">{urgent.map((item) => <ComputerRow key={item.id} item={item} now={now} />)}</div>
+              <div className="approval-stack">
+                {handoffs.map((handoff) => (
+                  <ApprovalBrowserHandoffCard
+                    key={`browser:${handoff.spaceId}`}
+                    handoff={handoff}
+                    now={now}
+                    onOpenTab={() => closeApprovalList()}
+                  />
+                ))}
+                {urgent.map((item) => <ComputerRow key={item.id} item={item} now={now} />)}
+              </div>
             </section>
           ) : null}
           {waiting.length > 0 ? (

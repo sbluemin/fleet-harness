@@ -1,6 +1,6 @@
 import * as React from "react";
 import type { DesktopBrowserSurface } from "@fleet-console/protocol/desktop/browser-surface";
-import { commodoreBrowserSpaceId, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop/browser-chrome";
+import { commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop/browser-chrome";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
@@ -90,7 +90,22 @@ export function resetBrowserSurfaceStateForTests(): void {
   for (const listener of columnOpenListeners) listener();
 }
 
-// ---------- 서버별 메타 상태(`driving` · `tabCount` · `closedTabs`) ----------
+// ---------- 서버별 메타 상태(`driving` · `tabCount` · `closedTabs` · `handoffs`) ----------
+
+/** C1: 에이전트가 `handoff`로 사람 조치를 기다리는 브라우저 스페이스 요약. */
+export interface BrowserHandoffItem {
+  readonly spaceId: string;
+  readonly commodoreId: string | null;
+  readonly spaceLabel: string;
+  readonly reason: string;
+  readonly expiresAt?: number;
+  readonly requestedAt?: number;
+  readonly tabId?: string;
+  readonly tabTitle?: string;
+  readonly actor?: string;
+}
+
+const EMPTY_HANDOFFS: readonly BrowserHandoffItem[] = Object.freeze([]);
 
 interface ServerBrowserSurfaceStore {
   readonly surface: PageSurface;
@@ -99,14 +114,85 @@ interface ServerBrowserSurfaceStore {
   driving: boolean;
   tabCount: number;
   closedTabs: number | null;
+  handoffs: readonly BrowserHandoffItem[];
   readonly listeners: Set<() => void>;
   ensureStarted(): void;
   syncPresentationSubscription(pages: PageSlot | null): void;
   dispose(): void;
 }
 
-function readMeta(frame: { readonly driving?: unknown; readonly tabs?: unknown }): { driving: boolean; tabCount: number } {
-  return { driving: frame.driving === true, tabCount: Array.isArray(frame.tabs) ? frame.tabs.length : 0 };
+function readHandoffs(spaces: unknown): readonly BrowserHandoffItem[] {
+  if (!Array.isArray(spaces)) return EMPTY_HANDOFFS;
+  const result: BrowserHandoffItem[] = [];
+  for (const raw of spaces) {
+    if (!raw || typeof raw !== "object") continue;
+    const space = raw as {
+      id?: unknown;
+      label?: unknown;
+      control?: unknown;
+      attention?: {
+        reason?: unknown;
+        expiresAt?: unknown;
+        requestedAt?: unknown;
+        tabId?: unknown;
+        tabTitle?: unknown;
+        actor?: unknown;
+      } | null;
+    };
+    if (typeof space.id !== "string" || space.control !== "user" || !space.attention) {
+      continue;
+    }
+    const att = space.attention;
+    if (typeof att.reason !== "string" || !att.reason) {
+      continue;
+    }
+    result.push({
+      spaceId: space.id,
+      commodoreId: commodoreOfBrowserSpace(space.id),
+      spaceLabel: typeof space.label === "string" ? space.label : "",
+      reason: att.reason,
+      ...(typeof att.expiresAt === "number" && Number.isFinite(att.expiresAt) ? { expiresAt: att.expiresAt } : {}),
+      ...(typeof att.requestedAt === "number" && Number.isFinite(att.requestedAt) ? { requestedAt: att.requestedAt } : {}),
+      ...(typeof att.tabId === "string" && att.tabId ? { tabId: att.tabId } : {}),
+      ...(typeof att.tabTitle === "string" && att.tabTitle ? { tabTitle: att.tabTitle } : {}),
+      ...(typeof att.actor === "string" && att.actor ? { actor: att.actor } : {}),
+    });
+  }
+  return result.length > 0 ? result : EMPTY_HANDOFFS;
+}
+
+function sameHandoffs(a: readonly BrowserHandoffItem[], b: readonly BrowserHandoffItem[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.spaceId !== right.spaceId
+      || left.spaceLabel !== right.spaceLabel
+      || left.reason !== right.reason
+      || left.expiresAt !== right.expiresAt
+      || left.requestedAt !== right.requestedAt
+      || left.tabId !== right.tabId
+      || left.tabTitle !== right.tabTitle
+      || left.actor !== right.actor
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function readMeta(frame: { readonly driving?: unknown; readonly tabs?: unknown; readonly spaces?: unknown }): {
+  driving: boolean;
+  tabCount: number;
+  handoffs: readonly BrowserHandoffItem[];
+} {
+  return {
+    driving: frame.driving === true,
+    tabCount: Array.isArray(frame.tabs) ? frame.tabs.length : 0,
+    handoffs: readHandoffs(frame.spaces),
+  };
 }
 
 function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurfaceStore {
@@ -118,6 +204,7 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
   let driving = false;
   let tabCount = 0;
   let closedTabs: number | null = null;
+  let handoffs: readonly BrowserHandoffItem[] = EMPTY_HANDOFFS;
   let hasMetaFrame = false;
   let started = false;
   let disposed = false;
@@ -132,11 +219,12 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     for (const listener of listeners) listener();
   };
 
-  const applyMeta = (next: { readonly driving: boolean; readonly tabCount: number }) => {
+  const applyMeta = (next: { readonly driving: boolean; readonly tabCount: number; readonly handoffs: readonly BrowserHandoffItem[] }) => {
     hasMetaFrame = true;
-    if (next.driving === driving && next.tabCount === tabCount) return;
+    if (next.driving === driving && next.tabCount === tabCount && sameHandoffs(next.handoffs, handoffs)) return;
     driving = next.driving;
     tabCount = next.tabCount;
+    handoffs = next.handoffs;
     notify();
   };
 
@@ -189,6 +277,8 @@ function createServerBrowserSurfaceStore(server: ServerStore): ServerBrowserSurf
     set tabCount(value: number) { tabCount = value; },
     get closedTabs() { return closedTabs; },
     set closedTabs(value: number | null) { closedTabs = value; },
+    get handoffs() { return handoffs; },
+    set handoffs(value: readonly BrowserHandoffItem[]) { handoffs = value; },
     listeners,
     ensureStarted() {
       if (started || disposed) return;
@@ -270,6 +360,7 @@ function useServerBrowserMeta<T>(select: (store: ServerBrowserSurfaceStore) => T
 const selectDriving = (store: ServerBrowserSurfaceStore): boolean => store.driving;
 const selectTabCount = (store: ServerBrowserSurfaceStore): number => store.tabCount;
 const selectClosedTabs = (store: ServerBrowserSurfaceStore): number | null => store.closedTabs;
+const selectHandoffs = (store: ServerBrowserSurfaceStore): readonly BrowserHandoffItem[] => store.handoffs;
 
 /** 지금 열려 있는 표면(`PageSlot.presentation` 투영). `pages === null`이거나 닫혀 있으면 null. */
 export function useBrowserSurface(): DesktopBrowserSurface | null {
@@ -301,6 +392,69 @@ export function useBrowserTabCount(): number {
 /** 브라우저가 닫혔고 그때 탭이 남아 있었으면 그 수, 아니면 null. 한 번의 닫힘에 한 줄만 서게 한다. */
 export function useBrowserClosedTabs(): number | null {
   return useServerBrowserMeta(selectClosedTabs, null);
+}
+
+/** C1: 지금 사람 조치를 기다리는 플릿 브라우저 핸드오프 목록(칸이 닫혀 있거나 다른 화면이어도 즉시 반영). */
+export function useBrowserHandoffs(): readonly BrowserHandoffItem[] {
+  return useServerBrowserMeta(selectHandoffs, EMPTY_HANDOFFS);
+}
+
+/** C1: 특정 사령관 스페이스에 대기 중인 브라우저 핸드오프 1건. */
+export function useCommodoreBrowserHandoff(commodoreId: string | null): BrowserHandoffItem | null {
+  const handoffs = useBrowserHandoffs();
+  if (!commodoreId) return null;
+  return handoffs.find((item) => item.commodoreId === commodoreId) ?? null;
+}
+
+/** C1: 핸드오프를 요청한 스페이스·탭을 즉시 연다. */
+export async function openBrowserHandoffTab(spaceId: string, tabId?: string): Promise<void> {
+  openBrowserPane();
+  const pages = getScreenSlots()?.pages ?? null;
+  const surface = resolveActiveBrowserPageSurface();
+  if (pages !== null && surface !== null && spaceId) {
+    selectBrowserSpaceForSurface(pages, surface, spaceId);
+  }
+  const server = getActiveServer();
+  if (server === null || !tabId) return;
+  try {
+    await server.request(`${endpoint}/tabs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "select", tabId }),
+    });
+  } catch { /* 탭 전환 실패는 다음 시도에 맡긴다 */ }
+}
+
+/** C1: 핸드오프 대기 시간을 연장한다(기본 2분 = 120000ms). */
+export async function extendBrowserHandoff(spaceId: string, extendMs = 120_000): Promise<boolean> {
+  const server = getActiveServer();
+  if (server === null) return false;
+  try {
+    const response = await server.request(`${endpoint}/control`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ spaceId, action: "extend", extendMs }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** C1: 사람 조치를 마치고 에이전트에게 제어권을 돌려준다. */
+export async function returnBrowserHandoff(spaceId: string): Promise<boolean> {
+  const server = getActiveServer();
+  if (server === null) return false;
+  try {
+    const response = await server.request(`${endpoint}/control`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ spaceId, action: "return" }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** 열려 있는 독립 창을 앞으로 부른다. 표면이 없거나 칸이면 아무것도 하지 않고 false. */

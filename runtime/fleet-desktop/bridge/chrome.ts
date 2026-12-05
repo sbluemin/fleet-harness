@@ -15,6 +15,8 @@ import type { BridgeDocumentRole } from "./shell.js";
  */
 
 import type {
+  DesktopBrowserActiveAction,
+  DesktopBrowserAttention,
   DesktopBrowserChrome,
   DesktopBrowserChromeSpace,
   DesktopBrowserChromeTab,
@@ -22,6 +24,7 @@ import type {
   DesktopBrowserPageDialog,
   DesktopBrowserPointer,
   DesktopBrowserSpaceKind,
+  DesktopBrowserTabViewport,
   DesktopBrowserViewportPreset,
 } from "@fleet-console/protocol/desktop/browser-chrome";
 import {
@@ -38,6 +41,8 @@ import { CONNECTION_ID_PATTERN } from "./connections.js";
 import type { BridgeEventAudience, BridgeEventSpec } from "./shell.js";
 
 export type {
+  DesktopBrowserActiveAction,
+  DesktopBrowserAttention,
   DesktopBrowserChrome,
   DesktopBrowserChromeSpace,
   DesktopBrowserChromeTab,
@@ -45,6 +50,7 @@ export type {
   DesktopBrowserPageDialog,
   DesktopBrowserPointer,
   DesktopBrowserSpaceKind,
+  DesktopBrowserTabViewport,
   DesktopBrowserViewportPreset,
 };
 
@@ -139,6 +145,8 @@ export interface ChromeControl {
   readonly holder: "agent" | "user";
   readonly spaceId: string;
   readonly reason: string | null;
+  readonly attention?: DesktopBrowserAttention | null;
+  readonly activeAction?: DesktopBrowserActiveAction | null;
   readonly pointer: ChromeControlPointer | null;
 }
 
@@ -645,10 +653,25 @@ export const CHROME_BRIDGE_ACTIONS = {
     name: "chrome.setControl",
     budget: { capacity: 10, refillPerSecond: 3 },
     detachedAllowed: true,
-    validate: (raw): { readonly surface: ChromeSurfaceRef; readonly control: "take" | "return" | "stop" } | null => {
+    validate: (raw): {
+      readonly surface: ChromeSurfaceRef;
+      readonly control: "take" | "return" | "stop" | "extend";
+      readonly extendMs?: number;
+    } | null => {
       if (!isRecord(raw)) return null;
       const surface = validateSurfaceRef(raw.surface);
-      if (!surface || (raw.control !== "take" && raw.control !== "return" && raw.control !== "stop")) return null;
+      if (
+        !surface
+        || (raw.control !== "take" && raw.control !== "return" && raw.control !== "stop" && raw.control !== "extend")
+      ) {
+        return null;
+      }
+      if (raw.extendMs !== undefined) {
+        if (typeof raw.extendMs !== "number" || !Number.isInteger(raw.extendMs) || raw.extendMs < 1_000 || raw.extendMs > 600_000) {
+          return null;
+        }
+        return { surface, control: raw.control, extendMs: raw.extendMs };
+      }
       return { surface, control: raw.control };
     },
   }),

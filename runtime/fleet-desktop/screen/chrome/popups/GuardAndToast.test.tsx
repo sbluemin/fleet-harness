@@ -122,7 +122,7 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     return { host, popupDoc, popupRoot, fake, actions, renderWith };
   }
 
-  it("renders ControlGuard in show() with agent page-shield vs user pass-through, zoom-adjusted cursor, and nudge", () => {
+  it("renders ControlGuard in show() with agent page-shield vs user pass-through, single-scaled cursor, and handoff extend", () => {
     const base = makeSnapshot();
     const agentSnapshot: ChromeSnapshot = {
       ...base,
@@ -131,7 +131,15 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
         holder: "agent",
         spaceId: "default",
         reason: null,
-        pointer: { x: 250, y: 125, kind: "click", seq: 7, actor: "Commander" },
+        activeAction: { tabId: "tab-1", actor: "Commander", tool: "act", summary: "click #submit", startedAt: Date.now() },
+        pointer: {
+          // Already zoom-divided by `control.ts` (250 / 1.25 = 200, 125 / 1.25 = 100).
+          x: 200,
+          y: 100,
+          kind: "click",
+          seq: 7,
+          actor: "Commander",
+        },
       },
     };
 
@@ -144,13 +152,15 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     expect(layer.style.pointerEvents).toBe("none");
     expect(layer.style.zIndex).toBe(String(CHROME_POPUP_Z.guard));
 
-    // Agent mode: page-area wrapper blocks clicks (pointer-events: auto), renders FX and cursor with zoom division.
+    // Agent mode: page-area wrapper blocks clicks (pointer-events: auto), renders original 6-layer FX and cursor without double zoom division.
     const guard = popupRoot.querySelector<HTMLElement>(".fc-guard")!;
     expect(guard.classList.contains("is-agent")).toBe(true);
     expect(guard.style.pointerEvents).toBe("auto");
     expect(guard.style.getPropertyValue("--fc-guard-x")).toBe("200px");
     expect(guard.style.getPropertyValue("--fc-guard-y")).toBe("100px");
     expect(popupRoot.querySelector(".fc-guard-fx")).not.toBeNull();
+    expect(popupRoot.querySelector(".fc-guard-dots")).not.toBeNull();
+    expect(popupRoot.querySelector(".fc-guard-halo")).not.toBeNull();
     expect(popupRoot.querySelector(".fc-guard-cursor-label")?.textContent).toBe("Commander");
     expect(popupRoot.querySelector(".fc-guard-ripple.is-go")).not.toBeNull();
 
@@ -160,19 +170,27 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     });
     const pill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
     expect(pill.classList.contains("is-nudge")).toBe(true);
+    expect(pill.textContent).toContain("Clicking");
+    expect(pill.textContent).not.toContain("click #submit");
 
     // Take over button emits control: "take".
     const buttons = pill.querySelectorAll<HTMLButtonElement>(".fc-guard-button");
     act(() => buttons[0]!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "take" });
 
-    // User mode: page-area wrapper is pointer-events: none; ONLY the pill is pointer-events: auto.
+    // User mode with attention: page-area wrapper is pointer-events: none; ONLY the pill is pointer-events: auto, with countdown + extend.
     renderWith({
       ...base,
       control: {
         holder: "user",
         spaceId: "default",
         reason: "Complete 2FA login",
+        attention: {
+          reason: "Complete 2FA login",
+          actor: "M3",
+          tabTitle: "Sign in",
+          expiresAt: Date.now() + 90_000,
+        },
         pointer: null,
       },
     });
@@ -185,11 +203,14 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     expect(userPill.style.pointerEvents).toBe("auto");
     expect(userPill.textContent).toContain("Complete 2FA login");
     expect(userPill.textContent).toContain("Needs your action");
+    expect(userPill.querySelector(".fc-guard-countdown")).not.toBeNull();
 
     const userButtons = userPill.querySelectorAll<HTMLButtonElement>(".fc-guard-button");
     act(() => userButtons[0]!.click());
-    expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return" });
+    expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "extend", extendMs: 120_000 });
     act(() => userButtons[1]!.click());
+    expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return" });
+    act(() => userButtons[2]!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "stop" });
   });
 

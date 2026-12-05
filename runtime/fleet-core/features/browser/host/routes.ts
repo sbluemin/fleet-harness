@@ -270,12 +270,13 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
       if (action === "viewport") {
         const preset = body.preset === "responsive" || body.preset === "mobile" || body.preset === "tablet" ? body.preset : undefined;
         const colorScheme = body.colorScheme === "light" || body.colorScheme === "dark" ? body.colorScheme : body.colorScheme === null ? null : undefined;
+        const targetTabId = typeof body.tabId === "string" && body.tabId ? body.tabId : undefined;
         // 원격 시청 셸의 요청은 두 가지다 — 스테이지 크기 선언(전이 맞춤)과 맞춤 해제. 그 밖의 프리셋·색 구성은 로컬과 같다.
         const remoteFit = isRemoteBrowserControl(req)
           ? (typeof body.width === "number" && typeof body.height === "number" ? "set" : "clear" as const)
           : undefined;
         const remoteFitOwner = remoteFit !== undefined ? (deps.remoteFitOwner?.(req) ?? undefined) : undefined;
-        writeJson(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, colorScheme }, "user", spaceId(body), { remoteFit, ...(remoteFitOwner ? { remoteFitOwner } : {}) }) }); return true;
+        writeJson(res, 200, { viewport: await browserService.setViewport(objectiveId, { preset, width: typeof body.width === "number" ? body.width : undefined, height: typeof body.height === "number" ? body.height : undefined, colorScheme }, "user", spaceId(body), { remoteFit, ...(remoteFitOwner ? { remoteFitOwner } : {}), ...(targetTabId ? { tabId: targetTabId } : {}) }) }); return true;
       }
       if (action === "surface") {
         if ((body.action !== "open" && body.action !== "close" && body.action !== "focus" && body.action !== "mode")
@@ -285,10 +286,11 @@ export function createBrowserRouter(deps: BrowserRouteDeps): RouteHandler {
         writeJson(res, 200, { surface: browserService.state(objectiveId).surface }); return true;
       }
       if (action === "control") {
-        // 사람의 제어 동작 — 셸이 그린 알약의 가져오기·돌려주기·중지가 이 길로 온다. 원격 Desktop 도 같은 setControl 이다.
+        // 사람의 제어 동작 — 셸이 그린 알약의 가져오기·돌려주기·중지·시간 연장이 이 길로 온다. 원격 Desktop 도 같은 setControl 이다.
         const space = spaceId(body);
-        if (!space || (body.action !== "take" && body.action !== "return" && body.action !== "stop")) { writeJson(res, 400, { error: "invalid_request" }); return true; }
-        writeJson(res, 200, { spaceId: space, control: browserService.setControl(objectiveId, space, body.action) }); return true;
+        if (!space || (body.action !== "take" && body.action !== "return" && body.action !== "stop" && body.action !== "extend")) { writeJson(res, 400, { error: "invalid_request" }); return true; }
+        const extendMs = typeof body.extendMs === "number" && Number.isFinite(body.extendMs) ? body.extendMs : undefined;
+        writeJson(res, 200, { spaceId: space, control: browserService.setControl(objectiveId, space, body.action, extendMs) }); return true;
       }
       if (action === "input") { writeJson(res, 200, { accepted: true, ...await browserService.dispatchRemoteInput(objectiveId, body) }); return true; }
       if (action === "select-popup") { await browserService.selectPopup(objectiveId, body); writeJson(res, 200, { accepted: true }); return true; }

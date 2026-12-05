@@ -27,7 +27,13 @@ import type { ChromeBridgeClient, ChromeControl, ChromeSnapshot } from "../../..
 import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
 import { AgentGlyph, PointerGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
-import { shownSpaceOf, spaceName } from "../model.js";
+import {
+  activeTabOf,
+  computeEmulatedFrameInPage,
+  formatActiveActionStatus,
+  shownSpaceOf,
+  spaceName,
+} from "../model.js";
 import { ChromePopupPortal } from "./ChromePopupPortal.js";
 import type { ViewportRect } from "./geometry.js";
 import { computeGuardSlotRect, useChromePopupPool } from "./pool-context.js";
@@ -35,6 +41,12 @@ import { computeGuardSlotRect, useChromePopupPool } from "./pool-context.js";
 /** Pointer glyph tip offset matching 18px rendered icon (guard.ts:6). */
 const CURSOR_TIP_X = (3.2 * 18) / 16;
 const CURSOR_TIP_Y = (2.6 * 18) / 16;
+const HANDOFF_EXTEND_MS = 120_000;
+
+function formatCountdown(seconds: number): string {
+  const clamped = Math.max(0, seconds);
+  return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, "0")}`;
+}
 
 export interface ControlGuardProps {
   readonly state: ChromeSnapshot;
@@ -62,8 +74,18 @@ export function ControlGuard({
   const [nudgeTick, setNudgeTick] = useState(0);
   const [cursorPlaced, setCursorPlaced] = useState(false);
   const [clickSeq, setClickSeq] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const agent = control.holder === "agent";
+  const attention = !agent ? (control.attention ?? null) : null;
+  const hasCountdown = attention?.expiresAt !== undefined;
+
+  useEffect(() => {
+    if (!hasCountdown) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [hasCountdown]);
 
   // Keep `guard` slot topmost (zIndex 50): full `pageRect` in agent mode, tight `.fc-guard-pill` box in user mode.
   useLayoutEffect(() => {
@@ -119,7 +141,7 @@ export function ControlGuard({
     return () => {
       observer.disconnect();
     };
-  }, [pool, hostRect, agent, control.holder, control.reason, pageRect]);
+  }, [pool, hostRect, agent, control.holder, control.reason, attention?.expiresAt, attention?.tabTitle, pageRect]);
 
   // Park `guard` slot ONLY on unmount (depend strictly on stable `pool`).
   useEffect(() => {
@@ -128,6 +150,7 @@ export function ControlGuard({
       pool.setSlotRect("guard", null);
     };
   }, [pool]);
+
   const pointer = agent ? control.pointer : null;
   const pointerSeq = pointer?.seq ?? null;
   const pointerKind = pointer?.kind ?? null;
@@ -167,26 +190,52 @@ export function ControlGuard({
   }, [pointerSeq, pointerKind]);
 
   const space = shownSpaceOf(state);
+  const activeTab = activeTabOf(state);
   const displaySpaceName = spaceName(t, space);
-  const titleText = control.reason ?? displaySpaceName;
+  const isAsked = !agent && Boolean(attention?.reason || control.reason);
+  const secondsLeft = attention?.expiresAt !== undefined
+    ? Math.max(0, Math.ceil((attention.expiresAt - now) / 1_000))
+    : null;
+  const isLowTime = secondsLeft !== null && secondsLeft <= 30;
+
+  // C2: Show actual working actor + 1-line current action in agent mode; handoff reason + actor/tab + countdown in user mode.
+  const activeActorName = control.activeAction?.actor || pointer?.actor || displaySpaceName;
+  const titleText = agent
+    ? activeActorName
+    : (attention?.reason ?? control.reason ?? displaySpaceName);
   const statusText = agent
-    ? t("control.agent")
-    : control.reason
-      ? `${displaySpaceName} · ${t("control.needsYou")}`
+    ? formatActiveActionStatus(control.activeAction, t)
+    : isAsked
+      ? [
+          attention?.actor || displaySpaceName,
+          attention?.tabTitle,
+          t("control.needsYou"),
+          secondsLeft !== null ? t("control.remaining", { time: formatCountdown(secondsLeft) }) : null,
+        ].filter(Boolean).join(" · ")
       : t("control.user");
+
   const primaryText = t(agent ? "control.take" : "control.return");
   const stopText = t("control.stop");
   const pillAriaLabel = `${displaySpaceName} · ${t(agent ? "control.agent" : "control.user")}`;
 
+  // Defect #2 fix: `control.ts` already divides pointer x/y by `state.zoom`.
+  // Do NOT divide by zoom a second time here.
   const zoom = state.zoom > 0 && Number.isFinite(state.zoom) ? state.zoom : 1;
-  const cursorX = pointer ? pointer.x / zoom : null;
-  const cursorY = pointer ? pointer.y / zoom : null;
+  const cursorX = pointer ? pointer.x : null;
+  const cursorY = pointer ? pointer.y : null;
   const cursorActor = pointer
     ? pointer.actor || (space?.kind === "commodore" ? displaySpaceName : t("control.cursor.agent"))
     : "";
 
   const hasRect = pageRect !== null && pageRect.width > 0 && pageRect.height > 0;
   const roomPx = Math.max(120, (hasRect ? pageRect.width : 560) - 16);
+  const effectiveViewport = activeTab?.viewport ?? state.chrome?.viewport ?? null;
+  const emulatedFrame = computeEmulatedFrameInPage(
+    hasRect ? pageRect.width : 0,
+    hasRect ? pageRect.height : 0,
+    effectiveViewport,
+    zoom,
+  );
 
   const guardStyle: CSSProperties = {
     position: "fixed",
@@ -210,6 +259,17 @@ export function ControlGuard({
       : {}),
   };
 
+  const stageStyle: CSSProperties = hasRect
+    ? {
+        left: `${emulatedFrame.offsetX}px`,
+        top: `${emulatedFrame.offsetY}px`,
+        width: `${emulatedFrame.width}px`,
+        height: `${emulatedFrame.height}px`,
+      }
+    : {
+        inset: "0px",
+      };
+
   const handleBlockedPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
     if (!agent) return;
     if (pillRef.current && pillRef.current.contains(event.target as Node)) return;
@@ -230,45 +290,47 @@ export function ControlGuard({
     >
       <div
         ref={guardRef}
-        className={`fc-guard ${agent ? "is-agent" : "is-user"}${control.reason ? " is-asked" : ""}`}
+        className={`fc-guard ${agent ? "is-agent" : "is-user"}${isAsked ? " is-asked" : ""}${isLowTime ? " is-low-time" : ""}`}
         title={agent ? t("control.locked") : undefined}
         style={guardStyle}
         onPointerDown={handleBlockedPointerDown}
       >
         {agent && (
-          <div className="fc-guard-fx" aria-hidden="true">
-            <div className="fc-guard-dots" />
-            <div className="fc-guard-halo" />
-            {SPECTRUM_SIDES.map((side) => (
-              <div key={`${side}-a`} className={`fc-guard-spectrum ${side}`} />
-            ))}
-            {SPECTRUM_SIDES.map((side) => (
-              <div key={`${side}-b`} className={`fc-guard-spectrum ${side} b`} />
-            ))}
-            <div className="fc-guard-edge" />
-            <div className="fc-guard-beam" />
-            <div className="fc-guard-corner tl" />
-            <div className="fc-guard-corner tr" />
-            <div className="fc-guard-corner br" />
-            <div className="fc-guard-corner bl" />
-            <div
-              key={clickSeq !== null ? `ripple-${clickSeq}` : "ripple-idle"}
-              className={`fc-guard-ripple${clickSeq !== null ? " is-go" : ""}`}
-            />
-          </div>
-        )}
+          <div className="fc-guard-stage" style={stageStyle}>
+            <div className="fc-guard-fx" aria-hidden="true">
+              <div className="fc-guard-dots" />
+              <div className="fc-guard-halo" />
+              {SPECTRUM_SIDES.map((side) => (
+                <div key={`${side}-a`} className={`fc-guard-spectrum ${side}`} />
+              ))}
+              {SPECTRUM_SIDES.map((side) => (
+                <div key={`${side}-b`} className={`fc-guard-spectrum ${side} b`} />
+              ))}
+              <div className="fc-guard-edge" />
+              <div className="fc-guard-beam" />
+              <div className="fc-guard-corner tl" />
+              <div className="fc-guard-corner tr" />
+              <div className="fc-guard-corner br" />
+              <div className="fc-guard-corner bl" />
+              <div
+                key={clickSeq !== null ? `ripple-${clickSeq}` : "ripple-idle"}
+                className={`fc-guard-ripple${clickSeq !== null ? " is-go" : ""}`}
+              />
+            </div>
 
-        {agent && pointer !== null && cursorX !== null && cursorY !== null && (
-          <div
-            className={`fc-guard-cursor is-shown${cursorPlaced ? " is-placed" : ""}${clickSeq !== null ? " is-click" : ""}`}
-            aria-hidden="true"
-            style={{
-              transform: `translate(${cursorX - CURSOR_TIP_X}px, ${cursorY - CURSOR_TIP_Y}px)`,
-            }}
-            onAnimationEnd={() => setClickSeq(null)}
-          >
-            <PointerGlyph size={18} />
-            <span className="fc-guard-cursor-label">{cursorActor}</span>
+            {pointer !== null && cursorX !== null && cursorY !== null && (
+              <div
+                className={`fc-guard-cursor is-shown${cursorPlaced ? " is-placed" : ""}${clickSeq !== null ? " is-click" : ""}`}
+                aria-hidden="true"
+                style={{
+                  transform: `translate(${cursorX - CURSOR_TIP_X}px, ${cursorY - CURSOR_TIP_Y}px)`,
+                }}
+                onAnimationEnd={() => setClickSeq(null)}
+              >
+                <PointerGlyph size={18} />
+                <span className="fc-guard-cursor-label">{cursorActor}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -285,13 +347,36 @@ export function ControlGuard({
             {agent ? <AgentGlyph size={12} /> : <PointerGlyph size={12} />}
           </span>
           <span className="fc-guard-who">
-            <strong className="fc-guard-title" title={control.reason ?? ""}>
-              {titleText}
-            </strong>
+            <span className="fc-guard-title-row">
+              <strong className="fc-guard-title" title={attention?.reason ?? control.reason ?? ""}>
+                {titleText}
+              </strong>
+              {isAsked && secondsLeft !== null && (
+                <span className={`fc-guard-countdown${isLowTime ? " is-low" : ""}`}>
+                  {formatCountdown(secondsLeft)}
+                </span>
+              )}
+            </span>
             <small className="fc-guard-status">{statusText}</small>
           </span>
+          {isAsked && attention?.expiresAt !== undefined && (
+            <button
+              className="fc-guard-button is-extend"
+              type="button"
+              title={t("control.extendTitle")}
+              onClick={() => {
+                void actions.setControl({
+                  surface: state.surface,
+                  control: "extend",
+                  extendMs: HANDOFF_EXTEND_MS,
+                });
+              }}
+            >
+              {t("control.extend")}
+            </button>
+          )}
           <button
-            className="fc-guard-button"
+            className={`fc-guard-button${isAsked ? " is-return-primary" : ""}`}
             type="button"
             onClick={() => {
               void actions.setControl({

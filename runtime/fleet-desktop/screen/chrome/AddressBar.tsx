@@ -472,6 +472,48 @@ export function AddressBar({
           </div>
         </form>
 
+        {model.bgActiveAction && (
+          <button
+            className="fc-bg-action-chip"
+            type="button"
+            title={`${model.bgActiveAction.actor} · ${model.bgActiveAction.summary}`}
+            onClick={() => {
+              void actions.selectTab({ surface: state.surface, tabId: model.bgActiveAction!.tabId });
+            }}
+          >
+            <span className="fc-bg-action-dot" aria-hidden="true" />
+            <span className="fc-bg-action-text">{t("bgAction.working")}</span>
+            <span className="fc-bg-action-go">→ {t("bgAction.go")}</span>
+          </button>
+        )}
+
+        {model.agentViewport && (
+          <span
+            className="fc-viewport-chip"
+            title={t("viewport.setByAgent", {
+              width: String(model.agentViewport.width),
+              height: String(model.agentViewport.height),
+            })}
+          >
+            <span className="fc-viewport-chip-text">
+              {t("viewport.setByAgent", {
+                width: String(model.agentViewport.width),
+                height: String(model.agentViewport.height),
+              })}
+            </span>
+            <button
+              className="fc-viewport-reset"
+              type="button"
+              disabled={model.viewLocked || state.busy}
+              onClick={() => {
+                void actions.setViewport({ surface: state.surface, preset: "responsive" });
+              }}
+            >
+              {t("viewport.reset")}
+            </button>
+          </span>
+        )}
+
         {!effectiveOverflow.collapseDetach && (
           <button
             className="fc-icon fc-detach"
@@ -547,7 +589,7 @@ export function AddressBar({
 
         {model.showClose && (
           <button
-            className="fc-icon fc-close-view"
+            className={`fc-icon fc-close-view${model.winDockedCloseSep ? " is-win-docked" : ""}`}
             type="button"
             title={model.closeLabel}
             aria-label={model.closeLabel}
@@ -556,6 +598,7 @@ export function AddressBar({
             ×
           </button>
         )}
+        {model.winDockedCloseSep && <span className="fc-win-caption-sep" aria-hidden="true" />}
       </div>
 
       <span className="fc-pad fc-pad-tail" style={{ width: `${model.trailingPx}px` }} aria-hidden="true" />

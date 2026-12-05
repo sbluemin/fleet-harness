@@ -330,6 +330,17 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
             },
           }
         : {}),
+      ...(tab.viewport
+        ? {
+            viewport: {
+              preset: tab.viewport.preset,
+              width: tab.viewport.width,
+              height: tab.viewport.height,
+              setBy: tab.viewport.setBy,
+            },
+          }
+        : {}),
+      ...(tab.activeActor !== undefined ? { activeActor: tab.activeActor } : {}),
     })),
     spaces: raw.spaces.map((space) => ({
       id: space.id,
@@ -342,7 +353,14 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
       ...(space.attention !== undefined
         ? {
             attention: space.attention
-              ? { reason: space.attention.reason }
+              ? {
+                  reason: space.attention.reason,
+                  ...(space.attention.expiresAt !== undefined ? { expiresAt: space.attention.expiresAt } : {}),
+                  ...(space.attention.requestedAt !== undefined ? { requestedAt: space.attention.requestedAt } : {}),
+                  ...(space.attention.tabId !== undefined ? { tabId: space.attention.tabId } : {}),
+                  ...(space.attention.tabTitle !== undefined ? { tabTitle: space.attention.tabTitle } : {}),
+                  ...(space.attention.actor !== undefined ? { actor: space.attention.actor } : {}),
+                }
               : null,
           }
         : {}),
@@ -356,6 +374,19 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
                   kind: space.pointer.kind,
                   seq: space.pointer.seq,
                   ...(space.pointer.actor !== undefined ? { actor: space.pointer.actor } : {}),
+                }
+              : null,
+          }
+        : {}),
+      ...(space.activeAction !== undefined
+        ? {
+            activeAction: space.activeAction
+              ? {
+                  tabId: space.activeAction.tabId,
+                  actor: space.activeAction.actor,
+                  tool: space.activeAction.tool,
+                  summary: space.activeAction.summary,
+                  startedAt: space.activeAction.startedAt,
                 }
               : null,
           }

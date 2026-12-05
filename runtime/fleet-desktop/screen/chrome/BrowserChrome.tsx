@@ -28,7 +28,7 @@ import type {
 } from "../../bridge/chrome.js";
 import { AddressBar, type AddressBarSubmitHandle } from "./AddressBar.js";
 import { createChromeTranslator } from "./messages.js";
-import { activeTabOf, deriveAddressBarOverflowLayout, isAgentLocked, isChromeViewLocked } from "./model.js";
+import { activeTabOf, deriveAddressBarOverflowLayout, isAgentLocked, isChromeViewLocked, shownSpaceOf } from "./model.js";
 import { PageArea } from "./PageArea.js";
 import {
   AnnotateOverlay,
@@ -407,6 +407,17 @@ function BrowserChromeInner({
     };
   }, [horizontal]);
 
+  const hasBgChip = useMemo(() => {
+    const curSpace = shownSpaceOf(state);
+    const activeAction = curSpace?.activeAction ?? state.control?.activeAction ?? null;
+    return Boolean(activeAction && activeAction.tabId && activeAction.tabId !== (state.chrome?.activeTabId ?? null));
+  }, [state]);
+
+  const hasViewportChip = useMemo(() => {
+    const vp = activeTab?.viewport ?? state.chrome?.viewport ?? null;
+    return Boolean(vp && vp.preset !== "responsive" && vp.width > 0 && vp.height > 0);
+  }, [activeTab?.viewport, state.chrome?.viewport]);
+
   const addressBarOverflow = useMemo(
     () =>
       deriveAddressBarOverflowLayout({
@@ -416,8 +427,9 @@ function BrowserChromeInner({
         showNav: !viewLocked,
         showClose: state.mode === "pane" || viewing,
         showViewMark: viewing,
+        extraChipPx: (hasBgChip ? 148 : 0) + (hasViewportChip ? 168 : 0),
       }),
-    [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, state.mode, viewing],
+    [stripWidthPx, horizontal, state.leading, state.trailing, viewLocked, state.mode, viewing, hasBgChip, hasViewportChip],
   );
 
   const handleToggleDetach = useCallback(() => {
@@ -571,7 +583,8 @@ function BrowserChromeInner({
 
   const surfaceRect = useViewportRect(
     chromeRootRef,
-    activePopover?.kind === "spaces" || (chromePool !== null && hasAnyPoolOverlay),
+    activePopover?.kind === "spaces"
+      || (chromePool !== null && hasAnyPoolOverlay),
     layoutRevision,
   );
   const stripRect = useViewportRect(
@@ -900,7 +913,7 @@ function BrowserChromeInner({
         />
       )}
 
-      {state.control !== null && (
+      {state.control !== null && activePopover?.kind !== "spaces" && (
         <ControlGuard
           state={state}
           control={state.control}

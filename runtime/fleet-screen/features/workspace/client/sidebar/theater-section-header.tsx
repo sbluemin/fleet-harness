@@ -4,6 +4,7 @@ import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/s
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import type { TheaterInfo } from "../../../../core/client/src/integration/types.js";
 import { ComputerUseStopButton, useCommodoreBrowserUse, useCommodoreComputerOperators, useCommodoreComputerUse } from "../../../computer-use/client/computer-screen-share.js";
+import { openBrowserHandoffTab, useCommodoreBrowserHandoff } from "../../../browser/client/browser-surface.js";
 import { AnchoredAvatarEditor, KeyedAvatar } from "../avatars.js";
 import { useLongPress } from "../long-press.js";
 import { useTheaterContributionMark, useTheaterHeaderLive, useTheaterHeaderSelected } from "../theater-contributions.js";
@@ -126,6 +127,8 @@ export function TheaterSectionHeader({
   const browsing = presentation?.browsing ?? localBrowsing;
   // 컴퓨터 조작이 브라우저보다 우선해 말한다 — 목표 줄이 한 줄에 하나만 말하는 것(컴퓨터 → 브라우저)과 같다. 원격 행은 로컬 기계가 아니라 말하지 않는다.
   const localCommodoreId = avatarOverride || presentation ? null : theater.commodore?.id ?? null;
+  const browserHandoff = useCommodoreBrowserHandoff(localCommodoreId);
+  const effectivePersonDecision = hasPersonDecision || browserHandoff !== null;
   const computing = useCommodoreComputerUse(localCommodoreId);
   const computerOperators = useCommodoreComputerOperators(localCommodoreId);
   const rowTool = computing ? "computer" : browsing ? "browser" : null;
@@ -209,10 +212,10 @@ export function TheaterSectionHeader({
     <span className="side-bar-theater-anchor is-avatar" aria-hidden="true">
       {/* 표식이 없을 때의 사령관 머리 — 사람에게 넘긴 항목이 남아 있으면 답하기 전까지 결정 얼굴로 선다(열람으로 지워지지 않는다). */}
       {editingAvatar && onFinishAvatarEdit ? (
-        <AnchoredAvatarEditor key={avatarEditRequest} avatarKey={commodoreAvatarKey(theater.id)} role="commodore" state={hasPersonDecision ? "decision" : "idle"}
+        <AnchoredAvatarEditor key={avatarEditRequest} avatarKey={commodoreAvatarKey(theater.id)} role="commodore" state={effectivePersonDecision ? "decision" : "idle"}
           size={editingInMarkSlot ? 18 : 32} figure={editingInMarkSlot}
           onReturnFocus={() => activateRef.current?.focus({ preventScroll: true })} onDone={() => onFinishAvatarEdit(theater.id)} />
-      ) : <KeyedAvatar avatarKey={commodoreAvatarKey(theater.id)} role="commodore" state={hasPersonDecision ? "decision" : "idle"} size={32} label="" decorative />}
+      ) : <KeyedAvatar avatarKey={commodoreAvatarKey(theater.id)} role="commodore" state={effectivePersonDecision ? "decision" : "idle"} size={32} label="" decorative />}
       {/* "여기 대기 중"은 Theater 하나의 사실이므로 정체성 표식이 진다. 전역 축 스위치에
           얹으면 어느 Theater인지가 지워진다. */}
       {tick && showStatusLiveTick ? <span className="side-bar-status-axis-live-tick" aria-hidden="true" /> : null}
@@ -270,6 +273,20 @@ export function TheaterSectionHeader({
           <span className="side-bar-theater-text">
             <span className="unified-row-line">
               <span className={`side-bar-theater-name${live ? " is-live" : ""}`} onClick={select} onDoubleClick={(event) => { event.stopPropagation(); onStartAliasEdit(theater.id); }}>{displayName}</span>
+              {browserHandoff ? (
+                <button
+                  type="button"
+                  className="side-bar-cluster-row-lead is-warn"
+                  title={browserHandoff.reason}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void openBrowserHandoffTab(browserHandoff.spaceId, browserHandoff.tabId);
+                  }}
+                >
+                  {t("sidebar.row.browserNeedsYou")}
+                </button>
+              ) : null}
               {accessory}
             </span>
             <span className={`side-bar-theater-swap${rowTool ? " is-tool-using" : ""}`}>

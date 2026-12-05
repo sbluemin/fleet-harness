@@ -7,6 +7,7 @@ import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/i
 
 import { wordDiff } from "./diff.js";
 import { answerApproval } from "./store.js";
+import { extendBrowserHandoff, openBrowserHandoffTab, returnBrowserHandoff, type BrowserHandoffItem } from "../../../browser/client/browser-surface.js";
 
 export const HOLD_SECONDS = 240;
 export const LOW_SECONDS = 30;
@@ -179,6 +180,82 @@ export function announceText(t: (key: CoreMessageKey) => string, type: string): 
 
 function ComputerGlyph() {
   return <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1.5" /><path d="M6 14h4M8 11v3" /></svg>;
+}
+
+export function ApprovalBrowserHandoffCard({ handoff, now, onOpenTab }: {
+  readonly handoff: BrowserHandoffItem;
+  readonly now: number;
+  readonly onOpenTab?: () => void;
+}) {
+  const t = useT();
+  const [pending, setPending] = useState(false);
+  const left = approvalSecondsLeft(handoff.expiresAt, now);
+  const low = left !== undefined && left <= LOW_SECONDS;
+  const fromParts = [handoff.actor || handoff.spaceLabel, handoff.tabTitle].filter(Boolean);
+  return (
+    <ApprovalCardFrame
+      titleId={`approval-browser-${handoff.spaceId}`}
+      glyph={<BrowserGlyph />}
+      title={t("approval.browserTitle")}
+      from={fromParts.length > 0 ? fromParts.join(" · ") : undefined}
+      life={left !== undefined ? (
+        <span className={`approval-card-life${low ? " is-low" : ""}`}>
+          <LifeRing seconds={left} />
+          <span className="num">{t("approval.remaining", { time: formatApprovalTime(left) })}</span>
+        </span>
+      ) : <span className="approval-card-life"><LifeRing /></span>}
+    >
+      <p className="approval-lead">{handoff.reason}</p>
+      <div className="approval-actions">
+        <p className="approval-effect">{t("approval.browserEffect")}</p>
+        <span className="approval-action-btns">
+          <button
+            type="button"
+            className="approval-btn"
+            onClick={() => {
+              void openBrowserHandoffTab(handoff.spaceId, handoff.tabId);
+              onOpenTab?.();
+            }}
+          >
+            {t("approval.browserOpen")}
+          </button>
+          {handoff.expiresAt !== undefined ? (
+            <button
+              type="button"
+              className="approval-btn"
+              disabled={pending}
+              onClick={() => {
+                setPending(true);
+                void extendBrowserHandoff(handoff.spaceId).finally(() => setPending(false));
+              }}
+            >
+              {t("approval.browserExtend")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="approval-btn is-primary"
+            disabled={pending}
+            onClick={() => {
+              setPending(true);
+              void returnBrowserHandoff(handoff.spaceId).finally(() => setPending(false));
+            }}
+          >
+            {t("approval.browserReturn")}
+          </button>
+        </span>
+      </div>
+    </ApprovalCardFrame>
+  );
+}
+
+function BrowserGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M2.2 8h11.6M8 2a9.5 9.5 0 0 1 0 12M8 2a9.5 9.5 0 0 0 0 12" />
+    </svg>
+  );
 }
 
 export function DescriptionGlyph() {

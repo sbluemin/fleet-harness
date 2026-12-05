@@ -59,6 +59,13 @@ export interface DesktopBrowserPageDialog {
   readonly origin?: string;
 }
 
+export interface DesktopBrowserTabViewport {
+  readonly preset: DesktopBrowserViewportPreset;
+  readonly width: number;
+  readonly height: number;
+  readonly setBy: "user" | "agent" | null;
+}
+
 export interface DesktopBrowserChromeTab {
   readonly id: string;
   readonly spaceId: string;
@@ -70,6 +77,10 @@ export interface DesktopBrowserChromeTab {
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
   readonly dialog?: DesktopBrowserPageDialog;
+  /** A3/C3/V1: 탭 단위 뷰포트(지정된 경우). 없으면 스페이스/전역 뷰포트를 따른다. */
+  readonly viewport?: DesktopBrowserTabViewport;
+  /** C2: 이 탭을 최근·현재 조작 중인 에이전트 표시 이름. */
+  readonly activeActor?: string;
 }
 
 export type DesktopBrowserViewportPreset = "responsive" | "mobile" | "tablet";
@@ -87,6 +98,30 @@ export interface DesktopBrowserPointer {
   readonly actor?: string;
 }
 
+/** C1: 에이전트가 `handoff` 로 사람에게 부탁한 조치 메타데이터. */
+export interface DesktopBrowserAttention {
+  readonly reason: string;
+  /** 대기 타임아웃 예정 시각(epoch ms). 연장 시 갱신된다. */
+  readonly expiresAt?: number;
+  /** 요청 시작 시각(epoch ms). */
+  readonly requestedAt?: number;
+  /** 요청을 보낸 탭 id. */
+  readonly tabId?: string;
+  /** 요청을 보낸 탭 제목(표시용). */
+  readonly tabTitle?: string;
+  /** 요청을 보낸 에이전트 표시 이름(목표/구성원). */
+  readonly actor?: string;
+}
+
+/** C2: 스페이스 안에서 지금 실행 중이거나 막 끝난 에이전트 동작 요약(백그라운드 탭 포함). */
+export interface DesktopBrowserActiveAction {
+  readonly tabId: string;
+  readonly actor: string;
+  readonly tool: string;
+  readonly summary: string;
+  readonly startedAt: number;
+}
+
 /** 크롬 투영의 스페이스 한 칸. 디폴트와 모든 사령관 스페이스가 탭이 없어도 실린다 — 디폴트가 맨 앞이다. */
 export interface DesktopBrowserChromeSpace {
   readonly id: string;
@@ -102,8 +137,10 @@ export interface DesktopBrowserChromeSpace {
   /** 제어권. 없으면 `agent` 다 — 이 필드를 모르는 Console 과 섞여도 브라우저가 닫히지 않게 선택 항목이다. */
   readonly control?: DesktopBrowserControl;
   /** 에이전트가 사람에게 부탁한 일. 사람이 제어를 돌려주면 사라진다. */
-  readonly attention?: { readonly reason: string } | null;
+  readonly attention?: DesktopBrowserAttention | null;
   readonly pointer?: DesktopBrowserPointer | null;
+  /** C2: 스페이스 내 현재 에이전트 동작(사람이 다른 탭을 보는 중에도 백그라운드 작업 칩으로 표시). */
+  readonly activeAction?: DesktopBrowserActiveAction | null;
 }
 
 /** Console 이 소유한 브라우저 상태의 크롬용 투영. 셸은 이것을 그리기만 하고 바꾸는 일은 Console 의 REST 로 요청한다. */
@@ -131,6 +168,32 @@ const isSafeId = (value: unknown): value is string => typeof value === "string" 
 const isShortText = (value: unknown, max = 4096): value is string => typeof value === "string" && value.length <= max;
 const isFaviconUrl = (value: unknown): value is string | null => value === null || (typeof value === "string" && value.length <= 65536 && /^(?:data:image\/[a-z0-9.+-]+[;,]|https?:)/iu.test(value));
 
+function isDesktopBrowserTabViewport(value: unknown): value is DesktopBrowserTabViewport {
+  return isRecord(value)
+    && ["responsive", "mobile", "tablet"].includes(String(value.preset))
+    && isFiniteNumber(value.width) && isFiniteNumber(value.height)
+    && (value.setBy === null || value.setBy === "user" || value.setBy === "agent");
+}
+
+function isDesktopBrowserAttention(value: unknown): value is DesktopBrowserAttention {
+  return isRecord(value)
+    && isShortText(value.reason, 512)
+    && (value.expiresAt === undefined || (isFiniteNumber(value.expiresAt) && value.expiresAt >= 0))
+    && (value.requestedAt === undefined || (isFiniteNumber(value.requestedAt) && value.requestedAt >= 0))
+    && (value.tabId === undefined || isSafeId(value.tabId))
+    && (value.tabTitle === undefined || isShortText(value.tabTitle, 1024))
+    && (value.actor === undefined || isShortText(value.actor, 256));
+}
+
+function isDesktopBrowserActiveAction(value: unknown): value is DesktopBrowserActiveAction {
+  return isRecord(value)
+    && isSafeId(value.tabId)
+    && isShortText(value.actor, 256)
+    && isShortText(value.tool, 128)
+    && isShortText(value.summary, 512)
+    && isFiniteNumber(value.startedAt) && value.startedAt >= 0;
+}
+
 function isDesktopBrowserPointer(value: unknown): value is DesktopBrowserPointer {
   return isRecord(value) && isSafeId(value.tabId) && isFiniteNumber(value.x) && isFiniteNumber(value.y)
     && (value.kind === "move" || value.kind === "click" || value.kind === "type" || value.kind === "scroll") && Number.isSafeInteger(value.seq)
@@ -143,11 +206,14 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
   return value.spaces.every((space) => isRecord(space) && isSafeId(space.id) && (space.kind === "commodore" || space.kind === "default") && isShortText(space.label, 512)
       && typeof space.driving === "boolean" && Array.isArray(space.agentTabIds) && space.agentTabIds.every(isSafeId) && ["responsive", "mobile", "tablet"].includes(String(space.viewportPreset))
       && (space.control === undefined || space.control === "agent" || space.control === "user")
-      && (space.attention === undefined || space.attention === null || (isRecord(space.attention) && isShortText(space.attention.reason, 512)))
-      && (space.pointer === undefined || space.pointer === null || isDesktopBrowserPointer(space.pointer)))
+      && (space.attention === undefined || space.attention === null || isDesktopBrowserAttention(space.attention))
+      && (space.pointer === undefined || space.pointer === null || isDesktopBrowserPointer(space.pointer))
+      && (space.activeAction === undefined || space.activeAction === null || isDesktopBrowserActiveAction(space.activeAction)))
     && value.tabs.every((tab) => isRecord(tab) && isSafeId(tab.id) && isSafeId(tab.spaceId) && isShortText(tab.url, 4096) && isShortText(tab.title, 1024) && isFaviconUrl(tab.favicon)
       && typeof tab.loading === "boolean" && typeof tab.canGoBack === "boolean" && typeof tab.canGoForward === "boolean"
-      && (tab.dialog === undefined || (isRecord(tab.dialog) && isSafeId(tab.dialog.id) && (tab.dialog.type === "alert" || tab.dialog.type === "confirm") && isShortText(tab.dialog.message, 2000) && (tab.dialog.origin === undefined || isShortText(tab.dialog.origin, 512)))))
+      && (tab.dialog === undefined || (isRecord(tab.dialog) && isSafeId(tab.dialog.id) && (tab.dialog.type === "alert" || tab.dialog.type === "confirm") && isShortText(tab.dialog.message, 2000) && (tab.dialog.origin === undefined || isShortText(tab.dialog.origin, 512))))
+      && (tab.viewport === undefined || isDesktopBrowserTabViewport(tab.viewport))
+      && (tab.activeActor === undefined || isShortText(tab.activeActor, 256)))
     && (value.activeTabId === null || isSafeId(value.activeTabId))
     && isRecord(viewport) && ["responsive", "mobile", "tablet"].includes(String(viewport.preset)) && isFiniteNumber(viewport.width) && isFiniteNumber(viewport.height)
     && (viewport.setBy === null || viewport.setBy === "user" || viewport.setBy === "agent")
