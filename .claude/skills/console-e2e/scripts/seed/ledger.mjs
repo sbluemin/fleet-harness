@@ -1,10 +1,11 @@
 // Ledger profile: one commodore's commenced objectives, each with several members,
 // and several synthetic turns on every commander and member. The commodore transcript is not extended.
 // People and turn text stay here. transcript.mjs owns the jsonl shape and the capture registration.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { addSeedObjectives } from "./commodore.mjs";
 import { until } from "./lib.mjs";
 import { registerTranscript, writeTranscript } from "./transcript.mjs";
 
@@ -55,20 +56,13 @@ function sessionCwd(doc, sessionId) {
   return cwd;
 }
 
-export async function seedLedger({ api, make, commodoreId, theater, fakeDir, configDir, consoleDir }) {
+export async function seedLedger({ make, commodoreId, theater, fakeDir, configDir, consoleDir, turn }) {
   const model = await make.model();
   const mcp = fileURLToPath(new URL("../fake-claude-mcp.mjs", import.meta.url));
   const objectives = [];
 
   for (const spec of OBJECTIVES) {
-    await until(async () => {
-      const row = await make.commodoreRow(commodoreId);
-      return row && row.run?.phase !== "turn" && row.run?.phase !== "retrying" ? row : null;
-    }, 60_000, "commodore idle");
-    mkdirSync(fakeDir, { recursive: true });
-    writeFileSync(path.join(fakeDir, "sdk-calls"), JSON.stringify({ calls: [{ server: "fleet-commodore", tool: "objective_run", args: { action: "add", title: spec.title, theaterId: theater.theaterId } }] }));
-    await api("POST", "/api/v1/commodore/message", { commodoreId, text: `Create ${spec.title}` });
-    const found = await until(async () => (await make.objectives(commodoreId)).find((item) => item.title === spec.title), 60_000, `objective "${spec.title}"`);
+    const [found] = await addSeedObjectives(turn, make, commodoreId, theater.theaterId, [spec.title]);
     const known = new Set((found.members ?? []).map((member) => member.id));
     const members = [];
     for (const role of spec.roles) {

@@ -1,9 +1,10 @@
 // Person inbox: one criteria proposal, one review, one open follow-up, one commodore question.
-// Commander tools follow details.mjs. Hands and the question go through the commodore sdk-calls file.
+// Commander tools follow details.mjs. Hands and the question use the scoped Commodore turn.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { addSeedObjectives } from "./commodore.mjs";
 import { until } from "./lib.mjs";
 
 const RETRO = {
@@ -11,24 +12,15 @@ const RETRO = {
   fellShort: [{ point: "No live measurement", ifOnly: "A later objective measures" }],
 };
 
-export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir }) {
-  mkdirSync(fakeDir, { recursive: true });
+export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir, turn }) {
   const titles = { criteria: "Inbox criteria", review: "Inbox review", followup: "Inbox follow-up" };
-  await commodoreTurn(api, make, commodoreId, fakeDir, Object.values(titles).map((title) => ({
-    server: "fleet-commodore", tool: "objective_run", args: { action: "add", title, theaterId },
-  })), "Create inbox objectives");
-  const created = await until(async () => {
-    const list = await make.objectives(commodoreId);
-    return Object.values(titles).every((title) => list.some((item) => item.title === title)) ? list : null;
-  }, 60_000, "inbox objectives");
-  const id = (title) => created.find((item) => item.title === title).id;
+  const [{ id: criteriaId }, { id: reviewId }, { id: followId }] = await addSeedObjectives(turn, make, commodoreId, theaterId, Object.values(titles));
 
-  await withCommander(api, make, fakeDir, "plan", id(titles.criteria), (tool) => {
+  await withCommander(api, make, fakeDir, "plan", criteriaId, (tool) => {
     tool("objective_read");
     tool("plan_propose", { criteria: [{ text: "Queue delay stays under one hour" }] });
   });
 
-  const reviewId = id(titles.review);
   await api("POST", "/api/v1/objectives/criterion/add", { objectiveId: reviewId, criterion: { text: "Contrast is at least 4.5:1" } });
   await make.mission(reviewId, { text: "Measure contrast" });
   await withCommander(api, make, fakeDir, "commence", reviewId, (tool) => {
@@ -38,7 +30,6 @@ export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir }) 
     tool("hand_off", { retrospective: RETRO });
   });
 
-  const followId = id(titles.followup);
   await api("POST", "/api/v1/objectives/criterion/add", { objectiveId: followId, criterion: { text: "Upload failure is recorded" } });
   await make.mission(followId, { text: "Inspect upload" });
   await withCommander(api, make, fakeDir, "commence", followId, (tool) => {
@@ -56,8 +47,7 @@ export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir }) 
     tool("hand_off", { retrospective: RETRO });
   });
 
-  const criteriaId = id(titles.criteria);
-  await commodoreTurn(api, make, commodoreId, fakeDir, [
+  await turn.call([
     { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: criteriaId, target: "criteria", reason: "The threshold is the person's call." } },
     { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: reviewId, target: "review", reason: "Review the contrast result." } },
     { server: "fleet-commodore", tool: "objective_review", args: { action: "hand_to_person", objectiveId: followId, target: "followup", reason: "Pick the follow-up." } },
@@ -87,18 +77,6 @@ export async function seedInbox({ api, make, commodoreId, theaterId, fakeDir }) 
     ],
     askOpen: openAsks.length,
   };
-}
-
-async function commodoreTurn(api, make, commodoreId, fakeDir, calls, text) {
-  const sdkFile = path.join(fakeDir, "sdk-calls");
-  const idle = async (what) => until(async () => {
-    const row = await make.commodoreRow(commodoreId);
-    return row && row.run?.phase !== "turn" && row.run?.phase !== "retrying" && !existsSync(sdkFile) ? row : null;
-  }, 60_000, what);
-  await idle("commodore idle");
-  writeFileSync(sdkFile, JSON.stringify({ calls }));
-  await api("POST", "/api/v1/commodore/message", { commodoreId, text });
-  await idle(`commodore turn "${text}"`);
 }
 
 async function withCommander(api, make, fakeDir, route, objectiveId, fn) {
