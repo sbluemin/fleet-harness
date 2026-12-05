@@ -244,30 +244,30 @@
    활성(선택) 행도 평소에는 두 테마 모두 AA(4.5:1 이상)를 지키는 dim 톤을 유지하고,
    가리키기·키보드 초점이 닿은 단독 행만 선명해졌다가 이탈 시 부드럽게 복귀한다. */
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective {
-  --compact-title-dim: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
+  --compact-title-dim: color-mix(in oklab, var(--text-secondary) 55%, var(--text-tertiary));
   --compact-title-vivid: var(--text-primary);
   min-height: 40px;
   padding: 6px 10px 6px 8px;
   transition: background var(--duration-slow) var(--ease-soft), border-color var(--duration-slow) var(--ease-soft);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="running"] {
-  --compact-title-dim: color-mix(in oklch, var(--aurora-ink) 56%, var(--text-tertiary));
+  --compact-title-dim: color-mix(in oklab, var(--aurora-ink) 56%, var(--text-tertiary));
   --compact-title-vivid: var(--aurora-ink);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="stalled"] {
-  --compact-title-dim: color-mix(in oklch, var(--warn-ink) 56%, var(--text-tertiary));
+  --compact-title-dim: color-mix(in oklab, var(--warn-ink) 56%, var(--text-tertiary));
   --compact-title-vivid: var(--warn-ink);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="review"] {
-  --compact-title-dim: color-mix(in oklch, var(--apex-ink) 56%, var(--text-tertiary));
+  --compact-title-dim: color-mix(in oklab, var(--apex-ink) 56%, var(--text-tertiary));
   --compact-title-vivid: var(--apex-ink);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective[data-compact-tone="done"] {
-  --compact-title-dim: color-mix(in oklch, var(--positive-ink) 56%, var(--text-tertiary));
+  --compact-title-dim: color-mix(in oklab, var(--positive-ink) 56%, var(--text-tertiary));
   --compact-title-vivid: var(--positive-ink);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is([data-compact-tone="awaiting"], [data-compact-tone="unseen"]) {
-  --compact-title-dim: color-mix(in oklch, var(--brass-ink) 40%, var(--text-secondary));
+  --compact-title-dim: color-mix(in oklab, var(--brass-ink) 40%, var(--text-secondary));
   --compact-title-vivid: var(--brass-ink);
 }
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.side-bar-cluster-row--active:hover {
