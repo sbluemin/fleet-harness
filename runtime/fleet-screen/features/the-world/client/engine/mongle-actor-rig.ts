@@ -2,6 +2,7 @@ import {
   BackSide,
   BoxGeometry,
   CircleGeometry,
+  Color,
   GLSL3,
   Group,
   Matrix4,
@@ -199,8 +200,8 @@ float sdMarioStar(vec3 q, AnimRig rig) {
   vec3 sp = q - vec3(0.0, 0.01, 0.0);
   float core = sdEllipsoid(sp, vec3(0.45, 0.43, 0.38));
 
-  // 1) 위쪽 꼭짓점 (모자 없음/들꽃 화관일 땐 통통하게 톡, 모자 착용 시 모자 안쪽으로 부드럽게 안착)
-  float topY = (uHat == 3 || uHat == 4) ? 0.55 : 0.39;
+  // 1) 위쪽 꼭짓점 (모자 없음일 땐 통통하게 톡, 들꽃 화관은 둥글게 안착해 관통 방지, 모자 착용 시 안쪽으로 수납)
+  float topY = (uHat == 3) ? 0.55 : ((uHat == 4) ? 0.41 : 0.39);
   float topPt = sdRoundCone(sp, vec3(0.0, 0.08, 0.0), vec3(0.0, topY, 0.0), 0.255, 0.155);
 
   // 2~3) 좌우 별 팔 꼭짓점: 기본 5각 별 ↔ 화이팅 만세 ↔ 슈퍼맨 비행 포즈
@@ -305,13 +306,13 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
   float u = clamp((-0.09 - q.y) / lenSpan, 0.0, 1.0);
   float flightWind = (uWorldAnim == 21) ? 6.2
     : ((uWorldAnim == 17) ? 5.6
-    : ((uWorldAnim == 16) ? mix(2.4, 5.4, sm)
+    : ((uWorldAnim == 16) ? mix(3.8, 6.4, sm)
     : ((uWorldAnim == 24) ? 3.2
     : ((uWorldAnim == 2) ? 2.6 : 0.0))));
-  float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.0);
-  float billow = (0.10 + spd * 0.046 + max(0.0, -uJumpVel) * 0.048) * (u * u);
+  float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.5);
+  float billow = (0.11 + spd * 0.050 + max(0.0, -uJumpVel) * 0.048) * (u * u);
   float spiralWave = (uWorldAnim == 21) ? (sin(t * 14.0 - u * 7.5 + q.x * 5.0) * 0.055 * u) : 0.0;
-  float flutter = sin(t * (4.1 + spd * 1.55) - u * 5.0 + q.x * 3.8) * (0.018 + spd * 0.009) * (u * u) + spiralWave;
+  float flutter = sin(t * (4.6 + spd * 1.50) - u * 5.6 + q.x * 4.0) * (0.022 + spd * 0.0105) * (u * u) + spiralWave;
   float hemY = mix(-0.56, -0.68, sm) + billow * mix(0.22, 0.08, sm);
   float midY = 0.5 * (-0.09 + hemY);
   float halfH = max(0.08, 0.5 * (-0.09 - hemY));
@@ -402,29 +403,43 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
     float feather = sdEllipsoid(fp, vec3(0.045, 0.19, 0.085));
     res = opU(res, vec2(feather * sMin, 3.0));
   } else if (hatCode == 4) {
-    // 지브리 들꽃 화관 (Flower Crown: 슬림 초록 덩굴 링 바깥으로 6송이 파스텔 들꽃이 또렷하게 돌출)
-    vec3 fp = hatOrigin - vec3(0.0, 0.01 + hb, 0.0);
-    fp.yz = rot2(-0.10 - hb * 0.65) * fp.yz;
-    // 초록 덩굴 화관 링 (mId == 13)
-    float rXZ = length(fp.xz);
-    vec2 qTorus = vec2(rXZ - 0.36, fp.y - 0.015);
-    float vine = length(qTorus) - 0.044;
-    res = opU(res, vec2(vine * sMin, 13.0));
-    // 6방위 극좌표 반복으로 덩굴 바깥으로 또렷하게 돌출된 6송이 들꽃 + 잎사귀 배치
+    // 지브리 들꽃 화관 (Flower Crown: 머리 곡면에 밀착된 슬림 덩굴 리스 + 8송이 다층 파스텔 들꽃·잔잎)
+    vec3 fp = hatOrigin - vec3(0.0, 0.005 + hb, 0.0);
+    fp.yz = rot2(-0.14 - hb * 0.65) * fp.yz;
     float aFl = atan(fp.z, fp.x);
-    float seg = mod(aFl + 3.1415926, 1.0471975) - 0.5235988;
-    vec3 sf = vec3(cos(seg) * rXZ, fp.y, sin(seg) * rXZ);
-    vec3 fc = sf - vec3(0.435, 0.056, 0.0);
-    // 도톰한 4장 꽃잎 클러스터 (mId == 14) + 선명한 황금 꽃술 중심 (mId == 4)
-    float petals = min(
-      min(sdSphere(fc - vec3(0.012, 0.054, 0.0), 0.058), sdSphere(fc - vec3(0.012, -0.050, 0.0), 0.058)),
-      min(sdSphere(fc - vec3(0.012, 0.0, 0.056), 0.058), sdSphere(fc - vec3(0.012, 0.0, -0.056), 0.058))
-    );
-    float bud = sdSphere(fc - vec3(0.048, 0.0, 0.0), 0.042);
-    // 꽃 사이 초록 잎사귀 (mId == 12)
-    float segLeaf = mod(aFl + 3.1415926 + 0.5235988, 1.0471975) - 0.5235988;
-    vec3 sl = vec3(cos(segLeaf) * rXZ, fp.y, sin(segLeaf) * rXZ);
-    float leaf = sdEllipsoid(sl - vec3(0.395, 0.032, 0.0), vec3(0.034, 0.032, 0.078));
+    float rEll = length(fp.xz / vec2(1.03, 0.96));
+    // 자연스러운 유기 굴곡이 들어간 가느다란 초록 덩굴 링 (mId == 13)
+    float vineWaveY = sin(aFl * 8.0) * 0.011;
+    float vineWaveR = cos(aFl * 8.0) * 0.007;
+    vec2 qTorus = vec2(rEll - (0.318 + vineWaveR), fp.y - (0.012 + vineWaveY));
+    float vine = (length(qTorus) - 0.026) * 0.85;
+    res = opU(res, vec2(vine * sMin, 13.0));
+
+    // 8방위 극좌표 반복: 대·소 5잎 컵형 들꽃이 번갈아 피어나며 덩굴 바깥으로 은은히 감쌈
+    float sector = 0.7853982;
+    float flIdxF = floor((aFl + 3.1415926) / sector);
+    float isAlt = mod(flIdxF, 2.0);
+    float seg = mod(aFl + 3.1415926, sector) - sector * 0.5;
+    float rLocal = length(fp.xz);
+    vec3 sf = vec3(cos(seg) * rLocal, fp.y, sin(seg) * rLocal);
+    float flScale = mix(1.0, 0.82, isAlt);
+    float flRad = mix(0.352, 0.340, isAlt);
+    float flY = mix(0.044, 0.022, isAlt);
+    vec3 fc = (sf - vec3(flRad, flY, 0.0)) / flScale;
+    fc.xy = rot2(-0.34) * fc.xy;
+    float pAng = atan(fc.z, fc.y);
+    float pSeg = mod(pAng + 3.1415926, 1.256637) - 0.6283185;
+    float pR = length(fc.yz);
+    vec3 pf = vec3(fc.x, cos(pSeg) * pR, sin(pSeg) * pR);
+    float petals = sdEllipsoid(pf - vec3(0.006, 0.038, 0.0), vec3(0.018, 0.036, 0.028)) * flScale * 0.82;
+    float bud = sdSphere(fc - vec3(0.024, 0.0, 0.0), 0.023) * flScale;
+
+    // 꽃 사이 덩굴을 감싸는 가느다란 초록 잎사귀 (mId == 12)
+    float segLeaf = mod(aFl + 3.1415926 + sector * 0.5, sector) - sector * 0.5;
+    vec3 sl = vec3(cos(segLeaf) * rLocal, fp.y, sin(segLeaf) * rLocal);
+    vec3 lf = sl - vec3(0.334, 0.022, 0.0);
+    lf.xy = rot2(-0.28) * lf.xy;
+    float leaf = sdEllipsoid(lf, vec3(0.020, 0.020, 0.060)) * 0.82;
     res = opU(res, vec2(petals * sMin, 14.0));
     res = opU(res, vec2(bud * sMin, 4.0));
     res = opU(res, vec2(leaf * sMin, 12.0));
@@ -606,7 +621,7 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     float motes = min(sdSphere(sp - m1, 0.033), sdSphere(sp - m2, 0.024));
     res = opU(res, vec2(motes * sMin, 10.0));
   } else {
-    float hatY = (uHat == 4) ? 0.41 : ((uHat == 1) ? 0.52 : 0.49);
+    float hatY = (uHat == 4) ? 0.46 : ((uHat == 1) ? 0.52 : 0.49);
     res = mapAdmiralHats(res, q - vec3(0.0, hatY, 0.0), hb, sMin, uHat);
   }
   if (uRainUmbrella > 0.02) {
@@ -643,12 +658,19 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   if (uGiftHat >= 0 && uGiftHat != 3) {
     // 사령관 선물 모자 착용 (제독모·황금 왕관·탐험가 모자·들꽃 화관)
     float topY = shapeCrownY(uShape);
-    float giftY = (uGiftHat == 1) ? (topY + 0.01) : (topY - 0.03);
+    float giftY = (uGiftHat == 1) ? (topY + 0.01) : ((uGiftHat == 4) ? (topY - 0.01) : (topY - 0.03));
     res = mapAdmiralHats(res, q - vec3(0.0, giftY, 0.0), rig.hatBounce, sMin, uGiftHat);
   } else if (uRole == 0) {
-    vec3 sp = q - vec3(-0.56, 0.54 + rig.hatBounce * 0.6, 0.22);
-    sp.yz = rot2(0.08) * sp.yz; sp.xz = rot2(-0.18) * sp.xz;
-    res = opU(res, vec2(sdEllipsoid(sp, vec3(0.185, 0.185, 0.068)) * sMin, 4.0));
+    float charmBob = sin(t * 2.35) * 0.028;
+    vec3 sp = q - vec3(-0.47, 0.44 + charmBob + rig.hatBounce * 0.45, 0.18);
+    sp.yz = rot2(0.06 + sin(t * 1.8) * 0.04) * sp.yz;
+    sp.xz = rot2(-0.22 + cos(t * 1.6) * 0.05) * sp.xz;
+    // 솜털 캐릭터와 어우러지는 은은한 소형 별빛 참 + 미세 위성 반짝임(mId 10은 호버 외곽선 번짐 제외)
+    float charm = sdEllipsoid(sp, vec3(0.105, 0.105, 0.052));
+    vec3 mp = sp - vec3(-0.115, 0.095 + sin(t * 3.1 + 1.2) * 0.018, -0.02);
+    float mote = sdSphere(mp, 0.026);
+    res = opU(res, vec2(charm * sMin, 4.0));
+    res = opU(res, vec2(mote * sMin, 10.0));
   } else if (uRole == 1) {
     float topY = shapeCrownY(uShape);
     vec3 tip = vec3(sin(t * 3.0) * 0.04, topY + 0.27 + rig.hatBounce * 0.5, 0.0);
@@ -925,9 +947,9 @@ void main() {
       float ng = clamp(uNightGlow, 0.0, 1.0);
       if (ng > 0.01) {
         // 야간 별빛 제독 은은한 달빛 림 오라 (야간 블룸 과포화 방지, 눈동자·망토·호버 외곽선 대비 유지)
-        float nightPulse = 0.92 + 0.08 * sin(tAnim * 3.1);
-        vec3 warmStar = vec3(1.0, 0.87, 0.48);
-        emissiveCol += (baseLin * 0.06 + warmStar * (0.03 + velvet * 0.34)) * ng * nightPulse * (1.0 - eyeMask);
+        float nightPulse = 0.93 + 0.07 * sin(tAnim * 3.1);
+        vec3 warmStar = vec3(1.0, 0.88, 0.54);
+        emissiveCol += (baseLin * 0.05 + warmStar * (0.025 + velvet * 0.25)) * ng * nightPulse * (1.0 - eyeMask);
       }
 
       if (eyeMask > 0.001) {
@@ -1071,6 +1093,12 @@ void main() {
       coreCol = mix(deepCol, hiCol, pow(diff, 1.05));
       float velvet = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);
       coreCol += mix(baseLin, vec3(0.95), 0.25) * velvet * 0.34;
+      float nightAmtP = clamp(uSceneNight, 0.0, 1.0);
+      if (nightAmtP > 0.01) {
+        // 야간 솜털 캐릭터 은은한 정체성 색 달빛 림 밸런스 (호버 외곽선·블룸 임계치 비침범)
+        vec3 moonRimTint = mix(baseLin, vec3(0.84, 0.90, 1.0), 0.38);
+        emissiveCol += moonRimTint * velvet * 0.14 * nightAmtP * (1.0 - eyeMask);
+      }
       if (camDist < 24.0) {
         coreCol *= (1.0 + (noise3(q * 105.0) - 0.5) * 0.14);
       }
@@ -1094,14 +1122,29 @@ void main() {
         coreCol = toLinear(vec3(0.93, 0.92, 0.89)) * (0.36 + 0.62 * wrap);
       }
       else if (mId == 4) {
-        vec3 gold = mix(toLinear(vec3(0.38, 0.24, 0.06)), toLinear(vec3(0.94, 0.72, 0.25)), 0.25 + 0.78 * wrap) + vec3(0.95, 0.84, 0.50) * spec * 0.55;
+        vec3 gold = mix(toLinear(vec3(0.42, 0.28, 0.10)), toLinear(vec3(0.94, 0.76, 0.34)), 0.28 + 0.72 * wrap) + vec3(0.95, 0.86, 0.56) * spec * 0.45;
 #if ACTOR_KIND == 0
         if (uRole == 0 && (uGiftHat < 0 || uGiftHat >= 3)) {
-          vec3 sp = q - vec3(-0.56, 0.54 + rig.hatBounce * 0.6, 0.22); sp.yz = rot2(0.08)*sp.yz; sp.xz = rot2(-0.18)*sp.xz;
-          if (sp.z > 0.02) {
-            float sm = 1.0 - smoothstep(-0.008, 0.008, sdStar5_2D(vec2(sp.x, -sp.y), 0.132, 0.45));
-            gold = mix(gold, vec3(0.015, 0.012, 0.022), sm * 0.95);
+          float charmBob = sin(tAnim * 2.35) * 0.028;
+          vec3 sp = q - vec3(-0.47, 0.44 + charmBob + rig.hatBounce * 0.45, 0.18);
+          sp.yz = rot2(0.06 + sin(tAnim * 1.8) * 0.04) * sp.yz;
+          sp.xz = rot2(-0.22 + cos(tAnim * 1.6) * 0.05) * sp.xz;
+          // 사령관 정체성 색(uBaseCol)을 머금은 부드러운 파스텔 참 + 샴페인 골드 테두리·크림 별빛 문양
+          float charmRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1);
+          vec3 idCol = toLinear(mix(uBaseCol, vec3(1.0, 0.96, 0.86), 0.34));
+          vec3 rimGold = toLinear(vec3(0.98, 0.88, 0.58));
+          float rCenter = length(sp.xy);
+          float bezel = smoothstep(0.068, 0.102, rCenter);
+          vec3 charmCol = mix(idCol * (0.48 + 0.62 * wrap), gold * 0.95, bezel * 0.72);
+          charmCol += mix(idCol, rimGold, 0.55) * charmRim * 0.42;
+          if (sp.z > 0.01 && rCenter < 0.095) {
+            float sm = 1.0 - smoothstep(-0.008, 0.008, sdStar5_2D(vec2(sp.x, -sp.y), 0.056, 0.44));
+            vec3 starCream = toLinear(vec3(1.0, 0.97, 0.88));
+            charmCol = mix(charmCol, starCream * (0.86 + 0.24 * wrap), sm * 0.88);
           }
+          float charmPulse = 0.92 + 0.08 * sin(tAnim * 2.6);
+          emissiveCol += mix(idCol, rimGold, 0.48) * (0.14 + charmRim * 0.22) * charmPulse * (0.72 + clamp(uSceneNight, 0.0, 1.0) * 0.35);
+          gold = charmCol;
         }
 #endif
         coreCol = gold;
@@ -1132,12 +1175,12 @@ void main() {
         float lenSpan = mix(0.48, 0.62, smCape);
         float flightWind = (uWorldAnim == 21) ? 6.2
           : ((uWorldAnim == 17) ? 5.6
-          : ((uWorldAnim == 16) ? mix(2.4, 5.4, smCape)
+          : ((uWorldAnim == 16) ? mix(3.8, 6.4, smCape)
           : ((uWorldAnim == 24) ? 3.2
           : ((uWorldAnim == 2) ? 2.6 : 0.0))));
-        float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.0);
+        float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.5);
         float rawU = clamp((-0.09 - q.y) / lenSpan, 0.0, 1.0);
-        float billow = (0.10 + spd * 0.046 + max(0.0, -uJumpVel) * 0.048) * (rawU * rawU);
+        float billow = (0.11 + spd * 0.050 + max(0.0, -uJumpVel) * 0.048) * (rawU * rawU);
         float hemY = mix(-0.56, -0.68, smCape) + billow * mix(0.22, 0.08, smCape);
         float capeSpan = max(-0.09 - hemY, 0.18);
         float capeU = clamp((-0.09 - q.y) / capeSpan, 0.0, 1.0);
@@ -1222,18 +1265,23 @@ void main() {
         coreCol = mix(coreCol, sparkCol, clamp(max(ringMask * 0.75, sparks), 0.0, 1.0));
         coreCol = mix(coreCol, goldEmbossed, clamp(max(goldTrim, backStarMask), 0.0, 1.0));
       }
+#endif
       else if (mId == 10) {
-        // 모자 없음 전용: 별 머리 주변을 은은히 맴도는 작은 별빛 반짝임 입자
-        float pulse = 0.92 + 0.14 * sin(tAnim * 3.6);
-        vec3 starGold = toLinear(vec3(1.0, 0.90, 0.42)) * (0.82 + 0.38 * wrap) * pulse
-          + vec3(1.0, 0.96, 0.74) * spec * 0.65;
+        // 부유 별빛 반짝임 입자 (제독 모자 없음 궤도 입자 + 사령관 소형 참 위성 반짝임 공용, 호버 외곽선 제외)
+        float pulse = 0.92 + 0.12 * sin(tAnim * 3.4);
+#if ACTOR_KIND == 2
+        vec3 moteBase = vec3(1.0, 0.90, 0.42);
+#else
+        vec3 moteBase = mix(vec3(1.0, 0.95, 0.76), uBaseCol, 0.36);
+#endif
+        vec3 starGold = toLinear(moteBase) * (0.78 + 0.34 * wrap) * pulse
+          + vec3(1.0, 0.96, 0.80) * spec * 0.48;
         coreCol = starGold;
-        float ngMote = clamp(uNightGlow, 0.0, 1.0);
+        float ngMote = max(clamp(uNightGlow, 0.0, 1.0), clamp(uSceneNight, 0.0, 1.0) * 0.75);
         if (ngMote > 0.01) {
-          emissiveCol += vec3(1.0, 0.90, 0.48) * 0.52 * ngMote * pulse;
+          emissiveCol += toLinear(moteBase) * 0.38 * ngMote * pulse;
         }
       }
-#endif
       else if (mId == 12) {
         // 우천 시 초록 연잎 우산 캐노피: 잎맥 하이라이트 + 빗물 광택 + 반투명 라임 림
         float leafRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2);
@@ -1244,20 +1292,23 @@ void main() {
         coreCol = leafCol + toLinear(vec3(0.68, 0.92, 0.42)) * leafRim * 0.28 + vec3(0.82, 0.94, 0.86) * spec * 0.34;
       }
       else if (mId == 13) {
-        // 우천 시 연잎 우산 줄기 & 들꽃 화관 초록 덩굴
-        coreCol = toLinear(vec3(0.18, 0.42, 0.18)) * (0.38 + 0.72 * wrap);
+        // 우천 시 연잎 우산 줄기 & 들꽃 화관 세이지 초록 덩굴
+        float vineRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
+        coreCol = toLinear(vec3(0.28, 0.56, 0.27)) * (0.44 + 0.64 * wrap) + toLinear(vec3(0.62, 0.84, 0.44)) * vineRim * 0.16;
       }
       else if (mId == 14) {
-        // 지브리 들꽃 화관 6송이 파스텔 꽃잎 (덩굴 대비 뚜렷한 채도·밝기 + 햇살 림 보강)
-        int flIdx = int(mod(floor((atan(q.z, q.x) + 3.1415926) / 1.0471975), 6.0));
-        vec3 flCol = (flIdx == 0) ? vec3(1.00, 0.56, 0.78)
-          : ((flIdx == 1) ? vec3(1.00, 0.90, 0.34)
-          : ((flIdx == 2) ? vec3(0.46, 0.84, 1.00)
-          : ((flIdx == 3) ? vec3(1.00, 0.98, 0.92)
-          : ((flIdx == 4) ? vec3(0.76, 0.62, 1.00)
-          : vec3(1.00, 0.52, 0.56)))));
-        float flRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.0);
-        coreCol = toLinear(flCol) * (0.58 + 0.64 * wrap) + vec3(1.0, 0.98, 0.94) * flRim * 0.32;
+        // 지브리 들꽃 화관 8송이 파스텔 꽃잎 (은은한 수채화 톤 + 햇살 림)
+        int flIdx = int(mod(floor((atan(q.z, q.x) + 3.1415926) / 0.7853982), 8.0));
+        vec3 flCol = (flIdx == 0) ? vec3(0.98, 0.68, 0.80)
+          : ((flIdx == 1) ? vec3(0.99, 0.91, 0.52)
+          : ((flIdx == 2) ? vec3(0.62, 0.86, 0.98)
+          : ((flIdx == 3) ? vec3(0.99, 0.97, 0.91)
+          : ((flIdx == 4) ? vec3(0.80, 0.70, 0.98)
+          : ((flIdx == 5) ? vec3(0.99, 0.74, 0.64)
+          : ((flIdx == 6) ? vec3(0.98, 0.95, 0.82)
+          : vec3(0.94, 0.66, 0.74)))))));
+        float flRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1);
+        coreCol = toLinear(flCol) * (0.58 + 0.58 * wrap) + vec3(1.0, 0.98, 0.93) * flRim * 0.26;
       }
       else coreCol = toLinear(uBaseCol) * (0.35 + 0.80 * wrap);
     }
@@ -1498,10 +1549,19 @@ function getSharedMongleRigResources(): SharedMongleRigResources {
   const contactGeo = new CircleGeometry(0.86, 28);
   contactGeo.rotateX(-Math.PI * 0.5);
   const crateGeo = new BoxGeometry(0.38, 0.38, 0.38);
-  const beaconGemGeo = new OctahedronGeometry(0.18, 0);
+  // 부드럽게 세분화된 소형 별빛 물방울 젬(기존 각진 0.18 팔면체 대체)
+  const beaconGemGeo = new OctahedronGeometry(0.095, 2);
   const shadowMat = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   const crateMat = new MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.55, roughness: 0.35 });
-  const beaconMat = new MeshStandardMaterial({ color: 0xfde047, emissive: 0xfacc15, emissiveIntensity: 1.45, roughness: 0.22 });
+  const beaconMat = new MeshStandardMaterial({
+    color: 0xfff5d8,
+    emissive: 0xfde68a,
+    emissiveIntensity: 0.54,
+    roughness: 0.34,
+    metalness: 0.06,
+    transparent: true,
+    opacity: 0.92,
+  });
   sharedRigResources = {
     cubeGeo,
     shadowSphereGeo,
@@ -1564,6 +1624,35 @@ void main() {
   float a = (core + penumbra) * uOpacity;
   if (a < 0.004) discard;
   fragColor = vec4(0.02, 0.045, 0.035, a);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+const BEACON_HALO_VERTEX = /* glsl */ `
+out vec3 vNormalView;
+out vec3 vViewPos;
+void main() {
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vViewPos = -mvPos.xyz;
+  vNormalView = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const BEACON_HALO_FRAGMENT = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+in vec3 vNormalView;
+in vec3 vViewPos;
+out vec4 fragColor;
+void main() {
+  vec3 N = normalize(vNormalView);
+  vec3 V = normalize(vViewPos);
+  float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+  float glow = pow(ndv, 1.65) * smoothstep(0.0, 0.52, ndv);
+  float alpha = glow * uOpacity;
+  if (alpha < 0.004) discard;
+  fragColor = vec4(uColor, clamp(alpha, 0.0, 1.0));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -2023,41 +2112,45 @@ function computeActorAnimRigFor(
     out.wingFlapL = p * 0.25;
     out.wingFlapR = p * 0.25;
   } else if (worldAnim === 16) {
-    const superman = smoothstepNum(0.8, 5.5, inp.moveSpeed);
+    const moveGlide = smoothstepNum(0.35, 4.8, inp.moveSpeed);
     const boost = smoothstepNum(20.0, 32.0, inp.moveSpeed);
-    const hover = Math.sin(t * 3.3);
-    out.offY += hover * mixNum(0.095, 0.035, superman);
+    const hover = Math.sin(t * 2.9);
+    out.offY += hover * mixNum(0.105, 0.038, moveGlide);
     if (inp.isStarlight) {
-      out.pitchAdd = mixNum(0.0, 1.15 + boost * 0.13, superman);
-      out.roll = Math.sin(t * 2.1) * mixNum(0.055, 0.025, superman);
-      out.scaleX = mixNum(1.0 + hover * 0.015, 0.95, superman);
-      out.scaleY = mixNum(1.0 - hover * 0.015, 1.08 + boost * 0.06, superman);
-      out.scaleZ = mixNum(1.0 + hover * 0.012, 0.96, superman);
-      const wf = mixNum(0.16 + Math.sin(t * 4.4) * 0.12, 0.06, superman);
+      // 정지 호버·저속 비행 중에도 뻣뻣히 서지 않고 은은하게 앞 기울임과 유영 포즈를 유지한다.
+      const hoverSway = Math.sin(t * 2.1) * 0.045;
+      out.pitchAdd = mixNum(0.38 + hoverSway, 0.80 + boost * 0.14, moveGlide);
+      out.roll = Math.sin(t * 1.95) * mixNum(0.065, 0.030, moveGlide);
+      out.scaleX = mixNum(0.99 + hover * 0.014, 0.94, moveGlide);
+      out.scaleY = mixNum(1.02 - hover * 0.014, 1.09 + boost * 0.06, moveGlide);
+      out.scaleZ = mixNum(0.99 + hover * 0.010, 0.95, moveGlide);
+      const wf = mixNum(0.20 + Math.sin(t * 3.8) * 0.14, 0.09, moveGlide);
       out.wingFlapL = wf;
       out.wingFlapR = wf;
+      out.supermanPose = mixNum(0.36, 1.0, moveGlide);
     } else if (inp.isQuaker) {
-      const flapSpd = mixNum(9.2, 15.5 + boost * 3.5, superman);
-      const flap = Math.sin(t * flapSpd) * mixNum(0.34, 0.50, superman);
-      out.pitchAdd = mixNum(0.04, 0.62 + boost * 0.16, superman);
-      out.roll = Math.sin(t * 2.4) * mixNum(0.06, 0.035, superman);
-      out.scaleX = mixNum(1.0 + hover * 0.018, 0.96, superman);
-      out.scaleY = mixNum(1.0 - hover * 0.018, 1.06 + boost * 0.04, superman);
-      out.scaleZ = mixNum(1.0 + hover * 0.014, 0.96, superman);
+      const flapSpd = mixNum(9.2, 15.5 + boost * 3.5, moveGlide);
+      const flap = Math.sin(t * flapSpd) * mixNum(0.34, 0.50, moveGlide);
+      out.pitchAdd = mixNum(0.08, 0.62 + boost * 0.16, moveGlide);
+      out.roll = Math.sin(t * 2.4) * mixNum(0.06, 0.035, moveGlide);
+      out.scaleX = mixNum(1.0 + hover * 0.018, 0.96, moveGlide);
+      out.scaleY = mixNum(1.0 - hover * 0.018, 1.06 + boost * 0.04, moveGlide);
+      out.scaleZ = mixNum(1.0 + hover * 0.014, 0.96, moveGlide);
       out.wingFlapL = 0.24 + flap;
       out.wingFlapR = 0.24 + flap;
+      out.supermanPose = moveGlide;
     } else {
-      const paddle = Math.sin(t * mixNum(6.5, 12.0, superman)) * 0.28;
-      out.pitchAdd = mixNum(0.02, 0.68 + boost * 0.16, superman);
-      out.roll = Math.sin(t * 2.3) * mixNum(0.06, 0.03, superman);
-      out.scaleX = mixNum(1.0 + hover * 0.020, 0.95, superman);
-      out.scaleY = mixNum(1.0 - hover * 0.020, 1.06 + boost * 0.05, superman);
-      out.scaleZ = mixNum(1.0 + hover * 0.015, 0.96, superman);
+      const paddle = Math.sin(t * mixNum(6.5, 12.0, moveGlide)) * 0.28;
+      out.pitchAdd = mixNum(0.08, 0.68 + boost * 0.16, moveGlide);
+      out.roll = Math.sin(t * 2.3) * mixNum(0.06, 0.03, moveGlide);
+      out.scaleX = mixNum(1.0 + hover * 0.020, 0.95, moveGlide);
+      out.scaleY = mixNum(1.0 - hover * 0.020, 1.06 + boost * 0.05, moveGlide);
+      out.scaleZ = mixNum(1.0 + hover * 0.015, 0.96, moveGlide);
       out.wingFlapL = 0.22 + paddle;
       out.wingFlapR = 0.22 + paddle;
+      out.supermanPose = moveGlide;
     }
-    out.supermanPose = superman;
-    out.auraBoost = 0.42 + superman * 0.24 + boost * 0.24;
+    out.auraBoost = 0.34 + moveGlide * 0.26 + boost * 0.24;
     if (boost > 0.35 && out.exprMode === 0) out.exprMode = 1;
   } else if (worldAnim === 17) {
     const ph = inp.animPhase > 0.001 ? inp.animPhase : t;
@@ -2369,14 +2462,38 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
   contactDisc.renderOrder = 4;
   group.add(contactDisc);
 
-  // 결과 운반용 3D 선물 상자 & 승인 대기 다이아몬드 비콘
+  // 결과 운반용 3D 선물 상자 & 사령관 정체성 색을 머금은 은은한 별빛 물방울 비콘
   const crateMesh = new Mesh(shared.crateGeo, shared.crateMat);
   crateMesh.visible = false;
   group.add(crateMesh);
 
-  const beaconMesh = new Mesh(shared.beaconGemGeo, shared.beaconMat);
+  const beaconRigMat = shared.beaconMat.clone();
+  const beaconTintColor = new Color(initR, initG, initB);
+  const beaconWarmCream = new Color(0xfff6dc);
+  const beaconWarmGold = new Color(0xfde68a);
+  beaconRigMat.color.copy(beaconWarmCream).lerp(beaconTintColor, 0.46);
+  beaconRigMat.emissive.copy(beaconWarmGold).lerp(beaconTintColor, 0.40);
+  const beaconMesh = new Mesh(shared.beaconGemGeo, beaconRigMat);
   beaconMesh.visible = false;
+  beaconMesh.renderOrder = 11;
   group.add(beaconMesh);
+
+  const beaconHaloColor = new Color(beaconWarmGold).lerp(beaconTintColor, 0.50);
+  const beaconHaloMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uColor: { value: new Vector3(beaconHaloColor.r, beaconHaloColor.g, beaconHaloColor.b) },
+      uOpacity: { value: 0.30 },
+    },
+    vertexShader: BEACON_HALO_VERTEX,
+    fragmentShader: BEACON_HALO_FRAGMENT,
+  });
+  const beaconHaloMesh = new Mesh(shared.beaconGemGeo, beaconHaloMat);
+  beaconHaloMesh.visible = false;
+  beaconHaloMesh.renderOrder = 10;
+  group.add(beaconHaloMesh);
 
   let poseInitialized = false;
   let currWorldAnimCode = 0;
@@ -2664,14 +2781,22 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
       }
 
       beaconMesh.visible = opts.needsAttention;
+      beaconHaloMesh.visible = opts.needsAttention;
       if (opts.needsAttention) {
-        beaconMesh.position.set(
-          opts.x,
-          centerY + 1.28 * params.scale + Math.sin(opts.elapsed * 5.2) * 0.12 * params.scale,
-          opts.z,
-        );
-        beaconMesh.rotation.y = opts.elapsed * 2.8;
-        beaconMesh.scale.set(0.85 * params.scale, 1.35 * params.scale, 0.85 * params.scale);
+        const beaconPulse = 0.5 + 0.5 * Math.sin(opts.elapsed * 2.6 + phaseVal);
+        const beaconY = centerY + 1.08 * params.scale + Math.sin(opts.elapsed * 2.8 + phaseVal) * 0.055 * params.scale;
+        beaconMesh.position.set(opts.x, beaconY, opts.z);
+        beaconMesh.rotation.y = opts.elapsed * 1.4;
+        const bBreath = 0.94 + beaconPulse * 0.10;
+        beaconMesh.scale.set(0.76 * bBreath * params.scale, 0.98 * bBreath * params.scale, 0.76 * bBreath * params.scale);
+        beaconRigMat.emissiveIntensity = 0.46 + beaconPulse * 0.16;
+
+        beaconHaloMesh.position.set(opts.x, beaconY, opts.z);
+        beaconHaloMesh.rotation.y = -opts.elapsed * 0.8;
+        const haloScale = (1.36 + beaconPulse * 0.14) * params.scale;
+        beaconHaloMesh.scale.set(haloScale * 0.92, haloScale * 1.10, haloScale * 0.92);
+        const nightBoost = opts.sceneNight ?? 0;
+        beaconHaloMat.uniforms["uOpacity"]!.value = (0.24 + beaconPulse * 0.10) * (1.0 + nightBoost * 0.25);
       }
     },
     isHoverTransitioning() {
@@ -2680,6 +2805,8 @@ export function createMongleActorRig(params: MongleActorRigParams): MongleActorR
     dispose() {
       mat.dispose();
       contactMat.dispose();
+      beaconRigMat.dispose();
+      beaconHaloMat.dispose();
     },
   };
 }

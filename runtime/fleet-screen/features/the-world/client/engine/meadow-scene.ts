@@ -190,7 +190,7 @@ export interface CameraOccluder {
   readonly height: number;
   /** 차폐 하단 시작 높이(m, 예: 수목 수관·성문 상인방). 미지정 시 0. */
   readonly minY?: number | undefined;
-  readonly kind?: "gate" | "wall" | "tree" | "building" | "prop" | undefined;
+  readonly kind?: "gate" | "wall" | "tree" | "building" | "prop" | "foliage" | undefined;
 }
 
 export interface FishingSpotAnchor {
@@ -4097,6 +4097,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (BRIDGES.some((br) => Math.abs(rx - br.x) < 2.4)) continue;
       const bp = brookProfile(rx);
       const rz = bp.centerZ + bankSide * (bp.halfWidth + 0.18);
+      const reedScale = 0.85 + hash2(rz, rx) * 0.40;
       if (hasCustomReeds) {
         const gy = Math.max(-0.08, getTerrainBaseHeight(rx, rz));
         queueInstancedSlot("reeds", {
@@ -4104,11 +4105,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           y: gy - 0.04,
           z: rz,
           rotationY: hash2(rx, rz) * Math.PI * 2,
-          scale: 0.85 + hash2(rz, rx) * 0.40,
+          scale: reedScale,
         });
+        addCameraOccluder(rx, rz, 0.58 * reedScale, 1.42 * reedScale, 0, "foliage");
       } else if (bankSide < 0) {
         b.addCylinder(matFoliageBase, [rx, 0.18, rz], [0.055, 0.85, 0.055], undefined, { color: 0x3e9e4c });
         b.addCylinder(matTimber, [rx, 0.48, rz], [0.11, 0.24, 0.11]);
+        addCameraOccluder(rx, rz, 0.48, 1.18, 0, "foliage");
       }
     }
 
@@ -4183,16 +4186,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const rx = endX + reedOff[0] * endSign;
         const rz = bpEnd.centerZ + reedOff[1];
         const ry = Math.max(-0.08, getTerrainBaseHeight(rx, rz));
+        const endReedScale = 1.05 + hash2(rz, rx) * 0.35;
         if (hasCustomReeds) {
           queueInstancedSlot("reeds", {
             x: rx,
             y: ry - 0.04,
             z: rz,
             rotationY: hash2(rx, rz) * Math.PI * 2,
-            scale: 1.05 + hash2(rz, rx) * 0.35,
+            scale: endReedScale,
           });
+          addCameraOccluder(rx, rz, 0.58 * endReedScale, 1.42 * endReedScale, 0, "foliage");
         } else {
           b.addCylinder(matFoliageBase, [rx, ry + 0.35, rz], [0.06, 0.92, 0.06], undefined, { color: 0x3e9e4c });
+          addCameraOccluder(rx, rz, 0.48, 1.22, 0, "foliage");
         }
       }
     }
@@ -6535,6 +6541,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const quadBuckets: [CameraOccluder[], CameraOccluder[], CameraOccluder[], CameraOccluder[]] = [[], [], [], []];
       for (let i = 0; i < cameraOccluders.length; i += 1) {
         const occ = cameraOccluders[i]!;
+        if (occ.kind === "foliage") continue;
         const qIdx = (occ.x >= 0 ? 1 : 0) + (occ.z >= 0 ? 2 : 0);
         quadBuckets[qIdx]!.push(occ);
       }

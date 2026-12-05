@@ -45,6 +45,7 @@ import {
 } from "./actor-presentation-policy.js";
 import { BROOK_BRIDGES, brookProfile } from "./brook-geometry.js";
 import { MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
+import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WorldAnimMode, WorldExpression } from "./mongle-actor-rig.js";
 import type { NavPoint, WorldNavGrid } from "./world-nav-grid.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
@@ -518,6 +519,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   }
   const animStates = new Map<string, ActorAnimState>();
   let standupActive = false;
+  let standupViewerX = -0.15;
+  let standupViewerZ = 4.1;
   const standupParticipants = new Map<
     string,
     { state: StandupActorPresentationState; celebrateTimer: number }
@@ -1959,17 +1962,26 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     }
   }
 
-  function rallyForStandup(viewerX = 0.5, viewerZ = 5.0): void {
+  function rallyForStandup(viewerX = -0.15, viewerZ = 4.1): void {
     const commodores = motionList.filter((m) => m.spec.role === "commodore");
     if (commodores.length === 0) return;
 
-    // 중앙 길드 회관(0, -7.2) 앞 열린 석재 마당 북쪽 아치에 배치 (우물(-3.8, -1.4)·모닥불(2.8, 1.0) 완전 회피)
+    standupViewerX = viewerX;
+    standupViewerZ = viewerZ;
+
+    // 중앙 길드 회관(0, -7.2) 앞 열린 석판 구역 북쪽 아치에 배치
+    // (우물(-3.8, -1.4)·모닥불(2.8, 1.0) 완전 회피 + 인접 사령관 약 2m 여유 간격 확보)
     const count = commodores.length;
-    const arcCenterX = 0.5;
-    const arcCenterZ = 0.8;
-    const arcRadius = count <= 4 ? 3.2 : Math.min(3.9, 3.2 + (count - 4) * 0.22);
-    const startAngle = (-130 * Math.PI) / 180;
-    const endAngle = (-50 * Math.PI) / 180;
+    const arcCenterX = -0.15;
+    const arcCenterZ = 0.65;
+    const arcRadius =
+      count <= 3
+        ? 3.70
+        : count <= 4
+          ? 3.95
+          : Math.min(4.35, 3.95 + (count - 4) * 0.22);
+    const startAngle = (-122 * Math.PI) / 180;
+    const endAngle = (-58 * Math.PI) / 180;
 
     // 기존 X 좌표 순으로 정렬해 사령관끼리 동선 교차 없이 매끄럽게 자리 잡도록 한다.
     const ordered = [...commodores].sort((a, b) => a.x - b.x);
@@ -1979,7 +1991,26 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       const angle = startAngle + (endAngle - startAngle) * t;
       const rawX = arcCenterX + Math.cos(angle) * arcRadius;
       const rawZ = arcCenterZ + Math.sin(angle) * arcRadius;
-      const slot = navGrid ? navGrid.snapToOpen(rawX, rawZ, true) : { x: rawX, z: rawZ };
+      let slot = navGrid ? navGrid.snapToOpen(rawX, rawZ, true) : { x: rawX, z: rawZ };
+      // 모닥불(2.8, 1.0) · 우물(-3.8, -1.4) 안전 거리 강제 확보
+      const fireDx = slot.x - PLAZA_LAYOUT.campfire.x;
+      const fireDz = slot.z - PLAZA_LAYOUT.campfire.z;
+      const fireDist = Math.hypot(fireDx, fireDz);
+      if (fireDist < 2.85) {
+        const pushScale = fireDist > 0.01 ? 2.95 / fireDist : 1;
+        const safeX = fireDist > 0.01 ? PLAZA_LAYOUT.campfire.x + fireDx * pushScale : arcCenterX;
+        const safeZ = fireDist > 0.01 ? PLAZA_LAYOUT.campfire.z + fireDz * pushScale : -2.4;
+        slot = navGrid ? navGrid.snapToOpen(safeX, safeZ, true) : { x: safeX, z: safeZ };
+      }
+      const wellDx = slot.x - PLAZA_LAYOUT.well.x;
+      const wellDz = slot.z - PLAZA_LAYOUT.well.z;
+      const wellDist = Math.hypot(wellDx, wellDz);
+      if (wellDist < 1.95) {
+        const pushScale = wellDist > 0.01 ? 2.05 / wellDist : 1;
+        const safeX = wellDist > 0.01 ? PLAZA_LAYOUT.well.x + wellDx * pushScale : arcCenterX;
+        const safeZ = wellDist > 0.01 ? PLAZA_LAYOUT.well.z + wellDz * pushScale : -2.4;
+        slot = navGrid ? navGrid.snapToOpen(safeX, safeZ, true) : { x: safeX, z: safeZ };
+      }
 
       const distToSlot = Math.hypot(m.x - slot.x, m.z - slot.z);
       const faceViewerYaw = Math.atan2(viewerX - slot.x, viewerZ - slot.z);
@@ -2038,7 +2069,12 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     const m = motions.get(actor.actorId);
     if (m) {
       m.hopBoost = Math.max(m.hopBoost, 0.92);
-      m.yaw = Math.atan2(lastPlayerX - m.x, lastPlayerZ - m.z);
+      const useLivePlayer =
+        lastPlayerZ > -0.8
+        && Math.hypot(lastPlayerX - standupViewerX, lastPlayerZ - standupViewerZ) < 11.0;
+      const targetX = useLivePlayer ? lastPlayerX : standupViewerX;
+      const targetZ = useLivePlayer ? lastPlayerZ : standupViewerZ;
+      m.yaw = Math.atan2(targetX - m.x, targetZ - m.z);
     }
   }
 
@@ -3354,10 +3390,13 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             const baseRallySpeed = ps.rallySpeech ? 4.8 : 4.2;
             if (ps.rallyArrived) {
               if (standupActive && standupParticipants.has(m.spec.id)) {
-                // 아침 점호 의식이 열려 있는 동안에는 사령관이 광장 반원 대형을 유지하며 실시간 제독 위치를 바라본다.
+                // 아침 점호 의식이 열려 있는 동안에는 사령관이 광장 반원 대형을 유지하며 제독(관람자) 정면을 바라본다.
                 ps.rallyHoldTimer = Math.max(ps.rallyHoldTimer, 2.0);
-                ps.faceX = playerPos.x;
-                ps.faceZ = playerPos.z;
+                const useLivePlayer =
+                  playerPos.z > -0.8
+                  && Math.hypot(playerPos.x - standupViewerX, playerPos.z - standupViewerZ) < 11.0;
+                ps.faceX = useLivePlayer ? playerPos.x : standupViewerX;
+                ps.faceZ = useLivePlayer ? playerPos.z : standupViewerZ;
               } else {
                 ps.rallyHoldTimer -= dt;
               }
@@ -3379,10 +3418,18 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
               ps.faceZ = nextHop.faceZ;
               ps.stuckTimer = 0;
               moveSpeed = baseRallySpeed;
-            } else if (distToTarget < 0.45 && ps.route.length === 0) {
+            } else if (
+              distToTarget < (standupActive && standupParticipants.has(m.spec.id) ? 0.14 : 0.45)
+              && ps.route.length === 0
+            ) {
               ps.rallyArrived = true;
-              m.tx = m.x;
-              m.tz = m.z;
+              if (standupActive && standupParticipants.has(m.spec.id)) {
+                m.x = m.tx;
+                m.z = m.tz;
+              } else {
+                m.tx = m.x;
+                m.tz = m.z;
+              }
               ps.stuckTimer = 0;
               ps.replanCount = 0;
               m.hopBoost = Math.max(m.hopBoost, 1.68);
@@ -4263,12 +4310,19 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
             }
           : null;
         const standupFaceViewer = shouldStandupActorFaceViewer(standupPolicy, m.moving);
+        let standupTargetX = playerPos.x;
+        let standupTargetZ = playerPos.z;
         if (standupFaceViewer) {
-          const viewerYaw = Math.atan2(playerPos.x - m.x, playerPos.z - m.z);
+          const useLivePlayer =
+            playerPos.z > -0.8
+            && Math.hypot(playerPos.x - standupViewerX, playerPos.z - standupViewerZ) < 11.0;
+          standupTargetX = useLivePlayer ? playerPos.x : standupViewerX;
+          standupTargetZ = useLivePlayer ? playerPos.z : standupViewerZ;
+          const viewerYaw = Math.atan2(standupTargetX - m.x, standupTargetZ - m.z);
           let dStandupYaw = viewerYaw - m.yaw;
           while (dStandupYaw > Math.PI) dStandupYaw -= Math.PI * 2;
           while (dStandupYaw < -Math.PI) dStandupYaw += Math.PI * 2;
-          m.yaw += dStandupYaw * Math.min(1, dt * 12.0);
+          m.yaw += dStandupYaw * Math.min(1, dt * 14.0);
         }
 
         // 최종 애니메이션 모드 · 표정 · 볼터치 · 시선 타깃 결정(단일 캐릭터 연출 정책 호출)
@@ -4294,16 +4348,20 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
           inAttentionRange: distToPlayer < WORLD_ATTENTION_BECKON_RANGE,
         });
 
-        m.gazeTargetX = standupFaceViewer || presentation.attentionBeckon
-          ? playerPos.x
-          : anim.banterTimer > 0
-            ? anim.banterPartnerX
-            : null;
-        m.gazeTargetZ = standupFaceViewer || presentation.attentionBeckon
-          ? playerPos.z
-          : anim.banterTimer > 0
-            ? anim.banterPartnerZ
-            : null;
+        m.gazeTargetX = standupFaceViewer
+          ? standupTargetX
+          : presentation.attentionBeckon
+            ? playerPos.x
+            : anim.banterTimer > 0
+              ? anim.banterPartnerX
+              : null;
+        m.gazeTargetZ = standupFaceViewer
+          ? standupTargetZ
+          : presentation.attentionBeckon
+            ? playerPos.z
+            : anim.banterTimer > 0
+              ? anim.banterPartnerZ
+              : null;
         m.animPhase = presentation.animPhase;
         m.worldAnim = presentation.worldAnim;
         m.expression = presentation.expression;
@@ -4317,12 +4375,15 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
       for (let i = 0; i < motionList.length; i += 1) {
         localCrowdCounts[i] = 0;
       }
+      const isLockedFormationActor = (actorId: string): boolean =>
+        (roundtableActive && roundtableParticipants.has(actorId))
+        || (standupActive && standupParticipants.has(actorId) && patrolStates.get(actorId)?.rallyArrived === true);
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(a.spec.id))) continue;
+        if (a.flightAlt > 1.2 || isLockedFormationActor(a.spec.id)) continue;
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(b.spec.id))) continue;
+          if (b.flightAlt > 1.2 || isLockedFormationActor(b.spec.id)) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           if (dx * dx + dz * dz < 2.4 * 2.4) {
@@ -4334,7 +4395,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
 
       for (let i = 0; i < motionList.length; i += 1) {
         const a = motionList[i]!;
-        if (a.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(a.spec.id))) continue;
+        if (a.flightAlt > 1.2 || isLockedFormationActor(a.spec.id)) continue;
 
         // NPC ↔ 제독 통행 양보: 제독이 다가가면 NPC가 자연스럽게 옆으로 비켜서고, 뒤가 벽이면 측면(접선)으로 빠져나와 절대 가두지 않는다.
         const pdx = a.x - playerPos.x;
@@ -4377,7 +4438,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
 
         for (let j = i + 1; j < motionList.length; j += 1) {
           const b = motionList[j]!;
-          if (b.flightAlt > 1.2 || (roundtableActive && roundtableParticipants.has(b.spec.id))) continue;
+          if (b.flightAlt > 1.2 || isLockedFormationActor(b.spec.id)) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const d = Math.hypot(dx, dz);

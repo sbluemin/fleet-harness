@@ -1910,16 +1910,16 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       entries.map((entry) => [entry.commodoreId, entry.openAsksCount]),
     );
     openStandup(firstId);
-    // 광장 북쪽 아치형 점호 대형(4명+요약 카드 4장)이 한 프레임에 정면으로 들어오도록 남쪽 관람 지점(0.5, 5.0)으로 구도 정렬
-    const px = lastPlayerPoseRef.current.x;
-    const pz = lastPlayerPoseRef.current.z;
-    const distFromViewerSpot =
-      Number.isFinite(px) && Number.isFinite(pz)
-        ? Math.hypot(px - 0.5, pz - 5.0)
-        : Number.POSITIVE_INFINITY;
-    if (distFromViewerSpot > 1.2) {
-      runtimeRef.current?.teleport(0.5, 5.0, { lookAtX: 0.5, lookAtZ: -1.6, exactLanding: true });
-    }
+    // 광장 북쪽 열린 석판 아치형 점호 대형(3~4+명·요약 카드)이 점호 도크 위 상단 영역에 정면으로 들어오도록 즉시 정렬
+    runtimeRef.current?.teleport(-0.15, 4.1, {
+      lookAtX: -0.15,
+      lookAtZ: -2.6,
+      exactLanding: true,
+      snapCamera: true,
+      camYawOffset: 0,
+      camPitch: 0.34,
+      camDist: 10.6,
+    });
     standupHookRef.current?.onSessionStart(
       entries.map((entry) => toStandupPresentationState(entry, firstId, emptyCleared)),
       tNow("theWorld.bell.rallySpeech"),

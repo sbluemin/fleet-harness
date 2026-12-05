@@ -309,6 +309,7 @@ export const WorldLabelsOverlay = memo(
     onboardingHintVisibleRef.current = onboardingHintVisible;
     const standupOpenRef = useRef(standupOpen);
     standupOpenRef.current = standupOpen;
+    const standupDockClearanceRef = useRef<number>(STANDUP_DOCK_CLEARANCE_H_PX);
     const standupEntriesByActorIdRef = useRef(standupEntriesByActorId);
     standupEntriesByActorIdRef.current = standupEntriesByActorId;
     const standupFocusedCommodoreIdRef = useRef(standupFocusedCommodoreId);
@@ -324,6 +325,42 @@ export const WorldLabelsOverlay = memo(
     const lastZoneIdRef = useRef<string>("");
 
     const labelsRootRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => {
+      if (!standupOpen) {
+        standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
+        return;
+      }
+      const measureDock = () => {
+        const rootEl = labelsRootRef.current;
+        const stageRoot = rootEl?.closest(".the-world-root") ?? document;
+        const dockEl = stageRoot.querySelector<HTMLElement>(".the-world-standup-dock");
+        if (!dockEl) {
+          standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
+          return;
+        }
+        const dockRect = dockEl.getBoundingClientRect();
+        const areaBottom = rootEl ? rootEl.getBoundingClientRect().bottom : window.innerHeight;
+        if (dockRect.height > 0 && areaBottom > 0) {
+          const clearance = Math.ceil(areaBottom - dockRect.top);
+          standupDockClearanceRef.current = Math.max(STANDUP_DOCK_CLEARANCE_H_PX, clearance);
+        }
+      };
+      measureDock();
+      const rafId = window.requestAnimationFrame(measureDock);
+      const stageRoot = labelsRootRef.current?.closest(".the-world-root") ?? document;
+      const dockEl = stageRoot.querySelector<HTMLElement>(".the-world-standup-dock");
+      let ro: ResizeObserver | null = null;
+      if (dockEl && typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(measureDock);
+        ro.observe(dockEl);
+      }
+      window.addEventListener("resize", measureDock);
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        ro?.disconnect();
+        window.removeEventListener("resize", measureDock);
+      };
+    }, [standupOpen, standupFocusedCommodoreId]);
     const initialArea = getConsoleAreaRect();
     const viewportSizeRef = useRef<{ width: number; height: number }>({
       width: initialArea.width || 1280,
@@ -989,7 +1026,7 @@ export const WorldLabelsOverlay = memo(
                   ? TOP_HUD_CLEARANCE_PX
                   : TOP_HUD_CLEARANCE_PX - 4;
             const minStandupY = hudCeiling + slot.boxHeight + 4;
-            const maxStandupY = Math.max(minStandupY, vh - STANDUP_DOCK_CLEARANCE_H_PX - 12);
+            const maxStandupY = Math.max(minStandupY, vh - standupDockClearanceRef.current - 16);
             slot.y = Math.max(minStandupY, Math.min(maxStandupY, slot.y));
             slot.baseY = slot.y;
           }
@@ -1008,7 +1045,7 @@ export const WorldLabelsOverlay = memo(
                   ? TOP_HUD_CLEARANCE_PX
                   : TOP_HUD_CLEARANCE_PX - 4;
             const minStandupY = hudCeiling + curr.boxHeight + 4;
-            const maxStandupY = Math.max(minStandupY, vh - STANDUP_DOCK_CLEARANCE_H_PX - 12);
+            const maxStandupY = Math.max(minStandupY, vh - standupDockClearanceRef.current - 16);
             for (let j = 0; j < i; j += 1) {
               const other = pool[j]!;
               if (Math.abs(curr.x - other.x) >= STANDUP_CARD_BOX_WIDTH_PX + 4) continue;

@@ -49,7 +49,7 @@ export interface StandupChoreographyHook {
  * `choreography-director.ts` 내부가 아닌 `WorldRuntimeHandle` 공개 메서드만 호출한다.
  */
 export interface StandupRuntimeBridge {
-  readonly ringParadeBell: (rallySpeech: string) => number;
+  readonly ringParadeBell: (rallySpeech: string, options?: { readonly skipRally?: boolean }) => number;
   readonly rallyAllToPlaza: () => void;
   readonly rallyForStandup: (viewerX?: number, viewerZ?: number) => void;
   readonly approachActor: (actorId: string) => void;
@@ -77,9 +77,10 @@ export function createDefaultStandupChoreographyHook(
       const bridge = getBridge();
       if (!bridge) return;
       bridge.syncStandupParticipants(participants, true);
-      bridge.ringParadeBell(rallySpeech);
-      // 광장 북쪽 아치형 점호 대형으로 전 사령관 신속 합류(우물·모닥불 회피, 남쪽 관람 지점 정면 응시)
-      bridge.rallyForStandup(0.5, 5.0);
+      // 종 흔들림·효과음·버스트만 실행하고 일반 종소집(종 방향 회전)은 건너뛰어 점호 아치 대형과 충돌 방지
+      bridge.ringParadeBell(rallySpeech, { skipRally: true });
+      // 광장 북쪽 열린 석판 아치형 점호 대형으로 전 사령관 신속 합류(우물·모닥불 회피, 남쪽 관람 지점 정면 응시)
+      bridge.rallyForStandup(-0.15, 4.1);
     },
     onSyncParticipants(participants) {
       const bridge = getBridge();
@@ -90,7 +91,6 @@ export function createDefaultStandupChoreographyHook(
       const bridge = getBridge();
       if (!bridge) return;
       bridge.focusStandupActor(actor);
-      bridge.approachActor(actor.actorId);
     },
     onItemCleared(actor, options) {
       const bridge = getBridge();

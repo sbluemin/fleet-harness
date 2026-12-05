@@ -347,7 +347,7 @@ export interface WorldRuntimeHandle {
   rallyAllToPlaza(): void;
   /** (#5) 현재 위치(광장 또는 마을)에서 따뜻한 종이 풍등 축제를 띄운다. */
   launchSkyLanternFestival(): void;
-  ringParadeBell(rallySpeech: string): number;
+  ringParadeBell(rallySpeech: string, options?: { readonly skipRally?: boolean }): number;
   startFishing(): boolean;
   reelFishing(commodoreNames: readonly string[]): FishingReelResult;
   cancelFishing(): void;
@@ -485,14 +485,14 @@ void main() {
   float core = pow(edge, 2.8);
   float halo = pow(edge, 1.25);
 
-  float headSoft = smoothstep(0.0, 0.10, vUv.x);
-  float tailFade = pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.38);
-  float camFade = smoothstep(2.4, 7.6, length(cameraPosition - vWorldPos));
-  float shimmer = 0.86 + 0.14 * sin(vUv.x * 26.0 - uTime * 11.0);
+  float headSoft = smoothstep(0.0, 0.08, vUv.x);
+  float tailFade = pow(clamp(1.0 - vUv.x, 0.0, 1.0), 1.28);
+  float camFade = smoothstep(1.8, 5.2, length(cameraPosition - vWorldPos));
+  float shimmer = 0.80 + 0.20 * sin(vUv.x * 22.0 - uTime * 9.5);
 
-  vec3 colHead = vec3(1.0, 0.98, 0.88);
-  vec3 colMid = vec3(1.0, 0.84, 0.34);
-  vec3 colTail = vec3(0.76, 0.66, 1.0);
+  vec3 colHead = vec3(1.0, 0.98, 0.90);
+  vec3 colMid = vec3(1.0, 0.88, 0.46);
+  vec3 colTail = vec3(0.74, 0.78, 1.0);
   if (uTrailMode == 1) {
     colHead = vec3(1.0, 0.96, 0.98);
     colMid = vec3(1.0, 0.66, 0.84);
@@ -806,6 +806,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const ribbonPtsZR = new Float32Array(METEOR_RIBBON_SEGMENTS);
   let ribbonPrimed = false;
   let ribbonFade = 0;
+  let prevRibbonTakeoffPhase: string = "none";
 
   const updateSingleWingRibbon = (
     ptsX: Float32Array,
@@ -2193,24 +2194,38 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const headYR = baseHeadY - rollTiltY + waveR;
       const headZR = baseHeadZ + rightZ * wingSpan;
 
+      // 수직 이륙 상승이 끝나 순항으로 전환될 때 하향 직선 꼬리가 남지 않도록 진행 방향 뒤로 리본을 부드럽게 재배열
+      if (prevRibbonTakeoffPhase === "ascend" && p.takeoffPhase === "none") {
+        ribbonPrimed = false;
+      }
+      prevRibbonTakeoffPhase = p.takeoffPhase;
+
       if (!ribbonPrimed) {
         ribbonPrimed = true;
         for (let i = 0; i < METEOR_RIBBON_SEGMENTS; i += 1) {
-          ribbonPtsXL[i] = headXL;
+          const initBack = i * 0.14;
+          ribbonPtsXL[i] = headXL - fwdX * initBack;
           ribbonPtsYL[i] = headYL;
-          ribbonPtsZL[i] = headZL;
-          ribbonPtsXR[i] = headXR;
+          ribbonPtsZL[i] = headZL - fwdZ * initBack;
+          ribbonPtsXR[i] = headXR - fwdX * initBack;
           ribbonPtsYR[i] = headYR;
-          ribbonPtsZR[i] = headZR;
+          ribbonPtsZR[i] = headZR - fwdZ * initBack;
         }
       } else {
+        // 호버·저속 비행 중에도 뒤쪽으로 은은한 별빛 바람 꼬리가 흐르도록 미세 후방 드리프트 적용
+        const hoverDrift = p.diving || p.takeoffPhase === "ascend"
+          ? 0
+          : Math.max(0, 3.2 - p.moveSpeed) * dt * 1.2;
+        const driftX = -fwdX * hoverDrift;
+        const driftZ = -fwdZ * hoverDrift;
         for (let i = METEOR_RIBBON_SEGMENTS - 1; i > 0; i -= 1) {
-          ribbonPtsXL[i] = ribbonPtsXL[i - 1]!;
-          ribbonPtsYL[i] = ribbonPtsYL[i - 1]!;
-          ribbonPtsZL[i] = ribbonPtsZL[i - 1]!;
-          ribbonPtsXR[i] = ribbonPtsXR[i - 1]!;
-          ribbonPtsYR[i] = ribbonPtsYR[i - 1]!;
-          ribbonPtsZR[i] = ribbonPtsZR[i - 1]!;
+          const swayY = hoverDrift > 0 ? Math.sin(elapsed * 4.2 - i * 0.35) * 0.008 : 0;
+          ribbonPtsXL[i] = ribbonPtsXL[i - 1]! + driftX;
+          ribbonPtsYL[i] = ribbonPtsYL[i - 1]! + swayY;
+          ribbonPtsZL[i] = ribbonPtsZL[i - 1]! + driftZ;
+          ribbonPtsXR[i] = ribbonPtsXR[i - 1]! + driftX;
+          ribbonPtsYR[i] = ribbonPtsYR[i - 1]! - swayY;
+          ribbonPtsZR[i] = ribbonPtsZR[i - 1]! + driftZ;
         }
         ribbonPtsXL[0] = headXL;
         ribbonPtsYL[0] = headYL;
@@ -2220,12 +2235,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         ribbonPtsZR[0] = headZR;
       }
 
-      const boostAmt = p.diving || p.takeoffPhase === "ascend" ? 1.0 : p.boosting ? 0.92 : Math.min(0.42, p.moveSpeed / 30);
+      const boostAmt = p.diving || p.takeoffPhase === "ascend" ? 1.0 : p.boosting ? 0.92 : Math.min(0.45, p.moveSpeed / 28);
       const speedT = p.diving || p.takeoffPhase === "ascend"
         ? 1.0
-        : Math.max(0, Math.min(1, (p.moveSpeed - 1.2) / (7.5 - 1.2)));
-      const hoverSpeedFade = speedT * speedT * (3 - 2 * speedT);
-      const baseHalfW = p.diving || p.takeoffPhase === "ascend" ? 0.34 : p.boosting ? 0.28 : 0.19;
+        : Math.max(0, Math.min(1, (p.moveSpeed - 0.5) / (6.5 - 0.5)));
+      const smoothSpeedT = speedT * speedT * (3 - 2 * speedT);
+      const hoverSpeedFade = p.diving || p.takeoffPhase === "ascend" ? 1.0 : 0.46 + 0.54 * smoothSpeedT;
+      const baseHalfW = p.diving || p.takeoffPhase === "ascend" ? 0.34 : p.boosting ? 0.27 : (0.16 + smoothSpeedT * 0.08);
       const camX = camera.position.x;
       const camY = camera.position.y;
       const camZ = camera.position.z;
@@ -2255,7 +2271,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         camZ,
       );
       ribbonMat.uniforms["uTime"]!.value = elapsed;
-      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.88 : 0.62);
+      ribbonMat.uniforms["uAlpha"]!.value = ribbonFade * hoverSpeedFade * (p.diving ? 0.86 : 0.70);
       ribbonMat.uniforms["uBoost"]!.value = boostAmt;
       ribbonMat.uniforms["uTrailMode"]!.value =
         currentAdmiralTrail === "sakura"
@@ -3685,10 +3701,11 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     triggerRoundtableDirectiveReaction(participantActorIds, mentionedActorIds) {
       director.triggerRoundtableDirectiveReaction(participantActorIds, mentionedActorIds);
     },
-    ringParadeBell(rallySpeech) {
+    ringParadeBell(rallySpeech, options) {
       meadow.ringParadeBell();
       playParadeBell();
       director.spawnBurst(PARADE_BELL_POS.x, 2.35, PARADE_BELL_POS.z, 0xfde047, 22);
+      if (options?.skipRally) return 0;
       return director.triggerParadeBellRally(PARADE_BELL_POS.x, PARADE_BELL_POS.z, rallySpeech);
     },
     startFishing() {
@@ -4000,6 +4017,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       playerCtrl.teleportTo(village.x, village.z, meadow.getGroundHeight, meadow.resolveMovement, {
         lookAtX: village.x,
         lookAtZ: village.z,
+        snapCamera: true,
       });
       prevPlayerX = playerCtrl.player.x;
       prevPlayerZ = playerCtrl.player.z;
