@@ -30,3 +30,9 @@ node runtime/fleet-desktop/scripts/check-companion-harness-replay.mjs --url http
 The check opens its own headless browser session, exercises two reset/replay/selection rounds against the bundled roster, and closes that session. For a visual review, keep the direct interaction captures as well as the result.
 
 A browser selection is evidence of an overlay hit and a bridge **request**. It is not evidence that a lower app received a click, that macOS delivered a real click to a moving actor or an inactive window, or that tray restore, real display placement, and packaging work. Leave those claims for separately authorized native verification. Machine-specific Console and VM instructions do not belong here.
+
+## Stop and verify the owned run
+
+After the last capture, have the launching session stop its Vite server gracefully. For an Objective run, keep the managed wrapper alive long enough to observe the command exit, then record that outcome and confirm no active wrapper markers (`.e2e-active.*`) remain in this run directory. An unused port or a dead PID alone does not establish that the wrapper completed or its descendants stopped.
+
+If the exit is unclear or a marker remains, report shutdown as unverified. Record the observed exit evidence and remaining markers, and leave the run and its markers in place; do not delete a marker by hand. Follow [Run lifetime and reclamation](setup.md#run-lifetime-and-reclamation) for evidence preservation and any later reclaim.
