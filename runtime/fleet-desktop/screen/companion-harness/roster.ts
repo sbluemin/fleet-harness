@@ -92,9 +92,11 @@ export function parseHarnessRosterValue(raw: unknown, sourceLabel: string): Pars
 
   const seen = new Set<string>();
   const entries: HarnessRosterEntry[] = [];
-  const limit = Math.min(raw.commodores.length, MAX_ROSTER_ENTRIES);
+  if (raw.commodores.length > MAX_ROSTER_ENTRIES) {
+    return { ok: false, error: `Choose a roster of at most ${MAX_ROSTER_ENTRIES} commodores.` };
+  }
 
-  for (let i = 0; i < limit; i += 1) {
+  for (let i = 0; i < raw.commodores.length; i += 1) {
     const projected = projectRow(raw.commodores[i], i);
     if (!projected.ok) return projected;
     if (seen.has(projected.entry.commodoreId)) {

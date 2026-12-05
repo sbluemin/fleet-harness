@@ -291,6 +291,7 @@ body,
 }
 
 .companion-harness-replay-box {
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 4px;

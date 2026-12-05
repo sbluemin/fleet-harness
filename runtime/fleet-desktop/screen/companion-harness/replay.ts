@@ -55,7 +55,7 @@ export function replayPointerExit(options: ReplayPointerExitOptions): ReplayPoin
   steps.push({
     kind: "bridge",
     target: "companion.pointerChanged",
-    type: "companion.pointerChanged:inside",
+    type: "inside",
     relatedTarget: null,
   });
 
