@@ -15031,3 +15031,2217 @@ html[data-window-drag="true"] .the-world-root :is(
     animation: none;
   }
 }
+
+/* ── H1 A안: 시간대 적응형 글래스 2단(Tier 1 가벼운 단 · Tier 2 읽기 단) 전 표면 통일 ── */
+
+.the-world-root {
+  --world-read-glass: oklch(14% 0.022 258 / 78%);
+  --world-read-glass-strong: oklch(14% 0.022 258 / 84%);
+  --world-read-glass-sub: oklch(12% 0.020 258 / 52%);
+  --world-read-card: oklch(20% 0.022 258 / 68%);
+  --world-read-card-hover: oklch(26% 0.024 258 / 82%);
+  --world-read-field: oklch(11% 0.018 258 / 68%);
+  --world-read-chip: oklch(100% 0 0 / 9%);
+  --world-read-chip-hover: oklch(100% 0 0 / 16%);
+  --world-read-border: oklch(84% 0.026 245 / 20%);
+  --world-read-border-subtle: oklch(84% 0.026 245 / 12%);
+  --world-read-highlight: oklch(92% 0.025 240 / 15%);
+  --world-read-shadow: 0 14px 38px -8px oklch(4% 0.02 260 / 44%), 0 2px 6px oklch(4% 0.02 260 / 24%);
+  --world-read-crest: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklch, var(--mongle-cerulean) 52%, transparent) 28%,
+    oklch(94% 0.012 248 / 72%) 50%,
+    color-mix(in oklch, var(--mongle-cerulean) 52%, transparent) 72%,
+    transparent 100%
+  );
+  --world-read-bubble-mine-bg: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-teal) 28%, oklch(20% 0.022 240 / 82%)) 0%,
+    color-mix(in oklch, var(--mongle-cerulean) 22%, oklch(17% 0.022 255 / 84%)) 100%
+  );
+  --world-read-bubble-mine-border: color-mix(in oklch, var(--mongle-teal) 44%, oklch(84% 0.026 245 / 20%));
+  --world-read-bubble-mine-ink: oklch(98% 0.005 248);
+  --world-read-bubble-human-bg: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-indigo) 38%, oklch(20% 0.024 258 / 84%)) 0%,
+    color-mix(in oklch, var(--mongle-amber) 14%, color-mix(in oklch, var(--mongle-indigo) 28%, oklch(20% 0.024 258 / 84%))) 100%
+  );
+  --world-read-bubble-human-border: color-mix(in oklch, var(--mongle-amber) 36%, color-mix(in oklch, var(--mongle-indigo) 50%, oklch(84% 0.026 245 / 22%)));
+  --world-read-bubble-ask-bg: color-mix(in oklch, var(--mongle-amber) 18%, oklch(16% 0.020 258 / 80%));
+  --world-read-bubble-ask-hover: color-mix(in oklch, var(--mongle-amber) 26%, oklch(20% 0.022 258 / 88%));
+  --world-read-bubble-ask-border: color-mix(in oklch, var(--mongle-amber) 56%, transparent);
+  --world-read-text-shadow: 0 1px 2px oklch(0% 0 0 / 34%);
+  --world-ink-amber: color-mix(in oklch, var(--mongle-amber) 82%, oklch(97% 0.008 82));
+  --world-ink-teal: color-mix(in oklch, var(--mongle-teal) 80%, oklch(97% 0.006 185));
+  --world-ink-cerulean: color-mix(in oklch, var(--mongle-cerulean) 80%, oklch(97% 0.006 238));
+  --world-ink-indigo: color-mix(in oklch, var(--mongle-indigo) 78%, oklch(97% 0.006 264));
+  --world-ink-crimson: color-mix(in oklch, var(--mongle-crimson) 80%, oklch(97% 0.006 24));
+  --world-ink-moss: color-mix(in oklch, var(--mongle-moss) 80%, oklch(97% 0.006 142));
+  --world-ink-plum: color-mix(in oklch, var(--mongle-plum) 78%, oklch(97% 0.006 305));
+  --world-ink-rose: color-mix(in oklch, var(--mongle-rose) 80%, oklch(97% 0.006 10));
+  --world-minimap-bg: radial-gradient(circle at 50% 42%, oklch(18% 0.024 252 / 60%), oklch(12% 0.022 258 / 70%));
+  --world-minimap-ring: oklch(90% 0.018 245 / 14%);
+  --world-minimap-tick: oklch(90% 0.018 245 / 32%);
+  --world-minimap-bezel: color-mix(in oklch, var(--mongle-amber) 36%, oklch(84% 0.026 245 / 20%));
+  --world-minimap-dot-stroke: oklch(14% 0.020 258);
+  --world-minimap-arrow-fill: oklch(98% 0.012 88);
+  --world-minimap-arrow-stroke: oklch(16% 0.020 258);
+}
+
+/* 낮: 상단 HUD와 한 세트로 어우러지는 밀키 웜 프로스트 + 고대비 슬레이트 잉크 */
+.the-world-root[data-sky-phase="day"] {
+  color-scheme: light;
+  --world-read-glass: oklch(97.8% 0.008 98 / 86%);
+  --world-read-glass-strong: oklch(98.4% 0.007 98 / 92%);
+  --world-read-glass-sub: oklch(95.2% 0.010 98 / 64%);
+  --world-read-card: oklch(99.2% 0.005 98 / 76%);
+  --world-read-card-hover: oklch(100% 0.003 98 / 92%);
+  --world-read-field: oklch(99.6% 0.004 98 / 86%);
+  --world-read-chip: oklch(26% 0.020 252 / 7%);
+  --world-read-chip-hover: oklch(26% 0.020 252 / 14%);
+  --world-read-border: oklch(32% 0.022 145 / 17%);
+  --world-read-border-subtle: oklch(32% 0.022 145 / 11%);
+  --world-read-highlight: oklch(100% 0 0 / 82%);
+  --world-read-shadow: 0 12px 34px -8px oklch(24% 0.024 220 / 16%), 0 2px 6px oklch(20% 0.020 220 / 8%);
+  --world-read-crest: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklch, var(--mongle-amber) 34%, transparent) 26%,
+    oklch(100% 0 0 / 92%) 50%,
+    color-mix(in oklch, var(--mongle-cerulean) 34%, transparent) 74%,
+    transparent 100%
+  );
+  --world-read-bubble-mine-bg: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-teal) 15%, oklch(98.8% 0.006 140 / 90%)) 0%,
+    color-mix(in oklch, var(--mongle-cerulean) 14%, oklch(98.5% 0.006 220 / 90%)) 100%
+  );
+  --world-read-bubble-mine-border: color-mix(in oklch, var(--mongle-teal) 40%, oklch(32% 0.022 145 / 16%));
+  --world-read-bubble-mine-ink: oklch(16% 0.024 252);
+  --world-read-bubble-human-bg: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-indigo) 14%, oklch(98.8% 0.006 250 / 92%)) 0%,
+    color-mix(in oklch, var(--mongle-amber) 14%, oklch(98.8% 0.006 96 / 92%)) 100%
+  );
+  --world-read-bubble-human-border: color-mix(in oklch, var(--mongle-indigo) 36%, oklch(32% 0.022 145 / 16%));
+  --world-read-bubble-ask-bg: color-mix(in oklch, var(--mongle-amber) 14%, oklch(99% 0.006 96 / 90%));
+  --world-read-bubble-ask-hover: color-mix(in oklch, var(--mongle-amber) 22%, oklch(99.5% 0.005 96 / 95%));
+  --world-read-bubble-ask-border: color-mix(in oklch, var(--mongle-amber) 56%, oklch(32% 0.022 145 / 18%));
+  --world-read-text-shadow: none;
+  --world-ink-amber: color-mix(in oklch, var(--mongle-amber) 54%, oklch(16% 0.022 58));
+  --world-ink-teal: color-mix(in oklch, var(--mongle-teal) 54%, oklch(16% 0.022 182));
+  --world-ink-cerulean: color-mix(in oklch, var(--mongle-cerulean) 56%, oklch(16% 0.022 242));
+  --world-ink-indigo: color-mix(in oklch, var(--mongle-indigo) 56%, oklch(16% 0.022 264));
+  --world-ink-crimson: color-mix(in oklch, var(--mongle-crimson) 60%, oklch(16% 0.022 24));
+  --world-ink-moss: color-mix(in oklch, var(--mongle-moss) 54%, oklch(16% 0.022 142));
+  --world-ink-plum: color-mix(in oklch, var(--mongle-plum) 56%, oklch(16% 0.022 305));
+  --world-ink-rose: color-mix(in oklch, var(--mongle-rose) 58%, oklch(16% 0.022 10));
+  --world-minimap-bg: radial-gradient(circle at 50% 42%, oklch(98.2% 0.012 130 / 72%), oklch(95.8% 0.010 106 / 78%));
+  --world-minimap-ring: oklch(34% 0.022 145 / 16%);
+  --world-minimap-tick: oklch(32% 0.020 252 / 34%);
+  --world-minimap-bezel: color-mix(in oklch, var(--mongle-amber) 34%, oklch(34% 0.022 145 / 22%));
+  --world-minimap-dot-stroke: oklch(99% 0.004 98 / 92%);
+  --world-minimap-arrow-fill: oklch(22% 0.024 252);
+  --world-minimap-arrow-stroke: oklch(99% 0.004 98);
+  /* 낮 드로어 내부 임베드 콘솔 컴포넌트(목표 본문·사령관 대화·원탁 회의)용 라이트 시맨틱 토큰 */
+  --ink-abyss: oklch(96% 0.008 98);
+  --ink-deep: oklch(97.5% 0.007 98);
+  --ink-mid: oklch(94% 0.010 98);
+  --ink-veil: oklch(90% 0.012 98);
+  --ink-rim: oklch(32% 0.020 252 / 22%);
+  --ink-fog: oklch(44% 0.016 252);
+  --ink-muted: oklch(38% 0.018 252);
+  --ink-spectral: oklch(26% 0.022 252);
+  --ink-pearl: oklch(15% 0.024 252);
+  --text-primary: oklch(18% 0.024 252);
+  --text-secondary: oklch(34% 0.020 252);
+  --text-tertiary: oklch(46% 0.016 252);
+  --text-on-brass: oklch(99% 0.004 98);
+  --brass: oklch(24% 0.022 252);
+  --brass-bright: oklch(15% 0.024 252);
+  --brass-deep: oklch(38% 0.018 252);
+  --brass-ink: oklch(22% 0.024 252);
+  --brass-glow: oklch(26% 0.020 252 / 10%);
+  --brass-quiet: oklch(42% 0.018 252);
+  --brass-quiet-ink: oklch(40% 0.018 252);
+  --canvas-abyss: oklch(96% 0.008 98);
+  --surface-panel: oklch(98.5% 0.006 98 / 82%);
+  --surface-panel-raised: oklch(99.4% 0.004 98 / 92%);
+  --surface-capsule: oklch(99.4% 0.004 98 / 88%);
+  --surface-capsule-rim: oklch(32% 0.022 145 / 18%);
+  --surface-round-control: oklch(99% 0.005 98 / 86%);
+  --surface-glass: oklch(98% 0.007 98 / 84%);
+  --surface-glass-strong: oklch(98.5% 0.006 98 / 92%);
+  --popover-face: oklch(98.5% 0.007 98 / 95%);
+  --popover-rim: oklch(32% 0.022 145 / 18%);
+  --popover-ring: inset 0 0 0 0.5px oklch(32% 0.022 145 / 18%);
+  --popover-shadow: 0 14px 36px -8px oklch(24% 0.024 220 / 18%);
+  --popover-surface-shadow: inset 0 1px 0 oklch(100% 0 0 / 82%), 0 14px 36px -8px oklch(24% 0.024 220 / 18%);
+  --popover-divider: oklch(32% 0.022 145 / 13%);
+  --popover-icon-ink: oklch(34% 0.020 252);
+  --dialog-face: oklch(98.5% 0.007 98 / 95%);
+  --dialog-scrim: oklch(24% 0.020 220 / 26%);
+  --dialog-shadow: 0 22px 54px -12px oklch(22% 0.024 220 / 22%), 0 6px 18px -6px oklch(22% 0.020 220 / 12%);
+  --dialog-surface-shadow: inset 0 1px 0 oklch(100% 0 0 / 84%), var(--dialog-shadow);
+  --shadow-soft: 0 1px 0 0 oklch(100% 0 0 / 76%) inset, 0 8px 22px -12px oklch(22% 0.022 220 / 16%);
+  --shadow-floating: 0 1px 0 0 oklch(100% 0 0 / 82%) inset, 0 14px 34px -10px oklch(22% 0.024 220 / 18%);
+  --surface-rim: oklch(32% 0.022 145 / 16%);
+  --surface-rim-strong: oklch(32% 0.022 145 / 26%);
+  --hairline: oklch(32% 0.022 145 / 14%);
+  --hairline-strong: oklch(32% 0.022 145 / 24%);
+  --control-wash: oklch(26% 0.020 252 / 9%);
+  --control-wash-hover: oklch(26% 0.020 252 / 15%);
+  --control-rest: oklch(99% 0.005 98 / 80%);
+  --control-rest-hover: oklch(100% 0.003 98 / 94%);
+  --control-field: oklch(99.6% 0.003 98 / 88%);
+  --control-hover-fill: oklch(26% 0.020 252 / 8%);
+  --control-hover-rim: oklch(32% 0.022 145 / 26%);
+  --control-open-rim: oklch(32% 0.022 145 / 34%);
+  --control-tint-ink: oklch(18% 0.024 252);
+  --focus-wash: oklch(26% 0.020 252 / 11%);
+  --focus-face: inset 0 0 0 100vmax oklch(26% 0.020 252 / 11%);
+  --field-focus-edge: 0 0 0 1px oklch(32% 0.022 145 / 30%);
+  --wash-hover: oklch(26% 0.020 252 / 8%);
+  --wash-selected: color-mix(in oklch, var(--mongle-amber) 16%, oklch(99% 0.005 98 / 90%));
+  --quiet-switch-track: oklch(32% 0.018 252 / 18%);
+  --quiet-switch-rim: oklch(32% 0.018 252 / 24%);
+  --quiet-switch-knob: oklch(99.5% 0.003 98);
+  --scrollbar-thumb: oklch(32% 0.020 252 / 24%);
+  --scrollbar-thumb-hover: oklch(32% 0.020 252 / 40%);
+  --commodore-settings-line: oklch(32% 0.022 145 / 14%);
+  --surface-rule-soft: oklch(32% 0.022 145 / 12%);
+  --dialog-cancel-face: oklch(94% 0.008 98);
+  --aurora-ink: var(--world-ink-teal);
+  --warn-ink: var(--world-ink-amber);
+  --coral-ink: var(--world-ink-crimson);
+  --positive-ink: var(--world-ink-moss);
+  --apex-ink: var(--world-ink-plum);
+  --crest-ink: var(--world-ink-amber);
+  --role-commodore-ink: var(--world-ink-amber);
+}
+
+/* 노을: 따뜻한 살구·호박 스모크 글래스 톤으로 전 표면 및 임베드 호스트 정렬 */
+.the-world-root[data-sky-phase="sunset"] {
+  color-scheme: dark;
+  --world-read-glass: color-mix(in oklch, var(--mongle-amber) 11%, oklch(22% 0.024 32 / 82%));
+  --world-read-glass-strong: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 88%));
+  --world-read-glass-sub: color-mix(in oklch, var(--mongle-amber) 8%, oklch(19% 0.022 32 / 54%));
+  --world-read-card: color-mix(in oklch, var(--mongle-amber) 10%, oklch(27% 0.024 34 / 66%));
+  --world-read-card-hover: color-mix(in oklch, var(--mongle-amber) 15%, oklch(32% 0.026 36 / 78%));
+  --world-read-field: color-mix(in oklch, var(--mongle-amber) 8%, oklch(18% 0.022 32 / 74%));
+  --world-read-chip: oklch(100% 0.018 70 / 10%);
+  --world-read-chip-hover: oklch(100% 0.018 70 / 18%);
+  --world-read-border: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
+  --world-read-border-subtle: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 14%));
+  --world-read-highlight: color-mix(in oklch, var(--mongle-amber) 18%, oklch(95% 0.022 68 / 22%));
+  --world-read-shadow: 0 14px 36px -8px oklch(12% 0.024 25 / 38%), 0 2px 6px oklch(12% 0.024 25 / 20%);
+  --world-read-crest: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklch, var(--mongle-amber) 56%, transparent) 28%,
+    oklch(96% 0.018 78 / 82%) 50%,
+    color-mix(in oklch, var(--mongle-amber) 56%, transparent) 72%,
+    transparent 100%
+  );
+  --world-read-bubble-mine-bg: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-amber) 26%, oklch(28% 0.024 36 / 84%)) 0%,
+    color-mix(in oklch, var(--mongle-teal) 20%, oklch(25% 0.022 32 / 84%)) 100%
+  );
+  --world-read-bubble-mine-border: color-mix(in oklch, var(--mongle-amber) 46%, oklch(88% 0.024 62 / 22%));
+  --world-read-bubble-mine-ink: oklch(99% 0.008 80);
+  --world-read-bubble-human-bg: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--mongle-amber) 30%, oklch(26% 0.024 34 / 86%)) 0%,
+    color-mix(in oklch, var(--mongle-indigo) 28%, oklch(24% 0.022 32 / 86%)) 100%
+  );
+  --world-read-bubble-human-border: color-mix(in oklch, var(--mongle-amber) 52%, oklch(88% 0.024 62 / 24%));
+  --world-read-bubble-ask-bg: color-mix(in oklch, var(--mongle-amber) 22%, oklch(23% 0.024 32 / 84%));
+  --world-read-bubble-ask-hover: color-mix(in oklch, var(--mongle-amber) 30%, oklch(27% 0.024 34 / 90%));
+  --world-read-bubble-ask-border: color-mix(in oklch, var(--mongle-amber) 62%, transparent);
+  --world-minimap-bg: radial-gradient(
+    circle at 50% 42%,
+    color-mix(in oklch, var(--mongle-amber) 14%, oklch(27% 0.024 36 / 62%)),
+    color-mix(in oklch, var(--mongle-amber) 8%, oklch(19% 0.024 28 / 72%))
+  );
+  --world-minimap-ring: oklch(94% 0.018 72 / 16%);
+  --world-minimap-tick: oklch(94% 0.018 72 / 34%);
+  --world-minimap-bezel: color-mix(in oklch, var(--mongle-amber) 42%, oklch(90% 0.022 68 / 22%));
+  --world-minimap-dot-stroke: oklch(18% 0.020 32);
+  --world-minimap-arrow-fill: oklch(98% 0.014 82);
+  --world-minimap-arrow-stroke: oklch(18% 0.020 32);
+  --text-primary: oklch(96% 0.014 74);
+  --text-secondary: oklch(84% 0.018 68);
+  --text-tertiary: oklch(76% 0.018 64);
+  --surface-panel: color-mix(in oklch, var(--mongle-amber) 10%, oklch(23% 0.024 32 / 82%));
+  --surface-panel-raised: color-mix(in oklch, var(--mongle-amber) 12%, oklch(27% 0.024 34 / 86%));
+  --surface-capsule: color-mix(in oklch, var(--mongle-amber) 10%, oklch(22% 0.024 32 / 86%));
+  --surface-glass: color-mix(in oklch, var(--mongle-amber) 11%, oklch(22% 0.024 32 / 80%));
+  --surface-glass-strong: color-mix(in oklch, var(--mongle-amber) 12%, oklch(21% 0.024 32 / 88%));
+  --popover-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 94%));
+  --dialog-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 94%));
+  --surface-rim: color-mix(in oklch, var(--mongle-amber) 22%, oklch(88% 0.024 62 / 20%));
+  --surface-rim-strong: color-mix(in oklch, var(--mongle-amber) 28%, oklch(88% 0.024 62 / 28%));
+  --hairline: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 16%));
+  --hairline-strong: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
+  --control-wash: color-mix(in oklch, var(--mongle-amber) 12%, oklch(28% 0.024 34 / 72%));
+  --control-wash-hover: color-mix(in oklch, var(--mongle-amber) 18%, oklch(33% 0.026 36 / 84%));
+  --control-rest: color-mix(in oklch, var(--mongle-amber) 10%, oklch(27% 0.024 34 / 74%));
+  --control-rest-hover: color-mix(in oklch, var(--mongle-amber) 16%, oklch(33% 0.026 36 / 86%));
+  --control-field: color-mix(in oklch, var(--mongle-amber) 8%, oklch(19% 0.022 32 / 80%));
+  --commodore-settings-line: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 15%));
+  --canvas-abyss: oklch(20% 0.024 32);
+}
+
+/* 밤: 맑은 별빛 남색 반투명 글래스 톤으로 무거운 불투명 박스 해소 */
+.the-world-root[data-sky-phase="night"] {
+  color-scheme: dark;
+  --surface-panel: oklch(18% 0.022 258 / 76%);
+  --surface-panel-raised: oklch(22% 0.022 258 / 80%);
+  --surface-capsule: oklch(18% 0.022 258 / 82%);
+  --surface-glass: oklch(15% 0.022 258 / 76%);
+  --surface-glass-strong: oklch(14% 0.022 258 / 84%);
+  --surface-rim: oklch(84% 0.026 245 / 19%);
+  --surface-rim-strong: oklch(84% 0.026 245 / 28%);
+  --hairline: oklch(84% 0.026 245 / 14%);
+  --hairline-strong: oklch(84% 0.026 245 / 24%);
+  --control-wash: oklch(22% 0.022 258 / 70%);
+  --control-wash-hover: oklch(28% 0.024 258 / 82%);
+  --control-rest: oklch(21% 0.022 258 / 72%);
+  --control-rest-hover: oklch(27% 0.024 258 / 84%);
+  --control-field: oklch(14% 0.020 258 / 76%);
+}
+
+/* 포털 팝오버·메뉴도 현재 더 월드 시간대(낮/노을)를 따라가도록 동기화 */
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
+  .approval-surface,
+  .approval-toasts,
+  .commodore-create-scrim,
+  .commodore-create-machine-popup,
+  .commodore-delete-scrim,
+  .commodore-palette-scrim,
+  .commodore-settings-popover,
+  .commodore-routines-menu-host,
+  .commodore-routines-scrim,
+  .fc-coord-menu,
+  .fc-coord-submenu,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .fc-confirm-scrim,
+  .quota-popover,
+  .quota-signin-scrim,
+  .agent-chat-coord-pop,
+  .directory-browser-overlay,
+  .objectives-zoom-backdrop,
+  .objectives-cal,
+  .objectives-graph-popup,
+  .theater-menu,
+  .group-context-menu-overlay,
+  .toolbar-tip,
+  .keyboard-shortcuts-scrim
+) {
+  color-scheme: light;
+  --text-primary: oklch(18% 0.024 252);
+  --text-secondary: oklch(34% 0.020 252);
+  --text-tertiary: oklch(46% 0.016 252);
+  --text-on-brass: oklch(99% 0.004 98);
+  --brass: oklch(24% 0.022 252);
+  --brass-bright: oklch(15% 0.024 252);
+  --brass-ink: oklch(22% 0.024 252);
+  --brass-quiet-ink: oklch(40% 0.018 252);
+  --surface-panel: oklch(98.5% 0.007 98 / 94%);
+  --surface-panel-raised: oklch(99.4% 0.004 98 / 96%);
+  --surface-glass: oklch(98% 0.008 98 / 92%);
+  --popover-face: oklch(98.5% 0.007 98 / 96%);
+  --popover-rim: oklch(32% 0.022 145 / 18%);
+  --popover-divider: oklch(32% 0.022 145 / 14%);
+  --popover-icon-ink: oklch(34% 0.020 252);
+  --dialog-face: oklch(98.5% 0.007 98 / 96%);
+  --surface-rim: oklch(32% 0.022 145 / 16%);
+  --hairline: oklch(32% 0.022 145 / 14%);
+  --control-rest: oklch(99% 0.005 98 / 86%);
+  --control-rest-hover: oklch(100% 0.003 98 / 96%);
+  --control-field: oklch(99.6% 0.003 98 / 92%);
+  --control-wash: oklch(26% 0.020 252 / 9%);
+  --control-wash-hover: oklch(26% 0.020 252 / 15%);
+  --wash-hover: oklch(26% 0.020 252 / 8%);
+}
+
+:root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
+  .commodore-settings-popover,
+  .commodore-routines-menu-host,
+  .fc-coord-menu,
+  .fc-coord-submenu,
+  .fc-model-picker__popup,
+  .fc-select__popup,
+  .agent-chat-coord-pop,
+  .objectives-cal,
+  .objectives-graph-popup,
+  .theater-menu,
+  .group-context-menu-overlay,
+  .toolbar-tip
+) {
+  --surface-panel: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 94%));
+  --surface-panel-raised: color-mix(in oklch, var(--mongle-amber) 14%, oklch(25% 0.024 34 / 95%));
+  --popover-face: color-mix(in oklch, var(--mongle-amber) 11%, oklch(21% 0.024 32 / 95%));
+  --popover-rim: color-mix(in oklch, var(--mongle-amber) 24%, oklch(88% 0.024 62 / 24%));
+  --surface-rim: color-mix(in oklch, var(--mongle-amber) 22%, oklch(88% 0.024 62 / 20%));
+  --hairline: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 16%));
+}
+
+/* 공용 크레스트 · 키캡 · 보조 버튼 */
+.the-world-root .the-world-crest,
+.the-world-root .the-world-chat-settings-crest {
+  background: var(--world-read-crest);
+}
+
+.the-world-root :is(
+  .the-world-debug-popover,
+  .the-world-standup-dock,
+  .the-world-photo-studio-bar,
+  .the-world-fishing-hud,
+  .the-world-drawer,
+  .the-world-onboarding-hint
+) .the-world-keycap {
+  background: var(--world-hud-keycap-bg);
+  border-color: var(--world-hud-keycap-border);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root :is(
+  .the-world-drawer,
+  .the-world-debug-popover,
+  .the-world-district-card,
+  .the-world-customizer-sheet
+) .the-world-btn {
+  color: var(--world-hud-ink);
+}
+
+.the-world-root :is(
+  .the-world-drawer,
+  .the-world-debug-popover,
+  .the-world-district-card,
+  .the-world-customizer-sheet
+) .the-world-btn:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer .the-world-btn.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+/* ── Tier 1 (가벼운 단): HUD와 같은 색온도·투명도·질감 ── */
+
+/* 1-1. 미니맵 (외곽 링·바탕·닫기 버튼·축소 필·툴팁) */
+.the-world-root .the-world-minimap-dial {
+  background: var(--world-minimap-bg);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 34%, var(--world-hud-border));
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+}
+
+.the-world-root .the-world-minimap-bezel {
+  stroke: var(--world-minimap-bezel);
+}
+
+.the-world-root .the-world-minimap-ring {
+  stroke: var(--world-minimap-ring);
+}
+
+.the-world-root .the-world-minimap-tick {
+  stroke: var(--world-minimap-tick);
+}
+
+.the-world-root .the-world-minimap-plaza-dot,
+.the-world-root .the-world-minimap-roundtable-dot,
+.the-world-root .the-world-minimap-opflag-diamond {
+  stroke: var(--world-minimap-dot-stroke);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-minimap-village-dot {
+  stroke: oklch(99% 0.004 98 / 94%);
+}
+
+.the-world-root .the-world-minimap-arrow {
+  fill: var(--world-minimap-arrow-fill);
+  stroke: var(--world-minimap-arrow-stroke);
+}
+
+.the-world-root .the-world-minimap-north {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-minimap-collapse-btn {
+  border-color: var(--world-hud-border);
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-minimap-collapse-btn:hover {
+  background: var(--world-hud-glass-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-pill {
+  border-color: var(--world-hud-border);
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-pill:hover {
+  background: var(--world-hud-glass-hover);
+}
+
+.the-world-root .the-world-minimap-key {
+  background: var(--world-hud-keycap-bg);
+  border: 1px solid var(--world-hud-keycap-border);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-minimap-tooltip {
+  border-color: var(--world-hud-border);
+  background: var(--world-read-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-tooltip-name {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-tooltip-sub {
+  background: var(--world-read-chip);
+  color: var(--world-ink-amber);
+}
+
+/* 1-2. 조작 안내 배너 · 집중 타이머 · 근접 [E] 칩 */
+.the-world-root .the-world-onboarding-hint {
+  border-color: var(--world-hud-border);
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-onboarding-hint-close {
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-onboarding-hint-close:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-focus-timer {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: color-mix(in oklch, var(--mongle-teal) 36%, var(--world-hud-border));
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-focus-timer-progress {
+  background: var(--world-read-chip);
+}
+
+.the-world-root .the-world-focus-timer-label {
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-focus-timer-today {
+  border-color: color-mix(in oklch, var(--mongle-amber) 40%, var(--world-hud-border));
+  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-focus-timer-clock {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-focus-timer-btn {
+  border-color: var(--world-hud-border);
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-focus-timer-btn:hover {
+  background: var(--world-read-chip-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--world-hud-border));
+}
+
+.the-world-root .the-world-focus-timer-btn.is-primary {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-field-review-chip {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-hud-border));
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-field-review-chip.is-ask {
+  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-hud-glass));
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-hud-border));
+}
+
+.the-world-root .the-world-field-review-chip.is-review {
+  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-hud-glass));
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 58%, var(--world-hud-border));
+}
+
+.the-world-root .the-world-field-review-chip:hover {
+  background: var(--world-hud-glass-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 68%, var(--world-hud-border));
+  color: var(--world-hud-ink-strong);
+}
+
+/* 1-3. 원형 메뉴 · 구역 퀵메뉴 · 이모트 휠 */
+.the-world-root .the-world-radial-ring,
+.the-world-root .the-world-radial-spoke {
+  stroke: var(--world-hud-border);
+}
+
+.the-world-root .the-world-radial-hub-pill,
+.the-world-root .the-world-radial-petal,
+.the-world-root .the-world-radial-footnote {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: var(--world-hud-border);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-radial-hub-meta,
+.the-world-root .the-world-radial-footnote {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-radial-petal:hover,
+.the-world-root .the-world-radial-petal.is-highlighted {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 66%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-radial-key {
+  background: var(--world-hud-keycap-bg);
+  border: 1px solid var(--world-hud-keycap-border);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-radial-petal:hover .the-world-radial-key,
+.the-world-root .the-world-radial-petal.is-highlighted .the-world-radial-key {
+  background: color-mix(in oklch, var(--mongle-amber) 24%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-radial-icon-badge {
+  background: var(--world-read-chip);
+  border-color: var(--world-hud-border);
+}
+
+.the-world-root .the-world-radial-petal:hover .the-world-radial-icon-badge,
+.the-world-root .the-world-radial-petal.is-highlighted .the-world-radial-icon-badge {
+  background: color-mix(in oklch, var(--mongle-amber) 20%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, transparent);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-quick-menu {
+  background: var(--world-read-glass);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border-color: color-mix(in oklch, var(--quick-tone) 34%, var(--world-read-border));
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-quick-menu-head {
+  background: var(--world-read-glass-sub);
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-quick-menu-title {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-quick-menu-item {
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-quick-menu-item:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-emote-ring::before {
+  border-color: var(--world-hud-border);
+}
+
+.the-world-root .the-world-emote-center,
+.the-world-root .the-world-emote-petal {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: var(--world-hud-border);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-emote-center {
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-hud-border));
+}
+
+.the-world-root .the-world-emote-center:hover,
+.the-world-root .the-world-emote-petal:hover,
+.the-world-root .the-world-emote-petal.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 68%, var(--world-hud-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-emote-petal-icon {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-emote-petal-key {
+  color: var(--world-hud-ink-muted);
+}
+
+/* 1-4. 3D 마을·사령관·시설 표지 & 3D 점호 카드 (색·질감만, 위치·배치 미변경) */
+.the-world-root .the-world-nametag,
+.the-world-root .the-world-village-sign,
+.the-world-root .the-world-sky-pin,
+.the-world-root .the-world-guild-sign,
+.the-world-root .the-world-campfire-sign,
+.the-world-root .the-world-roundtable-sign,
+.the-world-root .the-world-notice-sign {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-color: var(--world-hud-border);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-nametag.is-player {
+  background: var(--world-hud-recessed-bg);
+  border-color: var(--world-hud-recessed-border);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-nametag:hover,
+.the-world-root .the-world-nametag.is-player:hover,
+.the-world-root .the-world-player-anchor:hover .the-world-nametag.is-player,
+.the-world-root .the-world-village-sign:hover,
+.the-world-root .the-world-guild-sign:hover,
+.the-world-root .the-world-campfire-sign:hover,
+.the-world-root .the-world-roundtable-sign:hover,
+.the-world-root .the-world-notice-sign:hover {
+  background: var(--world-hud-glass-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, var(--world-hud-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-nametag.is-selected {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-village-sign-tier {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-guild-sign,
+.the-world-root .the-world-campfire-sign,
+.the-world-root .the-world-notice-sign {
+  border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--world-hud-border));
+}
+
+.the-world-root .the-world-roundtable-sign {
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 44%, var(--world-hud-border));
+}
+
+.the-world-root .the-world-roundtable-count {
+  background: color-mix(in oklch, var(--mongle-cerulean) 20%, var(--world-read-card));
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-standup-card {
+  border-color: var(--world-read-border);
+  background: var(--world-read-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-card:hover {
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-read-border));
+  background: var(--world-hud-glass-hover);
+}
+
+.the-world-root .the-world-standup-card.is-focused {
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-glass-strong));
+}
+
+.the-world-root .the-world-standup-card-name {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-status-pill {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-standup-status-pill.is-decision,
+.the-world-root .the-world-standup-status-pill.is-attention {
+  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-standup-status-pill.is-running,
+.the-world-root .the-world-standup-status-pill.is-working,
+.the-world-root .the-world-standup-status-pill.is-cleared {
+  background: color-mix(in oklch, var(--mongle-teal) 18%, var(--world-read-card));
+  color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-standup-status-pill.is-queued {
+  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-read-card));
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-standup-status-pill.is-error {
+  background: color-mix(in oklch, var(--warn) 18%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-standup-metric {
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-standup-metric.is-attention.has-count {
+  background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, transparent);
+}
+
+.the-world-root .the-world-standup-metric-label {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-standup-metric-val {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-metric.is-done .the-world-standup-metric-val {
+  color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-standup-metric.is-progress .the-world-standup-metric-val {
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-standup-metric.is-attention.has-count .the-world-standup-metric-val {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-sky-hover-card,
+.the-world-root .the-world-sky-cmd-popover,
+.the-world-root .the-world-pond-card {
+  background: var(--world-read-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: var(--world-read-border);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+/* 1-5. 앰비언트 채팅 말풍선 · 입력창 · 빠른 칩 */
+.the-world-root .the-world-chat-ambient-lines,
+.the-world-root .the-world-chat-feed {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-ambient-lines .the-world-chat-bubble,
+.the-world-root .the-world-chat-feed .the-world-chat-bubble {
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  text-shadow: var(--world-read-text-shadow);
+}
+
+.the-world-root .the-world-chat-ambient-lines .the-world-chat-bubble.is-other,
+.the-world-root .the-world-chat-feed .the-world-chat-bubble.is-other {
+  background: var(--world-hud-glass);
+  border-color: var(--world-hud-border);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-ambient-name {
+  color: var(--world-hud-ink-strong);
+  text-shadow: var(--world-read-text-shadow);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-chat-ambient-lines .the-world-chat-sender,
+.the-world-root[data-sky-phase="day"] .the-world-chat-feed .the-world-chat-sender {
+  text-shadow: 0 1px 2px oklch(100% 0 0 / 80%);
+}
+
+/* ── Tier 2 (읽기 단): 같은 색온도·테두리·하이라이트 + 가독성 강화 불투명도 ── */
+
+/* 2-1. 펼친 채팅 로그 본체 · 레일 · 말풍선 · 입력창 · 빠른 칩 · 멘션/설정 팝오버 */
+.the-world-root .the-world-chat {
+  border-color: var(--world-read-border);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat.is-backdrop-ghost {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+}
+
+.the-world-root .the-world-chat.is-backdrop-soft {
+  background: var(--world-read-glass);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root .the-world-chat.is-backdrop-solid {
+  background: var(--world-read-glass-strong);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root .the-world-chat-rail {
+  border-right-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-chat-rail-btn {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-rail-btn:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-rail-btn.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, transparent);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-chat-head::after {
+  background: linear-gradient(90deg, var(--world-read-border) 0%, var(--world-read-border-subtle) 78%, transparent 100%);
+}
+
+.the-world-root .the-world-chat-title {
+  color: var(--world-hud-ink-strong);
+  text-shadow: var(--world-read-text-shadow);
+}
+
+.the-world-root .the-world-chat-icon-btn {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-icon-btn:hover,
+.the-world-root .the-world-chat-icon-btn.is-active {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-empty {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-avatar-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+}
+
+.the-world-root .the-world-chat-avatar-fallback {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-bubble {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink-strong);
+  box-shadow: 0 2px 8px oklch(12% 0.020 240 / 8%);
+}
+
+.the-world-root .the-world-chat-bubble.is-peer {
+  background: color-mix(in oklch, var(--mongle-plum) 12%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-plum) 36%, var(--world-read-border-subtle));
+}
+
+.the-world-root .the-world-chat-bubble.is-mine {
+  background: var(--world-read-bubble-mine-bg);
+  border-color: var(--world-read-bubble-mine-border);
+  color: var(--world-read-bubble-mine-ink);
+}
+
+.the-world-root .the-world-chat-bubble.is-ask {
+  border-color: var(--world-read-bubble-ask-border);
+  background: var(--world-read-bubble-ask-bg);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-bubble.is-ask:hover {
+  background: var(--world-read-bubble-ask-hover);
+}
+
+.the-world-root .the-world-chat-md.markdown-body pre {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-field);
+}
+
+.the-world-root .the-world-chat-md.markdown-body pre .code-block-toolbar {
+  background: var(--world-read-glass-sub);
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-chat-md.markdown-body a {
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-chat-md.markdown-body :is(th, td) {
+  border-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-chat-md.markdown-body th {
+  background: var(--world-read-glass-sub);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-target-pill,
+.the-world-root .the-world-chat-inline-badge {
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-chat-ask-chip {
+  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-chat-notice-pill {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-chat-notice-badge {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-notice-text,
+.the-world-root .the-world-chat-time {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-actor-link {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="crimson"] { color: var(--world-ink-crimson); }
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="amber"] { color: var(--world-ink-amber); }
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="moss"] { color: var(--world-ink-moss); }
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="teal"] { color: var(--world-ink-teal); }
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="cerulean"] { color: var(--world-ink-cerulean); }
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="indigo"] { color: var(--world-ink-indigo); }
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="plum"] { color: var(--world-ink-plum); }
+.the-world-root[data-sky-phase="day"] .the-world-chat-actor-link[data-tone="rose"] { color: var(--world-ink-rose); }
+
+/* 채팅 입력창 · 빠른 칩 · 멘션 · 설정 */
+.the-world-root .the-world-chat-composer {
+  border-top-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-chat-at-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-field);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-chat-at-btn:hover,
+.the-world-root .the-world-chat-at-btn.is-active {
+  background: var(--world-hud-glass-active);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-chat-field {
+  border-color: var(--world-read-border);
+  background: var(--world-read-field);
+}
+
+.the-world-root .the-world-chat-field.is-broadcast {
+  background: color-mix(in oklch, var(--mongle-amber) 10%, var(--world-read-field));
+}
+
+.the-world-root .the-world-chat-input {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-input::placeholder {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-send {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-send.is-broadcast {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-card));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-send:hover:not(:disabled) {
+  background: var(--world-hud-glass-active);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-quick-chip {
+  border-color: var(--world-hud-border);
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-chat-quick-chip:hover {
+  background: var(--world-hud-glass-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--world-hud-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-mention-chip {
+  background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-chat-mention-chip.is-broadcast {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-card));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-mention-chip-caution,
+.the-world-root .the-world-chat-mention-caution-badge {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-chat-mention-popover,
+.the-world-root .the-world-chat-settings {
+  background: var(--world-read-glass-strong);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border-color: var(--world-read-border);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-mention-item {
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-chat-mention-item:hover,
+.the-world-root .the-world-chat-mention-item.is-active {
+  background: var(--world-hud-glass-active);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-mention-divider,
+.the-world-root .the-world-chat-settings-divider {
+  background: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-chat-mention-context,
+.the-world-root .the-world-chat-slash-arg,
+.the-world-root .the-world-chat-settings-label {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-mention-role {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-mention-role.is-broadcast {
+  background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-chat-slash-icon {
+  background: var(--world-read-card);
+  border-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-chat-slash-cmd,
+.the-world-root .the-world-chat-settings-title {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-settings-head,
+.the-world-root .the-world-chat-settings-tabrow {
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-chat-settings-kicker {
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-chat-reset-btn,
+.the-world-root .the-world-chat-settings-pill {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-chat-reset-btn:hover,
+.the-world-root .the-world-chat-settings-pill:hover {
+  background: var(--world-read-card-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-settings-pill.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-check,
+.the-world-root .the-world-chat-check.is-tone-plain .the-world-chat-check-label {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-check.is-group {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-check-box {
+  border-color: var(--world-read-border);
+  background: var(--world-read-field);
+}
+
+.the-world-root .the-world-chat-check input:checked + .the-world-chat-check-box {
+  background: color-mix(in oklch, var(--mongle-cerulean) 24%, var(--world-read-card));
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-chat-check input:checked + .the-world-chat-check-box::after {
+  border-color: var(--world-ink-cerulean);
+}
+
+/* 2-2. 도구 ▾ · 빠른 이동 [G] · 날씨·시간 팝오버 (색·질감만, 크기·배치 미변경) */
+.the-world-root .the-world-debug-popover {
+  background: var(--world-read-glass);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border-color: var(--world-read-border);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-debug-head {
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-debug-title {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-debug-label,
+.the-world-root .the-world-tools-group-title,
+.the-world-root .the-world-fast-travel-section-label,
+.the-world-root .the-world-fast-travel-count,
+.the-world-root .the-world-fast-travel-sub,
+.the-world-root .the-world-fast-travel-empty {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-tools-group + .the-world-tools-group,
+.the-world-root .the-world-tools-footer,
+.the-world-root .the-world-fast-travel-footer {
+  border-top-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-fast-travel-landmarks {
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-debug-pill,
+.the-world-root .the-world-tools-item,
+.the-world-root .the-world-fast-travel-landmark-btn,
+.the-world-root .the-world-fast-travel-item,
+.the-world-root .the-world-fast-travel-district-item,
+.the-world-root .the-world-fast-travel-filter-btn,
+.the-world-root .the-world-fast-travel-chat-btn,
+.the-world-root .the-world-fast-travel-expand-btn,
+.the-world-root .the-world-fast-travel-pin-btn,
+.the-world-root .the-world-fast-travel-reset-filter {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-debug-pill:hover,
+.the-world-root .the-world-tools-item:hover,
+.the-world-root .the-world-fast-travel-landmark-btn:hover,
+.the-world-root .the-world-fast-travel-landmark-btn.is-kbd-active,
+.the-world-root .the-world-fast-travel-item:hover,
+.the-world-root .the-world-fast-travel-item.is-kbd-active,
+.the-world-root .the-world-fast-travel-district-item:hover,
+.the-world-root .the-world-fast-travel-district-item.is-kbd-active,
+.the-world-root .the-world-fast-travel-filter-btn:hover,
+.the-world-root .the-world-fast-travel-chat-btn:hover,
+.the-world-root .the-world-fast-travel-expand-btn:hover,
+.the-world-root .the-world-fast-travel-expand-btn.is-expanded,
+.the-world-root .the-world-fast-travel-pin-btn:hover,
+.the-world-root .the-world-fast-travel-reset-filter:hover {
+  background: var(--world-read-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-debug-pill.is-active,
+.the-world-root .the-world-tools-item.is-active,
+.the-world-root .the-world-fast-travel-filter-btn.is-active,
+.the-world-root .the-world-fast-travel-pin-btn.is-pinned {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 60%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-tools-item.is-attention,
+.the-world-root .the-world-fast-travel-item.is-plaza {
+  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-amber) 44%, var(--world-read-border-subtle));
+}
+
+.the-world-root .the-world-fast-travel-filter-btn.is-working.is-active {
+  background: color-mix(in oklch, var(--mongle-teal) 20%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-teal) 56%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fast-travel-pin-btn.is-pinned {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-tools-meta {
+  background: var(--world-read-chip);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-tools-reset-trigger {
+  background: color-mix(in oklch, var(--danger-fill) 14%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--danger-fill) 48%, transparent);
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root .the-world-tools-reset-trigger:hover {
+  background: color-mix(in oklch, var(--danger-fill) 24%, var(--world-read-card-hover));
+  border-color: color-mix(in oklch, var(--danger-fill) 74%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fast-travel-search {
+  background: var(--world-read-field);
+  border-color: var(--world-read-border);
+}
+
+.the-world-root .the-world-fast-travel-search-input {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fast-travel-search-input::placeholder {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-fast-travel-search-clear {
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-fast-travel-search-clear:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fast-travel-name {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fast-travel-status,
+.the-world-root .the-world-fast-travel-badge {
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-fast-travel-status.is-working {
+  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-read-card));
+  color: var(--world-ink-cerulean);
+}
+
+.the-world-root .the-world-fast-travel-status.is-attention {
+  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-fast-travel-status.is-error {
+  background: color-mix(in oklch, var(--mongle-rose) 18%, var(--world-read-card));
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root .the-world-fast-travel-filter-count {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-fast-travel-filter-btn.is-active .the-world-fast-travel-filter-count {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-fast-travel-fade,
+.the-world-root .the-world-fast-travel-footer {
+  background: var(--world-read-glass-sub);
+  border-top-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-fast-travel-fade:hover {
+  background: var(--world-read-card-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+/* 2-3. 아침 점호 도크 */
+.the-world-root .the-world-standup-dock {
+  border-color: var(--world-read-border);
+  background: var(--world-read-glass);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-title,
+.the-world-root .the-world-standup-actor-name,
+.the-world-root .the-world-standup-review-title,
+.the-world-root .the-world-standup-finale-title {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-inline-metrics,
+.the-world-root .the-world-standup-review-progress,
+.the-world-root .the-world-standup-summary,
+.the-world-root .the-world-standup-order-hint,
+.the-world-root .the-world-standup-empty-text,
+.the-world-root .the-world-standup-finale-desc {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-standup-progress-pill {
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-standup-progress-track {
+  background: var(--world-read-chip);
+}
+
+.the-world-root .the-world-standup-roster,
+.the-world-root .the-world-standup-footer {
+  background: var(--world-read-glass-sub);
+  border-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-standup-icon-btn,
+.the-world-root .the-world-standup-close-btn,
+.the-world-root .the-world-standup-roster-pill,
+.the-world-root .the-world-standup-secondary-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-standup-icon-btn:hover,
+.the-world-root .the-world-standup-close-btn:hover,
+.the-world-root .the-world-standup-roster-pill:hover,
+.the-world-root .the-world-standup-secondary-btn:hover {
+  background: var(--world-read-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-roster-pill.is-active,
+.the-world-root .the-world-standup-primary-btn,
+.the-world-root .the-world-standup-link-btn {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 60%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-primary-btn:hover,
+.the-world-root .the-world-standup-link-btn:hover {
+  background: color-mix(in oklch, var(--mongle-amber) 28%, var(--world-read-card-hover));
+}
+
+.the-world-root .the-world-standup-roster-count {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-standup-asks-slot {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-glass-sub);
+}
+
+.the-world-root .the-world-standup-review-row {
+  border-color: color-mix(in oklch, var(--mongle-amber) 34%, var(--world-read-border-subtle));
+  background: var(--world-read-card);
+}
+
+/* 2-4. 포토 스튜디오 바 */
+.the-world-root .the-world-photo-studio-bar {
+  background: var(--world-read-glass);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border-color: var(--world-read-border);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-photo-studio-control-label {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-photo-studio-fov-value {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-photo-studio-sep {
+  background: var(--world-hud-sep);
+}
+
+.the-world-root .the-world-photo-studio-mini-btn,
+.the-world-root .the-world-photo-studio-pill,
+.the-world-root .the-world-photo-studio-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-photo-studio-mini-btn:hover:not(:disabled),
+.the-world-root .the-world-photo-studio-pill:hover,
+.the-world-root .the-world-photo-studio-btn:hover {
+  background: var(--world-read-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-photo-studio-pill.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 58%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-photo-studio-btn.is-snap {
+  background: var(--mongle-amber);
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  color: oklch(14% 0.018 258);
+}
+
+.the-world-root .the-world-photo-studio-btn.is-pose {
+  background: color-mix(in oklch, var(--mongle-teal) 18%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-teal) 54%, transparent);
+  color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-photo-studio-btn.is-pose:hover {
+  background: color-mix(in oklch, var(--mongle-teal) 26%, var(--world-read-card-hover));
+  color: var(--world-hud-ink-strong);
+}
+
+/* 2-5. 인월드 우측 드로어 3종(사령관·목표·원탁 회의) · 구역 카드 · 외형 시트 · 내부 호스트 */
+.the-world-root .the-world-drawer,
+.the-world-root .the-world-drawer.is-chat-mode,
+.the-world-root .the-world-district-card,
+.the-world-root .the-world-customizer-sheet {
+  background: var(--world-read-glass-strong);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border-color: color-mix(in oklch, var(--drawer-tone, var(--district-tone, var(--mongle-cerulean))) 32%, var(--world-read-border));
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer-head,
+.the-world-root .the-world-district-head {
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-drawer-portrait {
+  background: var(--world-read-card);
+}
+
+.the-world-root .the-world-drawer-name,
+.the-world-root .the-world-objective-title,
+.the-world-root .the-world-drawer-stat-value,
+.the-world-root .the-world-roundtable-state-text {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer-model,
+.the-world-root .the-world-roundtable-drawer-topic,
+.the-world-root .the-world-stat-label,
+.the-world-root .the-world-drawer-stat-label,
+.the-world-root .the-world-objective-review-sub {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-drawer-tabs,
+.the-world-root .the-world-drawer-subbar,
+.the-world-root .the-world-drawer-switch-strip,
+.the-world-root .the-world-roundtable-member-strip,
+.the-world-root .the-world-district-switch-strip {
+  background: var(--world-read-glass-sub);
+  border-bottom-color: var(--world-read-border-subtle);
+}
+
+.the-world-root .the-world-drawer-tab {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-drawer-tab:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer-tab.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 58%, transparent);
+  color: var(--world-hud-ink-strong);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root .the-world-drawer-body {
+  background: transparent;
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer-back-btn,
+.the-world-root .the-world-drawer-switch-pill,
+.the-world-root .the-world-roundtable-member-chip,
+.the-world-root .the-world-roundtable-wrapup-btn,
+.the-world-root .the-world-objective-subtab,
+.the-world-root .the-world-objective-review-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-drawer-back-btn:hover,
+.the-world-root .the-world-drawer-switch-pill:hover,
+.the-world-root .the-world-roundtable-member-chip:hover,
+.the-world-root .the-world-roundtable-wrapup-btn:hover,
+.the-world-root .the-world-objective-subtab:hover,
+.the-world-root .the-world-objective-review-btn:hover:not(:disabled) {
+  background: var(--world-read-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--world-read-border));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer-switch-pill.is-active,
+.the-world-root .the-world-roundtable-member-chip.is-judging,
+.the-world-root .the-world-objective-review-btn.is-primary {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 60%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-objective-subtab.is-active {
+  background: color-mix(in oklch, var(--mongle-cerulean) 18%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-cerulean) 52%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-roundtable-delete-btn:hover {
+  border-color: color-mix(in oklch, var(--mongle-crimson) 56%, transparent);
+  background: color-mix(in oklch, var(--mongle-crimson) 16%, var(--world-read-card));
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root .the-world-panel-card,
+.the-world-root .the-world-drawer-stats,
+.the-world-root .the-world-objective-header,
+.the-world-root .the-world-customizer-hint {
+  background: var(--world-read-card);
+  border-color: var(--world-read-border-subtle);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-panel-card[data-empty="true"],
+.the-world-root .the-world-drawer-stat {
+  background: var(--world-read-glass-sub);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-objective-status-pill {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-objective-status-pill.is-review {
+  background: color-mix(in oklch, var(--mongle-amber) 18%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-objective-status-pill.is-done {
+  background: color-mix(in oklch, var(--mongle-teal) 18%, var(--world-read-card));
+  color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-objective-review-slot {
+  border-color: color-mix(in oklch, var(--mongle-amber) 38%, var(--world-read-border-subtle));
+  background: color-mix(in oklch, var(--mongle-amber) 10%, var(--world-read-card));
+}
+
+.the-world-root .the-world-objective-review-input {
+  border-color: var(--world-read-border);
+  background: var(--world-read-field);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-customizer-hat-chip {
+  background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card));
+  color: var(--world-hud-ink-strong);
+}
+
+/* 임베드 콘솔 호스트(사령관 프로필·목표 본문·사령관 대화·원탁 회의 대화/세부 정보·점호/검토 슬롯) 시간대 동기화 */
+.the-world-root .the-world-console-host,
+.the-world-root .the-world-real-chat-host,
+.the-world-root .the-world-taskforce-host,
+.the-world-root .the-world-taskforce-details-host,
+.the-world-root .the-world-standup-asks-slot,
+.the-world-root .the-world-objective-review-slot {
+  --text-primary: var(--world-hud-ink-strong);
+  --text-secondary: var(--world-hud-ink);
+  --text-tertiary: var(--world-hud-ink-muted);
+  --surface-panel: var(--world-read-card);
+  --surface-panel-raised: var(--world-read-card-hover);
+  --surface-rim: var(--world-read-border-subtle);
+  --surface-rim-strong: var(--world-read-border);
+  --hairline: var(--world-read-border-subtle);
+  --hairline-strong: var(--world-read-border);
+  --control-wash: var(--world-read-chip);
+  --control-wash-hover: var(--world-read-chip-hover);
+  --control-rest: var(--world-read-card);
+  --control-rest-hover: var(--world-read-card-hover);
+  --control-field: var(--world-read-field);
+  --commodore-settings-line: var(--world-read-border-subtle);
+  --conversation-human-ink: var(--world-hud-ink-strong);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-console-host .objectives-commodore-commander-options,
+.the-world-root .the-world-console-host .commodore-theaters-list li,
+.the-world-root .the-world-taskforce-details-host .objectives-commodore-description-preview {
+  background: var(--world-read-card);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-taskforce-details-host .objectives-commodore-description-preview:hover,
+.the-world-root .the-world-taskforce-details-host .taskforce-member:hover,
+.the-world-root .the-world-taskforce-details-host .taskforce-member:focus-within {
+  background: var(--world-read-card-hover);
+}
+
+.the-world-root .the-world-console-host :is(.objectives-commodore-panel-title, .fc-settings-row__label) {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-console-host :is(.objectives-commodore-hint, .fc-settings-row__hint, .objectives-commodore-panel-meta, .commodore-theaters-missing) {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-console-host .objectives-commodore-text-button,
+.the-world-root .the-world-taskforce-details-host .objectives-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-console-host .objectives-commodore-text-button:hover:not(:disabled),
+.the-world-root .the-world-taskforce-details-host .objectives-btn:hover:not(:disabled) {
+  background: var(--world-read-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 54%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-console-host :is(.fc-select__trigger, .fc-coord-trigger.is-field, .objectives-commodore-input) {
+  border-color: var(--world-read-border);
+  background: var(--world-read-field);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-console-host :is(.fc-select__trigger, .fc-coord-trigger.is-field):hover:not(:disabled) {
+  background: var(--world-read-card-hover);
+}
+
+.the-world-root .the-world-taskforce-details-host .commodore-theaters-add {
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-taskforce-details-host .commodore-theaters-add:hover:not(:disabled) {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+/* 임베드 채팅 호스트(사령관 대화 + 원탁 회의): 전역 light 테마에서도 시간대 토큰이 우선 */
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-column,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-agent-name,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-name,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-line-who {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) :is(.group-chat-line, .group-chat-line-sep, .group-chat-line-arrow, .group-chat-line-time) {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-time,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) :is(.group-chat-membership, .group-chat-board, .group-chat-line-summary, .group-chat-note) {
+  background: var(--world-read-card);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) :is(.group-chat-line-summary:hover, button.group-chat-board:hover) {
+  background: var(--world-read-card-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+:root[data-theme="light"] .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-agent,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-agent {
+  background: var(--world-read-card);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink-strong);
+  box-shadow: 0 3px 12px oklch(12% 0.020 240 / 10%), inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-agent.is-capped {
+  --group-chat-bubble-face: var(--world-read-card);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-human {
+  background: var(--world-read-bubble-human-bg);
+  border-color: var(--world-read-bubble-human-border);
+  color: var(--world-hud-ink-strong);
+  box-shadow: 0 3px 14px oklch(12% 0.020 240 / 12%), inset 0 1px 0 var(--world-read-highlight);
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-bubble.is-human.is-pending {
+  background: var(--world-read-bubble-human-bg);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-bubble.is-commodore {
+  background: color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 14%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--drawer-tone, var(--mongle-amber)) 44%, var(--world-read-border-subtle));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-card,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .group-chat-notes-list,
+.the-world-root .the-world-drawer .markdown-body blockquote {
+  background: var(--world-read-card);
+  border-color: var(--world-read-border-subtle);
+  box-shadow: 0 4px 16px oklch(12% 0.020 240 / 10%), inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-taskforce-host .taskforce-paused {
+  background: color-mix(in oklch, var(--mongle-amber) 12%, var(--world-read-card));
+  border-color: color-mix(in oklch, var(--mongle-amber) 40%, var(--world-read-border-subtle));
+  color: var(--world-hud-ink-strong);
+}
+
+/* 확인 필요 질문 카드(아침 점호 도크 · 사령관/목표/원탁 드로어 공용 DecisionCard · 대기함 카드) 시간대 글래스 통일 */
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card,
+.the-world-root .the-world-drawer .commodore-decision-card .group-card.is-decision {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer .commodore-decision-card {
+  background: var(--world-read-card);
+  border-color: var(--world-read-border);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-drawer .group-chat-dock > .commodore-decision-line {
+  background: linear-gradient(to top, var(--world-read-glass-strong) 55%, transparent);
+}
+
+.the-world-root .the-world-drawer .commodore-decision-quick {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-drawer .commodore-decision-quick:hover:not(:disabled) {
+  background: var(--world-read-card-hover);
+  border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--world-read-border));
+}
+
+.the-world-root .the-world-drawer .commodore-decision-quick.is-primary {
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  background: var(--mongle-amber);
+  color: oklch(14% 0.018 258);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-who {
+  color: var(--world-hud-ink);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-handler {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-handed {
+  background: color-mix(in oklch, var(--mongle-amber) 11%, var(--world-read-card));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 36%, var(--world-read-border-subtle));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-handed-label {
+  background: color-mix(in oklch, var(--mongle-amber) 20%, var(--world-read-card));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 48%, transparent);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-header {
+  background: color-mix(in oklch, var(--mongle-amber) 15%, var(--world-read-card));
+  border: 1px solid color-mix(in oklch, var(--mongle-amber) 40%, var(--world-read-border-subtle));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-title {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-choice {
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-card);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-choice:hover:not(.is-disabled) {
+  border-color: color-mix(in oklch, var(--mongle-amber) 50%, var(--world-read-border));
+  background: var(--world-read-card-hover);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-choice:focus:not(:focus-visible):not(.is-on) {
+  border-color: var(--world-read-border-subtle);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-choice.is-on {
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  background: color-mix(in oklch, var(--mongle-amber) 16%, var(--world-read-card-hover));
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--mongle-amber) 36%, transparent), inset 0 1px 0 var(--world-read-highlight);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-choice-pick {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-key {
+  background: var(--world-hud-keycap-bg);
+  border: 1px solid var(--world-hud-keycap-border);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-choice.is-on .group-card-key {
+  background: var(--mongle-amber);
+  border-color: var(--mongle-amber);
+  color: oklch(14% 0.015 255);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card.is-decision .group-card-choice-sub {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-own,
+.the-world-root .the-world-objective-review-slot .commodore-person-inbox-note {
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-field);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-own::placeholder {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-own:focus-visible,
+.the-world-root .the-world-objective-review-slot .commodore-person-inbox-note:focus-visible {
+  outline: none;
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-read-border));
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--mongle-amber) 22%, transparent);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-route {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-error {
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-send {
+  border-color: color-mix(in oklch, var(--mongle-amber) 72%, var(--world-read-border));
+  background: var(--mongle-amber);
+  color: oklch(14% 0.018 258);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-send:disabled {
+  border-color: var(--world-read-border-subtle);
+  background: var(--world-read-chip);
+  color: var(--world-hud-ink-muted);
+  opacity: 0.72;
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-send.is-quiet {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root :is(.the-world-standup-dock, .the-world-drawer) .group-card-send.is-quiet:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border));
+  background: var(--world-read-card-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+/* 어두운 중앙 모달(.the-world-panel: 퀘스트 게시판·상황실·우체통 등)은 낮 시간대 라이트 잉크 누수 방지 */
+.the-world-root[data-sky-phase="day"] .the-world-panel {
+  color-scheme: dark;
+  --ink-abyss: oklch(14% 0.016 258);
+  --ink-deep: oklch(18% 0.018 258);
+  --ink-mid: oklch(24% 0.02 258);
+  --ink-veil: oklch(30% 0.02 258);
+  --ink-rim: oklch(40% 0.018 258);
+  --ink-fog: oklch(64% 0.012 255);
+  --ink-muted: oklch(72% 0.012 255);
+  --ink-spectral: oklch(82% 0.012 255);
+  --ink-pearl: oklch(97% 0.006 85);
+  --text-on-brass: oklch(14% 0.016 258);
+  --brass: oklch(97% 0.006 85);
+  --brass-bright: oklch(99% 0.004 85);
+  --brass-deep: oklch(72% 0.012 255);
+  --brass-ink: oklch(97% 0.006 85);
+  --brass-glow: oklch(100% 0 0 / 12%);
+  --brass-quiet: oklch(72% 0.012 255);
+  --brass-quiet-ink: oklch(78% 0.012 255);
+  --aurora-ink: var(--mongle-teal);
+  --warn-ink: var(--mongle-amber);
+  --coral-ink: var(--mongle-crimson);
+  --positive-ink: var(--mongle-moss);
+  --apex-ink: var(--mongle-plum);
+  --crest-ink: var(--mongle-amber);
+  --role-commodore-ink: var(--mongle-amber);
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule {
+  background: var(--world-read-field);
+  border-color: var(--world-read-border);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule:focus-within,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule:focus-within {
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-read-border));
+}
+
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]),
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-circle {
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-circle:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-input,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .objectives-commodore-ref-input {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-input::placeholder,
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .objectives-commodore-ref-input.is-empty::before {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root :is(.the-world-real-chat-host, .the-world-taskforce-host) .fc-composer-send.is-idle {
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink-muted);
+}
+
+/* 채팅 보조 컨트롤(검색 바 · 최신 이동 · 원클릭 답장 · 접힘 카운트) */
+.the-world-root .the-world-chat-collapse-count {
+  background: color-mix(in oklch, var(--mongle-amber) 20%, var(--world-read-card));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-chat-search-bar {
+  border-color: var(--world-read-border);
+  background: var(--world-read-field);
+}
+
+.the-world-root .the-world-chat-search-input {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-search-input::placeholder,
+.the-world-root .the-world-chat-search-count {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-search-clear {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-chat-search-clear:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-jump-latest,
+.the-world-root .the-world-chat-reply-btn {
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-chat-jump-latest:hover,
+.the-world-root .the-world-chat-reply-btn:hover,
+.the-world-root .the-world-chat-reply-btn:focus-visible {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 60%, transparent);
+  color: var(--world-hud-ink-strong);
+}
+
+/* 육안 검수 보완: 근접 [E] 상호작용 칩 · 작업 칩 · 토스트 · 드로어 상태 배지 · 포토 프레임 활성 버튼 */
+.the-world-root .the-world-interact-prompt,
+.the-world-root .the-world-work-chip,
+.the-world-root .the-world-toast {
+  background: var(--world-hud-glass);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  border-color: color-mix(in oklch, var(--mongle-amber) 44%, var(--world-hud-border));
+  box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-toast {
+  border-color: var(--world-hud-border);
+}
+
+.the-world-root .the-world-toast-inner {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-toast.is-celebration {
+  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--world-read-glass-strong));
+  border-color: color-mix(in oklch, var(--mongle-amber) 68%, var(--world-hud-border));
+}
+
+.the-world-root .the-world-toast.is-celebration .the-world-toast-inner {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-interact-prompt .the-world-keycap {
+  background: var(--world-hud-keycap-bg);
+  border-color: color-mix(in oklch, var(--mongle-amber) 52%, var(--world-hud-keycap-border));
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-rpg-status {
+  background: var(--world-read-chip);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink);
+}
+
+.the-world-root .the-world-rpg-status-dot {
+  background: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-rpg-status.is-working {
+  color: var(--world-ink-teal);
+}
+
+.the-world-root .the-world-rpg-status.is-attention,
+.the-world-root .the-world-rpg-status.is-error {
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-photo-studio-btn {
+  gap: 5px;
+  padding: 0 11px;
+}
+
+.the-world-root .the-world-photo-studio-btn.is-frame.is-active {
+  background: var(--world-hud-glass-active);
+  border-color: color-mix(in oklch, var(--mongle-amber) 58%, transparent);
+  color: var(--world-hud-ink-strong);
+}

@@ -1447,6 +1447,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [store.timeMode]);
 
   useEffect(() => {
+    const docEl = document.documentElement;
+    docEl.dataset.theWorldSkyPhase = hudSkyPhase;
+    return () => {
+      delete docEl.dataset.theWorldSkyPhase;
+    };
+  }, [hudSkyPhase]);
+
+  useEffect(() => {
     runtimeRef.current?.setPhotoFov?.(store.photoMode ? store.photoFov : null);
     return () => {
       runtimeRef.current?.setPhotoFov?.(null);
@@ -4373,7 +4381,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                   handleCancelFishing();
                 }}
               >
-                {t("theWorld.fishing.cancel")}
+                <span>{t("theWorld.fishing.cancel")}</span>
+                <kbd className="the-world-keycap">Esc</kbd>
               </button>
             </div>
           ) : null}

@@ -457,6 +457,7 @@ export const WorldPhotoStudio = memo(function WorldPhotoStudio({
             >
               <WorldIcon name="close" size={13} tone="inherit" />
               <span>{t("theWorld.photo.exit")}</span>
+              <kbd className="the-world-keycap">Esc</kbd>
             </button>
           </div>
         </div>

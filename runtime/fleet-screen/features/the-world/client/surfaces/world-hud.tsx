@@ -2648,7 +2648,7 @@ export const WorldHud = memo(function WorldHud({
               }}
             >
               <span>{t("theWorld.cinema.exit")}</span>
-              <kbd className="the-world-keycap">C</kbd>
+              <kbd className="the-world-keycap">Esc</kbd>
             </button>
           </div>
         );
