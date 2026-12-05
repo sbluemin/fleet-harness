@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { clusterHasPersonDecision, countBoardPersonDecisions, type ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
+import { isActiveSidebarRow } from "../client/commander-tab/commander-rows.js";
 import { sortCommanderRows } from "../client/commander-tab/commander-sort.js";
 import type { SideBarRowItem } from "../client/sidebar/side-bar-cluster-row.js";
 
@@ -47,5 +48,13 @@ describe("person holds in the sidebar", () => {
       "low",
       "no-progress",
     ]);
+  });
+
+  it("좌측 사이드바 활성 필터는 시작 전(사람 차례 제외)·완료를 제외하고 진행·검토·구상 대기 행을 유지한다", () => {
+    expect(isActiveSidebarRow({ glyph: "fresh" })).toBe(false);
+    expect(isActiveSidebarRow({ glyph: "done" })).toBe(false);
+    expect(isActiveSidebarRow({ glyph: "fresh", personTurnAt: 10 })).toBe(true);
+    expect(isActiveSidebarRow({ glyph: "review" })).toBe(true);
+    expect(isActiveSidebarRow({})).toBe(true);
   });
 });
