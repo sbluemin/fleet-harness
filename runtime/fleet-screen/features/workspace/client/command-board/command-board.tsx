@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
+import { BriefMarkdown } from "@fleet-console/markdown/brief";
+import "@fleet-console/markdown/styles.css";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { openConsoleArchive } from "../../../settings/client/settings-door.js";
@@ -1777,9 +1779,13 @@ function CommandBoardInspector({
         {/* 브리핑 */}
         <div className="command-board-inspector-sec">
           <div className="command-board-inspector-sec-title">{t("commandBoard.inspector.brief")}</div>
-          <p className={`command-board-inspector-brief${item.note ? "" : " is-empty"}`}>
-            {item.note || t("commandBoard.inspector.noBrief")}
-          </p>
+          {item.note ? (
+            <BriefMarkdown text={item.note} className="command-board-inspector-brief" />
+          ) : (
+            <p className="command-board-inspector-brief is-empty">
+              {t("commandBoard.inspector.noBrief")}
+            </p>
+          )}
         </div>
 
         {/* 임무 체크리스트 */}

@@ -1,7 +1,7 @@
 import type { MarkdownLinkTarget } from "./link-activation.js";
 import { OPENUI_LANGUAGES } from "@fleet-console/openui/actions";
 import { siteIconName, siteIconSvg } from "./site-icons.js";
-import { Marked, type Token, type Tokens } from "marked";
+import { Marked, Renderer, type Token, type Tokens } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
@@ -48,6 +48,11 @@ export interface RenderMarkdownOptions {
    * `deferUnclosedMermaid`(흐르는 중)와 함께 켜면 아직 닫히지 않은 마지막 OpenUI 펜스는 미확정(`data-openui-final="0"`)으로 둔다.
    */
   readonly openui?: boolean;
+  /**
+   * 브리프 전용 부분집합 모드 — 소제목·목록·인용·굵게·인라인 코드·링크만 렌더링한다.
+   * 표·이미지·코드 블록 색칠·프론트매터·위키 링크·다이어그램·OpenUI는 실행하지 않는다.
+   */
+  readonly subset?: "brief";
 }
 
 
@@ -77,6 +82,64 @@ const marked = new Marked({
   gfm: true,
   breaks: false,
 });
+
+// 브리프 전용 부분집합 렌더러 — 기존 `marked` 인스턴스에 호출별 renderer로 넘겨 새 파서를 만들지 않는다.
+// 표·이미지·코드 블록 색칠·구분선·기울임·취소선·원시 HTML은 서식화하지 않고 읽을 수 있는 평문으로 남긴다.
+const briefRenderer = new Renderer();
+briefRenderer.heading = function (token: Tokens.Heading): string {
+  if (!token.raw.trimStart().startsWith("#")) {
+    const text = escapeHtml(token.raw.replace(/\r?\n$/, "")).replace(/\r?\n/g, "<br>");
+    return `<p>${text}</p>\n`;
+  }
+  return `<h${token.depth}>${this.parser.parseInline(token.tokens)}</h${token.depth}>\n`;
+};
+briefRenderer.table = (token: Tokens.Table): string => {
+  const text = escapeHtml(token.raw.replace(/\r?\n$/, "")).replace(/\r?\n/g, "<br>");
+  return `<p>${text}</p>\n`;
+};
+briefRenderer.code = (token: Tokens.Code): string => {
+  const text = escapeHtml(token.raw.replace(/\r?\n$/, "")).replace(/\r?\n/g, "<br>");
+  return `<p>${text}</p>\n`;
+};
+briefRenderer.hr = (token: Tokens.Hr): string => `<p>${escapeHtml(token.raw.trim())}</p>\n`;
+briefRenderer.html = (token: Tokens.HTML | Tokens.Tag): string => escapeHtml(token.raw);
+briefRenderer.image = (token: Tokens.Image): string => escapeHtml(token.raw);
+briefRenderer.em = (token: Tokens.Em): string => escapeHtml(token.raw);
+briefRenderer.del = (token: Tokens.Del): string => escapeHtml(token.raw);
+briefRenderer.checkbox = (token: Tokens.Checkbox): string => (token.checked ? "[x] " : "[ ] ");
+briefRenderer.link = function (token: Tokens.Link): string {
+  const text = this.parser.parseInline(token.tokens);
+  const href = token.href ?? "";
+  if (!/^(?:https?|mailto):/i.test(href) || isBlockedAppRelayUrl(href, true)) {
+    return `<a>${text}</a>`;
+  }
+  const attrs = /^https?:/i.test(href) ? ' target="_blank" rel="noopener noreferrer"' : "";
+  return `<a href="${escapeAttr(href)}"${attrs}>${text}</a>`;
+};
+
+const BRIEF_SANITIZE_CONFIG = {
+  ALLOWED_TAGS: [
+    "p",
+    "br",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "strong",
+    "code",
+    "a",
+  ],
+  ALLOWED_ATTR: ["href", "target", "rel"],
+  ADD_ATTR: ["target", "rel"],
+  ADD_URI_SAFE_ATTR: ["target", "rel"],
+  ALLOWED_URI_REGEXP: /^(?:https?|mailto):/i,
+};
 // `src/x.ts:10:9`처럼 콜론 좌표가 붙은 파일 참조는 URL 스킴(`x.ts:`)처럼 보여 기본 허용식에서 지워진다.
 // 경로 쪽에 `.`이나 `/`가 있고 콜론 뒤가 숫자 좌표뿐인 형태만 통과시킨다 — 실제 스킴 이름(javascript 등)은
 // 점·슬래시가 없으므로 이 갈래로 들어오지 못한다. 호스트가 분류하지 않으면 decorateLinks가 href를 거둔다.
@@ -176,10 +239,10 @@ function hasBlockedSrcsetCandidate(srcset: string, includeBareRelative: boolean)
   return false;
 }
 
-function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean): string {
+function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean, brief = false): string {
   const enforceSanitizePolicy = (node: Element): void => {
     const tag = node.tagName.toLowerCase();
-    if (tag === "input") {
+    if (!brief && tag === "input") {
       if (node.getAttribute("type")?.trim().toLowerCase() !== "checkbox" || node.closest("li") === null) {
         node.remove();
         return;
@@ -193,7 +256,7 @@ function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean): string {
       if (checked) node.setAttribute("checked", "");
       return;
     }
-    if (allowCopyButton && tag === "button") {
+    if (!brief && allowCopyButton && tag === "button") {
       const isCopyButton = node.classList.contains("copy-code")
         && node.getAttribute("type") === "button"
         && node.getAttribute("data-action") === "copy-code";
@@ -203,23 +266,24 @@ function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean): string {
       }
     }
     const href = node.getAttribute("href");
-    if (href !== null && isBlockedAppRelayUrl(href, allowCopyButton)) {
+    if (href !== null && ((brief && !/^(?:https?|mailto):/i.test(href)) || isBlockedAppRelayUrl(href, allowCopyButton || brief))) {
       node.removeAttribute("href");
       node.removeAttribute("target");
       node.removeAttribute("rel");
     }
     const src = node.getAttribute("src");
-    if (src !== null && isBlockedAppRelayUrl(src, allowCopyButton)) {
+    if (src !== null && isBlockedAppRelayUrl(src, allowCopyButton || brief)) {
       node.removeAttribute("src");
     }
     const srcset = node.getAttribute("srcset");
-    if (srcset !== null && hasBlockedSrcsetCandidate(srcset, allowCopyButton)) {
+    if (srcset !== null && hasBlockedSrcsetCandidate(srcset, allowCopyButton || brief)) {
       node.removeAttribute("srcset");
     }
   };
   DOMPurify.addHook("afterSanitizeAttributes", enforceSanitizePolicy);
   try {
-    return DOMPurify.sanitize(html, allowCopyButton ? decoratedSanitizeConfig : rawSanitizeConfig);
+    const config = brief ? BRIEF_SANITIZE_CONFIG : allowCopyButton ? decoratedSanitizeConfig : rawSanitizeConfig;
+    return DOMPurify.sanitize(html, config);
   } finally {
     DOMPurify.removeHook("afterSanitizeAttributes", enforceSanitizePolicy);
   }
@@ -228,6 +292,13 @@ function sanitizeMarkdownHtml(html: string, allowCopyButton: boolean): string {
 const highlighter = configureHighlighter();
 
 export function renderMarkdown(body: string, options: RenderMarkdownOptions = {}): RenderedMarkdown {
+  if (options.subset === "brief") {
+    const rawHtml = marked.parse(body, { async: false, breaks: true, renderer: briefRenderer }) as string;
+    return {
+      html: sanitizeMarkdownHtml(rawHtml, false, true),
+      toc: [],
+    };
+  }
   const { entries, content } = extractFrontmatter(body);
   const bodyWithWikiLinks = renderWikiLinks(content, options.resolveWikiLink);
   const rawHtml = marked.parse(bodyWithWikiLinks, { async: false }) as string;
@@ -247,6 +318,14 @@ export function renderMarkdown(body: string, options: RenderMarkdownOptions = {}
     html,
     toc: extractToc(document),
   };
+}
+
+/**
+ * 브리프 전용 마크다운 렌더러.
+ * `renderMarkdown`의 브리프 부분집합 모드를 그대로 사용한다.
+ */
+export function renderBriefMarkdown(body: string): string {
+  return renderMarkdown(body, { subset: "brief" }).html;
 }
 
 export function encodeMermaidSource(source: string): string {
@@ -653,4 +732,8 @@ function escapeHtml(value: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+function escapeAttr(value: string): string {
+  return escapeHtml(value).replace(/"/g, "&quot;");
 }

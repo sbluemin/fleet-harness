@@ -3,13 +3,15 @@
  * 후보 본문은 생성 전 고치지 않는다(읽기·선택·폐기만). 근거는 서버가 정리한 안전한 표시만 그린다.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
+import { BriefMarkdown } from "@fleet-console/markdown/brief";
+import "@fleet-console/markdown/styles.css";
 
 import type { FollowupBatch, FollowupCandidate, FollowupEvidence } from "./followups.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
-import { LinkText } from "./link-text.js";
+import { LinkText, useObjectiveBriefOpenLink } from "./link-text.js";
 
 type T = Translate<ObjectiveMessageKey>;
 
@@ -95,8 +97,16 @@ function FollowupCandidateItem({ candidate, selectable, checked, open, t, idPref
   /** 폐기 단추를 상세가 아니라 줄에 세운다 — 펼치지 않고도 버린다. */
   readonly rowDiscard?: boolean;
 }) {
+  const openBriefLink = useObjectiveBriefOpenLink();
   const [briefAll, setBriefAll] = useState(false);
+  const [briefOverflow, setBriefOverflow] = useState(false);
+  const briefRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { setBriefAll(false); }, [candidate.id, candidate.rev]);
+  useLayoutEffect(() => {
+    const element = briefRef.current;
+    if (!open || !element || briefAll) return;
+    setBriefOverflow(element.scrollHeight > element.clientHeight + 1);
+  }, [open, candidate.brief, briefAll]);
   const detailId = `${idPrefix}-det-${candidate.id}`;
   const summaryId = `${idPrefix}-sum-${candidate.id}`;
   const meta = <button type="button" className="objectives-followup-meta" aria-label={`${candidate.title} — ${t("objectives.followup.evidence", { n: candidate.evidence.length })}`} aria-describedby={summaryId} aria-expanded={open} aria-controls={detailId} onClick={() => onToggleOpen(candidate.id)}>{t("objectives.followup.evidence", { n: candidate.evidence.length })}<FollowupChevGlyph /></button>;
@@ -130,8 +140,8 @@ function FollowupCandidateItem({ candidate, selectable, checked, open, t, idPref
         <div className="objectives-followup-detail" id={detailId}>
           <div>
             <div className="objectives-followup-lab">{t("objectives.followup.brief")}</div>
-            <p className={`objectives-followup-brief${briefAll ? " is-all" : ""}`}><LinkText text={candidate.brief} /></p>
-            {candidate.brief.length > 90 ? <button type="button" className="objectives-followup-more" onClick={() => setBriefAll((value) => !value)}>{t(briefAll ? "objectives.brief.less" : "objectives.brief.more")}</button> : null}
+            <BriefMarkdown ref={briefRef} text={candidate.brief} className={`objectives-followup-brief${briefAll ? " is-all" : ""}`} onOpenLink={openBriefLink} />
+            {briefOverflow || briefAll ? <button type="button" className="objectives-followup-more" aria-expanded={briefAll} onClick={() => setBriefAll((value) => !value)}>{t(briefAll ? "objectives.brief.less" : "objectives.brief.more")}</button> : null}
           </div>
           {candidate.evidence.length ? (
             <div>
