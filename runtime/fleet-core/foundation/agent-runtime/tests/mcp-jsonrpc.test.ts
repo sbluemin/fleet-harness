@@ -269,7 +269,7 @@ describe("executor session manager", () => {
     const makeGate = (key: string) => {
       let markStarted!: () => void;
       const started = new Promise<void>((resolve) => { markStarted = resolve; });
-      const state = { aborted: false, release: () => undefined, started };
+      const state = { aborted: false, release: (): void => undefined, started };
       calls.set(key, state);
       return { state, markStarted };
     };
