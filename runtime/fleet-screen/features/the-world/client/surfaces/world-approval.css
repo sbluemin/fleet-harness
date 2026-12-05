@@ -9,7 +9,8 @@
   position: absolute;
   top: calc(var(--space-3) + 50px);
   right: var(--space-3);
-  z-index: 14;
+  /* 상단 HUD(.the-world-hud-top: 9)의 도구·날씨 팝오버 아래, 일반 드로어(8)와 같은 계층에 배치 */
+  z-index: 8;
   width: min(378px, calc(100vw - 24px));
   max-height: min(440px, calc(100vh - 140px));
   display: flex;
@@ -259,20 +260,40 @@
   display: grid;
   grid-template-columns: 48px 1fr;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 10px;
+}
+
+.the-world-approval-card .approval-diff-line.is-before,
+.the-world-approval-drawer .approval-diff-line.is-before {
+  background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 6%, transparent);
+}
+
+.the-world-approval-card .approval-diff-line.is-after,
+.the-world-approval-drawer .approval-diff-line.is-after {
+  background: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 8%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line + .approval-diff-line,
 .the-world-approval-drawer .approval-diff-line + .approval-diff-line {
-  border-top: 1px solid var(--world-hud-border, var(--surface-rim));
+  border-top: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
 }
 
 .the-world-approval-card .approval-diff-tag,
 .the-world-approval-drawer .approval-diff-tag {
   font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
   color: var(--world-hud-ink-muted, var(--text-secondary));
-  padding-top: 1px;
+  padding-top: 2px;
+}
+
+.the-world-approval-card .approval-diff-line.is-before .approval-diff-tag,
+.the-world-approval-drawer .approval-diff-line.is-before .approval-diff-tag {
+  color: var(--world-ink-crimson, var(--coral));
+}
+
+.the-world-approval-card .approval-diff-line.is-after .approval-diff-tag,
+.the-world-approval-drawer .approval-diff-line.is-after .approval-diff-tag {
+  color: var(--world-ink-moss, var(--positive));
 }
 
 .the-world-approval-card .approval-diff-body,
@@ -294,19 +315,27 @@
 
 .the-world-approval-card .approval-diff del,
 .the-world-approval-drawer .approval-diff del {
-  color: var(--world-hud-ink-muted, var(--text-secondary));
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 14%, transparent);
+  color: var(--world-ink-crimson, var(--coral));
   text-decoration: line-through;
-  text-decoration-color: var(--coral);
+  text-decoration-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 78%, transparent);
   text-decoration-thickness: 1.5px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .the-world-approval-card .approval-diff ins,
 .the-world-approval-drawer .approval-diff ins {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 15%, transparent);
   color: var(--world-hud-ink-strong, var(--text-primary));
-  text-decoration: underline;
-  text-decoration-color: var(--positive);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 2px;
+  text-decoration: none;
+  font-weight: var(--weight-medium);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 /* LifeRing 2D 위젯 스카이 페이즈 가독성 보강 */
@@ -401,20 +430,59 @@
 }
 
 .the-world-approval-btn.is-allow {
-  border-color: color-mix(in oklch, var(--world-ink-amber, var(--world-hud-attention-ink, var(--mongle-amber))) 56%, var(--world-read-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--world-ink-amber, var(--world-hud-attention-ink, var(--mongle-amber))) 22%, var(--world-read-card, var(--surface-glass)));
-  color: var(--world-hud-ink-strong, var(--text-primary));
+  border-color: color-mix(in oklch, var(--mongle-teal) 66%, var(--world-read-border, var(--surface-rim)));
+  background: color-mix(in oklch, var(--mongle-teal) 44%, oklch(34% 0.018 184));
+  color: oklch(98.5% 0.006 180);
   font-weight: var(--weight-bold);
+  box-shadow:
+    0 2px 8px color-mix(in oklch, var(--mongle-teal) 24%, transparent),
+    inset 0 1px 0 oklch(100% 0 0 / 20%);
+}
+
+.the-world-approval-btn.is-allow:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--mongle-teal) 82%, transparent);
+  background: color-mix(in oklch, var(--mongle-teal) 54%, oklch(38% 0.018 184));
+  filter: none;
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-approval-btn.is-allow {
+  border-color: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 76%, oklch(26% 0.016 170));
+  background: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 86%, var(--mongle-moss, var(--positive)));
+  color: oklch(99% 0.004 100);
+  box-shadow:
+    0 2px 8px color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 24%, transparent),
+    inset 0 1px 0 oklch(100% 0 0 / 18%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-approval-btn.is-allow:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 88%, oklch(20% 0.014 170));
+  background: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 88%, oklch(24% 0.016 170));
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-approval-btn.is-allow {
+  border-color: color-mix(in oklch, var(--mongle-amber) 56%, var(--mongle-teal));
+  background: color-mix(in oklch, var(--mongle-amber) 34%, color-mix(in oklch, var(--mongle-teal) 54%, oklch(32% 0.016 160)));
+  color: oklch(99% 0.008 88);
+  box-shadow:
+    0 2px 8px color-mix(in oklch, var(--mongle-amber) 24%, oklch(18% 0.018 42 / 30%)),
+    inset 0 1px 0 oklch(100% 0.015 80 / 22%);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-approval-btn.is-allow:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--mongle-amber) 42%, color-mix(in oklch, var(--mongle-teal) 58%, oklch(36% 0.016 160)));
 }
 
 .the-world-approval-btn.is-deny {
+  border-color: var(--world-read-border, var(--world-hud-border, var(--surface-rim)));
   background: transparent;
   color: var(--world-hud-ink, var(--text-primary));
 }
 
 .the-world-approval-btn.is-deny:hover:not(:disabled) {
-  background: var(--world-hud-glass-hover, var(--surface-glass));
-  color: var(--world-hud-ink-strong, var(--text-primary));
+  border-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 46%, var(--world-read-border, var(--surface-rim)));
+  background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 10%, var(--world-read-card, transparent));
+  color: var(--world-ink-crimson, var(--coral));
+  filter: none;
 }
 
 .the-world-approval-error {
