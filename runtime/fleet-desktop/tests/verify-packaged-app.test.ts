@@ -1,4 +1,5 @@
 import { createPackage } from "@electron/asar";
+import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -60,18 +61,38 @@ describe("release package verification", () => {
     }
   });
 
-  it("requires the Windows Computer Use helper executable and ABI marker in the app folder", async () => {
+  it("requires both x64 and arm64 Windows Computer Use helpers with matching PE architectures and ABI markers", async () => {
     const appDirectory = await mkdtemp(path.join(os.tmpdir(), "fleet-cu-helper-win-"));
-    const folder = path.join(appDirectory, "helpers", "fleet-computer-use");
+    const x64Folder = path.join(appDirectory, "helpers", "fleet-computer-use");
+    const arm64Folder = path.join(appDirectory, "helpers", "fleet-computer-use-arm64");
+    const peHeader = (machine: number) => {
+      const buffer = Buffer.alloc(0x40);
+      buffer.write("MZ", 0, "ascii");
+      buffer.writeUInt32LE(0x20, 0x3c);
+      buffer.write("PE\0\0", 0x20, "ascii");
+      buffer.writeUInt16LE(machine, 0x24);
+      return buffer;
+    };
     try {
       const verifier = await import(pathToFileURL(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs")).href);
-      await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("Computer Use helper is missing");
-      await mkdir(folder, { recursive: true });
-      await writeFile(path.join(folder, "fleet-computer-use.exe"), "#!/bin/sh\n");
+      await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("Computer Use helper (x64) is missing");
+      await mkdir(x64Folder, { recursive: true });
+      await writeFile(path.join(x64Folder, "fleet-computer-use.exe"), "#!/bin/sh\n");
       await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("not a Windows executable");
-      await writeFile(path.join(folder, "fleet-computer-use.exe"), Buffer.from("MZ\0\0"));
+      await writeFile(path.join(x64Folder, "fleet-computer-use.exe"), Buffer.from("MZ\0\0"));
+      await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("not a valid PE executable");
+      await writeFile(path.join(x64Folder, "fleet-computer-use.exe"), peHeader(0xaa64));
+      await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("architecture mismatch: expected win32-x64, received win32-arm64");
+      await writeFile(path.join(x64Folder, "fleet-computer-use.exe"), peHeader(0x8664));
       await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("platform ABI marker is missing or incompatible");
-      await writeFile(path.join(folder, "computer-use-platform-version"), "1\n");
+      await writeFile(path.join(x64Folder, "computer-use-platform-version"), "1\n");
+      await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("Computer Use helper (arm64) is missing");
+      await mkdir(arm64Folder, { recursive: true });
+      await writeFile(path.join(arm64Folder, "fleet-computer-use.exe"), peHeader(0x8664));
+      await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("architecture mismatch: expected win32-arm64, received win32-x64");
+      await writeFile(path.join(arm64Folder, "fleet-computer-use.exe"), peHeader(0xaa64));
+      await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).rejects.toThrow("platform ABI marker is missing or incompatible");
+      await writeFile(path.join(arm64Folder, "computer-use-platform-version"), "1\n");
       await expect(verifier.assertWindowsComputerUseHelper(appDirectory)).resolves.toBeUndefined();
       const source = await readFile(path.join(desktopRoot, "scripts", "verify-packaged-app.mjs"), "utf8");
       expect(source).toContain('if (platform === "win32") await assertWindowsComputerUseHelper(dirname(application.resourcesDirectory));');
@@ -79,6 +100,31 @@ describe("release package verification", () => {
       await rm(appDirectory, { force: true, recursive: true });
     }
   });
+
+  it.skipIf(process.env.FLEET_TEST_WINDOWS_PACKAGE !== "1")("launches the packaged helper on x64 Windows", async () => {
+    expect(process.platform).toBe("win32");
+    expect(process.arch).toBe("x64");
+    const appRoot = path.join(desktopRoot, "release", "win-unpacked");
+    const userData = await mkdtemp(path.join(os.tmpdir(), "fleet-x64-package-"));
+    try {
+      const { createHydratedDesktopEnvironment } = await import("../src/environment.js");
+      const { serviceEnv } = await createHydratedDesktopEnvironment(userData, "test", desktopRoot, true,
+        { ...process.env, FLEET_DESKTOP_DATA_DIR: userData, FLEET_DATA_DIR: userData }, { resourcesPath: path.join(appRoot, "resources") });
+      const selected = serviceEnv.FLEET_COMPUTER_USE_HELPER;
+      expect(selected).toBe(path.join(appRoot, "helpers", "fleet-computer-use", "fleet-computer-use.exe"));
+      expect(serviceEnv.FLEET_COMPUTER_USE_PLATFORM_VERSION).toBe("1");
+      const request = JSON.stringify({ version: 1, method: "readPermissions", params: {} });
+      const child = spawnSync(selected!, ["--platform"], {
+        input: String(Buffer.byteLength(request)).padStart(8, "0") + request, encoding: "utf8", timeout: 15000,
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout)).toMatchObject({ version: 1, ok: true });
+      console.log(`Windows x64 packaged helper: ${selected}; PID ${child.pid}; readPermissions succeeded`);
+    } finally {
+      await rm(userData, { recursive: true, force: true });
+    }
+  }, 20000);
 
   it("accepts the expected PE architecture and rejects a mismatched Electron binary", async () => {
     // Windows 실기는 [Unverified]지만 PE 헤더 판독은 fixture로 고정한다.

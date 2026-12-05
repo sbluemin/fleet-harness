@@ -270,7 +270,17 @@ async function boot(): Promise<void> {
   await app.whenReady();
   applyDesktopDockIcon(app, desktopResources.iconPath);
   const runtimePaths = resolveRuntimePaths(os.homedir());
-  const environment = await createHydratedDesktopEnvironment(app.getPath("userData"), app.getVersion(), desktopResources.serviceRoot, isPackaged);
+  // Windows는 x64 Desktop이 ARM64 OS에서 에뮬레이션으로 돌 수 있으므로 Electron의 번역 여부로 실제 OS 아키텍처를 넘긴다.
+  const environment = await createHydratedDesktopEnvironment(
+    app.getPath("userData"),
+    app.getVersion(),
+    desktopResources.serviceRoot,
+    isPackaged,
+    process.env,
+    process.platform === "win32"
+      ? { runningUnderARM64Translation: Boolean(app.runningUnderARM64Translation) }
+      : undefined,
+  );
   const logger = createDesktopLogger(path.join(app.getPath("userData"), "logs"));
   bootLogger = logger;
   // 세션이나 히스토리 저장이 대상 디렉터리를 만들기 전에 옮긴다. 실패해도 앱은 띄운다.

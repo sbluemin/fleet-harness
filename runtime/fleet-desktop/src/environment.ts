@@ -22,10 +22,19 @@ export interface LoginShellPathProbe {
 
 export interface HydratedDesktopEnvironmentOptions {
   readonly platform?: NodeJS.Platform;
+  readonly arch?: NodeJS.Architecture;
+  readonly runningUnderARM64Translation?: boolean;
   readonly homeDirectory?: string;
   readonly resourcesPath?: string;
   readonly loginShellPathProbe?: LoginShellPathProbe;
 }
+
+export type WindowsComputerUseHelperArch = "x64" | "arm64";
+
+const WINDOWS_HELPER_DIRECTORY_BY_ARCH: Record<WindowsComputerUseHelperArch, string> = {
+  x64: "fleet-computer-use",
+  arm64: "fleet-computer-use-arm64",
+};
 
 const COMPUTER_USE_PLATFORM_VERSION_ENV = "FLEET_COMPUTER_USE_PLATFORM_VERSION";
 const COMPUTER_USE_PLATFORM_VERSION = "1";
@@ -173,6 +182,27 @@ function computerUseHelperEnvironment(contents: string): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * Windows 헬퍼 아키텍처는 Desktop 프로세스(`process.arch`)가 아니라 실제 Windows OS 아키텍처를 따른다.
+ * ARM64 Windows에서 x64 Desktop이 에뮬레이션으로 실행되면 `process.arch`는 `x64`지만
+ * Electron의 `app.runningUnderARM64Translation`(`IsWow64Process2`)이 `true`를 반환한다.
+ */
+export function resolveWindowsComputerUseHelperArch(input: {
+  readonly arch?: NodeJS.Architecture;
+  readonly runningUnderARM64Translation?: boolean;
+  readonly env?: NodeJS.ProcessEnv;
+} = {}): WindowsComputerUseHelperArch {
+  if (input.runningUnderARM64Translation === true) return "arm64";
+  if ((input.arch ?? process.arch) === "arm64") return "arm64";
+  if (input.runningUnderARM64Translation === false) return "x64";
+  const env = input.env ?? process.env;
+  const architew = readEnvironmentValue(env, "PROCESSOR_ARCHITEW6432")?.trim().toUpperCase();
+  if (architew === "ARM64") return "arm64";
+  const processorArch = readEnvironmentValue(env, "PROCESSOR_ARCHITECTURE")?.trim().toUpperCase();
+  if (processorArch === "ARM64") return "arm64";
+  return "x64";
+}
+
 /** Windows 헬퍼는 번들이 아니라 폴더 하나다: `<dir>/fleet-computer-use.exe` + 같은 폴더의 `computer-use-platform-version`. */
 function windowsComputerUseHelperEnvironment(directory: string): NodeJS.ProcessEnv {
   const executable = path.join(directory, "fleet-computer-use.exe");
@@ -205,11 +235,18 @@ export function createDesktopEnvironment(userDataDir: string, appVersion: string
   const helperPlatform = options.platform ?? process.platform;
   const windowsHelper = helperPlatform === "win32";
   const helpers = isPackaged
-    ? resourcesPath && path.resolve(resourcesPath, windowsHelper ? "../helpers/fleet-computer-use" : "../Helpers")
-    : path.resolve(resourceRoot, windowsHelper ? "../fleet-desktop/dist/helpers/fleet-computer-use" : "../fleet-desktop/dist/helpers");
+    ? resourcesPath && path.resolve(resourcesPath, windowsHelper ? "../helpers" : "../Helpers")
+    : path.resolve(resourceRoot, "../fleet-desktop/dist/helpers");
+  const windowsHelperDirectory = windowsHelper && helpers
+    ? path.join(helpers, WINDOWS_HELPER_DIRECTORY_BY_ARCH[resolveWindowsComputerUseHelperArch({
+        arch: options.arch ?? (helperPlatform === process.platform ? process.arch : "x64"),
+        runningUnderARM64Translation: options.runningUnderARM64Translation,
+        env,
+      })])
+    : undefined;
   const computerUseEnvironment = !helpers ? {}
     : helperPlatform === "darwin" ? computerUseHelperEnvironment(path.join(helpers, "Fleet Computer Use.app", "Contents"))
-    : windowsHelper ? windowsComputerUseHelperEnvironment(helpers) : {};
+    : windowsHelperDirectory ? windowsComputerUseHelperEnvironment(windowsHelperDirectory) : {};
   const releaseTagOverride = readConsoleReleaseTagOverride(env);
   const releaseTagValue = readEnvironmentValue(env, CONSOLE_RELEASE_TAG_OVERRIDE_ENV)?.trim();
   const serviceBase = isPackaged

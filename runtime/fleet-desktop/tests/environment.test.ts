@@ -8,7 +8,8 @@ import { DESKTOP_CONSOLE_SOURCE_ENV, DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_E
 import { CONSOLE_RELEASE_TAG_OVERRIDE_ENV } from "@fleet-console/protocol/release";
 
 import { prependPathEntries, withNodeSystemCa } from "../src/child-env.js";
-import { createDesktopEnvironment, createHydratedDesktopEnvironment, desktopExecutableSearchPaths, migrateLegacyBrowserProfileRoot, readInteractiveLoginShellPath, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, sanitizeEnvironment } from "../src/environment.js";
+import { computerUseHelperConfiguration } from "../src/computer-use-host.js";
+import { createDesktopEnvironment, createHydratedDesktopEnvironment, desktopExecutableSearchPaths, migrateLegacyBrowserProfileRoot, readInteractiveLoginShellPath, resolveBrowserProfileRoot, resolveDesktopUserDataDirectory, resolveWindowsComputerUseHelperArch, sanitizeEnvironment } from "../src/environment.js";
 
 const TEMP_DIRS: string[] = [];
 
@@ -85,29 +86,118 @@ describe("desktop environment", () => {
     expect(helper(true, "linux").FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
   });
 
-  it("passes the Windows computer use helper only from the build-owned folder with a matching marker", () => {
+  it("selects the Windows computer use helper by native OS architecture across development and packaged layouts", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-desktop-helper-win-"));
     TEMP_DIRS.push(root);
     const resourceRoot = path.join(root, "runtime", "fleet-console");
     const resourcesPath = path.join(root, "Fleet Console", "resources");
-    const dev = path.join(root, "runtime", "fleet-desktop", "dist", "helpers", "fleet-computer-use", "fleet-computer-use.exe");
-    const packaged = path.join(resourcesPath, "..", "helpers", "fleet-computer-use", "fleet-computer-use.exe");
-    const env = { FLEET_DATA_DIR: root, FLEET_COMPUTER_USE_HELPER: "C:\\untrusted\\inherited.exe", FLEET_COMPUTER_USE_PLATFORM_VERSION: "1" };
-    const helper = (isPackaged: boolean, platform: NodeJS.Platform = "win32") => createDesktopEnvironment(root, "1.23.0", resourceRoot, isPackaged, env, { platform, resourcesPath }).serviceEnv;
-    expect(helper(false).FLEET_COMPUTER_USE_HELPER).toBeUndefined();
-    expect(helper(true).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
-    for (const [isPackaged, entry] of [[false, dev], [true, packaged]] as const) {
-      fs.mkdirSync(path.dirname(entry), { recursive: true });
-      fs.writeFileSync(entry, "");
-      expect(helper(isPackaged).FLEET_COMPUTER_USE_HELPER).toBe(path.resolve(entry));
-      expect(helper(isPackaged).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
-      const marker = path.join(path.dirname(entry), "computer-use-platform-version");
-      fs.writeFileSync(marker, "2\n");
-      expect(helper(isPackaged).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
-      fs.writeFileSync(marker, "1\n");
-      expect(helper(isPackaged).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBe("1");
+    const devBase = path.join(root, "runtime", "fleet-desktop", "dist", "helpers");
+    const packagedBase = path.resolve(resourcesPath, "..", "helpers");
+    const layouts = [
+      {
+        isPackaged: false,
+        x64: path.join(devBase, "fleet-computer-use", "fleet-computer-use.exe"),
+        arm64: path.join(devBase, "fleet-computer-use-arm64", "fleet-computer-use.exe"),
+      },
+      {
+        isPackaged: true,
+        x64: path.join(packagedBase, "fleet-computer-use", "fleet-computer-use.exe"),
+        arm64: path.join(packagedBase, "fleet-computer-use-arm64", "fleet-computer-use.exe"),
+      },
+    ] as const;
+
+    const emulatedArm64Env = {
+      FLEET_DATA_DIR: root,
+      PROCESSOR_ARCHITECTURE: "AMD64",
+      FLEET_COMPUTER_USE_HELPER: "C:\\untrusted\\inherited.exe",
+      FLEET_COMPUTER_USE_PLATFORM_VERSION: "1",
+    };
+    const x64Env = {
+      FLEET_DATA_DIR: root,
+      // Electron's IsWow64Process2 signal must override spoofed or inherited processor env vars.
+      PROCESSOR_ARCHITECTURE: "ARM64",
+      PROCESSOR_ARCHITEW6432: "ARM64",
+      FLEET_COMPUTER_USE_HELPER: "C:\\untrusted\\inherited.exe",
+      FLEET_COMPUTER_USE_PLATFORM_VERSION: "1",
+    };
+
+    const helper = (
+      isPackaged: boolean,
+      options: {
+        readonly platform?: NodeJS.Platform;
+        readonly arch?: NodeJS.Architecture;
+        readonly runningUnderARM64Translation?: boolean;
+        readonly env?: NodeJS.ProcessEnv;
+      } = {},
+    ) => createDesktopEnvironment(root, "1.23.0", resourceRoot, isPackaged, options.env ?? emulatedArm64Env, {
+      platform: options.platform ?? "win32",
+      arch: options.arch ?? "x64",
+      runningUnderARM64Translation: options.runningUnderARM64Translation,
+      resourcesPath,
+    }).serviceEnv;
+
+    expect(helper(false, { runningUnderARM64Translation: false }).FLEET_COMPUTER_USE_HELPER).toBeUndefined();
+    expect(helper(true, { runningUnderARM64Translation: true }).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
+
+    for (const { isPackaged, x64, arm64 } of layouts) {
+      // Only the x64 helper is present: x64 Windows selects it, ARM64 Windows refuses to fall back to emulated x64.
+      fs.mkdirSync(path.dirname(x64), { recursive: true });
+      fs.writeFileSync(x64, "", { mode: 0o700 });
+      const x64Marker = path.join(path.dirname(x64), "computer-use-platform-version");
+      expect(helper(isPackaged, { runningUnderARM64Translation: false, env: x64Env }).FLEET_COMPUTER_USE_HELPER).toBe(path.resolve(x64));
+      expect(helper(isPackaged, { runningUnderARM64Translation: false, env: x64Env }).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
+      fs.writeFileSync(x64Marker, "2\n");
+      expect(helper(isPackaged, { runningUnderARM64Translation: false, env: x64Env }).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
+      fs.writeFileSync(x64Marker, "1\n");
+      expect(helper(isPackaged, { runningUnderARM64Translation: false, env: x64Env }).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBe("1");
+      expect(helper(isPackaged, { runningUnderARM64Translation: true, env: emulatedArm64Env }).FLEET_COMPUTER_USE_HELPER).toBeUndefined();
+
+      // Once the sibling arm64 helper exists, x64 Desktop under ARM64 translation selects it and reads only its own marker.
+      fs.mkdirSync(path.dirname(arm64), { recursive: true });
+      fs.writeFileSync(arm64, "", { mode: 0o700 });
+      const arm64Marker = path.join(path.dirname(arm64), "computer-use-platform-version");
+      expect(helper(isPackaged, { runningUnderARM64Translation: true, env: emulatedArm64Env }).FLEET_COMPUTER_USE_HELPER).toBe(path.resolve(arm64));
+      expect(helper(isPackaged, { runningUnderARM64Translation: true, env: emulatedArm64Env }).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
+      fs.writeFileSync(arm64Marker, "2\n");
+      expect(helper(isPackaged, { runningUnderARM64Translation: true, env: emulatedArm64Env }).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBeUndefined();
+      fs.writeFileSync(arm64Marker, "1\n");
+      expect(helper(isPackaged, { runningUnderARM64Translation: true, env: emulatedArm64Env }).FLEET_COMPUTER_USE_PLATFORM_VERSION).toBe("1");
+
+      // Native arm64 process on ARM64 Windows also selects the arm64 helper, while x64 Windows keeps the x64 helper.
+      expect(helper(isPackaged, { arch: "arm64", runningUnderARM64Translation: false, env: emulatedArm64Env }).FLEET_COMPUTER_USE_HELPER).toBe(path.resolve(arm64));
+      expect(helper(isPackaged, { arch: "x64", runningUnderARM64Translation: false, env: x64Env }).FLEET_COMPUTER_USE_HELPER).toBe(path.resolve(x64));
+
+      // Verify the hydrated boot path that main.ts calls feeds the selected helper straight into computerUseHelperConfiguration.
+      const hydratedArm64 = await createHydratedDesktopEnvironment(root, "1.23.0", resourceRoot, isPackaged, emulatedArm64Env, {
+        platform: "win32",
+        arch: "x64",
+        runningUnderARM64Translation: true,
+        resourcesPath,
+      });
+      const hydratedX64 = await createHydratedDesktopEnvironment(root, "1.23.0", resourceRoot, isPackaged, x64Env, {
+        platform: "win32",
+        arch: "x64",
+        runningUnderARM64Translation: false,
+        resourcesPath,
+      });
+      expect(computerUseHelperConfiguration(hydratedArm64.serviceEnv, !isPackaged)).toMatchObject({
+        executable: path.resolve(arm64),
+        platformVersion: 1,
+      });
+      expect(computerUseHelperConfiguration(hydratedX64.serviceEnv, !isPackaged)).toMatchObject({
+        executable: path.resolve(x64),
+        platformVersion: 1,
+      });
     }
-    expect(helper(true, "linux").FLEET_COMPUTER_USE_HELPER).toBeUndefined();
+
+    // x64 Windows must never select the arm64 helper when the x64 folder is absent.
+    fs.rmSync(path.dirname(layouts[1].x64), { recursive: true, force: true });
+    expect(helper(true, { runningUnderARM64Translation: false, env: x64Env }).FLEET_COMPUTER_USE_HELPER).toBeUndefined();
+
+    // Non-Electron fallback uses Windows processor env vars only when the translation flag is omitted.
+    expect(resolveWindowsComputerUseHelperArch({ arch: "x64", env: { PROCESSOR_ARCHITEW6432: "arm64" } })).toBe("arm64");
+    expect(resolveWindowsComputerUseHelperArch({ arch: "x64", env: { PROCESSOR_ARCHITECTURE: "AMD64" } })).toBe("x64");
+    expect(helper(true, { platform: "linux", runningUnderARM64Translation: true }).FLEET_COMPUTER_USE_HELPER).toBeUndefined();
   });
 
   it("rejects a relative isolation override instead of silently using the real user root", () => {

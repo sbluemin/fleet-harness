@@ -39,11 +39,12 @@ foreground-change event to confirmed restore). A failed restore is reported, nev
 
 ```
 dotnet publish Helper -c Release -r win-x64 --self-contained -p:PublishSingleFile=true
+dotnet publish Helper -c Release -r win-arm64 --self-contained -p:PublishSingleFile=true
 ```
 
 The project is `SelfContained` and compresses the single file (about 44 MB; startup +0.4 s).
 UI Automation and shell COM bindings come from `Microsoft.Windows.CsWin32` (build-time only).
-On a Windows ARM64 machine the x64 helper runs under emulation; `dotnet test` needs an x64 SDK there.
+The Windows x64 Desktop build bundles both `win-x64` (`helpers/fleet-computer-use`) and `win-arm64` (`helpers/fleet-computer-use-arm64`) helpers so ARM64 Windows runs the native arm64 helper while Desktop itself runs under x64 emulation; `dotnet test` defaults to `win-x64`.
 
 ## Environment
 

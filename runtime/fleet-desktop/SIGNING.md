@@ -5,9 +5,10 @@ Fleet Console Desktop is published by the **Stable Release** workflow
 and `fleet-cli` to npm and creating the draft GitHub Release — calls the reusable
 **Desktop Release** workflow (`.github/workflows/desktop-release.yml`).
 
-Build targets: **macOS arm64**, **Windows x64**. Windows arm64 is intentionally not
+Build targets: **macOS arm64**, **Windows x64**. Windows arm64 Desktop/installer is intentionally not
 built (electron-builder's arm64 NSIS produces a malformed installer); Windows-on-ARM
-users run the x64 build under emulation.
+users run the x64 Desktop under emulation while using the bundled native `win-arm64`
+Computer Use helper (`helpers/fleet-computer-use-arm64/fleet-computer-use.exe`).
 
 ## Shell-only release model
 

@@ -14,6 +14,10 @@ const cliArguments = invokedAsCli ? parseCliArguments(process.argv.slice(2)) : {
 const requiresReleaseSignature = process.env.FLEET_DESKTOP_RELEASE === "1" || cliArguments.release;
 // CLI 실행은 모듈 평가 도중 검증을 돌리므로 검증이 쓰는 상수는 그보다 위에 둔다.
 const MAC_COMPUTER_USE_HELPER_APP = ["Contents", "Helpers", "Fleet Computer Use.app"];
+const WINDOWS_COMPUTER_USE_HELPERS = [
+  { directoryName: "fleet-computer-use", architecture: "x64" },
+  { directoryName: "fleet-computer-use-arm64", architecture: "arm64" },
+];
 const SCREEN_HTML_DOCUMENTS = [
   { path: "dist/screen/index.html", requiresAssetScript: true },
   { path: "dist/screen/popup.html", requiresAssetScript: false },
@@ -61,7 +65,12 @@ async function verifyApplication(application, platform) {
   if (platform === "darwin") await assertMacComputerUseHelper(application.appBundle);
   if (platform === "win32") await assertWindowsComputerUseHelper(dirname(application.resourcesDirectory));
   await assertMacSignature(application, platform);
-  if (platform === "win32" && requiresReleaseSignature) await assertWindowsSignature(application.electronBinary);
+  if (platform === "win32" && requiresReleaseSignature) {
+    await assertWindowsSignature(application.electronBinary);
+    for (const helper of windowsComputerUseHelperPaths(dirname(application.resourcesDirectory))) {
+      await assertWindowsSignature(helper.executable);
+    }
+  }
 }
 
 async function applyRequiredFuses(outputDirectory, platform) {
@@ -205,18 +214,44 @@ export async function assertMacComputerUseHelper(appBundle, { statFile = stat } 
   if (await readFile(marker, "utf8").catch(() => null) !== "1\n") throw new Error(`Computer Use helper platform ABI marker is missing or incompatible: ${marker}`);
 }
 
-/** Windows 패키지는 앱 폴더의 `helpers/fleet-computer-use/`에 헬퍼 exe와 ABI marker를 둔다. 빠지면 기능이 꺼진 설치본이 조용히 나간다. */
+export function windowsComputerUseHelperPaths(appDirectory) {
+  return WINDOWS_COMPUTER_USE_HELPERS.map(({ directoryName, architecture }) => {
+    const directory = join(appDirectory, "helpers", directoryName);
+    return {
+      architecture,
+      directory,
+      executable: join(directory, "fleet-computer-use.exe"),
+      marker: join(directory, "computer-use-platform-version"),
+    };
+  });
+}
+
+/** Windows 패키지는 앱 폴더의 `helpers/fleet-computer-use/`(x64)와 `helpers/fleet-computer-use-arm64/`(arm64)에 각 헬퍼 exe와 ABI marker를 둔다. 빠지거나 아키텍처가 어긋나면 기능이 꺼진 설치본이 조용히 나간다. */
 export async function assertWindowsComputerUseHelper(appDirectory) {
-  const directory = join(appDirectory, "helpers", "fleet-computer-use");
-  const helper = join(directory, "fleet-computer-use.exe");
-  const info = await stat(helper).catch(() => null);
-  if (!info?.isFile() || info.size === 0) throw new Error(`Computer Use helper is missing: ${helper}`);
-  const header = Buffer.alloc(2);
-  const handle = await open(helper, "r");
-  try { await handle.read(header, 0, 2, 0); } finally { await handle.close(); }
-  if (!header.equals(Buffer.from("MZ"))) throw new Error(`Computer Use helper is not a Windows executable: ${helper}`);
-  const marker = join(directory, "computer-use-platform-version");
-  if (await readFile(marker, "utf8").catch(() => null) !== "1\n") throw new Error(`Computer Use helper platform ABI marker is missing or incompatible: ${marker}`);
+  for (const { architecture, executable, marker } of windowsComputerUseHelperPaths(appDirectory)) {
+    const info = await stat(executable).catch(() => null);
+    if (!info?.isFile() || info.size === 0) throw new Error(`Computer Use helper (${architecture}) is missing: ${executable}`);
+    const detected = await readWindowsPeArchitecture(executable, architecture);
+    if (detected !== architecture) throw new Error(`Computer Use helper architecture mismatch: expected win32-${architecture}, received win32-${detected} (${executable})`);
+    if (await readFile(marker, "utf8").catch(() => null) !== "1\n") throw new Error(`Computer Use helper (${architecture}) platform ABI marker is missing or incompatible: ${marker}`);
+  }
+}
+
+async function readWindowsPeArchitecture(filePath, expectedArchitecture) {
+  const handle = await open(filePath, "r");
+  try {
+    const dosHeader = Buffer.alloc(0x40);
+    const { bytesRead: dosRead } = await handle.read(dosHeader, 0, dosHeader.length, 0);
+    if (dosRead < 2 || !dosHeader.subarray(0, 2).equals(Buffer.from("MZ"))) throw new Error(`Computer Use helper (${expectedArchitecture}) is not a Windows executable: ${filePath}`);
+    if (dosRead < 0x40) throw new Error(`Computer Use helper (${expectedArchitecture}) is not a valid PE executable: ${filePath}`);
+    const peOffset = dosHeader.readUInt32LE(0x3c);
+    const peHeader = Buffer.alloc(6);
+    const { bytesRead: peRead } = await handle.read(peHeader, 0, peHeader.length, peOffset);
+    if (peRead < 6 || peHeader.subarray(0, 4).toString("ascii") !== "PE\0\0") throw new Error(`Computer Use helper (${expectedArchitecture}) is not a valid PE executable: ${filePath}`);
+    return readArchitecture(peHeader.readUInt16LE(4));
+  } finally {
+    await handle.close();
+  }
 }
 
 export function macSigningTeam(codesignInfo) {
