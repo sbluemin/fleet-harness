@@ -31,8 +31,12 @@ const FIRST_PAINT_EXACT_KEYS = new Set([
 
 const FIRST_PAINT_PREFIXES = ["fleet-console.glass."] as const;
 
-const GROWING_KEY_PREFIXES = [
+/** Retired prefixes excluded from legacy `/console/` `localStorage` migration. */
+const RETIRED_LEGACY_STORAGE_PREFIXES = [
   "fleet-console.conversation.",
+] as const;
+
+const GROWING_KEY_PREFIXES = [
   "fleet-console.pane.width.",
   "fleet-console.canvas.",
 ] as const;
@@ -78,6 +82,7 @@ interface FailureState {
 
 export function isAllowedLegacyStorageKey(key: string): boolean {
   if (key.length === 0 || key.length > MAX_STORAGE_KEY_LENGTH || key.includes("\0")) return false;
+  if (RETIRED_LEGACY_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) return false;
   return LEGACY_STORAGE_ALLOWED_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 

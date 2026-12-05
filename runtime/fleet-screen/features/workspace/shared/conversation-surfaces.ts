@@ -1,7 +1,6 @@
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ConversationPillOwner } from "./conversation-pill.js";
 import type { ReactNode } from "react";
-import type { LocalizedText } from "@fleet-console/i18n";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 /** 가운데 칸에 선 플러그인 대화가 받는 문맥. `params` 는 연 쪽이 넘긴 값 그대로다(호스트는 해석하지 않는다). */
@@ -20,24 +19,7 @@ export interface ConversationSurfaceContext {
 }
 
 
-/** 오른쪽 패널 앞 묶음의 탭 하나. 대화가 선 동안만 서고, 레일의 독점 슬롯·폭 기억을 그대로 받는다. id 는 레일 전체에서 고유해야 한다. */
-export interface ConversationSurfaceTab {
-  readonly id: string;
-  readonly title: LocalizedText;
-  readonly icon?: ReactNode;
-  readonly defaultWidth?: number;
-  readonly render: (ctx: ConversationSurfaceContext) => ReactNode;
-  /** 이 탭이 대신하는 Theater Inbox 칸(대화의 `theater().inboxSection` 안의 page id). 그 칸을 여는 요청이 이 탭을 연다. */
-  readonly inboxPage?: string;
-  /**
-   * 오른쪽 패널에서 본문이 서는 꼴. 생략하면 `"read"` — 호스트가 패널 머리와 같은 축의 가운데 읽기 열에 본문을 세우고 세로 스크롤을
-   * 맡는다. 스크롤·폭을 스스로 가져야 하는 본문(바닥에 붙는 기록, 표·그래프)만 `"fill"` 로 칸 전체를 받는다. 구버전 호스트는 무시한다.
-   */
-  readonly layout?: ConversationPanelLayout;
-}
-
-
-/** 대화 중심 화면 오른쪽 패널의 본문 배치 — 기본 읽기 열(`read`) 또는 칸 전체(`fill`). */
+/** 대화 중심 화면 오른쪽 패널(Theater Inbox 등)의 본문 배치 — 기본 읽기 열(`read`) 또는 칸 전체(`fill`). */
 export type ConversationPanelLayout = "read" | "fill";
 
 
@@ -63,7 +45,7 @@ export interface ConversationSurfaceDescriptor {
    * 없거나 null 이면(예: 읽기 전용 대화) 이름은 글로만 선다.
    */
   readonly rename?: (ctx: ConversationSurfaceContext) => ((title: string) => void) | null;
-  /** 오른쪽 패널 탭이 없는 대화에서 상단 이름 pill 을 눌렀을 때 열리는 프로필 팝오버 하단에 붙이는 보조 내용. */
+  /** 상단 이름 pill 을 눌렀을 때 열리는 프로필 팝오버 하단에 붙이는 보조 내용. */
   readonly profileFooter?: (ctx: ConversationSurfaceContext, close: () => void) => ReactNode;
   /** `avatar`(와 머리의 다른 값)가 읽는 플러그인 상태가 바뀌면 깨운다 — 호스트가 머리 pill·오른쪽 패널 머리를 다시 그린다. */
   readonly subscribe?: (listener: () => void) => () => void;
@@ -83,28 +65,13 @@ export interface ConversationSurfaceDescriptor {
    * 채팅으로 돌아오면 그대로 다시 선다. 없거나 false 면 그대로 둔다.
    */
   readonly hideContextRail?: (ctx: ConversationSurfaceContext) => boolean;
-  /**
-   * 오른쪽 패널 머리(공용 머리 아래)의 탭 줄(섹션·글자 탭)을 걷는다 — 패널 본문만 둔다.
-   * 탭·열림 상태는 그대로라 돌아오면 원래 탭이 선다. 없거나 false 면 그대로 둔다.
-   */
-  readonly hidePanelTabs?: (ctx: ConversationSurfaceContext) => boolean;
-  readonly tabs?: readonly ConversationSurfaceTab[];
-  /** 열 때 오른쪽 패널이 닫혀 있으면 연다 — 이 대화에서 마지막으로 선 탭이 있으면 그 탭을, 없으면 이 탭을 연다. */
-  readonly defaultTab?: string;
-  /** 같은 그룹의 대화끼리 직접 전환할 때 오른쪽 패널의 현재 열림을 잇는다. */
-  readonly railContinuityGroup?: string;
   /** 데스크톱 배치를 떠나 표면을 걷기 직전 한 번 부른다. tabId 는 활성 오른쪽 패널 id 이며, 없으면 null 이다. 폰 착지는 플러그인이 정한다. */
   readonly onLeaveDesktop?: (context: { readonly params: Readonly<Record<string, unknown>>; readonly tabId: string | null }) => void;
   /**
    * 이 대화가 대신하는 Theater 와 그 Theater Inbox 섹션(플러그인 자기 섹션 id). 대화 중심 화면은 Inbox 시트 대신 오른쪽 패널에
-   * Theater 를 세우는데, 이 대화가 가운데 칸에 선 동안 그 섹션 자리에는 이 대화의 탭이 선다(섹션 이름 아래, Theater 설정 곁).
+   * Theater 를 세우는데, 이 대화가 가운데 칸에 선 동안 그 섹션은 대화가 대신한다.
    */
   readonly theater?: (ctx: ConversationSurfaceContext) => { readonly theaterId: string; readonly inboxSection: string } | null;
-  /**
-   * 이 대화의 오른쪽 패널 탭은 등록 Theater가 없어도 연다. 문맥이 Theater id가 아닌 대화(사령관)가 등록 때 표시한다.
-   * 레일 범위(`fleet`)로 묶지 않는다.
-   */
-  readonly opensWithoutTheater?: boolean;
   /**
    * 이 대화가 아직 서지 않은 Objective 대화를 대신하면 그 Objective id(예: 시작 전 목표 — 개시하면 그 id 의 지휘관이 선다). 있으면
    * 호스트가 그 id 의 묶음 대화 입력창(`composer`)과 목표 문맥을 연결한다. 없거나 null 이면 일반 플러그인 대화다.

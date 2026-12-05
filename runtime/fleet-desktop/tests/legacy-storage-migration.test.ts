@@ -489,15 +489,17 @@ describe("legacy device storage migration", () => {
       ["fleet-console.browser.columnWidth", "560"], // Tier 1
       ["fleet-plugin.terminal.font", "Menlo"], // Tier 2 (small)
       ["fleet.theWorld.huge", "x".repeat(200)], // Tier 2 (large)
-      ["fleet-console.conversation.abc.lastTab", "chat"], // Tier 3 (small)
+      ["fleet-console.canvas.theater-1", "chat"], // Tier 3 (small)
       ["fleet-console.pane.width.p1", "y".repeat(200)], // Tier 3 (large)
+      ["fleet-console.conversation.taskforce.lastTab", "taskforce-overview"], // Retired (excluded)
     ]);
-    // Budget fits Tier 1 (~70B) + small Tier 2 (~31B) + small Tier 3 (~42B), drops huge Tier 2 & huge Tier 3.
+    // Budget fits Tier 1 (~65B) + small Tier 2 (~31B) + small Tier 3 (~34B), drops huge Tier 2 & huge Tier 3.
     const capped = capLegacyStorageEntries(raw, 160);
     expect(capped.entries["fleet-console.theme-hint"]).toBe("light");
     expect(capped.entries["fleet-console.browser.columnWidth"]).toBe("560");
     expect(capped.entries["fleet-plugin.terminal.font"]).toBe("Menlo");
-    expect(capped.entries["fleet-console.conversation.abc.lastTab"]).toBe("chat");
+    expect(capped.entries["fleet-console.canvas.theater-1"]).toBe("chat");
+    expect(capped.entries["fleet-console.conversation.taskforce.lastTab"]).toBeUndefined();
     expect(capped.entries["fleet.theWorld.huge"]).toBeUndefined();
     expect(capped.entries["fleet-console.pane.width.p1"]).toBeUndefined();
     expect(capped.droppedCount).toBe(2);

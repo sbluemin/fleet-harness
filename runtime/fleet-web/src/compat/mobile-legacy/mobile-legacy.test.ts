@@ -404,11 +404,13 @@ describe("compat/mobile-legacy", () => {
     handle.dispose();
   });
 
-  it("migrates legacy unprefixed server keys once before mountScreen so remote storage preserves pinned panels and last panel", () => {
+  it("migrates legacy unprefixed server keys once before mountScreen so remote storage preserves pinned panels and active panel", () => {
     const map = new Map<string, string>([
       ["fleet-console.rail.pinnedPanels", '["objectives","wiki"]'],
-      ["fleet-console.conversation.lastPanel", "wiki"],
-      ["fleet-console.conversation.comm-1", "notes"],
+      ["fleet-console.rail.activePanelId", "wiki"],
+      ["fleet-console.canvas.theater-1", "notes"],
+      ["fleet-console.conversation.lastPanel", "taskforce-overview"],
+      ["fleet-console.conversation.taskforce.lastTab", "taskforce-overview"],
       ["fleet-console.locale", "ko"],
     ]);
     const webStorage: Storage = {
@@ -444,15 +446,19 @@ describe("compat/mobile-legacy", () => {
     const remoteServer = screenStorage.forServer(handle.connection.id, false);
     expect(handle.connection.id).toBe("remote");
     expect(remoteServer.get("fleet-console.rail.pinnedPanels")).toBe('["objectives","wiki"]');
-    expect(remoteServer.get("fleet-console.conversation.lastPanel")).toBe("wiki");
-    expect(remoteServer.get("fleet-console.conversation.comm-1")).toBe("notes");
-    // 기기 키는 서버 접두 아래로 복사하지 않고, 옛 키 자체도 롤백 호환을 위해 남긴다.
+    expect(remoteServer.get("fleet-console.rail.activePanelId")).toBe("wiki");
+    expect(remoteServer.get("fleet-console.canvas.theater-1")).toBe("notes");
+    expect(remoteServer.get("fleet-console.conversation.lastPanel")).toBeNull();
+    expect(remoteServer.get("fleet-console.conversation.taskforce.lastTab")).toBeNull();
+    // 기기 키와 퇴역 대화 사이드바 키는 서버 접두 아래로 복사하지 않고, 옛 키 자체도 롤백 호환을 위해 남긴다.
     expect(webStorage.getItem(serverStorageKey("remote", "fleet-console.locale"))).toBeNull();
+    expect(webStorage.getItem(serverStorageKey("remote", "fleet-console.conversation.lastPanel"))).toBeNull();
+    expect(webStorage.getItem(serverStorageKey("remote", "fleet-console.conversation.taskforce.lastTab"))).toBeNull();
     expect(webStorage.getItem("fleet-console.rail.pinnedPanels")).toBe('["objectives","wiki"]');
     expect(webStorage.getItem(serverStorageKey("remote", LEGACY_SERVER_STORAGE_MIGRATED_KEY))).toBe("1");
 
     // 1회 완료 표식 이후에는 사용자가 바꾼 값을 옛 키로 덮어쓰지 않는다.
-    remoteServer.set("fleet-console.conversation.lastPanel", "objectives");
+    remoteServer.set("fleet-console.rail.activePanelId", "objectives");
     screenStorage.flush();
     handle.dispose();
 
@@ -463,7 +469,7 @@ describe("compat/mobile-legacy", () => {
       connection: { fetch: noopFetch, closedStorage: null },
       legacyStorage: webStorage,
     });
-    expect(remoteServer.get("fleet-console.conversation.lastPanel")).toBe("objectives");
+    expect(remoteServer.get("fleet-console.rail.activePanelId")).toBe("objectives");
     handle2.dispose();
     screenStorage.dispose();
   });

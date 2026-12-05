@@ -3,7 +3,6 @@
 .taskforce-stack[data-count="1"] { --taskforce-avatar-size: 100%; }
 .taskforce-stack > .mongle-avatar,
 .conversation-pill-surface-mark > .taskforce-stack > .mongle-avatar,
-.conversation-panel-identity-mark.is-surface > .taskforce-stack > .mongle-avatar,
 .console-shell.is-objective-records-view .side-bar-theater-header.is-card .side-bar-theater-anchor .taskforce-stack > .mongle-avatar { position: absolute; width: var(--taskforce-avatar-size); height: var(--taskforce-avatar-size); }
 .taskforce-stack > :nth-child(1) { top: 5%; left: 5%; z-index: 1; }
 .taskforce-stack > :nth-child(2) { top: 5%; right: 5%; z-index: 2; }
@@ -80,12 +79,12 @@
 .taskforce-paused small { display: block; color: var(--text-secondary); margin-top: 2px; font-size: var(--t-sm); }
 .taskforce-paused > span:last-child { display: flex; gap: 6px; flex-wrap: wrap; }
 .taskforce-details { display: grid; gap: 16px; align-content: start; color: var(--text-primary); font-size: var(--t-md); }
-/* 「세부 정보」 탭 — 주제와 멤버 두 섹션을 사령관 패널 섹션처럼 선 하나로 나눈다. 첫 섹션은 탭 줄 바로 아래에 붙인다. */
+/* 원탁에서 함께 표시할 때도 각 카드에서 볼 때도 첫 섹션은 머리 바로 아래에 붙인다. */
 .taskforce-overview { display: grid; min-width: 0; }
 .taskforce-overview > .objectives-commodore-panel-section:first-child { padding-top: 0; }
 /* 멤버 행은 참고 앱처럼 촘촘하게 — 아바타 사이가 행 높이의 절반을 넘지 않는다. */
 .taskforce-member-list { display: grid; gap: 6px; min-width: 0; }
-/* 사이드바의 '멤버 추가'는 오버 때 멤버 행과 같은 높이·모서리의 면으로 밝아진다. + 칸은 아바타 칸, 글자는 이름 줄에 맞춘다. */
+/* '멤버 추가'는 오버 때 멤버 행과 같은 높이·모서리의 면으로 밝아진다. + 칸은 아바타 칸, 글자는 이름 줄에 맞춘다. */
 .taskforce-details .commodore-theaters-add { gap: 8px; min-height: 36px; padding: 4px; border-radius: 8px; }
 .taskforce-details .commodore-theaters-add > .objectives-plus { width: 28px; }
 .taskforce-member { display: flex; gap: 8px; align-items: center; padding-right: 6px; border-radius: 8px; }
@@ -117,6 +116,9 @@
 .taskforce-mobile-screen > header .mobile-conv-pill { padding-left: 16px; }
 .taskforce-mobile-screen .taskforce-conversation { flex: 1; height: auto; padding-top: 0; }
 /* MobileSheet는 .console-area-popup-root로 포털되므로 공개 호스트 속성(data-host-surface="mobile-sheet")으로 여백을 맞춘다. */
+[data-host-surface="mobile-sheet"] .taskforce-member-remove { visibility: visible; }
+.taskforce-sheet-cards { --context-rail-chip-width: 58px; display: flex; gap: var(--space-2); padding: 0 16px 16px; }
+.taskforce-sheet-cards .context-rail-chip[aria-pressed="true"] { background: var(--m-selected); }
 .taskforce-mobile-screen .taskforce-details, [data-host-surface="mobile-sheet"] .taskforce-details { padding: 0 16px 16px; }
 /* MobileSheet(z 51) 안에서 여는 턴 상한 선택 목록은 기본 --z-select-popover(40) 위에 서야 시트에 가려지지 않는다. */
 .fc-select__popup.taskforce-chain-limit-popup { z-index: calc(var(--z-overlay) + 1); }

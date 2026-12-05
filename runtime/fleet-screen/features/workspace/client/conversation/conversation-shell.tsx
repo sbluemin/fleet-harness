@@ -19,18 +19,15 @@ import { getState, selectNestedBody, setActiveObjective, toggleObjectiveSearch }
 import { useStandaloneCliShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { StandaloneCliLayer } from "../../../execution/client/standalone-cli/layer.js";
 import { isStandaloneCliLayerOpen, subscribeStandaloneCli } from "../../../execution/client/standalone-cli/store.js";
-import { conversationSurfaceInboxSectionId, useFeatureRegistry, type ResolvedConversationSurface } from "../../../../core/client/src/integration/feature-registry.js";
+import { useFeatureRegistry, type ResolvedConversationSurface } from "../../../../core/client/src/integration/feature-registry.js";
 import { useHostCapabilities } from "../../../../core/client/src/integration/use-host-capabilities.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "../../../../core/client/src/chrome/mobile/objective-body-pool.js";
 export { ConversationSideBarBottom } from "./conversation-dock.js";
 import { MIN_PANEL_WIDTH, RightRail, RailToolIcons, type RailToolContext } from "../../../../core/client/src/chrome/rail/right-rail.js";
 import { ToolbarTipLayer } from "../../../../core/client/src/chrome/toolbar/toolbar-tip.js";
-import { closeRailPanel, dismissRailPanel, getRailStoreSnapshot, openRailPanel, presentRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
+import { dismissRailPanel, getRailStoreSnapshot, openRailPanel, useRailActivePanelId } from "../../../../core/client/src/chrome/rail/rail-store.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
-import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
-import { conversationRailTab, mayAutoOpenConversationRail, useConversationRailMemory } from "./conversation-rail-memory.js";
-import { mountConversationObjectiveTabsHost, registerConversationObjectiveTab, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
+import { mountConversationObjectiveTabsHost, useConversationObjectiveTabPanels, type ConversationTabSection } from "../../../../core/client/src/chrome/rail/objective-tabs.js";
 import { useTheaterLabel } from "../../../../core/client/src/hooks/use-store.js";
 import { useTheaterInboxState } from "../theater-inbox/store.js";
 import { useDesktopRailEntries, type RailEntryBinding } from "../../../../core/client/src/chrome/pane/pane-registry.js";
@@ -62,8 +59,7 @@ import { ConversationParticipantBody } from "./conversation-participant-body.js"
 import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer, useConversationToolbarTail } from "./conversation-slots.js";
 import { ConversationPill, ConversationPillContext, PILL_MORPHING_CLASS, useConversationPillHost } from "./pill-takeover.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
-import { closeConversationSurface, getConversationSurface, useConversationSurface, useConversationStageEmpty, type ConversationSurfaceSelection } from "./conversation-surface-store.js";
-import { ConversationPanelFrame } from "./conversation-panel-frame.js";
+import { closeConversationSurface, useConversationSurface, useConversationStageEmpty, type ConversationSurfaceSelection } from "./conversation-surface-store.js";
 import { TaskforceCreateMenu } from "../../../commodore/client/taskforce/create-menu.js";
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { useCommodoreList } from "../../../commodore/client/commodore-list.js";
@@ -92,72 +88,27 @@ import "./conversation.css";
  * 본문 geometry는 칸의 실측이고, 이전 패널 좌표 저장은 변경하지 않는다.
  */
 
-const LAST_PANEL_KEY = "fleet-console.conversation.lastPanel";
 /**
- * 가운데 대화 칸의 최소 폭. 넓은 오른쪽 패널(설정 등)을 열어도 대화가 이보다 좁아지지 않게, 레일은 이 폭만큼을 남기고
+ * 가운데 대화 칸의 최소 폭. 넓은 오른쪽 패널(설정·Theater 설정 등)을 열어도 대화가 이보다 좁아지지 않게, 레일은 이 폭만큼을 남기고
  * 넓어진다(RightRail reservedArenaWidth). 채팅 입력과 말풍선이 한 줄에 읽히는 폭이다. 세 열은 서로 붙어 있어 여백을 더하지 않는다.
  */
 export const CONVERSATION_MIN_WIDTH = 480;
 export const CONVERSATION_RESERVED_ARENA_WIDTH = CONVERSATION_MIN_WIDTH;
 
-const RETIRED_LAST_PANELS = new Set(["commodore-info", "commodore-routines", "conversation.members"]);
-
-function readLastPanel(server?: ServerStore | null): string | null {
-  try {
-    const resolved = server === undefined ? getActiveServer() : server;
-    const stored = resolved?.storage.get(LAST_PANEL_KEY) ?? null;
-    return stored !== null && RETIRED_LAST_PANELS.has(stored) ? null : stored;
-  } catch {
-    return null;
-  }
-}
-
-function writeLastPanel(id: string, server?: ServerStore | null): void {
-  try {
-    const resolved = server === undefined ? getActiveServer() : server;
-    resolved?.storage.set(LAST_PANEL_KEY, id);
-  } catch {
-    // 기억하지 못해도 이번 화면의 패널은 선다.
-  }
-}
-
-/** 셸이 서 있는 동안 오른쪽 패널 앞 묶음(Objective 탭)을 레일 목록에 싣는다. 그리는 것은 없다. */
+/** 셸이 서 있는 동안 오른쪽 패널 앞 묶음(Theater Inbox 탭)을 레일 목록에 싣는다. 그리는 것은 없다. */
 export function ConversationShellHost(): null {
-  const activeServer = useOptionalActiveServerStore();
   useEffect(() => mountConversationObjectiveTabsHost(), []);
   // 이 화면의 채팅은 가운데 칸 폭에 맞춘다(Fit) — 사람이 「채팅 폭」을 직접 골랐으면 그 값이 그대로 선다. 셸이 걷히면 기본 읽기 폭으로 돌아간다.
   useEffect(() => setChatReadingWidthDefault("full"), []);
-  // 마지막으로 연 오른쪽 패널을 기억한다 — 헤더 pill 이 다시 열 때 쓴다(설정은 문으로만 연다).
-  const activePanelId = useRailActivePanelId();
-  useEffect(() => {
-    if (activePanelId !== null && activePanelId !== SETTINGS_RAIL_ENTRY_ID) writeLastPanel(activePanelId, activeServer ?? undefined);
-  }, [activePanelId, activeServer]);
   return null;
 }
 
 /**
- * 대화 옆 도구 칸으로 여는 엔트리 — 코어 탭(대상의 탭·Theater 칸)·설정이 아닌 페인 엔트리. 오른쪽 사이드바는 그대로 대상의 탭을
- * 싣고, 이 엔트리들은 대화별 작업대가 연다(시안 v2 「정해진 것」).
+ * 대화 옆 도구 칸으로 여는 엔트리 — 코어 탭(Theater 칸)·설정이 아닌 페인 엔트리.
+ * 이 엔트리들은 대화별 작업대가 연다(시안 v2 「정해진 것」).
  */
 export function isWorkbenchToolBinding(binding: RailEntryBinding): boolean {
   return !binding.core && binding.panes.length > 0 && binding.entry.conversationTab !== true && binding.entry.id !== SETTINGS_RAIL_ENTRY_ID;
-}
-
-function useToggleDetails(): () => void {
-  const activeServer = useOptionalActiveServerStore();
-  const bindings = useDesktopRailEntries();
-  return useCallback(() => {
-    const active = getRailStoreSnapshot().activePanelId;
-    if (active !== null) {
-      dismissRailPanel(active);
-      return;
-    }
-    // 도구 칸이 소유한 도구는 오른쪽 사이드바가 아니라 대화 옆 도구 칸에 열린다 — 사이드바가 여는 것은 대상의 탭과 대화 탭뿐이다.
-    const panes = bindings.filter((binding) => binding.panes.length > 0 && binding.entry.id !== SETTINGS_RAIL_ENTRY_ID && binding.entry.visible?.() !== false && !isWorkbenchToolBinding(binding));
-    const last = readLastPanel(activeServer ?? undefined);
-    const target = panes.find((binding) => binding.entry.id === last) ?? panes.find((binding) => binding.core) ?? panes[0];
-    if (target) presentRailPanel(target.entry.id);
-  }, [activeServer, bindings]);
 }
 
 // ── 사이드바 위·아래 줄 ────────────────────────────────────────────────────
@@ -292,21 +243,6 @@ export function ConversationRightRail(props: ComponentProps<typeof RightRail>) {
 
 export function ConversationPanelHeader({ context }: { readonly context: RailToolContext }) {
   const t = useT();
-  const language = useConsoleLocale() === "ko" ? "ko" : "en";
-  const state = useConsoleState();
-  const surface = useConversationSurface();
-  const { conversationSurfaces } = useFeatureRegistry();
-  const descriptor = surface === null ? null : conversationSurfaces.find((candidate) => candidate.id === surface.surfaceId) ?? null;
-  // descriptor 가 바뀌면 머리 값을 다시 읽는다.
-  useConversationSurfaceHead(descriptor);
-  const hidePanelTabs = (() => {
-    if (!descriptor?.hidePanelTabs || surface === null) return false;
-    try {
-      return descriptor.hidePanelTabs({ params: surface.params, language, theme: state.activeTheme, close: () => { closeConversationSurface(descriptor.id); } });
-    } catch {
-      return false;
-    }
-  })();
   const sections = usePanelSections();
   const rowRef = useRef<HTMLDivElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
@@ -395,8 +331,8 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
       </div>
       <ConversationPanelIdentity />
       {/* Theater 를 연 동안(Theater Inbox 를 패널로 옮긴 자리) 섹션이 둘 이상이면 — 사령관 | Theater 설정 — 섹션 줄이 탭 줄 위에 선다.
-          고른 섹션의 칸만 탭 줄에 선다. 지도 모드(사령관 대화의 hidePanelTabs)는 패널 본문만 둔다. */}
-      {!hidePanelTabs && sections.list.length >= 2 ? (
+          고른 섹션의 칸만 탭 줄에 선다. */}
+      {sections.list.length >= 2 ? (
         <div className="conversation-panel-sections" role="group" aria-label={t("theaterInbox.panelSections")}>
           {sections.list.map((section) => (
             <button
@@ -411,9 +347,8 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
           ))}
         </div>
       ) : null}
-      {/* 이름 아래 한 줄 — 대상의 글자 탭(구성원 등)이 한 줄에 선다.
+      {/* 이름 아래 한 줄 — Theater Inbox 글자 탭이 한 줄에 선다.
           켜진 것은 둥근 면 하나로 말한다. 넘치는 탭은 줄 끝 「⋯」 메뉴에 모인다. */}
-      {!hidePanelTabs ? (
       <div className="conversation-panel-segments">
         <div className="conversation-panel-segment-row" ref={rowRef}>
           <span className="conversation-panel-tabs">
@@ -453,7 +388,6 @@ export function ConversationPanelHeader({ context }: { readonly context: RailToo
           </PopupPortal>
         </span>
       </div>
-      ) : null}
     </div>
   );
 }
@@ -547,18 +481,6 @@ function ConversationPanelIdentity() {
           ? <AvatarEditor avatarKey={faceKey} role="commodore" state={owner?.state ?? "idle"} size={64} label={owner?.label ?? theaterLabel} figure />
           : <span className="conversation-panel-identity-mark" aria-hidden="true"><TheaterGlyph size={18} /></span>}
         <PanelIdentityName title={owner?.title ?? theaterLabel} onRename={owner?.rename ?? undefined} subject="surface" />
-      </div>
-    );
-  }
-  if (centerSurface !== null && surface !== null) {
-    const context = { params: surface.params, language, theme: state.activeTheme, close: () => closeConversationSurface(centerSurface.id) } as const;
-    const avatar = centerSurface.avatar?.(context) ?? null;
-    return (
-      <div className="conversation-panel-identity">
-        {avatar
-          ? <AvatarEditor avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} size={64} label={avatar.label} figure={avatar.role === "commodore"} />
-          : centerSurface.mark ? <span className="conversation-panel-identity-mark is-surface" aria-hidden="true">{centerSurface.mark()}</span> : null}
-        <PanelIdentityName title={centerSurface.title(context)} onRename={centerSurface.rename?.(context) ?? undefined} subject="surface" />
       </div>
     );
   }
@@ -729,7 +651,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   // 구성원 탭의 아바타가 같은 묶음 사실(검토 대기·사람 차례·임무 완료)로 얼굴을 고르게 묶음을 내건다.
   const objectiveRecordClusters = useObjectiveClusters();
   useEffect(() => { publishConversationClusters(objectiveRecordClusters); }, [objectiveRecordClusters]);
-  const toggleDetails = useToggleDetails();
 
   // ── 도구 분할 — 목표·구성원도 소유 사령관의 배치·문서·Shell을 그대로 쓴다 ──
   // 브라우저만 지금 대화의 세션을 따른다. 기존 사령관 키를 유지하므로 배치를 옮길 필요는 없다.
@@ -876,7 +797,6 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           selection={surface}
           language={language}
           theme={state.activeTheme}
-          onToggleDetails={toggleDetails}
           tools={tools}
         />
       ) : subject ? (
@@ -1290,42 +1210,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
 }
 
 /**
- * 대화가 Theater 의 Inbox 섹션을 대신하면(사령관) 그 탭에 다는 섹션 꼬리표 — Theater 를 연 동안 패널 머리가 「사령관 | Theater 설정」
- * 섹션 줄로 묶는다. 대신하지 않으면 null.
- */
-function useSurfaceTabSection(descriptor: ResolvedConversationSurface, context: ConversationSurfaceContext, language: "en" | "ko"): ConversationTabSection | null {
-  const { theaterInboxSections } = useFeatureRegistry();
-  let sectionInfo: { readonly theaterId: string; readonly inboxSection: string } | null = null;
-  try { sectionInfo = descriptor.theater?.(context) ?? null; } catch { sectionInfo = null; }
-  const sectionId = sectionInfo ? conversationSurfaceInboxSectionId(descriptor, sectionInfo.inboxSection) : null;
-  const sectionTheaterId = sectionInfo?.theaterId ?? null;
-  const sectionTitle = sectionId && sectionTheaterId
-    ? theaterInboxSections.find((candidate) => candidate.id === sectionId)?.title(language) ?? descriptor.title(context)
-    : null;
-  return useMemo<ConversationTabSection | null>(() => (
-    sectionId !== null && sectionTheaterId !== null && sectionTitle !== null
-      ? { id: sectionId, title: sectionTitle, theaterId: sectionTheaterId }
-      : null
-  ), [sectionId, sectionTheaterId, sectionTitle]);
-}
-
-/** 플러그인 대화의 탭을 오른쪽 패널 앞 묶음에 세운다. 돌려준 함수들로 걷는다. */
-function registerSurfaceTabs(descriptor: ResolvedConversationSurface, context: ConversationSurfaceContext, section: ConversationTabSection | null): (() => void)[] {
-  return (descriptor.tabs ?? []).map((tab, order) => registerConversationObjectiveTab({
-    id: tab.id,
-    title: tab.title,
-    icon: tab.icon ?? null,
-    order,
-    ...(tab.defaultWidth === undefined ? {} : { defaultWidth: tab.defaultWidth }),
-    ...(section ? { section } : {}),
-    ...(descriptor.opensWithoutTheater ? { opensWithoutTheater: true } : {}),
-    // 본문 배치는 패널 머리와 같은 축의 공통 틀이 진다 — 탭이 `fill` 을 선언하지 않으면 가운데 읽기 열이다.
-    render: () => <ConversationPanelFrame layout={tab.layout}><FeatureErrorBoundary fallback={null}>{tab.render(context)}</FeatureErrorBoundary></ConversationPanelFrame>,
-  }));
-}
-
-/**
- * 오른쪽 패널 탭이 없는 대화(사령관·지휘관·목표)에서 상단 이름 pill 을 눌렀을 때 열리는 초경량 정체성 프로필 팝오버.
+ * 대화(사령관·TaskForce·지휘관·목표)에서 상단 이름 pill 을 눌렀을 때 열리는 초경량 정체성 프로필 팝오버.
  * 아바타 편집(`AvatarEditor`)과 인라인 이름 수정(`PanelIdentityName`), 표면별 보조 꼬리(`footer`)를 채팅창 안에 통합한다.
  */
 function ConversationProfilePopover({ title, avatar, onRename, subject = "surface", footer, anchorRef, onClose }: {
@@ -1409,15 +1294,14 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
 }
 
 /**
- * 가운데 칸의 플러그인 대화 — 머리 pill 은 호스트가, 본문은 플러그인이 그린다. 탭을 선언한 표면(TaskForce 등)은
- * 오른쪽 패널 앞 묶음에 서고, 탭이 없는 표면(사령관 등)은 머리 pill 클릭으로 정체성 프로필 팝오버를 연다.
+ * 가운데 칸의 플러그인 대화 — 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
+ * 머리 pill 클릭은 아바타·이름 편집이 가능한 표면에서 정체성 프로필 팝오버를 연다.
  */
-function ConversationSurfaceColumn({ descriptor, selection, language, theme, onToggleDetails, tools }: {
+function ConversationSurfaceColumn({ descriptor, selection, language, theme, tools }: {
   readonly descriptor: ResolvedConversationSurface;
   readonly selection: ConversationSurfaceSelection;
   readonly language: "en" | "ko";
   readonly theme: ConversationSurfaceContext["theme"];
-  readonly onToggleDetails: () => void;
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, trail 은 칩 옆 묶음의 「⋯」 뒤에 서며, tail 은 알림 종 바로 오른쪽에 선다. */
   readonly tools: (lead?: ReactNode, trail?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1433,7 +1317,6 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
     close: () => closeConversationSurface(descriptor.id),
     ...(standInId !== null && standInComposer !== null ? { composer: () => standInComposer(standInId, language) } : {}),
   }), [descriptor.id, language, selection.params, theme, standInId, standInComposer]);
-  const section = useSurfaceTabSection(descriptor, context, language);
   // 본문을 통째로 쓰는 표면(사령관 지도)은 컨텍스트 창 칩을 걷는다. 채팅 복귀 시 그대로 다시 선다.
   const hideContextRail = (() => {
     try {
@@ -1442,52 +1325,6 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
       return false;
     }
   })();
-  // 탭은 레일 패널로 선다 — 독점 슬롯·폭 기억·밀어내기를 그대로 받는다. 맥락(같은 대화의 새 요청·언어·테마)이 바뀌어 탭을 다시 세울
-  // 때는 패널을 그대로 둔다.
-  const tabIdsRef = useRef<readonly string[]>([]);
-  tabIdsRef.current = (descriptor.tabs ?? []).map((tab) => tab.id);
-  useEffect(() => {
-    const disposers = registerSurfaceTabs(descriptor, context, section);
-    return () => {
-      for (const dispose of disposers) dispose();
-    };
-  }, [context, descriptor, section]);
-  // 대화가 걷히면 그 탭이 연 패널도 걷힌다.
-  useEffect(() => () => {
-    const active = getRailStoreSnapshot().activePanelId;
-    if (active !== null && tabIdsRef.current.includes(active)) closeRailPanel(active);
-  }, []);
-  // 사람이 이 대화에서 사이드바를 여닫은 것과 마지막으로 선 탭을 기억한다 — 위 cleanup 의 닫힘과 아래 자동 열림은 사람의 것이 아니라
-  // 여닫힘으로 남지 않는다.
-  const activeServerForRail = useOptionalActiveServerStore();
-  const railActivePanelId = useRailActivePanelId();
-  useConversationRailMemory(descriptor.id, descriptor.defaultTab !== undefined, railActivePanelId, tabIdsRef.current);
-  // 연 순간(같은 대화를 다시 연 때도) 패널이 닫혀 있거나 앞 Objective 대화의 탭을 보이던 중이면 이 대화에서 마지막으로 선 탭(없으면 기본 탭)을 연다.
-  const bindings = useDesktopRailEntries();
-  const bindingsRef = useRef(bindings);
-  bindingsRef.current = bindings;
-  const previousSurface = useRef<{ id: string; group: string | undefined; tabs: readonly string[] } | null>(null);
-  const activeBeforeTransition = getRailStoreSnapshot().activePanelId;
-  useEffect(() => {
-    const previous = previousSurface.current;
-    previousSurface.current = { id: descriptor.id, group: descriptor.railContinuityGroup, tabs: tabIdsRef.current };
-    if (descriptor.defaultTab === undefined) return;
-    if (previous && previous.id !== descriptor.id && previous.group !== undefined && previous.group === descriptor.railContinuityGroup) {
-      if (activeBeforeTransition !== null && previous.tabs.includes(activeBeforeTransition)) {
-        const fallback = descriptor.defaultTab;
-        if (fallback !== undefined) openRailPanel(conversationRailTab(descriptor.id, tabIdsRef.current, fallback, activeServerForRail ?? undefined));
-      }
-      return;
-    }
-    const active = getRailStoreSnapshot().activePanelId;
-    if (active !== null && !tabIdsRef.current.includes(active)) {
-      const binding = bindingsRef.current.find((candidate) => candidate.entry.id === active && candidate.panes.length > 0);
-      if (binding !== undefined && !isConversationTab(binding.entry)) return;
-    } else if (active !== null || !mayAutoOpenConversationRail(descriptor.id, activeServerForRail ?? undefined)) return;
-    const fallback = descriptor.defaultTab;
-    if (fallback === undefined) return;
-    openRailPanel(conversationRailTab(descriptor.id, tabIdsRef.current, fallback, activeServerForRail ?? undefined));
-  }, [activeServerForRail, descriptor.defaultTab, descriptor.railContinuityGroup, descriptor.id, selection.nonce]);
   const title = descriptor.title(context);
   const subtitle = descriptor.subtitle?.(context) ?? null;
   const actions = descriptor.actions?.(context) ?? null;
@@ -1495,21 +1332,17 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
   const toolbarTail = descriptor.toolbarTail?.(context) ?? null;
   const avatar = descriptor.avatar?.(context) ?? null;
   const rename = descriptor.rename?.(context) ?? null;
-  const hasSurfaceTabs = (descriptor.tabs?.length ?? 0) > 0;
-  const profileAvailable = !hasSurfaceTabs && (avatar !== null || rename !== null);
+  const profileAvailable = avatar !== null || rename !== null;
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
   const contextRailFlyout = useContextRailState().flyout;
   useEffect(() => { setProfileOpen(false); }, [descriptor.id, selection.nonce, hideContextRail]);
   useEffect(() => { if (contextRailFlyout !== null) setProfileOpen(false); }, [contextRailFlyout]);
   const handlePillPress = useCallback(() => {
-    if (profileAvailable) {
-      setContextFlyout(null);
-      setProfileOpen((open) => !open);
-      return;
-    }
-    onToggleDetails();
-  }, [profileAvailable, onToggleDetails]);
+    if (!profileAvailable) return;
+    setContextFlyout(null);
+    setProfileOpen((open) => !open);
+  }, [profileAvailable]);
   const profileFooter = profileOpen && descriptor.profileFooter ? descriptor.profileFooter(context, closeProfile) : null;
   const pill = useConversationPillHost(descriptor.pillOwner?.(context) ?? { kind: "surface", id: descriptor.id });
   const pillRowRef = useRef<HTMLDivElement | null>(null);
@@ -1518,7 +1351,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, onT
   return (
     <div className="conversation-column">
       <div className="conversation-pill-row" ref={pillRowRef}>
-        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={profileAvailable ? t("conversation.pill.profileAria", { title }) : t("conversation.pill.detailsAria", { title })} controls={hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}>
+        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={profileAvailable ? t("conversation.pill.profileAria", { title }) : title} controls={hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}>
             {avatar
               ? <KeyedAvatar avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} size={20} label={avatar.label} decorative className="conversation-pill-mark" />
               : descriptor.mark ? <span className="conversation-pill-surface-mark" aria-hidden="true">{descriptor.mark()}</span> : null}

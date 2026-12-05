@@ -169,11 +169,6 @@ export interface RailEntryDescriptor {
    */
   readonly conversationTab?: boolean;
   /**
-   * 대화 중심 화면에서 Objective 대화의 오른쪽 패널 머리에 이 엔트리(`conversationTab`)가 한 낱말 단추 대신 펼칠 하위 탭과 그 앞의 도구.
-   * 폰과 기존 배치의 레일은 이 값을 읽지 않는다.
-   */
-  readonly conversationTabs?: RailEntryConversationTabs;
-  /**
    * 이 엔트리가 팔레트 검색 결과를 낼 수 있다면 그 공급자.
    *
    * 검색은 보통 페인에 붙는다 — 결과를 고르면 "어느 페인에 어떤 params로" 열지를 알아야 하고,
@@ -371,20 +366,6 @@ export interface RailEntryConversationTabsState {
   readonly tabs: readonly RailEntryConversationTab[];
   /** 고른 보기의 탭 id. 켜짐 표시는 이 탭 줄을 보이는 호스트가 정한다. */
   readonly selected: string;
-}
-
-/**
- * 패널 머리 하위 탭의 공급원. 탭을 누르면 호스트가 `select` 를 부르고, 엔트리의 패널이 닫혀 있으면 엔트리를 연다(`activate` 가 있으면 그것).
- */
-export interface RailEntryConversationTabs {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly read: (theaterId: string | null) => RailEntryConversationTabsState;
-  readonly select: (tabId: string, theaterId: string | null) => void;
-  /**
-   * 하위 탭 줄 위 한 줄(Theater 섹션 줄 자리)에 설 도구 — 하위 탭이 설 때만 그린다.
-   * 모양과 접근성 묶음(role·aria-label)은 플러그인이 진다. 아무것도 그리지 않으면 줄도 남지 않는다.
-   */
-  readonly renderTools?: (ctx: { readonly theaterId: string | null; readonly language: ConsoleLocale }) => ReactNode;
 }
 
 /**
