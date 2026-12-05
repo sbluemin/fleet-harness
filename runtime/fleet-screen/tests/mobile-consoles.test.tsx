@@ -123,7 +123,7 @@ describe("mobile home multi-server sections (M2)", () => {
     expect(connA.requests).toEqual([]);
   });
 
-  it("draws one section per server in connections.all order, renders inactive roster & jumps seamlessly on commander click", async () => {
+  it("draws one section per server in connections.all order, renders inactive roster & jumps seamlessly on commodore click", async () => {
     const connB = createFakeServerConnection({
       id: "srv-b",
       kind: "remote",
@@ -156,11 +156,10 @@ describe("mobile home multi-server sections (M2)", () => {
     expect(groups.map((group) => group.dataset.consoleId)).toEqual(["srv-b", "srv-a"]);
     expect(groups[1]?.querySelector(".local-home")).not.toBeNull();
     expect(groups[0]?.querySelector(".local-home")).toBeNull();
-    expect(groups[0]?.querySelector("[data-roster-commodore='c-1']")?.textContent).toContain("hello");
-
-    const chip = groups[0]!.querySelector<HTMLButtonElement>("[data-roster-commander='o-1']")!;
-    expect(chip.textContent).toContain("1/3");
-    act(() => { chip.click(); });
+    const row = groups[0]!.querySelector<HTMLButtonElement>("[data-roster-commodore='c-1']")!;
+    expect(row.textContent).toContain("hello");
+    expect(groups[0]?.textContent).not.toContain("Fix");
+    act(() => { row.click(); });
     await flush();
 
     // Switches active server in-place without destroying the section list

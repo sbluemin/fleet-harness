@@ -443,7 +443,7 @@ async function applyOutOfBandMutations(seeded, fakeClaudeDir) {
   };
 }
 
-function evaluateListObservation(sectionSnapshot, names) {
+function evaluateListObservation(sectionSnapshot, names, isMobile) {
   const commNames = sectionSnapshot?.commodoreNames ?? [];
   const objTitles = sectionSnapshot?.objectiveTitles ?? [];
   const text = sectionSnapshot?.rawText ?? "";
@@ -463,13 +463,13 @@ function evaluateListObservation(sectionSnapshot, names) {
       || !renamedAliasVisible
       || oldRenameNameStillShown
       || deletedCommodoreStillShown
-      || !newObjectiveVisible,
+      || (!isMobile && !newObjectiveVisible),
     allFresh:
       newCommodoreVisible
       && renamedAliasVisible
       && !oldRenameNameStillShown
       && !deletedCommodoreStillShown
-      && newObjectiveVisible,
+      && (isMobile || newObjectiveVisible),
   };
 }
 
@@ -559,13 +559,9 @@ async function readMobileHomeState(abEval) {
       const commodoreNames = [...sec.querySelectorAll(".mobile-conv-row.is-commodore .mobile-conv-row-title")]
         .map((el) => (el.textContent || "").trim())
         .filter(Boolean);
-      const objectiveTitles = [...sec.querySelectorAll(".mobile-home-obj-chip .mobile-home-obj-title")]
-        .map((el) => (el.textContent || "").trim())
-        .filter(Boolean);
       sections[id] = {
         isActive,
         commodoreNames,
-        objectiveTitles,
         rawText: (sec.innerText || "").replace(/\\s+/g, " ").trim(),
       };
     }
@@ -736,7 +732,7 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     await sleep(1600);
     const beforeAtoB = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-before-AtoB.png`));
-    const inactiveBBeforeSwitch = evaluateListObservation(beforeAtoB.sections["srv-b"], seedB.names);
+    const inactiveBBeforeSwitch = evaluateListObservation(beforeAtoB.sections["srv-b"], seedB.names, isMobile);
 
     proxy.setPhase(`${mode}-after-AtoB`);
     let consoleSheetBeforeAtoB = null;
@@ -754,8 +750,8 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     const afterAtoBSettled = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-after-AtoB.png`));
     const postSwitchReadsToB = proxy.summarizePhaseForServer(`${mode}-after-AtoB`, "srv-b");
-    const activeBAfterSwitchImmediate = evaluateListObservation(afterAtoBImmediate.sections["srv-b"], seedB.names);
-    const activeBAfterSwitchSettled = evaluateListObservation(afterAtoBSettled.sections["srv-b"], seedB.names);
+    const activeBAfterSwitchImmediate = evaluateListObservation(afterAtoBImmediate.sections["srv-b"], seedB.names, isMobile);
+    const activeBAfterSwitchSettled = evaluateListObservation(afterAtoBSettled.sections["srv-b"], seedB.names, isMobile);
 
     let consoleSheetAfterAtoB = null;
     if (isMobile) {
@@ -774,7 +770,7 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     await sleep(1600);
     const beforeBtoA = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-before-BtoA.png`));
-    const inactiveABeforeSwitch = evaluateListObservation(beforeBtoA.sections.home, seedA.names);
+    const inactiveABeforeSwitch = evaluateListObservation(beforeBtoA.sections.home, seedA.names, isMobile);
 
     proxy.setPhase(`${mode}-after-BtoA`);
     let consoleSheetBeforeBtoA = null;
@@ -790,8 +786,8 @@ async function runViewportScenario({ mode, distDir, outDir, prefix, tempRoot, ow
     const afterBtoASettled = isMobile ? await readMobileHomeState(abEval) : await readWideState(abEval);
     await ab("screenshot", path.join(outDir, `${prefix}-${mode}-after-BtoA.png`));
     const postSwitchReadsToA = proxy.summarizePhaseForServer(`${mode}-after-BtoA`, "home");
-    const activeAAfterSwitchImmediate = evaluateListObservation(afterBtoAImmediate.sections.home, seedA.names);
-    const activeAAfterSwitchSettled = evaluateListObservation(afterBtoASettled.sections.home, seedA.names);
+    const activeAAfterSwitchImmediate = evaluateListObservation(afterBtoAImmediate.sections.home, seedA.names, isMobile);
+    const activeAAfterSwitchSettled = evaluateListObservation(afterBtoASettled.sections.home, seedA.names, isMobile);
 
     const relayDiag = await (await fetch(`${relay.origin}/_multi/diagnostics`)).json();
 
