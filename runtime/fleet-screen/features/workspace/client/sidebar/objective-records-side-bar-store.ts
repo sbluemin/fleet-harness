@@ -57,7 +57,6 @@ const DEFAULT_WIDTH = MIN_EXPANDED_PX;
 
 const sideBarListeners = new Set<() => void>();
 let conversationCompact = false;
-let temporaryCompact = false;
 let loadedFromDevice: SubscribableKeyValueStore | null = null;
 
 function readDeviceStorage(): SubscribableKeyValueStore | null {
@@ -81,7 +80,7 @@ function hydrateDevicePrefsIfNeeded(): void {
   loadedFromDevice = device;
   const width = readWidthFromStorage(device);
   const manualCompact = readManualCompactFromStorage(device);
-  const compact = sideBarState.viewportCompact || conversationCompact || temporaryCompact || manualCompact;
+  const compact = sideBarState.viewportCompact || conversationCompact || manualCompact;
   if (sideBarState.width !== width || sideBarState.manualCompact !== manualCompact || sideBarState.compact !== compact) {
     sideBarState = { ...sideBarState, width, manualCompact, compact };
   }
@@ -118,7 +117,7 @@ if (typeof window !== "undefined") {
     }
     const viewportCompact = isCompactAreaWidth(nextWidth);
     if (sideBarState.viewportCompact === viewportCompact) return;
-    sideBarState = { ...sideBarState, viewportCompact, compact: viewportCompact || conversationCompact || temporaryCompact || sideBarState.manualCompact };
+    sideBarState = { ...sideBarState, viewportCompact, compact: viewportCompact || conversationCompact || sideBarState.manualCompact };
     notifyListeners();
   });
 }
@@ -176,18 +175,7 @@ export function setSideBarWidth(width: number): void {
 export function setSideBarConversationCompact(compact: boolean): void {
   hydrateDevicePrefsIfNeeded();
   conversationCompact = compact;
-  const next = sideBarState.viewportCompact || sideBarState.manualCompact || temporaryCompact || compact;
-  if (sideBarState.compact === next) return;
-  sideBarState = { ...sideBarState, compact: next };
-  notifyListeners();
-}
-
-/** 포토 모드 등 일시적 뷰파인더 확장 요청. 종료·언마운트 시 `false`로 해제하면 진입 전 접힘 상태로 정확히 복원된다. */
-export function setSideBarTemporaryCompact(compact: boolean): void {
-  hydrateDevicePrefsIfNeeded();
-  if (temporaryCompact === compact) return;
-  temporaryCompact = compact;
-  const next = sideBarState.viewportCompact || sideBarState.manualCompact || conversationCompact || compact;
+  const next = sideBarState.viewportCompact || sideBarState.manualCompact || compact;
   if (sideBarState.compact === next) return;
   sideBarState = { ...sideBarState, compact: next };
   notifyListeners();
@@ -197,7 +185,7 @@ export function setSideBarTemporaryCompact(compact: boolean): void {
 export function setSideBarManualCompact(manualCompact: boolean): void {
   hydrateDevicePrefsIfNeeded();
   if (sideBarState.manualCompact === manualCompact) return;
-  sideBarState = { ...sideBarState, manualCompact, compact: sideBarState.viewportCompact || conversationCompact || temporaryCompact || manualCompact };
+  sideBarState = { ...sideBarState, manualCompact, compact: sideBarState.viewportCompact || conversationCompact || manualCompact };
   try {
     readDeviceStorage()?.set(STORAGE_KEY_MANUAL_COMPACT, manualCompact ? "1" : "0");
   } catch { /* ignore */ }
@@ -315,7 +303,7 @@ export function getSideBarState(): SideBarState {
   // 모듈을 읽은 뒤 `mountScreen`이 제목 줄 컷아웃·Console 영역을 붙일 수 있다. 첫 소비도 실제 값을 읽되 같으면 스냅숏 참조를 유지한다.
   const compactWidth = readCompactWidth();
   const viewportCompact = readCompact();
-  const compact = viewportCompact || conversationCompact || temporaryCompact || sideBarState.manualCompact;
+  const compact = viewportCompact || conversationCompact || sideBarState.manualCompact;
   if (sideBarState.compactWidth !== compactWidth
     || sideBarState.viewportCompact !== viewportCompact
     || sideBarState.compact !== compact) {

@@ -58,8 +58,6 @@ export interface TheWorldCoreDeps {
     readonly subscribeEnabled: (listener: () => void) => () => void;
     readonly enter: () => void;
   } | null | undefined;
-  /** 포토 모드 등 일시적으로 좌측 콘솔 사이드바를 접었다가 원복하는 주입 포트. */
-  readonly setSidebarTemporaryCollapsed?: ((collapsed: boolean) => void) | undefined;
 }
 
 export interface TheWorldBridgeDeps {

@@ -1355,15 +1355,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtimeRef.current?.setCustomizerMode?.(store.admiralCustomizerOpen, customizerFocusActorId);
   }, [customizerFocusActorId, store.admiralCustomizerOpen]);
 
-  const photoSidebarCollapsed = store.lifecycle === "open" && store.photoMode;
-  useEffect(() => {
-    if (!photoSidebarCollapsed) return;
-    deps.setSidebarTemporaryCollapsed?.(true);
-    return () => {
-      deps.setSidebarTemporaryCollapsed?.(false);
-    };
-  }, [deps, photoSidebarCollapsed]);
-
   const [hudSkyPhase, setHudSkyPhase] = useState<HudSkyPhase>(() => resolveHudSkyPhase(store.timeMode));
   useEffect(() => {
     setHudSkyPhase(resolveHudSkyPhase(store.timeMode));
