@@ -119,155 +119,6 @@ ${MONGLE_SDF_MATH_GLSL}
 #if ACTOR_KIND == 0
 ${MONGLE_BODY_GLSL}
 
-// 일반 몽글 15종(baseId 1..15)의 중·원거리 실루엣 변별력을 높이는 은은한 조형 디테일.
-// 선물 모자(uGiftHat) 또는 지휘관 안테나(uRole == 1) 착용 시 머리 위 돌출 요소만 부드럽게 수납해 관통을 막는다.
-float sdMongleBodyDetailed(vec3 q, int shp, int baseId, bool hasTopCover) {
-  float d = sdMongleBody(q, shp);
-  if (baseId == 1) {
-    // 몽이(Puff): 부드러운 볼 솜털 볼록 + 상단 작은 곱슬 머리칼
-    float cheeks = min(
-      sdEllipsoid(q - vec3(-0.53, -0.14, 0.02), vec3(0.20, 0.17, 0.19)),
-      sdEllipsoid(q - vec3( 0.53, -0.14, 0.02), vec3(0.20, 0.17, 0.19))
-    );
-    d = smin(d, cheeks, 0.14);
-    if (!hasTopCover) {
-      vec3 tp = q - vec3(0.14, 0.58, 0.04);
-      tp.xy = rot2(-0.34) * tp.xy;
-      d = smin(d, sdEllipsoid(tp, vec3(0.11, 0.16, 0.10)), 0.10);
-    }
-  } else if (baseId == 2) {
-    // 구름이(Cloud): 아래쪽 좌우로 부드럽게 퍼지는 폭신한 구름 자락
-    float wisps = min(
-      sdSphere(q - vec3(-0.54, -0.24, -0.04), 0.25),
-      sdSphere(q - vec3( 0.54, -0.24, -0.04), 0.25)
-    );
-    d = smin(d, wisps, 0.16);
-  } else if (baseId == 3) {
-    // 떡이(Mochi): 정갈한 찹쌀떡 실루엣 + (모자 미착용 시) 작은 동글 떡 꼭지
-    if (!hasTopCover) {
-      d = smin(d, sdEllipsoid(q - vec3(0.0, 0.62, 0.02), vec3(0.21, 0.12, 0.18)), 0.10);
-    }
-  } else if (baseId == 4) {
-    // 콩이(Bean): 양옆 상단에 쫑긋한 고양이 귀 실루엣(모자 착용 시 바깥으로 살짝 낮춰 무충돌)
-    float earY = hasTopCover ? 0.28 : 0.38;
-    float earX = hasTopCover ? 0.44 : 0.37;
-    vec3 eL = q - vec3(-earX, earY, 0.02); eL.xy = rot2(0.32) * eL.xy;
-    vec3 eR = q - vec3( earX, earY, 0.02); eR.xy = rot2(-0.32) * eR.xy;
-    float ears = min(
-      sdRoundCone(eL, vec3(0.0, -0.05, 0.0), vec3(0.0, 0.17, 0.0), 0.12, 0.045),
-      sdRoundCone(eR, vec3(0.0, -0.05, 0.0), vec3(0.0, 0.17, 0.0), 0.12, 0.045)
-    );
-    d = smin(d, ears, 0.09);
-  } else if (baseId == 5) {
-    // 방울이(Drop): 꼭짓점이 살짝 휘어지는 맑은 물방울 꼬리(모자 착용 시 수납)
-    if (!hasTopCover) {
-      vec3 tip = q - vec3(0.07, 0.65, -0.02);
-      tip.xy = rot2(-0.42) * tip.xy;
-      d = smin(d, sdRoundCone(tip, vec3(0.0, -0.08, 0.0), vec3(0.0, 0.16, 0.0), 0.11, 0.036), 0.10);
-    }
-  } else if (baseId == 7) {
-    // 돌이(Pebble): 오른쪽 아래에 포개진 작은 조약돌 실루엣
-    vec3 sub = q - vec3(0.55, -0.26, -0.06);
-    sub.xy = rot2(0.26) * sub.xy;
-    d = smin(d, sdEllipsoid(sub, vec3(0.24, 0.19, 0.20)), 0.12);
-  } else if (baseId == 8) {
-    // 사탕이(Candy): 좌우 양옆 별사탕 포장지 날개 플레어
-    vec3 wL = q - vec3(-0.62, 0.0, -0.02); wL.xy = rot2(0.18) * wL.xy;
-    vec3 wR = q - vec3( 0.62, 0.0, -0.02); wR.xy = rot2(-0.18) * wR.xy;
-    float wraps = min(
-      sdEllipsoid(wL, vec3(0.14, 0.25, 0.14)),
-      sdEllipsoid(wR, vec3(0.14, 0.25, 0.14))
-    );
-    d = smin(d, wraps, 0.11);
-  } else if (baseId == 9) {
-    // 알이(Egg): 하단 둘레에 둥글게 감기는 은은한 달걀 껍질 테두리
-    float ang = atan(q.z, q.x);
-    float shellY = -0.30 + sin(ang * 6.0) * 0.045;
-    float rXZ = length(q.xz);
-    vec2 sp = vec2(rXZ - 0.50, q.y - shellY);
-    float rim = length(sp) - 0.095;
-    d = smin(d, rim, 0.10);
-  } else if (baseId == 10) {
-    // 만두(Dumpling): 좌우 초승달 만두 주름 날개 + 상단 3단 빗살 능선
-    float wings = min(
-      sdEllipsoid(q - vec3(-0.56, -0.18, 0.0), vec3(0.19, 0.16, 0.15)),
-      sdEllipsoid(q - vec3( 0.56, -0.18, 0.0), vec3(0.19, 0.16, 0.15))
-    );
-    d = smin(d, wings, 0.11);
-    if (!hasTopCover) {
-      float pL = sdEllipsoid(q - vec3(-0.20, 0.53, 0.0), vec3(0.12, 0.11, 0.10));
-      float pC = sdEllipsoid(q - vec3( 0.00, 0.58, 0.0), vec3(0.13, 0.12, 0.10));
-      float pR = sdEllipsoid(q - vec3( 0.20, 0.53, 0.0), vec3(0.12, 0.11, 0.10));
-      d = smin(d, min(pC, min(pL, pR)), 0.08);
-    }
-  } else if (baseId == 11) {
-    // 솜이(Fluff — 구름이 대조): 위쪽 좌우로 솟은 폭신한 토끼귀 솜뭉치
-    float earY = hasTopCover ? 0.28 : 0.39;
-    float earX = hasTopCover ? 0.47 : 0.42;
-    vec3 fL = q - vec3(-earX, earY, 0.0); fL.xy = rot2(0.24) * fL.xy;
-    vec3 fR = q - vec3( earX, earY, 0.0); fR.xy = rot2(-0.24) * fR.xy;
-    float tufts = min(
-      sdEllipsoid(fL, vec3(0.15, 0.24, 0.15)),
-      sdEllipsoid(fR, vec3(0.15, 0.24, 0.15))
-    );
-    d = smin(d, tufts, 0.12);
-  } else if (baseId == 12) {
-    // 젤리(Jelly — 방울이 대조): 하단 주름 푸딩 스커트 + 납작 돔 젤리 비율
-    float ang = atan(q.z, q.x);
-    float flute = 0.54 + 0.065 * cos(ang * 6.0);
-    float rXZ = length(q.xz);
-    float skirt = length(vec2(rXZ - flute, q.y + 0.36)) - 0.11;
-    d = smin(d, skirt, 0.11);
-    float earY = hasTopCover ? 0.24 : 0.34;
-    float earX = hasTopCover ? 0.42 : 0.34;
-    float nubs = min(
-      sdSphere(q - vec3(-earX, earY, 0.02), 0.11),
-      sdSphere(q - vec3( earX, earY, 0.02), 0.11)
-    );
-    d = smin(d, nubs, 0.09);
-  } else if (baseId == 13) {
-    // 찰떡(Chewy — 떡이 대조): 2단 포개진 쫀득한 이중 찰떡 실루엣
-    float lower = sdEllipsoid(q - vec3(0.0, -0.26, 0.0), vec3(0.71, 0.30, 0.54));
-    d = smin(d, lower, 0.13);
-  } else if (baseId == 15) {
-    // 꽃잎(Petal — 꽃이 대조): 우측 뒤로 살포시 뻗은 비대칭 꽃잎 꼬리 리본
-    vec3 pt = q - vec3(0.49, -0.18, -0.14);
-    pt.xy = rot2(-0.46) * pt.xy;
-    pt.xz = rot2(0.32) * pt.xz;
-    d = smin(d, sdEllipsoid(pt, vec3(0.24, 0.14, 0.11)), 0.11);
-  }
-  return d;
-}
-
-vec2 mapMongleBaseAccent(vec2 res, vec3 q, int baseId, float sMin, float t) {
-  if (baseId == 5) {
-    // 방울이: 우측 옆을 은은히 맴도는 작은 물방울 진주(좌측 사령관 별 참과 반대편)
-    float bob = sin(t * 2.7 + 0.8) * 0.032;
-    float drop = sdSphere(q - vec3(0.54, 0.16 + bob, 0.08), 0.058);
-    res = opU(res, vec2(drop * sMin, 10.0));
-  } else if (baseId == 6) {
-    // 꽃이: 하단 양옆에 돋아난 은은한 연초록 꽃받침 잎 2장
-    vec3 lL = q - vec3(-0.54, -0.32, 0.04); lL.xy = rot2(0.55) * lL.xy;
-    vec3 lR = q - vec3( 0.54, -0.32, 0.04); lR.xy = rot2(-0.55) * lR.xy;
-    float calyx = min(
-      sdEllipsoid(lL, vec3(0.15, 0.055, 0.085)),
-      sdEllipsoid(lR, vec3(0.15, 0.055, 0.085))
-    );
-    res = opU(res, vec2(calyx * sMin, 12.0));
-  } else if (baseId == 14) {
-    // 콩콩(Beanie — 콩이 대조): 오른쪽 어깨에 톡 돋은 쌍떡잎 새싹(모자·좌측 별 참과 무충돌)
-    float sway = sin(t * 2.5) * 0.06;
-    vec3 sp = q - vec3(0.46, 0.22, -0.02);
-    sp.xy = rot2(-0.35 + sway) * sp.xy;
-    float stem = sdCapsule(sp, vec3(-0.04, -0.08, 0.0), vec3(0.04, 0.10, 0.0), 0.022);
-    vec3 lf1 = sp - vec3(-0.04, 0.13, 0.02); lf1.xy = rot2(0.58) * lf1.xy;
-    vec3 lf2 = sp - vec3( 0.12, 0.11, -0.02); lf2.xy = rot2(-0.62) * lf2.xy;
-    float leaves = min(sdEllipsoid(lf1, vec3(0.105, 0.042, 0.058)), sdEllipsoid(lf2, vec3(0.105, 0.042, 0.058)));
-    res = opU(res, vec2(stem * sMin, 13.0));
-    res = opU(res, vec2(leaves * sMin, 12.0));
-  }
-  return res;
-}
 #else
 vec2 opU(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
 #endif
@@ -752,8 +603,7 @@ float sdPlushOnly(vec3 p, AnimRig rig) {
   float dwR = sdEllipsoid(wr - vec3(0.14, -0.06, 0.0), vec3(0.20, 0.125, 0.13)) * sMin;
   return min(d, min(dwL, dwR));
 #else
-  bool hasTopCover = (uGiftHat >= 0 && uGiftHat != 3) || (uRole == 1);
-  return sdMongleBodyDetailed(q, uShape, uBaseId, hasTopCover) * sMin;
+  return sdMongleBody(q, uShape) * sMin;
 #endif
 }
 
@@ -971,9 +821,13 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   }
   return res;
 #else
-  bool hasTopCover = (uGiftHat >= 0 && uGiftHat != 3) || (uRole == 1);
-  vec2 res = vec2(sdMongleBodyDetailed(q, uShape, uBaseId, hasTopCover) * sMin, 0.0);
-  res = mapMongleBaseAccent(res, q, uBaseId, sMin, t);
+  vec2 res = vec2(sdMongleBody(q, uShape) * sMin, 0.0);
+  if (uBaseId == 5) {
+    // 방울이 옆을 맴도는 진주는 몸 실루엣과 독립된 장식이다.
+    float bob = sin(t * 2.7 + 0.8) * 0.032;
+    float drop = sdSphere(q - vec3(0.54, 0.16 + bob, 0.08), 0.058);
+    res = opU(res, vec2(drop * sMin, 10.0));
+  }
   if (uGiftHat >= 0 && uGiftHat != 3) {
     // 사령관 선물 모자 착용 (제독모·황금 왕관·탐험가 모자·들꽃 화관)
     float topY = shapeCrownY(uShape);
@@ -1042,20 +896,6 @@ vec3 plushColorAt(vec3 q, bool isWing) {
 #else
   if (isWing) {
     col = mix(col, vec3(0.14, 0.14, 0.20), 0.16);
-  } else if (uBaseId == 9) {
-    // 알이(Egg): 하단 달걀 껍질 테두리를 은은한 따뜻한 크림색으로 물들여 원거리 실루엣을 또렷하게
-    float angE = atan(q.z, q.x);
-    float shellLine = -0.25 + sin(angE * 6.0) * 0.045;
-    float shellMask = 1.0 - smoothstep(shellLine - 0.04, shellLine + 0.05, q.y);
-    col = mix(col, vec3(0.96, 0.94, 0.87), shellMask * 0.78);
-  } else if (uBaseId == 12) {
-    // 젤리(Jelly): 상단 반투명 푸딩 하이라이트 틴트
-    float topJelly = smoothstep(0.24, 0.58, q.y);
-    col = mix(col, mix(col, vec3(0.92, 0.96, 1.0), 0.45), topJelly * 0.48);
-  } else if (uBaseId == 15) {
-    // 꽃잎(Petal): 바깥 꽃잎 끝자락 연분홍 그라데이션
-    float tipPetal = smoothstep(0.36, 0.68, length(q.xy));
-    col = mix(col, vec3(0.99, 0.82, 0.92), tipPetal * 0.42);
   }
 #endif
   return col;
