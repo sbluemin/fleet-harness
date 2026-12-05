@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent } from "react";
+import {
+  WORLD_ADMIRAL_HATS,
+  isWorldAdmiralHat,
+  type WorldAdmiralHat,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type {
   Companion3dRuntimeHandle,
   CompanionRenderPerfStats,
@@ -49,6 +54,14 @@ const MONITOR_PRESETS: readonly MonitorPreset[] = [
 ];
 
 const SCALE_OPTIONS: readonly number[] = [1, 1.5, 2];
+
+const GIFT_HAT_LABELS: Readonly<Record<WorldAdmiralHat, { readonly ko: string; readonly en: string }>> = {
+  admiral: { ko: "제독 모자", en: "Admiral Cap" },
+  crown: { ko: "황금 왕관", en: "Gold Crown" },
+  explorer: { ko: "탐험가 모자", en: "Explorer Hat" },
+  flower_crown: { ko: "들꽃 화관", en: "Wildflower Crown" },
+  none: { ko: "모자 없음", en: "No Hat" },
+};
 
 const HARNESS_ROAM_SEED = 0x5f3759df;
 const HARNESS_LONG_DELAY_MS = 3_600_000;
@@ -111,6 +124,7 @@ export function HarnessApp() {
     chatAnchor: null,
     pointerPassthrough: true,
     lastExternalPointer: null,
+    commodoreGifts: {},
   });
   const [perfStats, setPerfStats] = useState<CompanionRenderPerfStats | null>(null);
   const [replayArmed, setReplayArmed] = useState(false);
@@ -392,6 +406,32 @@ export function HarnessApp() {
     setInjectedStates((prev) => ({ ...prev, [targetCommodoreId]: kind }));
   };
 
+  const handleGiftChange = (event: ChangeEvent<HTMLSelectElement>): void => {
+    const bridge = bridgeRef.current;
+    if (!targetCommodoreId || !bridge) return;
+    const rawValue = event.target.value;
+    const prev = bridge.getSnapshot().commodoreGifts;
+    if (rawValue === "") {
+      if (!(targetCommodoreId in prev)) return;
+      const next: Record<string, WorldAdmiralHat> = { ...prev };
+      delete next[targetCommodoreId];
+      bridge.emitCommodoreGiftsChanged(next);
+      return;
+    }
+    if (!isWorldAdmiralHat(rawValue) || prev[targetCommodoreId] === rawValue) return;
+    bridge.emitCommodoreGiftsChanged({ ...prev, [targetCommodoreId]: rawValue });
+  };
+
+  const handleResetCharacterGift = (): void => {
+    const bridge = bridgeRef.current;
+    if (!targetCommodoreId || !bridge) return;
+    const prev = bridge.getSnapshot().commodoreGifts;
+    if (!(targetCommodoreId in prev)) return;
+    const next: Record<string, WorldAdmiralHat> = { ...prev };
+    delete next[targetCommodoreId];
+    bridge.emitCommodoreGiftsChanged(next);
+  };
+
   const handleSelectCommodore = (commodoreId: string): void => {
     const bridge = bridgeRef.current;
     if (!bridge) return;
@@ -493,6 +533,9 @@ export function HarnessApp() {
       : "idle";
 
   const activeTargetState: HarnessCommodoreStateKind = injectedStates[targetCommodoreId] ?? "idle";
+  const activeTargetGift: WorldAdmiralHat | undefined = targetCommodoreId
+    ? bridgeSnapshot.commodoreGifts[targetCommodoreId]
+    : undefined;
 
   return (
     <div className="companion-harness-shell" data-theme={theme}>
@@ -670,7 +713,7 @@ export function HarnessApp() {
 
         <section className="companion-harness-section">
           <h2 className="companion-harness-section-title">
-            {isKo ? "사령관 선택 · 상태 주입" : "Commodore Selection & State"}
+            {isKo ? "사령관 선택 · 상태 · 선물" : "Commodore Selection, State & Gift"}
           </h2>
           <label className="companion-harness-field">
             <span>{isKo ? "대상 사령관" : "Target Commodore"}</span>
@@ -722,6 +765,33 @@ export function HarnessApp() {
               onClick={() => handleInjectState("approval")}
             >
               {isKo ? "승인" : "Approval"}
+            </button>
+          </div>
+          <label className="companion-harness-field">
+            <span>{isKo ? "선물 / 모자" : "Gift / Hat"}</span>
+            <select
+              data-testid="harness-gift-select"
+              value={activeTargetGift ?? ""}
+              disabled={!targetCommodoreId}
+              onChange={handleGiftChange}
+            >
+              <option value="">{isKo ? "기본 외형" : "Default"}</option>
+              {WORLD_ADMIRAL_HATS.map((hat) => (
+                <option key={hat} value={hat}>
+                  {isKo ? GIFT_HAT_LABELS[hat].ko : GIFT_HAT_LABELS[hat].en} ({hat})
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="companion-harness-btn-row">
+            <button
+              type="button"
+              className="companion-harness-btn"
+              data-testid="harness-gift-reset"
+              disabled={!targetCommodoreId || activeTargetGift === undefined}
+              onClick={handleResetCharacterGift}
+            >
+              {isKo ? "이 캐릭터 선물 초기화" : "Reset Character Gift"}
             </button>
           </div>
           <div className="companion-harness-btn-row">
@@ -889,20 +959,23 @@ export function HarnessApp() {
           </h2>
           <ul className="companion-harness-log" data-testid="harness-actors-status">
             {perfStats && perfStats.actors.length > 0 ? (
-              perfStats.actors.map((actor) => (
-                <li
-                  key={actor.commodoreId}
-                  data-testid={`harness-actor-${actor.commodoreId}`}
-                  data-moving={actor.moving ? "true" : "false"}
-                  data-state={actor.state}
-                  data-behavior={actor.behaviorKind}
-                >
-                  <strong>{actor.name}</strong> ({actor.commodoreId}) ·{" "}
-                  {actor.moving ? "moving" : "idle"} · {actor.behaviorKind} · state={actor.state} ·{" "}
-                  {actor.worldAnim}/{actor.expression} · hit=({Math.round(actor.hitX)},
-                  {Math.round(actor.hitY)})
-                </li>
-              ))
+              perfStats.actors.map((actor) => {
+                const actorGift = bridgeSnapshot.commodoreGifts[actor.commodoreId];
+                return (
+                  <li
+                    key={actor.commodoreId}
+                    data-testid={`harness-actor-${actor.commodoreId}`}
+                    data-moving={actor.moving ? "true" : "false"}
+                    data-state={actor.state}
+                    data-behavior={actor.behaviorKind}
+                  >
+                    <strong>{actor.name}</strong> ({actor.commodoreId}) ·{" "}
+                    {actor.moving ? "moving" : "idle"} · {actor.behaviorKind} · state={actor.state}
+                    {actorGift ? ` · gift=${actorGift}` : ""} · {actor.worldAnim}/{actor.expression} ·
+                    hit=({Math.round(actor.hitX)},{Math.round(actor.hitY)})
+                  </li>
+                );
+              })
             ) : (
               <li>{isKo ? "렌더러 초기화 대기 중…" : "Waiting for overlay renderer…"}</li>
             )}

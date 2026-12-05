@@ -1,4 +1,8 @@
-import type { CompanionAppearanceInvalidationKind } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  sanitizeWorldCommodoreGifts,
+  type CompanionAppearanceInvalidationKind,
+  type WorldCommodoreGifts,
+} from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { CompanionWorkArea } from "@fleet-console/screen/companion";
 
 import type {
@@ -31,6 +35,7 @@ export interface HarnessBridgeSnapshot {
   } | null;
   readonly pointerPassthrough: boolean;
   readonly lastExternalPointer: CompanionPointerChangedPayload | null;
+  readonly commodoreGifts: WorldCommodoreGifts;
 }
 
 export interface HarnessBridgeOptions {
@@ -48,6 +53,7 @@ export interface HarnessBridgeController {
   emitLocaleChanged(locale: string): void;
   emitChatTargetChanged(payload: CompanionChatTargetChangedPayload): void;
   emitStateChanged(payload: CompanionStateChangedPayload): void;
+  emitCommodoreGiftsChanged(commodoreGifts: WorldCommodoreGifts): void;
   emitAppearanceInvalidated(kind: CompanionAppearanceInvalidationKind): void;
   getSnapshot(): HarnessBridgeSnapshot;
   subscribeSnapshot(listener: (snapshot: HarnessBridgeSnapshot) => void): () => void;
@@ -81,6 +87,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   const chatTargetChanged = createTopic<CompanionChatTargetChangedPayload>();
   const themeChanged = createTopic<{ readonly theme: "dark" | "light" } | "dark" | "light">();
   const localeChanged = createTopic<{ readonly locale: string } | string>();
+  const commodoreGiftsChanged = createTopic<{ readonly commodoreGifts: WorldCommodoreGifts }>();
   const appearanceInvalidated = createTopic<{ readonly kind: CompanionAppearanceInvalidationKind }>();
   const pointerChanged = createTopic<CompanionPointerChangedPayload>();
 
@@ -91,6 +98,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
   let chatAnchor: HarnessBridgeSnapshot["chatAnchor"] = null;
   let pointerPassthrough = true;
   let lastExternalPointer: CompanionPointerChangedPayload | null = null;
+  let commodoreGifts: WorldCommodoreGifts = {};
 
   const getSnapshot = (): HarnessBridgeSnapshot => ({
     selectionRequests: [...selectionRequests],
@@ -101,6 +109,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
     chatAnchor,
     pointerPassthrough,
     lastExternalPointer,
+    commodoreGifts,
   });
 
   const notifySnapshot = (): void => {
@@ -187,6 +196,7 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       companionChatTargetChanged: chatTargetChanged.subscribe,
       companionThemeChanged: themeChanged.subscribe,
       companionLocaleChanged: localeChanged.subscribe,
+      companionCommodoreGiftsChanged: commodoreGiftsChanged.subscribe,
       companionAppearanceInvalidated: appearanceInvalidated.subscribe,
       companionPointerChanged: pointerChanged.subscribe,
     },
@@ -213,6 +223,12 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       stateChanged.emit(payload);
       notifySnapshot();
     },
+    emitCommodoreGiftsChanged(nextGifts) {
+      const sanitized = sanitizeWorldCommodoreGifts(nextGifts);
+      commodoreGifts = sanitized;
+      commodoreGiftsChanged.emit({ commodoreGifts: sanitized });
+      notifySnapshot();
+    },
     emitAppearanceInvalidated(kind) {
       appearanceInvalidated.emit({ kind });
     },
@@ -229,6 +245,8 @@ export function createHarnessBridge(options: HarnessBridgeOptions): HarnessBridg
       chatAnchor = null;
       pointerPassthrough = true;
       lastExternalPointer = null;
+      commodoreGifts = {};
+      commodoreGiftsChanged.emit({ commodoreGifts: {} });
       notifySnapshot();
     },
   };
