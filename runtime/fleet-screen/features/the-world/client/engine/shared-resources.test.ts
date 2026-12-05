@@ -74,7 +74,7 @@ describe("the-world shared resource ref-counting", () => {
 
     const packA = createMeadowTexturePack();
     const packB = createMeadowTexturePack();
-    expect(createdCanvases).toHaveLength(21);
+    expect(createdCanvases).toHaveLength(25);
     expect(packA.terrainMap).toBe(packB.terrainMap);
 
     const rigSpies = [
@@ -106,7 +106,7 @@ describe("the-world shared resource ref-counting", () => {
     disposeMeadowTexturePackCache();
     for (const spy of texSpies) expect(spy).toHaveBeenCalledTimes(0);
 
-    // 런타임 B 종료 — 마지막 참조가 0이 되며 세 풀의 지오메트리·머티리얼·텍스처와 21장 캔버스가 모두 정리된다.
+    // 런타임 B 종료 — 마지막 참조가 0이 되며 세 풀의 지오메트리·머티리얼·텍스처와 25장 캔버스가 모두 정리된다.
     releaseSharedMongleRigResources();
     releaseUnitGeometries();
     packB.dispose();
@@ -120,7 +120,7 @@ describe("the-world shared resource ref-counting", () => {
     // 다음 재입장 시 새 풀을 정상 생성한다.
     const packC = createMeadowTexturePack();
     expect(packC.terrainMap).not.toBe(packB.terrainMap);
-    expect(createdCanvases).toHaveLength(42);
+    expect(createdCanvases).toHaveLength(50);
     packC.dispose();
   });
 });

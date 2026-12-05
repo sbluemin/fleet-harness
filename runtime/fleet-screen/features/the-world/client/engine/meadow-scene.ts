@@ -211,6 +211,8 @@ export interface LiveWorkshopEmitter {
 export interface MeadowSceneHandle {
   readonly group: Group;
   readonly streetlampAnchors: readonly Vector3[];
+  readonly lampGroundAnchors: readonly Vector3[];
+  readonly campfireGroundAnchors: readonly Vector3[];
   syncZones(zones: readonly WorldZoneSpec[], villages?: readonly WorldVillageSpec[]): boolean;
   setDistrictHighlight(hovered: WorldDistrictSpec | null, selected: WorldDistrictSpec | null): void;
   /** `theaterId`(또는 `districtId`) 기준으로 구역 호버 하이라이트 링·은은한 발광을 부드럽게 켜고 끈다. */
@@ -464,6 +466,34 @@ export function createMeadowScene(
   const matAccentBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.66,
+  }));
+  const matVillageFlagstone = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.villageFlagstoneMap,
+    bumpMap: textures.villageFlagstoneBump,
+    bumpScale: 0.16,
+    roughness: 0.92,
+    metalness: 0.02,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  }));
+  const matVillageGravel = ownMat(new MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.villageGravelMap,
+    bumpMap: textures.villageGravelBump,
+    bumpScale: 0.14,
+    roughness: 0.94,
+    metalness: 0.01,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   }));
   const matBannerBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
@@ -1164,8 +1194,8 @@ export function createMeadowScene(
   const SMOKE_PUFFS_PER_ROOF = 4;
   const MAX_ACTIVE_SMOKE = MAX_HOLO_TABLES * SMOKE_PUFFS_PER_ROOF;
 
-  const holoTableBaseGeo = markSharedGeometry(new CylinderGeometry(0.46, 0.56, 0.54, 8));
-  holoTableBaseGeo.translate(0, 0.27, 0);
+  const holoTableBaseGeo = markSharedGeometry(new CylinderGeometry(0.38, 0.46, 0.48, 8));
+  holoTableBaseGeo.translate(0, 0.24, 0);
   const holoRingGeo = markSharedGeometry(new PlaneGeometry(1.75, 1.75));
   holoRingGeo.rotateX(-Math.PI * 0.5);
   const matHoloRing = markSharedMaterial(new ShaderMaterial({
@@ -2313,6 +2343,8 @@ export function createMeadowScene(
   let fishingSpotAnchors: FishingSpotAnchor[] = [];
   let forestAudioAnchors: { readonly x: number; readonly z: number }[] = [];
   const streetlampAnchors: Vector3[] = [];
+  const lampGroundAnchors: Vector3[] = [];
+  const campfireGroundAnchors: Vector3[] = [];
   let lastHoveredDistrict: WorldDistrictSpec | null = null;
   let lastSelectedDistrict: WorldDistrictSpec | null = null;
 
@@ -3004,7 +3036,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (gy < 0.02) return;
     b.addPlane(
       contactShadowMat,
-      [x, gy + 0.032, z],
+      [x, gy + 0.038, z],
       [radiusX * 2, 1, radiusZ * 2],
       rotY !== 0 ? [0, rotY, 0] : undefined,
       { renderOrder: 1 },
@@ -3169,6 +3201,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const worldBulbX = lx + Math.sin(armYaw) * 0.48;
       const worldBulbZ = lz + Math.cos(armYaw) * 0.48;
       streetlampAnchors.push(new Vector3(worldBulbX, gy + 0.18, worldBulbZ));
+      lampGroundAnchors.push(new Vector3(worldBulbX, gy, worldBulbZ));
     }
 
     if (assetRegistry.hasCustomModel("streetlamp")) {
@@ -3189,7 +3222,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matIron, [0, 1.94, 0.48], [0.18, 0.06, 0.18], undefined, { tapered: true });
       });
     }
-    addContactShadow(b, lx, lz, 0.44, 0.44);
+    addContactShadow(b, lx, lz, 0.48, 0.48);
     addGrassClearZone(lx, lz, 0.68);
     addCameraOccluder(lx, lz, 0.30, 2.65, 0, "prop");
   }
@@ -3215,7 +3248,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
       });
     }
-    addContactShadow(b, bx, bz, 0.90, 0.54, yaw);
+    addContactShadow(b, bx, bz, 0.98, 0.62, yaw);
     addGrassClearZone(bx, bz, 1.35);
     // 벤치 좌/우 쌍 원형 충돌체 (제독·NPC가 나무 벤치 판자/다리를 관통하지 않도록 차단)
     const benchCos = Math.cos(yaw);
@@ -3291,6 +3324,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       scale,
       phase: x * 0.41 + z * 0.37,
     });
+    campfireGroundAnchors.push(new Vector3(x, getTerrainBaseHeight(x, z), z));
   }
 
   function registerCrystal(x: number, y: number, z: number, scale: number, colorHex: number): void {
@@ -4690,21 +4724,90 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         -0.18,
       );
     } else if (d.tier === 1) {
-      // world-asset-registry.ts에서 보정된 EmberCore 중심 (0.88+0.38, 0.22, 0.82+0.26) × (2.15 / 2.785) ≈ (0.97, 0.17, 0.83)
-      const fl = hasCustomDistrict ? toWorld(0.97, 0.17, 0.83) : toWorld(1.08, 0.12, 0.88);
-      registerFlame(fl.x, fl.y, fl.z, (hasCustomDistrict ? 0.56 : 0.60) * fitScale);
-      // 텐트 바닥판 경계 완화용 저채도 자연 자갈/눈 가장자리 톤 완충 링
+      if (!hasCustomDistrict || districtSlot === "district-tier1") {
+        // world-asset-registry.ts에서 보정된 EmberCore 중심 (0.88+0.38, 0.22, 0.82+0.26) × (2.15 / 2.785) ≈ (0.97, 0.17, 0.83)
+        const fl = hasCustomDistrict ? toWorld(0.97, 0.17, 0.83) : toWorld(1.08, 0.12, 0.88);
+        registerFlame(fl.x, fl.y, fl.z, (hasCustomDistrict ? 0.56 : 0.60) * fitScale);
+      }
+      // 바닥판 경계 완화용 저채도 자연 자갈/눈 가장자리 완충 돌
       const skirtMat = villageTheme === "snow" ? matSnowCap : matStoneDark;
-      for (let si = 0; si < 8; si += 1) {
-        const ang = (si / 8) * Math.PI * 2 + 0.35;
-        const sp = toWorld(Math.cos(ang) * 1.54, 0.03, Math.sin(ang) * 1.54);
+      const skirtR = districtSlot === "district-tier1-c" ? 1.88 : 1.54;
+      for (let si = 0; si < 10; si += 1) {
+        const ang = (si / 10) * Math.PI * 2 + 0.35;
+        const sp = toWorld(Math.cos(ang) * skirtR, 0.028, Math.sin(ang) * skirtR);
         b.addDodeca(
           skirtMat,
           [sp.x, sp.y, sp.z],
-          [0.44 * fitScale, 0.07, 0.36 * fitScale],
+          [0.40 * fitScale, 0.065, 0.32 * fitScale],
           [0, ang, 0],
           { flat: true, receiveShadow: true },
         );
+      }
+      // Tier 1 캠프·마차 디테일 보강: 천 주름·따뜻한 걸이 랜턴·목재 보급 소품 (추가 draw call 0)
+      const isWagonVariant = districtSlot === "district-tier1-b" || districtSlot === "district-tier1-c";
+      const mutedAccentCol = new Color(toneHex).lerp(new Color(0xc8beab), 0.42).getHex();
+      const propOriginX = isWagonVariant ? -1.56 : -1.32;
+      const propOriginZ = isWagonVariant ? 0.92 : 0.78;
+      // 천 주름이 잡힌 측면 린넨 차양 + 말아 둔 천 묶음
+      const drapeP = toWorld(propOriginX, 0, propOriginZ);
+      b.withFrame(drapeP.x, getTerrainBaseHeight(drapeP.x, drapeP.z), drapeP.z, d.rotationY + 0.18, fitScale, () => {
+        b.addCylinder(matTimber, [-0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
+        b.addCylinder(matTimber, [0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
+        b.addCylinder(matTimber, [0.0, 1.12, 0.0], [0.055, 0.94, 0.055], [0, 0, Math.PI * 0.5]);
+        // 3겹 물결 주름 천막 차양
+        for (let fi = -1; fi <= 1; fi += 1) {
+          b.addBox(
+            fi === 0 ? matRoofBase : matCanvas,
+            [fi * 0.28, 0.94 + (fi === 0 ? 0.025 : -0.015), 0.14],
+            [0.30, 0.045, 0.62],
+            [0.34, 0, fi * 0.08],
+            { color: fi === 0 ? mutedAccentCol : undefined, castShadow: true, receiveShadow: true },
+          );
+        }
+        // 목재 받침 위 말아 둔 린넨 천 묶음 + 묶음 끈
+        b.addBox(matWood, [0.0, 0.08, 0.12], [0.78, 0.10, 0.46], undefined, { receiveShadow: true });
+        b.addCylinder(matCanvas, [-0.12, 0.22, 0.12], [0.16, 0.56, 0.16], [0, 0.12, Math.PI * 0.5], { castShadow: true });
+        b.addCylinder(matRoofBase, [0.14, 0.22, 0.18], [0.14, 0.48, 0.14], [0, -0.08, Math.PI * 0.5], { color: mutedAccentCol, castShadow: true });
+        b.addTorus(matBellRope, [-0.12, 0.22, 0.12], [0.17, 0.04, 0.17], [0, Math.PI * 0.5, 0]);
+      });
+      addContactShadow(b, drapeP.x, drapeP.z, 0.72 * fitScale, 0.56 * fitScale, d.rotationY + 0.18);
+
+      // 따뜻한 캠프 목재 걸이 랜턴 기둥 (노을·밤 은은한 호박빛 점등 연동)
+      const lanP = toWorld(isWagonVariant ? 1.58 : 1.38, 0, isWagonVariant ? 0.96 : -0.35);
+      const lanGy = getTerrainBaseHeight(lanP.x, lanP.z);
+      if (lanGy >= 0.05) {
+        b.withFrame(lanP.x, lanGy, lanP.z, d.rotationY - 0.35, fitScale, () => {
+          b.addCylinder(matStoneDark, [0, 0.09, 0], [0.34, 0.18, 0.34], undefined, { tapered: true, receiveShadow: true });
+          b.addCylinder(matTimber, [0, 0.86, 0], [0.09, 1.54, 0.09], undefined, { tapered: true, castShadow: true });
+          b.addBox(matTimber, [0, 1.56, 0.18], [0.07, 0.07, 0.46], [-0.10, 0, 0]);
+          b.addCylinder(matIron, [0, 1.44, 0.34], [0.025, 0.14, 0.025]);
+          b.addCone(matIron, [0, 1.35, 0.34], [0.24, 0.10, 0.24]);
+          b.addCylinder(matLanternGlass, [0, 1.24, 0.34], [0.16, 0.18, 0.16]);
+          b.addCylinder(matBrass, [0, 1.13, 0.34], [0.14, 0.04, 0.14]);
+        });
+        addContactShadow(b, lanP.x, lanP.z, 0.42 * fitScale, 0.42 * fitScale);
+        streetlampAnchors.push(new Vector3(lanP.x, lanGy + 0.18, lanP.z));
+        lampGroundAnchors.push(new Vector3(lanP.x, lanGy, lanP.z));
+      }
+
+      // 목재 소품 클러스터 (철테 오크통 + 장작 더미 + 보급 상자)
+      const crateP = toWorld(isWagonVariant ? 1.46 : -1.34, 0, isWagonVariant ? -0.82 : -0.82);
+      const crateGy = getTerrainBaseHeight(crateP.x, crateP.z);
+      if (crateGy >= 0.05) {
+        b.withFrame(crateP.x, crateGy, crateP.z, d.rotationY + 0.42, fitScale, () => {
+          b.addCylinder(matWood, [-0.26, 0.28, 0.04], [0.36, 0.56, 0.36], undefined, { castShadow: true, receiveShadow: true });
+          b.addCylinder(matIron, [-0.26, 0.42, 0.04], [0.38, 0.04, 0.38]);
+          b.addCylinder(matIron, [-0.26, 0.16, 0.04], [0.38, 0.04, 0.38]);
+          b.addBox(matWoodLight, [0.24, 0.22, -0.06], [0.46, 0.44, 0.42], [0, 0.22, 0], { castShadow: true, receiveShadow: true });
+          b.addBox(matTimber, [0.24, 0.45, -0.06], [0.49, 0.04, 0.45], [0, 0.22, 0]);
+          // 소형 장작 묶음 3개
+          for (let li = 0; li < 3; li += 1) {
+            const lx = -0.06 + (li - 1) * 0.09;
+            const ly = li === 1 ? 0.16 : 0.08;
+            b.addCylinder(matBark, [lx, ly, 0.36], [0.09, 0.44, 0.09], [0, 0.15, Math.PI * 0.5], { castShadow: true });
+          }
+        });
+        addContactShadow(b, crateP.x, crateP.z, 0.68 * fitScale, 0.56 * fitScale, d.rotationY + 0.42);
       }
     } else if (d.tier === 3 && !hasCustomDistrict) {
       const lp = toWorld(1.38, 0, 1.18);
@@ -4721,7 +4824,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (d.tier >= 4 || d.linkedObjectiveIds.length > 0) {
       const crestH = d.tier >= 5 ? 3.95 : d.tier === 4 ? 3.70 : d.tier === 3 ? 2.65 : 1.95;
       const crestZ = d.tier >= 4 ? 1.88 : 1.55;
-      const crestP = toWorld(0, crestH, crestZ);
+      const crestX = districtSlot === "district-tier3-c" ? -0.68 : 0;
+      const crestP = toWorld(crestX, crestH, crestZ);
       b.addTorus(matBrass, [crestP.x, crestP.y, crestP.z], [0.34 * fitScale, 0.34 * fitScale, 0.34 * fitScale], [Math.PI * 0.5, d.rotationY, 0]);
       b.addOctahedron(matAccentBase, [crestP.x, crestP.y, crestP.z], [0.20 * fitScale, 0.24 * fitScale, 0.14 * fitScale], [0, d.rotationY, 0], {
         color: d.tier >= 5 ? 0xfbbf24 : toneHex,
@@ -4746,7 +4850,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     districtHitTargets.push(hitMesh);
 
     const padHalf = (d.tier >= 5 ? 2.38 : d.tier >= 4 ? 2.24 : d.tier >= 3 ? 2.08 : 1.92) * fitScale;
-    addContactShadow(b, d.x, d.z, d.radius * 0.84, d.radius * 0.84);
+    addContactShadow(b, d.x, d.z, d.radius * 0.92, d.radius * 0.92);
     addGrassClearZone(d.x, d.z, Math.max(d.radius * 0.98, padHalf + 0.35));
     addGrassClearBox(d.x, d.z, padHalf + 0.45, padHalf + 0.45, d.rotationY);
     if (d.tier >= 1) {
@@ -4770,28 +4874,95 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const gateSin = Math.sin(v.gateAngle);
     const gateFaceYaw = Math.atan2(gateCos, gateSin);
 
-    // 1. 마을 중앙 광장 원형 문장 디스크 + 방사형 석조 포석 링 (#2 생활 밀도 업그레이드, 0 추가 draw call)
-    b.addCylinder(
-      isSnowTheme || isCitadelBiome || v.overallTier >= 4 ? matMarble : v.overallTier >= 2 ? matStone : matStoneDark,
-      [v.x, gy + 0.03, v.z],
-      [2.15, 0.06, 2.15],
-      undefined,
-      { receiveShadow: true },
-    );
-    b.addTorus(matAccentBase, [v.x, gy + 0.055, v.z], [1.96, 0.36, 1.96], undefined, { color: toneHex });
+    // 0. 마을 지면 실제 판석·자갈 텍스처 코트야드(지형 곡면 밀착 + 유기적 알파 경계로 초원과 자연스럽게 블렌딩, 평면 단색 원판 탈피)
+    const courtyardSpan = (v.radius + 1.1) * 2;
+    const courtyardSeg = 24;
+    const courtyardGeo = new PlaneGeometry(courtyardSpan, courtyardSpan, courtyardSeg, courtyardSeg);
+    courtyardGeo.rotateX(-Math.PI * 0.5);
+    const cPos = courtyardGeo.attributes["position"] as BufferAttribute;
+    const cUv = courtyardGeo.attributes["uv"] as BufferAttribute;
+    const cRgba = new Float32Array(cPos.count * 4);
+    const themeTintR =
+      isSnowTheme ? 0.94 : isCitadelBiome ? 0.93 : isSakuraBiome ? 1.01 : isAutumnBiome ? 1.03 : 1.00;
+    const themeTintG =
+      isSnowTheme ? 0.98 : isCitadelBiome ? 0.96 : isSakuraBiome ? 0.95 : isAutumnBiome ? 0.96 : 0.99;
+    const themeTintB =
+      isSnowTheme ? 1.04 : isCitadelBiome ? 1.02 : isSakuraBiome ? 0.95 : isAutumnBiome ? 0.88 : 0.96;
+    const uvScale = v.overallTier >= 3 || isCitadelBiome ? 0.28 : 0.32;
+    for (let i = 0; i < cPos.count; i += 1) {
+      const lx = cPos.getX(i);
+      const lz = cPos.getZ(i);
+      const wx = v.x + lx;
+      const wz = v.z + lz;
+      const wy = getTerrainBaseHeight(wx, wz) + 0.024;
+      cPos.setY(i, wy);
+      cUv.setXY(i, lx * uvScale, lz * uvScale);
+
+      const dv = Math.hypot(lx, lz);
+      const ang = Math.atan2(lz, lx);
+      const edgeWave =
+        Math.sin(ang * 5.0 + v.x * 0.7) * 0.58
+        + Math.cos(ang * 3.0 - v.z * 0.6) * 0.46
+        + Math.sin(ang * 8.0 + v.x * 1.3) * 0.24;
+      const innerR = Math.max(2.2, v.radius - 2.55 + edgeWave);
+      const outerR = v.radius + 0.05 + edgeWave;
+      const edgeAlpha = 1 - smoothstep(innerR, outerR, dv);
+      const brookMask = isInBrookChannel(wx, wz, 0.4) ? 0 : 1;
+      const peakAlpha = v.overallTier >= 3 || isCitadelBiome ? 0.92 : 0.86;
+      const subtleVar = 0.94 + ((Math.sin(wx * 0.55 + wz * 0.42) * 0.5 + 0.5) * 0.10);
+
+      cRgba[i * 4 + 0] = Math.min(1, themeTintR * subtleVar);
+      cRgba[i * 4 + 1] = Math.min(1, themeTintG * subtleVar);
+      cRgba[i * 4 + 2] = Math.min(1, themeTintB * subtleVar);
+      cRgba[i * 4 + 3] = edgeAlpha * peakAlpha * brookMask;
+    }
+    courtyardGeo.setAttribute("color", new BufferAttribute(cRgba, 4));
+    cPos.needsUpdate = true;
+    cUv.needsUpdate = true;
+    courtyardGeo.computeVertexNormals();
+    const useFlagstoneGround = v.overallTier >= 3 || isCitadelBiome;
+    const courtyardMesh = new Mesh(courtyardGeo, useFlagstoneGround ? matVillageFlagstone : matVillageGravel);
+    courtyardMesh.position.set(v.x, 0, v.z);
+    courtyardMesh.receiveShadow = true;
+    courtyardMesh.renderOrder = 0;
+    parent.add(courtyardMesh);
+
+    // 1. 마을 중앙 석조 메달리온(오솔길 리본 y+0.060 위로 안정적으로 안착하는 다단 석재 기단 + 은은한 사령관 색 석재 상감 + 황동 테두리 + 방사형 판석 링)
+    const stoneInlayHex = new Color(toneHex).lerp(new Color(0xa59d8f), 0.48).getHex();
+    const outerCurbMat = isSnowTheme || isCitadelBiome || v.overallTier >= 4 ? matStone : matStoneDark;
+    const innerMedallionMat = isSnowTheme || isCitadelBiome || v.overallTier >= 4 ? matMarble : matStone;
+    addContactShadow(b, v.x, v.z, 2.52, 2.52);
+    b.addCylinder(outerCurbMat, [v.x, gy + 0.052, v.z], [2.28, 0.068, 2.28], undefined, { receiveShadow: true });
+    b.addCylinder(innerMedallionMat, [v.x, gy + 0.082, v.z], [1.94, 0.044, 1.94], undefined, {
+      color: isSnowTheme || isCitadelBiome ? 0xd9e0e6 : 0xd0c7b6,
+      receiveShadow: true,
+    });
+    // 플라스틱 평면 원반 대신 석조 테두리 안에 은은하게 가라앉은 사령관 색 석재 인레이 + 황동 미세 테두리
+    b.addTorus(matStone, [v.x, gy + 0.106, v.z], [1.74, 0.15, 1.74], undefined, { color: stoneInlayHex, receiveShadow: true });
+    b.addTorus(matBrass, [v.x, gy + 0.110, v.z], [1.54, 0.06, 1.54]);
+    b.addCylinder(matStoneDark, [v.x, gy + 0.104, v.z], [0.58, 0.024, 0.58], undefined, {
+      color: stoneInlayHex,
+      receiveShadow: true,
+    });
+    const medallionFlagPalette = isSnowTheme || isCitadelBiome
+      ? [0xd2dbe3, 0xc4cfd9, 0xbdc8d4]
+      : [0xd2c9b7, 0xc7bea9, 0xbdb5a4];
     for (let ri = 0; ri < 12; ri += 1) {
       const ra = (ri / 12) * Math.PI * 2 + v.gateAngle;
-      const rx = v.x + Math.cos(ra) * 2.68;
-      const rz = v.z + Math.sin(ra) * 2.68;
+      const rx = v.x + Math.cos(ra) * 2.54;
+      const rz = v.z + Math.sin(ra) * 2.54;
       const ry = getTerrainBaseHeight(rx, rz);
       if (ry < 0.05) continue;
+      const wStone = 0.58 + (ri % 3) * 0.06;
+      const dStone = 0.40 + ((ri + 1) % 2) * 0.06;
       b.addBox(
-        ri % 2 === 0 ? (isCitadelBiome || v.overallTier >= 4 ? matMarble : matStone) : matStoneDark,
-        [rx, ry + 0.022, rz],
-        [0.54, 0.04, 0.36],
-        [0, -ra, 0],
-        { receiveShadow: true },
+        ri % 2 === 0 ? matStone : matStoneDark,
+        [rx, ry + 0.048, rz],
+        [wStone, 0.048, dStone],
+        [0, -ra + (hash2(rx, rz) - 0.5) * 0.14, 0],
+        { color: medallionFlagPalette[ri % medallionFlagPalette.length], receiveShadow: true },
       );
+      addContactShadow(b, rx, rz, wStone * 0.62, dStone * 0.62, -ra);
     }
 
     // 1b. 제독 커스텀 마을 중앙 랜드마크 (#4: 분수대 / 벚꽃 정자 / 별빛 시계탑 / 모닥불 쉼터 / 황금 트로피)
@@ -5077,46 +5248,59 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       colliders.push({ x: signX, z: signZ, r: 0.34 });
     }
 
-    // 입구 가로등 1기 (성채·가을 단풍·설원 테마이면 입구 바깥 양쪽 따뜻한 랜턴 연출 — 성문-석벽 틈 및 푯말 비간섭 오프셋 확보)
-    const lampX = gx - perpX * (gateHalfW + 1.15) + gateCos * 0.88;
-    const lampZ = gz - perpZ * (gateHalfW + 1.15) + gateSin * 0.88;
-    addHangingStreetlamp(b, lampX, lampZ, gateFaceYaw + Math.PI * 0.5, true);
-    colliders.push({ x: lampX, z: lampZ, r: 0.32 });
+    // 입구 가로등 (정문 배너 ±1.70·처마 ±1.92와 충분한 외곽·전방 여유 확보 + 별빛 연못·착지 지점 비겹침 가드)
+    const pondLandingX = STARLIGHT_POND_POS.x + 0.1;
+    const pondLandingZ = STARLIGHT_POND_POS.z + 2.55;
+    const isClearOfPond = (x: number, z: number): boolean =>
+      Math.hypot(x - pondLandingX, z - pondLandingZ) >= 3.5
+      && Math.hypot(x - STARLIGHT_POND_POS.x, z - STARLIGHT_POND_POS.z) >= 3.5;
+    const lampX = gx - perpX * (gateHalfW + 1.95) + gateCos * 1.45;
+    const lampZ = gz - perpZ * (gateHalfW + 1.95) + gateSin * 1.45;
+    if (isClearOfPond(lampX, lampZ)) {
+      addHangingStreetlamp(b, lampX, lampZ, gateFaceYaw + Math.PI * 0.22, true);
+      colliders.push({ x: lampX, z: lampZ, r: 0.32 });
+    }
     if (isCitadelBiome || isAutumnBiome || isSnowTheme) {
-      const rightLampX = gx + perpX * (gateHalfW + 1.65) + gateCos * 1.15;
-      const rightLampZ = gz + perpZ * (gateHalfW + 1.65) + gateSin * 1.15;
-      addHangingStreetlamp(b, rightLampX, rightLampZ, gateFaceYaw - Math.PI * 0.5, isAutumnBiome || isSnowTheme);
-      colliders.push({ x: rightLampX, z: rightLampZ, r: 0.32 });
+      const rightLampX = gx + perpX * (gateHalfW + 2.15) + gateCos * 1.45;
+      const rightLampZ = gz + perpZ * (gateHalfW + 2.15) + gateSin * 1.45;
+      if (isClearOfPond(rightLampX, rightLampZ)) {
+        addHangingStreetlamp(b, rightLampX, rightLampZ, gateFaceYaw - Math.PI * 0.22, isAutumnBiome || isSnowTheme);
+        colliders.push({ x: rightLampX, z: rightLampZ, r: 0.32 });
+      }
     }
 
-    // 3a. 마을 내부 코블스톤 디딤돌 패스 (정문 ↔ 마을 중앙 광장 ↔ 각 구역 입구, 추가 draw call 0)
+    // 3a. 마을 내부 자연 판석·자갈 디딤돌 패스 (정문 ↔ 마을 중앙 메달리온 ↔ 각 구역 입구, 추가 draw call 0)
+    const pathFlagPalette = isCitadelBiome || isSnowTheme
+      ? [0xd5dde5, 0xc7d1db, 0xbfc9d4]
+      : isSakuraBiome
+        ? [0xe2d3cf, 0xd4c6bf, 0xc9bdb5]
+        : [0xd5cbb8, 0xc8bfa9, 0xbeb5a3, 0xcfc4b0];
     const laySteppingPath = (ax: number, az: number, bx: number, bz: number, startMargin: number, endMargin: number) => {
       const dx = bx - ax;
       const dz = bz - az;
       const dist = Math.hypot(dx, dz);
       const usable = dist - startMargin - endMargin;
       if (usable < 0.55) return;
-      const steps = Math.max(2, Math.round(usable / 0.88));
+      const steps = Math.max(2, Math.round(usable / 0.82));
       const dirX = dx / dist;
       const dirZ = dz / dist;
       const latX = -dirZ;
       const latZ = dirX;
       for (let si = 0; si <= steps; si += 1) {
         const dAlong = startMargin + (si / steps) * usable;
-        const jitter = ((si % 2 === 0 ? 1 : -1) * 0.14) + (hash2(ax + si, az - si) - 0.5) * 0.10;
+        const jitter = ((si % 2 === 0 ? 1 : -1) * 0.16) + (hash2(ax + si, az - si) - 0.5) * 0.12;
         const sx = ax + dirX * dAlong + latX * jitter;
         const sz = az + dirZ * dAlong + latZ * jitter;
         const sy = getTerrainBaseHeight(sx, sz);
         if (sy < 0.05) continue;
-        const stoneMat = isCitadelBiome || isSnowTheme
-          ? (si % 2 === 0 ? matMarble : matStone)
-          : isSakuraBiome || isAutumnBiome
-            ? (si % 2 === 0 ? matPlasterWarm : matStone)
-            : (si % 2 === 0 ? matStone : matStoneDark);
-        const diam = 0.62 + hash2(sx * 2.1, sz * 1.9) * 0.24;
-        b.addCylinder(stoneMat, [sx, sy + 0.024, sz], [diam, 0.044, diam * 0.88], [0, hash2(sx, sz) * Math.PI, 0], {
+        const stoneMat = si % 3 === 0 ? matStoneDark : matStone;
+        const diam = 0.64 + hash2(sx * 2.1, sz * 1.9) * 0.26;
+        const stoneRot = hash2(sx, sz) * Math.PI;
+        b.addCylinder(stoneMat, [sx, sy + 0.022, sz], [diam, 0.042, diam * 0.84], [0, stoneRot, 0], {
+          color: pathFlagPalette[si % pathFlagPalette.length],
           receiveShadow: true,
         });
+        addContactShadow(b, sx, sz, diam * 0.54, diam * 0.48, stoneRot);
       }
     };
     laySteppingPath(gx, gz, v.x, v.z, 0.75, 1.35);
@@ -5342,7 +5526,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           b.addCylinder(matStone, [px, py + 0.14, pz], [0.92, 0.28, 0.92], undefined, { receiveShadow: true });
           b.addDodeca(matFoliageBase, [px, py + 0.34, pz], [0.76, 0.28, 0.76], undefined, { color: 0x5cc458 });
         }
-        addContactShadow(b, px, pz, 0.56, 0.56);
+        addContactShadow(b, px, pz, 0.68, 0.68);
       } else if (v.overallTier >= 4) {
         // Tier 4~5: 따뜻한 석조 화로대/정원 랜턴 기둥
         b.withFrame(px, py, pz, faceCenterYaw, 1.0, () => {
@@ -5360,7 +5544,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           b.addCylinder(matIron, [-0.22, 0.40, 0], [0.38, 0.05, 0.38]);
           b.addBox(matWoodLight, [0.26, 0.24, 0.12], [0.46, 0.48, 0.44], [0, 0.25, 0], { castShadow: true, receiveShadow: true });
         });
-        addContactShadow(b, px, pz, 0.54, 0.46);
+        addContactShadow(b, px, pz, 0.64, 0.56);
         colliders.push({ x: px, z: pz, r: 0.48 });
       }
       placedCourtyardProps += 1;
@@ -5405,7 +5589,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           rotationY: hash2(fbx, fbz) * Math.PI * 2,
           scale: isSakuraBiome ? 0.96 : 0.86,
         });
-        addContactShadow(b, fbx, fbz, 0.85, 0.85);
+        addContactShadow(b, fbx, fbz, 0.94, 0.94);
         addGrassClearZone(fbx, fbz, 1.15);
       }
     }
@@ -5757,6 +5941,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     districtHitGroup.clear();
     dynamicWorldGroup.add(districtHitGroup);
     streetlampAnchors.length = 0;
+    lampGroundAnchors.length = 0;
+    campfireGroundAnchors.length = 0;
     colliders = [];
     grassClearZones = [];
     grassClearBoxes = [];
@@ -5953,12 +6139,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const cGrassGold = new Color(0x95da5e);
     const cGrassDeep = new Color(0x348f48);
     const cPath = new Color(0xdac49b);
-    const cGravel = new Color(0xcfc6b4);
-    const cCobble = new Color(0xc7ccd4);
-    const cCourtyard = new Color(0xd6dee8);
-    const cSakuraFloor = new Color(0xe8d5dd);
-    const cCitadelFloor = new Color(0xcfd9e6);
-    const cAutumnFloor = new Color(0xe8cfa8);
+    const cGravel = new Color(0xcfc3ab);
+    const cCobble = new Color(0xcbc2b0);
+    const cCourtyard = new Color(0xd5ccb9);
+    const cVillageWarmTint = new Color(0xbfb59b);
+    const cSakuraFloor = new Color(0xe4d2d6);
+    const cCitadelFloor = new Color(0xcbd3dc);
+    const cAutumnFloor = new Color(0xe4cca4);
     const cSnowFloor = new Color(0xeaf4fc);
     const cSnowRim = new Color(0xd6e8f8);
     const cBank = new Color(0xe2cda2);
@@ -6002,22 +6189,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               tmpCol.lerp(cSnowFloor, coreW * 0.86);
               break;
             }
-          } else if (dv < v.radius - 0.35) {
-            const vw = 1 - smoothstep(v.radius - 1.55, v.radius - 0.35, dv);
-            const floorColor =
-              theme === "citadel" ? cCitadelFloor
-                : theme === "sakura" ? cSakuraFloor
-                  : theme === "autumn" ? cAutumnFloor
-                    : v.overallTier >= 4 ? cCourtyard
-                      : v.overallTier === 3 ? cCobble
-                        : v.overallTier === 2 ? cGravel
-                          : cPath;
-            const strength =
-              theme === "citadel" ? 0.88
-                : theme === "autumn" ? 0.84
-                  : theme === "sakura" ? 0.80
-                    : v.overallTier >= 4 ? 0.88 : v.overallTier === 3 ? 0.80 : v.overallTier === 2 ? 0.72 : 0.62;
-            tmpCol.lerp(floorColor, vw * strength);
+          } else if (dv < v.radius + 0.45) {
+            const ang = Math.atan2(vz - v.z, vx - v.x);
+            const edgeWave =
+              Math.sin(ang * 5.0 + v.x * 0.7) * 0.44
+              + Math.cos(ang * 3.0 - v.z * 0.6) * 0.36;
+            const innerEdge = v.radius - 2.65 + edgeWave;
+            const outerEdge = v.radius + 0.15 + edgeWave;
+            const vw = 1 - smoothstep(innerEdge, outerEdge, dv);
+            if (vw > 0.004) {
+              const floorColor =
+                theme === "citadel" ? cCitadelFloor
+                  : theme === "sakura" ? cSakuraFloor
+                    : theme === "autumn" ? cAutumnFloor
+                      : v.overallTier >= 4 ? cCourtyard
+                        : v.overallTier === 3 ? cCobble
+                          : v.overallTier === 2 ? cGravel
+                            : cPath;
+              const strength =
+                theme === "citadel" ? 0.42
+                  : theme === "autumn" ? 0.44
+                    : theme === "sakura" ? 0.40
+                      : v.overallTier >= 4 ? 0.40 : v.overallTier === 3 ? 0.36 : v.overallTier === 2 ? 0.34 : 0.30;
+              const pebbleVar =
+                (Math.sin(vx * 0.65 + vz * 0.48) * Math.cos(vx * 0.42 - vz * 0.74)) * 0.5 + 0.5;
+              const radialCore = 1 - smoothstep(1.8, v.radius - 1.2, dv);
+              const blendedStrength = vw * strength * (0.80 + radialCore * 0.20) * (0.90 + pebbleVar * 0.12);
+              tmpCol.lerp(floorColor, Math.min(0.76, blendedStrength));
+              tmpCol.lerp(cVillageWarmTint, vw * pebbleVar * 0.10);
+            }
             break;
           }
         }
@@ -6859,11 +7059,34 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
 
         if (d.activeWorkStep || (d.linkedObjectiveIds.length > 0 && v.activeObjectiveCount > 0)) {
-          // 구역 건물 정면 마당에 회전 홀로그램 작전 테이블 + 지붕 굴뚝 연기 활성화
-          const frontDist = Math.max(1.35, d.radius * 0.58);
-          const yardX = d.x + Math.sin(d.rotationY) * frontDist;
-          const yardZ = d.z + Math.cos(d.rotationY) * frontDist;
-          pushHoloAndSmoke(yardX, yardZ, d.x - 0.35, roofY + 0.18, d.z - 0.25, TONE_CRYSTAL_HEX[d.tone]);
+          // 구역 건물 현관문 정면 동선을 비운 측면 마당에 회전 홀로그램 작전 테이블 + 지붕 굴뚝 연기 활성화
+          const frontDist = Math.max(1.95, d.radius * 0.78);
+          const fwdX = Math.sin(d.rotationY);
+          const fwdZ = Math.cos(d.rotationY);
+          const rightX = Math.cos(d.rotationY);
+          const rightZ = -Math.sin(d.rotationY);
+          const candidates: readonly [number, number][] = [
+            [-1.52, frontDist],
+            [1.52, frontDist],
+            [-1.78, Math.max(1.25, d.radius * 0.52)],
+            [1.78, Math.max(1.25, d.radius * 0.52)],
+          ];
+          let chosenX = d.x - rightX * 1.52 + fwdX * frontDist;
+          let chosenZ = d.z - rightZ * 1.52 + fwdZ * frontDist;
+          for (const [lat, fwd] of candidates) {
+            const cx = d.x + rightX * lat + fwdX * fwd;
+            const cz = d.z + rightZ * lat + fwdZ * fwd;
+            const distCenter = Math.hypot(cx - v.x, cz - v.z);
+            const hitsOtherDistrict = v.districts.some(
+              (other) => other.id !== d.id && Math.hypot(cx - other.x, cz - other.z) < other.radius * 0.74 + 0.95,
+            );
+            if (distCenter >= 2.35 && distCenter <= v.radius - 1.15 && !hitsOtherDistrict) {
+              chosenX = cx;
+              chosenZ = cz;
+              break;
+            }
+          }
+          pushHoloAndSmoke(chosenX, chosenZ, d.x - 0.35, roofY + 0.18, d.z - 0.25, TONE_CRYSTAL_HEX[d.tone]);
           addedDistrictHolo = true;
         }
       }
@@ -6930,6 +7153,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   return {
     group: root,
     streetlampAnchors,
+    lampGroundAnchors,
+    campfireGroundAnchors,
     syncZones(zones, villages = []) {
       const zoneSig = zones
         .filter((z) => z.kind !== "village")
@@ -7217,7 +7442,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         lighthouseBeamPivot.rotation.y = elapsed * 0.44;
         matLighthouseBeam.uniforms["uAlpha"]!.value = lhBeamFade * 0.34;
       }
-      contactShadowMat.opacity = 0.90 - nightFactor * 0.24;
+      contactShadowMat.opacity = 0.94 - nightFactor * 0.26;
       windmillBlades.rotation.z = -elapsed * 0.95;
       for (const pivot of customBladePivots) {
         pivot.rotation.z = -elapsed * 0.95;

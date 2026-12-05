@@ -686,6 +686,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
   const skyLighting = createSkyAndLighting(scene);
   const meadow = createMeadowScene(scene, { onAssetMounted: prewarmObjectShaders }) as MeadowSceneS8;
+  skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
@@ -3270,6 +3271,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         })),
       );
       skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
+      skyLighting.setWarmGlowAnchors(meadow.lampGroundAnchors, meadow.campfireGroundAnchors);
       director.syncActors(snapshot.actors);
       director.syncVillagePatrols(snapshot.villages, snapshot.zones);
 

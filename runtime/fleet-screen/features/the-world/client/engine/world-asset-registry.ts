@@ -742,29 +742,58 @@ export function createWorldAssetRegistry(
   }
 
   function applySlotGeometryPolish(slot: WorldModelSlot, root: Object3D): void {
-    if (slot !== "district-tier1") return;
-    // Tier 1 캠프 텐트 주변 모닥불·통나무 벤치 파고듦 보정 + 텐트 바닥판 경계 완화
-    const campfireNodes = new Set(["EmberCore", "Part_BarkDark", "Part_StoneDark", "Part_StoneMid"]);
-    root.traverse((child) => {
-      if (campfireNodes.has(child.name)) {
-        child.position.x += 0.38;
-        child.position.z += 0.26;
-      } else if (child.name === "LogBench") {
-        child.position.x += 0.18;
-        child.position.y -= 0.015;
-        child.position.z += 0.44;
-      } else if (child.name === "CampPad") {
-        child.scale.y *= 0.45;
-        child.position.y -= 0.022;
-        if (child instanceof Mesh && child.material instanceof MeshStandardMaterial) {
-          child.material.roughness = 0.96;
-          child.material.color.setHex(0xc7c2b8);
-          child.material.polygonOffset = true;
-          child.material.polygonOffsetFactor = 1;
-          child.material.polygonOffsetUnits = 1;
+    if (slot === "district-tier1") {
+      // Tier 1 캠프 텐트 주변 모닥불·통나무 벤치 파고듦 보정 + 하얀 팔각 바닥판(CampPad) 제거로 자연 자갈 지면에 직접 안착
+      const campfireNodes = new Set(["EmberCore", "Part_BarkDark", "Part_StoneDark", "Part_StoneMid"]);
+      root.traverse((child) => {
+        if (campfireNodes.has(child.name)) {
+          child.position.x += 0.38;
+          child.position.z += 0.26;
+        } else if (child.name === "LogBench") {
+          child.position.x += 0.18;
+          child.position.y -= 0.015;
+          child.position.z += 0.44;
+        } else if (child.name === "CampPad") {
+          child.visible = false;
         }
-      }
-    });
+      });
+      return;
+    }
+
+    if (slot === "district-tier1-b" || slot === "district-tier1-c") {
+      // Tier 1 노점·포장마차의 하얀 팔각 판(StoneLight/StoneMid)을 완전 제거하고 기둥·바퀴·상자를 자연 자갈·판석 마당에 직접 안착시킨다.
+      root.traverse((child) => {
+        if (child.name.endsWith("_StoneLight") || child.name.endsWith("_StoneMid")) {
+          child.visible = false;
+          return;
+        }
+        if (child !== root && child instanceof Mesh) {
+          child.position.y -= 0.055;
+        }
+      });
+      return;
+    }
+
+    if (slot === "district-tier3-c") {
+      // Tier 3 온실 유리 돔(GlassAqua)이 본채 우측 벽·처마와 겹쳐 관통하는 현상 해소 + 반투명 유리 질감 적용
+      root.traverse((child) => {
+        if (child.name === "district-tier3-c_GlassAqua") {
+          child.position.x += 0.24;
+          child.position.y -= 0.14;
+          child.scale.x *= 0.80;
+          child.scale.y *= 0.86;
+          child.scale.z *= 0.88;
+          if (child instanceof Mesh && child.material instanceof MeshStandardMaterial) {
+            child.material.color.setHex(0x8bc6da);
+            child.material.roughness = 0.24;
+            child.material.metalness = 0.04;
+            child.material.transparent = true;
+            child.material.opacity = 0.50;
+            child.material.depthWrite = false;
+          }
+        }
+      });
+    }
   }
 
   function registerTemplateResources(
@@ -800,6 +829,7 @@ export function createWorldAssetRegistry(
         foundPivot.node = child;
       }
       if (!(child instanceof Mesh)) return;
+      if (!child.visible) return;
       if (child.geometry) {
         markSharedGeometry(child.geometry);
       }
