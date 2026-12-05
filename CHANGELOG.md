@@ -5,6 +5,38 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.329.0] - 2026-12-05
+
+### fleet-console
+
+#### Added
+- When a browser agent needs your help, open the requested tab from Approvals, extend your time, or return control to the agent.
+- Manage a village's routines from its windmill and open a commodore's operations drawer without leaving The World.
+
+#### Changed
+- Antigravity sessions now load Fleet role, browser, computer-use, and AI Gateway tools on demand so large tool lists no longer drop objective or browser tools.
+- Objective briefs now show headings, lists, quotes, and links even in collapsed previews. Editing still opens the original Markdown.
+- Objective group conversations now follow a vertical progression line from instruction and orchestration through member reports to the commander's response, displaying commander replies as inline flow prose with expandable long records instead of chat bubbles.
+- Commodores can update their own description immediately; changes they propose to another Commodore's description still need your approval.
+- The sidebar and goals popup now show each objective's status in its name color and its mission progress in a ring beside the count.
+- Browser agents can read controls inside shadow DOM and distinguish between matching elements instead of acting on the wrong one.
+- Select a commodore in the sidebar to jump to their side. At morning standup, the fleet gathers in rows so each character is easier to see.
+- Success criteria proposed by the Commander now fit in 100 characters; you can still write up to 300 on the board.
+- Commander lists put items waiting for your answer first, then sort by progress. Switching commodores leaves expanded sidebar lists open.
+
+#### Removed
+- Commander groups, manual ordering, and the sidebar hover controls are no longer available.
+
+### fleet-desktop
+
+#### Changed
+- See when an agent is working in another browser tab and jump to it from the address bar.
+- Mobile previews are centered and sized per tab, so previewing one page no longer resizes its neighbors.
+- Computer Use runs natively on ARM64 Windows when used with the x64 Desktop app. The Desktop app and installer remain x64-only.
+
+#### Fixed
+- Companions use their original Fleet body shapes again and keep their hats and character gifts.
+
 ## [1.328.0] - 2026-12-05
 
 ### fleet-console
