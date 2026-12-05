@@ -1,0 +1,6 @@
+{
+  "commodores": [
+    { "commodoreId": "companion-a", "label": "A", "base": 1 },
+    { "commodoreId": "companion-b", "label": "B", "base": 2 }
+  ]
+}
