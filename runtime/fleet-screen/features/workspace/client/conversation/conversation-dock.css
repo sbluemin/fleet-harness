@@ -1,5 +1,5 @@
-/* 대화 화면 하단 일체형 앱 메뉴 — 칩·알약 없이 사이드바 바닥에 밀착한다.
-   위치·호버·열림은 중립 워시만 쓰고, 원격 연결·끊김 점과 종류 태그만 정해진 톤을 쓴다. */
+/* 대화 화면 하단 일체형 앱 메뉴 — 1단 메뉴·활성 행과 같은 좌우 8px 정렬선 위에 24px 앰블럼 타일을 둔다.
+   호버·열림·초점은 중립 워시와 미세 명도 변화만 쓰고, 원격 연결·끊김 점과 기함기 황동 블레이드만 정해진 토큰을 쓴다. */
 .conversation-dock {
   position: relative;
   container-type: inline-size;
@@ -15,6 +15,7 @@
   position: relative;
   width: 100%;
   min-width: 0;
+  padding: 5px 8px;
 }
 .conversation-dock-popover-anchor {
   position: absolute;
@@ -33,21 +34,61 @@
   gap: 10px;
   width: 100%;
   min-width: 0;
-  min-height: 52px;
-  padding: 8px 14px;
-  border: 0;
-  border-radius: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   background: transparent;
   box-shadow: none;
   color: var(--text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 110ms ease;
+  transition:
+    background-color var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-fast) var(--ease-soft);
 }
-.conversation-dock-avatar:hover,
+@media (hover: hover) and (pointer: fine) {
+  .conversation-dock-avatar:hover {
+    background-color: var(--wash-hover);
+    border-color: color-mix(in oklch, var(--text-primary) 7%, transparent);
+  }
+  .conversation-dock-avatar:hover .conversation-dock-icon {
+    color: var(--text-primary);
+    background: color-mix(in oklch, var(--canvas-side) 30%, var(--popover-face));
+    border-color: color-mix(in oklch, var(--text-primary) 20%, transparent);
+  }
+  .conversation-dock-avatar:hover .conversation-dock-emblem-mast {
+    fill: var(--text-primary);
+  }
+  .conversation-dock-avatar:hover .conversation-dock-emblem-blade {
+    fill: color-mix(in oklch, var(--role-commodore) 82%, var(--text-primary));
+  }
+  .conversation-dock-avatar:hover .conversation-dock-chevron {
+    color: var(--text-secondary);
+    transform: translateY(-1.5px);
+  }
+}
 .conversation-dock-avatar[aria-expanded="true"] {
-  background: var(--wash-hover);
+  background-color: var(--wash-selected);
+  border-color: color-mix(in oklch, var(--text-primary) 10%, transparent);
+}
+.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
+  color: var(--text-primary);
+  background: color-mix(in oklch, var(--canvas-side) 30%, var(--popover-face));
+  border-color: color-mix(in oklch, var(--text-primary) 22%, transparent);
+}
+.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-emblem-mast {
+  fill: var(--text-primary);
+}
+.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-emblem-blade {
+  fill: color-mix(in oklch, var(--role-commodore) 80%, var(--text-primary));
+}
+.conversation-dock-avatar:active {
+  background-color: var(--wash-selected);
+  transform: scale(0.988) translateY(0.5px);
+  transition-duration: 90ms;
 }
 .conversation-dock-avatar:focus-visible {
   outline: none;
@@ -57,35 +98,92 @@
   animation: conversation-dock-pulse 700ms ease;
 }
 @keyframes conversation-dock-pulse {
-  0% { background: var(--wash-selected); }
-  100% { background: transparent; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .conversation-dock-avatar.is-pulsing { animation: none; }
+  0% { background-color: var(--wash-selected); }
+  100% { background-color: transparent; }
 }
 
+/* 24px 앰블럼·종류 타일 — 다크는 음각 다크 타일 위 밝은 마스트와 황동 블레이드, 라이트는 밝은 종이 타일 위 먹 잉크와 깊은 황동으로 분화한다. */
 .conversation-dock-icon {
   position: relative;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  color: var(--text-secondary);
+  width: 24px;
+  height: 24px;
   flex: none;
-}
-.conversation-dock-avatar:hover .conversation-dock-icon,
-.conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
-  color: var(--text-primary);
+  border-radius: 7px;
+  color: var(--text-secondary);
+  background: color-mix(in oklch, var(--canvas-side) 58%, var(--popover-face));
+  border: 1px solid color-mix(in oklch, var(--text-primary) 11%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--text-primary) 6%, transparent);
+  transition:
+    background-color var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
 }
 .conversation-dock-icon svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.conversation-dock-icon.is-emblem svg.conversation-dock-emblem-svg {
+  width: 17px;
+  height: 17px;
+}
+.conversation-dock-emblem-mast {
+  fill: color-mix(in oklch, var(--text-primary) 86%, transparent);
+  transition: fill var(--duration-fast) var(--ease-soft);
+}
+.conversation-dock-emblem-blade {
+  fill: var(--role-commodore);
+  transition: fill var(--duration-fast) var(--ease-soft);
+}
+
+/* 라이트 테마 전용 앰블럼 타일 — 밝은 사이드바 위 알라바스터 종이 타일 + 먹 잉크 마스트 + 깊은 황동 블레이드(favicon.svg 극성). */
+:root[data-theme="light"] .conversation-dock-icon {
+  background: linear-gradient(
+    180deg,
+    var(--popover-face) 0%,
+    color-mix(in oklch, var(--popover-face) 76%, var(--ink-deep)) 100%
+  );
+  border-color: color-mix(in oklch, var(--text-primary) 15%, transparent);
+  /* Doctrine: 무채색 그림자 리터럴(깊이 예외) — 밝은 사이드바 위 24px 타일의 미세한 부양선. */
+  box-shadow:
+    inset 0 1px 0 var(--popover-face),
+    0 1px 2px oklch(20% 0 0 / 7%);
+}
+:root[data-theme="light"] .conversation-dock-emblem-mast {
+  fill: color-mix(in oklch, var(--text-primary) 92%, transparent);
+}
+:root[data-theme="light"] .conversation-dock-emblem-blade {
+  fill: var(--role-commodore-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-theme="light"] .conversation-dock-avatar:hover {
+    border-color: color-mix(in oklch, var(--text-primary) 10%, transparent);
+  }
+  :root[data-theme="light"] .conversation-dock-avatar:hover .conversation-dock-icon {
+    background: var(--popover-face);
+    border-color: color-mix(in oklch, var(--text-primary) 24%, transparent);
+  }
+  :root[data-theme="light"] .conversation-dock-avatar:hover .conversation-dock-emblem-blade {
+    fill: color-mix(in oklch, var(--role-commodore) 45%, var(--role-commodore-ink));
+  }
+}
+:root[data-theme="light"] .conversation-dock-avatar[aria-expanded="true"] {
+  border-color: color-mix(in oklch, var(--text-primary) 13%, transparent);
+}
+:root[data-theme="light"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-icon {
+  background: var(--popover-face);
+  border-color: color-mix(in oklch, var(--text-primary) 26%, transparent);
+}
+:root[data-theme="light"] .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-emblem-blade {
+  fill: color-mix(in oklch, var(--role-commodore) 45%, var(--role-commodore-ink));
 }
 
 .conversation-dock-status {
   position: absolute;
   right: -2px;
-  bottom: -1px;
+  bottom: -2px;
   width: 7px;
   height: 7px;
   border: 1.5px solid var(--canvas-side);
@@ -112,6 +210,7 @@
   font-size: var(--t-md);
   font-weight: var(--weight-medium);
   line-height: 1.25;
+  letter-spacing: -0.015em;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -121,6 +220,7 @@
   font-size: var(--t-xs);
   color: var(--text-tertiary);
   line-height: 1.25;
+  letter-spacing: -0.005em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -130,12 +230,16 @@
   width: 14px;
   height: 14px;
   color: var(--text-tertiary);
+  transition:
+    color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-base) var(--ease-soft);
 }
 .conversation-dock-avatar[aria-expanded="true"] .conversation-dock-chevron {
   color: var(--text-secondary);
+  transform: rotate(180deg);
 }
 
-/* 좁은 열(72px) — 아이콘만 중앙에 남기고 본문·화살표는 숨긴다. */
+/* 좁은 열(72px) — 24px 타일만 중앙에 남기고 본문·화살표는 숨긴다. */
 .console-body.is-conversation .objective-records-side-bar.is-compact .conversation-dock.is-compact,
 .conversation-dock.is-compact {
   flex-direction: column;
@@ -144,9 +248,13 @@
   gap: 0;
   padding: 0;
 }
+.conversation-dock.is-compact .conversation-dock-host,
+.objective-records-side-bar.is-compact .conversation-dock-host {
+  padding: 4px 8px;
+}
 .conversation-dock.is-compact .conversation-dock-avatar,
 .objective-records-side-bar.is-compact .conversation-dock-avatar {
-  min-height: 48px;
+  min-height: 44px;
   padding: 0;
   justify-content: center;
 }
@@ -318,6 +426,20 @@
   box-shadow: var(--popover-surface-shadow);
   --focus-face: inset 0 0 0 100vmax var(--wash-hover);
 }
+.conversation-dock-menu:not([hidden]) {
+  transform-origin: bottom center;
+  animation: conversation-dock-menu-in var(--duration-base) var(--ease-soft);
+}
+@keyframes conversation-dock-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 .conversation-dock-menu[hidden] { display: none; }
 .conversation-dock.is-compact .conversation-dock-menu,
 .objective-records-side-bar.is-compact .conversation-dock-menu {
@@ -369,6 +491,15 @@
   width: 14px;
   height: 14px;
   color: var(--text-tertiary);
+  transition:
+    color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-fast) var(--ease-soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .conversation-dock-menu > :is(.command-band-system-anchor) > button:hover .conversation-dock-next {
+    color: var(--text-secondary);
+    transform: translateX(2px);
+  }
 }
 .conversation-dock :is(button, a):focus-visible {
   outline: none;
@@ -377,6 +508,30 @@
 /* 도움말 항목은 옆으로 펼치는 서브메뉴다. 판이 서 있는 동안 항목은 겨눔 워시를 입은 채 남아 어느 줄의 판인지 말한다. */
 .conversation-dock-menu > :is(.command-band-system-anchor) > button[aria-expanded="true"] {
   background: var(--wash-hover);
+}
+.conversation-dock-menu > :is(.command-band-system-anchor) > button[aria-expanded="true"] .conversation-dock-next {
+  color: var(--text-secondary);
+  transform: translateX(2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .conversation-dock-avatar.is-pulsing,
+  .conversation-dock-menu:not([hidden]) {
+    animation: none;
+  }
+  .conversation-dock-avatar,
+  .conversation-dock-icon,
+  .conversation-dock-emblem-mast,
+  .conversation-dock-emblem-blade,
+  .conversation-dock-chevron,
+  .conversation-dock-next {
+    transition-property: background-color, border-color, color, fill, opacity;
+  }
+  .conversation-dock-avatar:active,
+  .conversation-dock-avatar:hover .conversation-dock-chevron,
+  .conversation-dock-menu > :is(.command-band-system-anchor) > button:hover .conversation-dock-next,
+  .conversation-dock-menu > :is(.command-band-system-anchor) > button[aria-expanded="true"] .conversation-dock-next {
+    transform: none;
+  }
 }
 
 /* 새 버전 말풍선은 앱 메뉴 버튼 위에 서서 꼬리로 그 버튼을 가리킨다. 독은 화면 아래라 위로 연다. */

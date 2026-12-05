@@ -64,6 +64,16 @@ function ConsoleKindGlyph({ kind }: { readonly kind: ConsoleKind }) {
   );
 }
 
+/** 현재 기기(로컬 홈) 하단 타일용 플릿 기함기 앰블럼 — favicon.svg 원본 벡터 경로를 그대로 쓴다. */
+function FleetDockEmblem() {
+  return (
+    <svg className="conversation-dock-emblem-svg" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+      <path className="conversation-dock-emblem-mast" d="M18.25 14.5H48.25L43.25 20L48.25 25.5H26V45.75L18.25 50Z" />
+      <path className="conversation-dock-emblem-blade" d="M29 29.5H44.5L40.5 38H29Z" />
+    </svg>
+  );
+}
+
 function ChevronUpGlyph({ className }: { readonly className?: string }) {
   return (
     <svg className={className} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -210,6 +220,10 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
   const activeName = activeLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
   const activeKindLabel = t(kindLabelKey(activeKind));
   const activePath = activeDetail?.trim() || t(kindPathKey(activeKind));
+  const isLocalHome = activeKind === "local";
+  const activeSub = isLocalHome
+    ? (activeDetail?.trim() || t("chrome.consoles.currentDevice"))
+    : `${activeKindLabel} · ${activePath}`;
 
   // 활성 콘솔이 바뀌면(사령관 심리스 클릭 등) 메뉴를 닫고 하단 행에 짧은 중립 펄스를 준다.
   useEffect(() => {
@@ -229,7 +243,9 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
   }, [commodoresFailed]);
 
   const label = t("chrome.system.menu");
-  const triggerTitle = t("chrome.consoles.menu.triggerTitleSingle", { name: activeName, kind: activeKindLabel, path: activePath });
+  const triggerTitle = isLocalHome
+    ? t("chrome.consoles.menu.triggerTitleLocal", { name: activeName, device: activeSub })
+    : t("chrome.consoles.menu.triggerTitleSingle", { name: activeName, kind: activeKindLabel, path: activePath });
   const dockAnchorRefs = useMemo(() => [rootRef] as const, []);
   usePopupDismiss({
     open,
@@ -319,15 +335,15 @@ export function ConversationSideBarBottom({ connection }: { readonly connection:
           aria-controls="conversation-host-menu"
           onClick={() => setOpen((value) => !value)}
         >
-          <span className="conversation-dock-icon" aria-hidden="true">
-            <ConsoleKindGlyph kind={activeKind} />
+          <span className={`conversation-dock-icon${isLocalHome ? " is-emblem" : ""}`} aria-hidden="true">
+            {isLocalHome ? <FleetDockEmblem /> : <ConsoleKindGlyph kind={activeKind} />}
             {showStatus ? <span className="conversation-dock-status" data-connection={dotConnection} aria-hidden="true" /> : null}
           </span>
           <span className="conversation-dock-body">
             <span className="conversation-dock-row1">
               <span className="conversation-dock-name">{activeName}</span>
             </span>
-            <span className="conversation-dock-sub">{`${activeKindLabel} · ${activePath}`}</span>
+            <span className="conversation-dock-sub">{activeSub}</span>
           </span>
           <ChevronUpGlyph className="conversation-dock-chevron" />
         </button>
