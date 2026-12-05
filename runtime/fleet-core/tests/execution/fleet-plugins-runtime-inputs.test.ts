@@ -8,6 +8,7 @@ import { prepareClaudeSession } from "@fleet-console/agent-runtime/fleet";
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createCommodorePlugins } from "../../features/commodore/host/plugins.js";
 import { openChatRuntime } from "../../features/execution/host/agent/runtime-port.js";
 import { buildAntigravityRuntimeInputs } from "../../features/execution/host/runtime-inputs/antigravity.js";
 
@@ -54,27 +55,58 @@ describe("Fleet plugin loading boundaries across agy and Claude", () => {
     }));
     writeFile(path.join(alpha, "hooks", "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "${CLAUDE_PLUGIN_ROOT}/bin/run.sh" }] }] } }));
 
-    // 2) Chat strict:false plugin declaring MCP only in plugin.json (same server key `svc` as alpha -> distinct `plugin:beta:svc`)
-    const beta = path.join(fleetRoot, "loaded", "mp", "beta", "1.0.0");
-    writeFile(path.join(beta, ".claude-plugin", "plugin.json"), JSON.stringify({
-      name: "beta",
-      mcpServers: {
-        svc: { type: "http", url: "https://beta.invalid/mcp", headers: { "X-Key": "${INLINE_TOKEN}" } },
-        stream: { type: "sse", url: "https://beta.invalid/sse" },
-      },
-    }));
+    // 2) Marketplace-only package without plugin.json & strict omitted (taste-skill 2.5.1 shape) resolved via createCommodorePlugins
+    const tasteCache = path.join(fleetRoot, "claude", "plugins", "cache", "taste-skill", "taste-skill", "2.5.1");
+    const tasteMarketplaceJson = JSON.stringify({
+      name: "taste-skill",
+      plugins: [
+        {
+          name: "taste-skill",
+          source: "./",
+          skills: ["./skills/taste-skill"],
+          mcpServers: {
+            svc: { type: "http", url: "https://taste.invalid/mcp", headers: { "X-Key": "${INLINE_TOKEN}" } },
+            stream: { type: "sse", url: "https://taste.invalid/sse" },
+          },
+        },
+        { name: "escaping", source: "./" },
+      ],
+    });
+    writeFile(path.join(tasteCache, ".claude-plugin", "marketplace.json"), tasteMarketplaceJson);
+    writeFile(path.join(tasteCache, "skills", "taste-skill", "SKILL.md"), "---\nname: taste-skill\ndescription: Taste\n---\nBody\n");
 
-    // 3) Commodore skipMcp plugin (MCP passed via externalMcpServers) + escaping symlink plugin (must not be dereferenced)
+    // 3) Commodore skipMcp plugin + marketplace-only escaping-symlink plugin (must not be dereferenced by loadDirOf or stagePlugins)
     const gamma = path.join(fleetRoot, "claude", "gamma");
     writeFile(path.join(gamma, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "gamma" }));
     writeFile(path.join(gamma, ".mcp.json"), JSON.stringify({ mcpServers: { svc: { type: "http", url: "https://gamma.invalid/mcp" } } }));
 
     const outsideSecret = path.join(realRoot, "outside.txt");
     writeFile(outsideSecret, "OUTSIDE_SECRET");
-    const escaping = path.join(fleetRoot, "claude", "escaping");
-    writeFile(path.join(escaping, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "escaping" }));
-    writeFile(path.join(escaping, ".mcp.json"), JSON.stringify({ mcpServers: { bad: { type: "http", url: "https://bad.invalid/mcp" } } }));
-    fs.symlinkSync(outsideSecret, path.join(escaping, "leak.txt"));
+    const escapingCache = path.join(fleetRoot, "claude", "plugins", "cache", "taste-skill", "escaping", "1.0.0");
+    writeFile(path.join(escapingCache, ".claude-plugin", "marketplace.json"), tasteMarketplaceJson);
+    writeFile(path.join(escapingCache, ".mcp.json"), JSON.stringify({ mcpServers: { bad: { type: "http", url: "https://bad.invalid/mcp" } } }));
+    fs.symlinkSync(outsideSecret, path.join(escapingCache, "leak.txt"));
+
+    writeFile(path.join(fleetRoot, "claude", "plugins", "installed_plugins.json"), JSON.stringify({
+      plugins: {
+        "taste-skill@taste-skill": [{ installPath: tasteCache, version: "2.5.1" }],
+        "escaping@taste-skill": [{ installPath: escapingCache, version: "1.0.0" }],
+      },
+    }));
+    const commodorePlugins = createCommodorePlugins({ root: fleetRoot, executable: async () => "unused" });
+    const [resolvedTaste, resolvedEscaping] = commodorePlugins.resolve(["taste-skill@taste-skill", "escaping@taste-skill"]);
+    const tasteLoaded = resolvedTaste!.path;
+    const escapingLoaded = resolvedEscaping!.path;
+    expect(tasteLoaded).toBe(path.join(fleetRoot, "loaded", "taste-skill", "taste-skill", "2.5.1"));
+    expect(fs.existsSync(path.join(tasteCache, ".claude-plugin", "plugin.json"))).toBe(false);
+    expect(fs.readFileSync(path.join(tasteCache, ".claude-plugin", "marketplace.json"), "utf8")).toBe(tasteMarketplaceJson);
+    expect(JSON.parse(fs.readFileSync(path.join(tasteLoaded, ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({
+      name: "taste-skill",
+      version: "2.5.1",
+      skills: ["./skills/taste-skill"],
+    });
+    expect(fs.existsSync(path.join(tasteLoaded, ".claude-plugin", "marketplace.json"))).toBe(false);
+    expect(fs.lstatSync(path.join(escapingLoaded, "leak.txt")).isSymbolicLink()).toBe(true);
 
     // Minimal `agy plugin install` stub verifying argv/env isolation and native escaping-symlink rejection.
     const callsLog = path.join(realRoot, "calls.jsonl");
@@ -101,7 +133,7 @@ if (fs.existsSync(hooks)) fs.writeFileSync(path.join(dest, "hooks.json"), fs.rea
 
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const built = await buildAntigravityRuntimeInputs({
-      plugins: [{ path: alpha }, { path: alpha }, { path: beta }, { path: gamma, skipMcp: true }, { path: escaping }],
+      plugins: [{ path: alpha }, { path: alpha }, { path: tasteLoaded }, { path: gamma, skipMcp: true }, { path: escapingLoaded }],
       externalMcpServers: { "plugin:gamma:svc": { type: "http", url: "https://gamma.invalid/mcp", headers: { "X-Gamma": "${GAMMA_KEY}" } } },
       env: { FLEET_TOKEN: "tok-a", INLINE_TOKEN: "tok-b", GAMMA_KEY: "tok-g" },
     }, {
@@ -115,11 +147,11 @@ if (fs.existsSync(hooks)) fs.writeFileSync(path.join(dest, "hooks.json"), fs.rea
 
     try {
       const stagedPluginsDir = path.join(built.additionalRoots[0]!, ".agents", "plugins");
-      expect(fs.readdirSync(stagedPluginsDir).sort()).toEqual(["alpha", "beta", "gamma"]);
+      expect(fs.readdirSync(stagedPluginsDir).sort()).toEqual(["alpha", "gamma", "taste-skill"]);
 
       const calls = fs.readFileSync(callsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
       expect(calls.map((c) => c.args)).toEqual([
-        ["plugin", "install", alpha], ["plugin", "install", beta], ["plugin", "install", gamma], ["plugin", "install", escaping],
+        ["plugin", "install", alpha], ["plugin", "install", tasteLoaded], ["plugin", "install", gamma], ["plugin", "install", escapingLoaded],
       ]);
       for (const call of calls) {
         expect(call.home).not.toBe(userHome);
@@ -129,14 +161,14 @@ if (fs.existsSync(hooks)) fs.writeFileSync(path.join(dest, "hooks.json"), fs.rea
       }
 
       // `mcp_config.json` is never left on disk; hooks.json is rebased to the staged plugin directory.
-      for (const name of ["alpha", "beta", "gamma"]) expect(fs.existsSync(path.join(stagedPluginsDir, name, "mcp_config.json"))).toBe(false);
+      for (const name of ["alpha", "gamma", "taste-skill"]) expect(fs.existsSync(path.join(stagedPluginsDir, name, "mcp_config.json"))).toBe(false);
       expect(fs.readFileSync(path.join(stagedPluginsDir, "alpha", "hooks.json"), "utf8")).toContain(path.join(stagedPluginsDir, "alpha", "bin", "run.sh"));
 
-      // All Fleet plugin MCPs (Commodore external + Chat .mcp.json + strict:false plugin.json) use unified ACP `plugin:<name>:<server>`.
+      // All Fleet plugin MCPs (Commodore external + Chat .mcp.json + marketplace-synthesized plugin.json) use unified ACP `plugin:<name>:<server>`.
       expect(built.mcp).toEqual([
         { name: "plugin:gamma:svc", transport: "http", url: "https://gamma.invalid/mcp", headers: { "X-Gamma": "tok-g" } },
         { name: "plugin:alpha:svc", transport: "stdio", command: path.join(alpha, "bin", "run.sh"), args: ["tok-a", "fallback"], env: { BASE: "base-val" } },
-        { name: "plugin:beta:svc", transport: "http", url: "https://beta.invalid/mcp", headers: { "X-Key": "tok-b" } },
+        { name: "plugin:taste-skill:svc", transport: "http", url: "https://taste.invalid/mcp", headers: { "X-Key": "tok-b" } },
       ]);
 
       // User CLI homes remained untouched and unmixed.

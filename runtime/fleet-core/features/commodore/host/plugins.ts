@@ -36,12 +36,12 @@ import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
  * ```
  * <root>/registry.json   마켓플레이스 목록(기본 제공·커스텀, 켜짐·상태)과 신뢰한 플러그인 버전 — Fleet 의 진실
  * <root>/claude/          `claude plugin …` 이 쓰는 CLAUDE_CONFIG_DIR(known_marketplaces·installed_plugins·cache)
- * <root>/loaded/          marketplace.json 이 구성 요소를 선언하는(strict:false) 플러그인의 자립 사본
+ * <root>/loaded/          plugin.json 없이 marketplace.json 항목이 구성 요소를 선언하는 플러그인의 자립 사본
  * ```
  *
  * 받기·설치는 Claude Code CLI 에 맡긴다(github·git·URL 출처, 인증, 캐시). 사용자 `~/.claude` 는 읽지도 쓰지도 않는다.
- * 세션은 설치본 경로를 로컬 플러그인으로 싣는다. strict:false 플러그인은 설치본에 plugin.json 이 없어 로컬로 실으면
- * 구성 요소가 비므로(CLI 2.1.310 실측) 사본을 만들고 marketplace 항목의 구성 요소 선언을 plugin.json 으로 옮긴다.
+ * 세션은 설치본 경로를 로컬 플러그인으로 싣는다. 설치본에 plugin.json 이 없으면 로컬로 실을 때 구성 요소가 비거나
+ * agy 변환기가 플러그인 구조를 인식하지 못하므로 사본을 만들고 marketplace 항목의 선언을 plugin.json 으로 옮긴다.
  * Console 프로세스는 플러그인 코드를 실행하지 않는다 — 싣는 쪽은 언제나 세션의 Claude 자식이다.
  */
 
@@ -972,16 +972,29 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const bundledVersion = (id: string, document: MarketplaceDocument, entry: MarketplaceEntry, dir: string): string | undefined =>
     text(manifestOf(dir).version, 128) ?? text(entry.version, 128) ?? cachedRevision(id, document, entry)?.slice(0, 12);
 
+  const embeddedEntryOf = (dir: string, plugin: string): MarketplaceEntry | undefined => {
+    const file = path.join(dir, ".claude-plugin", "marketplace.json");
+    if (!staysInside(dir, file)) return undefined;
+    const raw = readJson(file);
+    if (!isRecord(raw) || !Array.isArray(raw.plugins)) return undefined;
+    return raw.plugins.find((entry): entry is MarketplaceEntry => isRecord(entry) && entry.name === plugin && (entry.source === "./" || entry.source === "."));
+  };
+
   /**
-   * 세션이 실을 디렉터리. 설치본에 plugin.json 이 있거나 marketplace 항목이 strict 이면 설치본 그대로다.
-   * strict:false 이면 설치본을 `loaded/` 로 복사하고 항목의 구성 요소 선언을 plugin.json 으로 쓴다.
+   * 세션이 실을 디렉터리. 설치본에 plugin.json 이 있으면 설치본 그대로다.
+   * plugin.json 이 없고 마켓플레이스 항목(strict:false 또는 strict 미지정 등)이 있으면 설치본을 `loaded/` 로
+   * 복사(dereference: false)하고 정확한 항목의 선언을 plugin.json 으로 써서 Claude·agy 양쪽이 자립 플러그인으로 읽게 한다.
    */
   const loadDirOf = (id: string, install: InstallRecord | undefined = installed()[id]?.[0]): string | null => {
     if (!install?.installPath || !fs.existsSync(install.installPath)) return null;
-    const entry = entryOf(id);
     const ownManifest = fs.existsSync(path.join(install.installPath, ".claude-plugin", "plugin.json"));
-    if (ownManifest || entry?.strict !== false) return install.installPath;
+    if (ownManifest) return install.installPath;
     const { plugin, marketplace } = splitPluginId(id);
+    // 새 호환 경로는 설치본 자체의 루트 선언만 사용한다. 이후 갱신된 카탈로그의
+    // 구성 요소를 이미 설치한 버전에 덧붙이지 않는다. strict:false 경로는 종전대로 둔다.
+    const installedEntry = embeddedEntryOf(install.installPath, plugin);
+    const entry = installedEntry ?? entryOf(id);
+    if (!entry || (!installedEntry && entry.strict !== false)) return install.installPath;
     const target = path.join(loadedRoot, marketplace, plugin, path.basename(install.installPath));
     if (fs.existsSync(path.join(target, ".claude-plugin", "plugin.json"))) return target;
     fs.rmSync(path.join(loadedRoot, marketplace, plugin), { recursive: true, force: true });
@@ -989,11 +1002,14 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     fs.cpSync(install.installPath, target, { recursive: true, dereference: false, filter: (source) => path.basename(source) !== ".in_use" });
     const manifest: Record<string, unknown> = { name: plugin };
     if (typeof entry.version === "string") manifest.version = entry.version;
+    else if (typeof install.version === "string" && install.version.trim()) manifest.version = install.version;
     if (typeof entry.description === "string") manifest.description = entry.description;
     for (const key of COMPONENT_KEYS) if (entry[key] !== undefined) manifest[key] = entry[key];
-    fs.mkdirSync(path.join(target, ".claude-plugin"), { recursive: true });
-    fs.rmSync(path.join(target, ".claude-plugin", "marketplace.json"), { force: true });
-    fs.writeFileSync(path.join(target, ".claude-plugin", "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    const metaDir = path.join(target, ".claude-plugin");
+    if (fs.lstatSync(metaDir, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(metaDir);
+    fs.mkdirSync(metaDir, { recursive: true });
+    fs.rmSync(path.join(metaDir, "marketplace.json"), { force: true });
+    fs.writeFileSync(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
     return target;
   };
 
