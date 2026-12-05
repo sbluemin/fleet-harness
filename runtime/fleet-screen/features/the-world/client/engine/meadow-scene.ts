@@ -18,6 +18,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  NormalBlending,
   Object3D,
   OctahedronGeometry,
   PlaneGeometry,
@@ -68,9 +69,7 @@ import {
   FOUNTAIN_WATER_FRAGMENT,
   FOUNTAIN_WATER_VERTEX,
   GLSL3_TONEMAP_AND_COLORSPACE,
-  HIGHLIGHT_FRAGMENT,
   HIGHLIGHT_VERTEX,
-  HOLO_TABLE_RING_FRAGMENT,
   HOLO_TABLE_RING_VERTEX,
   ROAD_RIBBON_FRAGMENT,
   ROAD_RIBBON_VERTEX,
@@ -505,11 +504,11 @@ export function createMeadowScene(
     side: DoubleSide,
   }));
   const matCrystal = ownMat(new MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0x7dd3fc,
-    emissiveIntensity: 0.85,
-    roughness: 0.16,
-    metalness: 0.18,
+    color: 0xf4ead8,
+    emissive: 0xe6b45c,
+    emissiveIntensity: 0.08,
+    roughness: 0.56,
+    metalness: 0.08,
   }));
 
   const matWindow = ownMat(new MeshStandardMaterial({
@@ -1107,16 +1106,17 @@ export function createMeadowScene(
   routineRotorInst.count = 0;
   root.add(routineRotorInst);
 
-  // 실시간 작업/질문/경보 상태 비콘 + 지면 펄스 링 (2 draw calls로 전 마을 상태 표현, 지형 리빌드 불필요)
+  // 경보·확인 필요 상태의 은은한 별빛 반딧불 표식 + 지면 오라 링 (평상시 작업 구역의 불투명 하늘색 다이아몬드 제거)
   const matStatusBeacon = ownMat(new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.48,
+    depthWrite: false,
   }));
   const matStatusRing = ownMat(new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.24,
     depthWrite: false,
   }));
   const statusBeaconInst = new InstancedMesh(unitGeos.octahedron, matStatusBeacon, MAX_STATUS_BEACONS);
@@ -1196,30 +1196,71 @@ export function createMeadowScene(
     readonly phase: number;
   }[] = [];
 
-  // 활성 작업 구역 3D 현장 시각화: 회전 홀로그램 작전 테이블/도면 링 + 지붕 굴뚝 연기 입자 (단일 InstancedMesh 재사용)
+  // 구역 석조 표지석 & 활성/호버 시에만 은은히 피어오르는 별빛 반딧불 오라 + 지붕 굴뚝 연기 입자 (단일 InstancedMesh 재사용)
   const MAX_HOLO_TABLES = 24;
   const SMOKE_PUFFS_PER_ROOF = 4;
   const MAX_ACTIVE_SMOKE = MAX_HOLO_TABLES * SMOKE_PUFFS_PER_ROOF;
 
-  const holoTableBaseGeo = markSharedGeometry(new CylinderGeometry(0.38, 0.46, 0.48, 8));
-  holoTableBaseGeo.translate(0, 0.24, 0);
-  const holoRingGeo = markSharedGeometry(new PlaneGeometry(1.75, 1.75));
+  const WAYMARKER_AURA_FRAGMENT = /* glsl */ `
+in vec2 vUv;
+in vec3 vColor;
+in float vSeed;
+out vec4 fragColor;
+
+uniform float uTime;
+uniform float uNight;
+
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float breath = 0.86 + 0.14 * sin(uTime * 1.85 + vSeed);
+  // 석조 표지석 상단에 부드럽게 감도는 따뜻한 별빛 안개 + 공전 반딧불 3알
+  float softPool = exp(-r * r * 4.4) * (1.0 - smoothstep(0.58, 1.0, r));
+  float mistRing = (1.0 - smoothstep(0.0, 0.18, abs(r - 0.54))) * 0.34;
+  float fireflies = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float ang = uTime * (0.72 + fi * 0.14) + vSeed + fi * 2.0943951;
+    float orbitR = 0.34 + 0.12 * sin(uTime * 1.1 + fi * 1.9 + vSeed);
+    vec2 fp = vec2(cos(ang), sin(ang)) * orbitR;
+    float d = length(p - fp);
+    float twinkle = 0.62 + 0.38 * sin(uTime * 3.1 + fi * 2.4 + vSeed);
+    fireflies += exp(-d * d * 58.0) * twinkle;
+  }
+
+  vec3 warmGold = vec3(0.96, 0.80, 0.44);
+  vec3 honeyCore = vec3(1.0, 0.93, 0.72);
+  vec3 tint = mix(warmGold, vColor, 0.22);
+  vec3 col = mix(tint, honeyCore, clamp(softPool * 0.45 + fireflies * 0.55, 0.0, 0.82));
+
+  float alpha = clamp((softPool * 0.34 + mistRing * 0.24 + fireflies * 0.52) * breath * mix(0.32, 0.52, uNight), 0.0, 0.46);
+  if (alpha < 0.01) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
+  const holoTableBaseGeo = markSharedGeometry(new CylinderGeometry(0.24, 0.34, 0.54, 8));
+  holoTableBaseGeo.translate(0, 0.27, 0);
+  const holoRingGeo = markSharedGeometry(new PlaneGeometry(1.05, 1.05));
   holoRingGeo.rotateX(-Math.PI * 0.5);
   const matHoloRing = markSharedMaterial(new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     side: DoubleSide,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
     },
     vertexShader: HOLO_TABLE_RING_VERTEX,
-    fragmentShader: HOLO_TABLE_RING_FRAGMENT,
+    fragmentShader: WAYMARKER_AURA_FRAGMENT,
   }));
 
-  const holoTableInst = new InstancedMesh(holoTableBaseGeo, matStoneDark, MAX_HOLO_TABLES);
+  const holoTableInst = new InstancedMesh(holoTableBaseGeo, matStone, MAX_HOLO_TABLES);
   holoTableInst.instanceMatrix.setUsage(DynamicDrawUsage);
   holoTableInst.frustumCulled = false;
   holoTableInst.count = 0;
@@ -1243,6 +1284,8 @@ export function createMeadowScene(
     readonly z: number;
     readonly colorHex: number;
     readonly phase: number;
+    readonly isWorking: boolean;
+    readonly districtId?: string | undefined;
   }[] = [];
 
   let activeChimneySmokes: {
@@ -1998,40 +2041,90 @@ export function createMeadowScene(
     if (biomeParticleInst.instanceColor) biomeParticleInst.instanceColor.needsUpdate = true;
   }
 
-  // 심시티 구역 호버/선택 공유 하이라이트 링 + 부드러운 호버 발광 아우라 (0-GC)
+  // 구역 호버/선택 따뜻한 별빛 반딧불 오라 (비호버 시 완전히 사라지고 호버·선택 시 부드럽게 피어오름, 0-GC)
+  const DISTRICT_FIREFLY_AURA_FRAGMENT = /* glsl */ `
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform vec3 uColor;
+uniform float uTime;
+uniform float uSelected;
+uniform float uOpacity;
+
+void main() {
+  if (uOpacity <= 0.004) discard;
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float breath = 0.88 + 0.12 * sin(uTime * (uSelected > 0.5 ? 2.4 : 1.9));
+  // 부드러운 외곽 별빛 페더 링 (날카로운 SF 점선·코너 브래킷 제거)
+  float outerHalo = exp(-pow((r - 0.84) / 0.10, 2.0)) * (1.0 - smoothstep(0.92, 1.0, r));
+  float innerGlow = uSelected * exp(-pow((r - 0.66) / 0.09, 2.0)) * 0.42;
+  float softWash = smoothstep(0.94, 0.12, r) * mix(0.08, 0.14, uSelected);
+
+  // 둘레를 천천히 감도는 따뜻한 별빛 반딧불 입자 6알
+  float fireflies = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float ang = uTime * (0.42 + uSelected * 0.14) + fi * 1.0471975;
+    float rad = 0.83 + 0.04 * sin(uTime * 1.4 + fi * 1.7);
+    vec2 fp = vec2(cos(ang), sin(ang)) * rad;
+    float d = length(p - fp);
+    float twinkle = 0.58 + 0.42 * sin(uTime * 2.8 + fi * 2.1);
+    fireflies += exp(-d * d * 125.0) * twinkle;
+  }
+
+  vec3 warmStar = vec3(0.98, 0.84, 0.46);
+  vec3 honeyLight = vec3(1.0, 0.95, 0.78);
+  vec3 baseCol = mix(warmStar, uColor, 0.26);
+  vec3 col = mix(baseCol, honeyLight, clamp(outerHalo * 0.34 + fireflies * 0.62, 0.0, 0.85));
+
+  float rawAlpha = (outerHalo * mix(0.38, 0.52, uSelected) + innerGlow + softWash + fireflies * 0.56) * breath;
+  float alpha = clamp(rawAlpha * uOpacity, 0.0, mix(0.46, 0.58, uSelected));
+  if (alpha < 0.008) discard;
+  fragColor = vec4(col, alpha);
+${GLSL3_TONEMAP_AND_COLORSPACE}
+}
+`;
+
   const highlightGeo = new PlaneGeometry(2, 2);
   highlightGeo.rotateX(-Math.PI * 0.5);
   const hoverHighlightMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
+    blending: NormalBlending,
     uniforms: {
-      uColor: { value: new Color(0x38bdf8) },
+      uColor: { value: new Color(0xf6cf65) },
       uTime: { value: 0 },
       uSelected: { value: 0 },
+      uOpacity: { value: 0 },
     },
     vertexShader: HIGHLIGHT_VERTEX,
-    fragmentShader: HIGHLIGHT_FRAGMENT,
+    fragmentShader: DISTRICT_FIREFLY_AURA_FRAGMENT,
   });
   const selectedHighlightMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
+    blending: NormalBlending,
     uniforms: {
       uColor: { value: new Color(0xfbbf24) },
       uTime: { value: 0 },
       uSelected: { value: 1 },
+      uOpacity: { value: 1 },
     },
     vertexShader: HIGHLIGHT_VERTEX,
-    fragmentShader: HIGHLIGHT_FRAGMENT,
+    fragmentShader: DISTRICT_FIREFLY_AURA_FRAGMENT,
   });
-  const hoverAuraGeo = markSharedGeometry(new CylinderGeometry(0.96, 1.04, 0.44, 24, 1, true));
-  hoverAuraGeo.translate(0, 0.22, 0);
+  const hoverAuraGeo = markSharedGeometry(new CylinderGeometry(0.96, 1.04, 0.38, 24, 1, true));
+  hoverAuraGeo.translate(0, 0.19, 0);
   const hoverAuraMat = ownMat(new MeshBasicMaterial({
-    color: 0x38bdf8,
+    color: 0xf6d47a,
     transparent: true,
     opacity: 0,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     side: DoubleSide,
     depthWrite: false,
   }));
@@ -5950,7 +6043,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       hoverHighlightMesh.position.set(effectiveHover.x, gy + 0.11, effectiveHover.z);
       (hoverHighlightMat.uniforms["uColor"]!.value as Color).setHex(TONE_CRYSTAL_HEX[effectiveHover.tone]);
       hoverAuraMesh.position.set(effectiveHover.x, gy + 0.08, effectiveHover.z);
-      hoverAuraMat.color.setHex(TONE_CRYSTAL_HEX[effectiveHover.tone]);
+      hoverAuraMat.color
+        .setHex(0xf6d47a)
+        .lerp(hoverHighlightMat.uniforms["uColor"]!.value as Color, 0.22);
     }
   }
 
@@ -7444,7 +7539,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     crystalInst.count = animatedCrystals.length;
     crystalRingInst.count = animatedCrystals.length;
     for (let i = 0; i < animatedCrystals.length; i += 1) {
-      tmpInstColor.setHex(animatedCrystals[i]!.colorHex);
+      tmpInstColor.setHex(0xf3ead8).lerp(statusColorScratch.setHex(animatedCrystals[i]!.colorHex), 0.22);
       crystalInst.setColorAt(i, tmpInstColor);
     }
     if (crystalInst.instanceColor) crystalInst.instanceColor.needsUpdate = true;
@@ -7683,6 +7778,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       roofY: number,
       roofZ: number,
       colorHex: number,
+      isWorking: boolean,
+      districtId?: string,
     ) => {
       if (nextHoloTables.length < MAX_HOLO_TABLES) {
         const ygy = Math.max(0.08, getTerrainBaseHeight(yardX, yardZ));
@@ -7692,6 +7789,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           z: yardZ,
           colorHex,
           phase: yardX * 0.31 + yardZ * 0.27,
+          isWorking,
+          districtId,
         });
       }
       if (nextChimneySmokes.length < MAX_HOLO_TABLES) {
@@ -7713,12 +7812,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       if (v.hasError) {
         nextEmitters.push({ x: v.x, y: gy + 2.8, z: v.z, kind: "alert" });
-        pushBeacon(v.x, gy + 3.05, gy, v.z, 2.35, 0xf43f5e, 5.2, v.commodoreId, v.radius);
+        pushBeacon(v.x, gy + 2.85, gy, v.z, 1.95, 0xfb7185, 3.2, v.commodoreId, v.radius);
       } else if (v.needsAttention || v.openAsksCount > 0) {
         // 승인 대기 마을 중앙은 V1 호박빛 등불 후광 + 반딧불 입자(living-workflow-fx.ts)가 전담하므로 중복 링·비콘·빈땅 파티클을 생략한다.
-      } else if (v.workStep) {
-        pushBeacon(v.x, gy + 2.75, gy, v.z, 2.15, 0x38bdf8, 2.8, v.commodoreId, v.radius);
       }
+      // 일반 작업 중인 마을·구역은 석조 표지석의 은은한 반딧불 오라·굴뚝 연기·작업 스파크가 표현하므로 상공 불투명 하늘색 다이아몬드 비콘을 띄우지 않는다.
 
       let emittedOnDistrict = false;
       let addedDistrictHolo = false;
@@ -7727,16 +7825,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const roofY = dgy + districtRoofHeight(d.tier);
         if (d.hasError) {
           nextEmitters.push({ x: d.x, y: roofY, z: d.z, kind: "alert" });
-          pushBeacon(d.x, roofY + 0.85, dgy, d.z, d.radius * 0.72, 0xf43f5e, 5.2);
+          pushBeacon(d.x, roofY + 0.65, dgy, d.z, d.radius * 0.64, 0xfb7185, 3.2);
           emittedOnDistrict = true;
         } else if (d.needsAttention) {
           nextEmitters.push({ x: d.x, y: roofY, z: d.z, kind: "ask" });
-          pushBeacon(d.x, roofY + 0.80, dgy, d.z, d.radius * 0.70, 0xfbbf24, 3.6);
+          pushBeacon(d.x, roofY + 0.62, dgy, d.z, d.radius * 0.62, 0xf6cf65, 2.4);
           emittedOnDistrict = true;
         } else if (d.activeWorkStep) {
           const kind = classifyWorkStepFx(d.activeWorkStep);
           nextEmitters.push({ x: d.x, y: roofY, z: d.z, kind });
-          pushBeacon(d.x, roofY + 0.72, dgy, d.z, d.radius * 0.66, 0x38bdf8, 3.1);
           if (kind === "spark" && d.tier >= 2) {
             nextEmitters.push({ x: d.x + 0.35, y: roofY + 0.25, z: d.z - 0.35, kind: "smoke" });
           }
@@ -7771,7 +7868,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               break;
             }
           }
-          pushHoloAndSmoke(chosenX, chosenZ, d.x - 0.35, roofY + 0.18, d.z - 0.25, TONE_CRYSTAL_HEX[d.tone]);
+          pushHoloAndSmoke(
+            chosenX,
+            chosenZ,
+            d.x - 0.35,
+            roofY + 0.18,
+            d.z - 0.25,
+            TONE_CRYSTAL_HEX[d.tone],
+            Boolean(d.activeWorkStep),
+            d.id,
+          );
           addedDistrictHolo = true;
         }
       }
@@ -7788,7 +7894,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const roofY = primaryD
           ? Math.max(0.1, getTerrainBaseHeight(primaryD.x, primaryD.z)) + districtRoofHeight(primaryD.tier) + 0.18
           : gy + 1.85;
-        pushHoloAndSmoke(v.x, v.z, roofX, roofY, roofZ, TONE_CRYSTAL_HEX[v.tone]);
+        pushHoloAndSmoke(v.x, v.z, roofX, roofY, roofZ, TONE_CRYSTAL_HEX[v.tone], Boolean(v.workStep));
       }
     }
 
@@ -7798,7 +7904,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     activeChimneySmokes = nextChimneySmokes;
 
     statusBeaconInst.count = nextBeacons.length;
+    statusBeaconInst.visible = nextBeacons.length > 0;
     statusRingInst.count = nextBeacons.length;
+    statusRingInst.visible = nextBeacons.length > 0;
     for (let i = 0; i < nextBeacons.length; i += 1) {
       statusColorScratch.setHex(nextBeacons[i]!.colorHex);
       statusBeaconInst.setColorAt(i, statusColorScratch);
@@ -7808,12 +7916,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (statusRingInst.instanceColor) statusRingInst.instanceColor.needsUpdate = true;
 
     holoTableInst.count = nextHoloTables.length;
-    holoRingInst.count = nextHoloTables.length;
-    for (let i = 0; i < nextHoloTables.length; i += 1) {
-      statusColorScratch.setHex(nextHoloTables[i]!.colorHex);
-      holoRingInst.setColorAt(i, statusColorScratch);
-    }
-    if (holoRingInst.instanceColor) holoRingInst.instanceColor.needsUpdate = true;
+    holoRingInst.count = 0;
+    holoRingInst.visible = false;
 
     activeSmokeInst.count = nextChimneySmokes.length * SMOKE_PUFFS_PER_ROOF;
   }
@@ -8240,20 +8344,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         hoverFadeAlpha = 0;
       }
       if (hoverFadeAlpha > 0.01 && hoverDisplayedDistrict) {
-        const pulse = 1.0 + Math.sin(elapsed * 3.6) * 0.032;
+        const pulse = 1.0 + Math.sin(elapsed * 2.4) * 0.022;
         const r = hoverDisplayedDistrict.radius;
         hoverHighlightMesh.visible = true;
-        hoverHighlightMesh.scale.setScalar(r * (1.00 + 0.12 * hoverFadeAlpha) * pulse);
+        hoverHighlightMesh.scale.setScalar(r * (1.00 + 0.08 * hoverFadeAlpha) * pulse);
         hoverHighlightMat.uniforms["uTime"]!.value = elapsed;
+        hoverHighlightMat.uniforms["uOpacity"]!.value = hoverFadeAlpha;
         hoverAuraMesh.visible = true;
         hoverAuraMesh.scale.set(
-          r * (0.94 + 0.08 * hoverFadeAlpha) * pulse,
-          0.65 + 0.42 * hoverFadeAlpha,
-          r * (0.94 + 0.08 * hoverFadeAlpha) * pulse,
+          r * (0.94 + 0.06 * hoverFadeAlpha) * pulse,
+          0.55 + 0.32 * hoverFadeAlpha,
+          r * (0.94 + 0.06 * hoverFadeAlpha) * pulse,
         );
-        hoverAuraMat.opacity = hoverFadeAlpha * (0.18 + Math.sin(elapsed * 3.4) * 0.045);
+        hoverAuraMat.opacity = hoverFadeAlpha * (0.10 + Math.sin(elapsed * 2.4) * 0.024);
       } else {
         hoverHighlightMesh.visible = false;
+        hoverHighlightMat.uniforms["uOpacity"]!.value = 0;
         hoverAuraMesh.visible = false;
         hoverAuraMat.opacity = 0;
         if (!hoverActive) hoverDisplayedDistrict = null;
@@ -8334,22 +8440,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         bannerInstanced.instanceMatrix.needsUpdate = true;
       }
 
-      // Tier 5 크리스탈 등대 회전 · 부유 애니메이션 (InstancedMesh)
+      // Tier 5 성채 석조·등불 피니얼 및 기단 칼라 (차분한 동화풍 톤, 야간에만 은은한 등불 온기)
       if (animatedCrystals.length > 0) {
-        matCrystal.emissiveIntensity = 0.72 + nightFactor * 1.45;
+        matCrystal.emissiveIntensity = 0.06 + nightFactor * 0.54;
         for (let i = 0; i < animatedCrystals.length; i += 1) {
           const cr = animatedCrystals[i]!;
-          const bob = Math.sin(elapsed * 2.1 + cr.phase) * 0.16;
-          animPos.set(cr.x, cr.y + bob, cr.z);
-          animEuler.set(0.18 * Math.sin(elapsed * 1.4 + cr.phase), elapsed * 1.35 + cr.phase, 0);
+          const breath = Math.sin(elapsed * 1.1 + cr.phase) * 0.025;
+          animPos.set(cr.x, cr.y - cr.scale * 0.14 + breath, cr.z);
+          animEuler.set(0, elapsed * 0.32 + cr.phase, 0);
           animQuat.setFromEuler(animEuler);
-          animScale.set(cr.scale * 0.85, cr.scale * 1.45, cr.scale * 0.85);
+          animScale.set(cr.scale * 0.40, cr.scale * 0.58, cr.scale * 0.40);
           animMat.compose(animPos, animQuat, animScale);
           crystalInst.setMatrixAt(i, animMat);
 
-          animEuler.set(0.32 * Math.cos(elapsed * 1.1 + cr.phase), -elapsed * 0.9 + cr.phase, 0.26);
+          animPos.set(cr.x, cr.y - cr.scale * 0.42, cr.z);
+          animEuler.set(0, -elapsed * 0.18 + cr.phase, 0);
           animQuat.setFromEuler(animEuler);
-          animScale.setScalar(cr.scale * 1.55);
+          animScale.set(cr.scale * 0.46, cr.scale * 0.22, cr.scale * 0.46);
           animMat.compose(animPos, animQuat, animScale);
           crystalRingInst.setMatrixAt(i, animMat);
         }
@@ -8398,20 +8505,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             continue;
           }
           const wave = Math.sin(elapsed * bc.pulseSpeed + bc.phase);
-          const bob = wave * 0.16;
-          const bScale = 0.42 + (wave * 0.5 + 0.5) * 0.16;
+          const bob = wave * 0.06;
+          const bScale = 0.18 + (wave * 0.5 + 0.5) * 0.06;
           animPos.set(bc.x, bc.y + bob, bc.z);
-          animEuler.set(0, elapsed * 1.9 + bc.phase, 0);
+          animEuler.set(0, elapsed * 0.85 + bc.phase, 0);
           animQuat.setFromEuler(animEuler);
-          animScale.set(bScale, bScale * 1.55, bScale);
+          animScale.set(bScale, bScale * 1.28, bScale);
           animMat.compose(animPos, animQuat, animScale);
           statusBeaconInst.setMatrixAt(i, animMat);
 
-          const ringWave = ((elapsed * 0.65 + bc.phase * 0.3) % 1);
-          const rScale = bc.ringRadius * (0.75 + ringWave * 0.52);
+          const ringWave = ((elapsed * 0.45 + bc.phase * 0.3) % 1);
+          const rScale = bc.ringRadius * (0.78 + ringWave * 0.34);
           animPos.set(bc.x, bc.groundY + 0.09, bc.z);
           animQuat.identity();
-          animScale.set(rScale, 0.25, rScale);
+          animScale.set(rScale, 0.18, rScale);
           animMat.compose(animPos, animQuat, animScale);
           statusRingInst.setMatrixAt(i, animMat);
         }
@@ -8468,10 +8575,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         notePinInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 활성 작업 구역 회전 홀로그램 작전 테이블 & 도면 링 (2 draw calls, 비활성 시 0)
+      // 구역 석조 표지석 & 활성/호버/선택 시에만 피어오르는 은은한 별빛 반딧불 오라 (최대 2 draw calls, 비활성 오라 0)
       if (activeHoloTables.length > 0) {
         matHoloRing.uniforms["uTime"]!.value = elapsed;
         matHoloRing.uniforms["uNight"]!.value = nightFactor;
+        const hoveredId = lastHoveredDistrict?.id;
+        const selectedId = lastSelectedDistrict?.id;
+        let activeAuraCount = 0;
         for (let i = 0; i < activeHoloTables.length; i += 1) {
           const ht = activeHoloTables[i]!;
           animPos.set(ht.x, ht.y, ht.z);
@@ -8480,16 +8590,28 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           animMat.compose(animPos, animQuat, animScale);
           holoTableInst.setMatrixAt(i, animMat);
 
-          const bob = Math.sin(elapsed * 2.2 + ht.phase) * 0.06;
-          animPos.set(ht.x, ht.y + 0.72 + bob, ht.z);
-          animEuler.set(0, elapsed * 0.75 + ht.phase, 0);
-          animQuat.setFromEuler(animEuler);
-          animScale.set(1, 1, 1);
-          animMat.compose(animPos, animQuat, animScale);
-          holoRingInst.setMatrixAt(i, animMat);
+          const showAura = ht.isWorking
+            || (ht.districtId !== undefined && (ht.districtId === hoveredId || ht.districtId === selectedId));
+          if (showAura) {
+            const bob = Math.sin(elapsed * 1.7 + ht.phase) * 0.025;
+            animPos.set(ht.x, ht.y + 0.56 + bob, ht.z);
+            animEuler.set(0, elapsed * 0.35 + ht.phase, 0);
+            animQuat.setFromEuler(animEuler);
+            animScale.set(1, 1, 1);
+            animMat.compose(animPos, animQuat, animScale);
+            holoRingInst.setMatrixAt(activeAuraCount, animMat);
+            statusColorScratch.setHex(ht.colorHex);
+            holoRingInst.setColorAt(activeAuraCount, statusColorScratch);
+            activeAuraCount += 1;
+          }
         }
         holoTableInst.instanceMatrix.needsUpdate = true;
-        holoRingInst.instanceMatrix.needsUpdate = true;
+        holoRingInst.count = activeAuraCount;
+        holoRingInst.visible = activeAuraCount > 0;
+        if (activeAuraCount > 0) {
+          holoRingInst.instanceMatrix.needsUpdate = true;
+          if (holoRingInst.instanceColor) holoRingInst.instanceColor.needsUpdate = true;
+        }
       }
 
       // 활성 작업 구역 지붕 굴뚝 연기 입자 (부드러운 몽글 빌보드, 단일 InstancedMesh 1 draw call, 비활성 시 0)

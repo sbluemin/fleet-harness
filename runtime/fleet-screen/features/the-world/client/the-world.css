@@ -4887,25 +4887,29 @@ html[data-window-drag="true"] .the-world-root :is(
   font-weight: var(--weight-medium);
 }
 
-/* 별빛 비행(`overviewMode`) 중 원거리 마을 상공 반투명 항공 위치 핀 (최대 5개 + 거리 페이드) */
+/* 별빛 비행(`overviewMode`) 중 마을 상공 '장소 표식' 태그 — 원형 알약 캐릭터 이름표(`.the-world-nametag`)와 형태 언어 분리 */
 .the-world-sky-pin {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: oklch(12% 0 0 / 66%);
-  backdrop-filter: blur(8px);
-  border: 1px solid oklch(100% 0 0 / 20%);
-  color: oklch(96% 0 0);
+  gap: 5px;
+  padding: 4px 9px 4px 8px;
+  border-radius: 7px;
+  background: var(--world-sky-pin-bg, oklch(16% 0.026 254 / 78%));
+  backdrop-filter: blur(12px) saturate(130%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  border: 1px solid var(--world-sky-pin-border, oklch(86% 0.030 230 / 28%));
+  border-top: 2px solid var(--world-sky-pin-accent, color-mix(in oklch, var(--mongle-amber) 56%, oklch(90% 0.02 220 / 40%)));
+  color: var(--world-sky-pin-ink, oklch(97% 0.008 90));
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   white-space: nowrap;
   pointer-events: auto;
   cursor: pointer;
-  box-shadow: 0 4px 14px oklch(0% 0 0 / 32%);
+  box-shadow:
+    var(--world-sky-pin-shadow, 0 5px 16px oklch(0% 0 0 / 34%)),
+    inset 0 1px 0 var(--world-sky-pin-highlight, oklch(100% 0 0 / 16%));
   transition:
     background var(--duration-fast) var(--ease-soft),
     border-color var(--duration-fast) var(--ease-soft),
@@ -4913,20 +4917,20 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-sky-pin[data-aura-state="error"] {
-  border-color: color-mix(in oklch, var(--coral) 56%, transparent);
+  border-top-color: color-mix(in oklch, var(--coral) 76%, transparent);
 }
 
 .the-world-sky-pin[data-aura-state="attention"] {
-  border-color: color-mix(in oklch, var(--warn) 56%, transparent);
+  border-top-color: color-mix(in oklch, var(--warn) 78%, transparent);
 }
 
 .the-world-sky-pin[data-aura-state="working"] {
-  border-color: color-mix(in oklch, var(--aurora) 48%, transparent);
+  border-top-color: color-mix(in oklch, var(--aurora) 74%, transparent);
 }
 
 .the-world-sky-pin:hover {
-  background: oklch(18% 0 0 / 82%);
-  border-color: color-mix(in oklch, var(--mongle-amber) 68%, transparent);
+  background: var(--world-sky-pin-bg-hover, oklch(21% 0.028 254 / 88%));
+  border-color: color-mix(in oklch, var(--mongle-amber) 64%, var(--world-sky-pin-border, oklch(86% 0.030 230 / 28%)));
   transform: translateY(-2px);
 }
 
@@ -4939,10 +4943,11 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: var(--warn);
 }
 
-/* 원거리 3링 항공 표지 축약 형태 (티어 서브텍스트 숨김 · 슬림 패딩으로 스카이라인 정돈) */
+/* 원거리 3링 항공 표지 축약 형태 (둥근 사각 태그·지붕 아이콘·스템 유지로 캐릭터 이름표 알약과 혼동 방지) */
 .the-world-actor-anchor.is-distant .the-world-sky-pin {
-  padding: 2px 8px;
+  padding: 2px 7px 2px 6px;
   gap: 4px;
+  border-radius: 6px;
 }
 
 .the-world-actor-anchor.is-distant .the-world-sky-pin-tier {
@@ -4950,16 +4955,26 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-actor-anchor.is-distant .the-world-sky-pin-stem {
-  height: 10px;
-  opacity: 0.45;
+  height: 11px;
+  bottom: -11px;
+  opacity: 0.72;
+}
+
+.the-world-sky-pin-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--world-sky-pin-icon-ink, color-mix(in oklch, var(--mongle-amber) 74%, oklch(96% 0.01 90)));
+  opacity: 0.92;
 }
 
 .the-world-sky-pin-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-pill);
   flex-shrink: 0;
-  background: oklch(78% 0 0 / 68%);
+  background: var(--world-sky-pin-dot-idle, oklch(78% 0 0 / 68%));
 }
 
 .the-world-sky-pin-dot[data-aura-state="error"] {
@@ -4978,7 +4993,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-sky-pin-dot[data-aura-state="idle"] {
-  background: oklch(78% 0 0 / 68%);
+  background: var(--world-sky-pin-dot-idle, oklch(78% 0 0 / 68%));
 }
 
 .the-world-sky-pin-name {
@@ -4989,23 +5004,38 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-sky-pin-tier {
   padding: 1px 5px;
-  border-radius: var(--radius-pill);
-  background: oklch(100% 0 0 / 12%);
-  color: oklch(90% 0 0);
+  border-radius: 4px;
+  background: var(--world-sky-pin-tier-bg, oklch(100% 0 0 / 14%));
+  border: 1px solid var(--world-sky-pin-tier-border, oklch(100% 0 0 / 14%));
+  color: var(--world-sky-pin-tier-ink, oklch(94% 0.012 90));
   font-family: var(--font-code);
   font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
+  line-height: 1.25;
 }
 
 .the-world-sky-pin-stem {
   position: absolute;
   left: 50%;
-  bottom: -10px;
-  width: 1.5px;
-  height: 10px;
+  bottom: -14px;
+  width: 2px;
+  height: 14px;
   transform: translateX(-50%);
-  background: linear-gradient(to bottom, oklch(100% 0 0 / 48%), oklch(100% 0 0 / 0%));
+  background: var(--world-sky-pin-stem-bg, linear-gradient(to bottom, oklch(95% 0.018 88 / 78%), oklch(95% 0.018 88 / 0%)));
+  box-shadow: var(--world-sky-pin-stem-shadow, 0 0 3px oklch(10% 0.02 255 / 45%));
+  border-radius: 1px;
   pointer-events: none;
+}
+
+.the-world-sky-pin-stem::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -1px;
+  width: 4px;
+  height: 4px;
+  transform: translateX(-50%) rotate(45deg);
+  background: var(--world-sky-pin-stem-head, oklch(95% 0.018 88 / 86%));
 }
 
 .the-world-district-card {
@@ -15667,6 +15697,22 @@ html[data-window-drag="true"] .the-world-root :is(
   --apex-ink: var(--world-ink-plum);
   --crest-ink: var(--world-ink-amber);
   --role-commodore-ink: var(--world-ink-amber);
+  /* 낮 별빛 비행 하늘 핀('장소 표식') 전용 라이트-스톤 톤·고대비 티어·가시 스템 */
+  --world-sky-pin-bg: oklch(97.5% 0.012 92 / 86%);
+  --world-sky-pin-bg-hover: oklch(99% 0.008 92 / 94%);
+  --world-sky-pin-border: oklch(30% 0.030 238 / 28%);
+  --world-sky-pin-accent: oklch(44% 0.095 162 / 78%);
+  --world-sky-pin-ink: oklch(20% 0.026 248);
+  --world-sky-pin-icon-ink: oklch(36% 0.078 164);
+  --world-sky-pin-dot-idle: oklch(46% 0.024 242 / 72%);
+  --world-sky-pin-tier-bg: oklch(26% 0.028 242 / 12%);
+  --world-sky-pin-tier-border: oklch(28% 0.026 242 / 18%);
+  --world-sky-pin-tier-ink: oklch(22% 0.032 246);
+  --world-sky-pin-stem-bg: linear-gradient(to bottom, oklch(26% 0.030 246 / 76%), oklch(26% 0.030 246 / 0%));
+  --world-sky-pin-stem-head: oklch(28% 0.032 246 / 84%);
+  --world-sky-pin-stem-shadow: 0 0 3px oklch(99% 0.006 96 / 80%);
+  --world-sky-pin-shadow: 0 5px 14px oklch(22% 0.024 220 / 20%);
+  --world-sky-pin-highlight: oklch(100% 0 0 / 82%);
 }
 
 /* 노을: 따뜻한 살구·호박 스모크 글래스 톤으로 전 표면 및 임베드 호스트 정렬 */
@@ -15740,6 +15786,22 @@ html[data-window-drag="true"] .the-world-root :is(
   --control-field: color-mix(in oklch, var(--mongle-amber) 8%, oklch(19% 0.022 32 / 80%));
   --commodore-settings-line: color-mix(in oklch, var(--mongle-amber) 16%, oklch(88% 0.024 62 / 15%));
   --canvas-abyss: oklch(20% 0.024 32);
+  /* 노을 별빛 비행 하늘 핀('장소 표식') 따뜻한 호박 스모크 톤 */
+  --world-sky-pin-bg: color-mix(in oklch, var(--mongle-amber) 15%, oklch(20% 0.026 32 / 84%));
+  --world-sky-pin-bg-hover: color-mix(in oklch, var(--mongle-amber) 22%, oklch(24% 0.028 34 / 92%));
+  --world-sky-pin-border: color-mix(in oklch, var(--mongle-amber) 36%, oklch(92% 0.024 68 / 28%));
+  --world-sky-pin-accent: color-mix(in oklch, var(--mongle-amber) 76%, oklch(94% 0.04 72));
+  --world-sky-pin-ink: oklch(98% 0.012 82);
+  --world-sky-pin-icon-ink: oklch(88% 0.095 76);
+  --world-sky-pin-dot-idle: oklch(84% 0.03 72 / 74%);
+  --world-sky-pin-tier-bg: oklch(96% 0.022 76 / 16%);
+  --world-sky-pin-tier-border: oklch(96% 0.022 76 / 22%);
+  --world-sky-pin-tier-ink: oklch(97% 0.020 80);
+  --world-sky-pin-stem-bg: linear-gradient(to bottom, oklch(94% 0.055 74 / 82%), oklch(94% 0.055 74 / 0%));
+  --world-sky-pin-stem-head: oklch(94% 0.055 74 / 90%);
+  --world-sky-pin-stem-shadow: 0 0 3px oklch(14% 0.024 28 / 58%);
+  --world-sky-pin-shadow: 0 5px 16px oklch(12% 0.024 25 / 38%);
+  --world-sky-pin-highlight: oklch(96% 0.022 72 / 24%);
 }
 
 /* 밤: 맑은 별빛 남색 반투명 글래스 톤으로 무거운 불투명 박스 해소 */
@@ -15790,6 +15852,15 @@ html[data-window-drag="true"] .the-world-root :is(
   .keyboard-shortcuts-scrim
 ) {
   color-scheme: light;
+  --ink-abyss: oklch(96% 0.008 98);
+  --ink-deep: oklch(97.5% 0.007 98);
+  --ink-mid: oklch(94% 0.010 98);
+  --ink-veil: oklch(90% 0.012 98);
+  --ink-rim: oklch(32% 0.020 252 / 22%);
+  --ink-fog: oklch(44% 0.016 252);
+  --ink-muted: oklch(38% 0.018 252);
+  --ink-spectral: oklch(26% 0.022 252);
+  --ink-pearl: oklch(15% 0.024 252);
   --text-primary: oklch(18% 0.024 252);
   --text-secondary: oklch(34% 0.020 252);
   --text-tertiary: oklch(46% 0.016 252);
@@ -15798,6 +15869,7 @@ html[data-window-drag="true"] .the-world-root :is(
   --brass-bright: oklch(15% 0.024 252);
   --brass-ink: oklch(22% 0.024 252);
   --brass-quiet-ink: oklch(40% 0.018 252);
+  --canvas-abyss: oklch(96% 0.008 98);
   --surface-panel: oklch(98.5% 0.007 98 / 94%);
   --surface-panel-raised: oklch(99.4% 0.004 98 / 96%);
   --surface-glass: oklch(98% 0.008 98 / 92%);
@@ -15806,8 +15878,11 @@ html[data-window-drag="true"] .the-world-root :is(
   --popover-divider: oklch(32% 0.022 145 / 14%);
   --popover-icon-ink: oklch(34% 0.020 252);
   --dialog-face: oklch(98.5% 0.007 98 / 96%);
+  --dialog-cancel-face: oklch(94% 0.008 98);
   --surface-rim: oklch(32% 0.022 145 / 16%);
+  --surface-rim-strong: oklch(32% 0.022 145 / 26%);
   --hairline: oklch(32% 0.022 145 / 14%);
+  --hairline-strong: oklch(32% 0.022 145 / 24%);
   --control-rest: oklch(99% 0.005 98 / 86%);
   --control-rest-hover: oklch(100% 0.003 98 / 96%);
   --control-field: oklch(99.6% 0.003 98 / 92%);
@@ -16271,9 +16346,9 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 /* 1-4. 3D 마을·사령관·시설 표지 & 3D 점호 카드 (색·질감만, 위치·배치 미변경) */
+/* 하늘 핀(.the-world-sky-pin)은 원형 알약 이름표(.the-world-nametag)와 분리된 전용 장소 표식 토큰을 사용한다. */
 .the-world-root .the-world-nametag,
 .the-world-root .the-world-village-sign,
-.the-world-root .the-world-sky-pin,
 .the-world-root .the-world-guild-sign,
 .the-world-root .the-world-campfire-sign,
 .the-world-root .the-world-roundtable-sign,

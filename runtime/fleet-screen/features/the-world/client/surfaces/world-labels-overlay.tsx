@@ -59,14 +59,15 @@ const COLLIDE_Y_THRESHOLD_PX = 28;
 const INTERACT_EXTRA_HEIGHT_PX = 26;
 const WORK_TICKER_EXTRA_HEIGHT_PX = 24;
 const WORK_TICKER_BOX_WIDTH_PX = 188;
-const SPEECH_EXTRA_HEIGHT_PX = 46;
-const SPEECH_BOX_WIDTH_PX = 210;
+const SPEECH_EXTRA_HEIGHT_PX = 62;
+const SPEECH_BOX_WIDTH_PX = 256;
+const SPEECH_AVOID_MAX_SHIFT_PX = 96;
 const VILLAGE_BOX_WIDTH_PX = 192;
 const VILLAGE_SIGN_BOX_HEIGHT_PX = 30;
 const VILLAGE_GROUND_MAX_SHIFT_PX = 64;
-const SKY_PIN_BOX_WIDTH_PX = 132;
-const SKY_PIN_COMPACT_BOX_WIDTH_PX = 84;
-const SKY_PIN_BOX_HEIGHT_PX = 32;
+const SKY_PIN_BOX_WIDTH_PX = 144;
+const SKY_PIN_COMPACT_BOX_WIDTH_PX = 98;
+const SKY_PIN_BOX_HEIGHT_PX = 40;
 const SKY_PIN_MAX_SHIFT_PX = 104;
 const SKY_PIN_RING3_WORLD_R_M = 62;
 const SKY_PIN_COMPACT_DISTANCE_M = 48;
@@ -83,6 +84,10 @@ const VILLAGE_GROUND_FADE_START_M = 20;
 const VILLAGE_GROUND_HIDE_DISTANCE_M = 28;
 const ACTOR_GROUND_FADE_START_M = 20;
 const ACTOR_GROUND_HIDE_DISTANCE_M = 26;
+const ACTOR_FLIGHT_FADE_START_M = 10;
+const ACTOR_FLIGHT_HIDE_DISTANCE_M = 14;
+const ACTOR_FLIGHT_CAM_FADE_START_M = 16;
+const ACTOR_FLIGHT_CAM_HIDE_DISTANCE_M = 22;
 const EDGE_SAFE_PADDING_PX = 14;
 const TOP_HUD_CLEARANCE_PX = 80;
 const TOP_HUD_HARD_HIDE_PX = 64;
@@ -149,6 +154,7 @@ interface DeclutterSlot {
   distance: number;
   distant: boolean;
   hideSpeech: boolean;
+  hasSpeech: boolean;
   opacity: number;
   scale: number;
   speechOffsetY: number;
@@ -784,6 +790,7 @@ export const WorldLabelsOverlay = memo(
           opacity: number,
           scale: number,
           speechOffsetY: number,
+          hasSpeech = false,
         ) => {
           let slot = pool[slotCount];
           if (!slot) {
@@ -800,6 +807,7 @@ export const WorldLabelsOverlay = memo(
               distance,
               distant,
               hideSpeech,
+              hasSpeech,
               opacity,
               scale,
               speechOffsetY,
@@ -818,6 +826,7 @@ export const WorldLabelsOverlay = memo(
             slot.distance = distance;
             slot.distant = distant;
             slot.hideSpeech = hideSpeech;
+            slot.hasSpeech = hasSpeech;
             slot.opacity = opacity;
             slot.scale = scale;
             slot.speechOffsetY = speechOffsetY;
@@ -874,12 +883,18 @@ export const WorldLabelsOverlay = memo(
           const hideSpeech = hasSpeech && !isPriority && p.distance >= SPEECH_HIDE_DISTANCE_M;
           const activeSpeech = hasSpeech && !hideSpeech;
           const hasTicker = !activeSpeech && tickerActors.has(p.actorId);
-          // 지상 시점에서는 플레이어 반경 26m 초과 비긴급 원거리 이름표를 부드럽게 숨겨 지붕 투시 겹침 차단
-          // 단, 실시간 작업 티커가 활성인 목표 지휘관·사령관은 타 구역 시점에서도 가시 투영을 유지한다.
+          // 지상 시점에서는 반경 26m 초과, 별빛 비행 시에는 근접 저공 통과 외 원거리 비긴급 이름표를 숨겨
+          // 지붕 투시 겹침과 항공 마을 하늘 핀(.the-world-sky-pin)과의 혼동을 차단한다.
+          // 우선순위(선택·근접·확인 필요), 활성 말풍선, 실시간 작업 티커는 유지한다.
           const actorPlayerDist = p.playerDist ?? p.distance;
-          if (!isFlying && !isPriority && !activeSpeech && !hasTicker && actorPlayerDist > ACTOR_GROUND_HIDE_DISTANCE_M) {
-            applyAnchorPosition(`actor:${p.actorId}`, el, p.x, p.y, false);
-            continue;
+          if (!isPriority && !activeSpeech && !hasTicker) {
+            if (
+              (!isFlying && actorPlayerDist > ACTOR_GROUND_HIDE_DISTANCE_M)
+              || (isFlying && (actorPlayerDist > ACTOR_FLIGHT_HIDE_DISTANCE_M || p.distance > ACTOR_FLIGHT_CAM_HIDE_DISTANCE_M))
+            ) {
+              applyAnchorPosition(`actor:${p.actorId}`, el, p.x, p.y, false);
+              continue;
+            }
           }
           let actorOpacity = p.opacity ?? 1;
           let actorScale = p.scale ?? 1;
@@ -891,6 +906,18 @@ export const WorldLabelsOverlay = memo(
             );
             actorOpacity *= 1 - tFade * 0.88;
             actorScale *= 1 - tFade * 0.12;
+          } else if (isFlying && !isPriority && !activeSpeech && !hasTicker) {
+            const tPlayerFade = actorPlayerDist > ACTOR_FLIGHT_FADE_START_M
+              ? Math.min(1, (actorPlayerDist - ACTOR_FLIGHT_FADE_START_M) / (ACTOR_FLIGHT_HIDE_DISTANCE_M - ACTOR_FLIGHT_FADE_START_M))
+              : 0;
+            const tCamFade = p.distance > ACTOR_FLIGHT_CAM_FADE_START_M
+              ? Math.min(1, (p.distance - ACTOR_FLIGHT_CAM_FADE_START_M) / (ACTOR_FLIGHT_CAM_HIDE_DISTANCE_M - ACTOR_FLIGHT_CAM_FADE_START_M))
+              : 0;
+            const tFlightFade = Math.max(tPlayerFade, tCamFade);
+            if (tFlightFade > 0) {
+              actorOpacity *= 1 - tFlightFade * 0.9;
+              actorScale *= 1 - tFlightFade * 0.12;
+            }
           } else if (hasTicker) {
             actorOpacity = Math.max(actorOpacity, 0.84);
             actorScale = Math.max(actorScale, 0.88);
@@ -905,6 +932,7 @@ export const WorldLabelsOverlay = memo(
                 ? 2
                 : 3;
           const hasTallBadge = tallBadgeActors.has(p.actorId);
+          const speechLiftPx = activeSpeech ? Math.abs(p.speechOffsetY ?? 0) : 0;
           const actorBoxWidth = activeSpeech
             ? SPEECH_BOX_WIDTH_PX
             : hasTicker
@@ -912,7 +940,7 @@ export const WorldLabelsOverlay = memo(
               : COLLIDE_X_THRESHOLD_PX;
           const actorBoxHeight =
             COLLIDE_Y_THRESHOLD_PX
-            + (activeSpeech ? SPEECH_EXTRA_HEIGHT_PX : 0)
+            + (activeSpeech ? SPEECH_EXTRA_HEIGHT_PX + speechLiftPx : 0)
             + (hasTallBadge ? INTERACT_EXTRA_HEIGHT_PX : 0)
             + (hasTicker ? WORK_TICKER_EXTRA_HEIGHT_PX : 0);
           pushSlot(
@@ -930,6 +958,7 @@ export const WorldLabelsOverlay = memo(
             actorOpacity,
             actorScale,
             p.speechOffsetY ?? 0,
+            activeSpeech,
           );
         }
         // 프레임 투영 목록에서 제외된 DOM 앵커는 이전 좌표에 잔류하지 않도록 즉시 숨김 처리
@@ -1016,18 +1045,18 @@ export const WorldLabelsOverlay = memo(
             const cx = vw * 0.5;
             const halfW = boxW * 0.5;
             if (
-              Math.abs(slotX - cx) < 104 + halfW * 0.5
-              && slotY > vh * 0.34
+              Math.abs(slotX - cx) < 96 + halfW
+              && slotY > vh * 0.33
               && slotY - boxH < vh * 0.64
             ) {
-              const liftedY = vh * 0.31;
+              const liftedY = vh * 0.30;
               const hudCeiling = TOP_HUD_CLEARANCE_PX;
               if (liftedY - boxH >= hudCeiling + 4) {
                 slotY = liftedY;
               } else {
                 const minSafeX = halfW + EDGE_SAFE_PADDING_PX;
                 const maxSafeX = Math.max(minSafeX, vw - halfW - EDGE_SAFE_PADDING_PX);
-                const sideOffset = 110 + halfW * 0.5;
+                const sideOffset = 104 + halfW;
                 const pushedX = slotX < cx ? cx - sideOffset : cx + sideOffset;
                 slotX = Math.max(minSafeX, Math.min(maxSafeX, pushedX));
               }
@@ -1244,7 +1273,25 @@ export const WorldLabelsOverlay = memo(
             if (Math.abs(curr.x - other.x) >= halfW) continue;
             const otherTop = other.y - other.boxHeight;
             const otherBottom = other.y;
-            if (candTop < otherBottom - 2 && otherTop < candBottom - 2) {
+            const yMargin = curr.hasSpeech || other.hasSpeech ? 4 : -2;
+            if (candTop < otherBottom + yMargin && otherTop < candBottom + yMargin) {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        const overlapsSpeechSlot = (curr: DeclutterSlot, candY: number, limit: number): boolean => {
+          const candTop = candY - curr.boxHeight;
+          const candBottom = candY;
+          for (let j = 0; j < limit; j += 1) {
+            const other = pool[j]!;
+            if (!other.hasSpeech || other.opacity <= 0.15) continue;
+            const halfW = (curr.boxWidth + other.boxWidth) * 0.5;
+            if (Math.abs(curr.x - other.x) >= halfW) continue;
+            const otherTop = other.y - other.boxHeight;
+            const otherBottom = other.y;
+            if (candTop < otherBottom + 4 && otherTop < candBottom + 4) {
               return true;
             }
           }
@@ -1254,18 +1301,42 @@ export const WorldLabelsOverlay = memo(
         // 2D screen-space priority vertical stagger (0-GC, top HUD safe margin):
         // Anchor transforms use translate(-50%, -100%), so each box spans [y - boxHeight, y].
         const repelSlotAgainstPrior = (curr: DeclutterSlot, limit: number): boolean => {
+          const collidesSpeech = overlapsSpeechSlot(curr, curr.y, limit);
+          const effectiveMaxShift = collidesSpeech
+            ? Math.max(curr.maxShift, SPEECH_AVOID_MAX_SHIFT_PX)
+            : curr.maxShift;
           const hudHardHide = resolveHudHardHide(curr.x, curr.boxWidth);
-          const minY = Math.max(curr.baseY - curr.maxShift, hudHardHide + curr.boxHeight);
-          const maxY = Math.min(curr.baseY + curr.maxShift, vh - 14);
+          const minY = Math.max(curr.baseY - effectiveMaxShift, hudHardHide + curr.boxHeight);
+          const maxY = Math.min(curr.baseY + effectiveMaxShift, vh - 14);
 
           if (!hasOverlapAtY(curr, curr.y, limit)) {
             return false;
           }
 
           if (minY <= maxY) {
+            // 말풍선과 겹치는 인접 이름표는 말풍선 바로 위·아래 경계를 우선 탐색해 가로지름 없이 분리한다.
+            if (collidesSpeech) {
+              for (let j = 0; j < limit; j += 1) {
+                const other = pool[j]!;
+                if (!other.hasSpeech || other.opacity <= 0.15) continue;
+                const halfW = (curr.boxWidth + other.boxWidth) * 0.5;
+                if (Math.abs(curr.x - other.x) >= halfW) continue;
+                const clearUp = other.y - other.boxHeight - 6;
+                if (clearUp >= minY && clearUp <= maxY && !hasOverlapAtY(curr, clearUp, limit)) {
+                  curr.y = clearUp;
+                  return false;
+                }
+                const clearDown = other.y + curr.boxHeight + 6;
+                if (clearDown >= minY && clearDown <= maxY && !hasOverlapAtY(curr, clearDown, limit)) {
+                  curr.y = clearDown;
+                  return false;
+                }
+              }
+            }
+
             // 다중 마을이 같은 시선축에 일렬로 겹칠 때(18마을 3중 링 스카이라인) 상·하 수직 스태거 레인을 순차 탐색해 첫 비겹침 위치를 선택
             const step = curr.boxHeight + 6;
-            const maxSteps = Math.max(1, Math.min(4, Math.ceil(curr.maxShift / Math.max(12, step))));
+            const maxSteps = Math.max(1, Math.min(4, Math.ceil(effectiveMaxShift / Math.max(12, step))));
             for (let s = 1; s <= maxSteps; s += 1) {
               const upCand = curr.baseY - step * s;
               if (upCand >= minY && upCand <= maxY && !hasOverlapAtY(curr, upCand, limit)) {
@@ -1292,8 +1363,8 @@ export const WorldLabelsOverlay = memo(
               const otherBottom = other.y;
               if (currTop >= otherBottom || otherTop >= currBottom) continue;
 
-              const upY = curr.y + (otherTop - currBottom) - 4;
-              const downY = curr.y + (otherBottom - currTop) + 4;
+              const upY = curr.y + (otherTop - currBottom) - 6;
+              const downY = curr.y + (otherBottom - currTop) + 6;
               const canPushUp = upY >= minY;
               const canPushDown = downY <= maxY;
 
@@ -1324,15 +1395,19 @@ export const WorldLabelsOverlay = memo(
           const curr = pool[i]!;
           const stillColliding = repelSlotAgainstPrior(curr, i);
           if (stillColliding) {
-            if (curr.key.startsWith("actor:") && curr.priority === 1 && !curr.hideSpeech) {
+            if (curr.key.startsWith("actor:") && curr.hasSpeech && !curr.hideSpeech) {
               // 다중 집결 시 말풍선끼리 겹치면 하위 우선순위 말풍선만 자동 접고 compact 이름표 크기로 다시 충돌 해소
               curr.hideSpeech = true;
+              curr.hasSpeech = false;
               curr.boxWidth = COLLIDE_X_THRESHOLD_PX;
               curr.boxHeight = COLLIDE_Y_THRESHOLD_PX;
               curr.maxShift = COLLIDE_MAX_SHIFT_PX;
               curr.y = curr.baseY;
               const compactStillColliding = repelSlotAgainstPrior(curr, i);
               curr.opacity = compactStillColliding ? 0 : Math.max(curr.opacity, 0.88);
+            } else if (curr.key.startsWith("actor:") && overlapsSpeechSlot(curr, curr.y, i)) {
+              // 말풍선과 물리적으로 분리할 공간이 없으면 반투명으로 가로지르지 않고 깔끔히 숨김
+              curr.opacity = 0;
             } else if (curr.key.startsWith("village:")) {
               // 수직 스태거 한도를 넘어서까지 앞선 마을 표지와 겹치는 원경 마을 표지는 뭉개지지 않도록 깔끔히 숨김
               curr.opacity = 0;
@@ -1419,16 +1494,26 @@ export const WorldLabelsOverlay = memo(
             slot.opacity = 0;
           }
 
-          // 비행 중에는 비행 중인 제독 캐릭터 얼굴/실루엣 중앙을 가리는 원거리 마을·사령관 표지판 자동 숨김
-          if (
-            isFlying
-            && positions.player.visible
-            && slot.priority >= 3
-            && Math.abs(slot.x - positions.player.x) < 118
-            && slot.y > positions.player.y - 88
-            && slot.y < positions.player.y + 52
-          ) {
-            slot.opacity = 0;
+          // 비행 중에는 비행 중인 제독 캐릭터 얼굴·모자 중앙 실루엣과 겹치는 3D 시설 표지·이름표·하늘 핀을 우선순위 무관하게 회피한다.
+          // (overviewMode에서는 positions.player.visible이 false이므로 뷰포트 중앙 비행 실루엣 좌표를 폴백으로 사용)
+          if (isFlying && slot.opacity > 0.03) {
+            const admiralCx = positions.player.visible ? positions.player.x : vw * 0.5;
+            const admiralLeft = admiralCx - 96;
+            const admiralRight = admiralCx + 96;
+            const admiralTop = positions.player.visible ? positions.player.y - 44 : vh * 0.33;
+            const admiralBottom = positions.player.visible ? positions.player.y + 112 : vh * 0.64;
+            const slotLeft = slot.x - halfW;
+            const slotRight = slot.x + halfW;
+            const slotTop = slot.y - slot.boxHeight;
+            const slotBottom = slot.y;
+            if (
+              slotRight > admiralLeft
+              && slotLeft < admiralRight
+              && slotBottom > admiralTop
+              && slotTop < admiralBottom
+            ) {
+              slot.opacity = 0;
+            }
           }
 
           applyAnchorPosition(
@@ -1533,6 +1618,25 @@ export const WorldLabelsOverlay = memo(
                     onPointerDown={(e) => onVillageSignPointerDown(village, e)}
                     onClick={() => onVillageSignClick(village)}
                   >
+                    <span className="the-world-sky-pin-icon" aria-hidden="true">
+                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+                        <path
+                          d="M2.2 7.6L8 2.8l5.8 4.8v5.4a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V7.6Z"
+                          fill="currentColor"
+                          fillOpacity="0.22"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d="M6.4 14v-3.4h3.2V14"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
                     <span
                       className="the-world-sky-pin-dot"
                       data-aura-state={auraState}

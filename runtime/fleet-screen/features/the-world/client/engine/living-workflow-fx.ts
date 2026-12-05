@@ -424,6 +424,7 @@ void main() {
 const SKY_RING_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform float uCorePass;
+uniform float uNight;
 in vec2 vUv;
 in vec3 vNormalView;
 in vec3 vViewDir;
@@ -431,30 +432,34 @@ in vec3 vInstColor;
 out vec4 fragColor;
 
 void main() {
-  // 토러스 둘레를 따라 회전하는 황금 쉐브론 에너지 파동 + 미세 별빛 스파클 (과포화 블룸 억제)
+  // 반투명 금빛·민트빛 성운 헤일로 (부드러운 프레넬·가장자리 페이드로 불투명 흰 튜브/스티커 느낌 제거)
   float ang = vUv.x * 6.2831853;
   float tube = abs(vUv.y - 0.5) * 2.0;
-  float speed = mix(3.8, -6.0, uCorePass);
-  float chevron = 0.5 + 0.5 * sin(ang * 8.0 - uTime * speed + tube * 5.2);
-  float chevronSharp = smoothstep(0.32, 0.94, chevron);
-  float sparkle = pow(0.5 + 0.5 * sin(ang * 16.0 + uTime * 5.8), 4.5);
+  float speed = mix(1.25, -2.1, uCorePass);
+  float nebulaWave = 0.5 + 0.5 * sin(ang * 3.0 - uTime * speed + tube * 2.2);
+  float wisp = 0.5 + 0.5 * sin(ang * 7.0 + uTime * (speed * 1.35) - tube * 3.1);
+  float sparkle = pow(0.5 + 0.5 * sin(ang * 14.0 + uTime * 2.8), 6.0);
 
-  // 시선각 기반 프레넬 테두리 + 따뜻한 앰버-골드 코어 (흰색 날림 방지)
+  // 튜브 가장자리를 부드럽게 페이드하고 시선각 프레넬로 은은한 성운 테두리만 남김
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 1.75);
-  float coreBand = pow(clamp(ndv, 0.0, 1.0), 0.85);
+  float edgeFeather = pow(clamp(ndv, 0.0, 1.0), mix(1.35, 1.05, uCorePass));
+  float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 2.1) * smoothstep(0.04, 0.34, ndv);
 
-  vec3 amberCore = vec3(0.96, 0.64, 0.14);
-  vec3 warmGold = vec3(1.0, 0.86, 0.42);
-  vec3 baseCol = mix(amberCore, vInstColor, 0.68);
-  vec3 col = mix(baseCol, warmGold, clamp(chevronSharp * 0.34 + fresnel * 0.42 + sparkle * 0.24 + uCorePass * 0.16, 0.0, 0.72));
-  col *= (0.64 + chevronSharp * 0.34 + fresnel * 0.36 + sparkle * 0.18);
-  col = min(col, vec3(1.02, 0.88, 0.56));
+  // 낮에는 채도 있는 웜골드·민트 성운, 밤에는 부드럽게 빛나는 별빛 골드·민트
+  vec3 goldNebula = mix(vec3(0.88, 0.67, 0.24), vec3(0.98, 0.84, 0.44), uNight);
+  vec3 mintNebula = mix(vec3(0.30, 0.72, 0.64), vec3(0.54, 0.92, 0.82), uNight);
+  vec3 starDust = mix(vec3(0.98, 0.93, 0.76), vec3(1.0, 0.96, 0.84), uNight);
 
-  float alpha = mix(0.38, 0.78, clamp(coreBand * 0.58 + chevronSharp * 0.36 + fresnel * 0.44, 0.0, 1.0));
-  alpha *= mix(0.78, 0.84, uCorePass);
-  if (alpha < 0.01) discard;
-  fragColor = vec4(col, alpha);
+  float mintMix = smoothstep(0.24, 0.82, nebulaWave) * mix(0.62, 0.42, uCorePass);
+  vec3 haloCol = mix(goldNebula, mintNebula, mintMix);
+  haloCol = mix(haloCol, vInstColor, 0.24);
+  haloCol = mix(haloCol, starDust, clamp(sparkle * 0.42 + fresnel * 0.26 + uCorePass * 0.14, 0.0, 0.58));
+
+  float bodyAlpha = edgeFeather * (0.46 + wisp * 0.30 + nebulaWave * 0.24) + fresnel * 0.28 + sparkle * 0.22;
+  float maxAlpha = mix(mix(0.42, 0.54, uNight), mix(0.52, 0.64, uNight), uCorePass);
+  float alpha = clamp(bodyAlpha * mix(0.46, 0.60, uNight) * mix(0.84, 1.0, uCorePass), 0.0, maxAlpha);
+  if (alpha < 0.012) discard;
+  fragColor = vec4(haloCol, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -487,6 +492,7 @@ void main() {
 
 const WORK_HOLO_FRAGMENT = /* glsl */ `
 uniform float uTime;
+uniform float uNight;
 in vec2 vUv;
 in vec3 vNormalView;
 in vec3 vViewDir;
@@ -494,20 +500,19 @@ in vec3 vInstColor;
 out vec4 fragColor;
 
 void main() {
-  // 별빛 설계도 점선 아크 + 미세 눈금 펄스
+  // 작업 중인 마을 중앙의 은은한 별빛 반딧불 띠 (과한 SF 홀로그램 설계도 억제)
   float ang = vUv.x * 6.2831853;
-  float dash = smoothstep(0.12, 0.45, 0.5 + 0.5 * sin(ang * 10.0 - uTime * 2.4));
-  float ticks = smoothstep(0.65, 0.96, 0.5 + 0.5 * sin(ang * 30.0 + uTime * 1.4));
-  float pulse = 0.78 + 0.22 * sin(uTime * 3.2 + ang * 2.0);
+  float drift = 0.55 + 0.45 * sin(ang * 4.0 - uTime * 1.1);
+  float glint = pow(0.5 + 0.5 * sin(ang * 10.0 + uTime * 1.8), 5.0);
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float edge = mix(0.55, 1.0, pow(1.0 - clamp(ndv, 0.0, 1.0), 1.2));
+  float soft = pow(clamp(ndv, 0.0, 1.0), 1.25);
 
-  vec3 goldTint = vec3(1.0, 0.86, 0.42);
-  vec3 col = mix(vInstColor, goldTint, 0.45 + ticks * 0.35) * pulse;
-  col = min(col, vec3(1.0, 0.90, 0.60));
-  float alpha = (0.28 + dash * 0.44 + ticks * 0.22) * edge * 0.72;
+  vec3 warmGold = vec3(0.95, 0.78, 0.40);
+  vec3 col = mix(warmGold, vInstColor, 0.25);
+  col = mix(col, vec3(1.0, 0.94, 0.76), glint * 0.45);
+  float alpha = soft * (0.28 + drift * 0.32 + glint * 0.30) * mix(0.26, 0.44, uNight);
   if (alpha < 0.01) discard;
-  fragColor = vec4(col, alpha);
+  fragColor = vec4(col, clamp(alpha, 0.0, 0.38));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
@@ -714,7 +719,7 @@ interface TrailBead {
 
 interface SkyRingState {
   readonly x: number;
-  readonly y: number;
+  y: number;
   readonly z: number;
   readonly yaw: number;
   cooldown: number;
@@ -914,13 +919,13 @@ export function createLivingWorkflowFx(
   trailInst.renderOrder = 8;
   root.add(trailInst);
 
-  // 3. 마을 목표 진행 별빛 크리스탈 (외곽 유리 셸 + 내부 진행도 발광 코어, 2 InstancedMesh 풀)
-  const crystalOuterGeo = new OctahedronGeometry(0.62, 0);
+  // 3. 마을 목표 진행 은은한 별빛 등불 프리즘 (외곽 반투명 셸 + 내부 따뜻한 진행 코어, 2 InstancedMesh 풀)
+  const crystalOuterGeo = new OctahedronGeometry(0.28, 0);
   const crystalOuterMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.34,
-    blending: AdditiveBlending,
+    opacity: 0.24,
+    blending: NormalBlending,
     depthWrite: false,
   });
   const crystalOuterInst = new InstancedMesh(crystalOuterGeo, crystalOuterMat, MAX_CRYSTALS);
@@ -931,12 +936,12 @@ export function createLivingWorkflowFx(
   crystalOuterInst.renderOrder = 7;
   root.add(crystalOuterInst);
 
-  const crystalCoreGeo = new OctahedronGeometry(0.36, 0);
+  const crystalCoreGeo = new OctahedronGeometry(0.16, 0);
   const crystalCoreMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.92,
-    blending: AdditiveBlending,
+    opacity: 0.52,
+    blending: NormalBlending,
     depthWrite: false,
   });
   const crystalCoreInst = new InstancedMesh(crystalCoreGeo, crystalCoreMat, MAX_CRYSTALS);
@@ -947,17 +952,18 @@ export function createLivingWorkflowFx(
   crystalCoreInst.renderOrder = 8;
   root.add(crystalCoreInst);
 
-  // 4. 하늘 순찰 황금 별빛 링 8기 (GLSL3 회전 쉐브론/글로우 셰이더 외곽 링 + 코어 링, 비행 중에만 활성화)
-  const skyRingOuterGeo = new TorusGeometry(2.85, 0.19, 12, 36);
+  // 4. 하늘 순찰 반투명 금빛·민트빛 성운 별빛 링 8기 (부드러운 프레넬·가장자리 페이드, 비행 중에만 활성화)
+  const skyRingOuterGeo = new TorusGeometry(2.78, 0.115, 12, 40);
   const skyRingOuterMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     side: DoubleSide,
     uniforms: {
       uTime: { value: 0 },
       uCorePass: { value: 0 },
+      uNight: { value: 0 },
     },
     vertexShader: SKY_RING_VERTEX,
     fragmentShader: SKY_RING_FRAGMENT,
@@ -970,16 +976,17 @@ export function createLivingWorkflowFx(
   skyRingOuterInst.renderOrder = 9;
   root.add(skyRingOuterInst);
 
-  const skyRingCoreGeo = new TorusGeometry(2.38, 0.075, 8, 32);
+  const skyRingCoreGeo = new TorusGeometry(2.44, 0.048, 8, 36);
   const skyRingCoreMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     side: DoubleSide,
     uniforms: {
       uTime: { value: 0 },
       uCorePass: { value: 1 },
+      uNight: { value: 0 },
     },
     vertexShader: SKY_RING_VERTEX,
     fragmentShader: SKY_RING_FRAGMENT,
@@ -992,13 +999,13 @@ export function createLivingWorkflowFx(
   skyRingCoreInst.renderOrder = 10;
   root.add(skyRingCoreInst);
 
-  // 4b. 하늘 순찰 링 안쪽을 공전하는 작은 황금 별빛 룬 파티클 (링당 4개 × 8기 = 32, 1 Draw Call)
-  const skyRingRuneGeo = new OctahedronGeometry(0.15, 0);
+  // 4b. 하늘 순찰 링 안쪽을 공전하는 은은한 별빛 룬 파티클 (링당 4개 × 8기 = 32, 1 Draw Call)
+  const skyRingRuneGeo = new OctahedronGeometry(0.11, 0);
   const skyRingRuneMat = new MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.86,
-    blending: AdditiveBlending,
+    opacity: 0.62,
+    blending: NormalBlending,
     depthWrite: false,
   });
   const skyRingRuneInst = new InstancedMesh(skyRingRuneGeo, skyRingRuneMat, SKY_RING_TOTAL_RUNES);
@@ -1167,16 +1174,17 @@ export function createLivingWorkflowFx(
   mailboxSealInst.renderOrder = 9;
   root.add(mailboxSealInst);
 
-  // 7. 실시간 작업 공방 별빛 설계도 홀로그램 링 + 황금 공방 불꽃 (2 InstancedMesh 풀, 0-GC)
-  const workHoloRingGeo = new TorusGeometry(1.75, 0.055, 8, 36);
+  // 7. 실시간 작업 공방 은은한 별빛 반딧불 링 + 황금 공방 불꽃 (2 InstancedMesh 풀, 0-GC)
+  const workHoloRingGeo = new TorusGeometry(0.92, 0.024, 8, 32);
   const workHoloRingMat = new ShaderMaterial({
     glslVersion: GLSL3,
     transparent: true,
     depthWrite: false,
-    blending: AdditiveBlending,
+    blending: NormalBlending,
     side: DoubleSide,
     uniforms: {
       uTime: { value: 0 },
+      uNight: { value: 0 },
     },
     vertexShader: WORK_HOLO_VERTEX,
     fragmentShader: WORK_HOLO_FRAGMENT,
@@ -1397,7 +1405,9 @@ export function createLivingWorkflowFx(
     const rz = 78.0;
     const x = Math.cos(angle) * rx;
     const z = Math.sin(angle) * rz;
-    const y = 20.4 + Math.sin(idx * 1.35) * 1.4;
+    const gy = getGroundHeight(x, z);
+    // 성채 T5 지붕(~6.5m)과 링 반경(2.78m) 위로 충분한 여유를 확보하면서 비행 순항 고도(FLIGHT_TARGET_ALT 18m, max 48m) 내 유지
+    const y = Math.min(36.0, Math.max(22.0, gy + 18.0 + Math.sin(idx * 1.35) * 1.6));
     const tangentX = -Math.sin(angle) * rx;
     const tangentZ = Math.cos(angle) * rz;
     return {
@@ -2229,42 +2239,41 @@ export function createLivingWorkflowFx(
       const flashRatio = flash / 1.5;
 
       const gy = getGroundHeight(v.x, v.z);
-      const bobY = gy + 5.65 + Math.sin(elapsed * 2.1 + i * 1.3) * 0.28;
-      const spinY = elapsed * (0.95 + progress01 * 0.85 + flashRatio * 3.0) + i;
+      const bobY = gy + 3.85 + Math.sin(elapsed * 1.35 + i * 1.3) * 0.12;
+      const spinY = elapsed * (0.48 + progress01 * 0.40 + flashRatio * 1.8) + i;
 
-      // 외곽 크리스탈 셸
+      // 외곽 은은한 반투명 등불 프리즘 셸
       tmpPos.set(v.x, bobY, v.z);
-      tmpEuler.set(0.22 * Math.sin(elapsed * 1.4 + i), spinY, 0.16 * Math.cos(elapsed * 1.1 + i));
+      tmpEuler.set(0.08 * Math.sin(elapsed * 1.0 + i), spinY, 0.06 * Math.cos(elapsed * 0.9 + i));
       tmpQuat.setFromEuler(tmpEuler);
-      const outerScale = 1.0 + flashRatio * 0.55;
-      tmpScale.set(outerScale, outerScale * 1.35, outerScale);
+      const outerScale = 0.85 + flashRatio * 0.35;
+      tmpScale.set(outerScale, outerScale * 1.25, outerScale);
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
       crystalOuterInst.setMatrixAt(crystalCount, tmpMat);
 
-      // 0% 시안 → 50% 에메랄드 → 100% 황금빛 보간
+      // 0% 옅은 진주빛 → 50% 부드러운 세이지 민트 → 100% 따뜻한 별빛 골드 보간
       if (progress01 < 0.5) {
-        tmpColorA.setHex(0x38bdf8);
-        tmpColorB.setHex(0x34d399);
+        tmpColorA.setHex(0xe2d9c8);
+        tmpColorB.setHex(0x86efac);
         tmpColor.copy(tmpColorA).lerp(tmpColorB, progress01 * 2.0);
       } else {
-        tmpColorA.setHex(0x34d399);
-        tmpColorB.setHex(0xfde047);
+        tmpColorA.setHex(0x86efac);
+        tmpColorB.setHex(0xf6cf65);
         tmpColor.copy(tmpColorA).lerp(tmpColorB, (progress01 - 0.5) * 2.0);
       }
       if (flashRatio > 0) {
-        tmpColorB.setHex(0xfef08a);
-        tmpColor.lerp(tmpColorB, Math.min(1, flashRatio * 1.2)).multiplyScalar(1.0 + flashRatio * 0.85);
+        tmpColorB.setHex(0xfef3c7);
+        tmpColor.lerp(tmpColorB, Math.min(1, flashRatio * 0.85));
       }
       crystalOuterInst.setColorAt(crystalCount, tmpColor);
 
-      // 내부 진행도 발광 코어 (진행률에 비례해 커지며 밝아짐)
-      const coreScale = (0.38 + progress01 * 0.72) * (1.0 + flashRatio * 0.65);
-      tmpEuler.set(0, -spinY * 1.4, 0);
+      // 내부 따뜻한 진행 코어
+      const coreScale = (0.46 + progress01 * 0.50) * (1.0 + flashRatio * 0.38);
+      tmpEuler.set(0, -spinY * 1.2, 0);
       tmpQuat.setFromEuler(tmpEuler);
-      tmpScale.set(coreScale, coreScale * 1.38, coreScale);
+      tmpScale.set(coreScale, coreScale * 1.28, coreScale);
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
       crystalCoreInst.setMatrixAt(crystalCount, tmpMat);
-      tmpColor.multiplyScalar(1.35);
       crystalCoreInst.setColorAt(crystalCount, tmpColor);
 
       crystalCount += 1;
@@ -2293,57 +2302,78 @@ export function createLivingWorkflowFx(
     }
     if (skyRingsVisible) {
       skyRingOuterMat.uniforms["uTime"]!.value = elapsed;
+      skyRingOuterMat.uniforms["uNight"]!.value = nightFactor;
       skyRingCoreMat.uniforms["uTime"]!.value = elapsed;
+      skyRingCoreMat.uniforms["uNight"]!.value = nightFactor;
       for (let i = 0; i < SKY_RING_COUNT; i += 1) {
         const ring = skyRings[i]!;
-        const bobY = ring.y + Math.sin(elapsed * 2.0 + i * 0.85) * 0.34;
+        // 지형 고도 및 인근 마을(T5 성채 지붕 ~6.5m + 링 반경 2.78m) 위로 안전한 통과 고도 유지
+        const baseGy = getGroundHeight(ring.x, ring.z);
+        let minRoofClearY = baseGy + 17.5;
+        for (let vi = 0; vi < villages.length; vi += 1) {
+          const v = villages[vi]!;
+          const clearR = v.radius + 7.0;
+          const dx = ring.x - v.x;
+          const dz = ring.z - v.z;
+          if (dx * dx + dz * dz <= clearR * clearR) {
+            const vClearY = getGroundHeight(v.x, v.z) + 16.5;
+            if (vClearY > minRoofClearY) minRoofClearY = vClearY;
+          }
+        }
+        ring.y = Math.min(36.0, Math.max(22.0, minRoofClearY + Math.sin(i * 1.35) * 1.6));
+
+        const bobY = ring.y + Math.sin(elapsed * 1.5 + i * 0.85) * 0.28;
         const flash01 = ring.flashTimer / 0.9;
         const onCooldown = ring.cooldown > 0;
-        const outerScale = (onCooldown ? 0.86 : 1.0 + Math.sin(elapsed * 3.0 + i) * 0.04) + flash01 * 0.34;
+        const outerScale = (onCooldown ? 0.88 : 1.0 + Math.sin(elapsed * 2.2 + i) * 0.03) + flash01 * 0.24;
 
         tmpPos.set(ring.x, bobY, ring.z);
-        tmpEuler.set(0, ring.yaw, elapsed * 0.55 + i * 0.4);
+        tmpEuler.set(0, ring.yaw, elapsed * 0.35 + i * 0.4);
         tmpQuat.setFromEuler(tmpEuler);
         tmpScale.setScalar(outerScale);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         skyRingOuterInst.setMatrixAt(i, tmpMat);
 
         if (flash01 > 0.01) {
-          tmpColor.setHex(0xfde68a).multiplyScalar(0.95 + flash01 * 0.25);
+          tmpColor.setHex(0xfde68a);
         } else if (onCooldown) {
-          tmpColor.setHex(0x38bdf8).multiplyScalar(0.48);
+          tmpColor.setHex(0x6ee7b7).multiplyScalar(0.72);
         } else {
-          tmpColor.setHex(0xf59e0b).multiplyScalar(0.88);
+          tmpColor.setHex(0xf3c65f);
         }
         skyRingOuterInst.setColorAt(i, tmpColor);
 
-        const coreScale = (onCooldown ? 0.78 : 0.96) + flash01 * 0.34;
-        tmpEuler.set(0, ring.yaw, -elapsed * 1.35 - i * 0.6);
+        const coreScale = (onCooldown ? 0.82 : 0.96) + flash01 * 0.24;
+        tmpEuler.set(0, ring.yaw, -elapsed * 0.85 - i * 0.6);
         tmpQuat.setFromEuler(tmpEuler);
         tmpScale.setScalar(coreScale);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         skyRingCoreInst.setMatrixAt(i, tmpMat);
 
-        tmpColor.setHex(onCooldown && flash01 <= 0.01 ? 0x7dd3fc : (flash01 > 0.01 ? 0xfef3c7 : 0xfbbf24)).multiplyScalar(onCooldown ? 0.52 : 0.92);
+        tmpColor.setHex(onCooldown && flash01 <= 0.01 ? 0x99f6e4 : (flash01 > 0.01 ? 0xfef3c7 : 0x6ee7b7));
         skyRingCoreInst.setColorAt(i, tmpColor);
 
-        // 링 안쪽을 공전하는 작은 황금 별빛 룬 파티클 4개
+        // 링 안쪽을 공전하는 은은한 금빛·민트빛 별빛 룬 파티클 4개
         const rightX = Math.cos(ring.yaw);
         const rightZ = -Math.sin(ring.yaw);
-        const runeRad = (onCooldown ? 1.82 : 2.08) + flash01 * 0.32;
+        const runeRad = (onCooldown ? 1.88 : 2.12) + flash01 * 0.24;
         for (let r = 0; r < SKY_RING_RUNES_PER_RING; r += 1) {
           const idx = i * SKY_RING_RUNES_PER_RING + r;
-          const orbAng = elapsed * 1.45 + r * (Math.PI * 0.5) + i * 0.72;
+          const orbAng = elapsed * 1.05 + r * (Math.PI * 0.5) + i * 0.72;
           const ox = Math.cos(orbAng) * runeRad;
           const oy = Math.sin(orbAng) * runeRad;
           tmpPos.set(ring.x + rightX * ox, bobY + oy, ring.z + rightZ * ox);
-          tmpEuler.set(elapsed * 2.2 + r, elapsed * 3.1 + i, orbAng);
+          tmpEuler.set(elapsed * 1.4 + r, elapsed * 2.0 + i, orbAng);
           tmpQuat.setFromEuler(tmpEuler);
-          const runeScale = (0.78 + 0.28 * Math.sin(elapsed * 5.2 + idx)) * (onCooldown ? 0.65 : 1.0 + flash01 * 0.5);
+          const runeScale = (0.72 + 0.22 * Math.sin(elapsed * 3.6 + idx)) * (onCooldown ? 0.62 : 1.0 + flash01 * 0.36);
           tmpScale.setScalar(runeScale);
           tmpMat.compose(tmpPos, tmpQuat, tmpScale);
           skyRingRuneInst.setMatrixAt(idx, tmpMat);
-          tmpColor.setHex(onCooldown && flash01 <= 0.01 ? 0x7dd3fc : 0xfbbf24).multiplyScalar(onCooldown ? 0.55 : 0.96);
+          tmpColor.setHex(
+            onCooldown && flash01 <= 0.01
+              ? 0x99f6e4
+              : (r % 2 === 0 ? 0xf6cf65 : 0x6ee7b7),
+          );
           skyRingRuneInst.setColorAt(idx, tmpColor);
         }
       }
@@ -2635,23 +2665,24 @@ export function createLivingWorkflowFx(
       if (mailboxSealInst.instanceColor) mailboxSealInst.instanceColor.needsUpdate = true;
     }
 
-    // 7) 실시간 작업 공방 별빛 설계도 홀로그램 링 + 황금 공방 불꽃 갱신
+    // 7) 실시간 작업 공방 은은한 별빛 반딧불 링 + 황금 공방 불꽃 갱신
     if (workingVillageCount > 0) {
       workHoloRingMat.uniforms["uTime"]!.value = elapsed;
+      workHoloRingMat.uniforms["uNight"]!.value = nightFactor;
       let sparkWrite = 0;
       for (let i = 0; i < workingVillageCount; i += 1) {
         const wv = workingVillages[i]!;
         const gy = getGroundHeight(wv.x, wv.z);
-        const bobY = gy + 5.55 + Math.sin(elapsed * 1.7 + i * 1.1) * 0.22;
-        const ringScale = Math.min(1.45, Math.max(0.85, wv.radius / 5.4));
+        const bobY = gy + 2.55 + Math.sin(elapsed * 1.25 + i * 1.1) * 0.10;
+        const ringScale = Math.min(0.98, Math.max(0.72, wv.radius / 7.5));
 
         tmpPos.set(wv.x, bobY, wv.z);
-        tmpEuler.set(Math.PI * 0.5 + Math.sin(elapsed * 0.9 + i) * 0.14, elapsed * 0.65 + i * 0.8, Math.cos(elapsed * 0.8 + i) * 0.12);
+        tmpEuler.set(Math.PI * 0.5 + Math.sin(elapsed * 0.6 + i) * 0.06, elapsed * 0.32 + i * 0.8, Math.cos(elapsed * 0.5 + i) * 0.05);
         tmpQuat.setFromEuler(tmpEuler);
         tmpScale.setScalar(ringScale);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         workHoloRingInst.setMatrixAt(i, tmpMat);
-        tmpColor.setHex(wv.accentHex).multiplyScalar(0.92);
+        tmpColor.setHex(0xf5d076).lerp(tmpColorA.setHex(wv.accentHex), 0.22);
         workHoloRingInst.setColorAt(i, tmpColor);
 
         const sparksPerVillage = currentGraphicsQuality === "eco" ? 2 : WORK_SPARKS_PER_VILLAGE;
