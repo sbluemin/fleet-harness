@@ -590,7 +590,8 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-conversation > .objectives-commodore-retry { margin-top: var(--conversation-overlay-top, 0px); }
 .objectives-commodore-conversation:has(> .objectives-commodore-retry) .objectives-commodore-conversation-log { --conversation-overlay-top: 0px; }
 /* 데스크톱 사령관 채팅 — 우측 부유 엣지 스택(58px + 12px 여백)과 사람 말풍선이 겹치지 않도록 오른쪽 안쪽 여백을 확보한다. */
-:root:not([data-view-mode="mobile"]) .objectives-commodore-conversation .group-chat-log {
+:root:not([data-view-mode="mobile"]) .objectives-commodore-conversation .group-chat-log,
+.conversation-main > .conversation-body > .taskforce-conversation .group-chat-log {
   padding-right: max(84px, clamp(var(--space-4), 4cqi, 48px));
 }
 
