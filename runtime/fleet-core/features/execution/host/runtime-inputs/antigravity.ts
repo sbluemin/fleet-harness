@@ -9,7 +9,8 @@ import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin, ClaudeGa
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import { withHidden } from "@fleet-console/process";
 
-import { pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
+import { staysInside } from "../../../commodore/host/contained-path.js";
+import { COMPONENT_KEYS, pluginMcpServers, pluginNameOf } from "../../../commodore/host/plugins.js";
 import type { AgentToolGroup } from "../../shared/agent.js";
 import { serveToolGroups } from "../admiral-mcp.js";
 
@@ -62,6 +63,13 @@ const AGY_PLUGIN_CLI_TIMEOUT_MS = 30_000;
 const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]{0,127})(?::-([^}]*))?\}/g;
 // agy 변환기가 설치본 루트에 남기는 JSON 중 절대 경로(`${CLAUDE_PLUGIN_ROOT}`를 펼친 값)를 품을 수 있는 것.
 const ROOT_JSON_FILES = ["hooks.json"] as const;
+const PLUGIN_MANIFEST_PATHS = [
+  [".claude-plugin", "plugin.json"],
+  ["plugin.json"],
+  [".antigravity-plugin", "plugin.json"],
+  [".gemini-plugin", "plugin.json"],
+] as const;
+const PLUGIN_SEGMENT = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/;
 
 /**
  * Claude 세션이 받는 MCP·플러그인·추가 폴더를 agy 세션 입력(`mcp`·`additionalRoots`)으로 바꾼다.
@@ -112,8 +120,9 @@ export async function buildAntigravityRuntimeInputs(request: ClaudeSessionInputs
       if (staged) {
         releases.push(staged.release);
         additionalRoots.push(staged.root);
-        for (const { source, folder } of staged.mcpSources) {
-          for (const { name, config } of pluginMcpServers(source, pluginNameOf(source, folder))) {
+        for (const { source, folder, manifest } of staged.mcpSources) {
+          const pluginName = manifest ? folder : pluginNameOf(source, folder);
+          for (const { name, config } of pluginMcpServers(source, pluginName, manifest)) {
             const endpoint = externalEndpoint(name, config, env, baseEnv);
             if (endpoint) push(endpoint);
           }
@@ -143,14 +152,16 @@ function externalEndpoint(name: string, config: ClaudeGatewayExternalMcpServer, 
 /**
  * 명시적 Fleet 플러그인을 agy 변환본으로 세운 Fleet 소유 폴더. 실을 것이 없으면 null.
  *
- * 원본 설치본을 임시 사본·dereference 없이 `agy plugin install`에 직접 넘겨 agy 자체의 링크 경계 검사를 보존하고,
+ * 일반 설치본은 임시 사본·dereference 없이 `agy plugin install`에 직접 넘겨 agy 자체의 링크 경계 검사를 보존하고,
+ * `plugin.json` 없이 설치본 내부 `.claude-plugin/marketplace.json`(같은 이름, `source: "./"` 또는 `"."`)만 둔 Fleet
+ * 설치본은 원본을 건드리지 않고 `dereference: false` 임시 사본에 `plugin.json`(`wx`)만 세워 agy에 넘긴다.
  * 변환 자식의 HOME/USERPROFILE만 임시 폴더로 격리해 사용자 `~/.gemini` 설정을 오염시키지 않는다.
  * 플러그인 MCP 는 변환본의 `mcp_config.json`을 제거하고 `mcpSources`로 돌려줘 호출부가 ACP `mcp`로 일관되게 싣는다.
  */
 async function stagePlugins(
   plugins: readonly ClaudeGatewayLocalPlugin[],
   deps: AntigravityInputDeps,
-): Promise<{ readonly root: string; readonly mcpSources: readonly { readonly source: string; readonly folder: string }[]; release(): Promise<void> } | null> {
+): Promise<{ readonly root: string; readonly mcpSources: readonly { readonly source: string; readonly folder: string; readonly manifest?: Record<string, unknown> }[]; release(): Promise<void> } | null> {
   const temp = await fs.mkdtemp(path.join(deps.tempRoot ?? os.tmpdir(), "fleet-antigravity-plugins-"));
   const release = () => fs.rm(temp, { recursive: true, force: true });
   try {
@@ -161,12 +172,14 @@ async function stagePlugins(
     const installed = path.join(home, ".gemini", "config", "plugins");
     const root = path.join(base, "workspace");
     const target = path.join(root, ".agents", "plugins");
+    const preparedRoot = path.join(base, "prepared");
     await fs.mkdir(installed, { recursive: true });
     await fs.mkdir(target, { recursive: true });
     const env = conversionEnv(deps.env ?? process.env, home);
     const seenPaths = new Set<string>();
     const taken = new Set<string>();
-    const mcpSources: { readonly source: string; readonly folder: string }[] = [];
+    const mcpSources: { readonly source: string; readonly folder: string; readonly manifest?: Record<string, unknown> }[] = [];
+    let preparedIndex = 0;
     for (const plugin of plugins) {
       if (deps.signal?.aborted) break;
       if (!plugin.path.trim()) continue;
@@ -174,7 +187,10 @@ async function stagePlugins(
       if (seenPaths.has(source)) continue;
       seenPaths.add(source);
       const label = path.basename(source) || source;
-      const result = await runAgy(deps, [...(deps.agy.prefixArgs ?? []), "plugin", "install", source], env, home);
+      const prepared = await prepareMarketplacePlugin(source, path.join(preparedRoot, `${preparedIndex++}`));
+      const installTarget = prepared?.dir ?? source;
+      const result = await runAgy(deps, [...(deps.agy.prefixArgs ?? []), "plugin", "install", installTarget], env, home);
+      if (prepared) await fs.rm(prepared.dir, { recursive: true, force: true });
       for (const line of converterWarnings(result.output)) warn(`plugin ${label}: ${line}`);
       const produced = await fs.readdir(installed);
       if (!result.ok || produced.length !== 1 || taken.has(produced[0]!)) {
@@ -195,9 +211,10 @@ async function stagePlugins(
       await fs.rm(path.join(to, "mcp_config.json"), { force: true });
       await rewriteRootJson(from, to);
       taken.add(folder);
-      if (!plugin.skipMcp) mcpSources.push({ source, folder });
+      if (!plugin.skipMcp) mcpSources.push({ source, folder, ...(prepared ? { manifest: prepared.manifest } : {}) });
     }
     await fs.rm(home, { recursive: true, force: true });
+    await fs.rm(preparedRoot, { recursive: true, force: true });
     if (taken.size === 0) { await release(); return null; }
     return { root, mcpSources, release };
   } catch (error) {
@@ -205,6 +222,60 @@ async function stagePlugins(
     await release().catch(() => undefined);
     return null;
   }
+}
+
+/**
+ * `plugin.json` 없이 `.claude-plugin/marketplace.json`의 루트 항목(`source: "./"` 또는 `"."`)만 둔 Fleet 설치본을
+ * agy 변환기용 임시 사본으로 준비한다. Claude의 원래 resolve 경로·명칭과 원본 캐시는 건드리지 않으며,
+ * `dereference: false`로 복사해 외부 탈출 심링크는 agy가 그대로 거부하게 둔다. 해당하지 않으면 null.
+ */
+async function prepareMarketplacePlugin(
+  source: string,
+  preparedDir: string,
+): Promise<{ readonly dir: string; readonly manifest: Record<string, unknown> } | null> {
+  for (const parts of PLUGIN_MANIFEST_PATHS) {
+    try { await fs.lstat(path.join(source, ...parts)); return null; } catch { /* absent */ }
+  }
+  const mpFile = path.join(source, ".claude-plugin", "marketplace.json");
+  if (!staysInside(source, mpFile)) return null;
+  let raw: unknown;
+  try { raw = JSON.parse(await fs.readFile(mpFile, "utf8")); } catch { return null; }
+  if (!isRecord(raw) || !Array.isArray(raw.plugins)) return null;
+
+  // Fleet 설치 캐시는 cache/<marketplace>/<plugin>/<version>이다. 카탈로그 이름이나 버전 폴더에서 플러그인을 추측하지 않는다.
+  const pluginDir = path.dirname(source);
+  const name = path.basename(pluginDir);
+  if (path.basename(path.dirname(path.dirname(pluginDir))) !== "cache" || !PLUGIN_SEGMENT.test(name)) return null;
+  const matches = raw.plugins.filter((entry): entry is Record<string, unknown> =>
+    isRecord(entry) && entry.name === name && (entry.source === "./" || entry.source === "."),
+  );
+  if (matches.length !== 1) return null;
+  const matched = matches[0]!;
+
+  const manifest: Record<string, unknown> = { name: matched.name };
+  if (typeof matched.version === "string") manifest.version = matched.version;
+  if (typeof matched.description === "string") manifest.description = matched.description;
+  for (const key of COMPONENT_KEYS) if (matched[key] !== undefined) manifest[key] = matched[key];
+
+  try {
+    await fs.mkdir(path.dirname(preparedDir), { recursive: true });
+    // The prepared root must be a real directory, never a copied directory symlink back to the install.
+    if (!(await fs.lstat(source)).isDirectory()) return null;
+    await fs.cp(source, preparedDir, { recursive: true, dereference: false, verbatimSymlinks: true, filter: (item) => path.basename(item) !== ".in_use" });
+    const metaDir = path.join(preparedDir, ".claude-plugin");
+    if ((await fs.lstat(metaDir)).isSymbolicLink()) await fs.unlink(metaDir);
+    await fs.mkdir(metaDir, { recursive: true });
+    await fs.rm(path.join(metaDir, "marketplace.json"), { force: true });
+    await fs.writeFile(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    return { dir: preparedDir, manifest };
+  } catch {
+    await fs.rm(preparedDir, { recursive: true, force: true }).catch(() => undefined);
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** 변환 자식의 홈만 임시 폴더로 돌린다(Windows 대소문자 환경 키 포함). 설정 폴더를 옮기는 변수는 걷는다. */
