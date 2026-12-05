@@ -34,6 +34,8 @@ function makeLoop(id: string, overrides: Partial<FlowLoop> = {}): FlowLoop {
     miniActors: [{ kind: "commander", name: "지휘관" }],
     steps: [],
     errors: [],
+    preDelegationNotes: [],
+    postStages: [],
     commanderNotes: [],
     branchReports: [],
     outcome: null,
@@ -278,7 +280,8 @@ describe("buildCommanderFlow closed-loop WeakMap cache & locale clock cache", ()
       },
     }, rootId);
 
-    // 아직 구성원 보고가 도착하지 않은 진행 중 상태에서는 branchReports를 미리 만들지 않는다.
+    // 아직 구성원 보고가 도착하지 않은 진행 중 상태에서는 branchReports를 미리 만들지 않고,
+    // 위임 전 계획은 preDelegationNotes로 분리된다.
     const liveSnap = composeGroupTimeline({
       rootObjectiveId: rootId,
       participants: [
@@ -292,27 +295,55 @@ describe("buildCommanderFlow closed-loop WeakMap cache & locale clock cache", ()
     expect(liveFlow.loops).toHaveLength(1);
     expect(liveFlow.loops[0]!.branchReports).toHaveLength(0);
     expect(liveFlow.loops[0]!.outcome).toBeNull();
-    expect(liveFlow.loops[0]!.commanderNotes.map((n) => n.text)).toEqual(["두 구성원에게 나눠 배정합니다."]);
+    expect(liveFlow.loops[0]!.preDelegationNotes.map((n) => n.text)).toEqual(["두 구성원에게 나눠 배정합니다."]);
+    expect(liveFlow.loops[0]!.postStages).toHaveLength(0);
 
-    // 두 구성원 보고와 최종 지휘관 응답이 도착하면 중복 없이 각각 투영된다.
+    // 한 구성원(사이드바 실측)만 보고하고 지휘관이 중간 발화를 남겨도, 다른 구성원(목표 목록 점검)이 진행 중이면
+    // 아직 통합 착지(outcome)로 승격하지 않고 실제 시점 순서(보고 → 중간 진행 본문)로 유지한다.
     const m1Journal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
       seq: 1,
       at: baseAt + 1_200,
       event: { kind: "text", text: "들여쓰기 +10px 실측 완료" },
     }, m1Id);
+    rootJournal = reduceConversationJournal(rootJournal, {
+      seq: 5,
+      at: baseAt + 1_500,
+      event: { kind: "text", text: "사이드바 실측 보고를 먼저 확인했고, 목표 목록 점검 보고를 기다리는 중입니다." },
+    }, rootId);
+
+    const partialSnap = composeGroupTimeline({
+      rootObjectiveId: rootId,
+      participants: [
+        participants[0]!,
+        participants[1]!,
+        { ...participants[2]!, activity: "running" },
+      ],
+      journals: new Map([[rootId, rootJournal], [m1Id, m1Journal], [m2Id, EMPTY_CONVERSATION_JOURNAL]]),
+    });
+    const partialFlow = buildCommanderFlow(partialSnap, { language: "ko" });
+    const partialLoop = partialFlow.loops[0]!;
+    expect(partialLoop.status).toBe("live");
+    expect(partialLoop.outcome).toBeNull();
+    expect(partialLoop.nodes.find((n) => n.role === "merge")?.status).toBe("dim");
+    expect(partialLoop.preDelegationNotes.map((n) => n.text)).toEqual(["두 구성원에게 나눠 배정합니다."]);
+    expect(partialLoop.postStages.map((s) => s.kind)).toEqual(["reports", "note"]);
+    expect(partialLoop.postStages[0]!.kind === "reports" ? partialLoop.postStages[0]!.reports.map((r) => r.speaker.name) : []).toEqual(["사이드바 실측"]);
+    expect(partialLoop.postStages[1]!.kind === "note" ? partialLoop.postStages[1]!.entry.text : "").toContain("사이드바 실측 보고를 먼저 확인");
+
+    // 두 번째 구성원 보고와 최종 지휘관 응답이 도착하면 중간 발화·보고 순서를 뒤바꾸지 않고 최종 발화 한 번만 착지(outcome)로 둔다.
     const m2Journal = reduceConversationJournal(EMPTY_CONVERSATION_JOURNAL, {
       seq: 1,
-      at: baseAt + 1_300,
+      at: baseAt + 1_800,
       event: { kind: "text", text: "긴 목표명 14~22자 잘림 확인" },
     }, m2Id);
     rootJournal = reduceConversationJournal(rootJournal, {
-      seq: 5,
-      at: baseAt + 2_000,
+      seq: 6,
+      at: baseAt + 2_200,
       event: { kind: "text", text: "긴 목표명은 두 줄로, 지휘관 이름은 한 줄로 유지합니다." },
     }, rootId);
     rootJournal = reduceConversationJournal(rootJournal, {
-      seq: 6,
-      at: baseAt + 2_100,
+      seq: 7,
+      at: baseAt + 2_300,
       event: { kind: "turn-end", ok: true },
     }, rootId);
 
@@ -324,9 +355,11 @@ describe("buildCommanderFlow closed-loop WeakMap cache & locale clock cache", ()
     const doneFlow = buildCommanderFlow(doneSnap, { language: "ko" });
     const doneLoop = doneFlow.loops[0]!;
     expect(doneLoop.branchReports.map((r) => r.speaker.name)).toEqual(["사이드바 실측", "목표 목록 점검"]);
+    expect(doneLoop.preDelegationNotes.map((n) => n.text)).toEqual(["두 구성원에게 나눠 배정합니다."]);
+    expect(doneLoop.postStages.map((s) => s.kind)).toEqual(["reports", "note", "reports"]);
     expect(doneLoop.outcome?.text).toBe("긴 목표명은 두 줄로, 지휘관 이름은 한 줄로 유지합니다.");
-    expect(doneLoop.commanderNotes.map((n) => n.text)).toEqual(["두 구성원에게 나눠 배정합니다."]);
     expect(doneLoop.commanderNotes.some((n) => n.id === doneLoop.outcome?.id)).toBe(false);
+    expect(doneLoop.nodes.find((n) => n.role === "merge")?.status).toBe("done");
 
     // 긴 기록 판별 계약
     expect(isLongFlowRecord("짧은 한 줄 응답입니다.")).toBe(false);

@@ -20,6 +20,7 @@ import {
   type FlowLoop,
   type FlowMessageEntry,
   type FlowNode,
+  type FlowPostStageItem,
 } from "./commander-flow-model.js";
 import { FlowPacket } from "./commander-flow-packet.js";
 import {
@@ -697,6 +698,8 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
       && prev.loop.prompt === next.loop.prompt
       && prev.loop.durationLabel === next.loop.durationLabel
       && prev.loop.steps.length === next.loop.steps.length
+      && prev.loop.preDelegationNotes.length === next.loop.preDelegationNotes.length
+      && prev.loop.postStages.length === next.loop.postStages.length
       && prev.loop.commanderNotes.length === next.loop.commanderNotes.length
       && prev.loop.branchReports.length === next.loop.branchReports.length
       && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
@@ -719,6 +722,7 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
       && prev.loop.status === next.loop.status
       && prev.loop.prompt === next.loop.prompt
       && prev.loop.durationLabel === next.loop.durationLabel
+      && prev.loop.postStages.length === next.loop.postStages.length
       && prev.loop.branchReports.length === next.loop.branchReports.length
       && sameSpeakerList(prev.loop.miniActors, next.loop.miniActors)
       && sameOutcome(prev.loop.outcome, next.loop.outcome)
@@ -768,7 +772,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   const prevStageCountRef = React.useRef<number | null>(null);
   const advanceTimerRef = React.useRef<number | null>(null);
 
-  const [reportsOpen, setReportsOpen] = React.useState(false);
+  const [reportsOpenMap, setReportsOpenMap] = React.useState<Readonly<Record<string, boolean>>>({});
   const [foldedOverrides, setFoldedOverrides] = React.useState<Readonly<Record<string, boolean>>>({});
 
   const bindArticleRef = React.useCallback(
@@ -782,27 +786,56 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
   const handleNode = React.useCallback((node: FlowNode) => onNodeClick(loop.id, node), [loop.id, onNodeClick]);
   const handleEdge = React.useCallback((edge: FlowEdge) => onEdgeClick(loop.id, edge), [loop.id, onEdgeClick]);
 
-  const toggleReports = React.useCallback(() => setReportsOpen((prev) => !prev), []);
+  const toggleReports = React.useCallback((key: string) => {
+    setReportsOpenMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
   const toggleRecordFold = React.useCallback((key: string, currentlyFolded: boolean) => {
     setFoldedOverrides((prev) => ({ ...prev, [key]: !currentlyFolded }));
   }, []);
 
-  const visibleNotes = React.useMemo(
-    () => loop.commanderNotes.filter((entry) => hasRenderableMessage(entry)),
-    [loop.commanderNotes],
-  );
-  const showReportsStage = variant === "canvas" && isOpen && loop.branchReports.length > 0;
-  const visibleOutcome = hasRenderableMessage(loop.outcome) ? loop.outcome : null;
   const hasBranches = loop.nodes.some((node) => node.role === "branch");
+  const showTriggerStage = variant === "canvas" && isOpen && hasBranches;
+  const visiblePreNotes = React.useMemo(
+    () => (showTriggerStage ? loop.preDelegationNotes.filter((entry) => hasRenderableMessage(entry)) : []),
+    [showTriggerStage, loop.preDelegationNotes],
+  );
+  const visiblePostStages = React.useMemo<readonly FlowPostStageItem[]>(() => {
+    if (variant !== "canvas") {
+      // 모바일(thread)에서는 보고 카드 대신 기존 QuietThreadLoop가 스텝을 그리므로 중간 지휘관 본문만 보존한다.
+      return loop.commanderNotes
+        .filter((entry) => hasRenderableMessage(entry))
+        .map((entry) => ({ kind: "note" as const, id: `note:${entry.id}`, entry }));
+    }
+    if (!isOpen) return [];
+    const items: FlowPostStageItem[] = [];
+    for (const item of loop.postStages) {
+      if (item.kind === "reports") {
+        if (item.reports.length > 0) items.push(item);
+      } else if (hasRenderableMessage(item.entry)) {
+        items.push(item);
+      }
+    }
+    return items;
+  }, [variant, isOpen, loop.commanderNotes, loop.postStages]);
+
+  const visibleOutcome = hasRenderableMessage(loop.outcome) ? loop.outcome : null;
+  // 접힌 루프에서 최종 착지(outcome)가 아직 없고 지휘관 발화가 노트에만 남아 있다면 마지막 발화를 보존한다.
+  const collapsedFallbackNote = !isOpen && !visibleOutcome
+    ? [...loop.commanderNotes].reverse().find((entry) => hasRenderableMessage(entry)) ?? null
+    : null;
 
   const activeStageKey = visibleOutcome
     ? "outcome"
-    : showReportsStage
-      ? "reports"
-      : visibleNotes.length > 0
-        ? `note:${visibleNotes[visibleNotes.length - 1]!.id}`
+    : !isOpen && collapsedFallbackNote
+      ? `note:${collapsedFallbackNote.id}`
+      : visiblePostStages.length > 0
+        ? visiblePostStages[visiblePostStages.length - 1]!.id
         : "orchestration";
-  const stageCount = 1 + visibleNotes.length + (showReportsStage ? 1 : 0) + (visibleOutcome ? 1 : 0);
+  const stageCount = (showTriggerStage ? 1 : 0)
+    + visiblePreNotes.length
+    + 1
+    + visiblePostStages.length
+    + (visibleOutcome || collapsedFallbackNote ? 1 : 0);
 
   const syncSpineGeometry = React.useCallback((animateAdvance: boolean) => {
     const article = articleRef.current;
@@ -863,13 +896,14 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
     stageCount,
     activeStageKey,
     isOpen,
-    reportsOpen,
+    reportsOpenMap,
     foldedOverrides,
     inspector,
-    visibleNotes,
-    loop.branchReports,
+    visiblePreNotes,
+    visiblePostStages,
     visibleOutcome?.text,
     visibleOutcome?.streaming,
+    collapsedFallbackNote?.text,
     loop.errors.length,
     syncSpineGeometry,
   ]);
@@ -894,7 +928,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         advanceTimerRef.current = null;
       }
     };
-  }, [isReal, variant, stageCount, isOpen, reportsOpen, loop.errors.length, syncSpineGeometry]);
+  }, [isReal, variant, stageCount, isOpen, reportsOpenMap, loop.errors.length, syncSpineGeometry]);
 
   if (!isReal) {
     const expandLabel = t("group.flow.expand");
@@ -955,6 +989,72 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         </div>
       ) : null}
 
+      {showTriggerStage ? (
+        <div className="commander-flow-stage is-trigger" data-flow-stage="trigger">
+          <div className="commander-flow-waypoint-rail">
+            <span
+              className="commander-flow-waypoint-dot is-done"
+              data-flow-waypoint-anchor="trigger"
+              aria-hidden="true"
+            >
+              <span className="commander-flow-waypoint-core" aria-hidden="true" />
+            </span>
+          </div>
+          <div className="commander-flow-stage-content">
+            <div className="commander-flow-stage-head">
+              <span className="commander-flow-stage-who">
+                {loop.triggerSpeaker && loop.triggerSpeaker.kind !== "human" ? (
+                  <SpeakerMark speaker={loop.triggerSpeaker} size="sm" state="idle" />
+                ) : (
+                  <span className="commander-flow-human-mark" aria-hidden="true">
+                    {Array.from(t("group.you"))[0] ?? "Y"}
+                  </span>
+                )}
+                <span className="commander-flow-stage-speaker">
+                  {loop.triggerSpeaker?.name ?? t("group.flow.trigger")}
+                </span>
+              </span>
+              <span className="commander-flow-stage-kind">{t("group.flow.stage.trigger")}</span>
+              {loop.startedAt !== null ? (
+                <span className="commander-flow-stage-meta">{formatStageClock(loop.startedAt, language)}</span>
+              ) : null}
+            </div>
+            <p className="commander-flow-directive">{loop.prompt}</p>
+            {loop.triggerMessage?.attachments?.length ? (
+              <div className="commander-flow-trigger-attachments">
+                <ChatDispatchAttachments attachments={loop.triggerMessage.attachments} language={language ?? "en"} />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {visiblePreNotes.map((note) => {
+        const noteKey = `note:${note.id}`;
+        const foldable = !note.streaming && isLongFlowRecord(note.text);
+        const folded = foldable ? (foldedOverrides[noteKey] ?? true) : false;
+        return (
+          <FlowStageMessage
+            key={note.id}
+            entry={note}
+            stageKind="note"
+            recordKey={noteKey}
+            stageLabel={t("group.flow.stage.note")}
+            variant={variant}
+            isActiveWaypoint={false}
+            loopStatus={loop.status}
+            foldable={foldable}
+            folded={folded}
+            onToggleFold={() => toggleRecordFold(noteKey, folded)}
+            showMark={showOutcomeMark}
+            language={language}
+            onOpenLedger={onOpenLedger}
+            onOpenUISend={onOpenUISend}
+            onOpenUIDraft={onOpenUIDraft}
+          />
+        );
+      })}
+
       {variant === "canvas" ? (
         isOpen ? (
           <div className="commander-flow-shell" data-flow-stage="orchestration">
@@ -966,7 +1066,11 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
                   data-flow-waypoint-anchor="orchestration"
                   data-flow-waypoint-active={activeStageKey === "orchestration" ? "true" : undefined}
                 />
-                <span className="commander-flow-head-prompt" title={loop.prompt}>{loop.prompt}</span>
+                <span className="commander-flow-head-prompt" title={loop.prompt}>
+                  {showTriggerStage
+                    ? `${t("group.flow.card.orchestration")} · ${loop.miniActors.map((actor) => actor.name).join(" → ")}`
+                    : loop.prompt}
+                </span>
               </div>
               <div className="commander-flow-head-right">
                 {loop.durationLabel ? (
@@ -1061,16 +1165,35 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         />
       )}
 
-      {loop.triggerMessage?.attachments?.length ? (
+      {!showTriggerStage && loop.triggerMessage?.attachments?.length ? (
         <div className={`commander-flow-trigger-attachments${variant === "canvas" ? " is-spined" : ""}`}>
           <ChatDispatchAttachments attachments={loop.triggerMessage.attachments} language={language ?? "en"} />
         </div>
       ) : null}
 
-      {visibleNotes.map((note) => {
-        const noteKey = `note:${note.id}`;
+      {visiblePostStages.map((stage) => {
+        if (stage.kind === "reports") {
+          const isReportsOpen = Boolean(reportsOpenMap[stage.id]);
+          return (
+            <FlowBranchReportsStage
+              key={stage.id}
+              stageKey={stage.id}
+              reports={stage.reports}
+              open={isReportsOpen}
+              isActiveWaypoint={activeStageKey === stage.id}
+              loopStatus={loop.status}
+              language={language}
+              onToggle={() => toggleReports(stage.id)}
+              onOpenLedger={onOpenLedger}
+            />
+          );
+        }
+        const note = stage.entry;
+        const noteKey = stage.id;
+        const isCurrentNote = activeStageKey === noteKey;
         const foldable = !note.streaming && isLongFlowRecord(note.text);
-        const folded = foldable ? (foldedOverrides[noteKey] ?? true) : false;
+        const defaultFolded = !(isLast && isCurrentNote);
+        const folded = foldable ? (foldedOverrides[noteKey] ?? defaultFolded) : false;
         return (
           <FlowStageMessage
             key={note.id}
@@ -1079,7 +1202,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             recordKey={noteKey}
             stageLabel={t("group.flow.stage.note")}
             variant={variant}
-            isActiveWaypoint={activeStageKey === noteKey}
+            isActiveWaypoint={isCurrentNote}
             loopStatus={loop.status}
             foldable={foldable}
             folded={folded}
@@ -1093,18 +1216,6 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         );
       })}
 
-      {showReportsStage ? (
-        <FlowBranchReportsStage
-          reports={loop.branchReports}
-          open={reportsOpen}
-          isActiveWaypoint={activeStageKey === "reports"}
-          loopStatus={loop.status}
-          language={language}
-          onToggle={toggleReports}
-          onOpenLedger={onOpenLedger}
-        />
-      ) : null}
-
       {loop.errors.length > 0 ? (
         <div className={`commander-flow-errors${variant === "canvas" ? " is-spined" : ""}`}>
           {loop.errors.map((err) => (
@@ -1117,18 +1228,42 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         const outcomeFoldable = !visibleOutcome.streaming && isLongFlowRecord(visibleOutcome.text);
         const defaultOutcomeFolded = !isLast;
         const outcomeFolded = outcomeFoldable ? (foldedOverrides.outcome ?? defaultOutcomeFolded) : false;
+        const isLandingOutcome = hasBranches && loop.status !== "await";
         return (
           <FlowStageMessage
             entry={visibleOutcome}
             stageKind="outcome"
             recordKey="outcome"
-            stageLabel={t(hasBranches ? "group.flow.stage.landing" : "group.flow.stage.reply")}
+            stageLabel={t(isLandingOutcome ? "group.flow.stage.landing" : "group.flow.stage.reply")}
             variant={variant}
             isActiveWaypoint={activeStageKey === "outcome"}
             loopStatus={loop.status}
             foldable={outcomeFoldable}
             folded={outcomeFolded}
             onToggleFold={() => toggleRecordFold("outcome", outcomeFolded)}
+            showMark={showOutcomeMark}
+            language={language}
+            onOpenLedger={onOpenLedger}
+            onOpenUISend={onOpenUISend}
+            onOpenUIDraft={onOpenUIDraft}
+          />
+        );
+      })() : collapsedFallbackNote ? (() => {
+        const noteKey = `note:${collapsedFallbackNote.id}`;
+        const foldable = !collapsedFallbackNote.streaming && isLongFlowRecord(collapsedFallbackNote.text);
+        const folded = foldable ? (foldedOverrides[noteKey] ?? !isLast) : false;
+        return (
+          <FlowStageMessage
+            entry={collapsedFallbackNote}
+            stageKind="note"
+            recordKey={noteKey}
+            stageLabel={t("group.flow.stage.note")}
+            variant={variant}
+            isActiveWaypoint={activeStageKey === noteKey}
+            loopStatus={loop.status}
+            foldable={foldable}
+            folded={folded}
+            onToggleFold={() => toggleRecordFold(noteKey, folded)}
             showMark={showOutcomeMark}
             language={language}
             onOpenLedger={onOpenLedger}
@@ -1355,6 +1490,7 @@ function showsSpeakerMarks(participants: readonly ConversationParticipant[]): bo
 }
 
 function FlowBranchReportsStage({
+  stageKey,
   reports,
   open,
   isActiveWaypoint,
@@ -1363,6 +1499,7 @@ function FlowBranchReportsStage({
   onToggle,
   onOpenLedger,
 }: {
+  readonly stageKey: string;
   readonly reports: readonly FlowBranchReport[];
   readonly open: boolean;
   readonly isActiveWaypoint: boolean;
@@ -1413,7 +1550,7 @@ function FlowBranchReportsStage({
           <button
             type="button"
             className="commander-flow-record-btn"
-            data-flow-record-toggle="reports"
+            data-flow-record-toggle={stageKey}
             aria-expanded={open}
             onClick={onToggle}
           >
@@ -1423,7 +1560,7 @@ function FlowBranchReportsStage({
         </div>
 
         {open ? (
-          <div className="commander-flow-reports-grid" data-flow-record-body="reports">
+          <div className="commander-flow-reports-grid" data-flow-record-body={stageKey}>
             {reports.map((rep) => {
               const ledger = rep.ledgerObjectiveId && onOpenLedger ? () => onOpenLedger(rep.ledgerObjectiveId!) : undefined;
               return (
