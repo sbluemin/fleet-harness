@@ -1,4 +1,5 @@
 import { createPackage } from "@electron/asar";
+import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -100,6 +101,31 @@ describe("release package verification", () => {
       await rm(appDirectory, { force: true, recursive: true });
     }
   });
+
+  it.skipIf(process.env.FLEET_TEST_WINDOWS_PACKAGE !== "1")("launches the packaged helper on x64 Windows", async () => {
+    expect(process.platform).toBe("win32");
+    expect(process.arch).toBe("x64");
+    const appRoot = path.join(desktopRoot, "release", "win-unpacked");
+    const userData = await mkdtemp(path.join(os.tmpdir(), "fleet-x64-package-"));
+    try {
+      const { createHydratedDesktopEnvironment } = await import("../src/environment.js");
+      const { serviceEnv } = await createHydratedDesktopEnvironment(userData, "test", desktopRoot, true,
+        { ...process.env, FLEET_DESKTOP_DATA_DIR: userData, FLEET_DATA_DIR: userData }, { resourcesPath: path.join(appRoot, "resources") });
+      const selected = serviceEnv.FLEET_COMPUTER_USE_HELPER;
+      expect(selected).toBe(path.join(appRoot, "helpers", "fleet-computer-use", "fleet-computer-use.exe"));
+      expect(serviceEnv.FLEET_COMPUTER_USE_PLATFORM_VERSION).toBe("1");
+      const request = JSON.stringify({ version: 1, method: "readPermissions", params: {} });
+      const child = spawnSync(selected!, ["--platform"], {
+        input: String(Buffer.byteLength(request)).padStart(8, "0") + request, encoding: "utf8", timeout: 15000,
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout)).toMatchObject({ version: 1, ok: true });
+      console.log(`Windows x64 packaged helper: ${selected}; PID ${child.pid}; readPermissions succeeded`);
+    } finally {
+      await rm(userData, { recursive: true, force: true });
+    }
+  }, 20000);
 
   it("accepts the expected PE architecture and rejects a mismatched Electron binary", async () => {
     // Windows 실기는 [Unverified]지만 PE 헤더 판독은 fixture로 고정한다.

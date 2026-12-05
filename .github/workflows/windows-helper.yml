@@ -1,13 +1,15 @@
 name: Windows Helper
 
-# Windows Computer Use 헬퍼(.NET)는 desktop 릴리스 빌드에서만 컴파일돼, Windows 전용 분석기 오류(CA1416 등)가
-# Stable Release 도중에야 드러났다(v1.318.0). 헬퍼 소스를 바꾸는 PR에서 릴리스와 같은 publish를 먼저 돌린다.
-# macOS에서의 교차 publish는 이 분석기 오류를 재현하지 못하므로 Windows 러너에서 돌린다.
+# Windows 전용 .NET 분석기와 실제 패키지의 헬퍼 선택을 릴리스 전에 확인한다.
 on:
   pull_request:
     paths:
       - 'runtime/fleet-desktop/native/computer-use-windows/**'
       - 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs'
+      - 'runtime/fleet-desktop/scripts/verify-packaged-app.mjs'
+      - 'runtime/fleet-desktop/electron-builder.yml'
+      - 'runtime/fleet-desktop/src/environment.ts'
+      - 'runtime/fleet-desktop/tests/verify-packaged-app.test.ts'
       - '.github/workflows/windows-helper.yml'
 
 permissions:
@@ -15,23 +17,32 @@ permissions:
 
 jobs:
   publish:
-    name: Publish helper (win-x64, win-arm64)
+    name: Package both helpers and run the x64 selection
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      # build-computer-use-helper.mjs와 같은 인자다.
-      - name: dotnet publish (win-x64)
-        shell: bash
-        run: >-
-          dotnet publish runtime/fleet-desktop/native/computer-use-windows/Helper/FleetComputerUse.Helper.csproj
-          -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None
-          -o "$RUNNER_TEMP/fleet-computer-use"
-      - name: dotnet publish (win-arm64)
-        shell: bash
-        run: >-
-          dotnet publish runtime/fleet-desktop/native/computer-use-windows/Helper/FleetComputerUse.Helper.csproj
-          -c Release -r win-arm64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None
-          -o "$RUNNER_TEMP/fleet-computer-use-arm64"
+      - run: pnpm install --frozen-lockfile
+      - name: Build and verify the unpacked x64 Desktop
+        env:
+          FLEET_REQUIRE_COMPUTER_USE_HELPER: '1'
+        run: pnpm --filter @dotobokuri/fleet-desktop package:dir
+      - name: Launch the helper selected from the package
+        env:
+          FLEET_TEST_WINDOWS_PACKAGE: '1'
+        shell: pwsh
+        run: |
+          $osArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($osArch -ne 'X64') { throw "Expected x64 Windows; got $osArch" }
+          Write-Output "Native Windows OS: $osArch; checkout: $(git rev-parse HEAD)"
+          pnpm --filter @dotobokuri/fleet-desktop test tests/verify-packaged-app.test.ts -t 'launches the packaged helper on x64 Windows'
